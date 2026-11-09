@@ -1,0 +1,155 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+//
+// Small building-block views shared by every Xenon surface.
+
+#ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_VIEWS_H_
+#define CHROME_BROWSER_UI_COCOA_XENON_XN_VIEWS_H_
+
+#import <AppKit/AppKit.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+// Flipped, layer-backed rectangle. Colors may be dynamic; they are resolved
+// in -updateLayer, which AppKit re-runs on every appearance change.
+typedef NS_ENUM(NSInteger, XNPressStyle) {
+  XNPressStyleGrow,    // Eases out to kXNPressedScale, springs back.
+  XNPressStyleShrink,  // Eases to kXNPressedShrinkScale, springs back.
+};
+
+@interface XNBoxView : NSView
+@property(nonatomic, strong, nullable) NSColor* fillColor;
+@property(nonatomic, strong, nullable) NSColor* borderColor;
+@property(nonatomic) CGFloat borderWidth;
+@property(nonatomic) CGFloat cornerRadius;
+// When YES the corner radius tracks min(width, height) / 2.
+@property(nonatomic) BOOL capsule;
+@property(nonatomic) BOOL clipsContent;
+@property(nonatomic, strong, nullable) NSColor* shadowColor;
+@property(nonatomic) CGFloat shadowRadius;
+@property(nonatomic) CGFloat shadowOffsetY;  // Positive = down.
+// Lets a click on empty box area drag the window.
+@property(nonatomic) BOOL draggable;
+// Optional click handler (fires on mouseUp inside).
+@property(nonatomic, copy, nullable) void (^onClick)(NSEvent* event);
+// Button-press feedback for clickable boxes: grows to kXNPressedScale on
+// mouse-down (ease-out), settles back on mouse-up or when the drag leaves the box.
+@property(nonatomic) BOOL pressEffect;
+// Grow (default, 1.06x) or shrink (0.97x "button click") press.
+@property(nonatomic) XNPressStyle pressStyle;
+// Ends the current click without firing |onClick|: the press springs back
+// and the coming mouse-up is ignored (a drag took the gesture over).
+- (void)cancelMouseTracking;
+// Subclass hook, called in the same CATransaction as the press animation.
+- (void)pressShownDidChange:(BOOL)shown;
+// View scaled by the press effect; nil = the box itself.
+@property(nonatomic, weak, nullable) NSView* pressScaleView;
+// Hover tracking. |hoverFillColor| replaces fillColor while hovered.
+@property(nonatomic, strong, nullable) NSColor* hoverFillColor;
+@property(nonatomic, readonly) BOOL hovered;
+// Recomputes |hovered| of |root| and all descendant XNBoxViews from the
+// current pointer location. Call after content moves under a stationary
+// pointer (scrolling).
++ (void)refreshHoverInViewTree:(NSView*)root;
+// Test-only: when not NAN, hover uses this window-coordinate point instead
+// of the real cursor (and the window need not be key on screen).
+@property(class, nonatomic) NSPoint testPointerLocationInWindow;
+@property(nonatomic, copy, nullable) void (^onHoverChanged)(BOOL hovered);
+@end
+
+// Flipped plain container (scroll view documents, overlays).
+@interface XNFlippedView : NSView
+@end
+
+// Liquid Glass surface. Uses NSGlassEffectView on macOS 26+, and falls back
+// to an NSVisualEffectView popover material on older systems.
+@interface XNGlassView : NSView
+@property(nonatomic) CGFloat cornerRadius;
+@property(nonatomic, strong, nullable) NSColor* tintColor;
+// Content hosted on the glass. Sized to fill the glass.
+@property(nonatomic, strong, nullable) NSView* contentView;
+// When YES the glass never receives mouse events (decorative highlight).
+@property(nonatomic) BOOL passthrough;
+// The NSGlassEffectView (macOS 26+) or fallback NSVisualEffectView.
+@property(nonatomic, readonly) NSView* effectView;
+@end
+
+// YES when real Liquid Glass (NSGlassEffectView) is available (macOS 26+).
+BOOL XNLiquidGlassAvailable(void);
+
+// A box whose selected state is drawn as real Liquid Glass: an XNGlassView
+// with the box's corner radius sits behind the content. Below macOS 26 the
+// caller falls back to a flat fill (see |usesGlassSelection|).
+@interface XNSelectableBoxView : XNBoxView
+@property(nonatomic) BOOL selected;
+// Glass tint while selected. Dynamic colors are fine.
+@property(nonatomic, strong, nullable) NSColor* selectedTint;
+@property(class, readonly) BOOL usesGlassSelection;
+// The glass highlight behind the content; nil until first needed, hidden
+// when not selected (or pressed). Always nil below macOS 26.
+@property(nonatomic, readonly, nullable) NSView* selectionView;
+// Fades the (already selected) highlight in over 0.2s; setSelected: alone
+// fades only when toggled on a live view.
+- (void)fadeInSelection;
+// Glass blooms in with the press (same transaction, duration and curve as
+// the scale); a cancelled press fades it out again unless selected.
+@property(nonatomic) BOOL glassOnPress;
+@end
+
+// Single-line label that clips instead of truncating with "…". When the text
+// overflows, the last |fadeLength| points fade to transparent through a
+// gradient mask. Re-evaluated on resize and on text / font changes.
+@interface XNFadingLabel : NSView
+- (instancetype)initWithText:(NSString*)text
+                        font:(NSFont*)font
+                       color:(NSColor*)color;
+@property(nonatomic, copy) NSString* stringValue;
+@property(nonatomic, strong) NSFont* font;
+@property(nonatomic, strong) NSColor* textColor;
+@property(nonatomic) CGFloat fadeLength;  // Default 24.
+@property(nonatomic, readonly) BOOL fading;  // Whether the mask is active.
+@end
+
+// Circular 32pt borderless icon button with a hover fill. Mirrors the round
+// glyph buttons in the toolbar bubble.
+@interface XNIconButton : NSButton
++ (instancetype)buttonWithSymbol:(NSString*)symbol
+                       pointSize:(CGFloat)pointSize
+                           alpha:(CGFloat)alpha
+                          target:(nullable id)target
+                          action:(nullable SEL)action;
++ (instancetype)buttonWithImage:(NSImage*)image
+                         target:(nullable id)target
+                         action:(nullable SEL)action;
+// Tint for enabled / disabled states.
+@property(nonatomic, strong) NSColor* enabledTint;
+@property(nonatomic, strong) NSColor* disabledTint;
+@property(nonatomic) CGFloat diameter;  // Default 32.
+// Hover/press background: 0 = circle, >0 = continuous-corner squircle radius.
+@property(nonatomic) CGFloat squircleRadius;
+- (void)setSymbol:(NSString*)symbol pointSize:(CGFloat)pointSize;
+@end
+
+// Press scale shared by every pressable item.
+static const CGFloat kXNPressedScale = 1.06;
+static const CGFloat kXNPressedShrinkScale = 0.97;
+// Press feedback about the view's centre. YES: eases out to kXNPressedScale (0.15s).
+// NO: settles to 1 (smooth CASpringAnimation <=0.35s). Key "xn.press".
+void XNSetPressed(NSView* view, BOOL pressed, XNPressStyle style);
+// Duration of the press ease (scale and glass bloom share it and the curve).
+CFTimeInterval XNPressDuration(XNPressStyle style);
+
+// Shorthand for activating constraints.
+void XNActivate(NSArray<NSLayoutConstraint*>* constraints);
+// Pins |view| to all edges of |container| with |insets|.
+void XNPinEdges(NSView* view, NSView* container, NSEdgeInsets insets);
+// Fixed-size constraint helpers.
+void XNSetSize(NSView* view, CGFloat width, CGFloat height);
+// A flexible spacer for stack views.
+NSView* XNFlexibleSpacer(void);
+// 1pt wide / tall rule using XNTheme.toolbarSeparator.
+XNBoxView* XNVerticalRule(CGFloat height, NSColor* color);
+
+NS_ASSUME_NONNULL_END
+
+#endif  // CHROME_BROWSER_UI_COCOA_XENON_XN_VIEWS_H_

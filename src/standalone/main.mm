@@ -1,0 +1,202 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+//
+// Standalone harness: runs the Xenon UI as a plain AppKit app, with no
+// Chromium / Helium dependency. Build with ./build.sh.
+//
+// Flags (for screenshots / UI tests):
+//   --appearance=light|dark   force an appearance
+//   --gallery                 also open the native controls gallery
+//   --password-bubble         open the "Save password?" bubble
+//   --empty                   start with a single New Tab page
+//   --many-spaces             add ~10 spaces (space switcher dot collapse)
+//   --spaces=N                total number of spaces (default 3)
+//   --uitest --out=<dir>      run the in-process UI tests off-screen, write
+//                             snapshots to <dir>, exit 0 on success
+//   --archive-after=<seconds> auto-archive inactive unpinned tabs after this
+//                             long (overrides the setting, for testing)
+
+#import <AppKit/AppKit.h>
+
+#import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
+
+// Defined in xn_ui_tests.mm. Runs the in-process UI self-test and exits.
+extern "C" void XNRunUITests(void);
+
+@interface XNAppDelegate : NSObject <NSApplicationDelegate, XNBrowserCommands>
+@end
+
+@implementation XNAppDelegate {
+  NSMutableArray<XNBrowserWindowController*>* _windows;
+}
+
+- (BOOL)hasArg:(NSString*)arg {
+  return [NSProcessInfo.processInfo.arguments containsObject:arg];
+}
+
+- (void)applicationWillFinishLaunching:(NSNotification*)note {
+  _windows = [NSMutableArray array];
+  NSApp.mainMenu = XNCreateMainMenu(@"Xenon");
+
+  XNAppearanceChoice choice = XNCurrentAppearanceChoice();
+  for (NSString* arg in NSProcessInfo.processInfo.arguments) {
+    if ([arg isEqualToString:@"--appearance=light"]) {
+      choice = XNAppearanceChoiceLight;
+    } else if ([arg isEqualToString:@"--appearance=dark"]) {
+      choice = XNAppearanceChoiceDark;
+    }
+  }
+  XNApplyAppearance(choice);
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification*)note {
+  XNBrowserModel* model = [self hasArg:@"--empty"] ? [XNBrowserModel emptyModel]
+                                                   : [XNBrowserModel sampleModel];
+  if ([self hasArg:@"--many-spaces"]) {
+    NSArray* emojis = @[ @"🚀", @"🎨", @"📚", @"🎧", @"🌱", @"🧪", @"🎮", @"☕️",
+                         @"✈️", @"🔥" ];
+    for (NSUInteger i = 0; i < emojis.count; ++i) {
+      [model addSpaceNamed:[NSString stringWithFormat:@"Space %lu", i + 4]
+                     emoji:emojis[i]];
+    }
+    [model selectSpaceAtIndex:0];
+  }
+  for (NSString* arg in NSProcessInfo.processInfo.arguments) {
+    if ([arg hasPrefix:@"--spaces="]) {
+      NSArray* emojis = @[ @"🚀", @"🎨", @"📚", @"🎧", @"🌱", @"🧪", @"🎮", @"☕️" ];
+      NSInteger target = [[arg substringFromIndex:9] integerValue];
+      for (NSInteger i = model.spaces.count; i < target; ++i) {
+        [model addSpaceNamed:[NSString stringWithFormat:@"Space %ld", i + 1]
+                       emoji:emojis[i % emojis.count]];
+      }
+      [model selectSpaceAtIndex:0];
+    }
+  }
+  if ([self hasArg:@"--uitest"]) {
+    // Headless self-test: never activate, never show a window on screen.
+    dispatch_async(dispatch_get_main_queue(), ^{
+      XNRunUITests();
+    });
+    return;
+  }
+  XNBrowserWindowController* controller = [self openWindowWithModel:model];
+  if ([self hasArg:@"--gallery"]) {
+    [self showControlsGallery:nil];
+  }
+  if ([self hasArg:@"--password-bubble"]) {
+    [controller showSavePasswordBubble:nil];
+  }
+  [NSApp activate];
+}
+
+- (XNBrowserWindowController*)openWindowWithModel:(XNBrowserModel*)model {
+  XNBrowserWindowController* controller =
+      [[XNBrowserWindowController alloc] initWithModel:model];
+  [_windows addObject:controller];
+  [[NSNotificationCenter defaultCenter]
+      addObserver:self
+         selector:@selector(windowWillClose:)
+             name:NSWindowWillCloseNotification
+           object:controller.window];
+  if (_windows.count > 1) {
+    NSPoint origin = _windows[_windows.count - 2].window.frame.origin;
+    [controller.window setFrameOrigin:NSMakePoint(origin.x + 30, origin.y - 30)];
+  }
+  [controller showWindow:nil];
+  return controller;
+}
+
+- (void)windowWillClose:(NSNotification*)note {
+  NSWindow* window = note.object;
+  for (XNBrowserWindowController* c in [_windows copy]) {
+    if (c.window == window) {
+      [_windows removeObject:c];
+    }
+  }
+}
+
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app {
+  return NO;
+}
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication*)app
+                    hasVisibleWindows:(BOOL)visible {
+  if (!visible && _windows.count == 0) {
+    [self newWindow:nil];
+  }
+  return YES;
+}
+
+#pragma mark XNBrowserCommands (app-level)
+
+- (void)newWindow:(id)sender {
+  [self openWindowWithModel:[XNBrowserModel emptyModel]];
+}
+
+- (void)newTab:(id)sender {
+  // Only reached when no browser window is key.
+  [self newWindow:sender];
+}
+
+- (void)showControlsGallery:(id)sender {
+  [[XNControlsGalleryWindowController sharedController] showWindow:sender];
+}
+
+- (void)showSettings:(id)sender {
+  XNBrowserWindowController* browser = nil;
+  for (XNBrowserWindowController* c in _windows) {
+    if (c.window.isMainWindow || c.window.isKeyWindow || !browser) {
+      browser = c;
+    }
+  }
+  __weak XNBrowserWindowController* weakBrowser = browser;
+  XNSettingsWindowController* settings =
+      [XNSettingsWindowController sharedController];
+  settings.sidebarVisibleProvider = ^BOOL {
+    return weakBrowser ? weakBrowser.sidebarVisible : YES;
+  };
+  settings.onSidebarVisibleChanged = ^(BOOL visible) {
+    if (weakBrowser && weakBrowser.sidebarVisible != visible) {
+      [weakBrowser toggleSidebar:nil];
+    }
+  };
+  XNBrowserModel* model = browser.model;
+  settings.archiveIntervalProvider = ^NSTimeInterval {
+    return model.archiveInterval;
+  };
+  settings.onArchiveIntervalChanged = ^(NSTimeInterval interval) {
+    model.archiveInterval = interval;
+  };
+  [settings showWindow:sender];
+}
+
+- (void)chooseAppearance:(id)sender {
+  XNApplyAppearance((XNAppearanceChoice)[sender tag]);
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem*)item {
+  if (item.action == @selector(chooseAppearance:)) {
+    item.state = item.tag == XNCurrentAppearanceChoice()
+                     ? NSControlStateValueOn
+                     : NSControlStateValueOff;
+  }
+  return YES;
+}
+
+@end
+
+int main(int argc, const char* argv[]) {
+  @autoreleasepool {
+    NSApplication* app = NSApplication.sharedApplication;
+    BOOL uitest = [NSProcessInfo.processInfo.arguments containsObject:@"--uitest"];
+    app.activationPolicy = uitest ? NSApplicationActivationPolicyAccessory
+                                  : NSApplicationActivationPolicyRegular;
+    XNAppDelegate* delegate = [[XNAppDelegate alloc] init];
+    app.delegate = delegate;
+    [app run];
+  }
+  return 0;
+}

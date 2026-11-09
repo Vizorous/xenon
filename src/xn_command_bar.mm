@@ -1,0 +1,777 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+
+#import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
+
+#import <QuartzCore/QuartzCore.h>
+
+#include <algorithm>
+
+#import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_views.h"
+
+const NSInteger kXNCommandBarRowCount = 6;
+
+namespace {
+
+constexpr CGFloat kPanelWidth = 740;
+constexpr CGFloat kInputHeight = 56;
+constexpr CGFloat kRowHeight = 44;
+constexpr CGFloat kListInset = 8;
+constexpr CGFloat kPanelRadius = 18;
+constexpr CGFloat kPanelHeight =
+    kInputHeight + 1 + kListInset * 2 + kRowHeight * 6;
+constexpr CGFloat kAppearScale = 0.96;
+constexpr NSTimeInterval kAppearDuration = 0.2;
+constexpr NSTimeInterval kDismissDuration = 0.15;
+constexpr CGFloat kMicSize = 32;
+
+BOOL gSuppressDictation = NO;
+
+struct Site {
+  NSString* title;
+  NSString* url;
+};
+const Site kSites[] = {
+    {@"Google", @"https://www.google.com"},
+    {@"YouTube", @"https://www.youtube.com"},
+    {@"GitHub", @"https://github.com"},
+    {@"Wikipedia", @"https://en.wikipedia.org"},
+    {@"Reddit", @"https://www.reddit.com"},
+    {@"Hacker News", @"https://news.ycombinator.com"},
+    {@"Apple", @"https://www.apple.com"},
+    {@"Amazon", @"https://www.amazon.com"},
+};
+
+NSColor* ColorFor(NSString* s) {
+  static NSArray<NSColor*>* palette;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    palette = @[
+      XNHex(0x0a84ff, 1), XNHex(0x34c759, 1), XNHex(0xff9f0a, 1),
+      XNHex(0xaf52de, 1), XNHex(0xff375f, 1), XNHex(0x5ac8fa, 1),
+      XNHex(0x5856d6, 1), XNHex(0xffcc00, 1)
+    ];
+  });
+  NSString* host = [NSURL URLWithString:s].host ?: s;
+  NSUInteger h = 0;
+  for (NSUInteger i = 0; i < host.length; ++i) {
+    h = h * 31 + [host characterAtIndex:i];
+  }
+  return palette[h % palette.count];
+}
+
+NSString* Key(NSString* url) {
+  NSString* k = url.lowercaseString;
+  while ([k hasSuffix:@"/"]) {
+    k = [k substringToIndex:k.length - 1];
+  }
+  return k;
+}
+
+CATransform3D CentredScale(NSView* view, CGFloat scale) {
+  CGFloat cx = NSMidX(view.bounds), cy = NSMidY(view.bounds);
+  return CATransform3DTranslate(
+      CATransform3DScale(CATransform3DMakeTranslation(cx, cy, 0), scale, scale,
+                         1),
+      -cx, -cy, 0);
+}
+
+}  // namespace
+
+@implementation XNSuggestion
+@end
+
+#pragma mark - Row
+
+@interface XNCommandBarRow : XNSelectableBoxView
+- (void)configureWith:(nullable XNSuggestion*)s;
+@end
+
+@implementation XNCommandBarRow {
+  NSImageView* _icon;
+  NSTextField* _title;
+  NSTextField* _subtitle;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    self.cornerRadius = 11;
+    self.selectedTint = XNTheme.selectionGlassTint;
+    self.pressEffect = YES;
+    self.pressStyle = XNPressStyleShrink;
+    _icon = [[NSImageView alloc] init];
+    _icon.translatesAutoresizingMaskIntoConstraints = NO;
+    _icon.imageScaling = NSImageScaleProportionallyDown;
+    _title = XNLabel(@"", [XNTheme fontOfSize:14 weight:NSFontWeightMedium],
+                     XNTheme.primaryText);
+    _subtitle = XNLabel(@"", [XNTheme fontOfSize:12.5 weight:NSFontWeightRegular],
+                        [XNTheme textWithAlpha:0.5]);
+    for (NSTextField* t in @[ _title, _subtitle ]) {
+      t.translatesAutoresizingMaskIntoConstraints = NO;
+      t.lineBreakMode = NSLineBreakByTruncatingTail;
+      t.usesSingleLineMode = YES;
+    }
+    [_title setContentCompressionResistancePriority:760
+                                     forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [_subtitle setContentCompressionResistancePriority:740
+                                        forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [self addSubview:_icon];
+    [self addSubview:_title];
+    [self addSubview:_subtitle];
+    NSLayoutConstraint* titleMax = [_title.trailingAnchor
+        constraintLessThanOrEqualToAnchor:self.trailingAnchor
+                                 constant:-14];
+    XNActivate(@[
+      [_icon.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
+      [_icon.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+      [_icon.widthAnchor constraintEqualToConstant:22],
+      [_icon.heightAnchor constraintEqualToConstant:22],
+      [_title.leadingAnchor constraintEqualToAnchor:_icon.trailingAnchor
+                                           constant:12],
+      [_title.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+      titleMax,
+      [_subtitle.leadingAnchor constraintEqualToAnchor:_title.trailingAnchor
+                                              constant:10],
+      [_subtitle.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+      [_subtitle.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor
+                                                         constant:-14],
+      [self.heightAnchor constraintEqualToConstant:kRowHeight - 2],
+    ]);
+  }
+  return self;
+}
+
+- (void)configureWith:(XNSuggestion*)s {
+  _title.stringValue = s.title ?: @"";
+  _subtitle.stringValue = s.subtitle ?: @"";
+  if (s.swatch) {
+    _icon.image = [XNTheme swatchWithColor:s.swatch size:20 cornerRadius:6];
+    _icon.contentTintColor = nil;
+  } else {
+    _icon.image = [XNTheme symbol:s.symbol ?: @"magnifyingglass"
+                        pointSize:15
+                           weight:NSFontWeightRegular];
+    _icon.contentTintColor = [XNTheme textWithAlpha:0.7];
+  }
+  self.hidden = s == nil;
+}
+
+- (void)setSelected:(BOOL)selected {
+  [super setSelected:selected];
+  BOOL glass = XNSelectableBoxView.usesGlassSelection;
+  self.fillColor = (selected && !glass) ? XNTheme.tabActiveFill : nil;
+  _subtitle.textColor = [XNTheme textWithAlpha:selected ? 0.62 : 0.5];
+}
+
+@end
+
+#pragma mark - XNCommandBar
+
+@interface XNCommandBar () <NSTextFieldDelegate>
+@end
+
+@implementation XNCommandBar {
+  __weak XNBrowserModel* _model;
+  XNBoxView* _dim;
+  NSView* _panel;
+  CALayer* _shadowLayer;
+  XNGlassView* _glass;
+  NSTextField* _field;
+  XNGlassView* _micGlass;
+  XNIconButton* _mic;
+  NSMutableArray<XNCommandBarRow*>* _rows;
+  NSArray<XNSuggestion*>* _suggestions;
+  NSInteger _selected;
+  BOOL _listening;
+  BOOL _closing;
+  CGFloat _targetScale;
+  CGFloat _targetAlpha;
+}
+
++ (BOOL)suppressDictationForTesting {
+  return gSuppressDictation;
+}
++ (void)setSuppressDictationForTesting:(BOOL)v {
+  gSuppressDictation = v;
+}
+
+- (instancetype)initWithModel:(XNBrowserModel*)model {
+  if ((self = [super initWithFrame:NSZeroRect])) {
+    _model = model;
+    _rows = [NSMutableArray array];
+    _targetScale = 1;
+    _targetAlpha = 1;
+    self.wantsLayer = YES;
+
+    _dim = [[XNBoxView alloc] init];
+    _dim.fillColor = XNDynamicColor(XNRGBA(0, 0, 0, 0.10), XNRGBA(0, 0, 0, 0.22));
+    // A click on the dim (outside the panel) dismisses. Being clickable also
+    // makes it take the first click and never drag the window.
+    __weak XNCommandBar* weakSelf = self;
+    _dim.onClick = ^(NSEvent* e) {
+      [weakSelf requestDismiss];
+    };
+    [self addSubview:_dim];
+    XNPinEdges(_dim, self, NSEdgeInsetsZero);
+
+    _panel = [[XNFlippedView alloc] initWithFrame:NSMakeRect(0, 0, kPanelWidth, kPanelHeight)];
+    _panel.wantsLayer = YES;
+    [self addSubview:_panel];
+    _shadowLayer = [CALayer layer];
+    [_panel.layer addSublayer:_shadowLayer];
+
+    _glass = [[XNGlassView alloc] initWithFrame:_panel.bounds];
+    _glass.cornerRadius = kPanelRadius;
+    _glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [_panel addSubview:_glass];
+    XNFlippedView* content = [[XNFlippedView alloc] init];
+    _glass.contentView = content;
+    [self buildContent:content];
+    [self reloadSuggestions];
+  }
+  return self;
+}
+
+- (void)buildContent:(NSView*)content {
+  NSImageView* search = [NSImageView
+      imageViewWithImage:[XNTheme symbol:@"magnifyingglass"
+                               pointSize:17
+                                  weight:NSFontWeightMedium]];
+  search.translatesAutoresizingMaskIntoConstraints = NO;
+  search.contentTintColor = [XNTheme textWithAlpha:0.5];
+  [content addSubview:search];
+
+  _field = [[NSTextField alloc] init];
+  _field.translatesAutoresizingMaskIntoConstraints = NO;
+  _field.bordered = NO;
+  _field.bezeled = NO;
+  _field.drawsBackground = NO;
+  _field.focusRingType = NSFocusRingTypeNone;
+  _field.font = [XNTheme fontOfSize:18 weight:NSFontWeightRegular];
+  _field.textColor = XNTheme.primaryText;
+  _field.placeholderAttributedString = [[NSAttributedString alloc]
+      initWithString:@"Search or enter address"
+          attributes:@{
+            NSFontAttributeName : [XNTheme fontOfSize:18 weight:NSFontWeightRegular],
+            NSForegroundColorAttributeName : [XNTheme textWithAlpha:0.38],
+          }];
+  _field.delegate = self;
+  _field.usesSingleLineMode = YES;
+  [content addSubview:_field];
+
+  _mic = [XNIconButton buttonWithSymbol:@"mic"
+                              pointSize:14
+                                  alpha:0.7
+                                 target:self
+                                 action:@selector(toggleDictation:)];
+  _mic.diameter = kMicSize;
+  _mic.toolTip = @"Dictate";
+  _micGlass = [[XNGlassView alloc] init];
+  _micGlass.translatesAutoresizingMaskIntoConstraints = NO;
+  _micGlass.cornerRadius = kMicSize / 2;
+  _micGlass.contentView = _mic;
+  [content addSubview:_micGlass];
+
+  XNBoxView* rule = [[XNBoxView alloc] init];
+  rule.fillColor = XNTheme.sidebarHairline;
+  [content addSubview:rule];
+
+  XNActivate(@[
+    [search.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20],
+    [search.centerYAnchor constraintEqualToAnchor:content.topAnchor
+                                         constant:kInputHeight / 2],
+    [_field.leadingAnchor constraintEqualToAnchor:search.trailingAnchor constant:12],
+    [_field.trailingAnchor constraintEqualToAnchor:_micGlass.leadingAnchor
+                                          constant:-10],
+    [_field.centerYAnchor constraintEqualToAnchor:search.centerYAnchor],
+    [_micGlass.trailingAnchor constraintEqualToAnchor:content.trailingAnchor
+                                             constant:-14],
+    [_micGlass.centerYAnchor constraintEqualToAnchor:search.centerYAnchor],
+    [_micGlass.widthAnchor constraintEqualToConstant:kMicSize],
+    [_micGlass.heightAnchor constraintEqualToConstant:kMicSize],
+    [rule.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+    [rule.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+    [rule.topAnchor constraintEqualToAnchor:content.topAnchor constant:kInputHeight],
+    [rule.heightAnchor constraintEqualToConstant:1],
+  ]);
+
+  __weak XNCommandBar* weakSelf = self;
+  for (NSInteger i = 0; i < kXNCommandBarRowCount; ++i) {
+    XNCommandBarRow* row = [[XNCommandBarRow alloc] init];
+    NSInteger index = i;
+    row.onHoverChanged = ^(BOOL hovered) {
+      if (hovered) [weakSelf selectSuggestionAtIndex:index];
+    };
+    row.onClick = ^(NSEvent* e) {
+      [weakSelf activateSuggestionAtIndex:index];
+    };
+    [content addSubview:row];
+    XNActivate(@[
+      [row.leadingAnchor constraintEqualToAnchor:content.leadingAnchor
+                                        constant:kListInset],
+      [row.trailingAnchor constraintEqualToAnchor:content.trailingAnchor
+                                         constant:-kListInset],
+      [row.topAnchor constraintEqualToAnchor:content.topAnchor
+                                    constant:kInputHeight + 1 + kListInset +
+                                             i * kRowHeight + 1],
+    ]);
+    [_rows addObject:row];
+  }
+}
+
+#pragma mark Layout
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (void)layout {
+  [super layout];
+  // Centred on the window, top edge at 30% of its height.
+  NSRect area = self.bounds;
+  CGFloat w = std::min(kPanelWidth, NSWidth(area) - 32);
+  CGFloat x = NSMidX(area) - w / 2;
+  CGFloat y = NSMinY(area) + NSHeight(area) * 0.30;
+  NSRect frame = NSMakeRect(x, round(y), w, kPanelHeight);
+  if (!NSEqualRects(_panel.frame, frame)) {
+    _panel.frame = frame;
+  }
+  [self updateShadow];
+}
+
+- (void)setContentRect:(NSRect)contentRect {
+  _contentRect = contentRect;
+  self.needsLayout = YES;
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  self.needsLayout = YES;
+}
+
+// Soft shadow outside the glass only, so it never shows through the glass.
+- (void)updateShadow {
+  NSRect b = _panel.bounds;
+  CGFloat pad = 120;
+  _shadowLayer.frame = NSInsetRect(b, -pad, -pad);
+  CGRect local = CGRectMake(pad, pad, NSWidth(b), NSHeight(b));
+  CGPathRef round = CGPathCreateWithRoundedRect(local, kPanelRadius, kPanelRadius, nullptr);
+  CGMutablePathRef outside = CGPathCreateMutable();
+  CGPathAddRect(outside, nullptr, _shadowLayer.bounds);
+  CGPathAddPath(outside, nullptr, round);
+  CAShapeLayer* mask = [CAShapeLayer layer];
+  mask.frame = _shadowLayer.bounds;
+  mask.path = outside;
+  mask.fillRule = kCAFillRuleEvenOdd;
+  _shadowLayer.mask = mask;
+  _shadowLayer.shadowPath = round;
+  [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    self->_shadowLayer.shadowColor =
+        XNDynamicColor(XNRGBA(0, 0, 0, 0.28), XNRGBA(0, 0, 0, 0.55)).CGColor;
+  }];
+  _shadowLayer.shadowOpacity = 1;
+  _shadowLayer.shadowRadius = 28;
+  _shadowLayer.shadowOffset = CGSizeMake(0, -12);
+  CGPathRelease(round);
+  CGPathRelease(outside);
+}
+
+#pragma mark Events
+
+- (NSView*)hitTest:(NSPoint)point {
+  if (_closing) {
+    return nil;
+  }
+  return [super hitTest:point];
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+  if (!NSPointInRect(p, _panel.frame)) {
+    [self requestDismiss];
+  }
+}
+
+- (void)cancelOperation:(id)sender {
+  [self requestDismiss];
+}
+
+- (void)requestDismiss {
+  if (_onDismiss) {
+    _onDismiss();
+  } else {
+    [self dismissAnimated];
+  }
+}
+
+- (BOOL)control:(NSControl*)control
+               textView:(NSTextView*)textView
+    doCommandBySelector:(SEL)selector {
+  if (selector == @selector(insertNewline:)) {
+    [self activateSelection];
+    return YES;
+  }
+  if (selector == @selector(cancelOperation:)) {
+    [self requestDismiss];
+    return YES;
+  }
+  if (selector == @selector(moveDown:) || selector == @selector(insertTab:)) {
+    [self moveSelectionBy:1];
+    return YES;
+  }
+  if (selector == @selector(moveUp:) || selector == @selector(insertBacktab:)) {
+    [self moveSelectionBy:-1];
+    return YES;
+  }
+  return NO;
+}
+
+- (void)controlTextDidChange:(NSNotification*)note {
+  [self reloadSuggestions];
+}
+
+#pragma mark Suggestions
+
+- (NSString*)queryText {
+  return _field.stringValue;
+}
+
+- (void)setQueryText:(NSString*)text {
+  _field.stringValue = text ?: @"";
+  NSText* editor = _field.currentEditor;
+  if (editor) {
+    editor.string = _field.stringValue;
+  }
+  [self reloadSuggestions];
+}
+
+- (NSArray<XNSuggestion*>*)suggestions {
+  return _suggestions;
+}
+
+- (NSInteger)selectedIndex {
+  return _selected;
+}
+
+- (NSArray<NSView*>*)rowViews {
+  return _rows;
+}
+
+- (NSArray<XNSuggestion*>*)computeSuggestions {
+  NSString* text = [_field.stringValue
+      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  NSMutableArray<XNSuggestion*>* out = [NSMutableArray array];
+  NSMutableSet<NSString*>* seen = [NSMutableSet set];
+  auto full = [&] { return (NSInteger)out.count >= kXNCommandBarRowCount; };
+  auto add = [&](XNSuggestionKind kind, NSString* title, NSString* subtitle,
+                 NSString* input, XNTab* tab, NSString* symbol, NSColor* swatch,
+                 NSString* dedupe) {
+    if (full()) return;
+    if (dedupe) {
+      if ([seen containsObject:Key(dedupe)]) return;
+      [seen addObject:Key(dedupe)];
+    }
+    XNSuggestion* s = [[XNSuggestion alloc] init];
+    s.kind = kind;
+    s.title = title;
+    s.subtitle = subtitle;
+    s.input = input;
+    s.tab = tab;
+    s.symbol = symbol;
+    s.swatch = swatch;
+    [out addObject:s];
+  };
+
+  // Open tabs: the current space first, then the others; favorites last.
+  NSMutableArray<XNTab*>* tabs = [NSMutableArray array];
+  NSArray<XNSpace*>* spaces = _model.spaces;
+  NSMutableArray<XNSpace*>* order = [NSMutableArray arrayWithObject:_model.currentSpace];
+  for (XNSpace* s in spaces) {
+    if (s != _model.currentSpace) [order addObject:s];
+  }
+  for (XNSpace* s in order) {
+    for (XNTab* t in s.tabs) {
+      if (!t.isNewTabPage) [tabs addObject:t];
+    }
+  }
+  for (XNTab* t in _model.favorites) {
+    if (!t.isNewTabPage) [tabs addObject:t];
+  }
+  auto addTab = [&](XNTab* t) {
+    add(XNSuggestionKindSwitchTab, t.title, @"Switch to Tab", nil, t, nil,
+        t.faviconColor, t.url);
+  };
+  auto addHistory = [&](XNHistoryEntry* e) {
+    add(XNSuggestionKindHistory, e.title, e.url, e.url, nil, nil,
+        e.faviconColor ?: ColorFor(e.url), e.url);
+  };
+  auto addSite = [&](const Site& s) {
+    add(XNSuggestionKindSite, s.title, s.url, s.url, nil, nil, ColorFor(s.url),
+        s.url);
+  };
+
+  if (text.length == 0) {
+    // Recent history, then open tabs, then popular sites.
+    NSInteger n = 0;
+    for (XNHistoryEntry* e in _model.history) {
+      if (n++ >= 3) break;
+      addHistory(e);
+    }
+    for (XNTab* t in tabs) {
+      if (t != _model.activeTab) addTab(t);
+    }
+    for (XNHistoryEntry* e in _model.history) addHistory(e);
+    for (const Site& s : kSites) addSite(s);
+    return out;
+  }
+
+  // 1. The typed text itself.
+  BOOL isURL = XNInputLooksLikeURL(text);
+  add(XNSuggestionKindTyped, text,
+      isURL ? (XNURLForInput(text) ?: text) : @"Search", text, nil,
+      isURL ? @"globe" : @"magnifyingglass", nil, nil);
+
+  // 2. Matches (at most 4, so at least one search suggestion remains).
+  NSString* needle = text.lowercaseString;
+  auto matches = [&](NSString* title, NSString* url) {
+    return [title.lowercaseString containsString:needle] ||
+           [url.lowercaseString containsString:needle];
+  };
+  NSInteger limit = kXNCommandBarRowCount - 2;  // Typed row + 1 search.
+  auto room = [&] { return (NSInteger)out.count <= limit; };
+  for (XNTab* t in tabs) {
+    if (room() && matches(t.title, t.url)) addTab(t);
+  }
+  for (XNHistoryEntry* e in _model.history) {
+    if (room() && matches(e.title, e.url)) addHistory(e);
+  }
+  for (const Site& s : kSites) {
+    if (room() && matches(s.title, s.url)) addSite(s);
+  }
+
+  // 3. Search suggestions fill the rest.
+  for (NSString* suffix in @[
+         @"wikipedia", @"reviews", @"news", @"meaning", @"youtube", @"price",
+         @"images", @"tutorial"
+       ]) {
+    NSString* q = [NSString stringWithFormat:@"%@ %@", text, suffix];
+    add(XNSuggestionKindSearch, q, @"Search", q, nil, @"magnifyingglass", nil,
+        [@"search:" stringByAppendingString:q]);
+  }
+  return out;
+}
+
+- (void)reloadSuggestions {
+  _suggestions = [self computeSuggestions];
+  for (NSInteger i = 0; i < kXNCommandBarRowCount; ++i) {
+    XNSuggestion* s = i < (NSInteger)_suggestions.count ? _suggestions[i] : nil;
+    [_rows[i] configureWith:s];
+  }
+  _selected = 0;
+  [self applySelection];
+}
+
+- (void)applySelection {
+  for (NSInteger i = 0; i < (NSInteger)_rows.count; ++i) {
+    _rows[i].selected = i == _selected;
+  }
+}
+
+- (void)selectSuggestionAtIndex:(NSInteger)index {
+  if (index < 0 || index >= (NSInteger)_suggestions.count ||
+      index == _selected) {
+    return;
+  }
+  _selected = index;
+  [self applySelection];
+}
+
+- (void)moveSelectionBy:(NSInteger)delta {
+  NSInteger n = _suggestions.count;
+  if (n == 0) return;
+  NSInteger next = ((_selected + delta) % n + n) % n;
+  _selected = -1;  // Force the change through selectSuggestionAtIndex:.
+  [self selectSuggestionAtIndex:next];
+}
+
+- (void)activateSelection {
+  [self activateSuggestionAtIndex:_selected];
+}
+
+- (void)activateSuggestionAtIndex:(NSInteger)index {
+  if (index < 0 || index >= (NSInteger)_suggestions.count || _closing) {
+    return;
+  }
+  XNSuggestion* s = _suggestions[index];
+  XNBrowserModel* model = _model;
+  if (s.kind == XNSuggestionKindSwitchTab && s.tab) {
+    [model selectTab:s.tab];
+  } else if (s.input.length) {
+    if (_mode == XNCommandBarModeNewTab) {
+      [model addNewTabWithURL:nil];
+    }
+    [model navigateActiveTabTo:s.input];
+  }
+  [self requestDismiss];
+}
+
+#pragma mark Dictation
+
+- (BOOL)listening {
+  return _listening;
+}
+
+- (NSView*)micButton {
+  return _mic;
+}
+
+- (NSView*)panel {
+  return _panel;
+}
+
+- (NSTextField*)field {
+  return _field;
+}
+
+- (void)toggleDictation:(id)sender {
+  if (_listening) {
+    if (!gSuppressDictation) {
+      [NSApp sendAction:@selector(stopDictation:) to:nil from:self];
+    }
+    [self setListening:NO];
+    return;
+  }
+  if (!gSuppressDictation) {
+    [self.window makeFirstResponder:_field];
+    // Unavailable dictation just leaves the visual state toggled.
+    [NSApp sendAction:@selector(startDictation:) to:nil from:self];
+  }
+  [self setListening:YES];
+}
+
+- (void)setListening:(BOOL)listening {
+  _listening = listening;
+  [_mic setSymbol:listening ? @"mic.fill" : @"mic" pointSize:14];
+  _mic.enabledTint = listening ? XNTheme.accent : [XNTheme textWithAlpha:0.7];
+  _micGlass.tintColor =
+      listening ? [XNTheme.accent colorWithAlphaComponent:0.28] : nil;
+  _micGlass.wantsLayer = YES;
+  CALayer* layer = _micGlass.layer;
+  [layer removeAnimationForKey:@"xn.pulse"];
+  if (listening) {
+    CABasicAnimation* pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    pulse.fromValue = @1.0;
+    pulse.toValue = @0.55;
+    pulse.duration = 0.8;
+    pulse.autoreverses = YES;
+    pulse.repeatCount = HUGE_VALF;
+    pulse.timingFunction =
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [layer addAnimation:pulse forKey:@"xn.pulse"];
+  }
+}
+
+#pragma mark Presentation
+
+- (CGFloat)targetScale {
+  return _targetScale;
+}
+- (CGFloat)targetAlpha {
+  return _targetAlpha;
+}
+
+- (CGFloat)shownScale {
+  CALayer* l = _panel.layer;
+  CALayer* shown = l.presentationLayer ?: l;
+  return shown.transform.m11;
+}
+
+- (CGFloat)shownAlpha {
+  CALayer* l = _panel.layer;
+  CALayer* shown = l.presentationLayer ?: l;
+  return shown.opacity;
+}
+
+// One transaction: panel scale + panel alpha + dim alpha, together.
+- (void)animateToScale:(CGFloat)scale
+                 alpha:(CGFloat)alpha
+              duration:(NSTimeInterval)duration
+            completion:(void (^)(void))completion {
+  [self layoutSubtreeIfNeeded];
+  CALayer* layer = _panel.layer;
+  CALayer* dimLayer = _dim.layer;
+  CALayer* shown = layer.presentationLayer ?: layer;
+  CATransform3D fromT = shown.transform;
+  float fromA = shown.opacity;
+  CATransform3D toT = scale == 1 ? CATransform3DIdentity : CentredScale(_panel, scale);
+  _targetScale = scale;
+  _targetAlpha = alpha;
+  [CATransaction begin];
+  [CATransaction setAnimationDuration:duration];
+  [CATransaction setAnimationTimingFunction:
+      [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
+  if (completion) {
+    [CATransaction setCompletionBlock:completion];
+  }
+  layer.transform = toT;
+  layer.opacity = alpha;
+  dimLayer.opacity = alpha;
+  CABasicAnimation* t = [CABasicAnimation animationWithKeyPath:@"transform"];
+  t.fromValue = [NSValue valueWithCATransform3D:fromT];
+  t.toValue = [NSValue valueWithCATransform3D:toT];
+  CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  a.fromValue = @(fromA);
+  a.toValue = @(alpha);
+  CABasicAnimation* d = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  d.fromValue = @(fromA);
+  d.toValue = @(alpha);
+  for (CABasicAnimation* anim in @[ t, a, d ]) {
+    anim.duration = duration;
+    anim.timingFunction =
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+  }
+  [layer addAnimation:t forKey:@"xn.bar.scale"];
+  [layer addAnimation:a forKey:@"xn.bar.alpha"];
+  [dimLayer addAnimation:d forKey:@"xn.bar.alpha"];
+  [CATransaction commit];
+}
+
+- (void)presentWithText:(NSString*)text {
+  _closing = NO;
+  self.queryText = text;
+  [self layoutSubtreeIfNeeded];
+  // Start hidden so there is no flash before the animation's first frame.
+  _panel.layer.opacity = 0;
+  _panel.layer.transform = CentredScale(_panel, kAppearScale);
+  _dim.layer.opacity = 0;
+  [self.window makeFirstResponder:_field];
+  [_field selectText:nil];
+  [self animateToScale:1 alpha:1 duration:kAppearDuration completion:nil];
+}
+
+- (void)dismissAnimated {
+  if (_closing) return;
+  _closing = YES;
+  if (_listening) {
+    [self toggleDictation:nil];
+  }
+  NSWindow* window = self.window;
+  if (_field.currentEditor && window.firstResponder == _field.currentEditor) {
+    [window makeFirstResponder:nil];
+  }
+  [self animateToScale:kAppearScale
+                 alpha:0
+              duration:kDismissDuration
+            completion:nil];
+  // A run-loop timer, not the transaction's completion block (which needs
+  // the render server to report back, never the case off-screen) nor a
+  // main-queue block (stalls while the main queue is busy).
+  [self performSelector:@selector(removeFromSuperview)
+             withObject:nil
+             afterDelay:kDismissDuration];
+}
+
+@end

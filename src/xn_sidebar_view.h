@@ -1,0 +1,113 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+//
+// The spaces sidebar: one Liquid Glass panel (NSGlassEffectView, r=16)
+// holding the window controls, space header, favorite tiles, pinned tabs,
+// "+ New Tab", the vertical tab list and the footer (settings button, space
+// switcher, new space). Figma nodes 1:62 / 1:135.
+
+#ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_SIDEBAR_VIEW_H_
+#define CHROME_BROWSER_UI_COCOA_XENON_XN_SIDEBAR_VIEW_H_
+
+#import <AppKit/AppKit.h>
+
+#import "chrome/browser/ui/cocoa/xenon/xn_views.h"
+
+NS_ASSUME_NONNULL_BEGIN
+
+@class XNBrowserModel;
+@class XNTab;
+
+extern const CGFloat kXNSidebarWidth;  // 248
+
+// One vertical tab row. Figma component "SidebarTab" (1:58):
+// 16pt favicon, 13pt fading title, 10pt radius, Liquid Glass when active.
+// Also used for the pinned section.
+@interface XNSidebarTabRow : XNSelectableBoxView
+- (instancetype)initWithTab:(XNTab*)tab active:(BOOL)active;
+@property(nonatomic, readonly) XNTab* tab;
+@property(nonatomic) BOOL active;
+@property(nonatomic, copy, nullable) void (^onSelect)(void);
+@property(nonatomic, copy, nullable) void (^onClose)(void);
+@property(nonatomic, copy, nullable) NSMenu* _Nullable (^menuProvider)(void);
+// Fired once when a press moves more than 4pt (drag-to-reorder); the press
+// is cancelled and no click follows. |start| is the mouse-down point.
+@property(nonatomic, copy, nullable) void (^onDragBegin)(NSEvent* event,
+                                                         NSPoint startInWindow);
+// The "shadow" left in a dragged tab's slot: ~30% opacity, no glass.
+@property(nonatomic) BOOL ghost;
+@end
+
+@class XNGlassView;
+
+@interface XNSidebarView : NSView
+- (instancetype)initWithModel:(XNBrowserModel*)model;
+@property(nonatomic, readonly) XNBrowserModel* model;
+// The footer gear button; the app menu pops up from it.
+@property(nonatomic, readonly) NSView* settingsButton;
+// The space-name header below the favorites; click collapses the pinned tabs.
+@property(nonatomic, readonly) NSView* spaceHeader;
+// The "sidebar.left" button in the traffic-lights row.
+@property(nonatomic, readonly) NSView* toggleButton;
+// Corner radius of the sidebar glass. The window controller sets it to the
+// window's corner radius minus the chrome inset, so the corners are
+// concentric. Docked and peeking use the same view and the same look; the
+// sidebar has no mode-specific styling (the peek shadow is a sibling view
+// owned by the window controller).
+@property(nonatomic) CGFloat cornerRadius;
+// The glass surface behind the sidebar content (tests).
+@property(nonatomic, readonly) XNGlassView* glassView;
+// Fired when the pointer enters or leaves the sidebar (tracking area).
+@property(nonatomic, copy, nullable) void (^onPointerMoved)(void);
+// Rebuilds rows from the model. Cheap enough for the mock data set.
+- (void)reload;
+// Called by the window controller to request a new tab (focuses omnibox).
+@property(nonatomic, copy, nullable) void (^onNewTab)(void);
+@property(nonatomic, copy, nullable) void (^onNewSpace)(void);
+// The gear menu, retargeted at the window controller. Not shown; used by
+// -showSettingsMenu: and by tests.
+- (NSMenu*)settingsMenu;
+// Switches space with the Arc-style slide (direction by index); the model
+// changes when the animation finishes. Falls back to an instant switch when
+// the sidebar is not laid out.
+- (void)animateToSpaceAtIndex:(NSInteger)index;
+// Two-finger swipe state (also read by tests). |spaceSwipeOffset| is the
+// displayed page offset in points (positive = pages move right, revealing the
+// previous space); |spaceSwipeNeighbourPage| is the live neighbour page view.
+@property(nonatomic, readonly) CGFloat spaceSwipeOffset;
+@property(nonatomic, readonly, nullable) NSView* spaceSwipeNeighbourPage;
+@property(nonatomic, readonly) BOOL spaceSwipeActive;     // Tracking a gesture.
+@property(nonatomic, readonly) BOOL spaceSwipeAnimating;  // Spring running.
+// Offers a scroll-wheel event to the swipe recogniser; YES = consumed (a
+// horizontal trackpad gesture). The window calls this for events over the
+// sidebar before normal dispatch.
+- (BOOL)handleSpaceSwipeScrollEvent:(NSEvent*)event;
+// Drag-to-reorder. While a tab row is dragged, a Liquid Glass copy floats in
+// an overlay above the sidebar content, the row stays as a ghost, and an
+// insertion line with two handle balls marks the drop gap. Holding the
+// pointer at the left / right edge for 0.5s moves to the neighbouring space.
+@property(nonatomic, readonly) BOOL tabDragActive;      // Dragging (not landing).
+@property(nonatomic, readonly) BOOL tabDragLanding;     // Drop / cancel flight.
+@property(nonatomic, readonly, nullable) NSView* tabDragOverlay;
+@property(nonatomic, readonly, nullable) NSView* tabDragFloatingView;
+@property(nonatomic, readonly, nullable) XNGlassView* tabDragFloatingGlass;
+@property(nonatomic, readonly, nullable) XNSidebarTabRow* tabDragGhostRow;
+@property(nonatomic, readonly, nullable) NSView* tabDragIndicator;
+// The indicator's two handle balls (left, right).
+@property(nonatomic, readonly) NSArray<NSView*>* tabDragIndicatorBalls;
+// Shown alpha of the left / right edge glow (0...1).
+@property(nonatomic, readonly) CGFloat tabDragLeftGlow;
+@property(nonatomic, readonly) CGFloat tabDragRightGlow;
+// Current drop target: section and the tab it goes before (nil = section end).
+@property(nonatomic, readonly) BOOL tabDragTargetPinned;
+@property(nonatomic, readonly, nullable) XNTab* tabDragTargetBeforeTab;
+// The window offers every event here first; YES = consumed (drags, mouse-up
+// and Esc while a tab drag runs).
+- (BOOL)handleTabDragEvent:(NSEvent*)event;
+// Whether the footer space switcher has collapsed to dots (valid after layout).
+@property(nonatomic, readonly) BOOL spaceSwitcherCollapsed;
+@end
+
+NS_ASSUME_NONNULL_END
+
+#endif  // CHROME_BROWSER_UI_COCOA_XENON_XN_SIDEBAR_VIEW_H_

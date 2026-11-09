@@ -1,0 +1,819 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+
+#import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
+
+#import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+
+NSString* const XNNewTabURL = @"xenon://newtab";
+NSNotificationName const XNBrowserModelDidChangeNotification =
+    @"XNBrowserModelDidChangeNotification";
+
+const NSTimeInterval XNArchiveIntervalDefault = 12 * 60 * 60;
+
+namespace {
+
+NSString* const kArchiveIntervalDefaultsKey = @"XNArchiveInterval";
+constexpr NSTimeInterval kArchiveCheckSeconds = 30;
+constexpr NSUInteger kMaxArchivedTabs = 50;
+
+// Fake page load time so the loading UI (throbber, stop button) is visible.
+constexpr NSTimeInterval kFakeLoadSeconds = 0.7;
+
+NSColor* ColorForHost(NSString* host) {
+  static NSArray<NSColor*>* palette;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    palette = @[
+      XNHex(0x0a84ff, 1), XNHex(0x34c759, 1), XNHex(0xff9f0a, 1),
+      XNHex(0xaf52de, 1), XNHex(0xff375f, 1), XNHex(0x5ac8fa, 1),
+      XNHex(0x5856d6, 1), XNHex(0xffcc00, 1)
+    ];
+  });
+  NSUInteger h = 0;
+  for (NSUInteger i = 0; i < host.length; ++i) {
+    h = h * 31 + [host characterAtIndex:i];
+  }
+  return palette[h % palette.count];
+}
+
+NSString* NormalizeInput(NSString* input) {
+  NSString* text = [input stringByTrimmingCharactersInSet:
+                              NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (text.length == 0) {
+    return nil;
+  }
+  if ([text containsString:@"://"]) {
+    return text;
+  }
+  BOOL looksLikeHost = ![text containsString:@" "] &&
+                       ([text containsString:@"."] ||
+                        [text hasPrefix:@"localhost"]);
+  if (looksLikeHost) {
+    return [@"https://" stringByAppendingString:text];
+  }
+  NSString* q = [text stringByAddingPercentEncodingWithAllowedCharacters:
+                          NSCharacterSet.URLQueryAllowedCharacterSet];
+  return [@"https://duckduckgo.com/?q=" stringByAppendingString:q];
+}
+
+NSString* TitleForURL(NSString* url) {
+  static NSDictionary<NSString*, NSString*>* known;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    known = @{
+      @"https://github.com/imputnet/helium" : @"imputnet/helium — GitHub",
+      @"https://developer.apple.com/design/liquid-glass" :
+          @"Liquid Glass — Apple Developer",
+      @"https://source.chromium.org/chromium" : @"Chromium Code Search",
+      @"https://www.figma.com/design/xenon" : @"Figma — Xenon Browser UI",
+      @"https://news.ycombinator.com" : @"Hacker News",
+      @"https://www.youtube.com" : @"YouTube",
+      @"https://mail.google.com" : @"Gmail",
+      @"https://github.com" : @"GitHub",
+      @"https://discord.com/app" : @"Discord",
+    };
+  });
+  if (known[url]) {
+    return known[url];
+  }
+  NSURLComponents* c = [NSURLComponents componentsWithString:url];
+  if ([c.host hasSuffix:@"duckduckgo.com"]) {
+    for (NSURLQueryItem* item in c.queryItems) {
+      if ([item.name isEqualToString:@"q"]) {
+        return [NSString stringWithFormat:@"%@ at DuckDuckGo", item.value];
+      }
+    }
+  }
+  return c.host ?: url;
+}
+
+}  // namespace
+
+BOOL XNInputLooksLikeURL(NSString* input) {
+  NSString* text = [input stringByTrimmingCharactersInSet:
+                              NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (text.length == 0) {
+    return NO;
+  }
+  return [text containsString:@"://"] ||
+         (![text containsString:@" "] &&
+          ([text containsString:@"."] || [text hasPrefix:@"localhost"]));
+}
+
+NSString* XNURLForInput(NSString* input) {
+  return NormalizeInput(input);
+}
+
+#pragma mark - XNHistoryEntry
+
+@implementation XNHistoryEntry
+@end
+
+#pragma mark - XNTab
+
+@interface XNTab ()
+@property(nonatomic) BOOL isFavorite;
+- (XNTab*)copyTab;
+@end
+
+@implementation XNTab
+
++ (instancetype)tabWithTitle:(NSString*)title
+                         url:(NSString*)url
+                faviconColor:(NSColor*)color {
+  XNTab* tab = [[XNTab alloc] init];
+  tab.title = title;
+  tab.url = url;
+  tab.faviconColor = color;
+  return tab;
+}
+
+- (instancetype)init {
+  if ((self = [super init])) {
+    _backStack = [NSMutableArray array];
+    _forwardStack = [NSMutableArray array];
+    _lastActiveDate = [NSDate date];
+  }
+  return self;
+}
+
+- (BOOL)isNewTabPage {
+  return [_url isEqualToString:XNNewTabURL];
+}
+
+- (XNTab*)copyTab {
+  XNTab* tab = [XNTab tabWithTitle:_title url:_url faviconColor:_faviconColor];
+  tab.bookmarked = _bookmarked;  // A duplicate is never pinned.
+  [tab.backStack addObjectsFromArray:_backStack];
+  [tab.forwardStack addObjectsFromArray:_forwardStack];
+  return tab;
+}
+
+@end
+
+#pragma mark - XNSpace
+
+@implementation XNSpace
+
+- (instancetype)init {
+  if ((self = [super init])) {
+    _tabs = [NSMutableArray array];
+    _activeIndex = -1;
+    _emoji = @"✨";
+  }
+  return self;
+}
+
+- (NSInteger)pinnedCount {
+  NSInteger n = 0;
+  for (XNTab* tab in _tabs) {
+    if (!tab.pinned) {
+      break;
+    }
+    ++n;
+  }
+  return n;
+}
+
+@end
+
+#pragma mark - XNBrowserModel
+
+@implementation XNBrowserModel {
+  NSMutableArray<XNSpace*>* _spaces;
+  NSMutableArray<XNTab*>* _favorites;
+  NSMutableArray<XNTab*>* _archivedTabs;
+  NSMutableArray<XNHistoryEntry*>* _history;
+  // The tab last seen as active, to stamp |lastActiveDate| on changes.
+  XNTab* _trackedActive;
+  XNTab* _selectedFavorite;
+  // Set by `--archive-after=`; wins over the persisted value.
+  NSTimeInterval _archiveOverride;
+  BOOL _hasArchiveOverride;
+}
+
++ (instancetype)sampleModel {
+  XNBrowserModel* model = [[XNBrowserModel alloc] init];
+
+  XNSpace* work = [[XNSpace alloc] init];
+  work.name = @"Work";
+  work.emoji = @"💼";
+  [work.tabs addObjectsFromArray:@[
+    [XNTab tabWithTitle:@"imputnet/helium — GitHub"
+                    url:@"https://github.com/imputnet/helium"
+           faviconColor:XNHex(0x24292f, 1)],
+    [XNTab tabWithTitle:@"Figma — Xenon Browser UI"
+                    url:@"https://www.figma.com/design/xenon"
+           faviconColor:XNHex(0xa259ff, 1)],
+    [XNTab tabWithTitle:@"Liquid Glass — Apple Developer"
+                    url:@"https://developer.apple.com/design/liquid-glass"
+           faviconColor:XNHex(0x0a84ff, 1)],
+    [XNTab tabWithTitle:@"Chromium Code Search"
+                    url:@"https://source.chromium.org/chromium"
+           faviconColor:XNHex(0x4285f4, 1)],
+    [XNTab tabWithTitle:@"Hacker News"
+                    url:@"https://news.ycombinator.com"
+           faviconColor:XNHex(0xff6600, 1)],
+    [XNTab tabWithTitle:@"YouTube"
+                    url:@"https://www.youtube.com"
+           faviconColor:XNHex(0xff0000, 1)],
+  ]];
+  work.tabs[0].bookmarked = YES;
+  work.tabs[0].pinned = YES;
+  work.tabs[1].pinned = YES;
+  [work.tabs[0].backStack addObject:@"https://github.com"];
+  work.activeIndex = 0;
+
+  XNSpace* personal = [[XNSpace alloc] init];
+  personal.name = @"Personal";
+  personal.emoji = @"🏠";
+  [personal.tabs addObjectsFromArray:@[
+    [XNTab tabWithTitle:@"Hacker News"
+                    url:@"https://news.ycombinator.com"
+           faviconColor:XNHex(0xff6600, 1)],
+    [XNTab tabWithTitle:@"YouTube"
+                    url:@"https://www.youtube.com"
+           faviconColor:XNHex(0xff0000, 1)],
+  ]];
+  personal.activeIndex = 0;
+
+  XNSpace* research = [[XNSpace alloc] init];
+  research.name = @"Research";
+  research.emoji = @"🔬";
+  [research.tabs addObject:[XNTab tabWithTitle:@"Chromium Code Search"
+                                           url:@"https://source.chromium.org/chromium"
+                                  faviconColor:XNHex(0x4285f4, 1)]];
+  research.activeIndex = 0;
+
+  [model->_spaces addObjectsFromArray:@[ work, personal, research ]];
+  [model->_favorites addObjectsFromArray:@[
+    [XNTab tabWithTitle:@"Gmail"
+                    url:@"https://mail.google.com"
+           faviconColor:XNHex(0xea4335, 1)],
+    [XNTab tabWithTitle:@"GitHub"
+                    url:@"https://github.com"
+           faviconColor:XNHex(0x24292f, 1)],
+    [XNTab tabWithTitle:@"YouTube"
+                    url:@"https://www.youtube.com"
+           faviconColor:XNHex(0xff0000, 1)],
+    [XNTab tabWithTitle:@"Discord"
+                    url:@"https://discord.com/app"
+           faviconColor:XNHex(0x5865f2, 1)],
+  ]];
+  for (XNTab* fav in model->_favorites) {
+    fav.isFavorite = YES;
+    fav.homeURL = fav.url;
+    fav.homeTitle = fav.title;
+  }
+  return model;
+}
+
++ (instancetype)emptyModel {
+  XNBrowserModel* sample = [self sampleModel];
+  XNBrowserModel* model = [[XNBrowserModel alloc] init];
+  [model->_favorites addObjectsFromArray:sample->_favorites];
+  XNSpace* work = [[XNSpace alloc] init];
+  work.name = @"Work";
+  work.emoji = @"💼";
+  [model->_spaces addObject:work];
+  [work.tabs addObject:[XNTab tabWithTitle:@"New Tab"
+                                       url:XNNewTabURL
+                              faviconColor:XNHex(0x8e8e93, 1)]];
+  work.activeIndex = 0;
+  return model;
+}
+
+- (instancetype)init {
+  if ((self = [super init])) {
+    _spaces = [NSMutableArray array];
+    _favorites = [NSMutableArray array];
+    _archivedTabs = [NSMutableArray array];
+    for (NSString* arg in NSProcessInfo.processInfo.arguments) {
+      if ([arg hasPrefix:@"--archive-after="]) {
+        _archiveOverride = [[arg substringFromIndex:16] doubleValue];
+        _hasArchiveOverride = YES;
+      }
+    }
+    __weak XNBrowserModel* weakSelf = self;
+    [NSTimer scheduledTimerWithTimeInterval:kArchiveCheckSeconds
+                                    repeats:YES
+                                      block:^(NSTimer* timer) {
+                                        if (weakSelf) {
+                                          [weakSelf archiveInactiveTabs];
+                                        } else {
+                                          [timer invalidate];
+                                        }
+                                      }];
+  }
+  return self;
+}
+
+- (NSArray<XNTab*>*)archivedTabs {
+  return _archivedTabs;
+}
+
+- (NSTimeInterval)archiveInterval {
+  if (_hasArchiveOverride) {
+    return _archiveOverride;
+  }
+  NSNumber* stored =
+      [NSUserDefaults.standardUserDefaults objectForKey:kArchiveIntervalDefaultsKey];
+  return stored ? stored.doubleValue : XNArchiveIntervalDefault;
+}
+
+- (void)setArchiveInterval:(NSTimeInterval)interval {
+  _hasArchiveOverride = NO;
+  [NSUserDefaults.standardUserDefaults setDouble:MAX(0, interval)
+                                          forKey:kArchiveIntervalDefaultsKey];
+}
+
+- (void)archiveInactiveTabs {
+  NSTimeInterval interval = self.archiveInterval;
+  if (interval <= 0) {
+    return;
+  }
+  NSDate* cutoff = [NSDate dateWithTimeIntervalSinceNow:-interval];
+  XNTab* active = [self spaceActiveTab];
+  NSMutableArray<XNTab*>* archived = [NSMutableArray array];
+  for (XNSpace* space in _spaces) {
+    NSIndexSet* stale = [space.tabs indexesOfObjectsPassingTest:^BOOL(
+                             XNTab* tab, NSUInteger, BOOL*) {
+      return !tab.pinned && tab != active &&
+             [tab.lastActiveDate compare:cutoff] == NSOrderedAscending;
+    }];
+    if (stale.count == 0) {
+      continue;
+    }
+    // Keep the space's active tab selected (or its neighbour, when the
+    // active tab of a background space is itself archived).
+    NSInteger oldActive = space.activeIndex;
+    NSInteger removedBefore =
+        oldActive < 0 ? 0 : [stale countOfIndexesInRange:NSMakeRange(0, oldActive)];
+    BOOL activeSurvives = oldActive >= 0 && ![stale containsIndex:oldActive];
+    [archived addObjectsFromArray:[space.tabs objectsAtIndexes:stale]];
+    [space.tabs removeObjectsAtIndexes:stale];
+    NSInteger count = space.tabs.count;
+    if (count == 0 || oldActive < 0) {
+      space.activeIndex = -1;
+    } else {
+      NSInteger next = oldActive - removedBefore;
+      space.activeIndex = activeSurvives ? next : MIN(next, count - 1);
+    }
+  }
+  if (archived.count == 0) {
+    return;
+  }
+  [archived sortUsingComparator:^NSComparisonResult(XNTab* a, XNTab* b) {
+    return [b.lastActiveDate compare:a.lastActiveDate];
+  }];
+  [_archivedTabs replaceObjectsInRange:NSMakeRange(0, 0)
+                  withObjectsFromArray:archived];
+  if (_archivedTabs.count > kMaxArchivedTabs) {
+    [_archivedTabs removeObjectsInRange:NSMakeRange(
+                                            kMaxArchivedTabs,
+                                            _archivedTabs.count - kMaxArchivedTabs)];
+  }
+  [self notify];
+}
+
+- (void)restoreArchivedTabAtIndex:(NSInteger)index {
+  if (index < 0 || index >= (NSInteger)_archivedTabs.count) {
+    return;
+  }
+  XNTab* tab = _archivedTabs[index];
+  [_archivedTabs removeObjectAtIndex:index];
+  XNSpace* space = self.currentSpace;
+  [space.tabs addObject:tab];
+  space.activeIndex = space.tabs.count - 1;
+  _selectedFavorite = nil;
+  [self notify];
+}
+
+- (NSArray<XNSpace*>*)spaces {
+  return _spaces;
+}
+
+- (NSArray<XNTab*>*)favorites {
+  return _favorites;
+}
+
+- (XNSpace*)currentSpace {
+  return _spaces[_currentSpaceIndex];
+}
+
+- (XNTab*)selectedFavorite {
+  return _selectedFavorite;
+}
+
+- (XNTab*)spaceActiveTab {
+  XNSpace* space = self.currentSpace;
+  if (space.activeIndex < 0 || space.activeIndex >= (NSInteger)space.tabs.count) {
+    return nil;
+  }
+  return space.tabs[space.activeIndex];
+}
+
+- (XNTab*)activeTab {
+  if (_selectedFavorite) {
+    return _selectedFavorite;
+  }
+  return [self spaceActiveTab];
+}
+
+- (void)notify {
+  // Every change that can move the active tab funnels through here.
+  XNTab* active = self.activeTab;
+  if (active != _trackedActive) {
+    NSDate* now = [NSDate date];
+    _trackedActive.lastActiveDate = now;
+    active.lastActiveDate = now;
+    _trackedActive = active;
+  }
+  [NSNotificationCenter.defaultCenter
+      postNotificationName:XNBrowserModelDidChangeNotification
+                    object:self];
+}
+
+#pragma mark Spaces
+
+- (void)selectSpaceAtIndex:(NSInteger)index {
+  if (index < 0 || index >= (NSInteger)_spaces.count ||
+      index == _currentSpaceIndex) {
+    return;
+  }
+  _currentSpaceIndex = index;
+  [self notify];
+}
+
+- (void)addSpaceNamed:(NSString*)name {
+  [self addSpaceNamed:name emoji:@"✨"];
+}
+
+- (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji {
+  XNSpace* space = [[XNSpace alloc] init];
+  space.name = name;
+  space.emoji = emoji.length ? emoji : @"✨";
+  [_spaces addObject:space];
+  _currentSpaceIndex = _spaces.count - 1;
+  [self addNewTabWithURL:nil];
+}
+
+#pragma mark Tabs
+
+- (void)selectTabAtIndex:(NSInteger)index {
+  XNSpace* space = self.currentSpace;
+  if (index < 0 || index >= (NSInteger)space.tabs.count) {
+    return;
+  }
+  if (index == space.activeIndex && !_selectedFavorite) {
+    return;
+  }
+  _selectedFavorite = nil;
+  space.activeIndex = index;
+  [self notify];
+}
+
+- (void)selectNextTab {
+  XNSpace* space = self.currentSpace;
+  if (space.tabs.count < 2) {
+    return;
+  }
+  [self selectTabAtIndex:(space.activeIndex + 1) % space.tabs.count];
+}
+
+- (void)selectPreviousTab {
+  XNSpace* space = self.currentSpace;
+  if (space.tabs.count < 2) {
+    return;
+  }
+  NSInteger n = space.tabs.count;
+  [self selectTabAtIndex:(space.activeIndex - 1 + n) % n];
+}
+
+- (XNTab*)addNewTabWithURL:(NSString*)url {
+  XNTab* tab;
+  if (url) {
+    tab = [XNTab tabWithTitle:TitleForURL(url)
+                          url:url
+                 faviconColor:ColorForHost([NSURL URLWithString:url].host ?: url)];
+  } else {
+    tab = [XNTab tabWithTitle:@"New Tab"
+                          url:XNNewTabURL
+                 faviconColor:XNHex(0x8e8e93, 1)];
+  }
+  XNSpace* space = self.currentSpace;
+  NSInteger insertAt = space.tabs.count;
+  [space.tabs insertObject:tab atIndex:insertAt];
+  space.activeIndex = insertAt;
+  _selectedFavorite = nil;
+  [self notify];
+  return tab;
+}
+
+- (void)closeTabAtIndex:(NSInteger)index {
+  XNSpace* space = self.currentSpace;
+  if (index < 0 || index >= (NSInteger)space.tabs.count) {
+    return;
+  }
+  [space.tabs removeObjectAtIndex:index];
+  if (space.tabs.count == 0) {
+    space.activeIndex = -1;
+  } else if (index < space.activeIndex ||
+             space.activeIndex >= (NSInteger)space.tabs.count) {
+    space.activeIndex = MAX(0, space.activeIndex - 1);
+  }
+  [self notify];
+}
+
+- (void)closeOtherTabsExceptIndex:(NSInteger)index {
+  XNSpace* space = self.currentSpace;
+  if (index < 0 || index >= (NSInteger)space.tabs.count) {
+    return;
+  }
+  XNTab* keep = space.tabs[index];
+  NSIndexSet* kept = [space.tabs indexesOfObjectsPassingTest:^BOOL(
+                          XNTab* tab, NSUInteger, BOOL*) {
+    return tab == keep || tab.pinned;
+  }];
+  [space.tabs setArray:[space.tabs objectsAtIndexes:kept]];
+  space.activeIndex = [space.tabs indexOfObject:keep];
+  _selectedFavorite = nil;
+  [self notify];
+}
+
+- (void)duplicateTabAtIndex:(NSInteger)index {
+  XNSpace* space = self.currentSpace;
+  if (index < 0 || index >= (NSInteger)space.tabs.count) {
+    return;
+  }
+  XNTab* source = space.tabs[index];
+  XNTab* copy = [source copyTab];
+  // The copy is unpinned, so it lands at the start of the unpinned section
+  // when its source is pinned.
+  NSInteger at = source.pinned ? space.pinnedCount : index + 1;
+  [space.tabs insertObject:copy atIndex:at];
+  space.activeIndex = at;
+  _selectedFavorite = nil;
+  [self notify];
+}
+
+- (void)moveTabAtIndex:(NSInteger)from toIndex:(NSInteger)to {
+  XNSpace* space = self.currentSpace;
+  NSInteger n = space.tabs.count;
+  if (from < 0 || from >= n) {
+    return;
+  }
+  XNTab* tab = space.tabs[from];
+  // Tabs never cross the pinned / unpinned boundary.
+  NSInteger pinned = space.pinnedCount;
+  to = tab.pinned ? MIN(MAX(to, 0), pinned - 1) : MIN(MAX(to, pinned), n - 1);
+  if (from == to) {
+    return;
+  }
+  XNTab* active = [self spaceActiveTab];
+  [space.tabs removeObjectAtIndex:from];
+  [space.tabs insertObject:tab atIndex:to];
+  space.activeIndex = [space.tabs indexOfObject:active];
+  [self notify];
+}
+
+- (void)moveTab:(XNTab*)tab
+        toSpace:(NSInteger)spaceIndex
+          index:(NSInteger)index
+         pinned:(BOOL)pinned {
+  if (!tab || spaceIndex < 0 || spaceIndex >= (NSInteger)_spaces.count) {
+    return;
+  }
+  XNSpace* src = nil;
+  NSUInteger from = NSNotFound;
+  for (XNSpace* s in _spaces) {
+    from = [s.tabs indexOfObjectIdenticalTo:tab];
+    if (from != NSNotFound) {
+      src = s;
+      break;
+    }
+  }
+  if (!src) {
+    return;
+  }
+  XNSpace* dst = _spaces[spaceIndex];
+  XNTab* (^activeOf)(XNSpace*) = ^XNTab*(XNSpace* s) {
+    return s.activeIndex >= 0 && s.activeIndex < (NSInteger)s.tabs.count
+               ? s.tabs[s.activeIndex]
+               : nil;
+  };
+  XNTab* srcActive = activeOf(src);
+  [src.tabs removeObjectAtIndex:from];
+  tab.pinned = pinned;
+  NSInteger pinnedCount = dst.pinnedCount;
+  NSInteger n = dst.tabs.count;
+  index = pinned ? MIN(MAX(index, 0), pinnedCount)
+                 : MIN(MAX(index, pinnedCount), n);
+  [dst.tabs insertObject:tab atIndex:index];
+  if (src == dst) {
+    src.activeIndex =
+        srcActive ? (NSInteger)[src.tabs indexOfObjectIdenticalTo:srcActive] : -1;
+  } else {
+    NSInteger left = src.tabs.count;
+    if (srcActive == tab || !srcActive) {
+      src.activeIndex = left ? MIN((NSInteger)from, left - 1) : -1;
+    } else {
+      src.activeIndex = [src.tabs indexOfObjectIdenticalTo:srcActive];
+    }
+    dst.activeIndex = index;
+    _currentSpaceIndex = spaceIndex;
+    _selectedFavorite = nil;
+  }
+  [self notify];
+}
+
+- (void)selectFavorite:(XNTab*)favorite {
+  if (![_favorites containsObject:favorite] || favorite == _selectedFavorite) {
+    return;
+  }
+  _selectedFavorite = favorite;
+  [self notify];
+}
+
+- (void)closeSelectedFavorite {
+  XNTab* fav = _selectedFavorite;
+  if (!fav) {
+    return;
+  }
+  fav.url = fav.homeURL ?: fav.url;
+  fav.title = fav.homeTitle ?: fav.title;
+  fav.loading = NO;
+  fav.bookmarked = NO;
+  [fav.backStack removeAllObjects];
+  [fav.forwardStack removeAllObjects];
+  _selectedFavorite = nil;
+  [self notify];
+}
+
+- (void)togglePinAtIndex:(NSInteger)index {
+  XNSpace* space = self.currentSpace;
+  if (index < 0 || index >= (NSInteger)space.tabs.count) {
+    return;
+  }
+  XNTab* active = [self spaceActiveTab];
+  XNTab* tab = space.tabs[index];
+  [space.tabs removeObjectAtIndex:index];
+  tab.pinned = !tab.pinned;
+  // After removal, |pinnedCount| is both the end of the pinned section and
+  // the start of the unpinned one.
+  [space.tabs insertObject:tab atIndex:space.pinnedCount];
+  space.activeIndex = active ? [space.tabs indexOfObject:active] : -1;
+  [self notify];
+}
+
+#pragma mark Navigation
+
+- (void)startFakeLoadForTab:(XNTab*)tab {
+  tab.loading = YES;
+  __weak XNBrowserModel* weakSelf = self;
+  __weak XNTab* weakTab = tab;
+  dispatch_after(
+      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kFakeLoadSeconds * NSEC_PER_SEC)),
+      dispatch_get_main_queue(), ^{
+        XNTab* t = weakTab;
+        if (t && t.loading) {
+          t.loading = NO;
+          [weakSelf notify];
+        }
+      });
+}
+
+- (NSArray<XNHistoryEntry*>*)history {
+  return _history ?: @[];
+}
+
+- (void)recordVisit:(NSString*)url title:(NSString*)title color:(NSColor*)color {
+  if ([url isEqualToString:XNNewTabURL]) {
+    return;
+  }
+  if (!_history) {
+    _history = [NSMutableArray array];
+  }
+  for (XNHistoryEntry* e in [_history copy]) {
+    if ([e.url isEqualToString:url]) {
+      [_history removeObject:e];
+    }
+  }
+  XNHistoryEntry* entry = [[XNHistoryEntry alloc] init];
+  entry.url = url;
+  entry.title = title;
+  entry.date = [NSDate date];
+  entry.faviconColor = color;
+  [_history insertObject:entry atIndex:0];
+  while (_history.count > 200) {
+    [_history removeLastObject];
+  }
+}
+
+- (void)selectTab:(XNTab*)tab {
+  if ([_favorites containsObject:tab]) {
+    [self selectFavorite:tab];
+    return;
+  }
+  for (NSUInteger s = 0; s < _spaces.count; ++s) {
+    NSUInteger i = [_spaces[s].tabs indexOfObject:tab];
+    if (i != NSNotFound) {
+      _currentSpaceIndex = s;
+      _selectedFavorite = nil;
+      _spaces[s].activeIndex = i;
+      [self notify];
+      return;
+    }
+  }
+}
+
+- (void)loadURL:(NSString*)url intoTab:(XNTab*)tab {
+  tab.url = url;
+  tab.title = TitleForURL(url);
+  [self recordVisit:url
+              title:tab.title
+              color:ColorForHost([NSURL URLWithString:url].host ?: url)];
+  NSString* host = [NSURL URLWithString:url].host ?: url;
+  if (!tab.isFavorite) {  // A favorite tile keeps its icon.
+    tab.faviconColor = ColorForHost(host);
+  }
+  tab.bookmarked = NO;
+  [self startFakeLoadForTab:tab];
+}
+
+- (void)navigateActiveTabTo:(NSString*)input {
+  XNTab* tab = self.activeTab;
+  NSString* url = NormalizeInput(input);
+  if (!url) {
+    return;
+  }
+  if (!tab) {
+    tab = [self addNewTabWithURL:nil];
+  }
+  if (!tab.isNewTabPage) {
+    [tab.backStack addObject:tab.url];
+  }
+  [tab.forwardStack removeAllObjects];
+  [self loadURL:url intoTab:tab];
+  [self notify];
+}
+
+- (void)goBack {
+  XNTab* tab = self.activeTab;
+  if (!tab.backStack.count) {
+    return;
+  }
+  [tab.forwardStack addObject:tab.url];
+  NSString* url = tab.backStack.lastObject;
+  [tab.backStack removeLastObject];
+  [self loadURL:url intoTab:tab];
+  [self notify];
+}
+
+- (void)goForward {
+  XNTab* tab = self.activeTab;
+  if (!tab.forwardStack.count) {
+    return;
+  }
+  [tab.backStack addObject:tab.url];
+  NSString* url = tab.forwardStack.lastObject;
+  [tab.forwardStack removeLastObject];
+  [self loadURL:url intoTab:tab];
+  [self notify];
+}
+
+- (void)reload {
+  XNTab* tab = self.activeTab;
+  if (!tab || tab.isNewTabPage) {
+    return;
+  }
+  [self startFakeLoadForTab:tab];
+  [self notify];
+}
+
+- (void)stopLoading {
+  XNTab* tab = self.activeTab;
+  if (!tab.loading) {
+    return;
+  }
+  tab.loading = NO;
+  [self notify];
+}
+
+- (void)togglePinOnActiveTab {
+  if (!_selectedFavorite && self.activeTab) {
+    [self togglePinAtIndex:self.currentSpace.activeIndex];
+  }
+}
+
+- (void)toggleBookmarkOnActiveTab {
+  XNTab* tab = self.activeTab;
+  if (!tab || tab.isNewTabPage) {
+    return;
+  }
+  tab.bookmarked = !tab.bookmarked;
+  [self notify];
+}
+
+@end

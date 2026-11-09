@@ -1,0 +1,32 @@
+# Xenon: native AppKit browser UI. Not referenced from any other target yet.
+source_set("xenon") {
+  sources = [
+    "xn_browser_model.h",
+    "xn_browser_model.mm",
+    "xn_browser_window_controller.h",
+    "xn_browser_window_controller.mm",
+    "xn_command_bar.h",
+    "xn_command_bar.mm",
+    "xn_commands.h",
+    "xn_commands.mm",
+    "xn_controls.h",
+    "xn_controls.mm",
+    "xn_dialogs.h",
+    "xn_dialogs.mm",
+    "xn_mock_page_view.h",
+    "xn_mock_page_view.mm",
+    "xn_sidebar_view.h",
+    "xn_sidebar_view.mm",
+    "xn_theme.h",
+    "xn_theme.mm",
+    "xn_toolbar_bubble_view.h",
+    "xn_toolbar_bubble_view.mm",
+    "xn_views.h",
+    "xn_views.mm",
+  ]
+  frameworks = [
+    "AppKit.framework",
+    "QuartzCore.framework",
+  ]
+  configs += [ "//build/config/compiler:enable_arc" ]
+}

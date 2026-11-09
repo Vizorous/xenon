@@ -1,0 +1,864 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+
+#import "chrome/browser/ui/cocoa/xenon/xn_views.h"
+
+#import <QuartzCore/QuartzCore.h>
+
+#include <cmath>
+
+#import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+
+void XNActivate(NSArray<NSLayoutConstraint*>* constraints) {
+  [NSLayoutConstraint activateConstraints:constraints];
+}
+
+void XNPinEdges(NSView* view, NSView* container, NSEdgeInsets insets) {
+  view.translatesAutoresizingMaskIntoConstraints = NO;
+  XNActivate(@[
+    [view.leadingAnchor constraintEqualToAnchor:container.leadingAnchor
+                                       constant:insets.left],
+    [view.trailingAnchor constraintEqualToAnchor:container.trailingAnchor
+                                        constant:-insets.right],
+    [view.topAnchor constraintEqualToAnchor:container.topAnchor
+                                   constant:insets.top],
+    [view.bottomAnchor constraintEqualToAnchor:container.bottomAnchor
+                                      constant:-insets.bottom],
+  ]);
+}
+
+static CATransform3D XNCentredScale(NSView* view, CGFloat scale) {
+  // View layers keep their anchor point at the origin, so scale about the
+  // centre with an explicit matrix.
+  CGFloat cx = NSMidX(view.bounds), cy = NSMidY(view.bounds);
+  return CATransform3DTranslate(
+      CATransform3DScale(CATransform3DMakeTranslation(cx, cy, 0), scale, scale,
+                         1),
+      -cx, -cy, 0);
+}
+
+CFTimeInterval XNPressDuration(XNPressStyle style) {
+  return style == XNPressStyleShrink ? 0.1 : 0.18;
+}
+
+void XNSetPressed(NSView* view, BOOL pressed, XNPressStyle style) {
+  view.wantsLayer = YES;
+  CALayer* layer = view.layer;
+  if (!layer) {
+    return;
+  }
+  // Always start from what is on screen so interrupted presses stay smooth.
+  CALayer* shown = layer.presentationLayer ?: layer;
+  CATransform3D from = shown.transform;
+  CGFloat scale =
+      style == XNPressStyleShrink ? kXNPressedShrinkScale : kXNPressedScale;
+  CATransform3D to =
+      pressed ? XNCentredScale(view, scale) : CATransform3DIdentity;
+  layer.transform = to;
+  CAAnimation* anim;
+  if (pressed) {
+    CABasicAnimation* grow = [CABasicAnimation animationWithKeyPath:@"transform"];
+    grow.fromValue = [NSValue valueWithCATransform3D:from];
+    grow.toValue = [NSValue valueWithCATransform3D:to];
+    grow.duration = XNPressDuration(style);
+    grow.timingFunction =
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    anim = grow;
+  } else {
+    CASpringAnimation* spring =
+        [CASpringAnimation animationWithKeyPath:@"transform"];
+    spring.fromValue = [NSValue valueWithCATransform3D:from];
+    spring.toValue = [NSValue valueWithCATransform3D:to];
+    spring.mass = 1;
+    spring.stiffness = 300;
+    spring.damping = 34;  // ~critically damped (2*sqrt(300) = 34.6).
+    spring.duration = MIN(spring.settlingDuration, 0.35);
+    anim = spring;
+  }
+  [layer addAnimation:anim forKey:@"xn.press"];
+}
+
+void XNSetSize(NSView* view, CGFloat width, CGFloat height) {
+  view.translatesAutoresizingMaskIntoConstraints = NO;
+  NSMutableArray* c = [NSMutableArray array];
+  if (width >= 0) {
+    [c addObject:[view.widthAnchor constraintEqualToConstant:width]];
+  }
+  if (height >= 0) {
+    [c addObject:[view.heightAnchor constraintEqualToConstant:height]];
+  }
+  XNActivate(c);
+}
+
+NSView* XNFlexibleSpacer(void) {
+  NSView* v = [[NSView alloc] init];
+  v.translatesAutoresizingMaskIntoConstraints = NO;
+  [v setContentHuggingPriority:1
+                forOrientation:NSLayoutConstraintOrientationHorizontal];
+  [v setContentHuggingPriority:1
+                forOrientation:NSLayoutConstraintOrientationVertical];
+  [v setContentCompressionResistancePriority:1
+                              forOrientation:
+                                  NSLayoutConstraintOrientationHorizontal];
+  [v setContentCompressionResistancePriority:1
+                              forOrientation:
+                                  NSLayoutConstraintOrientationVertical];
+  return v;
+}
+
+XNBoxView* XNVerticalRule(CGFloat height, NSColor* color) {
+  XNBoxView* rule = [[XNBoxView alloc] init];
+  rule.fillColor = color;
+  XNSetSize(rule, 1, height);
+  return rule;
+}
+
+#pragma mark - XNBoxView
+
+@implementation XNBoxView {
+  NSTrackingArea* _trackingArea;
+  BOOL _mouseDownInside;
+  BOOL _pressShown;
+}
+
+- (void)setPressShown:(BOOL)shown {
+  if (_pressShown == shown) {
+    return;
+  }
+  _pressShown = shown;
+  [CATransaction begin];
+  XNSetPressed(_pressScaleView ?: self, shown, _pressStyle);
+  [self pressShownDidChange:shown];
+  [CATransaction commit];
+}
+
+- (void)pressShownDidChange:(BOOL)shown {
+}
+
+- (void)cancelMouseTracking {
+  _mouseDownInside = NO;
+  [self setPressShown:NO];
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.wantsLayer = YES;
+    self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+  }
+  return self;
+}
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (BOOL)wantsUpdateLayer {
+  return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return _draggable && !_onClick;
+}
+
+// Browsers act on the first click even when the window is inactive.
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  return _onClick != nil;
+}
+
+#define XN_REDRAW_SETTER(Type, name, Name) \
+  -(void)set##Name : (Type)value {         \
+    _##name = value;                       \
+    self.needsDisplay = YES;               \
+  }
+
+XN_REDRAW_SETTER(NSColor*, fillColor, FillColor)
+XN_REDRAW_SETTER(NSColor*, borderColor, BorderColor)
+XN_REDRAW_SETTER(CGFloat, borderWidth, BorderWidth)
+XN_REDRAW_SETTER(CGFloat, cornerRadius, CornerRadius)
+XN_REDRAW_SETTER(BOOL, capsule, Capsule)
+XN_REDRAW_SETTER(BOOL, clipsContent, ClipsContent)
+XN_REDRAW_SETTER(NSColor*, shadowColor, ShadowColor)
+XN_REDRAW_SETTER(CGFloat, shadowRadius, ShadowRadius)
+XN_REDRAW_SETTER(CGFloat, shadowOffsetY, ShadowOffsetY)
+XN_REDRAW_SETTER(NSColor*, hoverFillColor, HoverFillColor)
+
+#undef XN_REDRAW_SETTER
+
+- (void)setFrameSize:(NSSize)newSize {
+  [super setFrameSize:newSize];
+  if (_capsule) {
+    self.needsDisplay = YES;
+  }
+}
+
+- (void)updateLayer {
+  CALayer* layer = self.layer;
+  NSColor* fill = (_hovered && _hoverFillColor) ? _hoverFillColor : _fillColor;
+  layer.backgroundColor = fill.CGColor;
+  layer.borderColor = _borderColor.CGColor;
+  layer.borderWidth = _borderColor ? _borderWidth : 0;
+  layer.cornerRadius =
+      _capsule ? MIN(NSWidth(self.bounds), NSHeight(self.bounds)) / 2
+               : _cornerRadius;
+  layer.cornerCurve = kCACornerCurveContinuous;
+  layer.masksToBounds = _clipsContent;
+  if (_shadowColor && !_clipsContent) {
+    layer.shadowColor = _shadowColor.CGColor;
+    layer.shadowOpacity = 1;
+    layer.shadowRadius = _shadowRadius;
+    // Layer geometry is not flipped: negative y moves the shadow down.
+    layer.shadowOffset = CGSizeMake(0, -_shadowOffsetY);
+  } else {
+    layer.shadowOpacity = 0;
+  }
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (_trackingArea) {
+    [self removeTrackingArea:_trackingArea];
+    _trackingArea = nil;
+  }
+  if (!_hoverFillColor && !_onHoverChanged) {
+    return;
+  }
+  _trackingArea = [[NSTrackingArea alloc]
+      initWithRect:NSZeroRect
+           options:NSTrackingMouseEnteredAndExited |
+                   NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+             owner:self
+          userInfo:nil];
+  [self addTrackingArea:_trackingArea];
+}
+
+- (void)setHovered:(BOOL)hovered {
+  if (_hovered == hovered) {
+    return;
+  }
+  _hovered = hovered;
+  self.needsDisplay = YES;
+  if (_onHoverChanged) {
+    _onHoverChanged(hovered);
+  }
+}
+
+static NSPoint gTestPointer = {NAN, NAN};
+
++ (NSPoint)testPointerLocationInWindow {
+  return gTestPointer;
+}
+
++ (void)setTestPointerLocationInWindow:(NSPoint)point {
+  gTestPointer = point;
+}
+
++ (void)refreshHoverInViewTree:(NSView*)root {
+  if ([root isKindOfClass:XNBoxView.class]) {
+    XNBoxView* box = (XNBoxView*)root;
+    BOOL inside = NO;
+    NSWindow* window = box.window;
+    if (window.isKeyWindow && (box->_hoverFillColor || box->_onHoverChanged)) {
+      NSPoint pointer = std::isnan(gTestPointer.x)
+                            ? window.mouseLocationOutsideOfEventStream
+                            : gTestPointer;
+      NSPoint p = [box convertPoint:pointer fromView:nil];
+      // visibleRect can extend past the view's own bounds when an ancestor
+      // clip view is scrolled (every row then claimed the pointer).
+      inside = NSPointInRect(p, NSIntersectionRect(box.visibleRect, box.bounds));
+    }
+    [box setHovered:inside];
+  }
+  for (NSView* sub in root.subviews) {
+    [self refreshHoverInViewTree:sub];
+  }
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  [self setHovered:YES];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  [self setHovered:NO];
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  [self updateTrackingAreas];
+  if (!self.window) {
+    [self setHovered:NO];
+  }
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  if (!_onClick) {
+    [super mouseDown:event];
+    return;
+  }
+  _mouseDownInside = YES;
+  if (_pressEffect) {
+    [self setPressShown:YES];
+  }
+}
+
+- (void)mouseDragged:(NSEvent*)event {
+  if (!_onClick || !_mouseDownInside) {
+    [super mouseDragged:event];
+    return;
+  }
+  NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+  if (_pressEffect) {
+    [self setPressShown:NSPointInRect(p, self.bounds)];
+  }
+}
+
+- (void)mouseUp:(NSEvent*)event {
+  if (!_onClick) {
+    [super mouseUp:event];
+    return;
+  }
+  NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+  BOOL fire = _mouseDownInside && NSPointInRect(p, self.bounds);
+  if (!_mouseDownInside && !_pressShown) {
+    return;  // Tracking was cancelled (see -cancelMouseTracking).
+  }
+  _mouseDownInside = NO;
+  // Select first so the glass that bloomed on press is kept, not faded out.
+  if (fire) {
+    _onClick(event);
+  }
+  [self setPressShown:NO];
+}
+
+@end
+
+#pragma mark - XNFlippedView
+
+@implementation XNFlippedView
+- (BOOL)isFlipped {
+  return YES;
+}
+@end
+
+#pragma mark - XNGlassView
+
+@implementation XNGlassView {
+  NSView* _effect;  // NSGlassEffectView or NSVisualEffectView.
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.wantsLayer = YES;
+    if (@available(macOS 26.0, *)) {
+      NSGlassEffectView* glass =
+          [[NSGlassEffectView alloc] initWithFrame:self.bounds];
+      glass.style = NSGlassEffectViewStyleRegular;
+      _effect = glass;
+    } else {
+      NSVisualEffectView* vev =
+          [[NSVisualEffectView alloc] initWithFrame:self.bounds];
+      vev.material = NSVisualEffectMaterialPopover;
+      vev.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+      vev.state = NSVisualEffectStateActive;
+      vev.wantsLayer = YES;
+      vev.layer.masksToBounds = YES;
+      vev.layer.cornerCurve = kCACornerCurveContinuous;
+      _effect = vev;
+    }
+    _effect.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self addSubview:_effect];
+  }
+  return self;
+}
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (NSView*)effectView {
+  return _effect;
+}
+
+- (NSView*)hitTest:(NSPoint)point {
+  return _passthrough ? nil : [super hitTest:point];
+}
+
+- (void)setCornerRadius:(CGFloat)cornerRadius {
+  _cornerRadius = cornerRadius;
+  if (@available(macOS 26.0, *)) {
+    ((NSGlassEffectView*)_effect).cornerRadius = cornerRadius;
+  } else {
+    _effect.layer.cornerRadius = cornerRadius;
+  }
+}
+
+- (void)setTintColor:(NSColor*)tintColor {
+  _tintColor = tintColor;
+  if (@available(macOS 26.0, *)) {
+    ((NSGlassEffectView*)_effect).tintColor = tintColor;
+  }
+}
+
+- (void)setContentView:(NSView*)contentView {
+  if (_contentView == contentView) {
+    return;
+  }
+  [_contentView removeFromSuperview];
+  _contentView = contentView;
+  if (!contentView) {
+    return;
+  }
+  contentView.translatesAutoresizingMaskIntoConstraints = YES;
+  contentView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  contentView.frame = self.bounds;
+  if (@available(macOS 26.0, *)) {
+    ((NSGlassEffectView*)_effect).contentView = contentView;
+  } else {
+    [_effect addSubview:contentView];
+  }
+}
+
+- (void)layout {
+  [super layout];
+  _effect.frame = self.bounds;
+  _contentView.frame = _contentView.superview.bounds;
+}
+
+@end
+
+#pragma mark - XNSelectableBoxView
+
+BOOL XNLiquidGlassAvailable(void) {
+  if (@available(macOS 26.0, *)) {
+    return YES;
+  }
+  return NO;
+}
+
+@implementation XNSelectableBoxView {
+  XNGlassView* _glass;
+  BOOL _glassPressed;
+}
+
++ (BOOL)usesGlassSelection {
+  return XNLiquidGlassAvailable();
+}
+
+- (XNGlassView*)ensureGlass {
+  if (!_glass && XNSelectableBoxView.usesGlassSelection) {
+    _glass = [[XNGlassView alloc] initWithFrame:self.bounds];
+    _glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _glass.passthrough = YES;
+    _glass.cornerRadius = self.cornerRadius;
+    _glass.tintColor = _selectedTint;
+    _glass.hidden = YES;
+    [self addSubview:_glass positioned:NSWindowBelow relativeTo:nil];
+  }
+  return _glass;
+}
+
+- (NSView*)selectionView {
+  return _glass;
+}
+
+// Fades the highlight layer from |from| to |to|.
+static void XNFadeLayer(CALayer* layer, float from, float to,
+                        CFTimeInterval duration) {
+  layer.opacity = to;
+  CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  a.fromValue = @(from);
+  a.toValue = @(to);
+  a.duration = duration;
+  a.timingFunction =
+      [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+  [layer addAnimation:a forKey:@"xn.fade"];
+}
+
+static float XNShownOpacity(CALayer* layer) {
+  return (layer.presentationLayer ?: layer).opacity;
+}
+
+// Shows the glass and fades it to 1 from what is on screen (0 when it was
+// hidden). No-op when it is already heading to 1.
+- (void)bloomGlassWithDuration:(CFTimeInterval)duration {
+  [self ensureGlass];
+  if (!_glass) {
+    return;
+  }
+  _glass.wantsLayer = YES;
+  BOOL wasHidden = _glass.hidden;
+  _glass.hidden = NO;
+  CALayer* layer = _glass.layer;
+  if (!wasHidden && layer.opacity == 1) {
+    return;
+  }
+  XNFadeLayer(layer, wasHidden ? 0 : XNShownOpacity(layer), 1, duration);
+}
+
+- (void)fadeOutGlassWithDuration:(CFTimeInterval)duration {
+  if (!_glass || _glass.hidden) {
+    return;
+  }
+  _glass.wantsLayer = YES;
+  XNFadeLayer(_glass.layer, XNShownOpacity(_glass.layer), 0, duration);
+  __weak XNSelectableBoxView* weakSelf = self;
+  [NSTimer scheduledTimerWithTimeInterval:duration + 0.02
+                                   repeats:NO
+                                     block:^(NSTimer* timer) {
+    XNSelectableBoxView* s = weakSelf;
+    if (s && !s->_selected && !s->_glassPressed) {
+      s->_glass.hidden = YES;
+    }
+  }];
+}
+
+- (void)pressShownDidChange:(BOOL)shown {
+  if (!_glassOnPress || !self.window ||
+      !XNSelectableBoxView.usesGlassSelection) {
+    return;
+  }
+  _glassPressed = shown;
+  CFTimeInterval d = XNPressDuration(self.pressStyle);
+  if (shown) {
+    [self bloomGlassWithDuration:d];
+  } else if (!_selected) {
+    [self fadeOutGlassWithDuration:d];
+  }
+}
+
+- (void)setSelected:(BOOL)selected {
+  BOOL changed = _selected != selected;
+  _selected = selected;
+  if (!changed && self.window) {
+    return;  // Never disturb an in-flight fade.
+  }
+  if (!self.window) {
+    // Initial state / offscreen: no animation.
+    if (selected) {
+      [self ensureGlass];
+    }
+    _glass.hidden = !selected;
+    _glass.wantsLayer = YES;
+    [_glass.layer removeAnimationForKey:@"xn.fade"];
+    _glass.layer.opacity = 1;
+    return;
+  }
+  if (!XNSelectableBoxView.usesGlassSelection) {
+    // Flat fill fallback: cross-fade the redrawn fill.
+    CATransition* t = [CATransition animation];
+    t.type = kCATransitionFade;
+    t.duration = selected ? 0.2 : 0.15;
+    t.timingFunction =
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [self.layer addAnimation:t forKey:@"xn.selfade"];
+    return;
+  }
+  if (selected) {
+    [self bloomGlassWithDuration:0.2];
+  } else if (!_glassPressed) {
+    [self fadeOutGlassWithDuration:0.15];
+  }
+}
+
+- (void)fadeInSelection {
+  if (!_selected) {
+    return;
+  }
+  if (!XNSelectableBoxView.usesGlassSelection) {
+    CATransition* t = [CATransition animation];
+    t.type = kCATransitionFade;
+    t.duration = 0.2;
+    t.timingFunction =
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [self.layer addAnimation:t forKey:@"xn.selfade"];
+    return;
+  }
+  [self ensureGlass];
+  _glass.wantsLayer = YES;
+  _glass.hidden = NO;
+  XNFadeLayer(_glass.layer, 0, 1, 0.2);
+}
+
+- (void)setCornerRadius:(CGFloat)cornerRadius {
+  [super setCornerRadius:cornerRadius];
+  _glass.cornerRadius = cornerRadius;
+}
+
+- (void)setSelectedTint:(NSColor*)tint {
+  _selectedTint = tint;
+  _glass.tintColor = tint;
+}
+
+@end
+
+#pragma mark - XNFadingLabel
+
+@implementation XNFadingLabel {
+  NSTextField* _label;
+  CAGradientLayer* _mask;
+}
+
+- (instancetype)initWithText:(NSString*)text
+                        font:(NSFont*)font
+                       color:(NSColor*)color {
+  if ((self = [super initWithFrame:NSZeroRect])) {
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    self.wantsLayer = YES;
+    self.layer.masksToBounds = YES;
+    _fadeLength = 24;
+    _label = [NSTextField labelWithString:text];
+    _label.font = font;
+    _label.textColor = color;
+    _label.lineBreakMode = NSLineBreakByClipping;
+    _label.translatesAutoresizingMaskIntoConstraints = YES;
+    [self addSubview:_label];
+    [self setContentHuggingPriority:1
+                     forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [self setContentCompressionResistancePriority:1
+                                   forOrientation:
+                                       NSLayoutConstraintOrientationHorizontal];
+  }
+  return self;
+}
+
+- (NSSize)intrinsicContentSize {
+  return NSMakeSize(NSViewNoIntrinsicMetric, ceil(_label.intrinsicContentSize.height));
+}
+
+- (NSString*)stringValue {
+  return _label.stringValue;
+}
+
+- (void)setStringValue:(NSString*)value {
+  if ([_label.stringValue isEqualToString:value]) {
+    return;
+  }
+  _label.stringValue = value;
+  self.needsLayout = YES;
+}
+
+- (NSFont*)font {
+  return _label.font;
+}
+
+- (void)setFont:(NSFont*)font {
+  _label.font = font;
+  [self invalidateIntrinsicContentSize];
+  self.needsLayout = YES;
+}
+
+- (NSColor*)textColor {
+  return _label.textColor;
+}
+
+- (void)setTextColor:(NSColor*)color {
+  _label.textColor = color;
+}
+
+// Clicks on a row's title should work on an inactive window too, like the
+// row itself (the plain NSView default would swallow the first click).
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  return [self.superview acceptsFirstMouse:event];
+}
+
+- (void)setFadeLength:(CGFloat)length {
+  _fadeLength = length;
+  self.needsLayout = YES;
+}
+
+- (void)layout {
+  [super layout];
+  NSSize text = _label.intrinsicContentSize;
+  CGFloat w = NSWidth(self.bounds);
+  CGFloat h = NSHeight(self.bounds);
+  // Allow ~2pt for glyph overhang / right side bearing past the measured width.
+  _label.frame = NSMakeRect(0, round((h - text.height) / 2), ceil(text.width) + 2,
+                            ceil(text.height));
+  _fading = ceil(text.width) > w + 0.5 && w > 0;
+  // Only clip (and fade) when the text truly overflows; otherwise let the last
+  // glyph's overhang draw.
+  self.layer.masksToBounds = _fading;
+
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  if (!_fading) {
+    self.layer.mask = nil;
+  } else {
+    if (!_mask) {
+      _mask = [CAGradientLayer layer];
+      _mask.startPoint = CGPointMake(0, 0.5);
+      _mask.endPoint = CGPointMake(1, 0.5);
+      _mask.colors = @[
+        (id)NSColor.blackColor.CGColor, (id)NSColor.blackColor.CGColor,
+        (id)NSColor.clearColor.CGColor
+      ];
+    }
+    CGFloat start = MAX(0, (w - _fadeLength) / w);
+    _mask.locations = @[ @0, @(start), @1 ];
+    _mask.frame = self.bounds;
+    self.layer.mask = _mask;
+  }
+  [CATransaction commit];
+}
+
+@end
+
+#pragma mark - XNIconButton
+
+@implementation XNIconButton {
+  NSTrackingArea* _trackingArea;
+  BOOL _hovered;
+}
+
++ (instancetype)buttonWithSymbol:(NSString*)symbol
+                       pointSize:(CGFloat)pointSize
+                           alpha:(CGFloat)alpha
+                          target:(id)target
+                          action:(SEL)action {
+  XNIconButton* button = [[self alloc] initWithFrame:NSZeroRect];
+  [button setSymbol:symbol pointSize:pointSize];
+  button.enabledTint = [XNTheme textWithAlpha:alpha];
+  button.target = target;
+  button.action = action;
+  button.toolTip = symbol;
+  return button;
+}
+
++ (instancetype)buttonWithImage:(NSImage*)image
+                         target:(id)target
+                         action:(SEL)action {
+  XNIconButton* button = [[self alloc] initWithFrame:NSZeroRect];
+  button.image = image;
+  button.target = target;
+  button.action = action;
+  return button;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.bordered = NO;
+    self.title = @"";
+    self.imagePosition = NSImageOnly;
+    self.imageScaling = NSImageScaleNone;
+    [self setButtonType:NSButtonTypeMomentaryChange];
+    self.wantsLayer = YES;
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    _diameter = 32;
+    _enabledTint = [XNTheme textWithAlpha:0.75];
+    _disabledTint = [XNTheme textWithAlpha:0.35];
+    self.contentTintColor = _enabledTint;
+    XNActivate(@[
+      [self.widthAnchor constraintEqualToConstant:32],
+      [self.heightAnchor constraintEqualToConstant:32],
+    ]);
+  }
+  return self;
+}
+
+- (void)setDiameter:(CGFloat)diameter {
+  _diameter = diameter;
+  for (NSLayoutConstraint* c in self.constraints) {
+    if (c.firstItem == self && !c.secondItem &&
+        (c.firstAttribute == NSLayoutAttributeWidth ||
+         c.firstAttribute == NSLayoutAttributeHeight)) {
+      c.constant = diameter;
+    }
+  }
+}
+
+- (void)setSymbol:(NSString*)symbol pointSize:(CGFloat)pointSize {
+  NSImage* image = [XNTheme symbol:symbol
+                         pointSize:pointSize
+                            weight:NSFontWeightMedium];
+  [image setTemplate:YES];
+  self.image = image;
+}
+
+- (void)setEnabledTint:(NSColor*)tint {
+  _enabledTint = tint;
+  [self refreshTint];
+}
+
+- (void)setDisabledTint:(NSColor*)tint {
+  _disabledTint = tint;
+  [self refreshTint];
+}
+
+- (void)setEnabled:(BOOL)enabled {
+  [super setEnabled:enabled];
+  if (!enabled) {
+    _hovered = NO;
+  }
+  [self refreshTint];
+  self.needsDisplay = YES;
+}
+
+- (void)refreshTint {
+  self.contentTintColor = self.enabled ? _enabledTint : _disabledTint;
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (_trackingArea) {
+    [self removeTrackingArea:_trackingArea];
+  }
+  _trackingArea = [[NSTrackingArea alloc]
+      initWithRect:NSZeroRect
+           options:NSTrackingMouseEnteredAndExited |
+                   NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+             owner:self
+          userInfo:nil];
+  [self addTrackingArea:_trackingArea];
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  _hovered = self.enabled;
+  self.needsDisplay = YES;
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  _hovered = NO;
+  self.needsDisplay = YES;
+}
+
+- (void)setSquircleRadius:(CGFloat)radius {
+  _squircleRadius = radius;
+  [self updatePill];
+}
+
+- (void)updatePill {
+  if (_squircleRadius <= 0) {
+    self.layer.backgroundColor = nil;
+    return;
+  }
+  self.layer.cornerRadius = _squircleRadius;
+  self.layer.cornerCurve = kCACornerCurveContinuous;
+  NSColor* fill = nil;
+  if (self.cell.highlighted) {
+    fill = [XNTheme textWithAlpha:0.12];
+  } else if (_hovered) {
+    fill = [XNTheme iconHoverFill];
+  }
+  self.layer.backgroundColor = fill ? fill.CGColor : nil;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  [self updatePill];
+  if (_hovered || self.cell.highlighted) {
+    NSColor* fill = [XNTheme iconHoverFill];
+    if (self.cell.highlighted) {
+      fill = [XNTheme textWithAlpha:0.12];
+    }
+    [fill setFill];
+    NSRect r = self.bounds;
+    if (_squircleRadius > 0) {
+      // Drawn by the layer (continuous corners); see -updatePill.
+    } else {
+      CGFloat radius = MIN(NSWidth(r), NSHeight(r)) / 2;
+      [[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius]
+          fill];
+    }
+  }
+  [super drawRect:dirtyRect];
+}
+
+@end

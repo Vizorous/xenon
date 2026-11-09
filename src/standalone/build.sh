@@ -1,0 +1,62 @@
+#!/bin/bash
+# Builds the Xenon UI as a standalone AppKit app (no Chromium needed).
+#
+#   ./build.sh            -> out/Xenon.app
+#   ./build.sh run [args] -> build, then launch with args
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+XENON="$(dirname "$HERE")"
+SRC_ROOT="$(cd "$XENON/../../../../.." && pwd)"   # build/src
+OUT="${OUT_DIR:-$HERE/out}"
+APP="$OUT/Xenon.app"
+
+mkdir -p "$OUT/obj" "$APP/Contents/MacOS"
+
+SOURCES=(
+  "$XENON"/xn_theme.mm
+  "$XENON"/xn_views.mm
+  "$XENON"/xn_controls.mm
+  "$XENON"/xn_browser_model.mm
+  "$XENON"/xn_commands.mm
+  "$XENON"/xn_sidebar_view.mm
+  "$XENON"/xn_toolbar_bubble_view.mm
+  "$XENON"/xn_mock_page_view.mm
+  "$XENON"/xn_dialogs.mm
+  "$XENON"/xn_command_bar.mm
+  "$XENON"/xn_browser_window_controller.mm
+  "$HERE"/xn_ui_tests.mm
+  "$HERE"/main.mm
+)
+
+CFLAGS=(
+  -x objective-c++ -std=c++20 -fobjc-arc -fmodules -fcxx-modules
+  -mmacosx-version-min=14.0
+  -Wall -Wextra -Werror -Wno-unused-parameter -Wunguarded-availability
+  -I "$SRC_ROOT"
+  -g -O1
+)
+
+OBJS=()
+for src in "${SOURCES[@]}"; do
+  obj="$OUT/obj/$(basename "${src%.*}").o"
+  if [[ ! -f "$obj" || "$src" -nt "$obj" || -n "$(find "$XENON" -name '*.h' -newer "$obj" -print -quit)" ]]; then
+    echo "  CXX $(basename "$src")"
+    xcrun clang++ "${CFLAGS[@]}" -c "$src" -o "$obj"
+  fi
+  OBJS+=("$obj")
+done
+
+echo "  LINK Xenon"
+xcrun clang++ -fobjc-arc -mmacosx-version-min=14.0 "${OBJS[@]}" \
+  -framework AppKit -framework QuartzCore \
+  -o "$APP/Contents/MacOS/Xenon"
+cp "$HERE/Info.plist" "$APP/Contents/Info.plist"
+codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+echo "Built $APP"
+
+if [[ "${1:-}" == "run" ]]; then
+  shift
+  pkill -x Xenon 2>/dev/null || true
+  open -n "$APP" --args "$@"
+fi

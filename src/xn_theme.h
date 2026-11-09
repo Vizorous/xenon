@@ -1,0 +1,82 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+//
+// Xenon design tokens. Values come straight from the Figma file
+// "Xenon Browser UI" (b5CMmMjQxkL7akpreopuc3): light + dark browser window,
+// native AppKit atoms and the dialog bubble.
+//
+// Every color is a dynamic NSColor that resolves against the drawing
+// appearance, so views pick up light/dark switches without extra plumbing.
+
+#ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_THEME_H_
+#define CHROME_BROWSER_UI_COCOA_XENON_XN_THEME_H_
+
+#import <AppKit/AppKit.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+// sRGB color from 0-255 components.
+NSColor* XNRGBA(CGFloat r, CGFloat g, CGFloat b, CGFloat a);
+// sRGB color from 0xRRGGBB.
+NSColor* XNHex(uint32_t hex, CGFloat alpha);
+// Color that picks |light| or |dark| based on the current drawing appearance.
+NSColor* XNDynamicColor(NSColor* light, NSColor* dark);
+// YES if |appearance| (or the current drawing appearance when nil) is dark.
+BOOL XNIsDarkAppearance(NSAppearance* _Nullable appearance);
+
+@interface XNTheme : NSObject
+
+// Text.
+@property(class, readonly) NSColor* primaryText;     // #1d1d1f / white
+@property(class, readonly) NSColor* secondaryText;   // #6e6e73 / #98989d
+// Primary text color at |alpha| in both appearances (Figma uses
+// rgba(29,29,31,a) in light and rgba(255,255,255,a) in dark).
++ (NSColor*)textWithAlpha:(CGFloat)alpha;
+
+// Chrome surfaces.
+@property(class, readonly) NSColor* windowTint;       // backdrop tint
+@property(class, readonly) NSColor* sidebarHairline;  // tab list separator
+@property(class, readonly) NSColor* toolbarSeparator; // 1x18 dividers
+@property(class, readonly) NSColor* tabActiveFill;
+@property(class, readonly) NSColor* tabActiveShadow;
+// Tint of the Liquid Glass behind selected tabs / tiles / space emojis.
+@property(class, readonly) NSColor* selectionGlassTint;
+@property(class, readonly) NSColor* tabHoverFill;
+@property(class, readonly) NSColor* pinnedTileFill;
+@property(class, readonly) NSColor* pinnedTileHoverFill;
+@property(class, readonly) NSColor* omniboxFill;
+@property(class, readonly) NSColor* iconHoverFill;
+@property(class, readonly) NSColor* webContentsShadow;
+@property(class, readonly) NSColor* spaceDotActive;
+@property(class, readonly) NSColor* spaceDotInactive;
+
+// Controls.
+@property(class, readonly) NSColor* accent;       // #0a84ff
+@property(class, readonly) NSColor* destructive;  // #ff3b30
+@property(class, readonly) NSColor* fieldFill;
+@property(class, readonly) NSColor* fieldBorder;
+@property(class, readonly) NSColor* fieldPlaceholder;
+@property(class, readonly) NSColor* galleryBackground;
+
+// Fonts. Figma uses Inter as a stand-in; natively we use the system font.
++ (NSFont*)fontOfSize:(CGFloat)size weight:(NSFontWeight)weight;
+
+// SF Symbol image at |pointSize| / |weight|, or nil if unavailable.
++ (nullable NSImage*)symbol:(NSString*)name
+                  pointSize:(CGFloat)pointSize
+                     weight:(NSFontWeight)weight;
+
+// Non-template rounded-square swatch, used for placeholder favicons and
+// extension icons (Figma draws these as flat colored squares).
++ (NSImage*)swatchWithColor:(NSColor*)color
+                       size:(CGFloat)size
+               cornerRadius:(CGFloat)radius;
+
+@end
+
+// Convenience: non-editable, non-selectable single line label.
+NSTextField* XNLabel(NSString* text, NSFont* font, NSColor* color);
+
+NS_ASSUME_NONNULL_END
+
+#endif  // CHROME_BROWSER_UI_COCOA_XENON_XN_THEME_H_

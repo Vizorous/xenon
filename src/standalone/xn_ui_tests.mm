@@ -1,0 +1,2294 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+//
+// In-process UI self-test (`Xenon --uitest --out=<dir>`).
+//
+// SAFETY: this never touches the real desktop. No CGEvent posting, no cursor
+// warping, no activation. The browser window lives far off-screen, events are
+// synthesized NSEvents delivered with -[NSWindow sendEvent:], and snapshots
+// capture only this process's own window.
+
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <QuartzCore/QuartzCore.h>
+
+#include <cmath>
+#include <initializer_list>
+
+#import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_views.h"
+
+// Test-only window: always "key" (the app is never active) and never moved
+// back on-screen by AppKit.
+@interface XNTestWindow : XNBrowserWindow
+@end
+
+@implementation XNTestWindow
+- (BOOL)isKeyWindow {
+  return YES;
+}
+- (BOOL)canBecomeKeyWindow {
+  return YES;
+}
+- (BOOL)canBecomeMainWindow {
+  return YES;
+}
+// Parked off every display; AppKit's gesture-scroll machinery needs a screen.
+- (NSScreen*)screen {
+  return NSScreen.screens.firstObject;
+}
+- (NSRect)constrainFrameRect:(NSRect)frameRect toScreen:(NSScreen*)screen {
+  return frameRect;
+}
+@end
+
+namespace {
+
+int gCount = 0;
+int gFailures = 0;
+NSString* gOutDir;
+
+void Check(BOOL ok, NSString* name) {
+  ++gCount;
+  if (!ok) {
+    ++gFailures;
+  }
+  printf("%s: %d - %s\n", ok ? "PASS" : "FAIL", gCount, name.UTF8String);
+  fflush(stdout);
+}
+
+void Note(NSString* text) {
+  printf("# %s\n", text.UTF8String);
+  fflush(stdout);
+}
+
+void Spin(NSTimeInterval seconds) {
+  [NSRunLoop.currentRunLoop
+      runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+}
+
+void Layout(NSWindow* window) {
+  [window.contentView layoutSubtreeIfNeeded];
+  [window displayIfNeeded];
+  Spin(0.05);
+  [window.contentView layoutSubtreeIfNeeded];
+}
+
+void Collect(NSView* root, Class cls, NSMutableArray* out) {
+  if ([root isKindOfClass:cls]) {
+    [out addObject:root];
+  }
+  for (NSView* sub in root.subviews) {
+    Collect(sub, cls, out);
+  }
+}
+
+NSArray* ViewsOfClass(NSView* root, Class cls) {
+  NSMutableArray* out = [NSMutableArray array];
+  Collect(root, cls, out);
+  return out;
+}
+
+NSPoint CenterInWindow(NSView* view) {
+  NSRect r = [view convertRect:view.bounds toView:nil];
+  return NSMakePoint(NSMidX(r), NSMidY(r));
+}
+
+NSEvent* MouseEvent(NSWindow* w, NSEventType type, NSPoint p) {
+  return [NSEvent mouseEventWithType:type
+                            location:p
+                       modifierFlags:0
+                           timestamp:NSProcessInfo.processInfo.systemUptime
+                        windowNumber:w.windowNumber
+                             context:nil
+                         eventNumber:0
+                          clickCount:1
+                            pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
+}
+
+// Sends mouseDown + mouseUp to the window at |p|. Controls run a tracking
+// loop inside mouseDown, so the mouseUp is queued in-process first (never to
+// the window server).
+void ClickAt(NSWindow* w, NSPoint p) {
+  NSEvent* up = MouseEvent(w, NSEventTypeLeftMouseUp, p);
+  [NSApp postEvent:up atStart:NO];
+  [w sendEvent:MouseEvent(w, NSEventTypeLeftMouseDown, p)];
+  NSEvent* leftover = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp
+                                         untilDate:nil
+                                            inMode:NSDefaultRunLoopMode
+                                           dequeue:YES];
+  if (leftover) {
+    [w sendEvent:leftover];
+  }
+  Spin(0.05);
+  Layout(w);
+}
+
+void Click(NSView* view) {
+  ClickAt(view.window, CenterInWindow(view));
+}
+
+void KeyPress(NSWindow* w, NSString* chars, unsigned short keyCode) {
+  for (NSEventType type : {NSEventTypeKeyDown, NSEventTypeKeyUp}) {
+    NSEvent* e = [NSEvent keyEventWithType:type
+                                  location:NSZeroPoint
+                             modifierFlags:0
+                                 timestamp:NSProcessInfo.processInfo.systemUptime
+                              windowNumber:w.windowNumber
+                                   context:nil
+                                characters:chars
+               charactersIgnoringModifiers:chars
+                                 isARepeat:NO
+                                   keyCode:keyCode];
+    [w sendEvent:e];
+  }
+}
+
+void TypeString(NSWindow* w, NSString* s) {
+  for (NSUInteger i = 0; i < s.length; ++i) {
+    KeyPress(w, [s substringWithRange:NSMakeRange(i, 1)], 0);
+  }
+  Spin(0.05);
+}
+
+XNBrowserWindowController* MakeBrowser(XNBrowserModel* model) {
+  XNBrowserWindowController.windowClassForTesting = XNTestWindow.class;
+  XNBrowserWindowController* c =
+      [[XNBrowserWindowController alloc] initWithModel:model];
+  NSWindow* w = c.window;
+  [w setFrameOrigin:NSMakePoint(-10000, -10000)];
+  [w orderBack:nil];  // Renders, but never activates or takes focus.
+  Layout(w);
+  return c;
+}
+
+void Dispose(XNBrowserWindowController* c) {
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+  [c.window orderOut:nil];
+}
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#pragma clang diagnostic ignored "-Wunguarded-availability"
+CGImageRef CaptureWindow(NSWindow* w) {
+  // Only this process's own window; works without screen-recording consent.
+  return CGWindowListCreateImage(CGRectNull, kCGWindowListOptionIncludingWindow,
+                                 (CGWindowID)w.windowNumber,
+                                 kCGWindowImageBoundsIgnoreFraming);
+}
+#pragma clang diagnostic pop
+
+BOOL WritePNG(CGImageRef image, NSString* path) {
+  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
+  NSData* png = [rep representationUsingType:NSBitmapImageFileTypePNG
+                                  properties:@{}];
+  return [png writeToFile:path atomically:YES];
+}
+
+// Fraction of pixels that are not fully transparent.
+double OpaqueFraction(CGImageRef image) {
+  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  NSMutableData* data = [NSMutableData dataWithLength:w * h * 4];
+  CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+  CGContextRef ctx = CGBitmapContextCreate(
+      data.mutableBytes, w, h, 8, w * 4, cs,
+      (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+  CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
+  const uint8_t* px = (const uint8_t*)data.bytes;
+  size_t opaque = 0;
+  for (size_t i = 0; i < w * h; ++i) {
+    if (px[i * 4 + 3] > 0) {
+      ++opaque;
+    }
+  }
+  CGContextRelease(ctx);
+  CGColorSpaceRelease(cs);
+  return (double)opaque / (double)(w * h);
+}
+
+// Captures the window (and a crop of |cropView| when given) as PNGs.
+// |settle|: seconds to let glass / backdrop settle first.
+void SnapshotSettle(NSWindow* w, NSString* name, NSView* cropView, double settle) {
+  Layout(w);
+  Spin(settle);
+  CGImageRef image = CaptureWindow(w);
+  if (!image) {
+    Note([NSString stringWithFormat:@"snapshot %@: capture returned NULL",
+                                    name]);
+    Check(NO, [NSString stringWithFormat:@"snapshot %@ captured", name]);
+    return;
+  }
+  NSString* path =
+      [gOutDir stringByAppendingPathComponent:
+                   [name stringByAppendingString:@".png"]];
+  BOOL wrote = WritePNG(image, path);
+  double opaque = OpaqueFraction(image);
+  Note([NSString stringWithFormat:@"snapshot %@: %zux%zu, %.0f%% non-transparent -> %@",
+                                  name, CGImageGetWidth(image),
+                                  CGImageGetHeight(image), opaque * 100, path]);
+  Check(wrote && opaque > 0.5,
+        [NSString stringWithFormat:@"snapshot %@ written and non-blank", name]);
+  if (cropView) {
+    CGFloat scale = (CGFloat)CGImageGetWidth(image) / NSWidth(w.contentView.bounds);
+    NSRect r = [cropView convertRect:cropView.bounds toView:nil];
+    CGRect crop = CGRectMake(r.origin.x * scale,
+                             (NSHeight(w.contentView.bounds) - NSMaxY(r)) * scale,
+                             r.size.width * scale, r.size.height * scale);
+    CGImageRef cropped = CGImageCreateWithImageInRect(image, crop);
+    if (cropped) {
+      NSString* cpath = [gOutDir
+          stringByAppendingPathComponent:
+              [name stringByAppendingString:@"-sidebar.png"]];
+      WritePNG(cropped, cpath);
+      Note([NSString stringWithFormat:@"sidebar crop -> %@", cpath]);
+      CGImageRelease(cropped);
+    }
+  }
+  CGImageRelease(image);
+}
+
+void Snapshot(NSWindow* w, NSString* name, NSView* cropView) {
+  SnapshotSettle(w, name, cropView, 0.4);
+}
+
+NSArray<XNSidebarTabRow*>* TabRows(XNBrowserWindowController* c) {
+  NSArray* rows = ViewsOfClass(c.sidebar, XNSidebarTabRow.class);
+  return [rows sortedArrayUsingComparator:^NSComparisonResult(
+                   XNSidebarTabRow* a, XNSidebarTabRow* b) {
+    CGFloat ya = CenterInWindow(a).y, yb = CenterInWindow(b).y;
+    return ya < yb ? NSOrderedDescending : NSOrderedAscending;  // Top first.
+  }];
+}
+
+XNSidebarTabRow* RowForTab(XNBrowserWindowController* c, XNTab* tab) {
+  for (XNSidebarTabRow* row in TabRows(c)) {
+    if (row.tab == tab) {
+      return row;
+    }
+  }
+  return nil;
+}
+
+NSScrollView* TabScroll(XNBrowserWindowController* c) {
+  for (NSScrollView* s in ViewsOfClass(c.sidebar, NSScrollView.class)) {
+    return s;
+  }
+  return nil;
+}
+
+NSInteger HoveredCount(NSView* root) {
+  NSInteger n = 0;
+  for (XNBoxView* b in ViewsOfClass(root, XNBoxView.class)) {
+    n += b.hovered ? 1 : 0;
+  }
+  return n;
+}
+
+#pragma mark Scenarios
+
+void TestLaunch(void) {
+  Note(@"scenario: launch");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Check(NSMaxX(w.frame) < -5000 && NSMaxY(w.frame) < -5000,
+        @"window is fully off-screen");
+  Check(model.spaces.count == 3, @"3 spaces");
+  Check([model.activeTab.title containsString:@"GitHub"], @"active tab is GitHub");
+  Check(c.sidebarVisible && c.sidebar.frame.origin.x >= 0 && !c.sidebar.hidden,
+        @"sidebar visible");
+
+  BOOL ellipsis = NO;
+  for (NSButton* b in ViewsOfClass(c.toolbar, NSButton.class)) {
+    NSString* tip = b.toolTip ?: @"";
+    if ([b.title containsString:@"⋯"] || [b.title containsString:@"..."] ||
+        [tip localizedCaseInsensitiveContainsString:@"more"] ||
+        [tip localizedCaseInsensitiveContainsString:@"menu"] ||
+        [tip localizedCaseInsensitiveContainsString:@"customize"]) {
+      ellipsis = YES;
+    }
+  }
+  Check(!ellipsis, @"toolbar has no ⋯ button");
+
+  // Row geometry: 34pt rows, 4pt gap, favicon / title centred.
+  NSArray<XNSidebarTabRow*>* rows = TabRows(c);
+  Check(rows.count == 6, @"6 tab rows");
+  BOOL tall = YES;
+  for (XNSidebarTabRow* r in rows) {
+    tall = tall && fabs(NSHeight(r.frame) - 34) < 0.5;
+  }
+  Check(tall, @"tab rows are 34pt tall");
+  if (rows.count >= 4) {
+    // rows[2], rows[3] are both unpinned: same stack, adjacent.
+    CGFloat gap = fabs(CenterInWindow(rows[2]).y - CenterInWindow(rows[3]).y) - 34;
+    Check(fabs(gap - 4) < 0.5, @"4pt gap between unpinned rows");
+    CGFloat pgap = fabs(CenterInWindow(rows[0]).y - CenterInWindow(rows[1]).y) - 34;
+    Check(fabs(pgap - 4) < 0.5, @"4pt gap between pinned rows");
+  }
+  if (rows.count) {
+    XNSidebarTabRow* r = rows[0];
+    BOOL centred = YES;
+    for (NSView* sub in r.subviews) {
+      if (!sub.hidden && NSWidth(sub.frame) > 0) {
+        centred = centred && fabs(NSMidY(sub.frame) - NSMidY(r.bounds)) < 1.5;
+      }
+    }
+    Check(centred, @"row content vertically centred");
+  }
+
+  XNSidebarTabRow* active = RowForTab(c, model.activeTab);
+  [w.contentView layoutSubtreeIfNeeded];
+  Check(active != nil && NSHeight(active.frame) == 34, @"active row present");
+
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
+  {
+    NSScrollView* scroll = nil;
+    for (NSScrollView* sv in ViewsOfClass(c.sidebar, NSScrollView.class)) {
+      if (sv.documentView && ViewsOfClass(sv.documentView, XNSidebarTabRow.class).count) scroll = sv;
+    }
+    NSRect sb = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
+    NSRect sr = scroll ? [scroll convertRect:scroll.bounds toView:nil] : NSZeroRect;
+    Check(scroll && fabs(NSMaxX(sr) - NSMaxX(sb)) <= 4 &&
+              fabs(NSMinX(sr) - NSMinX(sb)) <= 4,
+          @"tab scroll view spans the sidebar edge to edge");
+    if (rows.count) {
+      NSRect rr = [rows[0] convertRect:rows[0].bounds toView:nil];
+      Check(fabs((NSMinX(rr) - NSMinX(sb)) - 10) < 0.5 &&
+                fabs((NSMaxX(sb) - NSMaxX(rr)) - 10) < 0.5,
+            @"row x-positions keep the 10pt side padding");
+    }
+  }
+  Snapshot(w, @"launch-light", c.sidebar);
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
+  Snapshot(w, @"launch-dark", c.sidebar);
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
+  Dispose(c);
+}
+
+void TestTabClickPinSpace(void) {
+  Note(@"scenario: click tab / pin / space");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+
+  XNTab* target = model.currentSpace.tabs[3];
+  Click(RowForTab(c, target));
+  Check(model.activeTab == target, @"clicking a tab row activates it");
+
+  XNTab* hn = model.currentSpace.tabs[4];
+  Click(RowForTab(c, hn));
+  Layout(w);
+  Check(model.activeTab == hn && !hn.pinned, @"HN active and unpinned");
+  NSInteger pinnedBefore = model.currentSpace.pinnedCount;
+  Click(c.toolbar.omnibox.pinButton);
+  Layout(w);
+  Check(hn.pinned && model.currentSpace.pinnedCount == pinnedBefore + 1,
+        @"pin button pins the active tab");
+  Check([model.currentSpace.tabs indexOfObject:hn] < (NSUInteger)model.currentSpace.pinnedCount,
+        @"pinned tab moved into pinned section of the model");
+  XNSidebarTabRow* hnRow = RowForTab(c, hn);
+  XNSidebarTabRow* unpinnedRow = RowForTab(c, model.currentSpace.tabs.lastObject);
+  Check(hnRow && unpinnedRow &&
+            CenterInWindow(hnRow).y > CenterInWindow(unpinnedRow).y,
+        @"pinned row is drawn above the unpinned section");
+
+  // Space emoji.
+  NSMutableArray<NSView*>* items = [NSMutableArray array];
+  Class itemClass = NSClassFromString(@"XNSpaceItemView");
+  Collect(c.sidebar, itemClass, items);
+  [items sortUsingComparator:^NSComparisonResult(NSView* a, NSView* b) {
+    return CenterInWindow(a).x < CenterInWindow(b).x ? NSOrderedAscending
+                                                    : NSOrderedDescending;
+  }];
+  Check(items.count == 3, @"3 space items");
+  if (items.count == 3) {
+    Click(items[1]);
+    Spin(0.8);
+    Check(model.currentSpaceIndex == 1, @"clicking a space emoji switches space");
+    Click(items[2]);
+    Spin(0.8);
+    Check(model.currentSpaceIndex == 2, @"clicking another space emoji");
+  }
+  Dispose(c);
+}
+
+void TestNewTabTypeClose(void) {
+  Note(@"scenario: new tab / typing / close");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  NSUInteger before = model.currentSpace.tabs.count;
+
+  // Inline omnibox editing (toolbar click) still works on a fresh tab.
+  [model addNewTabWithURL:nil];
+  before = model.currentSpace.tabs.count - 1;
+  [c.toolbar.omnibox beginEditing];
+  Layout(w);
+  Check(model.currentSpace.tabs.count == before + 1 && model.activeTab.isNewTabPage,
+        @"a New Tab page is active");
+  Check(c.toolbar.omnibox.editing, @"omnibox is editing");
+  NSResponder* fr = w.firstResponder;
+  Check([fr isKindOfClass:NSTextView.class] && [(NSTextView*)fr isFieldEditor],
+        @"field editor is first responder");
+
+  TypeString(w, @"example.com");
+  NSString* typed = [fr isKindOfClass:NSTextView.class] ? ((NSTextView*)fr).string : @"";
+  Check([typed isEqualToString:@"example.com"], @"key events typed into omnibox");
+  if (![typed isEqualToString:@"example.com"]) {
+    [(NSTextView*)fr insertText:@"example.com" replacementRange:NSMakeRange(0, typed.length)];
+  }
+  KeyPress(w, @"\r", 36);
+  Spin(0.1);
+  Check(!model.activeTab.isNewTabPage &&
+            [model.activeTab.url containsString:@"example.com"],
+        @"Return navigates the tab");
+  Check(!c.toolbar.omnibox.editing, @"omnibox stops editing after Return");
+
+  NSUInteger count = model.currentSpace.tabs.count;
+  [c closeTab:nil];
+  Check(model.currentSpace.tabs.count == count - 1, @"closeTab: closes the tab");
+  Dispose(c);
+}
+
+NSTextView* FieldEditor(NSWindow* w) {
+  NSResponder* fr = w.firstResponder;
+  return [fr isKindOfClass:NSTextView.class] ? (NSTextView*)fr : nil;
+}
+
+NSUInteger AllTabCount(XNBrowserModel* m) {
+  NSUInteger n = 0;
+  for (XNSpace* s in m.spaces) n += s.tabs.count;
+  return n;
+}
+
+void TestCommandBar(void) {
+  Note(@"scenario: command bar");
+  XNCommandBar.suppressDictationForTesting = YES;
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  NSUInteger tabs = AllTabCount(model);
+
+  // Cmd+T opens the bar and creates nothing; animation targets.
+  [c newTab:nil];
+  XNCommandBar* bar = c.commandBar;
+  Check(bar != nil && bar.superview != nil, @"newTab: opens the command bar");
+  Check(AllTabCount(model) == tabs, @"opening the bar leaves the tab count unchanged");
+  Check(bar.targetScale == 1.0 && bar.targetAlpha == 1.0,
+        @"appear animation targets are scale 1.0 / alpha 1.0");
+  Spin(0.07);
+  CGFloat s = bar.shownScale, a = bar.shownAlpha;
+  Note([NSString stringWithFormat:@"mid-animation scale %.4f alpha %.3f", s, a]);
+  Check(s >= 0.96 && s < 1.0 && a > 0.0 && a < 1.0,
+        @"mid-animation scale in [0.96, 1) and alpha in (0, 1)");
+  Spin(0.4);
+  Check(fabs(bar.shownScale - 1.0) < 1e-4 && fabs(bar.shownAlpha - 1.0) < 1e-4,
+        @"at the end scale and alpha are 1.0");
+  Layout(w);
+  NSRect pr = [bar.panel convertRect:bar.panel.bounds toView:nil];
+  NSRect wr = w.contentView.bounds;
+  Check(fabs(NSMidX(pr) - NSMidX(wr)) <= 1 && NSWidth(pr) > 600 && NSWidth(pr) <= 740,
+        @"panel is <= 740 wide and centred on the window");
+  Check(FieldEditor(w) != nil && FieldEditor(w).isFieldEditor,
+        @"field editor is first responder");
+  Check(bar.suggestions.count == 6 && bar.rowViews.count == 6, @"6 suggestion rows (empty)");
+  Snapshot(w, @"commandbar-empty-light", nil);
+
+  // Esc closes without creating.
+  KeyPress(w, @"\x1b", 53);
+  Check(c.commandBar == nil, @"Esc closes the bar");
+  Check(AllTabCount(model) == tabs, @"Esc leaves the tab count unchanged");
+  Spin(0.4);
+  Check(bar.superview == nil, @"bar view is removed after the dismiss animation");
+
+  // Cmd+T twice toggles.
+  [c newTab:nil];
+  [c newTab:nil];
+  Check(c.commandBar == nil && AllTabCount(model) == tabs, @"Cmd+T again dismisses");
+  Spin(0.3);
+
+  // Click outside dismisses.
+  [c newTab:nil];
+  Layout(w);
+  Spin(0.3);
+  NSPoint outside = NSMakePoint(NSMidX(wr), NSMinY(wr) + 40);  // Near the bottom (window coords are bottom-up).
+  ClickAt(w, outside);
+  Check(c.commandBar == nil && AllTabCount(model) == tabs,
+        @"click outside dismisses without creating");
+  Spin(0.3);
+
+  // Typing + Enter creates exactly one tab.
+  [c newTab:nil];
+  bar = c.commandBar;
+  Layout(w);
+  TypeString(w, @"example.com");
+  Check([bar.queryText isEqualToString:@"example.com"], @"typing reaches the field");
+  Check(bar.suggestions.count == 6 && bar.suggestions[0].kind == XNSuggestionKindTyped &&
+            [bar.suggestions[0].subtitle containsString:@"https://example.com"],
+        @"URL-like text: 6 rows, top row is the URL");
+  Snapshot(w, @"commandbar-typed-light", nil);
+  KeyPress(w, @"\r", 36);
+  Spin(0.1);
+  Check(AllTabCount(model) == tabs + 1 && [model.activeTab.url isEqualToString:@"https://example.com"],
+        @"Enter creates exactly one tab with the right URL");
+  Check(c.commandBar == nil, @"bar closes after Enter");
+  Check(model.history.count > 0 && [model.history[0].url isEqualToString:@"https://example.com"],
+        @"navigation is recorded in history");
+  Spin(0.3);
+  tabs = AllTabCount(model);
+
+  // Search text: 6 rows, top row is a search.
+  [c newTab:nil];
+  bar = c.commandBar;
+  Layout(w);
+  TypeString(w, @"liquid glass");
+  Check(bar.suggestions.count == 6 && bar.suggestions[0].kind == XNSuggestionKindTyped &&
+            [bar.suggestions[0].subtitle isEqualToString:@"Search"] &&
+            bar.suggestions.lastObject.kind == XNSuggestionKindSearch,
+        @"plain text: top row Search, search suggestions fill the rest");
+
+  // Arrow keys.
+  Check(bar.selectedIndex == 0, @"selection starts on the first row");
+  KeyPress(w, @"", 125);
+  Check(bar.selectedIndex == 1, @"Arrow Down moves the selection");
+  KeyPress(w, @"", 126);
+  KeyPress(w, @"", 126);
+  Check(bar.selectedIndex == 5, @"Arrow Up wraps to the last row");
+
+  // Hover selects; click activates.
+  XNBoxView* row3 = (XNBoxView*)bar.rowViews[3];
+  XNBoxView.testPointerLocationInWindow = CenterInWindow(row3);
+  [XNBoxView refreshHoverInViewTree:bar];
+  Check(bar.selectedIndex == 3, @"hover selects the row");
+  Click(row3);
+  Check(c.commandBar == nil && AllTabCount(model) == tabs + 1, @"clicking a row activates it");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+  Spin(0.3);
+  tabs = AllTabCount(model);
+
+  // Switch to Tab: same space, then another space.
+  XNTab* active = model.activeTab;
+  XNTab* other = nil;
+  for (XNTab* t in model.currentSpace.tabs) {
+    if (t != active && !t.isNewTabPage) { other = t; break; }
+  }
+  [c newTab:nil];
+  bar = c.commandBar;
+  Layout(w);
+  bar.queryText = other.title;
+  NSInteger idx = -1;
+  for (NSUInteger i = 0; i < bar.suggestions.count; ++i) {
+    if (bar.suggestions[i].tab == other) idx = i;
+  }
+  Check(idx > 0 && [bar.suggestions[idx].subtitle isEqualToString:@"Switch to Tab"],
+        @"open tab appears as Switch to Tab");
+  [bar selectSuggestionAtIndex:idx];
+  KeyPress(w, @"\r", 36);
+  Check(model.activeTab == other && AllTabCount(model) == tabs,
+        @"Switch to Tab selects the existing tab, no new tab");
+  Spin(0.3);
+
+  XNTab* far = nil;
+  // A tab in another space whose URL is not also open here (duplicates are
+  // offered once, from the current space).
+  NSMutableSet* hereURLs = [NSMutableSet set];
+  for (XNTab* t in model.currentSpace.tabs) [hereURLs addObject:t.url];
+  for (XNSpace* sp in model.spaces) {
+    if (sp == model.currentSpace) continue;
+    for (XNTab* t in sp.tabs) {
+      if (!far && !t.isNewTabPage && ![hereURLs containsObject:t.url]) far = t;
+    }
+  }
+  if (!far) {
+    XNSpace* there = model.spaces[model.currentSpaceIndex == 0 ? 1 : 0];
+    far = [XNTab tabWithTitle:@"WebKit Blog"
+                          url:@"https://webkit.org/blog"
+                 faviconColor:NSColor.systemBlueColor];
+    [there.tabs addObject:far];
+    tabs = AllTabCount(model);
+  }
+  NSInteger spaceBefore = model.currentSpaceIndex;
+  if (far) {
+    [c newTab:nil];
+    bar = c.commandBar;
+    Layout(w);
+    bar.queryText = far.title;
+    idx = -1;
+    for (NSUInteger i = 0; i < bar.suggestions.count; ++i) {
+      if (bar.suggestions[i].tab == far) idx = i;
+    }
+    Check(idx > 0, @"a tab in another space is offered");
+    [bar selectSuggestionAtIndex:idx];
+    [bar activateSelection];
+    Check(model.activeTab == far && model.currentSpaceIndex != spaceBefore &&
+              AllTabCount(model) == tabs,
+          @"Switch to Tab switches space too");
+    Spin(0.3);
+  }
+
+  // Cmd+L navigates the current tab.
+  XNTab* cur = model.activeTab;
+  [c focusLocation:nil];
+  bar = c.commandBar;
+  Layout(w);
+  Check(bar != nil && bar.mode == XNCommandBarModeCurrentTab &&
+            [bar.queryText isEqualToString:cur.url],
+        @"Cmd+L opens the bar prefilled with the URL");
+  NSTextView* fe = FieldEditor(w);
+  Check(fe && fe.selectedRange.length == cur.url.length, @"prefilled URL is all selected");
+  Snapshot(w, @"commandbar-cmdl-light", nil);
+  TypeString(w, @"swift.org");
+  KeyPress(w, @"\r", 36);
+  Spin(0.1);
+  Check(model.activeTab == cur && AllTabCount(model) == tabs &&
+            [cur.url isEqualToString:@"https://swift.org"],
+        @"Cmd+L + Enter navigates the current tab, no new tab");
+  Spin(0.3);
+
+  // Command bar geometry: wide, centred on the window, top at ~30%.
+  {
+    [c focusLocation:nil];
+    Layout(w);
+    NSRect pr = [c.commandBar.panel convertRect:c.commandBar.panel.bounds toView:nil];
+    NSRect wb = w.contentView.bounds;
+    CGFloat cap = NSWidth(wb) - 32;
+    Check(NSWidth(pr) >= MIN(720, cap) - 0.5, @"command bar is >= 720 wide (or the cap)");
+    Check(fabs(NSMidX(pr) - NSMidX(wb)) <= 1, @"command bar horizontally centred in the window");
+    [c dismissCommandBar];
+    Spin(0.3);
+  }
+
+  // Clicking the toolbar URL opens the bar (like Cmd+L), no inline editing.
+  {
+    XNBoxView* pill = nil;
+    for (XNBoxView* b in ViewsOfClass(c.toolbar.omnibox, XNBoxView.class)) {
+      if (b.onClick && b.capsule) { pill = b; break; }
+    }
+    Check(pill != nil, @"found the omnibox pill");
+    XNTab* t0 = model.activeTab;
+    NSUInteger n0 = AllTabCount(model);
+    if (pill) {
+      NSRect r = [pill convertRect:pill.bounds toView:nil];
+      ClickAt(w, NSMakePoint(NSMinX(r) + 40, NSMidY(r)));
+    }
+    Layout(w);
+    XNCommandBar* ub = c.commandBar;
+    Check(ub && ub.mode == XNCommandBarModeCurrentTab &&
+              [ub.queryText isEqualToString:t0.url] && AllTabCount(model) == n0 &&
+              !c.toolbar.omnibox.editing,
+          @"URL click opens the bar prefilled with the URL, no tab");
+    NSTextView* ufe = FieldEditor(w);
+    Check(ufe && ufe.selectedRange.length == t0.url.length, @"URL click: URL all selected");
+    TypeString(w, @"kernel.org");
+    KeyPress(w, @"\r", 36);
+    Spin(0.1);
+    Check(model.activeTab == t0 && AllTabCount(model) == n0 &&
+              [t0.url isEqualToString:@"https://kernel.org"],
+          @"URL click + Enter navigates the current tab");
+    Spin(0.3);
+  }
+
+  // Mic toggles the listening state.
+  [c newTab:nil];
+  bar = c.commandBar;
+  Layout(w);
+  Spin(0.3);
+  Check(!bar.listening, @"not listening initially");
+  Click(bar.micButton);
+  Check(bar.listening, @"mic click starts listening");
+  Layout(w);
+  Snapshot(w, @"commandbar-listening-light", nil);
+  Click(bar.micButton);
+  Check(!bar.listening, @"second mic click stops listening");
+  [c dismissCommandBar];
+  Spin(0.3);
+
+  // Sidebar "+ New Tab" opens the bar.
+  XNBoxView* newRow = nil;
+  for (XNBoxView* b in ViewsOfClass(c.sidebar, XNBoxView.class)) {
+    if (!b.onClick) continue;
+    for (NSView* sub in b.subviews) {
+      if ([sub isKindOfClass:NSTextField.class] &&
+          [((NSTextField*)sub).stringValue isEqualToString:@"New Tab"]) {
+        newRow = b;
+      }
+    }
+  }
+  Check(newRow != nil, @"found the sidebar + New Tab row");
+  tabs = AllTabCount(model);
+  if (newRow) Click(newRow);
+  Check(c.commandBar != nil && AllTabCount(model) == tabs,
+        @"sidebar + New Tab opens the bar without creating a tab");
+  Spin(0.3);
+  [c dismissCommandBar];
+  Spin(0.3);
+
+  // Dark snapshots.
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
+  [c newTab:nil];
+  Layout(w);
+  Spin(0.3);
+  Snapshot(w, @"commandbar-empty-dark", nil);
+  TypeString(w, @"liquid");
+  Snapshot(w, @"commandbar-typed-dark", nil);
+  [c dismissCommandBar];
+  Spin(0.3);
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
+  XNCommandBar.suppressDictationForTesting = NO;
+  Dispose(c);
+}
+
+void TestGearMenu(void) {
+  Note(@"scenario: gear menu");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSMenu* menu = [c.sidebar settingsMenu];
+  [menu update];
+  for (NSString* title in @[ @"Toggle Sidebar", @"New Tab", @"Settings…",
+                             @"Save Password…" ]) {
+    NSMenuItem* item = nil;
+    for (NSMenuItem* i in menu.itemArray) {
+      // "Toggle Sidebar" is retitled Hide/Show Sidebar by validation.
+      if ([i.title isEqualToString:title] ||
+          ([title isEqualToString:@"Toggle Sidebar"] &&
+           i.action == @selector(toggleSidebar:))) {
+        item = i;
+      }
+    }
+    Check(item && item.enabled, [NSString stringWithFormat:@"gear menu: %@ enabled", title]);
+  }
+  NSMenuItem* toggle = nil;
+  for (NSMenuItem* i in menu.itemArray) {
+    if (i.action == @selector(toggleSidebar:)) {  // Title flips to Hide/Show.
+      toggle = i;
+    }
+  }
+  if (toggle) {
+    BOOL ok = [NSApp sendAction:toggle.action to:toggle.target from:toggle];
+    Spin(0.5);
+    Check(ok && !c.sidebarVisible && c.sidebar.frame.origin.x < -100,
+          @"Toggle Sidebar hides the sidebar");
+    ok = [NSApp sendAction:toggle.action to:toggle.target from:toggle];
+    Spin(0.5);
+    Check(ok && c.sidebarVisible && c.sidebar.frame.origin.x >= 0,
+          @"Toggle Sidebar shows the sidebar again");
+  }
+  Dispose(c);
+}
+
+void TestHoverAfterScroll(void) {
+  Note(@"scenario: hover after scroll");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  for (int i = 0; i < 20; ++i) {
+    [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/%d", i]];
+  }
+  [model selectTabAtIndex:0];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  NSScrollView* scroll = TabScroll(c);
+  NSView* doc = scroll.documentView;
+  NSClipView* clip = scroll.contentView;
+  CGFloat maxY = NSHeight(doc.frame) - NSHeight(clip.bounds);
+  Check(maxY > 100, @"tab list is scrollable");
+
+  NSRect clipRect = [clip convertRect:clip.bounds toView:nil];
+  NSPoint pointer = NSMakePoint(NSMidX(clipRect), NSMidY(clipRect));
+  XNBoxView.testPointerLocationInWindow = pointer;
+  [XNBoxView refreshHoverInViewTree:c.sidebar];
+  Check(HoveredCount(doc) == 1, @"exactly one row hovered before scroll");
+  XNSidebarTabRow* before = nil;
+  for (XNSidebarTabRow* r in TabRows(c)) {
+    if (r.hovered) {
+      before = r;
+    }
+  }
+
+  [clip scrollToPoint:NSMakePoint(0, MIN(maxY, 228))];
+  [scroll reflectScrolledClipView:clip];
+  Layout(w);
+  Spin(0.1);
+  NSInteger n = HoveredCount(doc);
+  XNSidebarTabRow* hovered = nil;
+  for (XNSidebarTabRow* r in TabRows(c)) {
+    if (r.hovered) {
+      hovered = r;
+    }
+  }
+  NSRect hr = hovered ? [hovered convertRect:hovered.bounds toView:nil] : NSZeroRect;
+  Check(n == 1, @"exactly one row hovered after scroll");
+  Check(hovered && hovered != before && NSPointInRect(pointer, hr),
+        @"the hovered row is the one now under the pointer");
+
+  // Synthesized scroll-wheel event (never posted to the system).
+  CGEventRef cg = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -60);
+  NSEvent* wheel = [NSEvent eventWithCGEvent:cg];
+  CFRelease(cg);
+  CGFloat y0 = clip.bounds.origin.y;
+  [scroll scrollWheel:wheel];
+  Spin(0.1);
+  Check(clip.bounds.origin.y != y0 && HoveredCount(doc) == 1,
+        @"scroll-wheel event scrolls and keeps exactly one hover");
+
+  XNBoxView.testPointerLocationInWindow =
+      NSMakePoint(NSMaxX(w.contentView.bounds) - 40, NSMidY(clipRect));
+  [clip scrollToPoint:NSMakePoint(0, 0)];
+  [scroll reflectScrolledClipView:clip];
+  Spin(0.1);
+  Check(HoveredCount(doc) == 0, @"no row hovered with pointer outside the list");
+  Dispose(c);
+}
+
+void TestFadingAndSwitcher(void) {
+  Note(@"scenario: fading title / space switcher");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNTab* longTab = [model addNewTabWithURL:@"https://example.com/long"];
+  longTab.title =
+      @"An extremely long page title that certainly will not fit in a 248pt sidebar row";
+  XNTab* shortTab = [model addNewTabWithURL:@"https://example.com/short"];
+  shortTab.title = @"Hi";
+  XNBrowserWindowController* c = MakeBrowser(model);
+  [c.sidebar reload];
+  Layout(c.window);
+  XNSidebarTabRow* lr = RowForTab(c, longTab);
+  XNSidebarTabRow* sr = RowForTab(c, shortTab);
+  XNFadingLabel* ll = [ViewsOfClass(lr, XNFadingLabel.class) firstObject];
+  XNFadingLabel* sl = [ViewsOfClass(sr, XNFadingLabel.class) firstObject];
+  Check(ll && ll.fading, @"long title fades");
+  Check(sl && !sl.fading, @"short title does not fade");
+  Check(!c.sidebar.spaceSwitcherCollapsed, @"3 spaces: emoji mode");
+  Dispose(c);
+
+  XNBrowserModel* many = [XNBrowserModel sampleModel];
+  for (int i = 0; i < 10; ++i) {
+    [many addSpaceNamed:[NSString stringWithFormat:@"S%d", i] emoji:@"🚀"];
+  }
+  [many selectSpaceAtIndex:0];
+  XNBrowserWindowController* c2 = MakeBrowser(many);
+  Layout(c2.window);
+  Check(many.spaces.count == 13 && c2.sidebar.spaceSwitcherCollapsed,
+        @"13 spaces: dot mode");
+  Dispose(c2);
+}
+
+void TestArchive(void) {
+  Note(@"scenario: archive");
+  NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+  id saved = [d objectForKey:@"XNArchiveInterval"];
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  model.archiveInterval = 10;
+  NSDate* old = [NSDate dateWithTimeIntervalSinceNow:-1000];
+  for (XNSpace* s in model.spaces) {
+    for (XNTab* t in s.tabs) {
+      t.lastActiveDate = old;
+    }
+  }
+  XNSpace* work = model.currentSpace;
+  [model selectTabAtIndex:3];
+  XNTab* active = work.tabs[3];
+  // selectTabAtIndex stamps lastActiveDate on the previously active tab.
+  for (XNTab* t in work.tabs) {
+    if (t != active) {
+      t.lastActiveDate = old;
+    }
+  }
+  NSArray* pinned = [work.tabs subarrayWithRange:NSMakeRange(0, 2)];
+  NSUInteger total = 0;
+  for (XNSpace* s in model.spaces) {
+    total += s.tabs.count;
+  }
+  [model archiveInactiveTabs];
+  Check(work.tabs.count == 3, @"work space keeps 2 pinned + active tab");
+  Check([work.tabs containsObject:pinned[0]] && [work.tabs containsObject:pinned[1]],
+        @"pinned tabs not archived");
+  Check([work.tabs containsObject:active] && model.activeTab == active,
+        @"active tab not archived");
+  Check(model.archivedTabs.count > 0 && model.archivedTabs.count < total,
+        @"unpinned inactive tabs were archived");
+  BOOL noPinned = YES;
+  for (XNTab* t in model.archivedTabs) {
+    noPinned = noPinned && !t.pinned && t != active;
+  }
+  Check(noPinned, @"archive contains only unpinned inactive tabs");
+  if (saved) {
+    [d setObject:saved forKey:@"XNArchiveInterval"];
+  } else {
+    [d removeObjectForKey:@"XNArchiveInterval"];
+  }
+}
+
+NSArray<XNSelectableBoxView*>* FavoriteTiles(XNBrowserWindowController* c) {
+  NSArray* tiles =
+      ViewsOfClass(c.sidebar, NSClassFromString(@"XNFavoriteTile"));
+  return [tiles sortedArrayUsingComparator:^NSComparisonResult(
+                    NSView* a, NSView* b) {
+    return CenterInWindow(a).x < CenterInWindow(b).x ? NSOrderedAscending
+                                                    : NSOrderedDescending;
+  }];
+}
+
+NSInteger HighlightCount(NSArray<XNSelectableBoxView*>* tiles) {
+  NSInteger n = 0;
+  for (XNSelectableBoxView* t in tiles) {
+    n += (t.selectionView && !t.selectionView.hidden &&
+          t.selectionView.layer.opacity > 0.01)
+             ? 1
+             : 0;
+  }
+  return n;
+}
+
+void TestPinnedHeader(void) {
+  Note(@"scenario: space header collapses pinned tabs");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  NSView* header = c.sidebar.spaceHeader;
+  XNSpace* work = model.currentSpace;
+  XNSidebarTabRow* p0 = RowForTab(c, work.tabs[0]);
+  XNSidebarTabRow* p1 = RowForTab(c, work.tabs[1]);
+
+  NSArray<XNSelectableBoxView*>* tiles = FavoriteTiles(c);
+  Check(tiles.count && CenterInWindow(header).y < CenterInWindow(tiles[0]).y &&
+            CenterInWindow(header).y > CenterInWindow(p0).y,
+        @"space header sits below favorites and above the pinned tabs");
+  Check(!work.pinnedCollapsed && !p0.hidden && !p1.hidden, @"pinned expanded");
+
+  {
+    NSTextField* emoji = [(id)header valueForKey:@"emojiLabel"];
+    NSTextField* nameL = [(id)header valueForKey:@"nameLabel"];
+    NSView* chev = [(id)header valueForKey:@"chevronView"];
+    NSFont* f = nameL.font;
+    NSFontWeight wt = [[[f fontDescriptor] objectForKey:NSFontTraitsAttribute]
+        [NSFontWeightTrait] doubleValue];
+    Check(wt <= NSFontWeightMedium + 0.01, @"header font weight is not bold");
+    Check(nameL.textColor.alphaComponent < 1 && nameL.textColor.alphaComponent > 0.4,
+          @"header text is translucent");
+    Check(NSHeight(header.frame) >= 26, @"header height >= 26");
+    CGFloat gap = NSMinY(tiles[0].superview == header.superview
+                             ? tiles[0].frame : [header.superview convertRect:tiles[0].bounds fromView:tiles[0]])
+                  - NSMaxY(header.frame);
+    CGFloat gapAbs = fabs(CenterInWindow(tiles[0]).y - CenterInWindow(header).y) -
+                     (NSHeight(tiles[0].frame) + NSHeight(header.frame)) / 2;
+    (void)gap;
+    Check(gapAbs >= 13.5, @"gap favorites -> header grew (>=14)");
+    Note([NSString stringWithFormat:@"header gap %.1f", gapAbs]);
+
+    XNBoxView.testPointerLocationInWindow = NSMakePoint(-100, -100);
+    [XNBoxView refreshHoverInViewTree:c.sidebar];
+    Spin(0.4);
+    Check(emoji.alphaValue > 0.6 && chev.alphaValue < 0.05,
+          @"no hover: emoji visible, chevron hidden");
+    Snapshot(w, @"space-header-nohover", c.sidebar);
+
+    XNBoxView.testPointerLocationInWindow = CenterInWindow(header);
+    [XNBoxView refreshHoverInViewTree:c.sidebar];
+    Spin(0.4);
+    Layout(w);
+    Check(chev.alphaValue > 0.95 && emoji.alphaValue < 0.05,
+          @"hover: chevron visible, emoji hidden");
+    Check(fabs(NSMidX(chev.frame) - NSMidX(emoji.frame)) < 0.6 &&
+              fabs(NSMidY(chev.frame) - NSMidY(emoji.frame)) < 0.6 &&
+              NSWidth(emoji.frame) > 4,
+          @"chevron sits at emoji frame");
+    Snapshot(w, @"space-header-hover", c.sidebar);
+  }
+
+  Click(header);
+  Spin(0.5);
+  Layout(w);
+  Check(work.pinnedCollapsed, @"header click collapses (stored on XNSpace)");
+  p0 = RowForTab(c, work.tabs[0]);
+  p1 = RowForTab(c, work.tabs[1]);
+  Check(p0 && !p0.hidden && p1 && p1.hidden,
+        @"collapsed: only the active pinned row stays visible");
+  Snapshot(w, @"pinned-collapsed-active", c.sidebar);
+
+  [model selectTabAtIndex:3];
+  Layout(w);
+  p0 = RowForTab(c, work.tabs[0]);
+  p1 = RowForTab(c, work.tabs[1]);
+  Check(p0.hidden && p1.hidden, @"collapsed, active tab elsewhere: all pinned hidden");
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
+  Snapshot(w, @"pinned-collapsed-dark", c.sidebar);
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
+
+  [model selectSpaceAtIndex:1];
+  Layout(w);
+  Check(!model.currentSpace.pinnedCollapsed, @"collapsed state is per space");
+  [model selectSpaceAtIndex:0];
+  Layout(w);
+  Check(work.pinnedCollapsed && RowForTab(c, work.tabs[1]).hidden,
+        @"collapsed state restored when switching back");
+
+  Click(c.sidebar.spaceHeader);
+  Spin(0.5);
+  Layout(w);
+  Check(!work.pinnedCollapsed && !RowForTab(c, work.tabs[0]).hidden &&
+            !RowForTab(c, work.tabs[1]).hidden,
+        @"header click expands again");
+
+  NSMenu* menu = [(id)header menuForEvent:MouseEvent(w, NSEventTypeRightMouseDown, CenterInWindow(header))];
+  Check(menu && menu.itemArray.count == model.spaces.count + 2,
+        @"right-click menu lists the spaces + New Space");
+  Dispose(c);
+}
+
+void TestFavoritesHighlight(void) {
+  Note(@"scenario: favorites highlight and zoom");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  [model selectFavorite:model.favorites[1]];
+  Layout(w);
+  NSArray<XNSelectableBoxView*>* tiles = FavoriteTiles(c);
+  Check(tiles.count == model.favorites.count && tiles.count >= 2, @"favorite tiles");
+  BOOL shape = YES;
+  for (NSView* t in tiles) {
+    shape = shape && fabs(NSWidth(t.frame) - 50) < 0.5 &&
+            fabs(NSHeight(t.frame) - 40) < 0.5 &&
+            t.layer.cornerCurve == kCACornerCurveContinuous &&
+            fabs(t.layer.cornerRadius - 10) < 0.01;
+  }
+  Check(shape, @"tiles are 50x40 squircles, r=10");
+  NSInteger selected = 0;
+  for (XNSelectableBoxView* t in tiles) {
+    selected += t.selected ? 1 : 0;
+  }
+  Check(selected == 1, @"exactly one favorite selected");
+  if (XNLiquidGlassAvailable()) {
+    Check(HighlightCount(tiles) == 1, @"only the selected favorite has the glass highlight");
+  }
+
+  // Select a different favorite.
+  NSInteger target = -1;
+  for (NSUInteger i = 0; i < tiles.count; ++i) {
+    if (!tiles[i].selected) {
+      target = i;
+      break;
+    }
+  }
+  Click(tiles[target]);
+  tiles = FavoriteTiles(c);
+  NSString* url = model.favorites[target].url;
+  Check([model.activeTab.url isEqualToString:url] && tiles[target].selected,
+        @"clicking a favorite selects it");
+  selected = 0;
+  for (XNSelectableBoxView* t in tiles) {
+    selected += t.selected ? 1 : 0;
+  }
+  Check(selected == 1, @"still exactly one favorite selected");
+  if (XNLiquidGlassAvailable()) {
+    CALayer* layer = tiles[target].selectionView.layer;
+    Check(HighlightCount(tiles) == 1 && tiles[target].selectionView &&
+              !tiles[target].selectionView.hidden,
+          @"highlight moved to the new favorite (no sliding)");
+    Check(fabs(layer.transform.m11 - 1) < 0.001 &&
+              ![layer animationForKey:@"xn.zoom"],
+          @"selected glass appears at 1.0 (no oversized start)");
+  }
+  Spin(0.5);
+  if (XNLiquidGlassAvailable()) {
+    NSView* hl = FavoriteTiles(c)[target].selectionView;
+    Check(hl && !hl.hidden && fabs(hl.layer.presentationLayer.opacity - 1) < 0.001,
+          @"selected glass highlight alpha settles at 1.0");
+    NSInteger shown = 0;
+    for (XNSelectableBoxView* t in FavoriteTiles(c)) {
+      shown += (t.selectionView && !t.selectionView.hidden) ? 1 : 0;
+    }
+    Check(shown == 1, @"old highlight ends hidden");
+  }
+  Snapshot(w, @"favorite-selected", c.sidebar);
+  Dispose(c);
+}
+
+// Press feedback. Grow items scale to ~1.06x, shrink items (tab rows) to ~0.97x;
+// mouse-up settles to 1.0 and selects; dragging out springs back without
+// selecting. Items with a glass highlight bloom it in WITH the press.
+void CheckPress(XNBrowserWindowController* c, XNBoxView* item,
+                BOOL (^selected)(void), NSString* what) {
+  NSWindow* w = c.window;
+  BOOL shrink = item.pressStyle == XNPressStyleShrink;
+  XNSelectableBoxView* sel =
+      [item isKindOfClass:XNSelectableBoxView.class] ? (XNSelectableBoxView*)item : nil;
+  BOOL glass = sel && sel.glassOnPress && XNLiquidGlassAvailable();
+  NSView* target = item.pressScaleView ?: item;
+  NSPoint p = CenterInWindow(item);
+  NSEvent* up = MouseEvent(w, NSEventTypeLeftMouseUp, p);
+  [w sendEvent:MouseEvent(w, NSEventTypeLeftMouseDown, p)];
+  CGFloat down = target.layer.transform.m11;
+  Check(shrink ? (down > 0.94 && down < 0.99) : (down > 1.03 && down < 1.1),
+        [NSString stringWithFormat:@"%@: mouse-down presses to %.3fx (%@)", what,
+                                   down, shrink ? @"shrink" : @"grow"]);
+  Check(!selected(), [NSString stringWithFormat:@"%@: not selected yet", what]);
+  if (glass) {
+    Spin(0.04);
+    NSView* hl = sel.selectionView;
+    float a = hl.layer.presentationLayer.opacity;
+    Check(hl && !hl.hidden && a > 0.01 && a < 0.999 && hl.layer.opacity == 1 &&
+              !sel.selected,
+          [NSString stringWithFormat:@"%@: glass alpha rising (%.2f) during press", what, a]);
+  } else if (sel) {
+    Check(!sel.selectionView || sel.selectionView.hidden,
+          [NSString stringWithFormat:@"%@: no glass on press", what]);
+  }
+  // Drag out: springs back, no selection, glass fades back out.
+  NSPoint out = NSMakePoint(p.x + 400, p.y);
+  [w sendEvent:MouseEvent(w, NSEventTypeLeftMouseDragged, out)];
+  Spin(0.8);
+  Check(fabs(target.layer.presentationLayer.transform.m11 - 1) < 0.001,
+        [NSString stringWithFormat:@"%@: drag-out settles back to 1.0", what]);
+  if (glass) {
+    Check(sel.selectionView.hidden ||
+              sel.selectionView.layer.presentationLayer.opacity < 0.01,
+          [NSString stringWithFormat:@"%@: cancelled press fades glass out", what]);
+  }
+  [w sendEvent:MouseEvent(w, NSEventTypeLeftMouseUp, out)];
+  Spin(0.1);
+  Check(!selected(), [NSString stringWithFormat:@"%@: release outside does not select", what]);
+  // Real click.
+  [w sendEvent:MouseEvent(w, NSEventTypeLeftMouseDown, p)];
+  Check(shrink ? target.layer.transform.m11 < 1 : target.layer.transform.m11 > 1,
+        [NSString stringWithFormat:@"%@: re-press", what]);
+  [w sendEvent:up];
+  Spin(0.8);
+  Layout(w);
+  CGFloat after = target.layer.presentationLayer ? target.layer.presentationLayer.transform.m11 : target.layer.transform.m11;
+  Check(fabs(after - 1) < 0.001 && fabs(target.layer.transform.m11 - 1) < 0.001 && selected(),
+        [NSString stringWithFormat:@"%@: mouse-up returns to 1.0 and selects", what]);
+  if (glass) {
+    NSView* hl = sel.selectionView;
+    Check(hl && !hl.hidden && fabs(hl.layer.presentationLayer.opacity - 1) < 0.001,
+          [NSString stringWithFormat:@"%@: selected glass settles at alpha 1", what]);
+  }
+}
+
+// Selection toggles on live views: row identity is stable, the new highlight
+// is at alpha 1 and the old one fades to 0 (view reused, not destroyed).
+void TestSelectionInPlace(void) {
+  Note(@"scenario: selection updates rows in place");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Layout(w);
+  XNTab* oldTab = model.activeTab;
+  XNTab* newTab = nil;
+  for (XNTab* t in model.currentSpace.tabs) {
+    if (t != oldTab) { newTab = t; break; }
+  }
+  XNSidebarTabRow* oldRow = RowForTab(c, oldTab);
+  XNSidebarTabRow* newRow = RowForTab(c, newTab);
+  NSView* oldHL = oldRow.selectionView;
+  [model selectTabAtIndex:[model.currentSpace.tabs indexOfObject:newTab]];
+  Layout(w);
+  Check(RowForTab(c, oldTab) == oldRow && RowForTab(c, newTab) == newRow,
+        @"row view identity stable across selection change");
+  Check(newRow.active && !oldRow.active, @"active toggled in place");
+  if (XNLiquidGlassAvailable()) {
+    Check(oldHL && oldRow.selectionView == oldHL && oldHL.superview == oldRow,
+          @"old highlight view reused, not destroyed");
+    Spin(0.04);
+    Check(newRow.selectionView.layer.presentationLayer.opacity < 0.999 ||
+              newRow.selectionView.layer.opacity == 1,
+          @"new highlight fading in");
+    Spin(0.5);
+    Check(fabs(newRow.selectionView.layer.presentationLayer.opacity - 1) < 0.001 &&
+              !newRow.selectionView.hidden,
+          @"new highlight at alpha 1");
+    Check(oldHL.hidden || oldHL.layer.presentationLayer.opacity < 0.01,
+          @"old highlight faded to 0");
+  }
+  Dispose(c);
+}
+
+void TestToolbarAndLabels(void) {
+  Note(@"scenario: no toolbar rules, short titles not clipped");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  Layout(c.window);
+  Check(ViewsOfClass(c.toolbar, NSClassFromString(@"XNBoxView")).count > 0 &&
+            [ViewsOfClass(c.toolbar, NSView.class) indexOfObjectPassingTest:^BOOL(NSView* v, NSUInteger i, BOOL* s) {
+              return NSWidth(v.frame) == 1 && NSHeight(v.frame) == 18;
+            }] == NSNotFound,
+        @"toolbar has no 1x18 vertical rules");
+  int checked = 0;
+  for (XNSidebarTabRow* r in TabRows(c)) {
+    for (XNFadingLabel* l in ViewsOfClass(r, XNFadingLabel.class)) {
+      if (![l.stringValue isEqualToString:@"YouTube"] &&
+          ![l.stringValue isEqualToString:@"Hacker News"]) continue;
+      CGFloat tw = ceil([l.stringValue sizeWithAttributes:@{NSFontAttributeName : l.font}].width);
+      Check(tw <= NSWidth(l.bounds) && !l.fading && !l.layer.masksToBounds,
+            [NSString stringWithFormat:@"'%@' fits unclipped (%.0f <= %.0f)", l.stringValue, tw, NSWidth(l.bounds)]);
+      checked++;
+    }
+  }
+  Check(checked >= 2, @"checked short-title labels");
+  Dispose(c);
+}
+
+void TestFavoriteIsOwnTab(void) {
+  Note(@"scenario: favorite is its own tab (Arc)");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Layout(w);
+  NSMutableArray* counts = [NSMutableArray array];
+  for (XNSpace* sp in model.spaces) [counts addObject:@(sp.tabs.count)];
+  XNTab* prev = model.activeTab;
+  NSInteger prevIdx = model.currentSpace.activeIndex;
+  XNTab* fav = model.favorites[1];
+  NSString* home = fav.url;
+  Click(FavoriteTiles(c)[1]);
+  Layout(w);
+  BOOL same = YES;
+  for (NSUInteger i = 0; i < model.spaces.count; ++i) {
+    same = same && model.spaces[i].tabs.count == [counts[i] unsignedIntegerValue];
+  }
+  Check(same, @"clicking a favorite adds no tab in any space");
+  Check(model.activeTab == fav && model.selectedFavorite == fav, @"activeTab is the favorite");
+  Check(model.currentSpace.activeIndex == prevIdx, @"space keeps its own activeIndex");
+  Check(FavoriteTiles(c)[1].selected, @"tile is highlighted");
+  BOOL anyRow = NO;
+  for (XNSidebarTabRow* r in TabRows(c)) anyRow = anyRow || r.active;
+  Check(!anyRow, @"no tab row is highlighted");
+  Check(![(NSControl*)c.toolbar.omnibox.pinButton isEnabled], @"pin disabled for favorite");
+
+  [model selectSpaceAtIndex:1];
+  Check(model.selectedFavorite == fav, @"favorite stays selected across spaces");
+  [model selectSpaceAtIndex:0];
+
+  [model navigateActiveTabTo:@"example.com"];
+  Check([fav.url containsString:@"example.com"] && fav.backStack.count == 1,
+        @"navigating changes the favorite's URL");
+  same = YES;
+  for (NSUInteger i = 0; i < model.spaces.count; ++i) {
+    same = same && model.spaces[i].tabs.count == [counts[i] unsignedIntegerValue];
+  }
+  Check(same && model.currentSpace.tabs[prevIdx] == prev, @"tab list untouched by navigation");
+  [model goBack];
+  Check([fav.url isEqualToString:home], @"back works on the favorite");
+  [model navigateActiveTabTo:@"example.com"];
+
+  [c closeTab:nil];
+  Layout(w);
+  Check(model.selectedFavorite == nil && model.activeTab == prev, @"closeTab returns to the previous tab");
+  Check([model.favorites[1] isEqual:fav] && model.favorites.count == 4 &&
+            FavoriteTiles(c).count == 4, @"tile stays");
+  Check([fav.url isEqualToString:home] && fav.backStack.count == 0, @"favorite reset to its URL");
+  Check(RowForTab(c, prev).active && !FavoriteTiles(c)[1].selected, @"row highlighted again, tile cleared");
+
+  [model selectFavorite:fav];
+  Layout(w);
+  Click(RowForTab(c, model.currentSpace.tabs[3]));
+  Check(model.selectedFavorite == nil && model.activeTab == model.currentSpace.tabs[3],
+        @"clicking a tab row clears the favorite selection");
+  [model selectFavorite:fav];
+  [model addNewTabWithURL:nil];
+  Check(model.selectedFavorite == nil, @"new tab clears favorite selection");
+
+  // Archive ignores favorites.
+  model.archiveInterval = 10;
+  fav.lastActiveDate = [NSDate dateWithTimeIntervalSinceNow:-1000];
+  [model selectFavorite:fav];
+  [model archiveInactiveTabs];
+  BOOL archivedFav = NO;
+  for (XNTab* t in model.archivedTabs) archivedFav = archivedFav || t.isFavorite;
+  Check(!archivedFav && model.favorites.count == 4, @"archive ignores favorites");
+  [NSUserDefaults.standardUserDefaults removeObjectForKey:@"XNArchiveInterval"];
+  Dispose(c);
+}
+
+void TestPressEffect(void) {
+  Note(@"scenario: button-press effect on favorites / spaces / tab rows");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Layout(w);
+  NSArray<XNSelectableBoxView*>* tiles = FavoriteTiles(c);
+  for (NSUInteger i = 0; i < tiles.count; ++i) {
+    if (!tiles[i].selected) {
+      NSString* url = model.favorites[i].url;
+      CheckPress(c, tiles[i], ^BOOL { return [model.activeTab.url isEqualToString:url]; },
+                 @"favorite tile");
+      break;
+    }
+  }
+  Layout(w);
+  NSMutableArray<XNBoxView*>* items = [NSMutableArray array];
+  Collect(c.sidebar, NSClassFromString(@"XNSpaceItemView"), (NSMutableArray*)items);
+  [items sortUsingComparator:^NSComparisonResult(NSView* a, NSView* b) {
+    return CenterInWindow(a).x < CenterInWindow(b).x ? NSOrderedAscending : NSOrderedDescending;
+  }];
+  if (items.count == 3) {
+    NSInteger cur = model.currentSpaceIndex;
+    NSInteger idx = cur == 2 ? 1 : 2;
+    CheckPress(c, items[idx], ^BOOL { return model.currentSpaceIndex == idx; },
+               @"space emoji");
+  }
+  Layout(w);
+  XNSpace* space = model.currentSpace;
+  for (BOOL pinned : {YES, NO}) {
+    for (XNTab* t in space.tabs) {
+      if (t.pinned == pinned && t != model.activeTab) {
+        XNSidebarTabRow* row = RowForTab(c, t);
+        if (row) {
+          CheckPress(c, row, ^BOOL { return model.activeTab == t; },
+                     pinned ? @"pinned row" : @"unpinned row");
+        }
+        break;
+      }
+    }
+    Layout(w);
+  }
+  Dispose(c);
+}
+
+// Live tab rows must be (clip width - 2*10) wide with no scroll needed.
+void CheckRowWidths(XNBrowserWindowController* c, NSString* when) {
+  NSScrollView* sv = (NSScrollView*)TabScroll(c);
+  Layout(c.window);
+  NSView* doc = sv.documentView;
+  CGFloat clipW = NSWidth(sv.contentView.bounds);
+  NSArray* rows = ViewsOfClass(doc, XNSidebarTabRow.class);
+  BOOL ok = rows.count > 0 && fabs(NSWidth(doc.frame) - clipW) < 0.5;
+  for (XNSidebarTabRow* r in rows) {
+    ok = ok && fabs(NSWidth(r.frame) - (clipW - 20)) < 0.5;
+  }
+  if (rows.count) {
+    NSMutableString* chain = [NSMutableString string];
+    for (NSView* v = rows[0]; v && v != c.window.contentView; v = v.superview) {
+      NSRect f = [c.sidebar convertRect:v.bounds fromView:v];
+      [chain appendFormat:@" %@[x%.0f w%.0f]", NSStringFromClass(v.class), f.origin.x, f.size.width];
+    }
+    printf("# chain(%s):%s sidebarW=%.0f\n", when.UTF8String, chain.UTF8String, NSWidth(c.sidebar.bounds));
+  }
+  Check(ok, [NSString stringWithFormat:@"row width = clip - 20 (%@) clip=%.1f doc=%.1f r0=%.1f",
+             when, clipW, NSWidth(doc.frame),
+             rows.count ? NSWidth(((NSView*)rows[0]).frame) : -1]);
+}
+
+void TestRowWidths(void) {
+  {
+    Note(@"scenario: row widths, single space, no pinned tabs");
+    XNBrowserModel* m = [XNBrowserModel emptyModel];
+    [m addNewTabWithURL:@"https://news.ycombinator.com"];
+    [m addNewTabWithURL:@"https://youtube.com"];
+    XNBrowserWindowController* c0 = MakeBrowser(m);
+    CheckRowWidths(c0, @"empty-model launch");
+    Dispose(c0);
+  }
+  Note(@"scenario: row widths from first layout");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  for (int i = 0; i < 40; ++i) [model addNewTabWithURL:@"https://example.com/x"];
+  XNTab* lt = [model addNewTabWithURL:@"https://example.com/long"];
+  lt.title = @"An extremely long tab title that goes on and on and on and on and on well past the sidebar width for sure";
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  CheckRowWidths(c, @"launch");
+  Snapshot(w, @"rowwidth-launch", c.sidebar);
+  NSScrollView* sv = (NSScrollView*)TabScroll(c);
+  [sv.contentView scrollToPoint:NSMakePoint(0, 5)];
+  [sv reflectScrolledClipView:sv.contentView];
+  CheckRowWidths(c, @"after scroll");
+  [sv.contentView scrollToPoint:NSZeroPoint];
+  [sv reflectScrolledClipView:sv.contentView];
+  [model selectSpaceAtIndex:1];
+  Spin(0.5);
+  CheckRowWidths(c, @"space switch");
+  [model selectSpaceAtIndex:0];
+  Spin(0.5);
+  CheckRowWidths(c, @"space switch back");
+  NSView* toggle = c.sidebar.toggleButton;
+  Click(toggle);
+  Spin(0.5);
+  Click(c.floatingToggle);
+  Spin(0.5);
+  CheckRowWidths(c, @"toggle hide/show");
+  Click(c.sidebar.toggleButton);
+  Spin(0.5);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(2, 400);
+  [c updatePeekFromPointer];
+  Spin(0.5);
+  CheckRowWidths(c, @"peek");
+  Dispose(c);
+}
+
+// The traffic-light buttons hosted in the sidebar (XNWindowControlsView).
+NSArray<NSButton*>* SidebarTrafficLights(XNSidebarView* sidebar) {
+  NSMutableArray* out = [NSMutableArray array];
+  for (NSButton* b in ViewsOfClass(sidebar, NSButton.class)) {
+    if ([b.superview.className isEqualToString:@"XNWindowControlsView"]) {
+      [out addObject:b];
+    }
+  }
+  return out;
+}
+
+// Visibility signature of a view tree: class, hidden, alpha of every view.
+void AppendSignature(NSView* v, NSMutableString* out) {
+  [out appendFormat:@"%@:%d:%.2f(", v.className, v.hidden, v.alphaValue];
+  for (NSView* sub in v.subviews) AppendSignature(sub, out);
+  [out appendString:@")"];
+}
+
+NSString* Signature(NSView* v) {
+  NSMutableString* s = [NSMutableString string];
+  AppendSignature(v, s);
+  return s;
+}
+
+BOOL LightsVisible(XNSidebarView* sidebar) {
+  NSArray<NSButton*>* lights = SidebarTrafficLights(sidebar);
+  if (lights.count != 3) return NO;
+  for (NSButton* b in lights) {
+    if (b.hidden || b.hiddenOrHasHiddenAncestor || b.alphaValue != 1.0 ||
+        (b.layer && b.layer.opacity != 1.0)) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
+NSString* GlassDescription(XNSidebarView* sidebar) {
+  XNGlassView* g = sidebar.glassView;
+  return [NSString stringWithFormat:@"%@ tint=%@ r=%.1f fill=%p shadow=%.2f",
+                                    g.effectView.className, g.tintColor,
+                                    g.cornerRadius, sidebar.layer.backgroundColor,
+                                    sidebar.layer.shadowOpacity];
+}
+
+void TestSidebarToggleAndPeek(void) {
+  Note(@"scenario: sidebar toggle button / floating toggle / peek");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  NSView* toggle = c.sidebar.toggleButton;
+  NSRect tr = [c.sidebar convertRect:toggle.bounds fromView:toggle];
+  Check(toggle && NSMidX(tr) > NSWidth(c.sidebar.bounds) * 0.7 &&
+            NSHeight(c.sidebar.bounds) - NSMidY(tr) < 40,
+        @"sidebar toggle is right-aligned in the traffic-lights row");
+  Check(c.floatingToggle.hidden, @"floating toggle hidden while docked");
+  Check([(XNIconButton*)toggle squircleRadius] > 0, @"toggle button hover is a squircle (radius > 0)");
+
+  // Layout: 8pt inset, radii = window radius - 8.
+  Layout(w);
+  NSView* webBox0 = c.webContentsContainer.superview;
+  NSRect sf = c.sidebar.frame, wf = webBox0.frame;
+  NSRect rb = w.contentView.bounds;
+  Check(fabs(NSMinX(sf) - 8) < 0.5 && fabs(NSMinY(sf) - 8) < 0.5 &&
+            fabs(NSMaxY(rb) - NSMaxY(sf) - 8) < 0.5,
+        @"sidebar is inset 8pt from the window edges");
+  Check(fabs(NSMinX(wf) - NSMaxX(sf) - 8) < 0.5 && fabs(NSMaxX(rb) - NSMaxX(wf) - 8) < 0.5 &&
+            fabs(NSMinY(wf) - 8) < 0.5 && fabs(NSMaxY(rb) - NSMaxY(wf) - 8) < 0.5,
+        @"web contents inset 8pt, 8pt gap to the sidebar");
+  CGFloat winR = XNWindowCornerRadius(w);
+  Note([NSString stringWithFormat:@"window corner radius (runtime) = %.1f", winR]);
+  Check(winR >= 8 && fabs(c.windowCornerRadius - winR) < 0.01, @"window corner radius read at runtime");
+  Check(kXNChromeInset == 8, @"inset is 8");
+  Check(fabs(c.sidebar.cornerRadius - (winR - 8)) < 0.01 &&
+            fabs(c.chromeCornerRadius - (winR - 8)) < 0.01,
+        @"sidebar corner radius == window radius - 8");
+  Check(fabs(((XNBoxView*)c.webContentsContainer).cornerRadius - (winR - 8)) < 0.01 &&
+            fabs(((XNBoxView*)webBox0).cornerRadius - (winR - 8)) < 0.01,
+        @"web contents corner radius == window radius - 8");
+  Check(fabs(NSMidY([toggle convertRect:toggle.bounds toView:nil]) -
+             NSMidY([SidebarTrafficLights(c.sidebar)[0] convertRect:SidebarTrafficLights(c.sidebar)[0].bounds toView:nil])) < 2,
+        @"toggle lines up with the traffic lights");
+
+  // Docked reference state for the peek comparison.
+  XNSidebarView* dockedSidebar = c.sidebar;
+  Check(LightsVisible(c.sidebar), @"docked: sidebar traffic lights visible, alpha 1");
+  NSString* dockedSig = Signature(c.sidebar);
+  NSString* dockedGlass = GlassDescription(c.sidebar);
+  Note([@"docked glass: " stringByAppendingString:dockedGlass]);
+  Snapshot(w, @"docked", c.sidebar);
+  if (XNLiquidGlassAvailable()) {
+    Check([c.sidebar.glassView.effectView isKindOfClass:NSClassFromString(@"NSGlassEffectView")],
+          @"docked sidebar is real NSGlassEffectView");
+  }
+  Check(c.sidebarShadowView.alphaValue == 0, @"no sidebar shadow while docked");
+  BOOL titlebarHidden = c.titlebarButtons.count == 3;
+  for (NSButton* b in c.titlebarButtons) {
+    titlebarHidden = titlebarHidden && b.hidden && ![b isDescendantOf:c.sidebar];
+  }
+  Check(titlebarHidden, @"titlebar's own traffic lights hidden (sidebar hosts them)");
+
+  Click(toggle);
+  Spin(0.5);
+  Layout(w);
+  Check(!c.sidebarVisible && c.sidebar.frame.origin.x < -100,
+        @"toggle button hides the sidebar");
+  // Traffic lights + toggle belong to the sidebar: nothing floats or pops
+  // up on its own when it hides.
+  Check(c.floatingToggle.hidden, @"no floating toggle while hidden");
+  BOOL tbHidden = YES;
+  for (NSButton* b in c.titlebarButtons) tbHidden = tbHidden && b.hidden;
+  Check(tbHidden, @"system traffic lights stay hidden while the sidebar is hidden");
+  NSView* webBox = c.webContentsContainer.superview;
+  CGFloat webX = NSMinX(webBox.frame);
+  Check(webX < 30, @"web contents fill the width when hidden");
+
+  // Peek.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(700, 400);
+  [c updatePeekFromPointer];
+  Spin(0.4);
+  Check(!c.sidebarPeeking, @"pointer away from the edge: no peek");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Spin(0.5);
+  Layout(w);
+  Check(c.sidebarPeeking && !c.sidebarVisible && c.sidebar.frame.origin.x >= 0,
+        @"left-edge hover slides the sidebar out");
+  Check(fabs(NSMinX(webBox.frame) - webX) < 0.5, @"peek does not reflow the web contents");
+  Spin(0.3);
+  Check(c.sidebarShadowView.alphaValue > 0.99, @"peeking sidebar has a (sibling) shadow");
+  Check(c.sidebar == dockedSidebar, @"peek shows the same XNSidebarView instance");
+  Check(LightsVisible(c.sidebar), @"peek: traffic lights visible, non-hidden, alpha 1");
+  Check(!c.sidebar.toggleButton.hiddenOrHasHiddenAncestor && c.sidebar.toggleButton.alphaValue == 1,
+        @"peek: sidebar toggle visible");
+  Check([Signature(c.sidebar) isEqualToString:dockedSig],
+        @"peek: identical subview visibility to docked");
+  Check([GlassDescription(c.sidebar) isEqualToString:dockedGlass],
+        @"peek: same glass class, tint, radius; no fill or own shadow");
+  Snapshot(w, @"peek", c.sidebar);
+
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(120, 400);
+  [c updatePeekFromPointer];
+  Spin(0.6);
+  Check(c.sidebarPeeking, @"pointer over the sidebar keeps it peeking");
+
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(900, 400);
+  [c updatePeekFromPointer];
+  Check(!c.sidebarPeeking, @"pointer leave closes the peek immediately");
+  Spin(0.4);
+  Layout(w);
+  Check(c.sidebar.frame.origin.x < -100, @"peek slides away after leaving");
+
+  // Peek again, then dock it with its own toggle.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Spin(0.4);
+  Layout(w);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(100, 400);
+  [c updatePeekFromPointer];
+  Check(c.sidebarPeeking, @"moving from the edge into the sidebar keeps it");
+
+  // Click the toggle while peeking: docks.
+  Click(c.sidebar.toggleButton);
+  Spin(0.5);
+  Layout(w);
+  Check(c.sidebarVisible && !c.sidebarPeeking && c.sidebar.frame.origin.x >= 0 &&
+            NSMinX(webBox.frame) > 200 && c.sidebarShadowView.alphaValue < 0.01 &&
+            LightsVisible(c.sidebar),
+        @"toggle while peeking docks the sidebar");
+  Click(c.sidebar.toggleButton);
+  Spin(0.5);
+  Check(!c.sidebarVisible && c.floatingToggle.hidden,
+        @"toggle button hides again, nothing left floating");
+  [c toggleSidebar:nil];
+  Spin(0.5);
+  Check(c.sidebarVisible, @"toggleSidebar: (⌃⌘S) shows the sidebar");
+  Dispose(c);
+}
+
+
+#pragma mark Space swipe
+
+// Synthesized trackpad scroll event (never posted). |phase| / |momentum| use
+// the CGScrollPhase / CGMomentumScrollPhase values; |t| is seconds.
+NSEvent* TrackpadScroll(NSWindow* w, NSPoint p, double dx, double dy,
+                        int phase, int momentum, double t) {
+  CGEventRef cg = CGEventCreateScrollWheelEvent2(
+      NULL, kCGScrollEventUnitPixel, 2, (int32_t)dy, (int32_t)dx, 0);
+  CGEventSetIntegerValueField(cg, kCGScrollWheelEventIsContinuous, 1);
+  CGEventSetIntegerValueField(cg, kCGScrollWheelEventScrollPhase, phase);
+  CGEventSetIntegerValueField(cg, kCGScrollWheelEventMomentumPhase, momentum);
+  CGEventSetDoubleValueField(cg, kCGScrollWheelEventPointDeltaAxis1, dy);
+  CGEventSetDoubleValueField(cg, kCGScrollWheelEventPointDeltaAxis2, dx);
+  CGEventSetTimestamp(cg, (CGEventTimestamp)(t * 1e9));
+  CGEventSetIntegerValueField(cg, kCGMouseEventWindowUnderMousePointer,
+                              w.windowNumber);
+  CGEventSetIntegerValueField(
+      cg, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent,
+      w.windowNumber);
+  NSPoint screen = [w convertPointToScreen:p];
+  CGFloat primaryH = NSScreen.screens.firstObject.frame.size.height;
+  CGEventSetLocation(cg, CGPointMake(screen.x, primaryH - screen.y));
+  NSEvent* e = [NSEvent eventWithCGEvent:cg];
+  CFRelease(cg);
+  return e;
+}
+
+// Non-continuous, phase-less wheel event (a real mouse / tilt wheel).
+NSEvent* MouseScroll(NSWindow* w, NSPoint p, double dx, double dy, double t) {
+  CGEventRef cg = CGEventCreateScrollWheelEvent2(
+      NULL, kCGScrollEventUnitLine, 2, (int32_t)dy, (int32_t)dx, 0);
+  CGEventSetTimestamp(cg, (CGEventTimestamp)(t * 1e9));
+  NSPoint screen = [w convertPointToScreen:p];
+  CGFloat primaryH = NSScreen.screens.firstObject.frame.size.height;
+  CGEventSetLocation(cg, CGPointMake(screen.x, primaryH - screen.y));
+  NSEvent* e = [NSEvent eventWithCGEvent:cg];
+  CFRelease(cg);
+  return e;
+}
+
+enum { kBegan = 1, kChanged = 2, kEnded = 4 };
+
+// Sends a swipe of |steps| events totalling |dx| (|dy| likewise) over
+// |duration| seconds. Returns the clock after the last event. Does not end it.
+double SwipeMove(NSWindow* w, NSPoint p, double dx, double dy, int steps,
+                 double duration, double t0, BOOL first) {
+  double t = t0;
+  for (int i = 0; i < steps; ++i) {
+    t += duration / steps;
+    int phase = (first && i == 0) ? kBegan : kChanged;
+    [w sendEvent:TrackpadScroll(w, p, dx / steps, dy / steps, phase, 0, t)];
+  }
+  return t;
+}
+
+void SwipeEnd(NSWindow* w, NSPoint p, double t) {
+  [w sendEvent:TrackpadScroll(w, p, 0, 0, kEnded, 0, t + 0.01)];
+  // Momentum tail must be ignored.
+  [w sendEvent:TrackpadScroll(w, p, 40, 0, 0, 1, t + 0.02)];
+  [w sendEvent:TrackpadScroll(w, p, 20, 0, 0, 2, t + 0.03)];
+  [w sendEvent:TrackpadScroll(w, p, 0, 0, 0, 3, t + 0.04)];
+}
+
+void TestSpaceSwipe(void) {
+  Note(@"scenario: space swipe");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSidebarView* sb = c.sidebar;
+  NSView* listView = TabScroll(c);
+  NSRect lr = [listView convertRect:listView.bounds toView:nil];
+  NSPoint p = NSMakePoint(NSMidX(lr), NSMidY(lr));
+  CGFloat width = NSWidth(lr);
+  double clock = 100;
+
+  NSEvent* probe = TrackpadScroll(w, p, 5, 0, kBegan, 0, clock);
+  Note([NSString stringWithFormat:@"probe: loc=(%.0f,%.0f) win=%ld dx=%.1f precise=%d phase=%lu",
+                                  probe.locationInWindow.x,
+                                  probe.locationInWindow.y,
+                                  (long)probe.windowNumber, probe.scrollingDeltaX,
+                                  probe.hasPreciseScrollingDeltas,
+                                  (unsigned long)probe.phase]);
+
+  // 1. Mid-swipe: page follows the finger, neighbour exists.
+  Check(model.currentSpaceIndex == 0, @"starts on space 0");
+  // Space 0 is first: swipe left toward space 1.
+  clock = SwipeMove(w, p, -60, 1, 6, 0.2, clock, YES);
+  Spin(0.02);
+  Check(sb.spaceSwipeActive, @"horizontal gesture is a space swipe");
+  Check(fabs(sb.spaceSwipeOffset - (-60)) < 1.5,
+        [NSString stringWithFormat:@"page offset tracks the delta (%.1f)",
+                                   sb.spaceSwipeOffset]);
+  NSView* nb = sb.spaceSwipeNeighbourPage;
+  Check(nb != nil && nb.superview != nil && nb.superview.layer.sublayerTransform.m41 > width * 0.9,
+        @"neighbour page exists, side by side on the right");
+  Check(ViewsOfClass(nb, XNSidebarTabRow.class).count ==
+            model.spaces[1].tabs.count,
+        @"neighbour page has real rows for space 1");
+  {
+    // Neighbour page rows, rule and header must match the live page's inset
+    // (rows = page width - 20, starting at x = 10), or rows look too long
+    // while swiping and snap shorter afterwards.
+    NSArray* live = ViewsOfClass(listView, XNSidebarTabRow.class);
+    NSView* nbSlot = nb.superview;
+    BOOL same = live.count > 0;
+    NSString* detail = @"";
+    for (XNSidebarTabRow* r in ViewsOfClass(nb, XNSidebarTabRow.class)) {
+      NSRect f = [nb convertRect:r.bounds fromView:r];
+      same = same && fabs(NSWidth(f) - (NSWidth(nbSlot.bounds) - 20)) < 0.5 &&
+             fabs(NSMinX(f) - 10) < 0.5;
+      detail = [NSString stringWithFormat:@"x=%.1f w=%.1f", NSMinX(f), NSWidth(f)];
+    }
+    XNSidebarTabRow* l0 = live.firstObject;
+    Check(same && fabs(NSWidth(l0.frame) - (NSWidth(nbSlot.bounds) - 20)) < 0.5,
+          [NSString stringWithFormat:@"neighbour rows same width/inset as live rows (%@, live w=%.1f)",
+                                     detail, NSWidth(l0.frame)]);
+  }
+  clock = SwipeMove(w, p, -50, 0, 5, 0.2, clock, NO);
+  Snapshot(w, @"space-swipe-mid", sb);  // About 45% of the way over.
+  clock = SwipeMove(w, p, -10, 0, 1, 0.05, clock + 0.45, NO);
+  Check(fabs(sb.spaceSwipeOffset - (-120)) < 1.5, @"offset keeps tracking");
+
+  // 2. Release past threshold: switches after the animation.
+  SwipeEnd(w, p, clock);
+  Check(model.currentSpaceIndex == 0 && sb.spaceSwipeAnimating,
+        @"release animates, no commit yet");
+  Spin(0.8);
+  Check(model.currentSpaceIndex == 1 && sb.spaceSwipeOffset == 0 &&
+            sb.spaceSwipeNeighbourPage == nil && !sb.spaceSwipeAnimating,
+        @"past-threshold release switches space after the animation");
+  Layout(w);
+
+  // 3. A short, slow swipe still switches (no spring-back).
+  clock += 2;
+  clock = SwipeMove(w, p, 30, 0, 6, 0.9, clock, YES);
+  Check(fabs(sb.spaceSwipeOffset - 30) < 1.5, @"short swipe tracks");
+  SwipeEnd(w, p, clock);
+  Spin(0.8);
+  Check(model.currentSpaceIndex == 0 && sb.spaceSwipeOffset == 0 &&
+            sb.spaceSwipeNeighbourPage == nil,
+        @"short swipe still switches to the neighbour, in its direction");
+
+  // 4. Even a tiny swipe switches; jitter inside the dead zone does not.
+  clock += 2;
+  clock = SwipeMove(w, p, -1.2, 0.3, 1, 0.02, clock, YES);
+  SwipeEnd(w, p, clock);
+  Spin(0.8);
+  Check(model.currentSpaceIndex == 0, @"sub-3pt jitter does not switch");
+  clock += 2;
+  clock = SwipeMove(w, p, -8, 0, 2, 0.4, clock, YES);
+  SwipeEnd(w, p, clock);
+  Spin(0.8);
+  Check(model.currentSpaceIndex == 1, @"8pt slow swipe switches");
+  [model selectSpaceAtIndex:0];
+  Layout(w);
+
+  // 5. Rubber band at the first space: no neighbour, no switch.
+  clock += 2;
+  clock = SwipeMove(w, p, 400, 0, 8, 0.4, clock, YES);
+  Check(sb.spaceSwipeNeighbourPage == nil && sb.spaceSwipeOffset > 10 &&
+            sb.spaceSwipeOffset < 200,
+        [NSString stringWithFormat:@"rubber band stretches at the first space (%.1f)",
+                                   sb.spaceSwipeOffset]);
+  SwipeEnd(w, p, clock);
+  Spin(0.8);
+  Check(model.currentSpaceIndex == 0 && sb.spaceSwipeOffset == 0,
+        @"rubber band release does not switch");
+  // And at the last space.
+  [model selectSpaceAtIndex:2];
+  Layout(w);
+  clock += 2;
+  clock = SwipeMove(w, p, -400, 0, 8, 0.1, clock, YES);
+  SwipeEnd(w, p, clock);
+  Spin(0.8);
+  Check(model.currentSpaceIndex == 2, @"rubber band at the last space");
+  [model selectSpaceAtIndex:0];
+  Layout(w);
+
+  // 6. Vertical gesture scrolls the list and does not swipe.
+  for (int i = 0; i < 20; ++i) {
+    [model addNewTabWithURL:[NSString stringWithFormat:@"https://x.com/%d", i]];
+  }
+  [model selectTabAtIndex:0];
+  Layout(w);
+  NSScrollView* scroll = TabScroll(c);
+  CGFloat y0 = scroll.contentView.bounds.origin.y;
+  clock += 2;
+  clock = SwipeMove(w, p, 2, -150, 10, 0.3, clock, YES);
+  Spin(0.05);
+  Check(!sb.spaceSwipeActive && sb.spaceSwipeOffset == 0 &&
+            sb.spaceSwipeNeighbourPage == nil,
+        @"vertical gesture does not swipe");
+  // Phased vertical events are handed to AppKit's own scroll tracking (which
+  // needs a real display link), so assert they are not consumed by the swipe...
+  NSEvent* more = TrackpadScroll(w, p, 1, -20, kChanged, 0, clock + 0.02);
+  Check(![sb handleSpaceSwipeScrollEvent:more],
+        @"vertical-locked gesture is left to the tab list");
+  SwipeEnd(w, p, clock);
+  Spin(0.2);
+  // ...and that a phase-less precise vertical scroll through the same window
+  // path still moves the list.
+  [w sendEvent:TrackpadScroll(w, p, 0, -80, 0, 0, clock + 3)];
+  Spin(0.2);
+  Check(scroll.contentView.bounds.origin.y != y0 && model.currentSpaceIndex == 0 &&
+            sb.spaceSwipeOffset == 0,
+        @"vertical scroll still scrolls the tab list, no swipe");
+
+  // 7. Mouse: vertical wheel never swipes; horizontal side scroll switches
+  // exactly one space per burst.
+  [w sendEvent:MouseScroll(w, p, 0, -5, 200)];
+  Check(sb.spaceSwipeOffset == 0 && !sb.spaceSwipeAnimating &&
+            model.currentSpaceIndex == 0,
+        @"vertical mouse wheel does not swipe");
+  [w sendEvent:MouseScroll(w, p, -3, 0, 201)];
+  Check(sb.spaceSwipeAnimating && model.currentSpaceIndex == 0,
+        @"horizontal mouse scroll animates");
+  for (int i = 0; i < 6; ++i) {  // The rest of the burst.
+    Spin(0.03);
+    [w sendEvent:MouseScroll(w, p, -3, 0, 202 + i)];
+  }
+  Spin(0.8);
+  Check(model.currentSpaceIndex == 1,
+        @"a burst of horizontal scrolls switches only one space");
+  Spin(0.3);
+  [w sendEvent:MouseScroll(w, p, 3, 0, 300)];
+  Spin(0.8);
+  Check(model.currentSpaceIndex == 0, @"next burst after the debounce switches back");
+  [w sendEvent:MouseScroll(w, p, 4, 0, 400)];  // Debounced + at the first space.
+  Spin(0.5);
+  Check(model.currentSpaceIndex == 0 && sb.spaceSwipeOffset == 0,
+        @"mouse scroll at the first space does nothing");
+  Spin(0.3);
+
+  // 8. Emoji click animates, then switches.
+  NSMutableArray<NSView*>* items = [NSMutableArray array];
+  Collect(sb, NSClassFromString(@"XNSpaceItemView"), items);
+  [items sortUsingComparator:^NSComparisonResult(NSView* a, NSView* b) {
+    return CenterInWindow(a).x < CenterInWindow(b).x ? NSOrderedAscending
+                                                    : NSOrderedDescending;
+  }];
+  Click(items[2]);
+  Check(model.currentSpaceIndex == 0 && sb.spaceSwipeAnimating,
+        @"emoji click starts an animation (no instant switch)");
+  Spin(0.12);
+  Check(sb.spaceSwipeOffset < -20 && sb.spaceSwipeNeighbourPage != nil,
+        @"emoji click slides toward the target");
+  Spin(0.8);
+  Check(model.currentSpaceIndex == 2 && sb.spaceSwipeOffset == 0,
+        @"emoji click switches after the slide");
+
+  // 9. Keyboard commands animate too.
+  [c selectPreviousSpace:nil];
+  Check(sb.spaceSwipeAnimating, @"previous-space command animates");
+  Spin(0.8);
+  Check(model.currentSpaceIndex == 1, @"previous space");
+  NSMenuItem* three = [[NSMenuItem alloc] init];
+  three.tag = 1;
+  [c selectSpaceByNumber:three];
+  Spin(0.8);
+  Check(model.currentSpaceIndex == 0, @"select space by number");
+
+  // 10. Works in the peeking sidebar.
+  Click(c.sidebar.toggleButton);
+  Spin(0.5);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Spin(0.5);
+  Layout(w);
+  Check(c.sidebarPeeking, @"sidebar peeks");
+  NSView* l2 = TabScroll(c);
+  NSRect r2 = [l2 convertRect:l2.bounds toView:nil];
+  NSPoint p2 = NSMakePoint(NSMidX(r2), NSMidY(r2));
+  clock += 2;
+  clock = SwipeMove(w, p2, -150, 0, 8, 0.15, clock, YES);
+  SwipeEnd(w, p2, clock);
+  Spin(0.8);
+  Check(model.currentSpaceIndex == 1, @"swipe works in the peeking sidebar");
+  Dispose(c);
+}
+
+#pragma mark Tab drag
+
+NSRect RectInWindow(NSView* v) {
+  return [v convertRect:v.bounds toView:nil];
+}
+
+void MouseTo(NSWindow* w, NSEventType type, NSPoint p) {
+  [w sendEvent:MouseEvent(w, type, p)];
+}
+
+// A point in the gap just below |row| (window coordinates, y up).
+NSPoint GapBelow(XNSidebarTabRow* row) {
+  NSRect r = RectInWindow(row);
+  return NSMakePoint(NSMidX(r), NSMinY(r) - 2);
+}
+
+NSPoint GapAbove(XNSidebarTabRow* row) {
+  NSRect r = RectInWindow(row);
+  return NSMakePoint(NSMidX(r), NSMaxY(r) + 2);
+}
+
+NSString* Titles(XNSpace* space) {
+  NSMutableArray* t = [NSMutableArray array];
+  for (XNTab* tab in space.tabs) {
+    [t addObject:[NSString stringWithFormat:@"%@%@", tab.pinned ? @"*" : @"",
+                                            [tab.title componentsSeparatedByString:@" "][0]]];
+  }
+  return [t componentsJoinedByString:@","];
+}
+
+XNTab* TabTitled(XNSpace* space, NSString* prefix) {
+  for (XNTab* t in space.tabs) {
+    if ([t.title hasPrefix:prefix]) return t;
+  }
+  return nil;
+}
+
+// Presses |tab|'s row, drags in small steps to |to| (window coords). Leaves the
+// button down.
+void StartDrag(XNBrowserWindowController* c, XNTab* tab, NSPoint to) {
+  NSWindow* w = c.window;
+  XNSidebarTabRow* row = RowForTab(c, tab);
+  NSPoint p = CenterInWindow(row);
+  MouseTo(w, NSEventTypeLeftMouseDown, p);
+  for (int i = 1; i <= 6; ++i) {
+    CGFloat f = i / 6.0;
+    MouseTo(w, NSEventTypeLeftMouseDragged,
+            NSMakePoint(p.x + (to.x - p.x) * f, p.y + (to.y - p.y) * f));
+    Spin(0.016);
+  }
+}
+
+// Full drag + drop of |tab| onto |to|.
+void DragDrop(XNBrowserWindowController* c, XNTab* tab, NSPoint to) {
+  StartDrag(c, tab, to);
+  Spin(0.15);
+  MouseTo(c.window, NSEventTypeLeftMouseUp, to);
+  Spin(0.4);
+  Layout(c.window);
+}
+
+void TestTabDrag(void) {
+  Note(@"scenario: drag-to-reorder sidebar tabs");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSidebarView* sb = c.sidebar;
+  XNSpace* work = model.currentSpace;
+  XNTab* github = TabTitled(work, @"imputnet");
+  XNTab* figma = TabTitled(work, @"Figma");
+  XNTab* liquid = TabTitled(work, @"Liquid");
+  XNTab* chromium = TabTitled(work, @"Chromium");
+  XNTab* hn = TabTitled(work, @"Hacker");
+  XNTab* yt = TabTitled(work, @"YouTube");
+  Note([NSString stringWithFormat:@"start: %@", Titles(work)]);
+
+  // 1. A click (even with 2pt of jitter) selects and never starts a drag.
+  {
+    XNSidebarTabRow* row = RowForTab(c, hn);
+    NSPoint p = CenterInWindow(row);
+    MouseTo(w, NSEventTypeLeftMouseDown, p);
+    MouseTo(w, NSEventTypeLeftMouseDragged, NSMakePoint(p.x + 1, p.y - 2));
+    Check(!sb.tabDragActive && sb.tabDragOverlay == nil,
+          @"tab drag: 2pt jitter does not start a drag");
+    MouseTo(w, NSEventTypeLeftMouseUp, NSMakePoint(p.x + 1, p.y - 2));
+    Spin(0.3);
+    Layout(w);
+    Check(model.activeTab == hn && !sb.tabDragActive,
+          @"tab drag: a click without a drag still selects");
+    Click(RowForTab(c, github));
+    Spin(0.3);
+    Check(model.activeTab == github, @"tab drag: re-select GitHub");
+  }
+
+  // 2. Lift: floating glass copy + ghost.
+  XNSidebarTabRow* liquidRow = RowForTab(c, liquid);
+  NSRect liquidRect = RectInWindow(liquidRow);
+  NSPoint target = GapBelow(RowForTab(c, chromium));  // Between Chromium and HN.
+  StartDrag(c, liquid, target);
+  Spin(0.25);
+  Layout(w);
+  Check(sb.tabDragActive, @"tab drag: moving > 4pt starts a drag");
+  NSView* overlay = sb.tabDragOverlay;
+  XNGlassView* glass = sb.tabDragFloatingGlass;
+  Check(overlay && glass && [glass isKindOfClass:XNGlassView.class] &&
+            [glass isDescendantOf:overlay],
+        @"tab drag: floating copy is an XNGlassView in the overlay");
+  Check(glass && glass.tintColor != nil &&
+            glass.cornerRadius == 10,
+        @"tab drag: floating copy uses the selection glass style");
+  NSView* floatView = sb.tabDragFloatingView;
+  Check(floatView && fabs(NSWidth(floatView.frame) - NSWidth(liquidRect)) < 0.5 &&
+            fabs(NSHeight(floatView.frame) - NSHeight(liquidRect)) < 0.5,
+        @"tab drag: copy has the row's size");
+  NSView* lift = floatView.subviews.firstObject;
+  CGFloat scale = lift.layer.transform.m11;
+  Check(fabs(scale - 1.03) < 0.005 && lift.layer.shadowOpacity > 0.1,
+        [NSString stringWithFormat:@"tab drag: copy lifted to %.3fx with a shadow", scale]);
+  NSRect fr = RectInWindow(floatView);
+  Check(fabs(NSMidY(fr) - (target.y + (NSMidY(liquidRect) - CenterInWindow(liquidRow).y))) < 2 &&
+            NSPointInRect(target, NSInsetRect(fr, -1, -1)),
+        @"tab drag: copy follows the pointer");
+  Check(overlay.superview.subviews.lastObject == overlay &&
+            [TabScroll(c) isDescendantOf:overlay.superview],
+        @"tab drag: overlay sits above the scroll view");
+  XNSidebarTabRow* ghost = sb.tabDragGhostRow;
+  Check(ghost == liquidRow && ghost.ghost && fabs(ghost.alphaValue - 0.3) < 0.06 &&
+            (!ghost.selectionView || ghost.selectionView.hidden ||
+             ghost.selectionView.layer.opacity < 0.01),
+        [NSString stringWithFormat:@"tab drag: ghost at %.2f alpha, no glass",
+                                   ghost.alphaValue]);
+  Check(NSEqualRects(RectInWindow(liquidRow), liquidRect),
+        @"tab drag: ghost keeps its slot (no collapse)");
+
+  // 3. Indicator line + balls at the gap.
+  NSView* ind = sb.tabDragIndicator;
+  NSArray<NSView*>* balls = sb.tabDragIndicatorBalls;
+  NSRect ir = ind ? RectInWindow(ind) : NSZeroRect;
+  Check(ind && fabs(ind.alphaValue - 0.8) < 0.02 && balls.count == 2 && [ind isDescendantOf:overlay],
+        @"tab drag: indicator line with two handle balls is shown");
+  Check(fabs(NSMidY(ir) - target.y) < 1.5,
+        [NSString stringWithFormat:@"tab drag: indicator at the gap (%.1f vs %.1f)",
+                                   NSMidY(ir), target.y]);
+  if (balls.count == 2) {
+    NSRect b0 = RectInWindow(balls[0]), b1 = RectInWindow(balls[1]);
+    NSRect lr = RectInWindow(ind.subviews.firstObject);
+    Check(fabs(NSWidth(b0) - 6) < 0.5 && fabs(NSMidX(b0) - (NSMinX(liquidRect) - 5)) < 1 &&
+              fabs(NSMidX(b1) - (NSMaxX(liquidRect) + 5)) < 1 &&
+              fabs(NSMidX(b0) - NSMinX(lr)) < 0.5 && fabs(NSMidX(b1) - NSMaxX(lr)) < 0.5 &&
+              fabs(NSHeight(lr) - 2) < 0.1 && fabs(NSMidY(b0) - target.y) < 1.5,
+          @"tab drag: 2pt line with a ball at each end, just outside the row");
+    NSArray* order = overlay.subviews;
+    Check([order indexOfObject:sb.tabDragFloatingView] < [order indexOfObject:ind],
+          @"tab drag: the line draws over the lifted copy (always visible)");
+  }
+  Check(sb.tabDragTargetBeforeTab == hn && !sb.tabDragTargetPinned,
+        @"tab drag: target is before Hacker News (unpinned)");
+  // Move to another gap; indicator follows quickly.
+  NSPoint target2 = GapBelow(RowForTab(c, hn));
+  MouseTo(w, NSEventTypeLeftMouseDragged, target2);
+  Spin(0.03);
+  CGFloat mid = NSMidY(RectInWindow(ind));
+  Spin(0.2);
+  CGFloat settled = NSMidY(RectInWindow(ind));
+  Check(fabs(settled - target2.y) < 1.5 && fabs(mid - target2.y) > 0.3,
+        [NSString stringWithFormat:@"tab drag: indicator animates to the new gap (%.1f -> %.1f)",
+                                   mid, settled]);
+  // Own slot (gap above / below the ghost): no-op drop, indicator hidden.
+  MouseTo(w, NSEventTypeLeftMouseDragged, GapAbove(liquidRow));
+  Spin(0.3);
+  Check(ind.alphaValue < 0.01, @"tab drag: indicator hidden at the ghost's gap above");
+  MouseTo(w, NSEventTypeLeftMouseDragged, GapBelow(liquidRow));
+  Spin(0.3);
+  Check(ind.alphaValue < 0.01, @"tab drag: indicator hidden at the ghost's gap below");
+  MouseTo(w, NSEventTypeLeftMouseDragged, GapAbove(RowForTab(c, figma)));
+  Spin(0.3);
+  Check(fabs(ind.alphaValue - 0.8) < 0.02, @"tab drag: indicator back (alpha 0.8) 2+ rows away");
+  MouseTo(w, NSEventTypeLeftMouseDragged, target);
+  Spin(0.2);
+  SnapshotSettle(w, @"tab-drag-lift", sb, 0.3);
+
+  // 4. Drop moves down.
+  MouseTo(w, NSEventTypeLeftMouseUp, target);
+  Check(sb.tabDragLanding, @"tab drag: drop starts the landing flight");
+  Spin(0.4);
+  Layout(w);
+  Check([Titles(work) isEqualToString:@"*imputnet/helium,*Figma,Chromium,Liquid,Hacker,YouTube"],
+        [NSString stringWithFormat:@"tab drag: dropped down (%@)", Titles(work)]);
+  Check(model.activeTab == github, @"tab drag: active tab unchanged");
+  Check(sb.tabDragOverlay == nil && !sb.tabDragActive && !sb.tabDragLanding &&
+            RowForTab(c, liquid).alphaValue == 1 && !RowForTab(c, liquid).ghost,
+        @"tab drag: overlay and ghost gone after landing");
+
+  // 5. Drag up.
+  DragDrop(c, yt, GapAbove(RowForTab(c, chromium)));
+  Check([Titles(work) isEqualToString:@"*imputnet/helium,*Figma,YouTube,Chromium,Liquid,Hacker"],
+        [NSString stringWithFormat:@"tab drag: dropped up (%@)", Titles(work)]);
+
+  // 6. Into the pinned section pins.
+  DragDrop(c, hn, GapBelow(RowForTab(c, github)));
+  Check([Titles(work) isEqualToString:@"*imputnet/helium,*Hacker,*Figma,YouTube,Chromium,Liquid"] &&
+            work.pinnedCount == 3,
+        [NSString stringWithFormat:@"tab drag: drop in pinned pins (%@)", Titles(work)]);
+  // 7. Into unpinned unpins (end of the list).
+  DragDrop(c, figma, GapBelow(RowForTab(c, liquid)));
+  Check([Titles(work) isEqualToString:@"*imputnet/helium,*Hacker,YouTube,Chromium,Liquid,Figma"] &&
+            !figma.pinned,
+        [NSString stringWithFormat:@"tab drag: drop in unpinned unpins (%@)", Titles(work)]);
+  // 8. The active tab stays active when dragged.
+  DragDrop(c, github, GapBelow(RowForTab(c, chromium)));
+  Check(model.activeTab == github && !github.pinned &&
+            [Titles(work) isEqualToString:@"*Hacker,YouTube,Chromium,imputnet/helium,Liquid,Figma"],
+        [NSString stringWithFormat:@"tab drag: active tab dragged stays active (%@)", Titles(work)]);
+  Spin(0.4);
+  XNSidebarTabRow* ghRow = RowForTab(c, github);
+  Check(ghRow.selected && ghRow.alphaValue == 1, @"tab drag: active row is selected again");
+
+  // 9. Esc cancels; the copy flies back.
+  NSString* before = Titles(work);
+  StartDrag(c, yt, GapBelow(RowForTab(c, liquid)));
+  Spin(0.15);
+  KeyPress(w, @"\x1b", 53);
+  Check(!sb.tabDragActive && sb.tabDragLanding, @"tab drag: Esc cancels");
+  Spin(0.4);
+  MouseTo(w, NSEventTypeLeftMouseUp, GapBelow(RowForTab(c, liquid)));
+  Spin(0.1);
+  Check([Titles(work) isEqualToString:before] && model.activeTab == github &&
+            sb.tabDragOverlay == nil && RowForTab(c, yt).alphaValue == 1,
+        @"tab drag: Esc leaves the model unchanged");
+  // 10. Dropping outside the sidebar cancels.
+  NSRect sbr = RectInWindow(sb);
+  StartDrag(c, yt, NSMakePoint(NSMaxX(sbr) + 120, NSMidY(sbr)));
+  Spin(0.1);
+  MouseTo(w, NSEventTypeLeftMouseUp, NSMakePoint(NSMaxX(sbr) + 120, NSMidY(sbr)));
+  Spin(0.4);
+  Check([Titles(work) isEqualToString:before] && sb.tabDragOverlay == nil,
+        @"tab drag: drop outside the sidebar cancels");
+  Dispose(c);
+}
+
+void TestTabDragSpaces(void) {
+  Note(@"scenario: tab drag across spaces (edge dwell)");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSidebarView* sb = c.sidebar;
+  XNSpace* work = model.spaces[0];
+  XNTab* liquid = TabTitled(work, @"Liquid");
+  NSRect sbr = RectInWindow(sb);
+  NSPoint rowP = CenterInWindow(RowForTab(c, liquid));
+
+  // No neighbour on the left of the first space.
+  StartDrag(c, liquid, NSMakePoint(NSMinX(sbr) + 4, rowP.y));
+  Spin(0.8);
+  Check(sb.tabDragActive && model.currentSpaceIndex == 0 && sb.tabDragLeftGlow == 0,
+        @"tab drag: first space's left edge has no glow and never switches");
+  KeyPress(w, @"\x1b", 53);
+  Spin(0.4);
+  MouseTo(w, NSEventTypeLeftMouseUp, rowP);
+  Spin(0.1);
+
+  // Right edge: glow rises, switches after 0.5s, and again while held.
+  NSPoint edge = NSMakePoint(NSMaxX(sbr) - 5, rowP.y);
+  StartDrag(c, liquid, edge);
+  Spin(0.2);
+  CGFloat g1 = sb.tabDragRightGlow;
+  Spin(0.1);
+  CGFloat g2 = sb.tabDragRightGlow;
+  Check(g1 > 0.1 && g2 > g1 && model.currentSpaceIndex == 0,
+        [NSString stringWithFormat:@"tab drag: right-edge glow rises (%.2f -> %.2f)", g1, g2]);
+  SnapshotSettle(w, @"tab-drag-edge-glow", sb, 0.0);
+  Spin(0.4);
+  Layout(w);
+  Check(model.currentSpaceIndex == 1 && sb.tabDragActive,
+        @"tab drag: after 0.5s at the edge the space switches, drag continues");
+  Spin(0.55);
+  Layout(w);
+  Check(model.currentSpaceIndex == 2 && sb.tabDragActive,
+        @"tab drag: holding at the edge keeps travelling");
+  // Back inside: trigger cancelled, glow fades quickly.
+  NSPoint inside = NSMakePoint(NSMidX(sbr), rowP.y);
+  MouseTo(w, NSEventTypeLeftMouseDragged, NSMakePoint(NSMinX(sbr) + 5, rowP.y));
+  Spin(0.3);
+  CGFloat gl = sb.tabDragLeftGlow;
+  MouseTo(w, NSEventTypeLeftMouseDragged, inside);
+  Spin(0.5);
+  Check(gl > 0.2 && sb.tabDragLeftGlow < 0.01 && model.currentSpaceIndex == 2 &&
+            sb.tabDragActive,
+        [NSString stringWithFormat:@"tab drag: moving inside cancels the trigger (glow %.2f -> %.2f)",
+                                   gl, sb.tabDragLeftGlow]);
+  // Drop below Research's only tab.
+  XNSpace* research = model.spaces[2];
+  XNTab* rc = research.tabs[0];
+  NSPoint drop = GapBelow(RowForTab(c, rc));
+  MouseTo(w, NSEventTypeLeftMouseDragged, drop);
+  Spin(0.2);
+  MouseTo(w, NSEventTypeLeftMouseUp, drop);
+  Spin(0.4);
+  Layout(w);
+  Check(![work.tabs containsObject:liquid] && research.tabs.count == 2 &&
+            research.tabs[1] == liquid && !liquid.pinned,
+        [NSString stringWithFormat:@"tab drag: moved into the destination space (%@ | %@)",
+                                   Titles(work), Titles(research)]);
+  Check(model.currentSpaceIndex == 2 && model.activeTab == liquid &&
+            work.activeIndex >= 0 && work.activeIndex < (NSInteger)work.tabs.count,
+        @"tab drag: moved tab is active in the destination; source keeps a valid active tab");
+  Check(RowForTab(c, liquid) && RowForTab(c, liquid).alphaValue == 1 && sb.tabDragOverlay == nil,
+        @"tab drag: landed row visible in the new space");
+  Dispose(c);
+}
+
+void TestTabDragAutoScrollAndPeek(void) {
+  Note(@"scenario: tab drag auto-scroll and peek");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  for (int i = 0; i < 20; ++i) {
+    [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/%d", i]];
+  }
+  [model selectTabAtIndex:0];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSidebarView* sb = c.sidebar;
+  NSScrollView* scroll = TabScroll(c);
+  NSClipView* clip = scroll.contentView;
+  NSRect cr = RectInWindow(clip);
+  XNTab* liquid = TabTitled(model.currentSpace, @"Liquid");
+  CGFloat y0 = clip.bounds.origin.y;
+  NSPoint nearBottom = NSMakePoint(NSMidX(cr), NSMinY(cr) + 6);
+  StartDrag(c, liquid, nearBottom);
+  Spin(0.5);
+  CGFloat y1 = clip.bounds.origin.y;
+  Check(sb.tabDragActive && y1 > y0 + 40,
+        [NSString stringWithFormat:@"tab drag: auto-scrolls near the bottom (%.0f -> %.0f)", y0, y1]);
+  NSPoint nearTop = NSMakePoint(NSMidX(cr), NSMaxY(cr) - 6);
+  MouseTo(w, NSEventTypeLeftMouseDragged, nearTop);
+  Spin(0.3);
+  Check(clip.bounds.origin.y < y1 - 20, @"tab drag: auto-scrolls back up near the top");
+  KeyPress(w, @"\x1b", 53);
+  Spin(0.4);
+  MouseTo(w, NSEventTypeLeftMouseUp, nearTop);
+  Spin(0.1);
+  Dispose(c);
+
+  // Peeking sidebar: same view, same drag.
+  XNBrowserModel* m2 = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c2 = MakeBrowser(m2);
+  NSWindow* w2 = c2.window;
+  Click(c2.sidebar.toggleButton);
+  Spin(0.5);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c2 updatePeekFromPointer];
+  Spin(0.5);
+  Layout(w2);
+  Check(c2.sidebarPeeking, @"tab drag (peek): sidebar peeks");
+  XNSpace* work = m2.currentSpace;
+  XNTab* yt = TabTitled(work, @"YouTube");
+  XNTab* liquid2 = TabTitled(work, @"Liquid");
+  NSPoint to = GapAbove(RowForTab(c2, liquid2));
+  StartDrag(c2, yt, to);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NSMaxX(RectInWindow(c2.sidebar)) + 200, 400);
+  [c2 updatePeekFromPointer];
+  Spin(0.2);
+  Check(c2.sidebarPeeking && c2.sidebar.tabDragActive,
+        @"tab drag (peek): peek stays open during the drag");
+  XNBoxView.testPointerLocationInWindow = to;
+  MouseTo(w2, NSEventTypeLeftMouseUp, to);
+  Spin(0.4);
+  Check([Titles(work) isEqualToString:@"*imputnet/helium,*Figma,YouTube,Liquid,Chromium,Hacker"],
+        [NSString stringWithFormat:@"tab drag (peek): reorders (%@)", Titles(work)]);
+  Dispose(c2);
+}
+
+}  // namespace
+
+extern "C" void XNRunUITests(void) {
+  NSString* out = @"/tmp/xenon-uitest";
+  for (NSString* arg in NSProcessInfo.processInfo.arguments) {
+    if ([arg hasPrefix:@"--out="]) {
+      out = [arg substringFromIndex:6];
+    }
+  }
+  gOutDir = out;
+  [NSFileManager.defaultManager createDirectoryAtPath:out
+                          withIntermediateDirectories:YES
+                                           attributes:nil
+                                                error:nil];
+  printf("TAP version 13\n");
+  NSString* only = nil;
+  for (NSString* arg in NSProcessInfo.processInfo.arguments) {
+    if ([arg hasPrefix:@"--only="]) only = [arg substringFromIndex:7];
+  }
+#define XN_RUN(name) \
+  if (!only || [@#name containsString:only]) name()
+  XN_RUN(TestLaunch);
+  XN_RUN(TestTabClickPinSpace);
+  XN_RUN(TestNewTabTypeClose);
+  XN_RUN(TestCommandBar);
+  XN_RUN(TestGearMenu);
+  XN_RUN(TestHoverAfterScroll);
+  XN_RUN(TestFadingAndSwitcher);
+  XN_RUN(TestArchive);
+  XN_RUN(TestPinnedHeader);
+  XN_RUN(TestFavoritesHighlight);
+  XN_RUN(TestToolbarAndLabels);
+  XN_RUN(TestFavoriteIsOwnTab);
+  XN_RUN(TestPressEffect);
+  XN_RUN(TestSelectionInPlace);
+  XN_RUN(TestRowWidths);
+  XN_RUN(TestSidebarToggleAndPeek);
+  XN_RUN(TestSpaceSwipe);
+  XN_RUN(TestTabDrag);
+  XN_RUN(TestTabDragSpaces);
+  XN_RUN(TestTabDragAutoScrollAndPeek);
+#undef XN_RUN
+  printf("# %d assertions, %d failed\n", gCount, gFailures);
+  fflush(stdout);
+  exit(gFailures == 0 ? 0 : 1);
+}

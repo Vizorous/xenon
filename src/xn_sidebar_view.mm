@@ -1,0 +1,2649 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+
+#import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
+
+#import <QuartzCore/QuartzCore.h>
+
+#include <cmath>
+#include <vector>
+
+#import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+
+const CGFloat kXNSidebarWidth = 248;
+
+namespace {
+
+// Figma 1:62: pt 14, px 10, pb 12, gap 12.
+constexpr CGFloat kPadTop = 14;
+constexpr CGFloat kPadSide = 10;
+constexpr CGFloat kPadBottom = 12;
+constexpr CGFloat kSectionGap = 12;
+constexpr CGFloat kTabRowHeight = 34;
+constexpr CGFloat kTabRowGap = 4;
+// Footer (Figma 1:104): 8pt dots with a 10pt gap; emoji mode is 15pt glyphs
+// in 24pt hit targets.
+constexpr CGFloat kFooterHeight = 24;
+constexpr CGFloat kFooterGap = 8;  // Between a footer button and the switcher.
+constexpr CGFloat kDot = 8;
+constexpr CGFloat kDotGap = 10;
+constexpr CGFloat kEmojiPointSize = 10.5;
+constexpr CGFloat kEmojiTarget = 17;
+// Comfortable gap between emojis; shrinks to the minimum before the switcher
+// collapses to dots.
+constexpr CGFloat kEmojiGap = 16;
+constexpr CGFloat kEmojiMinGap = 4;
+constexpr CGFloat kUnselectedEmojiAlpha = 0.45;
+// Title trailing inset with / without the close button showing.
+constexpr CGFloat kTitleInsetWithClose = 28;
+constexpr CGFloat kTitleInsetNoClose = 10;
+// Space swipe.
+constexpr CGFloat kSwipeGap = 20;            // Between side-by-side pages.
+constexpr CGFloat kSwipeDecideDistance = 3;
+constexpr CGFloat kSwipeDeadZone = 2.5;       // Below this a release is jitter.
+constexpr CFTimeInterval kMouseDebounce = 0.15;
+constexpr CGFloat kSwipeSpringOmega = 28;     // Critically damped, ~0.23s.
+constexpr CGFloat kSwipeRubber = 0.55;
+// Tab drag-to-reorder.
+constexpr CGFloat kDragThreshold = 4;
+constexpr CGFloat kDragLiftScale = 1.03;
+constexpr CFTimeInterval kDragLiftDuration = 0.15;
+constexpr CFTimeInterval kDragLandDuration = 0.2;
+constexpr CGFloat kDragGhostAlpha = 0.3;
+constexpr CGFloat kDragEdgeZone = 14;           // Pointer-to-edge distance.
+constexpr CFTimeInterval kDragEdgeDwell = 0.5;  // Edge hold before a switch.
+constexpr CFTimeInterval kDragGlowFadeOut = 0.12;
+constexpr CGFloat kDragGlowWidth = 30;
+constexpr CGFloat kDragBall = 6;
+constexpr CGFloat kDragLine = 2;
+// Balls sit just outside the row edges, bracketing the slot.
+constexpr CGFloat kDragBallOutset = 5;
+constexpr CGFloat kDragAutoScrollZone = 32;
+constexpr CGFloat kDragAutoScrollSpeed = 520;  // pt/s at the edge.
+
+}  // namespace
+
+#pragma mark - XNSidebarTabRow
+
+@implementation XNSidebarTabRow {
+  XNBoxView* _favicon;
+  NSProgressIndicator* _spinner;
+  XNFadingLabel* _title;
+  XNIconButton* _close;
+  NSLayoutConstraint* _titleTrailing;
+  NSPoint _dragStart;
+  BOOL _dragArmed;
+}
+
+- (instancetype)initWithTab:(XNTab*)tab active:(BOOL)active {
+  if ((self = [super initWithFrame:NSZeroRect])) {
+    _tab = tab;
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    self.cornerRadius = 10;
+    self.pressEffect = YES;
+    self.pressStyle = XNPressStyleShrink;
+    self.glassOnPress = YES;
+    self.shadowRadius = 1.5;
+    self.shadowOffsetY = 1;
+    self.selectedTint = XNTheme.selectionGlassTint;
+    self.toolTip = tab.url;
+
+    _favicon = [[XNBoxView alloc] init];
+    _favicon.fillColor = tab.faviconColor;
+    _favicon.cornerRadius = 4;
+    XNSetSize(_favicon, 16, 16);
+    [self addSubview:_favicon];
+
+    _spinner = XNCreateThrobber();
+    [_spinner stopAnimation:nil];
+    [self addSubview:_spinner];
+
+    _title = [[XNFadingLabel alloc]
+        initWithText:tab.title
+                font:[XNTheme fontOfSize:13 weight:NSFontWeightRegular]
+               color:[XNTheme textWithAlpha:0.85]];
+    [self addSubview:_title];
+
+    _close = [XNIconButton buttonWithSymbol:@"xmark"
+                                  pointSize:9
+                                      alpha:0.6
+                                     target:self
+                                     action:@selector(closeClicked:)];
+    _close.diameter = 18;
+    _close.toolTip = @"Close Tab";
+    _close.hidden = YES;
+    [self addSubview:_close];
+
+    XNActivate(@[
+      [self.heightAnchor constraintEqualToConstant:kTabRowHeight],
+      [_favicon.leadingAnchor constraintEqualToAnchor:self.leadingAnchor
+                                             constant:10],
+      [_favicon.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+      [_spinner.centerXAnchor constraintEqualToAnchor:_favicon.centerXAnchor],
+      [_spinner.centerYAnchor constraintEqualToAnchor:_favicon.centerYAnchor],
+      [_title.leadingAnchor constraintEqualToAnchor:_favicon.trailingAnchor
+                                           constant:8],
+      [_title.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+      [_close.trailingAnchor constraintEqualToAnchor:self.trailingAnchor
+                                            constant:-6],
+      [_close.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+    ]);
+    // The title always ends before the close button when it is visible
+    // (6 + 18 + 4 from the edge), and gets the room back when it is hidden.
+    _titleTrailing = [_title.trailingAnchor
+        constraintEqualToAnchor:self.trailingAnchor
+                       constant:-kTitleInsetNoClose];
+    _titleTrailing.active = YES;
+
+    __weak XNSidebarTabRow* weakSelf = self;
+    self.onHoverChanged = ^(BOOL hovered) {
+      [weakSelf refreshState];
+    };
+    self.onClick = ^(NSEvent* event) {
+      XNSidebarTabRow* row = weakSelf;
+      if (row.onSelect) {
+        row.onSelect();
+      }
+    };
+    self.active = active;
+  }
+  return self;
+}
+
+- (void)updateFromTab {
+  self.toolTip = _tab.url;
+  _title.stringValue = _tab.title;
+  _favicon.fillColor = _tab.faviconColor;
+  [self refreshState];
+}
+
+- (void)setActive:(BOOL)active {
+  _active = active;
+  [self refreshState];
+}
+
+- (void)setGhost:(BOOL)ghost {
+  if (_ghost == ghost) {
+    return;
+  }
+  _ghost = ghost;
+  self.alphaValue = ghost ? kDragGhostAlpha : 1;
+  [self refreshState];
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  _dragStart = event.locationInWindow;
+  _dragArmed = !_ghost && _onDragBegin != nil;
+  [super mouseDown:event];
+}
+
+- (void)mouseDragged:(NSEvent*)event {
+  [super mouseDragged:event];
+  if (!_dragArmed) {
+    return;
+  }
+  NSPoint p = event.locationInWindow;
+  if (hypot(p.x - _dragStart.x, p.y - _dragStart.y) > kDragThreshold) {
+    _dragArmed = NO;
+    [self cancelMouseTracking];
+    _onDragBegin(event, _dragStart);
+  }
+}
+
+- (void)mouseUp:(NSEvent*)event {
+  _dragArmed = NO;
+  [super mouseUp:event];
+}
+
+- (void)refreshState {
+  BOOL hovered = self.hovered;
+  if (_ghost) {
+    // The dragged tab's "shadow": same footprint, faint fill, no glass.
+    self.selected = NO;
+    self.fillColor = [XNTheme textWithAlpha:0.12];
+    self.shadowColor = nil;
+    _close.hidden = YES;
+    return;
+  }
+  self.selected = _active;
+  if (_active) {
+    // Real glass on macOS 26+, flat fill + shadow below that.
+    BOOL glass = XNSelectableBoxView.usesGlassSelection;
+    self.fillColor = glass ? nil : XNTheme.tabActiveFill;
+    self.shadowColor = glass ? nil : XNTheme.tabActiveShadow;
+    _title.font = [XNTheme fontOfSize:13 weight:NSFontWeightMedium];
+    _title.textColor = XNTheme.primaryText;
+  } else {
+    self.fillColor = hovered ? XNTheme.tabHoverFill : nil;
+    self.shadowColor = nil;
+    _title.font = [XNTheme fontOfSize:13 weight:NSFontWeightRegular];
+    _title.textColor = [XNTheme textWithAlpha:0.85];
+  }
+  BOOL closeVisible = hovered || _active;
+  _close.hidden = !closeVisible;
+  _titleTrailing.constant =
+      -(closeVisible ? kTitleInsetWithClose : kTitleInsetNoClose);
+  BOOL loading = _tab.loading;
+  _favicon.hidden = loading;
+  if (loading) {
+    [_spinner startAnimation:nil];
+  } else {
+    [_spinner stopAnimation:nil];
+  }
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  [self refreshState];
+}
+
+- (void)closeClicked:(id)sender {
+  if (_onClose) {
+    _onClose();
+  }
+}
+
+- (void)otherMouseUp:(NSEvent*)event {
+  // Middle click closes, like every browser.
+  if (event.buttonNumber == 2 && _onClose) {
+    _onClose();
+    return;
+  }
+  [super otherMouseUp:event];
+}
+
+- (NSMenu*)menuForEvent:(NSEvent*)event {
+  return _menuProvider ? _menuProvider() : nil;
+}
+
+@end
+
+#pragma mark - Favorite tile
+
+@interface XNFavoriteTile : XNSelectableBoxView
+- (instancetype)initWithTab:(XNTab*)tab selected:(BOOL)selected;
+- (void)updateFromTab:(XNTab*)tab;
+@end
+
+@implementation XNFavoriteTile {
+  XNBoxView* _icon;
+}
+
+// The tile itself takes every click; its icon is decorative.
+- (NSView*)hitTest:(NSPoint)point {
+  NSPoint p = [self convertPoint:point fromView:self.superview];
+  return NSPointInRect(p, self.bounds) ? self : nil;
+}
+
+- (void)setSelected:(BOOL)selected {
+  [super setSelected:selected];
+  self.fillColor = (selected && XNSelectableBoxView.usesGlassSelection)
+                       ? nil
+                       : XNTheme.pinnedTileFill;
+}
+
+- (void)updateFromTab:(XNTab*)tab {
+  self.toolTip = tab.title;
+  _icon.fillColor = tab.faviconColor;
+}
+
+- (instancetype)initWithTab:(XNTab*)tab selected:(BOOL)selected {
+  if ((self = [super initWithFrame:NSZeroRect])) {
+    self.cornerRadius = 10;
+    self.pressEffect = YES;
+    self.glassOnPress = YES;
+    self.hoverFillColor = XNTheme.pinnedTileHoverFill;
+    self.selectedTint = XNTheme.selectionGlassTint;
+    self.toolTip = tab.title;
+    // Selected tiles are Liquid Glass; the flat fill is the macOS < 26
+    // fallback and the resting look of unselected tiles.
+    self.selected = selected;
+    self.fillColor = (selected && XNSelectableBoxView.usesGlassSelection)
+                         ? nil
+                         : XNTheme.pinnedTileFill;
+    XNSetSize(self, 50, 40);
+    XNBoxView* icon = [[XNBoxView alloc] init];
+    _icon = icon;
+    icon.fillColor = tab.faviconColor;
+    icon.cornerRadius = 5;
+    XNSetSize(icon, 18, 18);
+    [self addSubview:icon];
+    XNActivate(@[
+      [icon.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+      [icon.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+    ]);
+  }
+  return self;
+}
+@end
+
+#pragma mark - Space switcher
+
+// One entry of the footer space switcher: an emoji with a small hit target
+// (selection is shown by opacity only, no background), or a plain dot in
+// collapsed mode.
+@interface XNSpaceItemView : XNSelectableBoxView
+- (instancetype)initWithSpace:(XNSpace*)space;
+@property(nonatomic) BOOL dotMode;
+@property(nonatomic) BOOL current;
+// 0...1 emphasis (1 = current); setCurrent: snaps it. Used for live swipes.
+@property(nonatomic) CGFloat emphasis;
+@end
+
+@implementation XNSpaceItemView {
+  NSTextField* _emoji;
+  XNBoxView* _dot;
+}
+
+- (instancetype)initWithSpace:(XNSpace*)space {
+  if ((self = [super initWithFrame:NSZeroRect])) {
+    self.toolTip = space.name;
+    self.pressEffect = YES;
+    _emoji = XNLabel(space.emoji, [NSFont systemFontOfSize:kEmojiPointSize],
+                     XNTheme.primaryText);
+    [self addSubview:_emoji];
+    self.pressScaleView = _emoji;
+    _dot = [[XNBoxView alloc] init];
+    _dot.capsule = YES;
+    XNSetSize(_dot, kDot, kDot);
+    [self addSubview:_dot];
+    XNActivate(@[
+      [_emoji.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+      [_emoji.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+      [_dot.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+      [_dot.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+    ]);
+    [self refresh];
+  }
+  return self;
+}
+
+- (void)setDotMode:(BOOL)dotMode {
+  _dotMode = dotMode;
+  [self refresh];
+}
+
+- (void)setCurrent:(BOOL)current {
+  _current = current;
+  _emphasis = current ? 1 : 0;
+  [self refresh];
+}
+
+- (void)setEmphasis:(CGFloat)emphasis {
+  _emphasis = emphasis;
+  [self refresh];
+}
+
+- (void)refresh {
+  _emoji.hidden = _dotMode;
+  _dot.hidden = !_dotMode;
+  _dot.fillColor =
+      _emphasis >= 0.5 ? XNTheme.spaceDotActive : XNTheme.spaceDotInactive;
+  // Selection is opacity only: the current emoji is opaque, others dimmed.
+  _emoji.alphaValue =
+      kUnselectedEmojiAlpha + (1 - kUnselectedEmojiAlpha) * _emphasis;
+}
+
+@end
+
+// Footer space switcher. Shows one emoji button per space; when they do not
+// fit in the width it is given, collapses to the Figma dot style (8pt dots,
+// gap shrinking to fit). Re-evaluated on every layout pass, so it follows
+// window / sidebar resizes.
+@interface XNSpaceSwitcherView : NSView
+- (void)setSpaces:(NSArray<XNSpace*>*)spaces selectedIndex:(NSInteger)selected;
+@property(nonatomic, copy, nullable) void (^onSelect)(NSInteger index);
+@property(nonatomic, readonly) BOOL collapsed;
+// Live swipe: cross-fades the emphasis from |from| to |to| by |fraction|.
+- (void)setSwipeFrom:(NSInteger)from to:(NSInteger)to fraction:(CGFloat)fraction;
+@end
+
+@implementation XNSpaceSwitcherView {
+  NSArray<XNSpaceItemView*>* _items;
+  NSString* _signature;
+  NSInteger _selected;
+}
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (void)setSpaces:(NSArray<XNSpace*>*)spaces selectedIndex:(NSInteger)selected {
+  _selected = selected;
+  NSMutableString* signature = [NSMutableString string];
+  for (XNSpace* space in spaces) {
+    [signature appendFormat:@"%@\t%@\n", space.emoji, space.name];
+  }
+  if (![signature isEqualToString:_signature]) {
+    _signature = signature;
+    for (NSView* v in _items) {
+      [v removeFromSuperview];
+    }
+    NSMutableArray* items = [NSMutableArray array];
+    __weak XNSpaceSwitcherView* weakSelf = self;
+    for (NSUInteger i = 0; i < spaces.count; ++i) {
+      XNSpaceItemView* item = [[XNSpaceItemView alloc] initWithSpace:spaces[i]];
+      item.translatesAutoresizingMaskIntoConstraints = YES;
+      NSInteger index = i;
+      item.onClick = ^(NSEvent* event) {
+        if (weakSelf.onSelect) {
+          weakSelf.onSelect(index);
+        }
+      };
+      [self addSubview:item];
+      [items addObject:item];
+    }
+    _items = items;
+  }
+  for (NSUInteger i = 0; i < _items.count; ++i) {
+    _items[i].current = (NSInteger)i == selected;
+  }
+  self.needsLayout = YES;
+}
+
+- (void)setSwipeFrom:(NSInteger)from to:(NSInteger)to fraction:(CGFloat)f {
+  f = MAX(0, MIN(1, f));
+  for (NSUInteger i = 0; i < _items.count; ++i) {
+    CGFloat e = 0;
+    if ((NSInteger)i == from) e = 1 - f;
+    if ((NSInteger)i == to) e = from == to ? 1 : f;
+    _items[i].emphasis = e;
+  }
+}
+
+- (void)layout {
+  [super layout];
+  CGFloat n = _items.count;
+  CGFloat width = NSWidth(self.bounds);
+  CGFloat height = NSHeight(self.bounds);
+  // Emojis at the comfortable gap; the gap shrinks to the minimum first, and
+  // only when even that does not fit do we collapse to dots.
+  CGFloat emojiGap =
+      n > 1 ? MIN(kEmojiGap, (width - n * kEmojiTarget) / (n - 1)) : kEmojiGap;
+  _collapsed = emojiGap < kEmojiMinGap;
+  if (!_collapsed) {
+    CGFloat emojiPitch = kEmojiTarget + emojiGap;
+    CGFloat emojiTotal = n * emojiPitch - emojiGap;
+    CGFloat x = round((width - emojiTotal) / 2);
+    for (XNSpaceItemView* item in _items) {
+      item.dotMode = NO;
+      item.frame = NSMakeRect(round(x), round((height - kEmojiTarget) / 2),
+                              kEmojiTarget, kEmojiTarget);
+      x += emojiPitch;
+    }
+    return;
+  }
+  // Dots: 10pt gap when it fits, shrinking to 4pt for many spaces.
+  CGFloat gap = n > 1 ? MIN(kDotGap, MAX(4, (width - n * kDot) / (n - 1)))
+                      : kDotGap;
+  CGFloat total = n * kDot + (n - 1) * gap;
+  CGFloat x = (width - total) / 2 - gap / 2;
+  for (XNSpaceItemView* item in _items) {
+    item.dotMode = YES;
+    item.frame = NSMakeRect(round(x), round((height - kEmojiTarget) / 2),
+                            kDot + gap, kEmojiTarget);
+    x += kDot + gap;
+  }
+}
+
+@end
+
+#pragma mark - Window controls
+
+// Hosts the real close / miniaturize / zoom buttons inside the sidebar
+// (Figma 1:63). Implements the informal hover-group hook AppKit queries so
+// all three show their glyphs together when the pointer is over any of them.
+@interface XNWindowControlsView : NSView
+@end
+
+@implementation XNWindowControlsView {
+  NSTrackingArea* _area;
+  BOOL _mouseInside;
+  NSArray<NSButton*>* _buttons;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    NSWindowStyleMask mask = NSWindowStyleMaskTitled |
+                             NSWindowStyleMaskClosable |
+                             NSWindowStyleMaskMiniaturizable |
+                             NSWindowStyleMaskResizable;
+    NSMutableArray* buttons = [NSMutableArray array];
+    for (NSNumber* kind in @[
+           @(NSWindowCloseButton), @(NSWindowMiniaturizeButton),
+           @(NSWindowZoomButton)
+         ]) {
+      NSButton* b = [NSWindow standardWindowButton:(NSWindowButton)kind.intValue
+                                      forStyleMask:mask];
+      if (b) {
+        [self addSubview:b];
+        [buttons addObject:b];
+      }
+    }
+    _buttons = buttons;
+  }
+  return self;
+}
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return YES;
+}
+
+- (void)layout {
+  [super layout];
+  // Figma: 12pt circles at x = 6, 26, 46 (8pt gap), top-aligned in an 18pt
+  // row. The system buttons carry a little padding around the circle.
+  CGFloat x = 6;
+  for (NSButton* b in _buttons) {
+    NSSize s = b.frame.size;
+    CGFloat dx = (s.width - 12) / 2;
+    CGFloat dy = (s.height - 12) / 2;
+    [b setFrameOrigin:NSMakePoint(x - dx, -dy)];
+    x += 20;
+  }
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (_area) {
+    [self removeTrackingArea:_area];
+  }
+  _area = [[NSTrackingArea alloc]
+      initWithRect:NSMakeRect(0, -4, 66, 22)
+           options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways
+             owner:self
+          userInfo:nil];
+  [self addTrackingArea:_area];
+}
+
+- (void)setMouseInside:(BOOL)inside {
+  _mouseInside = inside;
+  for (NSButton* b in _buttons) {
+    b.needsDisplay = YES;
+  }
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  [self setMouseInside:YES];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  [self setMouseInside:NO];
+}
+
+// Queried by the standard window button cells.
+- (BOOL)_mouseInGroup:(NSButton*)button {
+  return _mouseInside;
+}
+
+@end
+
+#pragma mark - Space header
+
+// Small disclosure chevron; rotates -90 degrees when collapsed.
+@interface XNChevronView : NSView
+- (void)setExpanded:(BOOL)expanded animated:(BOOL)animated;
+@property(nonatomic, readonly) BOOL expanded;
+@end
+
+@implementation XNChevronView {
+  CAShapeLayer* _shape;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.wantsLayer = YES;
+    _expanded = YES;
+    _shape = [CAShapeLayer layer];
+    _shape.fillColor = nil;
+    _shape.lineWidth = 1.6;
+    _shape.lineCap = kCALineCapRound;
+    _shape.lineJoin = kCALineJoinRound;
+    [self.layer addSublayer:_shape];
+  }
+  return self;
+}
+
+- (void)layout {
+  [super layout];
+  _shape.bounds = CGRectMake(0, 0, 10, 10);
+  _shape.position = CGPointMake(NSMidX(self.bounds), NSMidY(self.bounds));
+  CGMutablePathRef path = CGPathCreateMutable();
+  CGPathMoveToPoint(path, NULL, 2, 6.5);
+  CGPathAddLineToPoint(path, NULL, 5, 3.5);
+  CGPathAddLineToPoint(path, NULL, 8, 6.5);
+  _shape.path = path;
+  CGPathRelease(path);
+  [self applyAngle];
+  [self updateColor];
+}
+
+- (void)updateColor {
+  [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    self->_shape.strokeColor = [XNTheme textWithAlpha:0.5].CGColor;
+  }];
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self updateColor];
+}
+
+- (void)applyAngle {
+  // The chevron points down (y is up in layer space): collapsed = right.
+  _shape.transform = CATransform3DMakeRotation(_expanded ? 0 : M_PI_2, 0, 0, 1);
+}
+
+- (void)setExpanded:(BOOL)expanded animated:(BOOL)animated {
+  if (_expanded == expanded) {
+    return;
+  }
+  _expanded = expanded;
+  CATransform3D old = _shape.transform;
+  [self applyAngle];
+  if (animated) {
+    CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"transform"];
+    a.fromValue = [NSValue valueWithCATransform3D:old];
+    a.toValue = [NSValue valueWithCATransform3D:_shape.transform];
+    a.duration = 0.2;
+    a.timingFunction =
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [_shape addAnimation:a forKey:@"xn.rotate"];
+  }
+}
+
+@end
+
+@interface XNSpaceHeaderView : XNBoxView
+@property(nonatomic, copy, nullable) NSMenu* _Nullable (^menuProvider)(void);
+@property(nonatomic, readonly) NSTextField* emojiLabel;
+@property(nonatomic, readonly) NSTextField* nameLabel;
+@property(nonatomic, readonly) XNChevronView* chevronView;
+@property(nonatomic) BOOL canExpand;
+- (void)configureForSpace:(XNSpace*)space;
+@end
+
+@implementation XNSpaceHeaderView
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    self.cornerRadius = 6;
+    NSFont* font = [XNTheme fontOfSize:13 weight:NSFontWeightRegular];
+    _emojiLabel = XNLabel(@"", font, XNTheme.primaryText);
+    _emojiLabel.alphaValue = 0.75;
+    _nameLabel = XNLabel(@"", font, [XNTheme textWithAlpha:0.58]);
+    _chevronView = [[XNChevronView alloc] init];
+    _chevronView.translatesAutoresizingMaskIntoConstraints = NO;
+    _chevronView.alphaValue = 0;
+    [self addSubview:_nameLabel];
+    [self addSubview:_emojiLabel];
+    [self addSubview:_chevronView];
+    XNActivate(@[
+      [self.heightAnchor constraintEqualToConstant:28],
+      [_emojiLabel.leadingAnchor constraintEqualToAnchor:self.leadingAnchor
+                                                constant:6],
+      [_emojiLabel.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+      [_nameLabel.leadingAnchor constraintEqualToAnchor:_emojiLabel.trailingAnchor
+                                               constant:4],
+      [_nameLabel.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+      [_nameLabel.trailingAnchor
+          constraintLessThanOrEqualToAnchor:self.trailingAnchor
+                                   constant:-6],
+      // The chevron sits exactly on the emoji.
+      [_chevronView.leadingAnchor constraintEqualToAnchor:_emojiLabel.leadingAnchor],
+      [_chevronView.trailingAnchor constraintEqualToAnchor:_emojiLabel.trailingAnchor],
+      [_chevronView.topAnchor constraintEqualToAnchor:_emojiLabel.topAnchor],
+      [_chevronView.bottomAnchor constraintEqualToAnchor:_emojiLabel.bottomAnchor],
+    ]);
+    __weak XNSpaceHeaderView* weakSelf = self;
+    self.onHoverChanged = ^(BOOL) {
+      [weakSelf updateHoverSwapAnimated:YES];
+    };
+  }
+  return self;
+}
+
+- (void)configureForSpace:(XNSpace*)space {
+  _emojiLabel.stringValue = space.emoji ?: @"";
+  _nameLabel.stringValue = space.name ?: @"";
+  [_chevronView setExpanded:!space.pinnedCollapsed animated:NO];
+  self.canExpand = space.pinnedCount > 0;
+  [self updateHoverSwapAnimated:NO];
+}
+
+- (void)setChevronExpanded:(BOOL)expanded {
+  [_chevronView setExpanded:expanded animated:YES];
+}
+
+- (void)updateHoverSwapAnimated:(BOOL)animated {
+  BOOL showChevron = self.hovered && _canExpand;
+  CGFloat emojiAlpha = showChevron ? 0 : 0.75;
+  CGFloat chevronAlpha = showChevron ? 1 : 0;
+  if (!animated) {
+    _emojiLabel.alphaValue = emojiAlpha;
+    _chevronView.alphaValue = chevronAlpha;
+    return;
+  }
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+    ctx.duration = 0.15;
+    self->_emojiLabel.animator.alphaValue = emojiAlpha;
+    self->_chevronView.animator.alphaValue = chevronAlpha;
+  }];
+}
+
+- (NSMenu*)menuForEvent:(NSEvent*)event {
+  return _menuProvider ? _menuProvider() : nil;
+}
+@end
+
+#pragma mark - Page host / tab scroll
+
+// Holds the space-specific page (header + pinned + tab list). Clips to its
+// bounds widened by the sidebar padding so sliding pages vanish at the sidebar
+// edge, and swallows clicks while a swipe is in flight.
+@interface XNPageHostView : NSView
+@property(nonatomic) BOOL blocksHits;
+@end
+
+@implementation XNPageHostView {
+  CALayer* _mask;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    self.wantsLayer = YES;
+    self.clipsToBounds = NO;
+    _mask = [CALayer layer];
+    _mask.backgroundColor = NSColor.blackColor.CGColor;
+    self.layer.mask = _mask;
+  }
+  return self;
+}
+
+- (void)layout {
+  [super layout];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _mask.frame = CGRectInset(NSRectToCGRect(self.bounds), -kPadSide, 0);
+  [CATransaction commit];
+}
+
+- (NSView*)hitTest:(NSPoint)point {
+  if (_blocksHits) {
+    NSPoint p = [self convertPoint:point fromView:self.superview];
+    return NSPointInRect(p, self.bounds) ? self : nil;
+  }
+  return [super hitTest:point];
+}
+@end
+
+#pragma mark - Tab drag overlay
+
+// Flipped overlay that never takes clicks (drag overlay, indicator).
+@interface XNDragOverlayView : XNFlippedView
+@end
+
+@implementation XNDragOverlayView
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+@end
+
+// Soft light at a sidebar edge while a dragged tab dwells there: a vertical
+// strip, accent mixed with white at the edge, fading inward (and softly at
+// the top and bottom).
+@interface XNEdgeGlowView : NSView
+- (instancetype)initWithSide:(int)side;  // -1 left, 1 right.
+@end
+
+@implementation XNEdgeGlowView {
+  int _side;
+  CAGradientLayer* _gradient;
+  CAGradientLayer* _mask;
+}
+
+- (instancetype)initWithSide:(int)side {
+  if ((self = [super initWithFrame:NSZeroRect])) {
+    _side = side;
+    self.wantsLayer = YES;
+    _gradient = [CAGradientLayer layer];
+    _gradient.startPoint = CGPointMake(side < 0 ? 0 : 1, 0.5);
+    _gradient.endPoint = CGPointMake(side < 0 ? 1 : 0, 0.5);
+    _gradient.locations = @[ @0, @0.3, @1 ];
+    _mask = [CAGradientLayer layer];
+    _mask.startPoint = CGPointMake(0.5, 0);
+    _mask.endPoint = CGPointMake(0.5, 1);
+    _mask.colors = @[
+      (id)NSColor.clearColor.CGColor, (id)NSColor.blackColor.CGColor,
+      (id)NSColor.blackColor.CGColor, (id)NSColor.clearColor.CGColor
+    ];
+    _mask.locations = @[ @0, @0.12, @0.88, @1 ];
+    _gradient.mask = _mask;
+    [self.layer addSublayer:_gradient];
+    self.alphaValue = 0;
+    [self updateColors];
+  }
+  return self;
+}
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+
+- (void)updateColors {
+  [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    NSColor* accent =
+        [XNTheme.accent colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?:
+        NSColor.systemBlueColor;
+    NSColor* hot = [accent blendedColorWithFraction:0.45
+                                            ofColor:NSColor.whiteColor] ?: accent;
+    self->_gradient.colors = @[
+      (id)[hot colorWithAlphaComponent:0.85].CGColor,
+      (id)[accent colorWithAlphaComponent:0.3].CGColor,
+      (id)[accent colorWithAlphaComponent:0].CGColor,
+    ];
+  }];
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self updateColors];
+}
+
+- (void)layout {
+  [super layout];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _gradient.frame = NSRectToCGRect(self.bounds);
+  _mask.frame = _gradient.bounds;
+  [CATransaction commit];
+}
+@end
+
+#pragma mark - XNSidebarView
+
+@implementation XNSidebarView {
+  XNGlassView* _glass;
+  XNBoxView* _content;
+  NSStackView* _stack;
+
+  NSMapTable<XNTab*, XNFavoriteTile*>* _tiles;
+  NSMapTable<XNTab*, XNSidebarTabRow*>* _rows;
+  XNBoxView* _newTabRow;
+  NSTrackingArea* _pointerArea;
+  NSStackView* _favoritesRow;
+  NSStackView* _pinnedStack;
+  NSScrollView* _tabScroll;
+  NSStackView* _tabStack;
+  XNSpaceSwitcherView* _switcher;
+
+  // Space swipe.
+  XNPageHostView* _pageHost;
+  NSView* _pageMover;  // Carries the sublayerTransform; the host keeps the mask.
+  NSStackView* _pageStack;
+  NSView* _neighbourPage;
+  NSView* _neighbourSlot;  // Fixed-frame parent; its sublayerTransform offsets the page.
+  NSInteger _neighbourIndex;
+  CGFloat _swipeRaw;
+  CGFloat _swipeDisplay;
+  NSInteger _swipeTarget;  // -1 = none (rubber band / idle).
+  int _axis;               // 0 undecided, 1 horizontal, 2 vertical.
+  BOOL _gestureActive;
+  BOOL _gestureOverScroll;
+  BOOL _swallowMomentum;
+  CGFloat _accX, _accY;
+  NSMutableArray<NSEvent*>* _heldEvents;
+  NSMutableArray<NSArray<NSNumber*>*>* _samples;
+  NSTimer* _animTimer;
+  CGFloat _animX, _animV, _animTarget;
+  NSInteger _animCommit;  // Space to select when done; -1 = spring back.
+  CFTimeInterval _animLast;
+  BOOL _committing;
+  CFTimeInterval _mouseLockUntil;  // Debounce for horizontal mouse scrolls.
+
+  // Tab drag-to-reorder.
+  NSView* _pinRule;
+  XNTab* _dragTab;
+  XNSidebarTabRow* _dragGhost;
+  XNSidebarTabRow* _landRow;
+  XNDragOverlayView* _dragOverlay;
+  NSView* _dragFloat;  // Moves with the pointer.
+  NSView* _dragLift;   // Carries the lift scale and shadow.
+  XNGlassView* _dragGlass;
+  XNDragOverlayView* _dragIndicator;
+  BOOL _indNoop;
+  CGFloat _indAlphaTarget;
+  XNBoxView* _dragLineView;
+  NSArray<NSView*>* _dragBalls;
+  XNEdgeGlowView* _glowL;
+  XNEdgeGlowView* _glowR;
+  NSTimer* _dragTimer;
+  CFTimeInterval _dragLast, _dragLiftStart, _landStart;
+  NSPoint _dragPointer;  // Window coordinates.
+  NSPoint _dragGrab;     // Pointer offset inside the row at mouse-down.
+  NSRect _dragRowFrame;  // Row frame at drag start (overlay coordinates).
+  BOOL _dragging, _landing, _landDrop, _landFade;
+  NSPoint _landFrom, _landTo;
+  CGFloat _lift, _landFromLift;
+  int _edgeSide;
+  CGFloat _edgeProgress, _glowLA, _glowRA;
+  BOOL _dropValid, _dropPinned, _indShown;
+  XNTab* _dropBefore;
+  CGFloat _indY, _indTargetY, _indX, _indW;
+}
+
+- (instancetype)initWithModel:(XNBrowserModel*)model {
+  if ((self = [super initWithFrame:NSMakeRect(0, 0, kXNSidebarWidth, 884)])) {
+    _model = model;
+    _neighbourIndex = -1;
+    _swipeTarget = -1;
+    _animCommit = -1;
+    _heldEvents = [NSMutableArray array];
+    _samples = [NSMutableArray array];
+    NSPointerFunctionsOptions opts =
+        NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality;
+    _tiles = [NSMapTable mapTableWithKeyOptions:opts valueOptions:opts];
+    _rows = [NSMapTable mapTableWithKeyOptions:opts valueOptions:opts];
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+
+    _glass = [[XNGlassView alloc] initWithFrame:self.bounds];
+    _glass.cornerRadius = 12;  // Window radius (16) - inset (4); see header.
+    [self addSubview:_glass];
+    XNPinEdges(_glass, self, NSEdgeInsetsZero);
+
+    _content = [[XNBoxView alloc] initWithFrame:self.bounds];
+    _content.draggable = YES;
+    _glass.contentView = _content;
+
+    _stack = [[NSStackView alloc] init];
+    _stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    // Centered, with no side insets: padded children are `width - 2*pad`
+    // (see addFullWidth:), while the tab list spans the sidebar edge to edge
+    // so its overlay scroller hugs the sidebar's right edge.
+    _stack.alignment = NSLayoutAttributeCenterX;
+    _stack.spacing = kSectionGap;
+    _stack.edgeInsets = NSEdgeInsetsMake(kPadTop, 0, kPadBottom, 0);
+    _stack.distribution = NSStackViewDistributionFill;
+    [_content addSubview:_stack];
+    XNPinEdges(_stack, _content, NSEdgeInsetsZero);
+
+    [self buildWindowControls];
+    [self buildFavoritesRow];
+    [self buildSpaceHeader];
+    [self buildTabList];
+    [self buildFooter];
+    [self reload];
+  }
+  return self;
+}
+
+- (CGFloat)cornerRadius {
+  return _glass.cornerRadius;
+}
+
+- (void)setCornerRadius:(CGFloat)cornerRadius {
+  _glass.cornerRadius = cornerRadius;
+}
+
+- (XNGlassView*)glassView {
+  return _glass;
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (_pointerArea) {
+    [self removeTrackingArea:_pointerArea];
+  }
+  _pointerArea = [[NSTrackingArea alloc]
+      initWithRect:NSZeroRect
+           options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways |
+                   NSTrackingInVisibleRect
+             owner:self
+          userInfo:nil];
+  [self addTrackingArea:_pointerArea];
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  if (_onPointerMoved) _onPointerMoved();
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  if (_onPointerMoved) _onPointerMoved();
+}
+
+- (void)addFullWidth:(NSView*)view {
+  [_stack addArrangedSubview:view];
+  [view.widthAnchor constraintEqualToAnchor:_stack.widthAnchor
+                                   constant:-2 * kPadSide]
+      .active = YES;
+}
+
+- (void)buildWindowControls {
+  XNWindowControlsView* controls = [[XNWindowControlsView alloc] init];
+  NSView* row = [[NSView alloc] init];
+  row.translatesAutoresizingMaskIntoConstraints = NO;
+  [row addSubview:controls];
+  XNIconButton* toggle = [XNIconButton buttonWithSymbol:@"sidebar.left"
+                                               pointSize:13
+                                                   alpha:0.6
+                                                  target:self
+                                                  action:@selector(toggleClicked:)];
+  toggle.diameter = 28;
+  toggle.squircleRadius = 8;
+  toggle.toolTip = @"Hide Sidebar";
+  _toggleButton = toggle;
+  [row addSubview:toggle];
+  XNActivate(@[
+    [row.heightAnchor constraintEqualToConstant:18],
+    [controls.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
+    [controls.topAnchor constraintEqualToAnchor:row.topAnchor],
+    [controls.bottomAnchor constraintEqualToAnchor:row.bottomAnchor],
+    [controls.widthAnchor constraintEqualToConstant:66],
+    // Traffic-light circles are 12pt, top-aligned in the 18pt row.
+    [toggle.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+    [toggle.centerYAnchor constraintEqualToAnchor:row.topAnchor
+                                                constant:6],
+  ]);
+  [self addFullWidth:row];
+}
+
+- (void)toggleClicked:(id)sender {
+  id target = self.window.windowController;
+  [NSApp sendAction:@selector(toggleSidebar:) to:target from:sender];
+}
+
+- (void)buildSpaceHeader {
+  // Pinned-section header below the favorites: "💼 Work ⌄". Click collapses
+  // / expands the pinned tabs; right-click opens the space menu.
+  XNSpaceHeaderView* header = [[XNSpaceHeaderView alloc] init];
+  header.hoverFillColor = XNTheme.tabHoverFill;
+  __weak XNSidebarView* weakSelf = self;
+  header.onClick = ^(NSEvent* event) {
+    [weakSelf togglePinnedCollapsed];
+  };
+  header.menuProvider = ^NSMenu* {
+    return [weakSelf spaceMenu];
+  };
+  _spaceHeader = header;
+  [_stack setCustomSpacing:14 afterView:_favoritesRow];
+  // The header joins the tab list in the swipeable page (see buildTabList).
+}
+
+- (void)togglePinnedCollapsed {
+  XNSpace* space = _model.currentSpace;
+  if (space.pinnedCount == 0) {
+    return;
+  }
+  space.pinnedCollapsed = !space.pinnedCollapsed;
+  [(XNSpaceHeaderView*)_spaceHeader setChevronExpanded:!space.pinnedCollapsed];
+  [self applyPinnedCollapsedAnimated:YES];
+}
+
+// Hides the pinned rows when the current space's pinned section is
+// collapsed, except the active tab's row (as in Arc).
+- (void)applyPinnedCollapsedAnimated:(BOOL)animated {
+  XNSpace* space = _model.currentSpace;
+  BOOL collapsed = space.pinnedCollapsed && space.pinnedCount > 0;
+  NSMutableArray<NSView*>* toHide = [NSMutableArray array];
+  NSMutableArray<NSView*>* toShow = [NSMutableArray array];
+  BOOL anyVisible = NO;
+  for (NSView* v in _pinnedStack.arrangedSubviews) {
+    XNSidebarTabRow* row = (XNSidebarTabRow*)v;
+    BOOL hide = collapsed && !row.active;
+    anyVisible = anyVisible || !hide;
+    [hide ? toHide : toShow addObject:row];
+  }
+  BOOL stackHidden = space.pinnedCount == 0 || !anyVisible;
+  if (!animated) {
+    for (NSView* v in toHide) v.hidden = YES;
+    for (NSView* v in toShow) v.hidden = NO;
+    _pinnedStack.hidden = stackHidden;
+    return;
+  }
+  // Show first so hidden rows have a layout to animate from.
+  for (NSView* v in toShow) {
+    v.hidden = NO;
+  }
+  _pinnedStack.hidden = stackHidden;
+  [NSAnimationContext
+      runAnimationGroup:^(NSAnimationContext* context) {
+        context.duration = 0.2;
+        context.allowsImplicitAnimation = YES;
+        for (NSView* v in toHide) {
+          v.animator.alphaValue = 0;
+          v.animator.hidden = YES;
+        }
+        for (NSView* v in toShow) {
+          v.animator.alphaValue = 1;
+        }
+        [self.window.contentView layoutSubtreeIfNeeded];
+      }
+      completionHandler:^{
+        for (NSView* v in toHide) {
+          v.hidden = YES;
+          v.alphaValue = 1;
+        }
+      }];
+}
+
+- (void)buildFavoritesRow {
+  _favoritesRow = [[NSStackView alloc] init];
+  _favoritesRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+  _favoritesRow.spacing = 8;
+  [_stack addArrangedSubview:_favoritesRow];
+  [_favoritesRow.widthAnchor constraintEqualToAnchor:_stack.widthAnchor
+                                            constant:-2 * kPadSide]
+      .active = YES;
+}
+
+// The scrolling part of the sidebar: pinned tabs of the current space, the
+// separator, "+ New Tab" and the unpinned tabs all live in one scroll
+// document, so they scroll together. Pinned only means "not auto-archived".
+- (void)buildTabList {
+  _pinnedStack = [self makeRowStack];
+  _tabStack = [self makeRowStack];
+
+  XNBoxView* rule = [[XNBoxView alloc] init];
+  rule.fillColor = XNTheme.sidebarHairline;
+  rule.translatesAutoresizingMaskIntoConstraints = NO;
+  [rule.heightAnchor constraintEqualToConstant:1].active = YES;
+  _pinRule = rule;
+
+  NSStackView* sections = [[NSStackView alloc] init];
+  sections.orientation = NSUserInterfaceLayoutOrientationVertical;
+  sections.alignment = NSLayoutAttributeLeading;
+  sections.spacing = kSectionGap;
+  sections.translatesAutoresizingMaskIntoConstraints = NO;
+  for (NSView* v in @[ _pinnedStack, rule, _tabStack ]) {
+    [sections addArrangedSubview:v];
+    [v.widthAnchor constraintEqualToAnchor:sections.widthAnchor].active = YES;
+  }
+
+  XNFlippedView* document = [[XNFlippedView alloc] init];
+  document.translatesAutoresizingMaskIntoConstraints = NO;
+  [document addSubview:sections];
+  XNActivate(@[
+    [sections.leadingAnchor constraintEqualToAnchor:document.leadingAnchor
+                                           constant:kPadSide],
+    [sections.trailingAnchor constraintEqualToAnchor:document.trailingAnchor
+                                            constant:-kPadSide],
+    [sections.topAnchor constraintEqualToAnchor:document.topAnchor],
+    [sections.bottomAnchor constraintEqualToAnchor:document.bottomAnchor],
+  ]);
+
+  _tabScroll = [[NSScrollView alloc] init];
+  _tabScroll.translatesAutoresizingMaskIntoConstraints = NO;
+  _tabScroll.drawsBackground = NO;
+  _tabScroll.hasVerticalScroller = YES;
+  _tabScroll.autohidesScrollers = YES;
+  _tabScroll.scrollerStyle = NSScrollerStyleOverlay;
+  _tabScroll.verticalScrollElasticity = NSScrollElasticityAllowed;
+  _tabScroll.horizontalScrollElasticity = NSScrollElasticityNone;
+  _tabScroll.contentView.drawsBackground = NO;
+  _tabScroll.documentView = document;
+  NSClipView* clip = _tabScroll.contentView;
+  // Scrolling moves rows under a stationary pointer without mouse events, so
+  // re-derive hover from the pointer position whenever the clip view scrolls.
+  clip.postsBoundsChangedNotifications = YES;
+  [NSNotificationCenter.defaultCenter
+      addObserver:self
+         selector:@selector(tabListScrolled:)
+             name:NSViewBoundsDidChangeNotification
+           object:clip];
+  XNActivate(@[
+    [document.leadingAnchor constraintEqualToAnchor:clip.leadingAnchor],
+    [document.topAnchor constraintEqualToAnchor:clip.topAnchor],
+    [document.widthAnchor constraintEqualToAnchor:clip.widthAnchor],
+  ]);
+  [_tabScroll setContentHuggingPriority:1
+                         forOrientation:NSLayoutConstraintOrientationVertical];
+  [_tabScroll setContentCompressionResistancePriority:1
+                                       forOrientation:
+                                           NSLayoutConstraintOrientationVertical];
+
+  // Page = space header + scroll view; it slides as one during a swipe.
+  _pageStack = [[NSStackView alloc] init];
+  _pageStack.orientation = NSUserInterfaceLayoutOrientationVertical;
+  _pageStack.alignment = NSLayoutAttributeCenterX;
+  _pageStack.spacing = 6;
+  _pageStack.distribution = NSStackViewDistributionFill;
+  _pageStack.translatesAutoresizingMaskIntoConstraints = NO;
+  [_pageStack addArrangedSubview:_spaceHeader];
+  [_pageStack addArrangedSubview:_tabScroll];
+  [_spaceHeader.widthAnchor constraintEqualToAnchor:_pageStack.widthAnchor
+                                           constant:-2 * kPadSide]
+      .active = YES;
+  [_tabScroll.widthAnchor constraintEqualToAnchor:_pageStack.widthAnchor]
+      .active = YES;
+  _pageHost = [[XNPageHostView alloc] initWithFrame:NSZeroRect];
+  _pageMover = [[NSView alloc] init];
+  _pageMover.translatesAutoresizingMaskIntoConstraints = NO;
+  _pageMover.wantsLayer = YES;
+  [_pageHost addSubview:_pageMover];
+  XNPinEdges(_pageMover, _pageHost, NSEdgeInsetsZero);
+  [_pageMover addSubview:_pageStack];
+  XNPinEdges(_pageStack, _pageMover, NSEdgeInsetsZero);
+  [_pageHost setContentHuggingPriority:1
+                        forOrientation:NSLayoutConstraintOrientationVertical];
+  [_pageHost setContentCompressionResistancePriority:
+                 1
+                                      forOrientation:
+                                          NSLayoutConstraintOrientationVertical];
+  // Edge to edge (not addFullWidth:), so the scroller sits at the sidebar edge.
+  [_stack addArrangedSubview:_pageHost];
+  [_pageHost.widthAnchor constraintEqualToAnchor:_stack.widthAnchor].active =
+      YES;
+}
+
+- (NSStackView*)makeRowStack {
+  NSStackView* stack = [[NSStackView alloc] init];
+  stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+  stack.alignment = NSLayoutAttributeLeading;
+  stack.spacing = kTabRowGap;
+  stack.translatesAutoresizingMaskIntoConstraints = NO;
+  return stack;
+}
+
+- (void)buildFooter {
+  // Settings (gear) on the left, space switcher centred, "+" (new space) on
+  // the right. The switcher fills the gap between the buttons, so it is
+  // centred when the buttons are the same width, and gets the room to decide
+  // between emojis and dots.
+  NSView* footer = [[NSView alloc] init];
+  footer.translatesAutoresizingMaskIntoConstraints = NO;
+
+  XNIconButton* settings = [XNIconButton buttonWithSymbol:@"gearshape"
+                                                pointSize:13
+                                                    alpha:0.6
+                                                   target:self
+                                                   action:@selector(showSettingsMenu:)];
+  settings.diameter = kFooterHeight;
+  settings.toolTip = @"Settings";
+  [footer addSubview:settings];
+  _settingsButton = settings;
+
+  _switcher = [[XNSpaceSwitcherView alloc] init];
+  _switcher.translatesAutoresizingMaskIntoConstraints = NO;
+  __weak XNSidebarView* weakSelf = self;
+  _switcher.onSelect = ^(NSInteger index) {
+    [weakSelf animateToSpaceAtIndex:index];
+  };
+  [footer addSubview:_switcher];
+
+  XNIconButton* add = [XNIconButton buttonWithSymbol:@"plus"
+                                           pointSize:12
+                                               alpha:0.6
+                                              target:self
+                                              action:@selector(newSpace:)];
+  add.diameter = kFooterHeight;
+  add.toolTip = @"New Space";
+  [footer addSubview:add];
+  XNActivate(@[
+    [footer.heightAnchor constraintEqualToConstant:kFooterHeight],
+    [settings.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor],
+    [settings.centerYAnchor constraintEqualToAnchor:footer.centerYAnchor],
+    [add.trailingAnchor constraintEqualToAnchor:footer.trailingAnchor],
+    [add.centerYAnchor constraintEqualToAnchor:footer.centerYAnchor],
+    [_switcher.leadingAnchor constraintEqualToAnchor:settings.trailingAnchor
+                                            constant:kFooterGap],
+    [_switcher.trailingAnchor constraintEqualToAnchor:add.leadingAnchor
+                                             constant:-kFooterGap],
+    [_switcher.topAnchor constraintEqualToAnchor:footer.topAnchor],
+    [_switcher.bottomAnchor constraintEqualToAnchor:footer.bottomAnchor],
+  ]);
+  [self addFullWidth:footer];
+}
+
+#pragma mark Reload
+
+- (void)tabListScrolled:(NSNotification*)note {
+  if (_dragging || _landing) {
+    return;  // No hover fills under a dragged tab (auto-scroll).
+  }
+  [XNBoxView refreshHoverInViewTree:_tabScroll.documentView];
+}
+
+- (void)reload {
+  if (!_committing) {
+    [self xn_cancelSwipeImmediately];
+  }
+  XNBrowserModel* model = _model;
+  XNSpace* space = model.currentSpace;
+  __weak XNBrowserModel* weakModel = model;
+  __weak XNSidebarView* weakSelf = self;
+
+  // Favorite tiles, reused by tab identity. The selected favorite (if any)
+  // shows the glass highlight; it fades in / out in place.
+  XNTab* selectedFavorite = model.selectedFavorite;
+  NSMutableArray<NSView*>* tileViews = [NSMutableArray array];
+  NSMutableSet* liveFavorites = [NSMutableSet set];
+  for (XNTab* favorite in model.favorites) {
+    BOOL selected = favorite == selectedFavorite;
+    XNFavoriteTile* tile = [_tiles objectForKey:favorite];
+    if (!tile) {
+      tile = [[XNFavoriteTile alloc] initWithTab:favorite selected:selected];
+      tile.onClick = ^(NSEvent* event) {
+        [weakModel selectFavorite:favorite];
+      };
+      [_tiles setObject:tile forKey:favorite];
+    } else {
+      [tile updateFromTab:favorite];
+      tile.selected = selected;
+    }
+    [liveFavorites addObject:[NSValue valueWithNonretainedObject:favorite]];
+    [tileViews addObject:tile];
+  }
+  [self syncStack:_favoritesRow toViews:tileViews widthTo:nil];
+  for (XNTab* key in [[_tiles keyEnumerator] allObjects]) {
+    if (![liveFavorites containsObject:[NSValue valueWithNonretainedObject:key]]) {
+      [_tiles removeObjectForKey:key];
+    }
+  }
+
+  // Pinned tabs, then (below "+ New Tab") the unpinned ones. Rows are reused
+  // by tab identity so selection changes only toggle |active| on live views.
+  if (!_newTabRow) {
+    [self addNewTabRowToTabStack];
+  }
+  NSMutableArray<NSView*>* pinnedViews = [NSMutableArray array];
+  NSMutableArray<NSView*>* unpinnedViews =
+      [NSMutableArray arrayWithObject:_newTabRow];
+  NSMutableSet* liveTabs = [NSMutableSet set];
+  for (NSUInteger i = 0; i < space.tabs.count; ++i) {
+    XNTab* tab = space.tabs[i];
+    BOOL active = (NSInteger)i == space.activeIndex && !selectedFavorite;
+    XNSidebarTabRow* row = [_rows objectForKey:tab];
+    if (!row) {
+      row = [[XNSidebarTabRow alloc] initWithTab:tab active:active];
+      __weak XNTab* weakTab = tab;
+      // Indices shift as tabs come and go, so resolve at call time.
+      NSInteger (^indexOfTab)(void) = ^NSInteger {
+        XNTab* t = weakTab;
+        NSUInteger idx = t ? [weakModel.currentSpace.tabs indexOfObjectIdenticalTo:t]
+                           : NSNotFound;
+        return idx == NSNotFound ? -1 : (NSInteger)idx;
+      };
+      row.onSelect = ^{
+        NSInteger idx = indexOfTab();
+        if (idx >= 0) [weakModel selectTabAtIndex:idx];
+      };
+      row.onClose = ^{
+        NSInteger idx = indexOfTab();
+        if (idx >= 0) [weakModel closeTabAtIndex:idx];  // Unpins pinned tabs.
+      };
+      row.menuProvider = ^NSMenu* {
+        NSInteger idx = indexOfTab();
+        return idx >= 0 ? [weakSelf contextMenuForTabAtIndex:idx] : nil;
+      };
+      __weak XNSidebarTabRow* weakRow = row;
+      row.onDragBegin = ^(NSEvent* event, NSPoint start) {
+        [weakSelf xn_beginTabDrag:weakRow event:event start:start];
+      };
+      [_rows setObject:row forKey:tab];
+    } else {
+      [row updateFromTab];
+      row.active = active;
+    }
+    [self xn_applyDragStateToRow:row];
+    [liveTabs addObject:[NSValue valueWithNonretainedObject:tab]];
+    [tab.pinned ? pinnedViews : unpinnedViews addObject:row];
+  }
+  [self syncStack:_pinnedStack toViews:pinnedViews widthTo:_pinnedStack];
+  [self syncStack:_tabStack toViews:unpinnedViews widthTo:_tabStack];
+  [_tabStack setCustomSpacing:4 afterView:_newTabRow];
+  for (XNTab* key in [[_rows keyEnumerator] allObjects]) {
+    if (![liveTabs containsObject:[NSValue valueWithNonretainedObject:key]]) {
+      [_rows removeObjectForKey:key];
+    }
+  }
+
+  [self applyPinnedCollapsedAnimated:NO];
+  [(XNSpaceHeaderView*)_spaceHeader configureForSpace:space];
+
+  [_switcher setSpaces:model.spaces selectedIndex:model.currentSpaceIndex];
+  self.needsLayout = YES;
+  // Rebuilt rows start unhovered; once laid out, pick up the one (if any)
+  // that ended up under the pointer.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [weakSelf tabListScrolled:nil];
+  });
+}
+
+// Makes |stack|'s arranged views exactly |views|, in order, touching only
+// what changed: unchanged stacks are left alone, views no longer wanted are
+// removed, and survivors are re-ordered / re-parented without being rebuilt.
+// |widthTo|: pin each view's width to that stack (nil = none).
+- (void)syncStack:(NSStackView*)stack
+          toViews:(NSArray<NSView*>*)views
+          widthTo:(nullable NSStackView*)widthTo {
+  if ([stack.arrangedSubviews isEqualToArray:views]) {
+    return;
+  }
+  NSSet* wanted = [NSSet setWithArray:views];
+  for (NSView* v in [stack.arrangedSubviews copy]) {
+    [stack removeArrangedSubview:v];
+    if (![wanted containsObject:v]) {
+      [v removeFromSuperview];
+    }
+  }
+  [views enumerateObjectsUsingBlock:^(NSView* v, NSUInteger i, BOOL* stop) {
+    BOOL reparented = v.superview != stack;
+    [stack insertArrangedSubview:v atIndex:i];
+    if (widthTo && (reparented || ![v.constraints count] ||
+                    ![self hasWidthConstraint:v to:widthTo])) {
+      [v.widthAnchor constraintEqualToAnchor:widthTo.widthAnchor].active = YES;
+    }
+  }];
+}
+
+- (BOOL)hasWidthConstraint:(NSView*)v to:(NSView*)other {
+  for (NSLayoutConstraint* c in v.superview.constraints) {
+    if ((c.firstItem == v && c.secondItem == other) ||
+        (c.secondItem == v && c.firstItem == other)) {
+      if (c.firstAttribute == NSLayoutAttributeWidth) return YES;
+    }
+  }
+  return NO;
+}
+
+// "+   New Tab" (Figma 1:101: pl 12, 13pt @ 75%), first in the tab list.
+- (void)addNewTabRowToTabStack {
+  _newTabRow = [self makeNewTabRow];
+}
+
+- (XNBoxView*)makeNewTabRow {
+  __weak XNBrowserModel* weakModel = _model;
+  __weak XNSidebarView* weakSelf = self;
+  XNBoxView* newTab = [[XNBoxView alloc] init];
+  newTab.translatesAutoresizingMaskIntoConstraints = NO;
+  newTab.cornerRadius = 10;
+  newTab.hoverFillColor = XNTheme.tabHoverFill;
+  NSImageView* plus =
+      [NSImageView imageViewWithImage:[XNTheme symbol:@"plus"
+                                            pointSize:10
+                                               weight:NSFontWeightRegular]];
+  plus.translatesAutoresizingMaskIntoConstraints = NO;
+  plus.contentTintColor = [XNTheme textWithAlpha:0.75];
+  NSTextField* label =
+      XNLabel(@"New Tab", [XNTheme fontOfSize:13 weight:NSFontWeightRegular],
+              [XNTheme textWithAlpha:0.75]);
+  [newTab addSubview:plus];
+  [newTab addSubview:label];
+  XNActivate(@[
+    [newTab.heightAnchor constraintEqualToConstant:kTabRowHeight],
+    [plus.leadingAnchor constraintEqualToAnchor:newTab.leadingAnchor
+                                       constant:12],
+    [plus.centerYAnchor constraintEqualToAnchor:newTab.centerYAnchor],
+    [label.leadingAnchor constraintEqualToAnchor:plus.trailingAnchor
+                                        constant:10],
+    [label.centerYAnchor constraintEqualToAnchor:newTab.centerYAnchor],
+  ]);
+  newTab.onClick = ^(NSEvent* event) {
+    XNSidebarView* strongSelf = weakSelf;
+    if (strongSelf.onNewTab) {
+      strongSelf.onNewTab();
+    } else {
+      [weakModel addNewTabWithURL:nil];
+    }
+  };
+  return newTab;
+}
+
+#pragma mark Space swipe
+
+- (CGFloat)spaceSwipeOffset {
+  return _swipeDisplay;
+}
+
+- (NSView*)spaceSwipeNeighbourPage {
+  return _neighbourPage;
+}
+
+- (BOOL)spaceSwipeActive {
+  return _gestureActive && _axis == 1;
+}
+
+- (BOOL)spaceSwipeAnimating {
+  return _animTimer != nil;
+}
+
+- (CGFloat)xn_pageWidth {
+  return NSWidth(_pageHost.bounds);
+}
+
+// A real page for |space|: header + pinned rows + rule + "New Tab" + rows,
+// built from the same row views as the live list.
+- (NSView*)xn_buildPageForSpace:(XNSpace*)space {
+  XNFlippedView* page = [[XNFlippedView alloc] init];
+  page.translatesAutoresizingMaskIntoConstraints = YES;
+  page.wantsLayer = YES;
+
+  XNSpaceHeaderView* header = [[XNSpaceHeaderView alloc] init];
+  [header configureForSpace:space];
+
+  BOOL collapsed = space.pinnedCollapsed && space.pinnedCount > 0;
+  NSStackView* pinned = [self makeRowStack];
+  NSStackView* tabs = [self makeRowStack];
+  XNBoxView* newTab = [self makeNewTabRow];
+  [tabs addArrangedSubview:newTab];
+  [tabs setCustomSpacing:4 afterView:newTab];
+  for (NSUInteger i = 0; i < space.tabs.count; ++i) {
+    XNTab* tab = space.tabs[i];
+    BOOL active = (NSInteger)i == space.activeIndex;
+    XNSidebarTabRow* row = [[XNSidebarTabRow alloc] initWithTab:tab active:active];
+    if (_dragging && tab == _dragTab) {
+      row.ghost = YES;
+    }
+    if (tab.pinned) {
+      if (collapsed && !active) continue;
+      [pinned addArrangedSubview:row];
+    } else {
+      [tabs addArrangedSubview:row];
+    }
+  }
+  XNBoxView* rule = [[XNBoxView alloc] init];
+  rule.fillColor = XNTheme.sidebarHairline;
+  rule.translatesAutoresizingMaskIntoConstraints = NO;
+  [rule.heightAnchor constraintEqualToConstant:1].active = YES;
+
+  NSStackView* sections = [[NSStackView alloc] init];
+  sections.orientation = NSUserInterfaceLayoutOrientationVertical;
+  sections.alignment = NSLayoutAttributeLeading;
+  sections.spacing = kSectionGap;
+  sections.translatesAutoresizingMaskIntoConstraints = NO;
+  if (pinned.arrangedSubviews.count) [sections addArrangedSubview:pinned];
+  [sections addArrangedSubview:rule];
+  [sections addArrangedSubview:tabs];
+
+  NSStackView* stack = [[NSStackView alloc] init];
+  stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+  stack.alignment = NSLayoutAttributeLeading;
+  stack.spacing = 6;
+  stack.translatesAutoresizingMaskIntoConstraints = NO;
+  [stack addArrangedSubview:header];
+  [stack addArrangedSubview:sections];
+  [page addSubview:stack];
+  XNActivate(@[
+    // Same side padding as the live page (header, rule and rows are all
+    // page width - 2 * kPadSide), so swipes do not change row widths.
+    [stack.leadingAnchor constraintEqualToAnchor:page.leadingAnchor
+                                        constant:kPadSide],
+    [stack.trailingAnchor constraintEqualToAnchor:page.trailingAnchor
+                                         constant:-kPadSide],
+    [stack.topAnchor constraintEqualToAnchor:page.topAnchor],
+    [header.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
+    [sections.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
+    [rule.widthAnchor constraintEqualToAnchor:sections.widthAnchor],
+    [tabs.widthAnchor constraintEqualToAnchor:sections.widthAnchor],
+  ]);
+  if (pinned.arrangedSubviews.count) {
+    [pinned.widthAnchor constraintEqualToAnchor:sections.widthAnchor].active = YES;
+  }
+  for (NSStackView* s in @[ pinned, tabs ]) {
+    for (NSView* v in s.arrangedSubviews) {
+      [v.widthAnchor constraintEqualToAnchor:s.widthAnchor].active = YES;
+    }
+  }
+  return page;
+}
+
+- (void)xn_removeNeighbour {
+  [_neighbourSlot removeFromSuperview];
+  _neighbourSlot = nil;
+  _neighbourPage = nil;
+  _neighbourIndex = -1;
+}
+
+// Positions the pages: the live page is shifted by |disp|; the page of space
+// |neighbour| (or none, -1) sits one pitch away on the side it enters from.
+- (void)xn_setDisplayOffset:(CGFloat)disp neighbour:(NSInteger)neighbour {
+  CGFloat W = [self xn_pageWidth];
+  CGFloat pitch = W + kSwipeGap;
+  _swipeDisplay = disp;
+  _pageHost.blocksHits = disp != 0 || _gestureActive || _animTimer;
+  if (neighbour >= 0 && neighbour < (NSInteger)_model.spaces.count &&
+      neighbour != _model.currentSpaceIndex) {
+    if (!_neighbourPage || _neighbourIndex != neighbour) {
+      [self xn_removeNeighbour];
+      _neighbourPage = [self xn_buildPageForSpace:_model.spaces[neighbour]];
+      _neighbourIndex = neighbour;
+      _neighbourSlot = [[NSView alloc] initWithFrame:_pageMover.bounds];
+      _neighbourSlot.wantsLayer = YES;
+      _neighbourSlot.clipsToBounds = NO;
+      _neighbourSlot.layer.masksToBounds = NO;
+      [_neighbourSlot addSubview:_neighbourPage];
+      [_pageMover addSubview:_neighbourSlot];
+    }
+    CGFloat side = neighbour < _model.currentSpaceIndex ? -1 : 1;
+    // AppKit never draws a view that lies fully outside its superview, and
+    // resets view layers' own transforms, so the page keeps frame == host
+    // bounds and its slot's sublayerTransform carries the offset.
+    _neighbourSlot.frame = _pageMover.bounds;
+    _neighbourPage.frame = _neighbourSlot.bounds;
+    [_neighbourPage layoutSubtreeIfNeeded];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _neighbourSlot.layer.sublayerTransform =
+        CATransform3DMakeTranslation(side * pitch, 0, 0);
+    [CATransaction commit];
+  } else if (_neighbourPage) {
+    [self xn_removeNeighbour];
+  }
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _pageMover.layer.sublayerTransform = CATransform3DMakeTranslation(disp, 0, 0);
+  [CATransaction commit];
+  NSInteger cur = _model.currentSpaceIndex;
+  [_switcher setSwipeFrom:cur
+                       to:_neighbourPage ? _neighbourIndex : cur
+                 fraction:_neighbourPage ? fabs(disp) / pitch : 0];
+}
+
+- (void)xn_stopTimer {
+  [_animTimer invalidate];
+  _animTimer = nil;
+}
+
+// Drops any swipe state without committing (model changed under us).
+- (void)xn_cancelSwipeImmediately {
+  [self xn_stopTimer];
+  _gestureActive = NO;
+  _axis = 0;
+  [_heldEvents removeAllObjects];
+  _swipeRaw = 0;
+  _swipeTarget = -1;
+  _animCommit = -1;
+  if (_swipeDisplay != 0 || _neighbourPage || _pageHost.blocksHits) {
+    [self xn_setDisplayOffset:0 neighbour:-1];
+  }
+  _pageHost.blocksHits = NO;
+}
+
+static CGFloat Rubber(CGFloat raw, CGFloat W) {
+  CGFloat x = fabs(raw);
+  CGFloat d = (1 - 1 / (x * kSwipeRubber / W + 1)) * W;
+  return raw < 0 ? -d : d;
+}
+
+- (BOOL)handleSpaceSwipeScrollEvent:(NSEvent*)e {
+  if (_dragging || _landing) {
+    return NO;  // Edge dwell switches spaces during a tab drag.
+  }
+  return [self xn_handleScroll:e];
+}
+
+- (BOOL)xn_handleScroll:(NSEvent*)e {
+  if (e.type != NSEventTypeScrollWheel) {
+    return NO;
+  }
+  NSEventPhase phase = e.phase;
+  if (phase == NSEventPhaseNone && e.momentumPhase == NSEventPhaseNone) {
+    return [self xn_handleMouseScroll:e];
+  }
+  if (!e.hasPreciseScrollingDeltas) {
+    return NO;
+  }
+  if (e.momentumPhase != NSEventPhaseNone) {
+    // Momentum after a swipe never moves the page (or scrolls the list).
+    if (_swallowMomentum) {
+      if (e.momentumPhase & (NSEventPhaseEnded | NSEventPhaseCancelled)) {
+        _swallowMomentum = NO;
+      }
+      return YES;
+    }
+    return NO;
+  }
+  if (phase == NSEventPhaseNone) {
+    return NO;  // Plain wheel / mouse.
+  }
+  if (phase & NSEventPhaseMayBegin) {
+    return NO;
+  }
+  if (phase & NSEventPhaseBegan) {
+    _swallowMomentum = NO;
+    if (_animTimer && _animCommit >= 0) {
+      [self xn_finishAnimation];  // Commit the previous switch first.
+    } else if (_animTimer) {
+      [self xn_stopTimer];  // Catch the springing page with the finger.
+      _swipeRaw = _swipeDisplay;
+    }
+    if (!_animTimer && _swipeDisplay == 0) {
+      _swipeRaw = 0;
+    }
+    _gestureActive = YES;
+    _axis = 0;
+    _accX = _accY = 0;
+    [_heldEvents removeAllObjects];
+    [_samples removeAllObjects];
+    NSPoint p = [self.superview convertPoint:e.locationInWindow fromView:nil];
+    NSView* hit = [self hitTest:p];
+    _gestureOverScroll = hit && [hit isDescendantOf:_tabScroll];
+    if (_swipeRaw != 0) {
+      _axis = 1;  // Caught mid-spring: stays a swipe.
+    }
+  }
+  if (!_gestureActive) {
+    return NO;
+  }
+  BOOL ended = phase & (NSEventPhaseEnded | NSEventPhaseCancelled);
+  if (_axis == 0) {
+    _accX += e.scrollingDeltaX;
+    _accY += e.scrollingDeltaY;
+    [_heldEvents addObject:e];
+    if (hypot(_accX, _accY) >= kSwipeDecideDistance || ended) {
+      if (fabs(_accX) > fabs(_accY) && !(ended && hypot(_accX, _accY) < 1)) {
+        _axis = 1;
+        [_heldEvents removeAllObjects];
+        _swipeRaw += _accX;
+        [self xn_trackRaw:e];
+      } else {
+        _axis = 2;
+        NSArray* held = [_heldEvents copy];
+        [_heldEvents removeAllObjects];
+        if (_gestureOverScroll) {
+          // Replay what the list has not seen yet (all but |e| unless ended).
+          for (NSEvent* h in held) {
+            if (h != e) [_tabScroll scrollWheel:h];
+          }
+        }
+        if (ended) {
+          _gestureActive = NO;
+          if (_gestureOverScroll) {
+            [_tabScroll scrollWheel:e];
+            return YES;
+          }
+          return YES;
+        }
+        return NO;  // |e| scrolls normally.
+      }
+    } else {
+      return YES;  // Held until the axis is known.
+    }
+  } else if (_axis == 1) {
+    _swipeRaw += e.scrollingDeltaX;
+    [self xn_trackRaw:e];
+  } else {
+    if (ended) _gestureActive = NO;
+    return NO;  // Vertical: the list scrolls.
+  }
+  if (ended) {
+    [self xn_releaseGesture];
+  }
+  return YES;
+}
+
+// Horizontal mouse scrolls (tilt wheel, Shift+wheel, side scroll): one burst
+// switches one space. Vertical wheel movement is left to the tab list.
+- (BOOL)xn_handleMouseScroll:(NSEvent*)e {
+  CGFloat dx = e.scrollingDeltaX, dy = e.scrollingDeltaY;
+  if (dx == 0 && dy != 0 && (e.modifierFlags & NSEventModifierFlagShift)) {
+    dx = dy;  // Shift+wheel when the system did not already swap the axes.
+    dy = 0;
+  }
+  if (dx == 0 || fabs(dx) <= fabs(dy)) {
+    return NO;
+  }
+  CFTimeInterval now = CACurrentMediaTime();
+  if (_animTimer || _gestureActive || now < _mouseLockUntil) {
+    return YES;  // Same burst (or busy): swallow.
+  }
+  _mouseLockUntil = now + kMouseDebounce;
+  NSInteger target = _model.currentSpaceIndex + (dx > 0 ? -1 : 1);
+  if (target >= 0 && target < (NSInteger)_model.spaces.count) {
+    [self animateToSpaceAtIndex:target];
+  }
+  return YES;
+}
+
+- (void)xn_trackRaw:(NSEvent*)e {
+  CGFloat W = [self xn_pageWidth];
+  CGFloat pitch = W + kSwipeGap;
+  NSInteger cur = _model.currentSpaceIndex;
+  NSInteger target = _swipeRaw > 0 ? cur - 1 : cur + 1;
+  BOOL valid = _swipeRaw != 0 && target >= 0 &&
+               target < (NSInteger)_model.spaces.count;
+  CGFloat disp;
+  if (_swipeRaw == 0) {
+    disp = 0;
+  } else if (valid) {
+    disp = MAX(-pitch, MIN(pitch, _swipeRaw));
+  } else {
+    disp = Rubber(_swipeRaw, W);
+  }
+  _swipeTarget = valid ? target : -1;
+  [_samples addObject:@[ @(e.timestamp), @(_swipeRaw) ]];
+  while (_samples.count > 12) [_samples removeObjectAtIndex:0];
+  [self xn_setDisplayOffset:disp neighbour:valid ? target : -1];
+}
+
+- (CGFloat)xn_releaseVelocity {
+  if (_samples.count < 2) return 0;
+  double tLast = [_samples.lastObject[0] doubleValue];
+  double rLast = [_samples.lastObject[1] doubleValue];
+  NSArray* ref = nil;
+  for (NSArray* s in _samples) {
+    if (tLast - [s[0] doubleValue] <= 0.1) { ref = s; break; }
+  }
+  double dt = tLast - [ref[0] doubleValue];
+  if (!ref || dt < 0.005) return 0;
+  return (rLast - [ref[1] doubleValue]) / dt;
+}
+
+- (void)xn_releaseGesture {
+  _gestureActive = NO;
+  _swallowMomentum = YES;
+  CGFloat pitch = [self xn_pageWidth] + kSwipeGap;
+  CGFloat raw = _swipeRaw;
+  _swipeRaw = 0;
+  // Any real swipe switches to the neighbour in its direction; only jitter
+  // (inside the dead zone) and the ends (no neighbour) return.
+  if (_swipeTarget >= 0 && fabs(raw) >= kSwipeDeadZone) {
+    [self xn_animateTo:(raw > 0 ? pitch : -pitch)
+                commit:_swipeTarget
+              velocity:0];
+  } else {
+    [self xn_animateTo:0 commit:-1 velocity:0];
+  }
+}
+
+- (void)xn_animateTo:(CGFloat)target commit:(NSInteger)commit velocity:(CGFloat)v {
+  [self xn_stopTimer];
+  _animTarget = target;
+  _animCommit = commit;
+  _animV = v;
+  _animX = _swipeDisplay;
+  _animLast = CACurrentMediaTime();
+  _pageHost.blocksHits = YES;
+  __weak XNSidebarView* weakSelf = self;
+  _animTimer = [NSTimer timerWithTimeInterval:1.0 / 120
+                                      repeats:YES
+                                        block:^(NSTimer* t) {
+                                          [weakSelf xn_tick];
+                                        }];
+  [NSRunLoop.mainRunLoop addTimer:_animTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)xn_tick {
+  CFTimeInterval now = CACurrentMediaTime();
+  CGFloat dt = MIN(now - _animLast, 1.0 / 20);
+  _animLast = now;
+  // Critically damped spring, exact step.
+  CGFloat w = kSwipeSpringOmega;
+  CGFloat e = _animX - _animTarget;
+  CGFloat k = exp(-w * dt);
+  CGFloat e1 = (e + (_animV + w * e) * dt) * k;
+  CGFloat v1 = (_animV - w * (_animV + w * e) * dt) * k;
+  _animX = _animTarget + e1;
+  _animV = v1;
+  BOOL commit = _animCommit >= 0;
+  BOOL overshoot = commit && ((_animTarget > 0 && _animX >= _animTarget) ||
+                              (_animTarget < 0 && _animX <= _animTarget));
+  if (overshoot || (fabs(e1) < 0.4 && fabs(v1) < 8)) {
+    [self xn_finishAnimation];
+    return;
+  }
+  [self xn_setDisplayOffset:_animX
+                  neighbour:commit ? _animCommit : _swipeTarget];
+}
+
+- (void)xn_finishAnimation {
+  [self xn_stopTimer];
+  NSInteger commit = _animCommit;
+  _animCommit = -1;
+  _swipeTarget = -1;
+  _swipeRaw = 0;
+  _committing = YES;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [self xn_setDisplayOffset:0 neighbour:-1];
+  _pageHost.blocksHits = NO;
+  if (commit >= 0) {
+    [_model selectSpaceAtIndex:commit];  // Reloads this sidebar.
+  }
+  [_switcher setSpaces:_model.spaces selectedIndex:_model.currentSpaceIndex];
+  [self layoutSubtreeIfNeeded];
+  [CATransaction commit];
+  _committing = NO;
+  _mouseLockUntil = CACurrentMediaTime() + kMouseDebounce;
+}
+
+- (void)animateToSpaceAtIndex:(NSInteger)index {
+  if (_animTimer && _animCommit >= 0) {
+    [self xn_finishAnimation];
+  }
+  NSInteger cur = _model.currentSpaceIndex;
+  if (index < 0 || index >= (NSInteger)_model.spaces.count || index == cur) {
+    return;
+  }
+  if (!self.window || [self xn_pageWidth] < 20 || _gestureActive) {
+    [_model selectSpaceAtIndex:index];
+    return;
+  }
+  [self xn_stopTimer];
+  CGFloat pitch = [self xn_pageWidth] + kSwipeGap;
+  _swipeTarget = index;
+  _swipeRaw = 0;
+  [self xn_setDisplayOffset:0 neighbour:index];
+  [self xn_animateTo:(index < cur ? pitch : -pitch) commit:index velocity:0];
+}
+
+#pragma mark Tab drag
+
+- (BOOL)tabDragActive {
+  return _dragging;
+}
+
+- (BOOL)tabDragLanding {
+  return _landing;
+}
+
+- (NSView*)tabDragOverlay {
+  return _dragOverlay.superview ? _dragOverlay : nil;
+}
+
+- (NSView*)tabDragFloatingView {
+  return _dragFloat;
+}
+
+- (XNGlassView*)tabDragFloatingGlass {
+  return _dragGlass;
+}
+
+- (XNSidebarTabRow*)tabDragGhostRow {
+  return (_dragging || _landing) ? _dragGhost : nil;
+}
+
+- (NSView*)tabDragIndicator {
+  return _dragIndicator;
+}
+
+- (NSArray<NSView*>*)tabDragIndicatorBalls {
+  return _dragBalls ?: @[];
+}
+
+- (CGFloat)tabDragLeftGlow {
+  return _glowLA;
+}
+
+- (CGFloat)tabDragRightGlow {
+  return _glowRA;
+}
+
+- (BOOL)tabDragTargetPinned {
+  return _dropPinned;
+}
+
+- (XNTab*)tabDragTargetBeforeTab {
+  return _dropBefore;
+}
+
+// Rows of the dragged tab are its ghost while dragging (and while a cancelled
+// copy flies back); after a drop the row waits invisible for the copy to land.
+- (void)xn_applyDragStateToRow:(XNSidebarTabRow*)row {
+  if ((_dragging || _landing) && row.tab == _dragTab) {
+    if (_dragging || !_landDrop) {
+      row.ghost = YES;
+      _dragGhost = row;
+    } else {
+      row.ghost = NO;
+      row.alphaValue = 0;
+    }
+  } else if (row.ghost) {
+    row.ghost = NO;
+  }
+}
+
+- (void)xn_ensureDragOverlay {
+  if (!_dragOverlay) {
+    _dragOverlay = [[XNDragOverlayView alloc] initWithFrame:_content.bounds];
+    _dragOverlay.wantsLayer = YES;
+    _dragOverlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _glowL = [[XNEdgeGlowView alloc] initWithSide:-1];
+    _glowR = [[XNEdgeGlowView alloc] initWithSide:1];
+    [_dragOverlay addSubview:_glowL];
+    [_dragOverlay addSubview:_glowR];
+
+    _dragIndicator = [[XNDragOverlayView alloc] initWithFrame:NSZeroRect];
+    _dragIndicator.wantsLayer = YES;
+    _dragIndicator.alphaValue = 0;
+    _dragIndicator.layer.masksToBounds = NO;
+    _dragIndicator.layer.shadowColor = NSColor.blackColor.CGColor;
+    _dragIndicator.layer.shadowOpacity = 0.25;
+    _dragIndicator.layer.shadowRadius = 1.5;
+    _dragIndicator.layer.shadowOffset = CGSizeZero;
+    _dragLineView = [[XNBoxView alloc] init];
+    _dragLineView.fillColor = XNTheme.accent;
+    _dragLineView.capsule = YES;
+    [_dragIndicator addSubview:_dragLineView];
+    NSMutableArray* balls = [NSMutableArray array];
+    for (int i = 0; i < 2; ++i) {
+      XNBoxView* ball = [[XNBoxView alloc] init];
+      ball.fillColor = XNTheme.accent;
+      ball.capsule = YES;
+      [_dragIndicator addSubview:ball];
+      [balls addObject:ball];
+    }
+    _dragBalls = balls;
+    [_dragOverlay addSubview:_dragIndicator];
+  }
+  if (_dragOverlay.superview != _content) {
+    _dragOverlay.frame = _content.bounds;
+    [_content addSubview:_dragOverlay positioned:NSWindowAbove relativeTo:nil];
+  }
+}
+
+// The floating copy: a selected-style Liquid Glass row (favicon + title).
+- (void)xn_buildFloatForTab:(XNTab*)tab size:(NSSize)size {
+  [_dragFloat removeFromSuperview];
+  NSRect bounds = NSMakeRect(0, 0, size.width, size.height);
+  _dragFloat = [[NSView alloc] initWithFrame:bounds];
+  _dragFloat.wantsLayer = YES;
+  _dragFloat.layer.masksToBounds = NO;
+
+  _dragLift = [[NSView alloc] initWithFrame:bounds];
+  _dragLift.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  _dragLift.wantsLayer = YES;
+  CALayer* lift = _dragLift.layer;
+  lift.masksToBounds = NO;
+  lift.shadowColor = NSColor.blackColor.CGColor;
+  lift.shadowOpacity = 0;
+  lift.shadowRadius = 10;
+  lift.shadowOffset = CGSizeMake(0, -4);
+  CGPathRef path = CGPathCreateWithRoundedRect(NSRectToCGRect(bounds), 10, 10, NULL);
+  lift.shadowPath = path;
+  CGPathRelease(path);
+  [_dragFloat addSubview:_dragLift];
+
+  _dragGlass = [[XNGlassView alloc] initWithFrame:bounds];
+  _dragGlass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  _dragGlass.passthrough = YES;
+  _dragGlass.cornerRadius = 10;
+  _dragGlass.tintColor = XNTheme.selectionGlassTint;
+  XNFlippedView* content = [[XNFlippedView alloc] initWithFrame:bounds];
+  XNBoxView* favicon = [[XNBoxView alloc]
+      initWithFrame:NSMakeRect(10, round((size.height - 16) / 2), 16, 16)];
+  favicon.fillColor = tab.faviconColor;
+  favicon.cornerRadius = 4;
+  [content addSubview:favicon];
+  XNFadingLabel* title = [[XNFadingLabel alloc]
+      initWithText:tab.title
+              font:[XNTheme fontOfSize:13 weight:NSFontWeightMedium]
+             color:XNTheme.primaryText];
+  title.translatesAutoresizingMaskIntoConstraints = YES;
+  title.frame = NSMakeRect(34, 0, MAX(0, size.width - 44), size.height);
+  title.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [content addSubview:title];
+  _dragGlass.contentView = content;
+  [_dragLift addSubview:_dragGlass];
+  // Below the edge glows and the insertion line: the gap nearest the pointer
+  // is always under the copy, and the line must stay visible.
+  [_dragOverlay addSubview:_dragFloat positioned:NSWindowBelow relativeTo:_glowL];
+}
+
+- (void)xn_applyLift:(CGFloat)lift {
+  _lift = lift;
+  CGFloat scale = 1 + (kDragLiftScale - 1) * lift;
+  CGFloat cx = NSMidX(_dragLift.bounds), cy = NSMidY(_dragLift.bounds);
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _dragLift.layer.transform = CATransform3DTranslate(
+      CATransform3DScale(CATransform3DMakeTranslation(cx, cy, 0), scale, scale, 1),
+      -cx, -cy, 0);
+  _dragLift.layer.shadowOpacity = 0.22 * lift;
+  [CATransaction commit];
+}
+
+- (void)xn_beginTabDrag:(XNSidebarTabRow*)row
+                  event:(NSEvent*)event
+                  start:(NSPoint)start {
+  if (_landing) {
+    [self xn_endLanding];
+  }
+  if (_dragging || !row || !row.window || row.hidden || _gestureActive ||
+      _animTimer) {
+    return;
+  }
+  [self xn_ensureDragOverlay];
+  [_content layoutSubtreeIfNeeded];
+  _dragTab = row.tab;
+  _dragGhost = row;
+  _dragging = YES;
+  _landDrop = NO;
+  _dragRowFrame = [_dragOverlay convertRect:row.bounds fromView:row];
+  NSPoint s = [_dragOverlay convertPoint:start fromView:nil];
+  _dragGrab = NSMakePoint(s.x - NSMinX(_dragRowFrame), s.y - NSMinY(_dragRowFrame));
+  [self xn_buildFloatForTab:row.tab size:_dragRowFrame.size];
+  _dragFloat.frame = _dragRowFrame;
+  [self xn_applyLift:0];
+  row.ghost = YES;
+  _edgeSide = 0;
+  _edgeProgress = _glowLA = _glowRA = 0;
+  _indShown = NO;
+  _dropValid = NO;
+  _dropBefore = nil;
+  _dragLiftStart = _dragLast = CACurrentMediaTime();
+  _dragPointer = event.locationInWindow;
+  [_dragTimer invalidate];
+  __weak XNSidebarView* weakSelf = self;
+  _dragTimer = [NSTimer timerWithTimeInterval:1.0 / 60
+                                      repeats:YES
+                                        block:^(NSTimer* t) {
+                                          [weakSelf xn_dragTick];
+                                        }];
+  [NSRunLoop.mainRunLoop addTimer:_dragTimer forMode:NSRunLoopCommonModes];
+  [self xn_updateDrag];
+  [self xn_layoutDragDecorations];
+}
+
+- (BOOL)handleTabDragEvent:(NSEvent*)event {
+  switch (event.type) {
+    case NSEventTypeLeftMouseDown:
+      if (_landing) {
+        [self xn_endLanding];  // A new click settles the previous drop now.
+      }
+      return NO;
+    case NSEventTypeLeftMouseDragged:
+      if (!_dragging) return NO;
+      _dragPointer = event.locationInWindow;
+      [self xn_updateDrag];
+      [self xn_layoutDragDecorations];
+      return YES;
+    case NSEventTypeLeftMouseUp:
+      if (!_dragging) return NO;
+      _dragPointer = event.locationInWindow;
+      [self xn_updateDrag];
+      [self xn_finishTabDrag:YES];
+      return YES;
+    case NSEventTypeKeyDown:
+      if (!_dragging) return NO;
+      if (event.keyCode == 53) {  // Esc.
+        [self xn_finishTabDrag:NO];
+      }
+      return YES;
+    case NSEventTypeKeyUp:
+      return _dragging;
+    default:
+      return NO;
+  }
+}
+
+// The space an edge dwell steps from: the one being slid to, if any.
+- (NSInteger)xn_dragSpaceBase {
+  return (_animTimer && _animCommit >= 0) ? _animCommit : _model.currentSpaceIndex;
+}
+
+// Follows the pointer: moves the copy, finds the edge zone and the drop gap.
+- (void)xn_updateDrag {
+  if (!_dragging) {
+    return;
+  }
+  NSRect ob = _dragOverlay.bounds;
+  NSPoint p = [_dragOverlay convertPoint:_dragPointer fromView:nil];
+  CGFloat h = NSHeight(_dragRowFrame);
+  // Mostly vertical: a little damped horizontal follow.
+  CGFloat dx = p.x - (NSMinX(_dragRowFrame) + _dragGrab.x);
+  CGFloat fx = NSMinX(_dragRowFrame) + MAX(-10, MIN(10, dx * 0.25));
+  CGFloat fy = p.y - _dragGrab.y;
+  fy = MAX(NSMinY(ob) - h / 2, MIN(NSMaxY(ob) - h / 2, fy));
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [_dragFloat setFrameOrigin:NSMakePoint(round(fx), round(fy))];
+  [CATransaction commit];
+
+  NSPoint sp = [self convertPoint:_dragPointer fromView:nil];
+  CGFloat W = NSWidth(self.bounds);
+  BOOL inside = sp.x >= -kDragEdgeZone && sp.x <= W + kDragEdgeZone &&
+                sp.y >= 0 && sp.y <= NSHeight(self.bounds);
+  int side = 0;
+  if (inside) {
+    if (sp.x <= kDragEdgeZone) {
+      side = -1;
+    } else if (sp.x >= W - kDragEdgeZone) {
+      side = 1;
+    }
+  }
+  if (side) {
+    NSInteger target = [self xn_dragSpaceBase] + side;
+    if (target < 0 || target >= (NSInteger)_model.spaces.count) {
+      side = 0;  // No neighbour that way: no glow, never fires.
+    }
+  }
+  if (side != _edgeSide) {
+    _edgeSide = side;
+    _edgeProgress = 0;
+  }
+  _dropValid = inside;
+  [self xn_updateDropTarget];
+}
+
+struct XNDropGap {
+  CGFloat y;  // Document coordinates.
+  BOOL pinned;
+  __unsafe_unretained XNTab* before;  // nil = end of the section.
+  __unsafe_unretained XNTab* prev;    // Row above the gap in its section.
+};
+
+- (void)xn_updateDropTarget {
+  if (!_dropValid || _animTimer) {
+    _indShown = NO;
+    return;
+  }
+  NSView* doc = _tabScroll.documentView;
+  NSRect visible = _tabScroll.contentView.bounds;
+  CGFloat py = [doc convertPoint:_dragPointer fromView:nil].y;
+  py = MAX(NSMinY(visible), MIN(NSMaxY(visible), py));
+
+  std::vector<XNDropGap> gaps;
+  auto rectOf = [&](NSView* v) { return [doc convertRect:v.bounds fromView:v]; };
+  auto addSection = [&](NSArray<NSView*>* views, BOOL pinned, CGFloat topY) {
+    NSMutableArray<XNSidebarTabRow*>* rows = [NSMutableArray array];
+    for (NSView* v in views) {
+      if (!v.hidden && [v isKindOfClass:XNSidebarTabRow.class]) {
+        [rows addObject:(XNSidebarTabRow*)v];
+      }
+    }
+    if (!rows.count) {
+      gaps.push_back({topY, pinned, nil, nil});
+      return;
+    }
+    CGFloat prevBottom = NAN;
+    XNTab* prevTab = nil;
+    for (XNSidebarTabRow* r in rows) {
+      NSRect f = rectOf(r);
+      CGFloat y = std::isnan(prevBottom) ? (std::isnan(topY) ? NSMinY(f) - kTabRowGap / 2
+                                                             : (topY + NSMinY(f)) / 2)
+                                         : (prevBottom + NSMinY(f)) / 2;
+      gaps.push_back({y, pinned, r.tab, prevTab});
+      prevBottom = NSMaxY(f);
+      prevTab = r.tab;
+    }
+    gaps.push_back({prevBottom + kTabRowGap / 2, pinned, nil, prevTab});
+  };
+  NSRect rule = rectOf(_pinRule);
+  if (!_pinnedStack.hidden) {
+    addSection(_pinnedStack.arrangedSubviews, YES, NAN);
+  } else {
+    // No visible pinned row: one gap above the separator pins the tab.
+    gaps.push_back({MAX(2, NSMinY(rule) - kSectionGap / 2), YES, nil, nil});
+  }
+  NSRect newTab = rectOf(_newTabRow);
+  NSMutableArray* unpinned = [_tabStack.arrangedSubviews mutableCopy];
+  [unpinned removeObject:_newTabRow];
+  if (unpinned.count) {
+    addSection(unpinned, NO, NSMaxY(newTab));
+  } else {
+    gaps.push_back({NSMaxY(newTab) + kTabRowGap / 2, NO, nil, nil});
+  }
+  const XNDropGap* best = nullptr;
+  for (const XNDropGap& g : gaps) {
+    if (!best || fabs(g.y - py) < fabs(best->y - py)) {
+      best = &g;
+    }
+  }
+  if (!best) {
+    _indShown = NO;
+    return;
+  }
+  _dropPinned = best->pinned;
+  _dropBefore = best->before;
+  // Gaps directly above / below the dragged tab's own slot are no-ops.
+  _indNoop = _dragTab && (best->before == _dragTab || best->prev == _dragTab);
+  NSRect clipInOverlay = [_dragOverlay convertRect:_tabScroll.contentView.bounds
+                                          fromView:_tabScroll.contentView];
+  NSPoint at = [_dragOverlay convertPoint:NSMakePoint(kPadSide, best->y) fromView:doc];
+  _indX = at.x;
+  _indW = NSWidth(doc.bounds) - 2 * kPadSide;
+  _indTargetY = MAX(NSMinY(clipInOverlay) + 1, MIN(NSMaxY(clipInOverlay) - 1, at.y));
+  if (!_indShown) {
+    _indY = _indTargetY;
+    _indShown = YES;
+  }
+}
+
+- (void)xn_layoutDragDecorations {
+  NSRect ob = _dragOverlay.bounds;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _glowL.frame = NSMakeRect(0, 0, kDragGlowWidth, NSHeight(ob));
+  _glowR.frame = NSMakeRect(NSWidth(ob) - kDragGlowWidth, 0, kDragGlowWidth, NSHeight(ob));
+  _glowL.alphaValue = _glowLA;
+  _glowR.alphaValue = _glowRA;
+  CGFloat span = _indW + 2 * kDragBallOutset;  // Ball centre to ball centre.
+  _dragIndicator.frame =
+      NSMakeRect(_indX - kDragBallOutset - kDragBall / 2, _indY - kDragBall / 2,
+                 span + kDragBall, kDragBall);
+  _dragLineView.frame = NSMakeRect(kDragBall / 2, (kDragBall - kDragLine) / 2,
+                                   span, kDragLine);
+  if (_dragBalls.count == 2) {
+    _dragBalls[0].frame = NSMakeRect(0, 0, kDragBall, kDragBall);
+    _dragBalls[1].frame = NSMakeRect(span, 0, kDragBall, kDragBall);
+  }
+  [CATransaction commit];
+  CGFloat alphaTarget = (_dragging && _indShown && !_indNoop) ? 0.8 : 0;
+  if (alphaTarget != _indAlphaTarget) {
+    _indAlphaTarget = alphaTarget;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+      ctx.duration = 0.1;
+      self->_dragIndicator.animator.alphaValue = alphaTarget;
+    }];
+  }
+}
+
+- (void)xn_autoScroll:(CGFloat)dt {
+  if (!_dropValid || _animTimer) {
+    return;
+  }
+  NSClipView* clip = _tabScroll.contentView;
+  NSRect b = clip.bounds;
+  NSPoint pc = [clip convertPoint:_dragPointer fromView:nil];
+  CGFloat top = clip.isFlipped ? pc.y - NSMinY(b) : NSMaxY(b) - pc.y;
+  CGFloat bottom = NSHeight(b) - top;
+  CGFloat v = 0;
+  if (top < kDragAutoScrollZone) {
+    v = -MIN(2.0, (kDragAutoScrollZone - top) / kDragAutoScrollZone);
+  } else if (bottom < kDragAutoScrollZone) {
+    v = MIN(2.0, (kDragAutoScrollZone - bottom) / kDragAutoScrollZone);
+  }
+  if (v == 0) {
+    return;
+  }
+  CGFloat maxY = MAX(0, NSHeight(_tabScroll.documentView.frame) - NSHeight(b));
+  CGFloat y = MAX(0, MIN(maxY, NSMinY(b) + v * kDragAutoScrollSpeed * dt));
+  if (fabs(y - NSMinY(b)) < 0.01) {
+    return;
+  }
+  [clip scrollToPoint:NSMakePoint(NSMinX(b), y)];
+  [_tabScroll reflectScrolledClipView:clip];
+}
+
+- (void)xn_dragTick {
+  CFTimeInterval now = CACurrentMediaTime();
+  CGFloat dt = MIN(now - _dragLast, 0.05);
+  _dragLast = now;
+  CGFloat fade = dt / kDragGlowFadeOut;
+  _glowLA = (_dragging && _edgeSide == -1) ? _edgeProgress : MAX(0, _glowLA - fade);
+  _glowRA = (_dragging && _edgeSide == 1) ? _edgeProgress : MAX(0, _glowRA - fade);
+  if (_landing) {
+    CGFloat t = MIN(1, (now - _landStart) / kDragLandDuration);
+    CGFloat e = 1 - pow(1 - t, 3);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [_dragFloat setFrameOrigin:NSMakePoint(_landFrom.x + (_landTo.x - _landFrom.x) * e,
+                                           _landFrom.y + (_landTo.y - _landFrom.y) * e)];
+    if (_landFade) {
+      _dragFloat.alphaValue = 1 - e;
+    }
+    [CATransaction commit];
+    [self xn_applyLift:_landFromLift * (1 - e)];
+    [self xn_layoutDragDecorations];
+    if (t >= 1) {
+      [self xn_endLanding];
+    }
+    return;
+  }
+  if (!_dragging) {
+    [_dragTimer invalidate];
+    _dragTimer = nil;
+    return;
+  }
+  CGFloat t = MIN(1, (now - _dragLiftStart) / kDragLiftDuration);
+  [self xn_applyLift:1 - pow(1 - t, 3)];
+  [self xn_autoScroll:dt];
+  if (_edgeSide != 0) {
+    _edgeProgress += dt / kDragEdgeDwell;
+    if (_edgeProgress >= 1) {
+      // Held long enough: slide to the neighbour; holding on repeats.
+      NSInteger target = [self xn_dragSpaceBase] + _edgeSide;
+      _edgeProgress = 0;
+      if (target >= 0 && target < (NSInteger)_model.spaces.count) {
+        [self animateToSpaceAtIndex:target];
+      }
+    }
+    if (_edgeSide == -1) _glowLA = _edgeProgress;
+    if (_edgeSide == 1) _glowRA = _edgeProgress;
+  }
+  [self xn_updateDrag];
+  if (_indShown) {
+    CGFloat k = 1 - exp(-dt / 0.03);  // ~0.1s to settle.
+    _indY += (_indTargetY - _indY) * k;
+    if (fabs(_indTargetY - _indY) < 0.25) {
+      _indY = _indTargetY;
+    }
+  }
+  [self xn_layoutDragDecorations];
+}
+
+// Drop (or cancel): commit the move, then fly the copy into its slot.
+- (void)xn_finishTabDrag:(BOOL)drop {
+  if (!_dragging) {
+    return;
+  }
+  if (_animTimer) {
+    if (_animCommit >= 0) {
+      [self xn_finishAnimation];
+    } else {
+      [self xn_cancelSwipeImmediately];
+    }
+  }
+  [self layoutSubtreeIfNeeded];
+  [self xn_updateDrag];
+  BOOL commit = drop && _dropValid && _indShown;
+  _dragging = NO;
+  _edgeSide = 0;
+  _edgeProgress = 0;
+  _landing = YES;
+  _landDrop = commit;
+  _landRow = nil;
+  XNTab* tab = _dragTab;
+  if (commit) {
+    XNSpace* dst = _model.currentSpace;
+    NSMutableArray<XNTab*>* tabs = [dst.tabs mutableCopy];
+    [tabs removeObjectIdenticalTo:tab];
+    NSInteger index;
+    NSUInteger before =
+        _dropBefore ? [tabs indexOfObjectIdenticalTo:_dropBefore] : NSNotFound;
+    if (before != NSNotFound) {
+      index = before;
+    } else if (_dropPinned) {
+      index = 0;
+      while (index < (NSInteger)tabs.count && tabs[index].pinned) ++index;
+    } else {
+      index = tabs.count;
+    }
+    // Reloads; the tab's row (reused, or new in another space) waits hidden.
+    [_model moveTab:tab
+            toSpace:_model.currentSpaceIndex
+              index:index
+             pinned:_dropPinned];
+    [self layoutSubtreeIfNeeded];
+    XNSidebarTabRow* row = [_rows objectForKey:tab];
+    if (row && row.window && !row.hidden) {
+      row.ghost = NO;
+      row.alphaValue = 0;
+      _landRow = row;
+    }
+  } else if (_dragGhost.window && !_dragGhost.hidden && _dragGhost.tab == tab) {
+    _landRow = _dragGhost;  // Fly back to the ghost.
+  }
+  _landFrom = _dragFloat.frame.origin;
+  _landFade = _landRow == nil;
+  _landTo = _landFade ? _landFrom
+                      : [_dragOverlay convertRect:_landRow.bounds fromView:_landRow].origin;
+  _landFromLift = _lift;
+  _landStart = _dragLast = CACurrentMediaTime();
+  [self xn_layoutDragDecorations];
+}
+
+- (void)xn_endLanding {
+  [_dragTimer invalidate];
+  _dragTimer = nil;
+  XNTab* tab = _dragTab;
+  BOOL wasActive = _dragging || _landing;
+  _dragging = NO;
+  _landing = NO;
+  _dragTab = nil;
+  _dropBefore = nil;
+  _indShown = NO;
+  _edgeSide = 0;
+  _glowLA = _glowRA = 0;
+  [_dragFloat removeFromSuperview];
+  _dragFloat = nil;
+  _dragLift = nil;
+  _dragGlass = nil;
+  for (XNSidebarTabRow* r in @[ _dragGhost ?: (id)NSNull.null,
+                                _landRow ?: (id)NSNull.null,
+                                (tab ? [_rows objectForKey:tab] : nil) ?: (id)NSNull.null ]) {
+    if ((id)r == NSNull.null) continue;
+    r.ghost = NO;
+    r.alphaValue = 1;
+  }
+  _dragGhost = nil;
+  _landRow = nil;
+  [self xn_layoutDragDecorations];
+  [_dragOverlay removeFromSuperview];
+  if (wasActive) {
+    [self tabListScrolled:nil];
+    if (_onPointerMoved) _onPointerMoved();
+  }
+}
+
+#pragma mark Menus
+
+- (NSMenu*)contextMenuForTabAtIndex:(NSInteger)index {
+  NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Tab"];
+  __weak XNBrowserModel* model = _model;
+  void (^add)(NSString*, void (^)(void)) = ^(NSString* title, void (^block)(void)) {
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
+                                                  action:@selector(xn_runBlock:)
+                                           keyEquivalent:@""];
+    item.target = self;
+    item.representedObject = [block copy];
+    [menu addItem:item];
+  };
+  add(@"New Tab Below", ^{
+    [model addNewTabWithURL:nil];
+    [model moveTabAtIndex:model.currentSpace.tabs.count - 1
+                  toIndex:MIN(index + 1,
+                              (NSInteger)model.currentSpace.tabs.count - 1)];
+  });
+  XNTab* tab = _model.currentSpace.tabs[index];
+  add(tab.pinned ? @"Unpin Tab" : @"Pin Tab", ^{
+    [model togglePinAtIndex:index];
+  });
+  add(@"Duplicate", ^{
+    [model duplicateTabAtIndex:index];
+  });
+  [menu addItem:NSMenuItem.separatorItem];
+  add(@"Move Up", ^{
+    [model moveTabAtIndex:index toIndex:index - 1];
+  });
+  add(@"Move Down", ^{
+    [model moveTabAtIndex:index toIndex:index + 1];
+  });
+  [menu addItem:NSMenuItem.separatorItem];
+  add(@"Close Tab", ^{
+    [model closeTabAtIndex:index];
+  });
+  add(@"Close Other Tabs", ^{
+    [model closeOtherTabsExceptIndex:index];
+  });
+  return menu;
+}
+
+- (BOOL)spaceSwitcherCollapsed {
+  return _switcher.collapsed;
+}
+
+- (NSMenu*)settingsMenu {
+  // The app menu (formerly the toolbar's "⋯"). Items are nil-targeted and
+  // dispatch through the responder chain.
+  NSMenu* menu = XNCreateAppMenu();
+  // Nil-targeted items resolve against the *key* window's responder chain,
+  // which may not be this window (e.g. it isn't key yet). Target this
+  // window's controller explicitly for every command it handles.
+  [self xn_retargetMenu:menu to:self.window.windowController];
+  return menu;
+}
+
+- (void)showSettingsMenu:(id)sender {
+  NSView* anchor = _settingsButton;
+  NSMenu* menu = [self settingsMenu];
+  [self.window makeKeyAndOrderFront:nil];
+  [menu popUpMenuPositioningItem:nil
+                                   atLocation:NSMakePoint(0, 0)
+                                       inView:anchor];
+}
+
+- (void)xn_retargetMenu:(NSMenu*)menu to:(id)controller {
+  if (!controller) {
+    return;
+  }
+  for (NSMenuItem* item in menu.itemArray) {
+    if (item.submenu) {
+      [self xn_retargetMenu:item.submenu to:controller];
+    } else if (!item.target && item.action &&
+               [controller respondsToSelector:item.action]) {
+      item.target = controller;
+    }
+  }
+}
+
+- (NSMenu*)spaceMenu {
+  NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Spaces"];
+  NSArray<XNSpace*>* spaces = _model.spaces;
+  for (NSUInteger i = 0; i < spaces.count; ++i) {
+    NSMenuItem* item = [[NSMenuItem alloc]
+        initWithTitle:[NSString stringWithFormat:@"%@  %@", spaces[i].emoji,
+                                                 spaces[i].name]
+               action:@selector(spaceMenuItemChosen:)
+                            keyEquivalent:@""];
+    item.target = self;
+    item.tag = i;
+    item.state = (NSInteger)i == _model.currentSpaceIndex
+                     ? NSControlStateValueOn
+                     : NSControlStateValueOff;
+    [menu addItem:item];
+  }
+  [menu addItem:NSMenuItem.separatorItem];
+  NSMenuItem* add = [[NSMenuItem alloc] initWithTitle:@"New Space…"
+                                               action:@selector(newSpace:)
+                                        keyEquivalent:@""];
+  add.target = self;
+  [menu addItem:add];
+  return menu;
+}
+
+- (void)spaceMenuItemChosen:(NSMenuItem*)item {
+  [_model selectSpaceAtIndex:item.tag];
+}
+
+- (void)newSpace:(id)sender {
+  if (_onNewSpace) {
+    _onNewSpace();
+    return;
+  }
+  [_model addSpaceNamed:[NSString stringWithFormat:@"Space %lu",
+                                                   _model.spaces.count + 1]];
+}
+
+- (void)xn_runBlock:(NSMenuItem*)item {
+  void (^block)(void) = item.representedObject;
+  if (block) {
+    block();
+  }
+}
+
+@end
