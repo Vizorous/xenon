@@ -765,11 +765,23 @@ static float XNShownOpacity(CALayer* layer) {
 
 - (void)setDiameter:(CGFloat)diameter {
   _diameter = diameter;
+  [self updateSizeConstraints];
+}
+
+- (void)setPillHeight:(CGFloat)height {
+  _pillHeight = height;
+  [self updateSizeConstraints];
+}
+
+- (void)updateSizeConstraints {
   for (NSLayoutConstraint* c in self.constraints) {
-    if (c.firstItem == self && !c.secondItem &&
-        (c.firstAttribute == NSLayoutAttributeWidth ||
-         c.firstAttribute == NSLayoutAttributeHeight)) {
-      c.constant = diameter;
+    if (c.firstItem != self || c.secondItem) {
+      continue;
+    }
+    if (c.firstAttribute == NSLayoutAttributeWidth) {
+      c.constant = _diameter;
+    } else if (c.firstAttribute == NSLayoutAttributeHeight) {
+      c.constant = _pillHeight > 0 ? _pillHeight : _diameter;
     }
   }
 }
@@ -803,6 +815,12 @@ static float XNShownOpacity(CALayer* layer) {
 
 - (void)refreshTint {
   self.contentTintColor = self.enabled ? _enabledTint : _disabledTint;
+}
+
+// The frame is the pill: no NSButton alignment insets (which made a 22pt
+// button 27pt tall).
+- (NSEdgeInsets)alignmentRectInsets {
+  return NSEdgeInsetsZero;
 }
 
 // Browser chrome acts on the first click even when the window is inactive

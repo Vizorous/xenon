@@ -31,6 +31,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
@@ -347,6 +348,40 @@ void CommandBarOpen(XNBrowserWindowController* c,
   Spin(0.1);
   KeyPress(c.window, @"\r", 36);
   Spin(0.2);
+}
+
+// The visible page view (RenderWidgetHostViewCocoa) in window coordinates:
+// where Chromium's layout put the web contents.
+NSRect PageRect(NSWindow* w) {
+  NSView* rwhv = nil;
+  for (NSView* v in ViewsOfClass(w.contentView,
+                                 NSClassFromString(@"RenderWidgetHostViewCocoa"))) {
+    if (!v.hiddenOrHasHiddenAncestor) {
+      rwhv = v;
+    }
+  }
+  return rwhv ? RectInWindow(rwhv) : NSZeroRect;
+}
+
+// ⌃⌘S, offered like a real key event (local monitor first, then window).
+void ToggleShortcut(XNBrowserWindowController* c) {
+  for (NSEventType type : {NSEventTypeKeyDown, NSEventTypeKeyUp}) {
+    Send(c, [NSEvent keyEventWithType:type
+                             location:NSZeroPoint
+                        modifierFlags:NSEventModifierFlagCommand |
+                                      NSEventModifierFlagControl
+                            timestamp:NSProcessInfo.processInfo.systemUptime
+                         windowNumber:c.window.windowNumber
+                              context:nil
+                           characters:@"\x13"
+          charactersIgnoringModifiers:@"s"
+                            isARepeat:NO
+                              keyCode:1]);
+  }
+}
+
+NSString* RectString(NSRect r) {
+  return NSStringFromRect(r);
 }
 
 void RunSelfTest() {
@@ -669,6 +704,99 @@ void RunSelfTest() {
     Check(!glass || ViewsOfClass(c.toolbar, glass).count + ViewsOfClass(c.sidebar, glass).count > 0,
           @"toolbar / sidebar use NSGlassEffectView (macOS 26+)");
     Snapshot(w, @"04-glass");
+  }
+
+  Note(@"scenario: sidebar toggle");
+  {
+    // Before the fix the button sent toggleSidebar: to the window's
+    // windowController, which in attached mode is not Xenon's controller.
+    id oldTarget = [NSApp targetForAction:@selector(toggleSidebar:)
+                                       to:w.windowController
+                                     from:nil];
+    Note([NSString stringWithFormat:@"window.windowController %@, old route "
+                                    @"target %@ (key %d)",
+                                    [w.windowController className],
+                                    [oldTarget className], w.isKeyWindow]);
+    NSView* toggle = c.sidebar.toggleButton;
+    const NSRect docked = PageRect(w);
+    const NSRect dockedHole = RectInWindow(c.webContentsContainer.superview);
+    Check(c.sidebarVisible && NSWidth(docked) > 0 &&
+              NSMinX(docked) > NSMaxX(RectInWindow(c.sidebar)),
+          [NSString stringWithFormat:@"docked: page %@ right of the sidebar",
+                                     RectString(docked)]);
+    ClickAt(c, CenterInWindow(toggle));
+    WaitFor(^{ return NSMinX(PageRect(w)) <= kXNChromeInset + 1; }, 3);
+    Spin(0.3);
+    NSRect hidden = PageRect(w);
+    NSRect hiddenHole = RectInWindow(c.webContentsContainer.superview);
+    Check(!c.sidebarVisible && !c.sidebarPeeking,
+          @"clicking the sidebar toggle hides the sidebar");
+    Check(NSMaxX(RectInWindow(c.sidebar)) <= NSMinX(RectInWindow(c.sidebar.superview)) + 1,
+          @"hidden sidebar is slid off the window");
+    Check(std::fabs(NSMinX(hidden) - kXNChromeInset) <= 1 &&
+              std::fabs(NSMaxX(hidden) - NSMaxX(docked)) <= 1 &&
+              NSWidth(hidden) >= NSWidth(docked) + kXNSidebarWidth - 1,
+          [NSString stringWithFormat:@"Chromium's contents expand to the window "
+                                     @"(%@ -> %@)",
+                                     RectString(docked), RectString(hidden)]);
+    Check(std::fabs(NSMinX(hidden) - NSMinX(hiddenHole)) <= 1 &&
+              std::fabs(NSWidth(hidden) - NSWidth(hiddenHole)) <= 1 &&
+              NSWidth(hiddenHole) > NSWidth(dockedHole),
+          [NSString stringWithFormat:@"Xenon hole follows (%@)",
+                                     RectString(hiddenHole)]);
+    Snapshot(w, @"05-sidebar-hidden");
+
+    // Peek: pointer at the left edge slides the sidebar over the page.
+    NSRect root = RectInWindow(c.sidebar.superview);
+    XNBoxView.testPointerLocationInWindow =
+        NSMakePoint(NSMinX(root) + 2, NSMidY(root));
+    [c updatePeekFromPointer];
+    WaitFor(^{ return NSMinX(RectInWindow(c.sidebar)) >= kXNChromeInset - 1; }, 2);
+    Spin(0.2);
+    Check(c.sidebarPeeking && !c.sidebarVisible &&
+              std::fabs(NSMinX(RectInWindow(c.sidebar)) - kXNChromeInset) <= 1,
+          @"peek: left-edge hover slides the sidebar in");
+    Check(NSEqualRects(PageRect(w), hidden),
+          @"peek: Chromium's contents do not reflow");
+    Snapshot(w, @"06-sidebar-peek");
+    XNBoxView.testPointerLocationInWindow =
+        NSMakePoint(NSMidX(hidden), NSMidY(hidden));
+    [c updatePeekFromPointer];
+    Spin(0.4);
+    Check(!c.sidebarPeeking &&
+              NSMaxX(RectInWindow(c.sidebar)) <= NSMinX(root) + 1,
+          @"peek: leaving the sidebar slides it away");
+
+    // Peek again, then click the toggle (in the peeking sidebar): docks.
+    XNBoxView.testPointerLocationInWindow =
+        NSMakePoint(NSMinX(root) + 2, NSMidY(root));
+    [c updatePeekFromPointer];
+    Spin(0.4);
+    ClickAt(c, CenterInWindow(toggle));
+    XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+    WaitFor(^{ return std::fabs(NSMinX(PageRect(w)) - NSMinX(docked)) <= 1; }, 3);
+    Spin(0.3);
+    Check(c.sidebarVisible && !c.sidebarPeeking,
+          @"clicking the toggle again shows (docks) the sidebar");
+    Check(NSEqualRects(PageRect(w), docked) &&
+              NSEqualRects(RectInWindow(c.webContentsContainer.superview), dockedHole),
+          [NSString stringWithFormat:@"Chromium's contents shrink back (%@)",
+                                     RectString(PageRect(w))]);
+
+    // ⌃⌘S (Chromium's menu has no such item: Xenon's event monitor).
+    ToggleShortcut(c);
+    WaitFor(^{ return NSMinX(PageRect(w)) <= kXNChromeInset + 1; }, 3);
+    Check(!c.sidebarVisible && NSEqualRects(PageRect(w), hidden),
+          @"Ctrl+Cmd+S hides the sidebar and expands the contents");
+    ToggleShortcut(c);
+    WaitFor(^{ return std::fabs(NSMinX(PageRect(w)) - NSMinX(docked)) <= 1; }, 3);
+    Spin(0.3);
+    Check(c.sidebarVisible && NSEqualRects(PageRect(w), docked),
+          @"Ctrl+Cmd+S shows it again");
+    NSRect tr = RectInWindow(toggle);
+    Check(NSHeight(tr) >= 21 && NSHeight(tr) <= 24 && NSWidth(tr) >= 26,
+          [NSString stringWithFormat:@"toggle pill is %gx%g", NSWidth(tr),
+                                     NSHeight(tr)]);
   }
 
   Note(@"scenario: second window");

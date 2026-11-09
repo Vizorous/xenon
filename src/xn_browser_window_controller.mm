@@ -469,6 +469,19 @@ static Class gWindowClass;
   if ([_sidebar handleTabDragEvent:event]) {
     return YES;
   }
+  // ⌃⌘S: Chromium's main menu has no Toggle Sidebar item.
+  const NSEventModifierFlags kMods =
+      NSEventModifierFlagCommand | NSEventModifierFlagControl |
+      NSEventModifierFlagOption | NSEventModifierFlagShift;
+  if (event.type == NSEventTypeKeyDown &&
+      (event.modifierFlags & kMods) ==
+          (NSEventModifierFlagCommand | NSEventModifierFlagControl) &&
+      [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"s"]) {
+    if (!event.ARepeat) {
+      [self toggleSidebar:nil];
+    }
+    return YES;
+  }
   if (event.type == NSEventTypeScrollWheel && !_sidebar.hidden &&
       _sidebar.superview) {
     NSPoint local = [_sidebar convertPoint:event.locationInWindow fromView:nil];
@@ -581,6 +594,9 @@ static Class gWindowClass;
   };
   _sidebar.onNewSpace = ^{
     [weakSelf newSpace:nil];
+  };
+  _sidebar.onToggleSidebar = ^{
+    [weakSelf toggleSidebar:nil];
   };
   [root addSubview:_sidebar];
 

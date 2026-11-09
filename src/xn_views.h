@@ -129,6 +129,9 @@ BOOL XNLiquidGlassAvailable(void);
 @property(nonatomic) CGFloat diameter;  // Default 32.
 // Hover/press background: 0 = circle, >0 = continuous-corner squircle radius.
 @property(nonatomic) CGFloat squircleRadius;
+// >0: the button (and its hover/press pill) is this tall instead of
+// |diameter|; the width stays |diameter|.
+@property(nonatomic) CGFloat pillHeight;
 - (void)setSymbol:(NSString*)symbol pointSize:(CGFloat)pointSize;
 @end
 

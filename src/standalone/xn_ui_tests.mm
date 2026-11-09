@@ -1497,6 +1497,18 @@ void TestSidebarToggleAndPeek(void) {
   Check(fabs(NSMidY([toggle convertRect:toggle.bounds toView:nil]) -
              NSMidY([SidebarTrafficLights(c.sidebar)[0] convertRect:SidebarTrafficLights(c.sidebar)[0].bounds toView:nil])) < 2,
         @"toggle lines up with the traffic lights");
+  {
+    // The hover / press pill is the button's layer: 28 wide, 22-24 tall,
+    // continuous corners, centred on the traffic lights.
+    XNIconButton* tb = (XNIconButton*)toggle;
+    NSRect pill = [toggle convertRect:toggle.bounds toView:nil];
+    Check(NSHeight(pill) >= 22 && NSHeight(pill) <= 24 && fabs(NSWidth(pill) - 28) < 0.5,
+          [NSString stringWithFormat:@"toggle pill is 28 x 22-24 (%g x %g)",
+                                     NSWidth(pill), NSHeight(pill)]);
+    Check(tb.squircleRadius > 0 && tb.squircleRadius < NSHeight(pill) / 2 &&
+              [tb.layer.cornerCurve isEqualToString:kCACornerCurveContinuous],
+          @"toggle pill is a continuous-corner squircle, not a capsule");
+  }
 
   // Docked reference state for the peek comparison.
   XNSidebarView* dockedSidebar = c.sidebar;
@@ -2342,16 +2354,21 @@ void TestAttachedMode(void) {
   Check(hit != page && [hit isDescendantOf:host], @"attached: backdrop outside the hole is Xenon's");
   Check(w.nextResponder == c, @"attached: controller joins the responder chain");
 
+  // The sidebar's own toggle button: the foreign window has no Xenon
+  // windowController, so the button must reach the controller directly.
   int before = insetChanges;
-  [c toggleSidebar:nil];
+  Click(c.sidebar.toggleButton);
   [frameView layoutSubtreeIfNeeded];
   Spin(0.3);
   [frameView layoutSubtreeIfNeeded];
-  Check(insetChanges > before && c.webContentsInsets.left < 20,
-        [NSString stringWithFormat:@"attached: hiding the sidebar reports new insets (left %.0f)",
+  Check(!c.sidebarVisible && insetChanges > before && c.webContentsInsets.left < 20,
+        [NSString stringWithFormat:@"attached: toggle button hides the sidebar, new insets (left %.0f)",
                                    c.webContentsInsets.left]);
   [c toggleSidebar:nil];
   Spin(0.3);
+  [frameView layoutSubtreeIfNeeded];
+  Check(c.sidebarVisible && c.webContentsInsets.left > 200,
+        @"attached: toggleSidebar: shows it again");
 
   NSUInteger tabs = model.currentSpace.tabs.count;
   [model openNewTabWithInput:@"example.com"];

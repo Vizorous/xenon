@@ -1047,8 +1047,10 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
                                                    alpha:0.6
                                                   target:self
                                                   action:@selector(toggleClicked:)];
+  // 28x22 pill (continuous corners), centred on the traffic lights.
   toggle.diameter = 28;
-  toggle.squircleRadius = 8;
+  toggle.pillHeight = 22;
+  toggle.squircleRadius = 7;
   toggle.toolTip = @"Hide Sidebar";
   _toggleButton = toggle;
   [row addSubview:toggle];
@@ -1067,6 +1069,10 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 }
 
 - (void)toggleClicked:(id)sender {
+  if (_onToggleSidebar) {
+    _onToggleSidebar();
+    return;
+  }
   id target = self.window.windowController;
   [NSApp sendAction:@selector(toggleSidebar:) to:target from:sender];
 }

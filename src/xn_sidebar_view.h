@@ -49,6 +49,9 @@ extern const CGFloat kXNSidebarWidth;  // 248
 @property(nonatomic, readonly) NSView* spaceHeader;
 // The "sidebar.left" button in the traffic-lights row.
 @property(nonatomic, readonly) NSView* toggleButton;
+// Fired by |toggleButton|. The window controller sets it: attached to a
+// Chromium window, the window's windowController is not Xenon's.
+@property(nonatomic, copy, nullable) void (^onToggleSidebar)(void);
 // Corner radius of the sidebar glass. The window controller sets it to the
 // window's corner radius minus the chrome inset, so the corners are
 // concentric. Docked and peeking use the same view and the same look; the
