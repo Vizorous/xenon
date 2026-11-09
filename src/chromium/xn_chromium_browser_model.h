@@ -1,0 +1,34 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+//
+// XNBrowserModelProtocol backed by a real Chromium browser window: a
+// TabStripModelObserver keeps XNTab objects in sync with the WebContents of
+// the Browser's TabStripModel, and commands map onto TabStripModel,
+// Navigate() and chrome::ExecuteCommand().
+//
+// Xenon concepts Chromium has no notion of live here as Xenon-side metadata:
+// every WebContents is tagged (WebContentsUserData) with the id of the space it
+// belongs to and whether it is pinned in that space (Arc-style pinning, not
+// Chromium pinned tabs, which stay unused). The sidebar only lists the tabs of
+// the current space; the current space always follows the active tab.
+// Spaces are per window and not persisted yet. Favorites are not backed by
+// Chromium yet (empty).
+
+#ifndef CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_BROWSER_MODEL_H_
+#define CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_BROWSER_MODEL_H_
+
+#import <AppKit/AppKit.h>
+
+#import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
+
+class BrowserWindowInterface;
+
+@interface XNChromiumBrowserModel : NSObject <XNBrowserModelProtocol>
+- (instancetype)initWithBrowser:(BrowserWindowInterface*)browser;
+- (instancetype)init NS_UNAVAILABLE;
+// Stops observing the tab strip; every command becomes a no-op. Called when
+// the browser window goes away.
+- (void)shutdown;
+@end
+
+#endif  // CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_BROWSER_MODEL_H_

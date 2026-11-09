@@ -1,32 +1,54 @@
-# Xenon: native AppKit browser UI. Not referenced from any other target yet.
-source_set("xenon") {
-  sources = [
-    "xn_browser_model.h",
-    "xn_browser_model.mm",
-    "xn_browser_window_controller.h",
-    "xn_browser_window_controller.mm",
-    "xn_command_bar.h",
-    "xn_command_bar.mm",
-    "xn_commands.h",
-    "xn_commands.mm",
-    "xn_controls.h",
-    "xn_controls.mm",
-    "xn_dialogs.h",
-    "xn_dialogs.mm",
-    "xn_mock_page_view.h",
-    "xn_mock_page_view.mm",
-    "xn_sidebar_view.h",
-    "xn_sidebar_view.mm",
-    "xn_theme.h",
-    "xn_theme.mm",
-    "xn_toolbar_bubble_view.h",
-    "xn_toolbar_bubble_view.mm",
-    "xn_views.h",
-    "xn_views.mm",
-  ]
-  frameworks = [
-    "AppKit.framework",
-    "QuartzCore.framework",
-  ]
-  configs += [ "//build/config/compiler:enable_arc" ]
+# Copyright 2026 The Lithium Authors
+# Use of this source code is governed by a BSD-style license.
+
+import("//build/buildflag_header.gni")
+import("//chrome/browser/ui/cocoa/xenon/xenon.gni")
+
+buildflag_header("buildflags") {
+  header = "buildflags.h"
+  flags = [ "ENABLE_XENON_UI=$enable_xenon_ui" ]
+}
+
+# The single dependency of every hooked Chromium target
+# (patches/xenon/xenon-chromium-hooks.patch).
+group("hooks") {
+  public_deps = [ ":buildflags" ]
+  if (enable_xenon_ui) {
+    public_deps += [ "//chrome/browser/ui/cocoa/xenon/chromium" ]
+  }
+}
+
+if (is_mac) {
+  # Native AppKit UI. No Chromium dependencies: the same sources build the
+  # standalone app (standalone/build.sh). ARC is on by default for .mm files.
+  source_set("xenon") {
+    sources = [
+      "xn_browser_model.h",
+      "xn_browser_model.mm",
+      "xn_browser_window_controller.h",
+      "xn_browser_window_controller.mm",
+      "xn_command_bar.h",
+      "xn_command_bar.mm",
+      "xn_commands.h",
+      "xn_commands.mm",
+      "xn_controls.h",
+      "xn_controls.mm",
+      "xn_dialogs.h",
+      "xn_dialogs.mm",
+      "xn_mock_page_view.h",
+      "xn_mock_page_view.mm",
+      "xn_sidebar_view.h",
+      "xn_sidebar_view.mm",
+      "xn_theme.h",
+      "xn_theme.mm",
+      "xn_toolbar_bubble_view.h",
+      "xn_toolbar_bubble_view.mm",
+      "xn_views.h",
+      "xn_views.mm",
+    ]
+    frameworks = [
+      "AppKit.framework",
+      "QuartzCore.framework",
+    ]
+  }
 }

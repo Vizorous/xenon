@@ -105,6 +105,10 @@ NSString* XNURLForInput(NSString* input) {
   return NormalizeInput(input);
 }
 
+NSColor* XNFaviconColorForURL(NSString* url) {
+  return ColorForHost([NSURL URLWithString:url].host ?: url);
+}
+
 #pragma mark - XNHistoryEntry
 
 @implementation XNHistoryEntry
@@ -113,7 +117,6 @@ NSString* XNURLForInput(NSString* input) {
 #pragma mark - XNTab
 
 @interface XNTab ()
-@property(nonatomic) BOOL isFavorite;
 - (XNTab*)copyTab;
 @end
 
@@ -140,6 +143,14 @@ NSString* XNURLForInput(NSString* input) {
 
 - (BOOL)isNewTabPage {
   return [_url isEqualToString:XNNewTabURL];
+}
+
+- (BOOL)canGoBack {
+  return _canGoBack || _backStack.count > 0;
+}
+
+- (BOOL)canGoForward {
+  return _canGoForward || _forwardStack.count > 0;
 }
 
 - (XNTab*)copyTab {
@@ -181,6 +192,7 @@ NSString* XNURLForInput(NSString* input) {
 #pragma mark - XNBrowserModel
 
 @implementation XNBrowserModel {
+  NSInteger _currentSpaceIndex;
   NSMutableArray<XNSpace*>* _spaces;
   NSMutableArray<XNTab*>* _favorites;
   NSMutableArray<XNTab*>* _archivedTabs;
@@ -394,6 +406,10 @@ NSString* XNURLForInput(NSString* input) {
   return _spaces;
 }
 
+- (NSInteger)currentSpaceIndex {
+  return _currentSpaceIndex;
+}
+
 - (NSArray<XNTab*>*)favorites {
   return _favorites;
 }
@@ -509,6 +525,11 @@ NSString* XNURLForInput(NSString* input) {
   _selectedFavorite = nil;
   [self notify];
   return tab;
+}
+
+- (void)openNewTabWithInput:(NSString*)input {
+  [self addNewTabWithURL:nil];
+  [self navigateActiveTabTo:input];
 }
 
 - (void)closeTabAtIndex:(NSInteger)index {

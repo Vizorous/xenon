@@ -19,6 +19,8 @@ typedef NS_ENUM(NSInteger, XNPressStyle) {
 
 @interface XNBoxView : NSView
 @property(nonatomic, strong, nullable) NSColor* fillColor;
+// Drawn aspect-fit over the fill (e.g. a real favicon).
+@property(nonatomic, strong, nullable) NSImage* contentsImage;
 @property(nonatomic, strong, nullable) NSColor* borderColor;
 @property(nonatomic) CGFloat borderWidth;
 @property(nonatomic) CGFloat cornerRadius;

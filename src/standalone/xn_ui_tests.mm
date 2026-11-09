@@ -2248,6 +2248,127 @@ void TestTabDragAutoScrollAndPeek(void) {
 
 }  // namespace
 
+// Attached mode (how Chromium hosts Xenon): a foreign window keeps its own
+// contentView; Xenon adds one pass-through host above it. Views the host app
+// adds to its contentView later (Chromium's web contents NSViews) must get
+// the clicks inside the web contents hole, but never cover the sidebar or the
+// toolbar.
+@interface XNForeignTestWindow : NSWindow
+@end
+
+@implementation XNForeignTestWindow
+- (BOOL)isKeyWindow {
+  return YES;
+}
+- (BOOL)canBecomeKeyWindow {
+  return YES;
+}
+- (NSRect)constrainFrameRect:(NSRect)frameRect toScreen:(NSScreen*)screen {
+  return frameRect;
+}
+@end
+
+namespace {
+
+void TestAttachedMode(void) {
+  Note(@"scenario: attached to a foreign window (Chromium mode)");
+  NSWindow* w = [[XNForeignTestWindow alloc]
+      initWithContentRect:NSMakeRect(0, 0, 1200, 800)
+                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                          NSWindowStyleMaskMiniaturizable |
+                          NSWindowStyleMaskResizable |
+                          NSWindowStyleMaskFullSizeContentView
+                  backing:NSBackingStoreBuffered
+                    defer:NO];
+  w.releasedWhenClosed = NO;
+  w.titlebarAppearsTransparent = YES;
+  NSView* content = [[NSView alloc] init];
+  w.contentView = content;
+  NSResponder* originalNext = w.nextResponder;
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c =
+      [[XNBrowserWindowController alloc] initWithModel:model attachedToWindow:w];
+  __block int insetChanges = 0;
+  c.onWebContentsInsetsChanged = ^{
+    ++insetChanges;
+  };
+  [w setFrameOrigin:NSMakePoint(-10000, -10000)];
+  [w orderBack:nil];
+  // The host app adds its page view after Xenon attached (Chromium attaches
+  // web contents NSViews whenever a tab is shown).
+  NSView* page = [[NSView alloc] initWithFrame:content.bounds];
+  page.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [content addSubview:page];
+  NSView* frameView = content.superview;
+  [frameView layoutSubtreeIfNeeded];
+  [w displayIfNeeded];
+  Spin(0.05);
+
+  Check(c.attached && c.window == w && w.contentView == content,
+        @"attached: window and contentView untouched");
+  NSView* host = c.sidebar.superview;
+  NSUInteger hostIndex = [frameView.subviews indexOfObject:host];
+  NSUInteger contentIndex = [frameView.subviews indexOfObject:content];
+  Check(host.superview == frameView && hostIndex != NSNotFound &&
+            hostIndex > contentIndex,
+        @"attached: Xenon host sits above the contentView in the frame view");
+  NSEdgeInsets insets = c.webContentsInsets;
+  Check(insets.left > 200 && insets.top > 0 && insets.right > 0 &&
+            insets.bottom > 0,
+        [NSString stringWithFormat:@"attached: web inset by the sidebar (%.0f %.0f %.0f %.0f)",
+                                   insets.top, insets.left, insets.bottom,
+                                   insets.right]);
+  NSRect web = c.webContentsContainer.superview.frame;  // In host coords.
+  NSPoint inPage = [host convertPoint:NSMakePoint(NSMidX(web), NSMidY(web) + 100)
+                               toView:nil];
+  NSView* hit = [frameView hitTest:inPage];
+  Check(hit == page, [NSString stringWithFormat:@"attached: page click reaches the host's view (%@)",
+                                                hit.className]);
+  NSPoint inSidebar = [c.sidebar convertPoint:NSMakePoint(NSMidX(c.sidebar.bounds),
+                                                          NSMidY(c.sidebar.bounds))
+                                       toView:nil];
+  hit = [frameView hitTest:inSidebar];
+  Check([hit isDescendantOf:c.sidebar], @"attached: sidebar stays on top of the page");
+  NSPoint inToolbar = [c.toolbar convertPoint:NSMakePoint(NSMidX(c.toolbar.bounds),
+                                                          NSMidY(c.toolbar.bounds))
+                                       toView:nil];
+  hit = [frameView hitTest:inToolbar];
+  Check([hit isDescendantOf:c.toolbar], @"attached: toolbar bubble stays on top of the page");
+  // The gap between the sidebar and the page (window edges are resize zones).
+  NSPoint edge = [host convertPoint:NSMakePoint((NSMaxX(c.sidebar.frame) + NSMinX(web)) / 2,
+                                                NSMidY(web))
+                             toView:nil];
+  hit = [frameView hitTest:edge];
+  Check(hit != page && [hit isDescendantOf:host], @"attached: backdrop outside the hole is Xenon's");
+  Check(w.nextResponder == c, @"attached: controller joins the responder chain");
+
+  int before = insetChanges;
+  [c toggleSidebar:nil];
+  [frameView layoutSubtreeIfNeeded];
+  Spin(0.3);
+  [frameView layoutSubtreeIfNeeded];
+  Check(insetChanges > before && c.webContentsInsets.left < 20,
+        [NSString stringWithFormat:@"attached: hiding the sidebar reports new insets (left %.0f)",
+                                   c.webContentsInsets.left]);
+  [c toggleSidebar:nil];
+  Spin(0.3);
+
+  NSUInteger tabs = model.currentSpace.tabs.count;
+  [model openNewTabWithInput:@"example.com"];
+  Check(model.currentSpace.tabs.count == tabs + 1 &&
+            [model.activeTab.url containsString:@"example.com"],
+        @"attached: model openNewTabWithInput opens and navigates one tab");
+
+  [c detach];
+  Check(host.superview == nil && w.nextResponder == originalNext &&
+            w.contentView == content,
+        @"attached: detach removes Xenon and restores the window");
+  [w orderOut:nil];
+}
+
+}  // namespace
+
+
 extern "C" void XNRunUITests(void) {
   NSString* out = @"/tmp/xenon-uitest";
   for (NSString* arg in NSProcessInfo.processInfo.arguments) {
@@ -2287,6 +2408,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragSpaces);
   XN_RUN(TestTabDragAutoScrollAndPeek);
+  XN_RUN(TestAttachedMode);
 #undef XN_RUN
   printf("# %d assertions, %d failed\n", gCount, gFailures);
   fflush(stdout);

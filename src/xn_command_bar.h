@@ -11,7 +11,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class XNBrowserModel;
+@protocol XNBrowserModelProtocol;
 @class XNTab;
 
 typedef NS_ENUM(NSInteger, XNCommandBarMode) {
@@ -41,7 +41,7 @@ typedef NS_ENUM(NSInteger, XNSuggestionKind) {
 extern const NSInteger kXNCommandBarRowCount;  // 6
 
 @interface XNCommandBar : NSView
-- (instancetype)initWithModel:(XNBrowserModel*)model;
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
 @property(nonatomic) XNCommandBarMode mode;
 // Called when the bar wants to go away (Esc, click outside, after a commit).
 @property(nonatomic, copy, nullable) void (^onDismiss)(void);

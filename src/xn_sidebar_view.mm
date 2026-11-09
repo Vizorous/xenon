@@ -64,6 +64,12 @@ constexpr CGFloat kDragBallOutset = 5;
 constexpr CGFloat kDragAutoScrollZone = 32;
 constexpr CGFloat kDragAutoScrollSpeed = 520;  // pt/s at the edge.
 
+// Real favicon when the model has one, else the colour swatch.
+void ShowFavicon(XNBoxView* view, XNTab* tab) {
+  view.contentsImage = tab.favicon;
+  view.fillColor = tab.favicon ? nil : tab.faviconColor;
+}
+
 }  // namespace
 
 #pragma mark - XNSidebarTabRow
@@ -92,7 +98,7 @@ constexpr CGFloat kDragAutoScrollSpeed = 520;  // pt/s at the edge.
     self.toolTip = tab.url;
 
     _favicon = [[XNBoxView alloc] init];
-    _favicon.fillColor = tab.faviconColor;
+    ShowFavicon(_favicon, tab);
     _favicon.cornerRadius = 4;
     XNSetSize(_favicon, 16, 16);
     [self addSubview:_favicon];
@@ -156,7 +162,7 @@ constexpr CGFloat kDragAutoScrollSpeed = 520;  // pt/s at the edge.
 - (void)updateFromTab {
   self.toolTip = _tab.url;
   _title.stringValue = _tab.title;
-  _favicon.fillColor = _tab.faviconColor;
+  ShowFavicon(_favicon, _tab);
   [self refreshState];
 }
 
@@ -287,7 +293,7 @@ constexpr CGFloat kDragAutoScrollSpeed = 520;  // pt/s at the edge.
 
 - (void)updateFromTab:(XNTab*)tab {
   self.toolTip = tab.title;
-  _icon.fillColor = tab.faviconColor;
+  ShowFavicon(_icon, tab);
 }
 
 - (instancetype)initWithTab:(XNTab*)tab selected:(BOOL)selected {
@@ -307,7 +313,7 @@ constexpr CGFloat kDragAutoScrollSpeed = 520;  // pt/s at the edge.
     XNSetSize(self, 50, 40);
     XNBoxView* icon = [[XNBoxView alloc] init];
     _icon = icon;
-    icon.fillColor = tab.faviconColor;
+    ShowFavicon(icon, tab);
     icon.cornerRadius = 5;
     XNSetSize(icon, 18, 18);
     [self addSubview:icon];
@@ -945,7 +951,7 @@ constexpr CGFloat kDragAutoScrollSpeed = 520;  // pt/s at the edge.
   CGFloat _indY, _indTargetY, _indX, _indW;
 }
 
-- (instancetype)initWithModel:(XNBrowserModel*)model {
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model {
   if ((self = [super initWithFrame:NSMakeRect(0, 0, kXNSidebarWidth, 884)])) {
     _model = model;
     _neighbourIndex = -1;
@@ -1320,9 +1326,9 @@ constexpr CGFloat kDragAutoScrollSpeed = 520;  // pt/s at the edge.
   if (!_committing) {
     [self xn_cancelSwipeImmediately];
   }
-  XNBrowserModel* model = _model;
+  id<XNBrowserModelProtocol> model = _model;
   XNSpace* space = model.currentSpace;
-  __weak XNBrowserModel* weakModel = model;
+  __weak id<XNBrowserModelProtocol> weakModel = model;
   __weak XNSidebarView* weakSelf = self;
 
   // Favorite tiles, reused by tab identity. The selected favorite (if any)
@@ -1465,7 +1471,7 @@ constexpr CGFloat kDragAutoScrollSpeed = 520;  // pt/s at the edge.
 }
 
 - (XNBoxView*)makeNewTabRow {
-  __weak XNBrowserModel* weakModel = _model;
+  __weak id<XNBrowserModelProtocol> weakModel = _model;
   __weak XNSidebarView* weakSelf = self;
   XNBoxView* newTab = [[XNBoxView alloc] init];
   newTab.translatesAutoresizingMaskIntoConstraints = NO;
@@ -2075,7 +2081,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   XNFlippedView* content = [[XNFlippedView alloc] initWithFrame:bounds];
   XNBoxView* favicon = [[XNBoxView alloc]
       initWithFrame:NSMakeRect(10, round((size.height - 16) / 2), 16, 16)];
-  favicon.fillColor = tab.faviconColor;
+  ShowFavicon(favicon, tab);
   favicon.cornerRadius = 4;
   [content addSubview:favicon];
   XNFadingLabel* title = [[XNFadingLabel alloc]
@@ -2524,7 +2530,7 @@ struct XNDropGap {
 
 - (NSMenu*)contextMenuForTabAtIndex:(NSInteger)index {
   NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Tab"];
-  __weak XNBrowserModel* model = _model;
+  __weak id<XNBrowserModelProtocol> model = _model;
   void (^add)(NSString*, void (^)(void)) = ^(NSString* title, void (^block)(void)) {
     NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
                                                   action:@selector(xn_runBlock:)

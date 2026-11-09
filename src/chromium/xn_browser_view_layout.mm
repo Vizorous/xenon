@@ -1,0 +1,178 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_browser_view_layout.h"
+
+#include <algorithm>
+#include <utility>
+
+#include "base/feature_list.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_hooks.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
+#include "chrome/browser/ui/views/frame/layout/browser_view_layout.h"
+#include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h"
+#include "chrome/browser/ui/views/frame/multi_contents_view.h"
+#include "chrome/browser/ui/views/frame/vertical_tab_strip_background_blur_backdrop.h"
+#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+#include "chrome/browser/ui/views/infobars/infobar_container_view.h"
+#include "chrome/browser/ui/views/side_panel/side_panel.h"
+#include "chrome/browser/ui/views/side_panel/side_panel_animation_content_view.h"
+#include "chrome/browser/ui/views/tabs/organizer/organizer_tray_view.h"
+#include "ui/gfx/native_ui_types.h"
+#include "ui/views/view.h"
+#include "ui/views/widget/widget.h"
+
+namespace xenon {
+
+// "XenonUI": `--disable-features=XenonUI` brings back the Helium chrome.
+BASE_FEATURE(kXenonUI, base::FEATURE_ENABLED_BY_DEFAULT);
+
+namespace {
+
+// Contents never shrink below this, whatever the window size.
+constexpr int kMinContentsSize = 1;
+
+}  // namespace
+
+bool IsEnabled() {
+  return base::FeatureList::IsEnabled(kXenonUI);
+}
+
+std::unique_ptr<BrowserViewLayout> MaybeCreateBrowserViewLayout(
+    std::unique_ptr<BrowserViewLayoutDelegate>& delegate,
+    BrowserWindowInterface* browser,
+    BrowserViewLayoutViews& views) {
+  if (!browser ||
+      browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL ||
+      !IsEnabled()) {
+    return nullptr;
+  }
+  return std::make_unique<XenonBrowserViewLayout>(std::move(delegate),
+                                                  std::move(views), browser);
+}
+
+bool HandleBrowserCommand(BrowserWindowInterface* browser, int command_id) {
+  XenonWindow* window = XenonWindow::FromBrowser(browser);
+  return window && window->HandleCommand(command_id);
+}
+
+XenonBrowserViewLayout::XenonBrowserViewLayout(
+    std::unique_ptr<BrowserViewLayoutDelegate> delegate,
+    BrowserViewLayoutViews views,
+    BrowserWindowInterface* browser)
+    : BrowserViewLayoutImpl(std::move(delegate), std::move(views)),
+      browser_(browser) {}
+
+XenonBrowserViewLayout::~XenonBrowserViewLayout() = default;
+
+gfx::Size XenonBrowserViewLayout::GetMinimumSize(
+    const views::View* host) const {
+  // Room for the docked sidebar plus a usable page (Xenon's window minimum).
+  return gfx::Size(820, 560);
+}
+
+void XenonBrowserViewLayout::DoPreLayoutComputations(
+    const BrowserLayoutParams& params) {
+  if (window_) {
+    return;
+  }
+  views::View* const browser_view = views().browser_view;
+  views::Widget* const widget = browser_view ? browser_view->GetWidget() : nullptr;
+  if (!widget) {
+    return;
+  }
+  NSWindow* ns_window = widget->GetNativeWindow().GetNativeNSWindow();
+  if (!ns_window || !ns_window.contentView) {
+    return;
+  }
+  window_ = std::make_unique<XenonWindow>(browser_, browser_view, ns_window);
+}
+
+gfx::Rect XenonBrowserViewLayout::GetContentsBounds() const {
+  views::View* const browser_view = views().browser_view;
+  const gfx::Insets insets =
+      window_ ? window_->GetContentsInsets() : XenonWindow::DefaultContentsInsets();
+  // Xenon measures from the window's content edges (= the widget's root
+  // view on Mac, with a full-size content view); convert to BrowserView.
+  const views::Widget* widget = browser_view->GetWidget();
+  const views::View* root = widget ? widget->GetRootView() : browser_view;
+  gfx::Rect rect = root->GetLocalBounds();
+  rect.Inset(insets);
+  rect = views::View::ConvertRectToTarget(root, browser_view, rect);
+  rect.set_width(std::max(rect.width(), kMinContentsSize));
+  rect.set_height(std::max(rect.height(), kMinContentsSize));
+  return rect;
+}
+
+XenonBrowserViewLayout::ProposedLayout
+XenonBrowserViewLayout::CalculateProposedLayout(
+    const BrowserLayoutParams& params) const {
+  ProposedLayout layout;
+  views::View* const browser_view = views().browser_view;
+
+  // The window scrim (modal dialogs) still covers everything.
+  if (IsParentedTo(views().window_scrim, browser_view)) {
+    layout.AddChild(views().window_scrim, params.visual_client_area);
+  }
+
+  // No Chromium chrome: the top container (tab strip, toolbar, omnibox,
+  // bookmarks bar) is hidden, so nothing in it can be seen or focused.
+  if (IsParentedTo(views().top_container, browser_view)) {
+    layout.AddChild(views().top_container, gfx::Rect(), /*visibility_=*/false);
+  }
+
+  gfx::Rect contents = GetContentsBounds();
+
+  // Infobars sit along the bottom of the web contents rect, clear of the
+  // floating Xenon toolbar.
+  if (IsParentedTo(views().infobar_container, browser_view)) {
+    const bool visible = delegate().IsInfobarVisible();
+    gfx::Rect infobar_bounds;
+    if (visible) {
+      const int height = std::min(
+          views().infobar_container->GetPreferredSize().height(),
+          std::max(0, contents.height() - kMinContentsSize));
+      infobar_bounds = gfx::Rect(contents.x(), contents.bottom() - height,
+                                 contents.width(), height);
+      contents.set_height(contents.height() - height);
+    }
+    layout.AddChild(views().infobar_container, infobar_bounds, visible);
+  }
+
+  // Page, split view and docked DevTools: Xenon's web contents rect.
+  if (IsParentedTo(views().multi_contents_view, browser_view)) {
+    layout.AddChild(views().multi_contents_view, contents, /*visibility_=*/true);
+  }
+
+  // Everything else Chromium / Helium would show around the contents.
+  views::View* const hidden[] = {
+      views().side_panel_content_transition_scrim,
+      views().main_background_region,
+      views().main_shadow_overlay,
+      views().vertical_tab_strip_region_view,
+      views().vertical_tab_strip_background_blur_backdrop,
+      views().organizer_tray,
+      views().side_panel,
+      views().side_panel_animation_content,
+      views().toolbar,
+      views().top_container_separator,
+  };
+  for (views::View* view : hidden) {
+    if (IsParentedTo(view, browser_view)) {
+      layout.HideViewIfNotPresent(view);
+    }
+  }
+  return layout;
+}
+
+gfx::Rect XenonBrowserViewLayout::CalculateTopContainerLayout(
+    ProposedLayout& layout,
+    BrowserLayoutParams params,
+    bool needs_exclusion) const {
+  // Only reached when the top container lives outside the BrowserView
+  // (immersive fullscreen overlay): keep it empty there too.
+  return gfx::Rect(params.visual_client_area.origin(), gfx::Size());
+}
+
+}  // namespace xenon

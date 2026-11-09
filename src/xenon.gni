@@ -1,0 +1,8 @@
+# Copyright 2026 The Lithium Authors
+# Use of this source code is governed by a BSD-style license.
+
+declare_args() {
+  # Xenon, the native AppKit browser chrome, replaces the Helium / Chromium
+  # browser window UI on macOS. The runtime switch is the "XenonUI" feature.
+  enable_xenon_ui = is_mac
+}

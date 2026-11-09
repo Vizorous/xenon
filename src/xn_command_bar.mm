@@ -174,7 +174,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 @end
 
 @implementation XNCommandBar {
-  __weak XNBrowserModel* _model;
+  __weak id<XNBrowserModelProtocol> _model;
   XNBoxView* _dim;
   NSView* _panel;
   CALayer* _shadowLayer;
@@ -198,7 +198,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   gSuppressDictation = v;
 }
 
-- (instancetype)initWithModel:(XNBrowserModel*)model {
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model {
   if ((self = [super initWithFrame:NSZeroRect])) {
     _model = model;
     _rows = [NSMutableArray array];
@@ -606,14 +606,15 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     return;
   }
   XNSuggestion* s = _suggestions[index];
-  XNBrowserModel* model = _model;
+  id<XNBrowserModelProtocol> model = _model;
   if (s.kind == XNSuggestionKindSwitchTab && s.tab) {
     [model selectTab:s.tab];
   } else if (s.input.length) {
     if (_mode == XNCommandBarModeNewTab) {
-      [model addNewTabWithURL:nil];
+      [model openNewTabWithInput:s.input];
+    } else {
+      [model navigateActiveTabTo:s.input];
     }
-    [model navigateActiveTabTo:s.input];
   }
   [self requestDismiss];
 }

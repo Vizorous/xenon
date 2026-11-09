@@ -14,14 +14,14 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class XNBrowserModel;
+@protocol XNBrowserModelProtocol;
 
 extern const CGFloat kXNToolbarHeight;     // 44
 extern const CGFloat kXNToolbarMaxWidth;   // 860
 
 // The pill-shaped location bar inside the bubble (Figma 3:34).
 @interface XNOmniboxView : NSView
-- (instancetype)initWithModel:(XNBrowserModel*)model;
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
 - (void)reload;
 - (void)beginEditing;
 // When set, clicking the URL pill calls this instead of editing inline.
@@ -34,7 +34,7 @@ extern const CGFloat kXNToolbarMaxWidth;   // 860
 @end
 
 @interface XNToolbarBubbleView : NSView
-- (instancetype)initWithModel:(XNBrowserModel*)model;
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
 @property(nonatomic, readonly) XNOmniboxView* omnibox;
 - (void)reload;
 @end

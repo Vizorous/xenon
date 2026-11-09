@@ -1,0 +1,66 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+//
+// One per Chromium browser window: owns the Chromium-backed Xenon model and
+// the Xenon chrome attached to the browser's NSWindow.
+
+#ifndef CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_WINDOW_H_
+#define CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_WINDOW_H_
+
+#import <AppKit/AppKit.h>
+
+#include "base/memory/raw_ptr.h"
+#include "base/scoped_observation.h"
+#include "ui/gfx/geometry/insets.h"
+#include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_observer.h"
+
+class BrowserWindowInterface;
+@class XNBrowserWindowController;
+@class XNChromiumBrowserModel;
+
+namespace views {
+class View;
+}
+
+namespace xenon {
+
+class XenonWindow : public views::WidgetObserver {
+ public:
+  // |browser_view| is the BrowserView (as a views::View) hosted in |window|;
+  // it is relaid out whenever the Xenon web contents area moves.
+  XenonWindow(BrowserWindowInterface* browser,
+              views::View* browser_view,
+              NSWindow* window);
+  XenonWindow(const XenonWindow&) = delete;
+  XenonWindow& operator=(const XenonWindow&) = delete;
+  ~XenonWindow() override;
+
+  // The Xenon window of |browser|, or nullptr.
+  static XenonWindow* FromBrowser(BrowserWindowInterface* browser);
+
+  // Insets of the web contents area from the window's content edges (DIPs).
+  gfx::Insets GetContentsInsets() const;
+  // Before attaching: docked sidebar, Xenon's standard insets.
+  static gfx::Insets DefaultContentsInsets();
+
+  // See xenon::HandleBrowserCommand().
+  bool HandleCommand(int command_id);
+
+  // views::WidgetObserver:
+  void OnWidgetDestroying(views::Widget* widget) override;
+
+ private:
+  void Detach();
+
+  raw_ptr<BrowserWindowInterface> browser_;
+  raw_ptr<views::View> browser_view_;
+  XNChromiumBrowserModel* __strong model_;
+  XNBrowserWindowController* __strong controller_;
+  base::ScopedObservation<views::Widget, views::WidgetObserver>
+      widget_observation_{this};
+};
+
+}  // namespace xenon
+
+#endif  // CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_WINDOW_H_

@@ -18,7 +18,7 @@ const CGFloat kXNToolbarMaxWidth = 860;
 @end
 
 @implementation XNOmniboxView {
-  XNBrowserModel* _model;
+  id<XNBrowserModelProtocol> _model;
   XNBoxView* _pill;
   NSImageView* _securityIcon;
   NSTextField* _host;
@@ -30,7 +30,7 @@ const CGFloat kXNToolbarMaxWidth = 860;
   BOOL _selectingText;
 }
 
-- (instancetype)initWithModel:(XNBrowserModel*)model {
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model {
   if ((self = [super initWithFrame:NSZeroRect])) {
     _model = model;
     self.translatesAutoresizingMaskIntoConstraints = NO;
@@ -338,7 +338,7 @@ NSStackView* VStack(NSArray<NSView*>* views, CGFloat spacing) {
 }  // namespace
 
 @implementation XNToolbarBubbleView {
-  XNBrowserModel* _model;
+  id<XNBrowserModelProtocol> _model;
   XNGlassView* _glass;
   XNIconButton* _back;
   XNIconButton* _forward;
@@ -350,7 +350,7 @@ NSStackView* VStack(NSArray<NSView*>* views, CGFloat spacing) {
   NSPopover* _popover;
 }
 
-- (instancetype)initWithModel:(XNBrowserModel*)model {
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model {
   if ((self = [super initWithFrame:NSMakeRect(0, 0, kXNToolbarMaxWidth,
                                               kXNToolbarHeight)])) {
     _model = model;
@@ -438,8 +438,8 @@ NSStackView* VStack(NSArray<NSView*>* views, CGFloat spacing) {
 
 - (void)reload {
   XNTab* tab = _model.activeTab;
-  _back.enabled = tab.backStack.count > 0;
-  _forward.enabled = tab.forwardStack.count > 0;
+  _back.enabled = tab.canGoBack;
+  _forward.enabled = tab.canGoForward;
   BOOL loading = tab.loading;
   [_reload setSymbol:loading ? @"xmark" : @"arrow.clockwise" pointSize:13];
   _reload.toolTip = loading ? @"Stop loading this page" : @"Reload";

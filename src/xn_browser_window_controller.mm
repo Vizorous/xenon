@@ -147,6 +147,107 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 }
 @end
 
+// A box that never takes a click itself (only its subviews can): the web
+// contents frame, so clicks reach the page underneath.
+@interface XNPassthroughBoxView : XNBoxView
+@end
+
+@implementation XNPassthroughBoxView
+- (NSView*)hitTest:(NSPoint)point {
+  NSView* hit = [super hitTest:point];
+  return hit == self ? nil : hit;
+}
+@end
+
+// Attached mode: root of every Xenon view, added to the window's frame view
+// above Chromium's contentView. Transparent to clicks itself, so anything not
+// covered by a Xenon view falls through to Chromium.
+@interface XNChromeHostView : XNFlippedView
+@property(nonatomic, copy, nullable) void (^onLayout)(void);
+@end
+
+@implementation XNChromeHostView
+- (NSView*)hitTest:(NSPoint)point {
+  NSView* hit = [super hitTest:point];
+  return hit == self ? nil : hit;
+}
+- (void)layout {
+  [super layout];
+  if (_onLayout) {
+    _onLayout();
+  }
+}
+@end
+
+// Attached mode: the window backdrop with a rounded hole over the web
+// contents. Above Chromium's contentView it hides whatever Chromium draws
+// around the page (its own tab strip / toolbar, which are hidden anyway);
+// inside the hole the page shows through and gets the clicks. A click on
+// the backdrop itself drags the window (Chromium's window is not movable by
+// its background).
+@interface XNBackdropView : XNFlippedView
+@property(nonatomic) NSRect holeRect;
+@property(nonatomic) CGFloat holeRadius;
+@end
+
+@implementation XNBackdropView {
+  CAShapeLayer* _mask;
+}
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.wantsLayer = YES;
+    _mask = [CAShapeLayer layer];
+    _mask.fillRule = kCAFillRuleEvenOdd;
+    self.layer.mask = _mask;
+  }
+  return self;
+}
+- (void)setHoleRect:(NSRect)rect {
+  _holeRect = rect;
+  self.needsLayout = YES;
+}
+- (void)setHoleRadius:(CGFloat)radius {
+  _holeRadius = radius;
+  self.needsLayout = YES;
+}
+- (void)layout {
+  [super layout];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _mask.frame = self.layer.bounds;
+  CGMutablePathRef path = CGPathCreateMutable();
+  CGPathAddRect(path, nullptr, self.layer.bounds);
+  if (!NSIsEmptyRect(_holeRect)) {
+    // The layer is not flipped; the view is.
+    CGRect hole = NSRectToCGRect(_holeRect);
+    hole.origin.y = NSHeight(self.bounds) - NSMaxY(_holeRect);
+    CGFloat r = std::min<CGFloat>(
+        _holeRadius, std::min(hole.size.width, hole.size.height) / 2);
+    CGPathAddRoundedRect(path, nullptr, hole, r, r);
+  }
+  _mask.path = path;
+  CGPathRelease(path);
+  [CATransaction commit];
+}
+- (NSView*)hitTest:(NSPoint)point {
+  NSPoint p = [self convertPoint:point fromView:self.superview];
+  if (!NSPointInRect(p, self.bounds) || NSPointInRect(p, _holeRect)) {
+    return nil;
+  }
+  return self;  // The effect / tint subviews never take clicks.
+}
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  return YES;
+}
+- (void)mouseDown:(NSEvent*)event {
+  if (event.clickCount == 2) {
+    [self.window performZoom:nil];
+    return;
+  }
+  [self.window performWindowDragWithEvent:event];
+}
+@end
+
 @implementation XNBrowserWindow
 - (void)sendEvent:(NSEvent*)event {
   if (_eventInterceptor && _eventInterceptor(event)) {
@@ -173,6 +274,16 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 @end
 
 @implementation XNBrowserWindowController {
+  // The view every Xenon view lives in: the window's contentView standalone,
+  // an XNChromeHostView above Chromium's contentView when attached.
+  NSView* _root;
+  BOOL _attached;
+  __weak NSWindow* _hostWindow;
+  XNBackdropView* _backdropHole;  // Attached only.
+  id _eventMonitor;               // Attached only.
+  NSMutableArray<id>* _windowObservers;
+  NSResponder* _savedNextResponder;
+  NSEdgeInsets _reportedInsets;
   XNBoxView* _web;          // Shadow + rounded frame.
   XNBoxView* _webClip;      // Clips page content to r=12.
   XNMockPageView* _page;
@@ -204,7 +315,7 @@ static Class gWindowClass;
   gWindowClass = windowClass;
 }
 
-- (instancetype)initWithModel:(XNBrowserModel*)model {
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model {
   NSWindow* window = [[(gWindowClass ?: XNBrowserWindow.class) alloc]
       initWithContentRect:NSMakeRect(0, 0, 1440, 900)
                 styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -226,14 +337,7 @@ static Class gWindowClass;
   if ((self = [super initWithWindow:window])) {
     _model = model;
     _sidebarVisible = YES;
-    NSMutableArray* titlebarButtons = [NSMutableArray array];
-    for (NSWindowButton b :
-         {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
-      if (NSButton* button = [window standardWindowButton:b]) {
-        [titlebarButtons addObject:button];
-      }
-    }
-    _titlebarButtons = titlebarButtons;
+    [self captureTitlebarButtons];
     window.delegate = self;
     [self buildViews];
   if ([self.window isKindOfClass:XNBrowserWindow.class]) {
@@ -262,36 +366,216 @@ static Class gWindowClass;
   return self;
 }
 
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model
+             attachedToWindow:(NSWindow*)window {
+  // No window: the host owns |window|; -window is overridden below.
+  if ((self = [super initWithWindow:nil])) {
+    _model = model;
+    _attached = YES;
+    _hostWindow = window;
+    _sidebarVisible = YES;
+    _windowObservers = [NSMutableArray array];
+    [self captureTitlebarButtons];
+    [self buildViews];
+    [self installAttachedObservers];
+    [self setStandardWindowButtonsHidden:YES];
+    [NSNotificationCenter.defaultCenter
+        addObserver:self
+           selector:@selector(modelDidChange:)
+               name:XNBrowserModelDidChangeNotification
+             object:model];
+    [self reload];
+  }
+  return self;
+}
+
+- (NSWindow*)window {
+  return _attached ? _hostWindow : [super window];
+}
+
+- (BOOL)isAttached {
+  return _attached;
+}
+
+- (NSEdgeInsets)webContentsInsets {
+  return NSEdgeInsetsMake(kInset, _webLeading.constant, kInset, kInset);
+}
+
+// The titlebar's own traffic lights, captured before the sidebar adds its
+// own (see |_titlebarButtons|).
+- (void)captureTitlebarButtons {
+  NSWindow* window = self.window;
+  NSMutableArray* titlebarButtons = [NSMutableArray array];
+  for (NSWindowButton b :
+       {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
+    if (NSButton* button = [window standardWindowButton:b]) {
+      [titlebarButtons addObject:button];
+    }
+  }
+  _titlebarButtons = titlebarButtons;
+}
+
+// Attached mode stands in for what the standalone window gets from being the
+// delegate (window notifications) and from XNBrowserWindow (event
+// interception), and joins the responder chain right after the window so the
+// nil-targeted Xenon menu items (gear menu) reach this controller.
+- (void)installAttachedObservers {
+  NSWindow* window = self.window;
+  __weak XNBrowserWindowController* weakSelf = self;
+  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+  void (^observe)(NSNotificationName, SEL) = ^(NSNotificationName name, SEL sel) {
+    [self->_windowObservers
+        addObject:[center addObserverForName:name
+                                      object:window
+                                       queue:nil
+                                  usingBlock:^(NSNotification* note) {
+                                    XNBrowserWindowController* strongSelf = weakSelf;
+                                    if (strongSelf) {
+                                      ((void (*)(id, SEL, id))[strongSelf
+                                          methodForSelector:sel])(strongSelf, sel,
+                                                                  note);
+                                    }
+                                  }]];
+  };
+  observe(NSWindowDidResizeNotification, @selector(windowDidResize:));
+  observe(NSWindowDidEnterFullScreenNotification,
+          @selector(windowDidEnterFullScreen:));
+  observe(NSWindowDidExitFullScreenNotification,
+          @selector(windowDidExitFullScreen:));
+
+  NSEventMask mask = NSEventMaskScrollWheel | NSEventMaskLeftMouseDown |
+                     NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp |
+                     NSEventMaskKeyDown | NSEventMaskKeyUp;
+  _eventMonitor = [NSEvent
+      addLocalMonitorForEventsMatchingMask:mask
+                                   handler:^NSEvent*(NSEvent* event) {
+                                     XNBrowserWindowController* strongSelf = weakSelf;
+                                     if (!strongSelf ||
+                                         event.window != strongSelf.window) {
+                                       return event;
+                                     }
+                                     return [strongSelf interceptEvent:event]
+                                                ? nil
+                                                : event;
+                                   }];
+
+  _savedNextResponder = window.nextResponder;
+  self.nextResponder = _savedNextResponder;
+  window.nextResponder = self;
+}
+
+// Same routing as XNBrowserWindow -sendEvent: (standalone).
+- (BOOL)interceptEvent:(NSEvent*)event {
+  if ([_sidebar handleTabDragEvent:event]) {
+    return YES;
+  }
+  if (event.type == NSEventTypeScrollWheel && !_sidebar.hidden &&
+      _sidebar.superview) {
+    NSPoint local = [_sidebar convertPoint:event.locationInWindow fromView:nil];
+    if (NSPointInRect(local, _sidebar.bounds)) {
+      return [_sidebar handleSpaceSwipeScrollEvent:event];
+    }
+  }
+  return NO;
+}
+
+- (void)detach {
+  if (!_attached || !_root) {
+    return;
+  }
+  [self dismissCommandBar];
+  [self dismissBubble];
+  [self cancelPeekHide];
+  if (_eventMonitor) {
+    [NSEvent removeMonitor:_eventMonitor];
+    _eventMonitor = nil;
+  }
+  for (id token in _windowObservers) {
+    [NSNotificationCenter.defaultCenter removeObserver:token];
+  }
+  [_windowObservers removeAllObjects];
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+  NSWindow* window = self.window;
+  if (window.nextResponder == self) {
+    window.nextResponder = _savedNextResponder;
+  }
+  self.nextResponder = nil;
+  _savedNextResponder = nil;
+  [self setStandardWindowButtonsHidden:NO];
+  ((XNChromeHostView*)_root).onLayout = nil;
+  [_root removeFromSuperview];
+  _root = nil;
+  _onWebContentsInsetsChanged = nil;
+}
+
+// Attached mode: keeps the backdrop hole on the web contents and tells the
+// host when the web contents area moved.
+- (void)rootDidLayout {
+  _backdropHole.holeRect = _web.frame;
+  _backdropHole.holeRadius = self.chromeCornerRadius;
+  // Chromium may show its titlebar buttons again (fullscreen, frame updates).
+  [self setStandardWindowButtonsHidden:YES];
+  NSEdgeInsets insets = self.webContentsInsets;
+  if (!NSEdgeInsetsEqual(insets, _reportedInsets)) {
+    _reportedInsets = insets;
+    if (_onWebContentsInsetsChanged) {
+      _onWebContentsInsetsChanged();
+    }
+  }
+}
+
 - (void)dealloc {
+  [self detach];
   [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
 #pragma mark Views
 
 - (void)buildViews {
-  NSView* root = [[XNFlippedView alloc] init];
-  self.window.contentView = root;
+  NSView* root;
+  NSView* backdropParent;
+  __weak XNBrowserWindowController* weakSelf = self;
+  if (_attached) {
+    NSView* content = self.window.contentView;
+    NSView* frameView = content.superview ?: content;
+    XNChromeHostView* host = [[XNChromeHostView alloc] initWithFrame:frameView.bounds];
+    host.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    host.onLayout = ^{
+      [weakSelf rootDidLayout];
+    };
+    [frameView addSubview:host positioned:NSWindowAbove relativeTo:content];
+    root = host;
+    _backdropHole = [[XNBackdropView alloc] init];
+    _backdropHole.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:_backdropHole];
+    XNPinEdges(_backdropHole, root, NSEdgeInsetsZero);
+    backdropParent = _backdropHole;
+  } else {
+    root = [[XNFlippedView alloc] init];
+    self.window.contentView = root;
+    backdropParent = root;
+  }
+  _root = root;
 
   // Window backdrop: blurred desktop + Figma tint (1:61 / 1:134).
   NSVisualEffectView* backdrop = [[NSVisualEffectView alloc] init];
   backdrop.material = NSVisualEffectMaterialUnderWindowBackground;
   backdrop.blendingMode = NSVisualEffectBlendingModeBehindWindow;
   backdrop.state = NSVisualEffectStateFollowsWindowActiveState;
-  [root addSubview:backdrop];
-  XNPinEdges(backdrop, root, NSEdgeInsetsZero);
+  [backdropParent addSubview:backdrop];
+  XNPinEdges(backdrop, backdropParent, NSEdgeInsetsZero);
 
   XNBoxView* tint = [[XNBoxView alloc] init];
   tint.fillColor = XNTheme.windowTint;
   tint.draggable = YES;
-  [root addSubview:tint];
-  XNPinEdges(tint, root, NSEdgeInsetsZero);
+  [backdropParent addSubview:tint];
+  XNPinEdges(tint, backdropParent, NSEdgeInsetsZero);
 
   const CGFloat radius = self.chromeCornerRadius;
 
   // Sidebar.
   _sidebar = [[XNSidebarView alloc] initWithModel:_model];
   _sidebar.cornerRadius = radius;
-  __weak XNBrowserWindowController* weakSelf = self;
   _sidebar.onNewTab = ^{
     [weakSelf newTab:nil];
   };
@@ -301,26 +585,32 @@ static Class gWindowClass;
   [root addSubview:_sidebar];
 
   // Web contents frame (1:123): white, concentric radius, 0 4 16 shadow.
-  _web = [[XNBoxView alloc] init];
+  // Attached, it is only the placeholder that positions the page (Chromium
+  // draws it below, through the backdrop hole), so it has no shadow.
+  _web = [[XNPassthroughBoxView alloc] init];
   _web.translatesAutoresizingMaskIntoConstraints = NO;
   _web.cornerRadius = radius;
-  _web.shadowColor = XNTheme.webContentsShadow;
-  _web.shadowRadius = 16;
-  _web.shadowOffsetY = 4;
+  if (!_attached) {
+    _web.shadowColor = XNTheme.webContentsShadow;
+    _web.shadowRadius = 16;
+    _web.shadowOffsetY = 4;
+  }
   [root addSubview:_web];
 
-  _webClip = [[XNBoxView alloc] init];
+  _webClip = [[XNPassthroughBoxView alloc] init];
   _webClip.cornerRadius = radius;
   _webClip.clipsContent = YES;
   [_web addSubview:_webClip];
   XNPinEdges(_webClip, _web, NSEdgeInsetsZero);
 
-  _page = [[XNMockPageView alloc] init];
-  _page.onNavigate = ^(NSString* url) {
-    [weakSelf.model navigateActiveTabTo:url];
-  };
-  [_webClip addSubview:_page];
-  XNPinEdges(_page, _webClip, NSEdgeInsetsZero);
+  if (!_attached) {
+    _page = [[XNMockPageView alloc] init];
+    _page.onNavigate = ^(NSString* url) {
+      [weakSelf.model navigateActiveTabTo:url];
+    };
+    [_webClip addSubview:_page];
+    XNPinEdges(_page, _webClip, NSEdgeInsetsZero);
+  }
 
   // Toolbar bubble floats over the page (3:33), centred on the web contents.
   _toolbar = [[XNToolbarBubbleView alloc] initWithModel:_model];
@@ -452,6 +742,9 @@ static Class gWindowClass;
   [_sidebar reload];
   [_toolbar reload];
   XNTab* tab = _model.activeTab;
+  if (_attached) {
+    return;  // Chromium owns the page and the window title.
+  }
   _page.tab = tab;
   self.window.title = tab.title ?: @"Xenon";
   [_page.window invalidateCursorRectsForView:_page];
@@ -480,7 +773,7 @@ static Class gWindowClass;
     [weakSelf dismissCommandBar];
   };
   _commandBar = bar;
-  NSView* root = self.window.contentView;
+  NSView* root = _root;
   [root addSubview:bar];
   XNPinEdges(bar, root, NSEdgeInsetsZero);
   [root layoutSubtreeIfNeeded];
@@ -645,7 +938,7 @@ static Class gWindowClass;
 
 // Lines the floating toggle up with the standard traffic lights.
 - (void)positionFloatingToggle {
-  NSView* root = self.window.contentView;
+  NSView* root = _root;
   NSButton* zoom = _titlebarButtons.lastObject;
   if (zoom.superview && ![self isFullScreen]) {
     NSRect r = [root convertRect:zoom.bounds fromView:zoom];
@@ -673,7 +966,7 @@ static Class gWindowClass;
         context.allowsImplicitAnimation = YES;
         self->_sidebarLeading.animator.constant = leading;
         self->_webLeading.animator.constant = webLeading;
-        [self.window.contentView layoutSubtreeIfNeeded];
+        [self->_root layoutSubtreeIfNeeded];
       }
       completionHandler:nil];
 }
@@ -721,7 +1014,7 @@ static Class gWindowClass;
   NSPoint p = std::isnan(XNBoxView.testPointerLocationInWindow.x)
                   ? window.mouseLocationOutsideOfEventStream
                   : XNBoxView.testPointerLocationInWindow;
-  NSView* root = window.contentView;
+  NSView* root = _root;
   NSRect rootRect = [root convertRect:root.bounds toView:nil];
   BOOL inWindow = NSPointInRect(p, rootRect);
   if (!_peeking) {
@@ -793,7 +1086,7 @@ static Class gWindowClass;
   _overlay.onDismiss = ^{
     [weakSelf dismissBubble];
   };
-  NSView* root = self.window.contentView;
+  NSView* root = _root;
   [root addSubview:_overlay];
   XNPinEdges(_overlay, root, NSEdgeInsetsZero);
   [root layoutSubtreeIfNeeded];
@@ -858,10 +1151,10 @@ static Class gWindowClass;
   SEL action = item.action;
   XNTab* tab = _model.activeTab;
   if (action == @selector(goBack:)) {
-    return tab.backStack.count > 0;
+    return tab.canGoBack;
   }
   if (action == @selector(goForward:)) {
-    return tab.forwardStack.count > 0;
+    return tab.canGoForward;
   }
   if (action == @selector(reloadPage:) || action == @selector(bookmarkPage:)) {
     return tab && !tab.isNewTabPage;

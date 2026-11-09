@@ -22,7 +22,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class XNBrowserModel;
+@protocol XNBrowserModelProtocol;
 @class XNCommandBar;
 @class XNSidebarView;
 @class XNToolbarBubbleView;
@@ -44,10 +44,31 @@ extern const CGFloat kXNChromeInset;
 CGFloat XNWindowCornerRadius(NSWindow* window);
 
 @interface XNBrowserWindowController : NSWindowController <XNBrowserCommands>
-- (instancetype)initWithModel:(XNBrowserModel*)model;
+// Standalone: creates and owns its own Xenon window.
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
+// Chromium: attaches the Xenon chrome to an existing window (the browser
+// window owned by views::NativeWidgetMac) without creating a window, setting
+// its contentView or becoming its delegate. All Xenon views live in one
+// pass-through host view added to the window's frame view directly above the
+// contentView (Chromium's BridgedContentView), so web contents NSViews that
+// Chromium later adds to its contentView can never cover the sidebar or the
+// toolbar. The backdrop has a rounded hole over |webContentsFrame|, where the
+// page (drawn by Chromium's compositor) shows through and receives events.
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model
+             attachedToWindow:(NSWindow*)window;
+@property(nonatomic, readonly, getter=isAttached) BOOL attached;
+// Insets of the web contents area from the window's content edges (the
+// sidebar is part of the leading inset while docked).
+@property(nonatomic, readonly) NSEdgeInsets webContentsInsets;
+// Attached mode: called when |webContentsInsets| changed (sidebar shown or
+// hidden), so the host can move its web contents.
+@property(nonatomic, copy, nullable) void (^onWebContentsInsetsChanged)(void);
+// Attached mode: removes every Xenon view, observer and event monitor from
+// the window. Called before the host window goes away.
+- (void)detach;
 // Test-only: NSWindow subclass used for new windows (nil = NSWindow).
 @property(class, nonatomic, nullable) Class windowClassForTesting;
-@property(nonatomic, readonly) XNBrowserModel* model;
+@property(nonatomic, readonly) id<XNBrowserModelProtocol> model;
 @property(nonatomic, readonly) XNSidebarView* sidebar;
 @property(nonatomic, readonly) XNToolbarBubbleView* toolbar;
 // The open floating command bar (Cmd+T / Cmd+L), or nil.

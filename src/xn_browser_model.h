@@ -1,10 +1,13 @@
 // Copyright 2026 The Lithium Authors
 // Use of this source code is governed by a BSD-style license.
 //
-// In-memory browser model that drives the Xenon UI while it is not yet
-// connected to Chromium. Shape intentionally mirrors what the UI will need
-// from TabStripModel / Browser later: spaces -> tabs, an active tab, simple
-// navigation history and loading state.
+// The Xenon browser model. Views only talk to |XNBrowserModelProtocol|; it
+// has two implementations:
+//  - XNBrowserModel (below): in-memory mock used by the standalone app and the
+//    UI tests (fake pages, fake loading, fake history).
+//  - XNChromiumBrowserModel (chromium/xn_chromium_browser_model.h): wraps a
+//    Browser's TabStripModel; only built in the Chromium GN target.
+// XNTab / XNSpace / XNHistoryEntry are plain data shared by both.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_BROWSER_MODEL_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_XN_BROWSER_MODEL_H_
@@ -29,24 +32,33 @@ extern const NSTimeInterval XNArchiveIntervalDefault;  // 12 hours.
 @property(nonatomic, strong) NSColor* faviconColor;
 @property(nonatomic) BOOL loading;
 @property(nonatomic) BOOL bookmarked;
+// The real favicon (Chromium model). When nil, views draw |faviconColor|.
+@property(nonatomic, strong, nullable) NSImage* favicon;
+// Back / forward availability. The mock derives them from its stacks; the
+// Chromium model sets them from the NavigationController.
+@property(nonatomic) BOOL canGoBack;
+@property(nonatomic) BOOL canGoForward;
 // Pinned tabs live in the sidebar's pinned section. The model keeps them
 // sorted to the front of their space's |tabs| array.
 @property(nonatomic) BOOL pinned;
 // Last time the tab became or stopped being the active tab (or its creation
 // time). Drives auto-archiving of inactive unpinned tabs.
 @property(nonatomic, strong) NSDate* lastActiveDate;
+// Mock-only navigation stacks (the Chromium model leaves them empty).
 @property(nonatomic, readonly) NSMutableArray<NSString*>* backStack;
 @property(nonatomic, readonly) NSMutableArray<NSString*>* forwardStack;
 @property(nonatomic, readonly) BOOL isNewTabPage;
 // Favorite tabs live only as tiles at the top of the sidebar, shared by all
 // spaces. They are never in a space's tab list, never pinned or archived.
-@property(nonatomic, readonly) BOOL isFavorite;
+@property(nonatomic) BOOL isFavorite;
 // A favorite's original page; closing the favorite resets it to this.
 @property(nonatomic, copy, nullable) NSString* homeURL;
 @property(nonatomic, copy, nullable) NSString* homeTitle;
 @end
 
 @interface XNSpace : NSObject
+// Stable id (Chromium model: the id tabs are tagged with). 0 in the mock.
+@property(nonatomic) NSInteger identifier;
 @property(nonatomic, copy) NSString* name;
 // Single emoji shown in the sidebar space switcher and header.
 @property(nonatomic, copy) NSString* emoji;
@@ -70,13 +82,13 @@ extern const NSTimeInterval XNArchiveIntervalDefault;  // 12 hours.
 BOOL XNInputLooksLikeURL(NSString* input);
 // The URL |input| navigates to (search URL for plain text); nil if blank.
 NSString* _Nullable XNURLForInput(NSString* input);
+// Stand-in favicon colour for |url|, stable per host.
+NSColor* XNFaviconColorForURL(NSString* url);
 
-@interface XNBrowserModel : NSObject
+// Everything the Xenon views need from a browser. Changes are announced with
+// XNBrowserModelDidChangeNotification (object = the model).
+@protocol XNBrowserModelProtocol <NSObject>
 
-// Populated with the sample data shown in the Figma file.
-+ (instancetype)sampleModel;
-// One "Work" space with a single New Tab page, same pinned tiles.
-+ (instancetype)emptyModel;
 
 @property(nonatomic, readonly) NSArray<XNSpace*>* spaces;
 // Favorite tiles at the top of the sidebar (shared by every space).
@@ -121,7 +133,12 @@ NSString* _Nullable XNURLForInput(NSString* input);
 - (void)selectTabAtIndex:(NSInteger)index;
 - (void)selectNextTab;
 - (void)selectPreviousTab;
-- (XNTab*)addNewTabWithURL:(nullable NSString*)url;
+// Opens a tab in the current space (New Tab page when |url| is nil) and
+// selects it. Returns the new tab (nil if it could not be opened).
+- (nullable XNTab*)addNewTabWithURL:(nullable NSString*)url;
+// Command bar Enter in new-tab mode: a new foreground tab navigated to
+// |input| (URL or search terms) in one step.
+- (void)openNewTabWithInput:(NSString*)input;
 - (void)closeTabAtIndex:(NSInteger)index;
 - (void)closeOtherTabsExceptIndex:(NSInteger)index;
 - (void)duplicateTabAtIndex:(NSInteger)index;
@@ -149,6 +166,14 @@ NSString* _Nullable XNURLForInput(NSString* input);
 - (void)toggleBookmarkOnActiveTab;
 - (void)togglePinOnActiveTab;
 
+@end
+
+// In-memory mock implementation (standalone app and UI tests).
+@interface XNBrowserModel : NSObject <XNBrowserModelProtocol>
+// Populated with the sample data shown in the Figma file.
++ (instancetype)sampleModel;
+// One "Work" space with a single New Tab page, same pinned tiles.
++ (instancetype)emptyModel;
 @end
 
 NS_ASSUME_NONNULL_END

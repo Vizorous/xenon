@@ -172,6 +172,7 @@ XNBoxView* XNVerticalRule(CGFloat height, NSColor* color) {
   }
 
 XN_REDRAW_SETTER(NSColor*, fillColor, FillColor)
+XN_REDRAW_SETTER(NSImage*, contentsImage, ContentsImage)
 XN_REDRAW_SETTER(NSColor*, borderColor, BorderColor)
 XN_REDRAW_SETTER(CGFloat, borderWidth, BorderWidth)
 XN_REDRAW_SETTER(CGFloat, cornerRadius, CornerRadius)
@@ -195,6 +196,14 @@ XN_REDRAW_SETTER(NSColor*, hoverFillColor, HoverFillColor)
   CALayer* layer = self.layer;
   NSColor* fill = (_hovered && _hoverFillColor) ? _hoverFillColor : _fillColor;
   layer.backgroundColor = fill.CGColor;
+  if (_contentsImage) {
+    CGFloat scale = self.window ? self.window.backingScaleFactor : 2;
+    layer.contents = [_contentsImage layerContentsForContentsScale:scale];
+    layer.contentsScale = scale;
+    layer.contentsGravity = kCAGravityResizeAspect;
+  } else {
+    layer.contents = nil;
+  }
   layer.borderColor = _borderColor.CGColor;
   layer.borderWidth = _borderColor ? _borderWidth : 0;
   layer.cornerRadius =

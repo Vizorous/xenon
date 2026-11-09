@@ -15,7 +15,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class XNBrowserModel;
+@protocol XNBrowserModelProtocol;
 @class XNTab;
 
 extern const CGFloat kXNSidebarWidth;  // 248
@@ -41,8 +41,8 @@ extern const CGFloat kXNSidebarWidth;  // 248
 @class XNGlassView;
 
 @interface XNSidebarView : NSView
-- (instancetype)initWithModel:(XNBrowserModel*)model;
-@property(nonatomic, readonly) XNBrowserModel* model;
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
+@property(nonatomic, readonly) id<XNBrowserModelProtocol> model;
 // The footer gear button; the app menu pops up from it.
 @property(nonatomic, readonly) NSView* settingsButton;
 // The space-name header below the favorites; click collapses the pinned tabs.

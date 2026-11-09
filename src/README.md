@@ -1,8 +1,10 @@
 # Xenon
 
 Native macOS (AppKit, Objective-C++, ARC) browser UI with Liquid Glass chrome.
-It currently runs standalone with an in-memory model and a fake web page; it
-has no Chromium dependency.
+The UI itself has no Chromium dependency: it runs standalone with an
+in-memory model and a fake web page, and inside Helium it is attached to the
+real browser window with a Chromium-backed model (see "Chromium
+integration").
 
 ## Figma node to class
 
@@ -18,7 +20,7 @@ has no Chromium dependency.
 | Selected-state Liquid Glass | `XNSelectableBoxView` |
 | Fading title label | `XNFadingLabel` |
 | Settings window | `XNSettingsWindowController` |
-| Web contents (radius = window radius - 4) | `XNMockPageView` in `webContentsContainer` |
+| Web contents (radius = window radius - 4) | `XNMockPageView` in `webContentsContainer` (standalone); Chromium's contents through the backdrop hole (attached) |
 | Command bar (Cmd+T / Cmd+L) | `XNCommandBar` |
 | Toolbar capsule (860x44) | `XNToolbarBubbleView` |
 | Omnibox | `XNOmniboxView` |
@@ -117,14 +119,88 @@ six suggestions: typed text, open tabs (all spaces), favorites, history
 macOS 26+ APIs (`NSGlassEffectView`) are guarded with `@available`; the
 deployment target is 14.0.
 
-## Plan for Chromium integration
+## Chromium integration
 
-1. `XNBrowserModel` (spaces/tabs) becomes a view of `TabStripModel`, via a
-   `TabStripModelObserver` that posts the same change notifications.
-2. `XNMockPageView` is replaced by the `WebContents` native view
-   (`web_contents->GetNativeView()`) hosted in `webContentsContainer`.
-3. `xn_commands` actions call `chrome::ExecuteCommand(browser, IDC_*)`
-   (new tab, close tab, focus location, back/forward/reload).
-4. The omnibox feeds `OmniboxController`; navigation goes through
-   `chrome::Navigate`.
-5. Add `//chrome/browser/ui/cocoa/xenon` to the browser UI deps once wired.
+Xenon replaces all Helium / Chromium browser chrome on macOS: the window
+shows only the web contents (page, split view, docked DevTools, infobars)
+inside Xenon's layout, with Xenon's sidebar, toolbar bubble and command bar.
+Build flag: GN `enable_xenon_ui` (xenon.gni, default `is_mac`). Runtime:
+feature `XenonUI` (on by default; `--disable-features=XenonUI` gives back
+the Helium UI).
+
+### Decision: attach to Chromium's window (option a)
+
+BrowserView keeps owning the NSWindow (views::NativeWidgetMac). Xenon never
+replaces the contentView, the window delegate or the window class:
+
+- `XNBrowserWindowController initWithModel:attachedToWindow:` adds one
+  pass-through host view (`XNChromeHostView`) to the window's frame view,
+  directly **above** Chromium's contentView (`BridgedContentView`). Chromium
+  adds web contents NSViews (`RenderWidgetHostViewCocoa`) to its contentView
+  whenever a tab is shown; living in a sibling above it, Xenon's sidebar and
+  toolbar can never be covered by them, with no re-ordering.
+- On Mac the page pixels are drawn by the views compositor (the
+  `ViewsCompositorSuperview` layer), not by the web NSViews. The Xenon
+  backdrop (`XNBackdropView`) covers the whole window with a rounded **hole**
+  over the web contents rect: Chromium's compositor output shows through
+  there (so its square corners are hidden by the hole's radius), and the
+  hole is transparent to hit testing, so clicks / scrolls reach the page.
+  Outside the hole a click drags the window.
+- Chromium's layout is told where the hole is (`webContentsInsets`) and puts
+  only the contents there; everything else Chromium would draw is hidden.
+- Traffic lights: the titlebar buttons are captured and hidden (re-hidden on
+  every layout / fullscreen change); the sidebar hosts its own, as standalone.
+- Standalone conveniences re-created without owning the window: window
+  notifications via NSNotificationCenter, `XNBrowserWindow`'s scroll / drag
+  interception via a local NSEvent monitor filtered to this window, and the
+  controller joins the responder chain after the window so the nil-targeted
+  gear-menu items reach it.
+- Multiple windows: one `xenon::XenonWindow` (model + controller) per
+  BrowserView, created lazily on its first layout.
+- Fullscreen: the host view stays in the frame view; the top container stays
+  empty even in Chromium's immersive overlay. Not polished yet.
+
+Bridge sources (only in the GN target `chromium/`, never in standalone):
+
+| File | Role |
+|---|---|
+| `chromium/xenon_hooks.h` | the only API Chromium calls (plain C++) |
+| `chromium/xn_browser_view_layout.{h,mm}` | `XenonBrowserViewLayout` (a `BrowserViewLayoutImpl`), `kXenonUI`, hook entry points |
+| `chromium/xn_chromium_window.{h,mm}` | per-window glue: model + attached controller, command routing |
+| `chromium/xn_chromium_browser_model.{h,mm}` | `XNChromiumBrowserModel` (TabStripModelObserver) |
+
+### Model
+
+Views only see `id<XNBrowserModelProtocol>` (xn_browser_model.h).
+`XNBrowserModel` is the in-memory mock (standalone, UI tests);
+`XNChromiumBrowserModel` wraps `TabStripModel`: one stable `XNTab` per
+WebContents (title, visible URL, real favicon via `ContentFaviconDriver`,
+loading, can go back / forward). Spaces and Arc-style pins are Xenon
+metadata on each WebContents (`WebContentsUserData`: space id + pinned); new
+tabs join their opener's space, else the current one. The sidebar lists the
+current space (pinned first, each section in strip order); the current space
+always follows the active tab, and switching to an empty space opens a New
+Tab page there. Commands: select = `ActivateTabAt`, close =
+`CloseWebContentsAt` (picks a neighbour in the same space first), reorder /
+pin / move to space = `MoveWebContentsAt`, duplicate = `chrome::DuplicateTabAt`,
+command bar Enter = `Navigate()` with `NEW_FOREGROUND_TAB` (input resolved by
+`AutocompleteClassifier`, i.e. the profile's search engine), Cmd+L Enter =
+`CURRENT_TAB`, back / forward / reload / stop = `chrome::ExecuteCommand`.
+Not yet: favorites (empty), bookmark star (local flag only), persistence of
+spaces, Chromium history in the command bar (in-memory visits only).
+
+### Hooks (patches/xenon/xenon-chromium-hooks.patch)
+
+Everything else is new files in xenon-ui.patch. Each hook is guarded by
+`BUILDFLAG(ENABLE_XENON_UI)` and marked `// Xenon`.
+
+| Where | What | Why | Rebase risk |
+|---|---|---|---|
+| `chrome/browser/ui/views/frame/layout/browser_view_layout.cc:148` (`BrowserViewLayout::CreateLayout`, `TYPE_NORMAL`) + include at :27 | returns `xenon::MaybeCreateBrowserViewLayout()` when non-null | the one place that decides how a browser window is laid out: contents in Xenon's rect, all chrome hidden (hidden views cannot take focus) | low: a factory switch; Helium patches the layout impls, not this |
+| `chrome/browser/ui/browser_command_controller.cc:706` (`HandleCommandWithDisposition`) + include at :208 | `xenon::HandleBrowserCommand()` first | Cmd+T opens the command bar instead of an NTP, Cmd+L / Cmd+W / Ctrl+Tab act on Xenon (space-scoped); every menu / shortcut / API path funnels here | low: top of a function |
+| `chrome/browser/ui/views/frame/BUILD.gn:2996` (`browser_view_layout_core_impl`) | dep on `//chrome/browser/ui/cocoa/xenon:hooks` | link + buildflag header | low |
+| `chrome/browser/ui/BUILD.gn:681` (`browser_command_controller_impl`) | same dep | same | low |
+
+`:hooks` is a group: the buildflag header, plus the bridge when enabled. The
+bridge only depends on targets the hooked targets already depend on, so the
+hooks cannot create a GN cycle (verified with `gn gen` + `gn check`).

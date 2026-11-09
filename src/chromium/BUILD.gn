@@ -1,0 +1,50 @@
+# Copyright 2026 The Lithium Authors
+# Use of this source code is governed by a BSD-style license.
+
+import("//chrome/browser/ui/cocoa/xenon/xenon.gni")
+
+assert(is_mac && enable_xenon_ui)
+
+# Xenon <-> Chromium bridge: the Chromium-backed model, the BrowserView
+# layout and the per-window glue. Only the Chromium build has these; the
+# standalone app never links Chromium.
+#
+# Deps are limited to targets the hooked targets already depend on (or leaf
+# components), so the hooks cannot introduce a dependency cycle.
+source_set("chromium") {
+  public = [ "xenon_hooks.h" ]
+  sources = [
+    "xn_browser_view_layout.h",
+    "xn_browser_view_layout.mm",
+    "xn_chromium_browser_model.h",
+    "xn_chromium_browser_model.mm",
+    "xn_chromium_window.h",
+    "xn_chromium_window.mm",
+  ]
+  deps = [
+    "//base",
+    "//chrome/app:command_ids",
+    "//chrome/browser:browser_public_dependencies",
+    "//chrome/browser/autocomplete",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/cocoa/xenon",
+    "//chrome/browser/ui/navigator",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/views/frame:browser_view_layout_delegate",
+    "//chrome/browser/ui/views/frame:browser_view_layout_impl",
+    "//chrome/browser/ui/views/frame:multi_contents_view",
+    "//chrome/browser/ui/views/frame:vertical_tab_strip_background_blur_backdrop",
+    "//chrome/browser/ui/views/frame:vertical_tab_strip_region_view",
+    "//chrome/browser/ui/views/infobars",
+    "//chrome/browser/ui/views/side_panel",
+    "//chrome/browser/ui/views/tabs/organizer",
+    "//components/favicon/content",
+    "//components/omnibox/browser",
+    "//content/public/browser",
+    "//ui/gfx",
+    "//ui/views",
+    "//url",
+  ]
+  frameworks = [ "AppKit.framework" ]
+}

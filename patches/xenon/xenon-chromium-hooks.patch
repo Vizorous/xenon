@@ -1,0 +1,79 @@
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -678,6 +678,7 @@
+     sources = [ "browser_command_controller.cc" ]
+     public_deps = [ ":browser_command_controller" ]
+     deps = [
++      "//chrome/browser/ui/cocoa/xenon:hooks",  # Xenon
+       ":accelerator_table",
+       ":browser_actions",
+       ":browser_commands",
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -205,6 +205,12 @@
+ #include "chrome/browser/ui/signin/signin_view_controller.h"
+ #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_hooks.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_hooks.h"
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS));
+ 
+ using Extension = extensions::Extension;
+@@ -697,6 +703,14 @@
+     base::TimeTicks time_stamp) {
+   DCHECK(IsCommandEnabled(id)) << "Invalid/disabled command " << id;
+ 
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: new tab / focus location / close tab / tab cycling go to the
++  // Xenon window chrome (command bar, space-scoped tabs) when it is active.
++  if (xenon::HandleBrowserCommand(browser_, id)) {
++    return;
++  }
++#endif
++
+   // The order of commands in this switch statement must match the function
+   // declaration order in browser.h!
+   switch (id) {
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -2993,6 +2993,7 @@
+     ":browser_view_tabbed_layout_impl",
+     ":multi_contents_view",
+     "//base",
++    "//chrome/browser/ui/cocoa/xenon:hooks",  # Xenon
+     "//chrome/browser/ui:ui_features",
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/views/exclusive_access",
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
+@@ -24,6 +24,12 @@
+ #include "ui/views/widget/widget.h"
+ #include "ui/views/widget/widget_observer.h"
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_hooks.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_hooks.h"
++#endif
++
+ using web_modal::ModalDialogHostObserver;
+ using web_modal::WebContentsModalDialogHost;
+ 
+@@ -142,6 +148,13 @@
+   if (browser) {
+     switch (browser->GetType()) {
+       case BrowserWindowInterface::Type::TYPE_NORMAL:
++#if BUILDFLAG(ENABLE_XENON_UI)
++        // Xenon: contents-only layout; Xenon draws all window chrome.
++        if (auto xenon_layout =
++                xenon::MaybeCreateBrowserViewLayout(delegate, browser, views)) {
++          return xenon_layout;
++        }
++#endif
+         return std::make_unique<BrowserViewTabbedLayoutImpl>(
+             std::move(delegate), std::move(views));
+       case BrowserWindowInterface::Type::TYPE_APP:
