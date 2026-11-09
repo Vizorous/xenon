@@ -168,6 +168,35 @@ Bridge sources (only in the GN target `chromium/`, never in standalone):
 | `chromium/xn_browser_view_layout.{h,mm}` | `XenonBrowserViewLayout` (a `BrowserViewLayoutImpl`), `kXenonUI`, hook entry points |
 | `chromium/xn_chromium_window.{h,mm}` | per-window glue: model + attached controller, command routing |
 | `chromium/xn_chromium_browser_model.{h,mm}` | `XNChromiumBrowserModel` (TabStripModelObserver) |
+| `chromium/xn_selftest.{h,mm}` | `--xenon-selftest[=<out dir>]`: in-process test against real Chromium tabs |
+
+- Helium's rounded frame / split view inset the page inside
+  MultiContentsView (margin + outline ring). The Xenon layout outsets
+  MultiContentsView by that much, so the page fills the hole exactly and the
+  ring sits under the backdrop.
+- Startup windows of a background launch (`open -g`: app not active while
+  its first windows are built, within 10s) are made activation-independent
+  until on screen, so views does not activate the app and steal focus.
+- Toolbar / row icon buttons accept the first mouse (act on an inactive
+  window, like Chromium's toolbar).
+
+### Chromium self-test
+
+    open -g -n out/Default/Helium.app --stderr /tmp/xenon-selftest.log --args \
+      --user-data-dir=/tmp/xenon-profile --use-mock-keychain --no-first-run \
+      --disable-backgrounding-occluded-windows --xenon-selftest=/tmp/xenon-selftest about:blank
+    grep XENON-SELFTEST /tmp/xenon-selftest.log
+
+Checks real state (TabStripModel count / active index / order, WebContents
+URL / title): layout (page rect = hole, traffic lights), hit testing, page
+click + wheel scroll (page title records them), Cmd+T / Cmd+L command bar,
+new tab, row select, Ctrl+Tab, drag reorder, back / forward / reload, row
+close and Cmd+W, glass views, Cmd+N second window + close, never frontmost;
+then quits through IDC_EXIT. Same safety rules as the standalone test: events
+only via `-[NSWindow sendEvent:]` (the page click goes to the hit-tested view
+directly, since Chromium never takes an inactive window's first click), app
+activation is disabled for the run. Window snapshots (`CGWindowListCreateImage`)
+show the Xenon chrome but not the page (remote compositor layers).
 
 ### Model
 

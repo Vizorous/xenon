@@ -10,6 +10,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_hooks.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
+#include "chrome/browser/ui/views/frame/contents_container_outline.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
@@ -32,6 +33,34 @@ namespace {
 
 // Contents never shrink below this, whatever the window size.
 constexpr int kMinContentsSize = 1;
+
+// Mirrors ContentsContainerView's split view padding (not exported).
+constexpr int kSplitViewContentPadding = 2;
+
+// How far MultiContentsView insets the page from its own bounds with
+// Helium's rounded frame / split view (the frame background, margin and
+// outline ring). Xenon's hole already rounds and frames the page, so the
+// MultiContentsView is outset by this much and the ring falls outside the
+// hole, under the backdrop. Defaults of MultiContentsView, which the Xenon
+// layout never changes (no top / side chrome attached, default split view
+// insets).
+gfx::Insets ContentsFrameInsets(const views::View* view) {
+  const auto* mcv = views::AsViewClass<MultiContentsView>(view);
+  if (!mcv) {
+    return gfx::Insets();
+  }
+  constexpr int kInset = MultiContentsView::kSplitViewContentInset;
+  constexpr int kOutline = ContentsContainerOutline::kThickness;
+  if (mcv->IsInSplitView()) {
+    constexpr int kBorder = kSplitViewContentPadding + kOutline;
+    return gfx::Insets::TLBR(kBorder, kInset + kBorder, kInset + kBorder,
+                             kInset + kBorder);
+  }
+  if (mcv->ShouldUseRoundedFrame()) {
+    return gfx::Insets(kInset + kOutline);
+  }
+  return gfx::Insets();
+}
 
 }  // namespace
 
@@ -142,7 +171,13 @@ XenonBrowserViewLayout::CalculateProposedLayout(
 
   // Page, split view and docked DevTools: Xenon's web contents rect.
   if (IsParentedTo(views().multi_contents_view, browser_view)) {
-    layout.AddChild(views().multi_contents_view, contents, /*visibility_=*/true);
+    gfx::Insets frame = ContentsFrameInsets(views().multi_contents_view);
+    if (contents.bottom() != GetContentsBounds().bottom()) {
+      frame.set_bottom(0);  // Infobars below: never overlap them.
+    }
+    gfx::Rect bounds = contents;
+    bounds.Inset(-frame);
+    layout.AddChild(views().multi_contents_view, bounds, /*visibility_=*/true);
   }
 
   // Everything else Chromium / Helium would show around the contents.

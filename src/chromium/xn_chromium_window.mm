@@ -3,10 +3,13 @@
 
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
 
+#include <objc/message.h>
+
 #include <cmath>
 #include <map>
 
 #include "base/no_destructor.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest.h"
 #include "chrome/app/chrome_command_ids.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
@@ -23,6 +26,44 @@ std::map<BrowserWindowInterface*, XenonWindow*>& Registry() {
   return *registry;
 }
 
+// Startup windows of a background launch (`open -g`) must not activate the
+// app: views shows a new window with -[NSApp activateIgnoringOtherApps:]
+// unless the window is "activation independent". When the app is not active
+// while its first windows are built, LaunchServices was asked not to bring it
+// forward (a normal launch activates it by itself), so those windows keep
+// independence until they are on screen, then behave normally again.
+void KeepStartupWindowInBackground(NSWindow* window) {
+  static NSDate* first_window = nil;
+  if (!first_window) {
+    first_window = [NSDate date];
+  }
+  const SEL setter = NSSelectorFromString(@"setActivationIndependence:");
+  if (NSApp.active || -first_window.timeIntervalSinceNow > 10 ||
+      ![window respondsToSelector:setter]) {
+    return;
+  }
+  auto set = [setter](NSWindow* w, BOOL value) {
+    reinterpret_cast<void (*)(id, SEL, BOOL)>(objc_msgSend)(w, setter, value);
+  };
+  set(window, YES);
+  __weak NSWindow* weak_window = window;
+  __block id token = [NSNotificationCenter.defaultCenter
+      addObserverForName:NSWindowDidChangeOcclusionStateNotification
+                  object:window
+                   queue:NSOperationQueue.mainQueue
+              usingBlock:^(NSNotification* note) {
+                NSWindow* w = weak_window;
+                if (w && !w.visible) {
+                  return;
+                }
+                [NSNotificationCenter.defaultCenter removeObserver:token];
+                token = nil;
+                if (w) {
+                  set(w, NO);
+                }
+              }];
+}
+
 gfx::Insets ToInsets(NSEdgeInsets insets) {
   return gfx::Insets::TLBR(std::lround(insets.top), std::lround(insets.left),
                            std::lround(insets.bottom),
@@ -36,6 +77,7 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
                          NSWindow* window)
     : browser_(browser), browser_view_(browser_view) {
   Registry()[browser] = this;
+  KeepStartupWindowInBackground(window);
   model_ = [[XNChromiumBrowserModel alloc] initWithBrowser:browser];
   controller_ = [[XNBrowserWindowController alloc] initWithModel:model_
                                                 attachedToWindow:window];
@@ -47,6 +89,7 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
   if (views::Widget* widget = browser_view->GetWidget()) {
     widget_observation_.Observe(widget);
   }
+  MaybeStartSelfTest();
 }
 
 XenonWindow::~XenonWindow() {
@@ -61,6 +104,15 @@ XenonWindow::~XenonWindow() {
 XenonWindow* XenonWindow::FromBrowser(BrowserWindowInterface* browser) {
   auto it = Registry().find(browser);
   return it == Registry().end() ? nullptr : it->second;
+}
+
+// static
+std::vector<XenonWindow*> XenonWindow::All() {
+  std::vector<XenonWindow*> all;
+  for (const auto& [browser, window] : Registry()) {
+    all.push_back(window);
+  }
+  return all;
 }
 
 gfx::Insets XenonWindow::GetContentsInsets() const {

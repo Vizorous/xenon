@@ -9,6 +9,8 @@
 
 #import <AppKit/AppKit.h>
 
+#include <vector>
+
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
 #include "ui/gfx/geometry/insets.h"
@@ -38,6 +40,12 @@ class XenonWindow : public views::WidgetObserver {
 
   // The Xenon window of |browser|, or nullptr.
   static XenonWindow* FromBrowser(BrowserWindowInterface* browser);
+  // Every live Xenon window (self-test).
+  static std::vector<XenonWindow*> All();
+
+  BrowserWindowInterface* browser() const { return browser_; }
+  XNBrowserWindowController* controller() const { return controller_; }
+  XNChromiumBrowserModel* model() const { return model_; }
 
   // Insets of the web contents area from the window's content edges (DIPs).
   gfx::Insets GetContentsInsets() const;

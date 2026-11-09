@@ -805,6 +805,12 @@ static float XNShownOpacity(CALayer* layer) {
   self.contentTintColor = self.enabled ? _enabledTint : _disabledTint;
 }
 
+// Browser chrome acts on the first click even when the window is inactive
+// (NSButton's default swallows it as an activation click).
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  return YES;
+}
+
 - (void)updateTrackingAreas {
   [super updateTrackingAreas];
   if (_trackingArea) {

@@ -1,0 +1,740 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest.h"
+
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+#include <objc/runtime.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <vector>
+
+#include "base/command_line.h"
+#include "base/functional/bind.h"
+#include "base/strings/sys_string_conversions.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/current_thread.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
+#include "chrome/app/chrome_command_ids.h"
+#include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/web_contents.h"
+#include "url/gurl.h"
+
+// Private routing of the attached controller (its local event monitor);
+// [NSWindow sendEvent:] bypasses monitors, so the test offers events itself.
+@interface XNBrowserWindowController (XNSelfTest)
+- (BOOL)interceptEvent:(NSEvent*)event;
+@end
+
+namespace xenon {
+
+namespace {
+
+constexpr char kSwitch[] = "xenon-selftest";
+
+int g_count = 0;
+int g_failures = 0;
+NSString* g_out_dir = @"/tmp/xenon-selftest";
+BOOL g_saw_loading = NO;
+
+void Check(bool ok, NSString* name) {
+  ++g_count;
+  if (!ok) {
+    ++g_failures;
+  }
+  fprintf(stderr, "XENON-SELFTEST %s: %d - %s\n", ok ? "PASS" : "FAIL", g_count,
+          name.UTF8String);
+  fflush(stderr);
+}
+
+void Note(NSString* text) {
+  fprintf(stderr, "XENON-SELFTEST # %s\n", text.UTF8String);
+  fflush(stderr);
+}
+
+void Spin(NSTimeInterval seconds) {
+  [NSRunLoop.currentRunLoop
+      runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+}
+
+bool WaitFor(bool (^condition)(void), NSTimeInterval timeout) {
+  NSDate* end = [NSDate dateWithTimeIntervalSinceNow:timeout];
+  while (!condition()) {
+    if ([end timeIntervalSinceNow] < 0) {
+      return false;
+    }
+    Spin(0.05);
+  }
+  return true;
+}
+
+// No activation during the run: the browser must never steal focus from
+// whoever is using the Mac (new windows ask AppKit to activate the app).
+void DisableActivation() {
+  IMP noop1 = imp_implementationWithBlock(^(id self, BOOL flag) {
+  });
+  IMP noop0 = imp_implementationWithBlock(^(id self) {
+  });
+  if (Method m = class_getInstanceMethod(
+          NSApplication.class, @selector(activateIgnoringOtherApps:))) {
+    method_setImplementation(m, noop1);
+  }
+  if (Method m = class_getInstanceMethod(NSApplication.class,
+                                         @selector(activate))) {
+    method_setImplementation(m, noop0);
+  }
+  IMP noopOptions = imp_implementationWithBlock(
+      ^BOOL(id self, NSApplicationActivationOptions options) {
+        return NO;
+      });
+  if (Method m = class_getInstanceMethod(NSRunningApplication.class,
+                                         @selector(activateWithOptions:))) {
+    method_setImplementation(m, noopOptions);
+  }
+}
+
+void Collect(NSView* root, Class cls, NSMutableArray* out) {
+  if (!cls) {
+    return;
+  }
+  if ([root isKindOfClass:cls]) {
+    [out addObject:root];
+  }
+  for (NSView* sub in root.subviews) {
+    Collect(sub, cls, out);
+  }
+}
+
+NSArray* ViewsOfClass(NSView* root, Class cls) {
+  NSMutableArray* out = [NSMutableArray array];
+  Collect(root, cls, out);
+  return out;
+}
+
+NSRect RectInWindow(NSView* v) {
+  return [v convertRect:v.bounds toView:nil];
+}
+
+NSPoint CenterInWindow(NSView* view) {
+  NSRect r = RectInWindow(view);
+  return NSMakePoint(NSMidX(r), NSMidY(r));
+}
+
+NSView* FrameView(NSWindow* w) {
+  return w.contentView.superview;
+}
+
+NSEvent* MouseEvent(NSWindow* w, NSEventType type, NSPoint p) {
+  return [NSEvent mouseEventWithType:type
+                            location:p
+                       modifierFlags:0
+                           timestamp:NSProcessInfo.processInfo.systemUptime
+                        windowNumber:w.windowNumber
+                             context:nil
+                         eventNumber:0
+                          clickCount:1
+                            pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
+}
+
+// What the attached controller's local event monitor would do, then the
+// window. Never through the window server.
+void Send(XNBrowserWindowController* c, NSEvent* e) {
+  if ([c interceptEvent:e]) {
+    return;
+  }
+  [c.window sendEvent:e];
+}
+
+void ClickAt(XNBrowserWindowController* c, NSPoint p) {
+  NSWindow* w = c.window;
+  NSView* hit = [FrameView(w) hitTest:p];
+  Note([NSString stringWithFormat:@"click %@ -> %@ (%@)", NSStringFromPoint(p),
+                                  hit.className,
+                                  [hit isKindOfClass:NSButton.class]
+                                      ? ((NSButton*)hit).toolTip
+                                      : @""]);
+  // Controls track inside mouseDown: queue the up in-process first.
+  NSEvent* up = MouseEvent(w, NSEventTypeLeftMouseUp, p);
+  [NSApp postEvent:up atStart:NO];
+  Send(c, MouseEvent(w, NSEventTypeLeftMouseDown, p));
+  NSEvent* leftover = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp
+                                         untilDate:nil
+                                            inMode:NSDefaultRunLoopMode
+                                           dequeue:YES];
+  if (leftover) {
+    Send(c, leftover);
+  }
+  Spin(0.1);
+}
+
+void KeyPress(NSWindow* w, NSString* chars, unsigned short keyCode) {
+  for (NSEventType type : {NSEventTypeKeyDown, NSEventTypeKeyUp}) {
+    NSEvent* e = [NSEvent keyEventWithType:type
+                                  location:NSZeroPoint
+                             modifierFlags:0
+                                 timestamp:NSProcessInfo.processInfo.systemUptime
+                              windowNumber:w.windowNumber
+                                   context:nil
+                                characters:chars
+               charactersIgnoringModifiers:chars
+                                 isARepeat:NO
+                                   keyCode:keyCode];
+    [w sendEvent:e];
+  }
+}
+
+void TypeString(NSWindow* w, NSString* s) {
+  for (NSUInteger i = 0; i < s.length; ++i) {
+    KeyPress(w, [s substringWithRange:NSMakeRange(i, 1)], 0);
+  }
+  Spin(0.05);
+}
+
+NSTextView* FieldEditor(NSWindow* w) {
+  NSResponder* fr = w.firstResponder;
+  return [fr isKindOfClass:NSTextView.class] && [(NSTextView*)fr isFieldEditor]
+             ? (NSTextView*)fr
+             : nil;
+}
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#pragma clang diagnostic ignored "-Wunguarded-availability"
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+void Snapshot(NSWindow* w, NSString* name) {
+  Spin(0.5);
+  CGImageRef image = CGWindowListCreateImage(
+      CGRectNull, kCGWindowListOptionIncludingWindow,
+      (CGWindowID)w.windowNumber, kCGWindowImageBoundsIgnoreFraming);
+  if (!image) {
+    Note([NSString stringWithFormat:@"snapshot %@: no image", name]);
+    return;
+  }
+  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
+  CGImageRelease(image);
+  NSData* png = [rep representationUsingType:NSBitmapImageFileTypePNG
+                                  properties:@{}];
+  NSString* path = [g_out_dir
+      stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
+  [png writeToFile:path atomically:YES];
+  Note([NSString stringWithFormat:@"snapshot %@", path]);
+}
+#pragma clang diagnostic pop
+
+// A test page: |name| is its title; a click sets the title to "clicked", a
+// scroll to "scrolled".
+NSString* PageURL(NSString* name, NSString* color) {
+  return [NSString
+      stringWithFormat:
+          @"data:text/html,<title>%@</title><body%%20style='margin:0;height:"
+          @"5000px;background:%@'%%20onclick=\"document.title='clicked'\">"
+          @"<h1>%@</h1><script>onscroll=()=>{document.title='scrolled'}"
+          @"</script>",
+          name, color, name];
+}
+
+std::string ActiveTitle(TabStripModel* strip) {
+  content::WebContents* contents = strip->GetActiveWebContents();
+  return contents ? base::UTF16ToUTF8(contents->GetTitle()) : std::string();
+}
+
+std::string ActiveURL(TabStripModel* strip) {
+  content::WebContents* contents = strip->GetActiveWebContents();
+  return contents ? contents->GetVisibleURL().spec() : std::string();
+}
+
+bool ActiveDoneLoading(TabStripModel* strip) {
+  content::WebContents* contents = strip->GetActiveWebContents();
+  return contents && !contents->IsLoading();
+}
+
+// Visible tab rows of the current space, top first.
+NSArray<XNSidebarTabRow*>* TabRows(XNBrowserWindowController* c) {
+  NSMutableArray* rows = [NSMutableArray array];
+  for (XNSidebarTabRow* row in ViewsOfClass(c.sidebar, XNSidebarTabRow.class)) {
+    if (row.window && !row.hiddenOrHasHiddenAncestor) {
+      [rows addObject:row];
+    }
+  }
+  return [rows sortedArrayUsingComparator:^NSComparisonResult(
+                   XNSidebarTabRow* a, XNSidebarTabRow* b) {
+    CGFloat ya = CenterInWindow(a).y, yb = CenterInWindow(b).y;
+    return ya < yb ? NSOrderedDescending : NSOrderedAscending;
+  }];
+}
+
+// The tab strip's contents, in strip order, as titles.
+NSString* StripTitles(TabStripModel* strip) {
+  NSMutableArray* t = [NSMutableArray array];
+  for (int i = 0; i < strip->count(); ++i) {
+    [t addObject:base::SysUTF16ToNSString(strip->GetWebContentsAt(i)->GetTitle())];
+  }
+  return [t componentsJoinedByString:@","];
+}
+
+NSString* RowTitles(XNBrowserWindowController* c) {
+  NSMutableArray* t = [NSMutableArray array];
+  for (XNSidebarTabRow* row in TabRows(c)) {
+    [t addObject:row.tab.title ?: @""];
+  }
+  return [t componentsJoinedByString:@","];
+}
+
+NSButton* ButtonWithToolTip(NSView* root, NSString* tip) {
+  for (NSButton* b in ViewsOfClass(root, NSButton.class)) {
+    if ([b.toolTip isEqualToString:tip]) {
+      return b;
+    }
+  }
+  return nil;
+}
+
+NSButton* ButtonWithAction(NSView* root, SEL action) {
+  for (NSButton* b in ViewsOfClass(root, NSButton.class)) {
+    if (b.action == action) {
+      return b;
+    }
+  }
+  return nil;
+}
+
+NSString* OmniboxText(XNBrowserWindowController* c) {
+  NSMutableArray* parts = [NSMutableArray array];
+  for (NSTextField* f in ViewsOfClass(c.toolbar.omnibox, NSTextField.class)) {
+    if (!f.hiddenOrHasHiddenAncestor && f.stringValue.length) {
+      [parts addObject:f.stringValue];
+    }
+  }
+  return [parts componentsJoinedByString:@"|"];
+}
+
+// Opens the command bar with Cmd+T's command, types |text| (first characters
+// as key events, the rest inserted) and presses Enter.
+void CommandBarOpen(XNBrowserWindowController* c,
+                    BrowserWindowInterface* b,
+                    int command,
+                    NSString* text) {
+  chrome::ExecuteCommand(b, command);
+  Spin(0.3);
+  NSTextView* fe = FieldEditor(c.window);
+  if (!fe) {
+    Note(@"command bar: no field editor");
+    return;
+  }
+  [fe selectAll:nil];
+  NSUInteger typed = std::min<NSUInteger>(text.length, 4);
+  TypeString(c.window, [text substringToIndex:typed]);
+  if (typed < text.length) {
+    [fe insertText:[text substringFromIndex:typed]
+        replacementRange:NSMakeRange(fe.string.length, 0)];
+  }
+  Spin(0.1);
+  KeyPress(c.window, @"\r", 36);
+  Spin(0.2);
+}
+
+void RunSelfTest() {
+  base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
+  std::vector<XenonWindow*> all = XenonWindow::All();
+  if (all.empty()) {
+    Note(@"no Xenon window");
+    return;
+  }
+  XenonWindow* xw = all.front();
+  BrowserWindowInterface* b = xw->browser();
+  XNBrowserWindowController* c = xw->controller();
+  id<XNBrowserModelProtocol> model = c.model;
+  TabStripModel* strip = b->GetTabStripModel();
+  NSWindow* w = c.window;
+  NSView* frameView = FrameView(w);
+  [NSFileManager.defaultManager createDirectoryAtPath:g_out_dir
+                          withIntermediateDirectories:YES
+                                           attributes:nil
+                                                error:nil];
+  [NSNotificationCenter.defaultCenter
+      addObserverForName:XNBrowserModelDidChangeNotification
+                  object:nil
+                   queue:nil
+              usingBlock:^(NSNotification* note) {
+                for (XNSpace* space in model.spaces) {
+                  for (XNTab* tab in space.tabs) {
+                    g_saw_loading |= tab.loading;
+                  }
+                }
+              }];
+  XNCommandBar.suppressDictationForTesting = YES;
+  Note([NSString stringWithFormat:@"frontmost at start: %@",
+                                  NSWorkspace.sharedWorkspace.frontmostApplication
+                                      .localizedName]);
+
+  Note(@"scenario: launch");
+  WaitFor(^{ return ActiveDoneLoading(strip); }, 10);
+  Spin(0.5);
+  Check(c.attached && w.contentView && c.sidebar.superview.superview == frameView,
+        @"Xenon host attached to the browser's frame view");
+  NSUInteger hostIndex = [frameView.subviews indexOfObject:c.sidebar.superview];
+  NSUInteger contentIndex = [frameView.subviews indexOfObject:w.contentView];
+  Check(hostIndex != NSNotFound && hostIndex > contentIndex,
+        @"Xenon host above Chromium's contentView");
+  bool lightsHidden = true;
+  for (NSButton* button in c.titlebarButtons) {
+    lightsHidden &= button.hidden;
+  }
+  Check(lightsHidden && c.titlebarButtons.count == 3,
+        @"titlebar traffic lights hidden (sidebar hosts its own)");
+  NSArray* rwhvs = ViewsOfClass(w.contentView,
+                                NSClassFromString(@"RenderWidgetHostViewCocoa"));
+  NSView* rwhv = nil;
+  for (NSView* v in rwhvs) {
+    if (!v.hiddenOrHasHiddenAncestor) {
+      rwhv = v;
+    }
+  }
+  NSRect hole = RectInWindow(c.webContentsContainer.superview);
+  NSRect pageRect = rwhv ? RectInWindow(rwhv) : NSZeroRect;
+  Check(rwhv && std::fabs(NSMinX(pageRect) - NSMinX(hole)) <= 1 &&
+            std::fabs(NSMaxX(pageRect) - NSMaxX(hole)) <= 1 &&
+            std::fabs(NSMinY(pageRect) - NSMinY(hole)) <= 1 &&
+            std::fabs(NSMaxY(pageRect) - NSMaxY(hole)) <= 1,
+        [NSString stringWithFormat:@"web contents fill the Xenon hole (page %@, hole %@)",
+                                   NSStringFromRect(pageRect),
+                                   NSStringFromRect(hole)]);
+  Check(strip->count() == 1 && TabRows(c).count == 1,
+        [NSString stringWithFormat:@"one real tab, one sidebar row (%d / %lu)",
+                                   strip->count(),
+                                   (unsigned long)TabRows(c).count]);
+  Snapshot(w, @"01-launch");
+
+  Note(@"scenario: hit testing");
+  NSPoint inPage = NSMakePoint(NSMidX(hole), NSMidY(hole) - 100);
+  NSView* hit = [frameView hitTest:inPage];
+  Check(hit && [hit isDescendantOf:w.contentView],
+        [NSString stringWithFormat:@"page point hits Chromium (%@)", hit.className]);
+  hit = [frameView hitTest:CenterInWindow(c.sidebar)];
+  Check([hit isDescendantOf:c.sidebar], @"sidebar point hits the Xenon sidebar");
+  hit = [frameView hitTest:CenterInWindow(c.toolbar)];
+  Check([hit isDescendantOf:c.toolbar], @"toolbar point hits the Xenon toolbar");
+
+  // Real page interaction: a test page whose title records clicks / scrolls.
+  CommandBarOpen(c, b, IDC_FOCUS_LOCATION, PageURL(@"Alpha", @"lavender"));
+  WaitFor(^{ return ActiveTitle(strip) == "Alpha"; }, 10);
+  Check(strip->count() == 1 && ActiveTitle(strip) == "Alpha",
+        [NSString stringWithFormat:@"Cmd+L Enter navigates the current tab (%s)",
+                                   ActiveTitle(strip).c_str()]);
+  Spin(0.5);
+  // A click on a window of an inactive app is an activation click, which
+  // AppKit only forwards when -acceptsFirstMouse: says so (Chromium's page
+  // view says no). The app is never activated here, so deliver the click to
+  // the view the window hit-tests, as AppKit does once the window is active.
+  {
+    NSView* target = [frameView hitTest:inPage];
+    Note([NSString stringWithFormat:@"page click target %@ (window key %d)",
+                                    target.className, w.isKeyWindow]);
+    [target mouseDown:MouseEvent(w, NSEventTypeLeftMouseDown, inPage)];
+    [target mouseUp:MouseEvent(w, NSEventTypeLeftMouseUp, inPage)];
+  }
+  WaitFor(^{ return ActiveTitle(strip) == "clicked"; }, 3);
+  Check(ActiveTitle(strip) == "clicked",
+        [NSString stringWithFormat:@"click in the hole reaches the page (title %s)",
+                                   ActiveTitle(strip).c_str()]);
+  {
+    CGEventRef cg = CGEventCreateScrollWheelEvent(
+        nullptr, kCGScrollEventUnitPixel, 2, -120, 0);
+    NSPoint screen = [w convertPointToScreen:inPage];
+    CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+    CGEventSetLocation(cg, CGPointMake(screen.x, top - screen.y));
+    CGEventSetIntegerValueField(cg, kCGMouseEventWindowUnderMousePointer,
+                                w.windowNumber);
+    CGEventSetIntegerValueField(
+        cg, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent,
+        w.windowNumber);
+    NSEvent* scroll = [NSEvent eventWithCGEvent:cg];
+    CFRelease(cg);
+    Note([NSString stringWithFormat:@"scroll event window %ld at %@",
+                                    (long)scroll.windowNumber,
+                                    NSStringFromPoint(scroll.locationInWindow)]);
+    for (int i = 0; i < 3; ++i) {
+      Send(c, scroll);
+      Spin(0.05);
+    }
+    WaitFor(^{ return ActiveTitle(strip) == "scrolled"; }, 3);
+    Check(ActiveTitle(strip) == "scrolled",
+          [NSString stringWithFormat:@"scroll wheel in the hole scrolls the page (title %s)",
+                                     ActiveTitle(strip).c_str()]);
+  }
+
+  Note(@"scenario: command bar new tab");
+  chrome::ExecuteCommand(b, IDC_NEW_TAB);
+  Spin(0.3);
+  Check(c.commandBar != nil && strip->count() == 1,
+        @"IDC_NEW_TAB (Cmd+T) opens the command bar, no tab yet");
+  Check(FieldEditor(w) != nil, @"command bar field is first responder");
+  TypeString(w, @"ab");
+  Check([c.commandBar.queryText isEqualToString:@"ab"], @"key events reach the field");
+  Snapshot(w, @"02-commandbar");
+  KeyPress(w, @"\x1b", 53);
+  Spin(0.3);
+  Check(c.commandBar == nil && strip->count() == 1, @"Esc dismisses without a tab");
+
+  CommandBarOpen(c, b, IDC_NEW_TAB, PageURL(@"Bravo", @"lightyellow"));
+  WaitFor(^{ return ActiveTitle(strip) == "Bravo"; }, 10);
+  Check(strip->count() == 2 && strip->active_index() == 1 &&
+            ActiveTitle(strip) == "Bravo",
+        [NSString stringWithFormat:@"Enter opens a real tab and navigates (count %d, "
+                                   @"active %d, title %s)",
+                                   strip->count(), strip->active_index(),
+                                   ActiveTitle(strip).c_str()]);
+  Check(c.commandBar == nil, @"bar closes after Enter");
+
+  CommandBarOpen(c, b, IDC_NEW_TAB, @"example.com");
+  WaitFor(^{ return ActiveURL(strip).find("example.com") != std::string::npos &&
+                    ActiveDoneLoading(strip); }, 15);
+  Check(strip->count() == 3 && strip->active_index() == 2 &&
+            ActiveURL(strip).find("example.com") != std::string::npos,
+        [NSString stringWithFormat:@"typed host opens a third tab (%s)",
+                                   ActiveURL(strip).c_str()]);
+  Spin(0.5);
+  Check([OmniboxText(c) containsString:@"example.com"],
+        [NSString stringWithFormat:@"toolbar shows the active URL (%@)", OmniboxText(c)]);
+  Check(g_saw_loading, @"loading state reached the model");
+  WaitFor(^{ return [RowTitles(c) isEqualToString:StripTitles(strip)]; }, 3);
+  Check([RowTitles(c) isEqualToString:StripTitles(strip)],
+        [NSString stringWithFormat:@"sidebar rows = real tabs with real titles (%@ / %@)",
+                                   RowTitles(c), StripTitles(strip)]);
+  {
+    XNSidebarTabRow* active = nil;
+    for (XNSidebarTabRow* row in TabRows(c)) {
+      if (row.active) active = row;
+    }
+    Check(active == TabRows(c).lastObject, @"active row is the active tab");
+  }
+  Snapshot(w, @"03-three-tabs");
+
+  Note(@"scenario: select");
+  ClickAt(c, CenterInWindow(TabRows(c)[0]));
+  WaitFor(^{ return strip->active_index() == 0; }, 2);
+  Check(strip->active_index() == 0 && ActiveTitle(strip) == "scrolled",
+        [NSString stringWithFormat:@"clicking the first row activates strip tab 0 "
+                                   @"(active %d)", strip->active_index()]);
+  Spin(0.3);
+  Check(![OmniboxText(c) containsString:@"example.com"],
+        [NSString stringWithFormat:@"toolbar follows the active tab (%@)", OmniboxText(c)]);
+  ClickAt(c, CenterInWindow(TabRows(c)[1]));
+  WaitFor(^{ return strip->active_index() == 1; }, 2);
+  Check(strip->active_index() == 1, @"clicking the second row activates strip tab 1");
+  chrome::ExecuteCommand(b, IDC_SELECT_NEXT_TAB);
+  Spin(0.2);
+  Check(strip->active_index() == 2, @"Ctrl+Tab (IDC_SELECT_NEXT_TAB) selects the next tab");
+
+  Note(@"scenario: reorder");
+  {
+    content::WebContents* first = strip->GetWebContentsAt(0);
+    NSArray<XNSidebarTabRow*>* rows = TabRows(c);
+    NSPoint p = CenterInWindow(rows[0]);
+    NSRect last = RectInWindow(rows[2]);
+    NSPoint to = NSMakePoint(NSMidX(last), NSMinY(last) - 2);
+    Send(c, MouseEvent(w, NSEventTypeLeftMouseDown, p));
+    for (int i = 1; i <= 8; ++i) {
+      CGFloat f = i / 8.0;
+      Send(c, MouseEvent(w, NSEventTypeLeftMouseDragged,
+                         NSMakePoint(p.x + (to.x - p.x) * f,
+                                     p.y + (to.y - p.y) * f)));
+      Spin(0.02);
+    }
+    Check(c.sidebar.tabDragActive, @"dragging a row starts a tab drag");
+    Spin(0.15);
+    Send(c, MouseEvent(w, NSEventTypeLeftMouseUp, to));
+    Spin(0.6);
+    Check(strip->GetIndexOfWebContents(first) == 2,
+          [NSString stringWithFormat:@"drop below the last row moves the tab to strip "
+                                     @"index 2 (now %d: %@)",
+                                     strip->GetIndexOfWebContents(first),
+                                     StripTitles(strip)]);
+    Check([RowTitles(c) isEqualToString:StripTitles(strip)],
+          @"sidebar order matches the strip after the move");
+    content::WebContents* moved = strip->GetWebContentsAt(2);
+    [model moveTabAtIndex:2 toIndex:0];
+    Spin(0.2);
+    Check(strip->GetIndexOfWebContents(moved) == 0,
+          @"model moveTabAtIndex moves it back to strip index 0");
+  }
+
+  Note(@"scenario: back / forward / reload");
+  {
+    // Active: example.com (index 2 after the moves). Navigate it to a page.
+    strip->ActivateTabAt(2);
+    Spin(0.2);
+    std::string start = ActiveURL(strip);
+    CommandBarOpen(c, b, IDC_FOCUS_LOCATION, PageURL(@"Charlie", @"mistyrose"));
+    WaitFor(^{ return ActiveTitle(strip) == "Charlie"; }, 10);
+    Spin(0.3);
+    Check(strip->count() == 3 && ActiveTitle(strip) == "Charlie" && model.activeTab.canGoBack,
+          @"Cmd+L navigation keeps the tab count, back enabled");
+    NSButton* back = ButtonWithToolTip(c.toolbar, @"Back");
+    NSButton* forward = ButtonWithToolTip(c.toolbar, @"Forward");
+    Check(back && back.enabled, @"toolbar back button enabled");
+    if (back) {
+      ClickAt(c, CenterInWindow(back));
+    }
+    WaitFor(^{ return ActiveURL(strip) == start && ActiveDoneLoading(strip); }, 10);
+    Check(ActiveURL(strip) == start,
+          [NSString stringWithFormat:@"Back returns to %s (%s)", start.c_str(),
+                                     ActiveURL(strip).c_str()]);
+    Spin(0.3);
+    Check(forward && forward.enabled, @"forward enabled after back");
+    if (forward) {
+      ClickAt(c, CenterInWindow(forward));
+    }
+    WaitFor(^{ return ActiveTitle(strip) == "Charlie"; }, 10);
+    Check(ActiveTitle(strip) == "Charlie",
+          [NSString stringWithFormat:@"Forward goes forward again (%s, can %d, "
+                                     @"button %d)",
+                                     ActiveURL(strip).c_str(),
+                                     strip->GetActiveWebContents()
+                                         ->GetController()
+                                         .CanGoForward(),
+                                     forward.enabled]);
+    if (back) {
+      ClickAt(c, CenterInWindow(back));
+    }
+    WaitFor(^{ return ActiveURL(strip) == start && ActiveDoneLoading(strip); }, 10);
+    Spin(0.3);
+    g_saw_loading = NO;
+    content::WebContents* contents = strip->GetActiveWebContents();
+    base::Time (^stamp)(void) = ^{
+      content::NavigationEntry* entry =
+          contents->GetController().GetLastCommittedEntry();
+      return entry ? entry->GetTimestamp() : base::Time();
+    };
+    const base::Time before = stamp();
+    NSButton* reload = ButtonWithToolTip(c.toolbar, @"Reload");
+    if (reload) {
+      ClickAt(c, CenterInWindow(reload));
+      WaitFor(^{ return stamp() != before && !contents->IsLoading(); }, 10);
+    }
+    Note([NSString stringWithFormat:@"reload: button %d enabled %d url %s",
+                                    reload != nil, reload.enabled,
+                                    ActiveURL(strip).c_str()]);
+    Check(reload && stamp() != before,
+          @"toolbar reload reloads the page (WebContents loaded again)");
+  }
+
+  Note(@"scenario: close");
+  {
+    int before = strip->count();
+    content::WebContents* active = strip->GetActiveWebContents();
+    XNSidebarTabRow* activeRow = nil;
+    for (XNSidebarTabRow* row in TabRows(c)) {
+      if (row.active) activeRow = row;
+    }
+    NSButton* close = activeRow ? ButtonWithAction(activeRow, @selector(closeClicked:))
+                                : nil;
+    Check(close && !close.hiddenOrHasHiddenAncestor, @"active row shows its close button");
+    if (close) {
+      ClickAt(c, CenterInWindow(close));
+    }
+    WaitFor(^{ return strip->count() == before - 1; }, 3);
+    Check(strip->count() == before - 1 &&
+              strip->GetIndexOfWebContents(active) == TabStripModel::kNoTab,
+          [NSString stringWithFormat:@"row close button closes the real tab (%d -> %d)",
+                                     before, strip->count()]);
+    Spin(0.3);
+    Check(TabRows(c).count == (NSUInteger)strip->count(), @"sidebar drops the row");
+    chrome::ExecuteCommand(b, IDC_CLOSE_TAB);
+    WaitFor(^{ return strip->count() == before - 2; }, 3);
+    Check(strip->count() == before - 2, @"Cmd+W (IDC_CLOSE_TAB) closes the active tab");
+    Spin(0.3);
+    Check(TabRows(c).count == 1, @"one row left");
+  }
+
+  Note(@"scenario: glass");
+  {
+    Class glass = NSClassFromString(@"NSGlassEffectView");
+    Check(!glass || ViewsOfClass(c.toolbar, glass).count + ViewsOfClass(c.sidebar, glass).count > 0,
+          @"toolbar / sidebar use NSGlassEffectView (macOS 26+)");
+    Snapshot(w, @"04-glass");
+  }
+
+  Note(@"scenario: second window");
+  {
+    chrome::ExecuteCommand(b, IDC_NEW_WINDOW);
+    WaitFor(^{ return XenonWindow::All().size() == 2; }, 10);
+    Check(XenonWindow::All().size() == 2, @"Cmd+N window gets its own Xenon");
+    XenonWindow* other = nullptr;
+    for (XenonWindow* x : XenonWindow::All()) {
+      if (x != xw) other = x;
+    }
+    if (other) {
+      XNBrowserWindowController* c2 = other->controller();
+      Spin(1.5);
+      Check(c2.attached && c2.window != w && c2.sidebar.window == c2.window &&
+                other->browser()->GetTabStripModel()->count() == 1,
+            @"second window: Xenon attached, one tab");
+      Check(TabRows(c2).count == 1 && TabRows(c).count == 1,
+            @"each window lists only its own tabs");
+      Snapshot(c2.window, @"05-second-window");
+      chrome::ExecuteCommand(other->browser(), IDC_CLOSE_WINDOW);
+      WaitFor(^{ return XenonWindow::All().size() == 1; }, 10);
+      Spin(1);
+      Check(XenonWindow::All().size() == 1, @"closing the second window detaches its Xenon");
+    }
+    Check(c.sidebar.window == w && TabRows(c).count == 1,
+          @"first window still intact");
+  }
+
+  Check(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier !=
+            getpid(),
+        @"never became the frontmost app");
+  fprintf(stderr, "XENON-SELFTEST # %d assertions, %d failed\n", g_count,
+          g_failures);
+  fflush(stderr);
+}
+
+void RunAndQuit() {
+  RunSelfTest();
+  // Quit through the normal path (exercises Xenon teardown on exit).
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce([] {
+        std::vector<XenonWindow*> all = XenonWindow::All();
+        if (!all.empty()) {
+          chrome::ExecuteCommand(all.front()->browser(), IDC_EXIT);
+        }
+      }),
+      base::Seconds(1));
+}
+
+}  // namespace
+
+void MaybeStartSelfTest() {
+  static bool started = false;
+  const base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
+  if (started || !cl->HasSwitch(kSwitch)) {
+    return;
+  }
+  started = true;
+  std::string out = cl->GetSwitchValueASCII(kSwitch);
+  if (!out.empty()) {
+    g_out_dir = base::SysUTF8ToNSString(out);
+  }
+  DisableActivation();
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce(&RunAndQuit), base::Seconds(2));
+}
+
+}  // namespace xenon

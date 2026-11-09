@@ -20,6 +20,8 @@ source_set("chromium") {
     "xn_chromium_browser_model.mm",
     "xn_chromium_window.h",
     "xn_chromium_window.mm",
+    "xn_selftest.h",
+    "xn_selftest.mm",
   ]
   deps = [
     "//base",
@@ -32,6 +34,7 @@ source_set("chromium") {
     "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/views/frame:browser_view_layout_delegate",
+    "//chrome/browser/ui/views/frame:contents_container_outline",
     "//chrome/browser/ui/views/frame:browser_view_layout_impl",
     "//chrome/browser/ui/views/frame:multi_contents_view",
     "//chrome/browser/ui/views/frame:vertical_tab_strip_background_blur_backdrop",
@@ -46,5 +49,8 @@ source_set("chromium") {
     "//ui/views",
     "//url",
   ]
-  frameworks = [ "AppKit.framework" ]
+  frameworks = [
+    "AppKit.framework",
+    "CoreGraphics.framework",
+  ]
 }
