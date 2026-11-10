@@ -122,6 +122,11 @@ gfx::Insets XenonWindow::GetContentsInsets() const {
                      : DefaultContentsInsets();
 }
 
+float XenonWindow::GetContentsCornerRadius() const {
+  return controller_ ? controller_.chromeCornerRadius
+                     : kDefaultContentsCornerRadius;
+}
+
 // static
 gfx::Insets XenonWindow::DefaultContentsInsets() {
   return ToInsets(NSEdgeInsetsMake(kXNChromeInset + kXNToolbarHeight,

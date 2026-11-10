@@ -46,11 +46,15 @@ class XenonWindow : public views::WidgetObserver {
   BrowserWindowInterface* browser() const { return browser_; }
   XNBrowserWindowController* controller() const { return controller_; }
   XNChromiumBrowserModel* model() const { return model_; }
+  views::View* browser_view() const { return browser_view_; }
 
   // Insets of the web contents area from the window's content edges (DIPs).
   gfx::Insets GetContentsInsets() const;
   // Before attaching: docked sidebar, Xenon's standard insets.
   static gfx::Insets DefaultContentsInsets();
+  // Radius of the page's bottom corners (= the backdrop hole's), DIPs.
+  float GetContentsCornerRadius() const;
+  static constexpr float kDefaultContentsCornerRadius = 12;
 
   // See xenon::HandleBrowserCommand().
   bool HandleCommand(int command_id);

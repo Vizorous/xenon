@@ -35,6 +35,12 @@ std::unique_ptr<BrowserViewLayout> MaybeCreateBrowserViewLayout(
 // opens the command bar, Cmd+W / Ctrl+Tab stay within the current space...).
 bool HandleBrowserCommand(BrowserWindowInterface* browser, int command_id);
 
+// Hook in MultiContentsView::ShouldUseRoundedFrame(). True when Xenon draws
+// the web contents frame itself: Helium's rounded frame (margin, outline ring,
+// rounded top corners) is off, and the Xenon layout sets the contents radii
+// (square top under the toolbar strip, rounded bottom).
+bool OwnsContentsFrame();
+
 }  // namespace xenon
 
 #endif  // CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XENON_HOOKS_H_

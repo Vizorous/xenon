@@ -34,6 +34,9 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/frame/multi_contents_view.h"
+#include "ui/gfx/geometry/rounded_corners_f.h"
+#include "ui/views/view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
@@ -432,6 +435,165 @@ void SnapshotAppearances(NSWindow* w, NSString* name) {
   Snapshot(w, [name stringByAppendingString:@"-dark"]);
   NSApp.appearance = saved;
   Spin(0.2);
+}
+
+// Colour of the window snapshot at |p| (window coordinates, y up).
+struct Pixel {
+  int r = -1, g = -1, b = -1;
+  bool Near(const Pixel& o, int tolerance = 6) const {
+    return r >= 0 && o.r >= 0 && std::abs(r - o.r) <= tolerance &&
+           std::abs(g - o.g) <= tolerance && std::abs(b - o.b) <= tolerance;
+  }
+  NSString* String() const {
+    return [NSString stringWithFormat:@"#%02x%02x%02x", r, g, b];
+  }
+};
+
+Pixel PixelAt(NSBitmapImageRep* rep, NSWindow* w, NSPoint p) {
+  Pixel px;
+  if (!rep) {
+    return px;
+  }
+  const CGFloat scale = rep.pixelsWide / NSWidth(w.frame);
+  NSInteger x = std::lround(p.x * scale);
+  NSInteger y = std::lround((NSHeight(w.frame) - p.y) * scale);
+  if (x < 0 || y < 0 || x >= rep.pixelsWide || y >= rep.pixelsHigh) {
+    return px;
+  }
+  NSColor* color = [[rep colorAtX:x y:y]
+      colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  px.r = std::lround(color.redComponent * 255);
+  px.g = std::lround(color.greenComponent * 255);
+  px.b = std::lround(color.blueComponent * 255);
+  return px;
+}
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#pragma clang diagnostic ignored "-Wunguarded-availability"
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+NSBitmapImageRep* WindowImage(NSWindow* w) {
+  CGImageRef image = CGWindowListCreateImage(
+      CGRectNull, kCGWindowListOptionIncludingWindow,
+      (CGWindowID)w.windowNumber, kCGWindowImageBoundsIgnoreFraming);
+  if (!image) {
+    return nil;
+  }
+  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
+  CGImageRelease(image);
+  return rep;
+}
+#pragma clang diagnostic pop
+
+// A page reporting its CSS viewport in its title ("vp<width>x<height>").
+NSString* ViewportPageURL() {
+  return @"data:text/html,<title>vp</title><body%20style='margin:0;height:"
+         @"5000px;background:white'><script>f=()=>{document.title='vp'+"
+         @"innerWidth+'x'+innerHeight};onresize=f;f()</script>";
+}
+
+// Chromium's own page frame under Xenon: Helium's rounded frame is off
+// and the page's corners are square on top, the hole's radius at the bottom.
+MultiContentsView* FindMultiContentsView(views::View* view) {
+  if (auto* mcv = views::AsViewClass<MultiContentsView>(view)) {
+    return mcv;
+  }
+  for (views::View* child : view->children()) {
+    if (auto* mcv = FindMultiContentsView(child)) {
+      return mcv;
+    }
+  }
+  return nullptr;
+}
+
+// The page geometry contract: Chromium's contents view exactly fills
+// Xenon's page rect (below the strip, down to the window inset), the
+// page's CSS viewport is that size (so the bottom of a scrolled page is
+// visible), and the backdrop hole has that rect with a square top and
+// rounded bottom corners (checked on a light window snapshot, where the
+// backdrop and the hole differ).
+void CheckPageGeometry(XenonWindow* xw,
+                       TabStripModel* strip,
+                       NSString* label) {
+  XNBrowserWindowController* c = xw->controller();
+  NSWindow* w = c.window;
+  [w.contentView.superview layoutSubtreeIfNeeded];
+  Spin(0.4);
+  const NSRect page = PageRect(w);
+  const NSRect hole = RectInWindow(c.webContentsContainer.superview);
+  const NSRect bar = RectInWindow(c.toolbar);
+  const NSRect root = RectInWindow(c.sidebar.superview);
+  auto near = [](CGFloat a, CGFloat b) { return std::fabs(a - b) <= 1; };
+  Check(NSWidth(page) > 0 && near(NSMinX(page), NSMinX(hole)) &&
+            near(NSMaxX(page), NSMaxX(hole)) &&
+            near(NSMinY(page), NSMinY(hole)) && near(NSMaxY(page), NSMaxY(hole)),
+        [NSString stringWithFormat:@"%@: contents view = page rect (contents %@, "
+                                   @"page %@)",
+                                   label, RectString(page), RectString(hole)]);
+  Check(near(NSMaxY(page), NSMinY(bar)) &&
+            near(NSMinY(page), NSMinY(root) + kXNChromeInset) &&
+            near(NSMaxX(page), NSMaxX(root) - kXNChromeInset),
+        [NSString stringWithFormat:@"%@: contents top = strip bottom (%g / %g), "
+                                   @"bottom = window inset (%g)",
+                                   label, NSMaxY(page), NSMinY(bar),
+                                   NSMinY(page) - NSMinY(root)]);
+  NSString* viewport =
+      [NSString stringWithFormat:@"vp%dx%d", (int)std::lround(NSWidth(hole)),
+                                 (int)std::lround(NSHeight(hole))];
+  if (ActiveTitle(strip).rfind("vp", 0) == 0) {
+    WaitFor(^{ return ActiveTitle(strip) == viewport.UTF8String; }, 3);
+    Check(ActiveTitle(strip) == viewport.UTF8String,
+          [NSString stringWithFormat:@"%@: CSS viewport = page rect (%s, want %@)",
+                                     label, ActiveTitle(strip).c_str(), viewport]);
+  }
+
+  if (xw) {
+    MultiContentsView* mcv = FindMultiContentsView(xw->browser_view());
+    const float r = xw->GetContentsCornerRadius();
+    Check(mcv && !mcv->ShouldUseRoundedFrame() &&
+              mcv->GetBackgroundRadii() == gfx::RoundedCornersF(0, 0, r, r),
+          [NSString stringWithFormat:@"%@: Chromium's page corners: square top, "
+                                     @"r=%g bottom, no Helium rounded frame (%s)",
+                                     label, r,
+                                     mcv ? mcv->GetBackgroundRadii().ToString().c_str()
+                                         : "no MultiContentsView"]);
+  }
+
+  NSAppearance* saved = NSApp.appearance;
+  NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+  Spin(0.4);
+  NSBitmapImageRep* rep = WindowImage(w);
+  NSApp.appearance = saved;
+  const Pixel inside = PixelAt(rep, w, NSMakePoint(NSMidX(hole), NSMidY(hole)));
+  const Pixel bottomEdge =
+      PixelAt(rep, w, NSMakePoint(NSMidX(hole), NSMinY(hole) + 1.5));
+  const Pixel belowHole =
+      PixelAt(rep, w, NSMakePoint(NSMidX(hole), NSMinY(hole) - 2.5));
+  const Pixel topEdge =
+      PixelAt(rep, w, NSMakePoint(NSMidX(hole), NSMaxY(hole) - 1.5));
+  const Pixel topLeft =
+      PixelAt(rep, w, NSMakePoint(NSMinX(hole) + 1, NSMaxY(hole) - 1));
+  const Pixel topRight =
+      PixelAt(rep, w, NSMakePoint(NSMaxX(hole) - 1, NSMaxY(hole) - 1));
+  const Pixel bottomLeft =
+      PixelAt(rep, w, NSMakePoint(NSMinX(hole) + 1, NSMinY(hole) + 1));
+  const Pixel bottomRight =
+      PixelAt(rep, w, NSMakePoint(NSMaxX(hole) - 1, NSMinY(hole) + 1));
+  Note([NSString stringWithFormat:@"%@ pixels: inside %@ bottom edge %@ below %@ "
+                                  @"top edge %@ corners TL %@ TR %@ BL %@ BR %@",
+                                  label, inside.String(), bottomEdge.String(),
+                                  belowHole.String(), topEdge.String(),
+                                  topLeft.String(), topRight.String(),
+                                  bottomLeft.String(), bottomRight.String()]);
+  Check(bottomEdge.Near(inside) && !belowHole.Near(inside),
+        [NSString stringWithFormat:@"%@: hole reaches the page bottom, not past it",
+                                   label]);
+  Check(topEdge.Near(inside), [NSString stringWithFormat:
+                                  @"%@: hole starts right under the strip", label]);
+  Check(topLeft.Near(inside) && topRight.Near(inside),
+        [NSString stringWithFormat:@"%@: hole top corners are square", label]);
+  Check(!bottomLeft.Near(inside) && !bottomRight.Near(inside),
+        [NSString stringWithFormat:@"%@: hole bottom corners are rounded", label]);
 }
 
 // Toolbar strip: page info, extensions, downloads, bookmarks against real
@@ -1039,6 +1201,35 @@ void RunSelfTest() {
     Check(NSHeight(tr) >= 21 && NSHeight(tr) <= 24 && NSWidth(tr) >= 26,
           [NSString stringWithFormat:@"toggle pill is %gx%g", NSWidth(tr),
                                      NSHeight(tr)]);
+  }
+
+  Note(@"scenario: page geometry");
+  {
+    CommandBarOpen(c, b, IDC_FOCUS_LOCATION, ViewportPageURL());
+    WaitFor(^{ return ActiveTitle(strip).rfind("vp", 0) == 0 &&
+                      ActiveTitle(strip).size() > 2; }, 10);
+    CheckPageGeometry(xw, strip, @"docked");
+    SnapshotAppearances(w, @"09-geometry-docked");
+    const NSRect frame = w.frame;
+    [w setFrame:NSInsetRect(frame, 70, 50) display:YES];
+    WaitFor(^{ return std::fabs(NSHeight(PageRect(w)) -
+                                NSHeight(RectInWindow(
+                                    c.webContentsContainer.superview))) <= 1 &&
+                      NSHeight(PageRect(w)) < NSHeight(frame) - 150; }, 3);
+    CheckPageGeometry(xw, strip, @"resized");
+    SnapshotAppearances(w, @"09-geometry-resized");
+    ToggleShortcut(c);
+    WaitFor(^{ return NSMinX(PageRect(w)) <= kXNChromeInset + 1; }, 3);
+    Spin(0.4);
+    CheckPageGeometry(xw, strip, @"resized, sidebar hidden");
+    SnapshotAppearances(w, @"09-geometry-hidden");
+    [w setFrame:frame display:YES];
+    WaitFor(^{ return NSWidth(PageRect(w)) > NSWidth(frame) - 20; }, 3);
+    CheckPageGeometry(xw, strip, @"sidebar hidden");
+    ToggleShortcut(c);
+    WaitFor(^{ return NSMinX(PageRect(w)) > kXNChromeInset + 100; }, 3);
+    Spin(0.4);
+    CheckPageGeometry(xw, strip, @"docked again");
   }
 
   Note(@"scenario: second window");

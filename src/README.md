@@ -115,8 +115,15 @@ web contents' radius, square bottom edge flush on the page, whose own top
 corners are square (`XNBoxView.maskedCorners`), so strip + page read as one
 rounded container. The glass is taller than the strip by its radius and
 clipped, which removes its bottom corners and rim. `webContentsInsets.top`
-= 8 + 36, so Chromium's contents start below the strip (the existing layout
-hook, no new hook); the backdrop hole has square top corners.
+= 8 + 36, so Chromium's contents start below the strip and end at the 8pt
+bottom inset. The backdrop hole has square top / rounded bottom corners; its
+mask path is in the view's flipped (y-down) coordinates (a y-up path moves
+the hole up by the strip height and hides the page bottom). Chromium's own
+page corners match: `xenon::OwnsContentsFrame()` turns Helium's rounded frame
+off, and the Xenon layout sets `MultiContentsView` background radii to
+(0, 0, r, r). The self-test checks contents view = page rect (docked,
+resized, sidebar hidden), the CSS viewport size, the radii, and the hole's
+corners / edges on a light window snapshot.
 
 - Security icon: `XNTab.securityState` (Chromium:
   `chrome_security_state::GetSecurityLevel`, refreshed on
@@ -205,10 +212,10 @@ Bridge sources (only in the GN target `chromium/`, never in standalone):
 | `chromium/xn_chromium_services.{h,mm}` | page info, security level, extensions, downloads, bookmarks for the toolbar strip |
 | `chromium/xn_selftest.{h,mm}` | `--xenon-selftest[=<out dir>]`: in-process test against real Chromium tabs |
 
-- Helium's rounded frame / split view inset the page inside
-  MultiContentsView (margin + outline ring). The Xenon layout outsets
-  MultiContentsView by that much, so the page fills the hole exactly and the
-  ring sits under the backdrop.
+- Helium's rounded frame is off under Xenon (hook above). Split view still
+  insets the page inside MultiContentsView (margin + outline ring); the Xenon
+  layout outsets MultiContentsView by that much, so the page fills the hole
+  exactly and the ring sits under the backdrop.
 - Startup windows of a background launch (`open -g`: app not active while
   its first windows are built, within 10s) are made activation-independent
   until on screen, so views does not activate the app and steal focus.
@@ -272,6 +279,7 @@ Everything else is new files in xenon-ui.patch. Each hook is guarded by
 | `chrome/browser/ui/views/frame/layout/browser_view_layout.cc:148` (`BrowserViewLayout::CreateLayout`, `TYPE_NORMAL`) + include at :27 | returns `xenon::MaybeCreateBrowserViewLayout()` when non-null | the one place that decides how a browser window is laid out: contents in Xenon's rect, all chrome hidden (hidden views cannot take focus) | low: a factory switch; Helium patches the layout impls, not this |
 | `chrome/browser/ui/browser_command_controller.cc:706` (`HandleCommandWithDisposition`) + include at :208 | `xenon::HandleBrowserCommand()` first | Cmd+T opens the command bar instead of an NTP, Cmd+L / Cmd+W / Ctrl+Tab act on Xenon (space-scoped); every menu / shortcut / API path funnels here | low: top of a function |
 | `chrome/browser/ui/views/frame/BUILD.gn:2996` (`browser_view_layout_core_impl`) | dep on `//chrome/browser/ui/cocoa/xenon:hooks` | link + buildflag header | low |
+| `chrome/browser/ui/views/frame/multi_contents_view.cc` (`ShouldUseRoundedFrame`) + include, `BUILD.gn` (`multi_contents_view_impl`) dep | returns false when `xenon::OwnsContentsFrame()` | Helium's rounded frame rounds the page's top corners and adds a margin / ring; Xenon frames the page itself (square top under the strip) | low: top of a function |
 | `chrome/browser/ui/BUILD.gn:681` (`browser_command_controller_impl`) | same dep | same | low |
 
 `:hooks` is a group: the buildflag header, plus the bridge when enabled. The

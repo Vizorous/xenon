@@ -20,6 +20,7 @@
 #include "chrome/browser/ui/views/side_panel/side_panel.h"
 #include "chrome/browser/ui/views/side_panel/side_panel_animation_content_view.h"
 #include "chrome/browser/ui/views/tabs/organizer/organizer_tray_view.h"
+#include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/gfx/native_ui_types.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
@@ -37,29 +38,21 @@ constexpr int kMinContentsSize = 1;
 // Mirrors ContentsContainerView's split view padding (not exported).
 constexpr int kSplitViewContentPadding = 2;
 
-// How far MultiContentsView insets the page from its own bounds with
-// Helium's rounded frame / split view (the frame background, margin and
-// outline ring). Xenon's hole already rounds and frames the page, so the
+// How far MultiContentsView insets the page from its own bounds in split
+// view (margin + outline ring). Xenon's hole already frames the page, so the
 // MultiContentsView is outset by this much and the ring falls outside the
-// hole, under the backdrop. Defaults of MultiContentsView, which the Xenon
-// layout never changes (no top / side chrome attached, default split view
-// insets).
+// hole, under the backdrop. Helium's single-page rounded frame is off under
+// Xenon (xenon::OwnsContentsFrame()), so a single page needs no outset.
 gfx::Insets ContentsFrameInsets(const views::View* view) {
   const auto* mcv = views::AsViewClass<MultiContentsView>(view);
-  if (!mcv) {
+  if (!mcv || !mcv->IsInSplitView()) {
     return gfx::Insets();
   }
   constexpr int kInset = MultiContentsView::kSplitViewContentInset;
   constexpr int kOutline = ContentsContainerOutline::kThickness;
-  if (mcv->IsInSplitView()) {
-    constexpr int kBorder = kSplitViewContentPadding + kOutline;
-    return gfx::Insets::TLBR(kBorder, kInset + kBorder, kInset + kBorder,
-                             kInset + kBorder);
-  }
-  if (mcv->ShouldUseRoundedFrame()) {
-    return gfx::Insets(kInset + kOutline);
-  }
-  return gfx::Insets();
+  constexpr int kBorder = kSplitViewContentPadding + kOutline;
+  return gfx::Insets::TLBR(kBorder, kInset + kBorder, kInset + kBorder,
+                           kInset + kBorder);
 }
 
 }  // namespace
@@ -79,6 +72,10 @@ std::unique_ptr<BrowserViewLayout> MaybeCreateBrowserViewLayout(
   }
   return std::make_unique<XenonBrowserViewLayout>(std::move(delegate),
                                                   std::move(views), browser);
+}
+
+bool OwnsContentsFrame() {
+  return IsEnabled();
 }
 
 bool HandleBrowserCommand(BrowserWindowInterface* browser, int command_id) {
@@ -103,9 +100,24 @@ gfx::Size XenonBrowserViewLayout::GetMinimumSize(
 
 void XenonBrowserViewLayout::DoPreLayoutComputations(
     const BrowserLayoutParams& params) {
-  if (window_) {
-    return;
+  if (!window_) {
+    AttachXenonWindow();
   }
+  // The page's own corners (Helium's rounded frame is off, see
+  // xenon::OwnsContentsFrame()): square top, flush under the toolbar strip;
+  // bottom at the hole's radius. Same shape as the backdrop hole.
+  if (auto* mcv = views::AsViewClass<MultiContentsView>(
+          views().multi_contents_view)) {
+    const float r = window_ ? window_->GetContentsCornerRadius()
+                            : XenonWindow::kDefaultContentsCornerRadius;
+    const gfx::RoundedCornersF radii(0, 0, r, r);
+    if (mcv->GetBackgroundRadii() != radii) {
+      mcv->SetBackgroundRadii(radii);
+    }
+  }
+}
+
+void XenonBrowserViewLayout::AttachXenonWindow() {
   views::View* const browser_view = views().browser_view;
   views::Widget* const widget = browser_view ? browser_view->GetWidget() : nullptr;
   if (!widget) {

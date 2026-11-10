@@ -46,6 +46,8 @@ class XenonBrowserViewLayout : public BrowserViewLayoutImpl {
   void DoPreLayoutComputations(const BrowserLayoutParams& params) override;
 
  private:
+  // Attaches Xenon to the window once the widget has an NSWindow.
+  void AttachXenonWindow();
   // Xenon's web contents rect, in BrowserView coordinates.
   gfx::Rect GetContentsBounds() const;
 

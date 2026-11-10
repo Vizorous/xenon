@@ -48,6 +48,14 @@
      "//chrome/browser/ui:ui_features",
      "//chrome/browser/ui/browser_window",
      "//chrome/browser/ui/views/exclusive_access",
+@@ -3330,6 +3331,7 @@
+     "//chrome/browser:browser_public_dependencies",
+   ]
+   deps = [
++    "//chrome/browser/ui/cocoa/xenon:hooks",  # Xenon
+     ":browser_view_header",
+     ":contents_container_view",
+     ":contents_separator",
 --- a/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
 @@ -24,6 +24,12 @@
@@ -77,3 +85,32 @@
          return std::make_unique<BrowserViewTabbedLayoutImpl>(
              std::move(delegate), std::move(views));
        case BrowserWindowInterface::Type::TYPE_APP:
+--- a/chrome/browser/ui/views/frame/multi_contents_view.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
+@@ -56,6 +56,12 @@
+ #include "chrome/browser/ui/fullscreen_util_mac.h"
+ #endif
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_hooks.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_hooks.h"
++#endif
++
+ namespace {
+ constexpr int kSnapDistance = 15;
+ constexpr float kZenTopChromeAttachedThreshold = 0.5f;
+@@ -882,6 +888,13 @@
+ }
+ 
+ bool MultiContentsView::ShouldUseRoundedFrame() const {
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: Xenon frames the page itself (square top under its toolbar
++  // strip, rounded bottom); no Helium margin, outline or corners.
++  if (xenon::OwnsContentsFrame()) {
++    return false;
++  }
++#endif
+ #if BUILDFLAG(IS_MAC)
+   const bool is_fullscreen =
+       fullscreen_utils::IsInContentFullscreen(browser_view_->browser());

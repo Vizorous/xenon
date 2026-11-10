@@ -1288,6 +1288,40 @@ void TestToolbarStrip(void) {
   XNBoxView* webBox = (XNBoxView*)c.webContentsContainer.superview;
   Check(webBox.maskedCorners == (kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner),
         @"page rounds only its bottom corners (joined to the strip)");
+  {
+    // Rendered corners (maskedCorners alone can be flipped): sample each
+    // page corner 1pt inside against a point 24pt further along the same
+    // edge. Square top = same colour; rounded bottom = the corner shows what
+    // is behind the page.
+    Layout(w);
+    Spin(0.4);
+    CGImageRef image = CaptureWindow(w);
+    NSBitmapImageRep* rep = image ? [[NSBitmapImageRep alloc] initWithCGImage:image] : nil;
+    if (image) {
+      CGImageRelease(image);
+    }
+    const CGFloat scale = rep ? rep.pixelsWide / NSWidth(w.contentView.bounds) : 1;
+    const CGFloat height = NSHeight(w.contentView.bounds);
+    NSColor* (^at)(CGFloat, CGFloat) = ^NSColor*(CGFloat x, CGFloat y) {
+      return [[rep colorAtX:lround(x * scale) y:lround((height - y) * scale)]
+          colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    };
+    BOOL (^same)(NSColor*, NSColor*) = ^BOOL(NSColor* a, NSColor* b) {
+      return a && b && fabs(a.redComponent - b.redComponent) < 0.03 &&
+             fabs(a.greenComponent - b.greenComponent) < 0.03 &&
+             fabs(a.blueComponent - b.blueComponent) < 0.03;
+    };
+    const CGFloat x0 = NSMinX(page) + 1, x1 = NSMaxX(page) - 1;
+    const CGFloat top = NSMaxY(page) - 1, bottom = NSMinY(page) + 1;
+    Check(rep && same(at(x0, top), at(x0 + 24, top)) && same(at(x1, top), at(x1 - 24, top)),
+          @"page container's top corners are square (rendered)");
+    Check(rep && !same(at(x0, bottom), at(x0 + 24, bottom)) &&
+              !same(at(x1, bottom), at(x1 - 24, bottom)),
+          @"page container's bottom corners are rounded (rendered)");
+    Check(same(at(NSMidX(page), top), at(NSMidX(page) + 24, top)) &&
+              same(at(NSMidX(page), bottom), at(NSMidX(page) + 24, bottom)),
+          @"page edges are continuous (sampling sanity)");
+  }
   Class glass = NSClassFromString(@"NSGlassEffectView");
   Check(!glass || ViewsOfClass(c.toolbar, glass).count > 0, @"strip is Liquid Glass");
   for (NSView* v in @[ c.toolbar.omnibox, c.toolbar.puzzleButton, c.toolbar.downloadsButton ]) {

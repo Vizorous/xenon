@@ -223,18 +223,20 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   CGMutablePathRef path = CGPathCreateMutable();
   CGPathAddRect(path, nullptr, self.layer.bounds);
   if (!NSIsEmptyRect(_holeRect)) {
-    // The layer is not flipped; the view is.
-    CGRect hole = NSRectToCGRect(_holeRect);
-    hole.origin.y = NSHeight(self.bounds) - NSMaxY(_holeRect);
-    CGFloat r = std::min<CGFloat>(
+    // The mask path is in the view's own (flipped, y down) coordinates, like
+    // the sublayers of a flipped view. Converting it to y-up moved the hole
+    // up by the toolbar strip height (top and bottom insets differ), hiding
+    // the bottom of the page under the backdrop.
+    const CGRect hole = NSRectToCGRect(_holeRect);
+    const CGFloat r = std::min<CGFloat>(
         _holeRadius, std::min(hole.size.width, hole.size.height) / 2);
-    // Layer space: minY is the bottom. Rounded bottom, square top.
-    CGFloat x0 = CGRectGetMinX(hole), x1 = CGRectGetMaxX(hole);
-    CGFloat y0 = CGRectGetMinY(hole), y1 = CGRectGetMaxY(hole);
-    CGPathMoveToPoint(path, nullptr, x0, y1);
-    CGPathAddLineToPoint(path, nullptr, x1, y1);
-    CGPathAddArcToPoint(path, nullptr, x1, y0, x1 - r, y0, r);
-    CGPathAddArcToPoint(path, nullptr, x0, y0, x0, y0 + r, r);
+    // Square top (flush under the strip), rounded bottom.
+    const CGFloat x0 = CGRectGetMinX(hole), x1 = CGRectGetMaxX(hole);
+    const CGFloat top = CGRectGetMinY(hole), bottom = CGRectGetMaxY(hole);
+    CGPathMoveToPoint(path, nullptr, x0, top);
+    CGPathAddLineToPoint(path, nullptr, x1, top);
+    CGPathAddArcToPoint(path, nullptr, x1, bottom, x1 - r, bottom, r);
+    CGPathAddArcToPoint(path, nullptr, x0, bottom, x0, bottom - r, r);
     CGPathCloseSubpath(path);
   }
   _mask.path = path;
