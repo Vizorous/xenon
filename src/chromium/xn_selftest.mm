@@ -55,6 +55,11 @@
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/common/page_type.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/common/isolated_world_ids.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "ui/base/base_window.h"
+#include "base/files/file_util.h"
 #include "ui/gfx/mac/coordinate_conversion.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/widget/widget.h"
@@ -85,13 +90,20 @@ constexpr char kFaviconSwitch[] = "xenon-selftest-favicon-url";
 // Base URL (http://host:port/) serving ac-{quokka,narwhal,pangolin,wombat}.html
 // for the autocomplete scenario.
 constexpr char kAutocompleteSwitch[] = "xenon-selftest-autocomplete-base";
+// Base URL (http://host:port/) serving xn-popup.html (any page with a
+// <title>XNPopup</title>) for the windows / app scenarios. Optional: without
+// it the popup is about:blank filled in by script.
+constexpr char kPageBaseSwitch[] = "xenon-selftest-page-base";
 
 int g_count = 0;
 int g_failures = 0;
 NSString* g_out_dir = @"/tmp/xenon-selftest";
 // `--xenon-selftest=<scenario>`: persist-1 / persist-2 / persist-3 /
-// favorites run only that scenario (empty: the full self-test).
+// favorites / windows / app run only that scenario (empty: the full
+// self-test).
 std::string g_scenario;
+NSDate* g_start = nil;
+NSArray<NSString*>* NewCrashReports();
 BOOL g_saw_loading = NO;
 
 void Check(bool ok, NSString* name) {
@@ -125,6 +137,18 @@ bool WaitFor(bool (^condition)(void), NSTimeInterval timeout) {
   return true;
 }
 
+IMP g_activate_with_options = nullptr;
+
+// Gives the user's app back the focus after a fullscreen test (AppKit
+// activates the app whose window enters / leaves fullscreen).
+void RestoreFrontmost(NSRunningApplication* app) {
+  if (!app || app.processIdentifier == getpid() || !g_activate_with_options) {
+    return;
+  }
+  reinterpret_cast<BOOL (*)(id, SEL, NSApplicationActivationOptions)>(
+      g_activate_with_options)(app, @selector(activateWithOptions:), 0);
+}
+
 // No activation during the run: the browser must never steal focus from
 // whoever is using the Mac (new windows ask AppKit to activate the app).
 void DisableActivation() {
@@ -146,7 +170,7 @@ void DisableActivation() {
       });
   if (Method m = class_getInstanceMethod(NSRunningApplication.class,
                                          @selector(activateWithOptions:))) {
-    method_setImplementation(m, noopOptions);
+    g_activate_with_options = method_setImplementation(m, noopOptions);
   }
 }
 
@@ -1859,6 +1883,10 @@ void RunSelfTest() {
   RunIconScenarios(xw);
   RunAutocompleteScenarios(xw);
 
+  NSArray* crashes = NewCrashReports();
+  Check(crashes.count == 0,
+        [NSString stringWithFormat:@"no new crash reports (%@)",
+                                   [crashes componentsJoinedByString:@", "]]);
   Check(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier !=
             getpid(),
         @"never became the frontmost app");
@@ -2348,6 +2376,719 @@ void RunFavorites() {
   Spin(0.5);
 }
 
+#pragma mark Window types and fullscreen
+
+std::string PageBase() {
+  return base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+      kPageBaseSwitch);
+}
+
+void RunJS(content::WebContents* contents, NSString* js, bool gesture) {
+  if (!contents) {
+    return;
+  }
+  content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
+  const std::u16string script = base::SysNSStringToUTF16(js);
+  if (gesture) {
+    // A real user activation, as Chromium's own fullscreen / popup tests do.
+    frame->ExecuteJavaScriptWithUserGestureForTests(
+        script, base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
+  } else {
+    frame->ExecuteJavaScriptForTests(script, base::NullCallback(),
+                                     content::ISOLATED_WORLD_ID_GLOBAL);
+  }
+}
+
+NSWindow* WindowOf(BrowserWindowInterface* b) {
+  ui::BaseWindow* window = b ? b->GetWindow() : nullptr;
+  return window ? window->GetNativeWindow().GetNativeNSWindow() : nil;
+}
+
+BrowserWindowInterface* BrowserOfType(BrowserWindowInterface::Type type) {
+  for (BrowserWindowInterface* b : GetAllBrowserWindowInterfaces()) {
+    if (b->GetType() == type) {
+      return b;
+    }
+  }
+  return nullptr;
+}
+
+XenonWindow* XenonWindowWhere(bool (^predicate)(XenonWindow* xw)) {
+  for (XenonWindow* xw : XenonWindow::All()) {
+    if (predicate(xw)) {
+      return xw;
+    }
+  }
+  return nullptr;
+}
+
+// No Xenon chrome in |w|: no Xenon host view in its frame view, no Xenon
+// window registered for |b|, and Chromium's page is visible in it.
+void CheckNoXenon(BrowserWindowInterface* b, NSString* label) {
+  NSWindow* w = WindowOf(b);
+  NSView* frame = w.contentView.superview;
+  bool hasHost = false;
+  for (NSView* v in frame.subviews) {
+    hasHost |= [NSStringFromClass(v.class) hasPrefix:@"XN"];
+  }
+  Check(w && !XenonWindow::FromBrowser(b) && !hasHost &&
+            ViewsOfClass(frame, XNSidebarView.class).count == 0,
+        [NSString stringWithFormat:@"%@: no Xenon chrome (Chromium's own frame)",
+                                   label]);
+  NSRect page = PageRect(w);
+  Check(NSWidth(page) > 100 && NSHeight(page) > 100 &&
+            std::fabs(NSWidth(page) - NSWidth(w.contentView.bounds)) <= 1,
+        [NSString stringWithFormat:@"%@: page visible, full window width "
+                                   @"(page %@, window %@)",
+                                   label, RectString(page),
+                                   RectString(w.contentView.bounds)]);
+}
+
+NSData* FileBytes(NSString* path) {
+  return [NSData dataWithContentsOfFile:path] ?: [NSData data];
+}
+
+// Crash reports written since the self-test started (any Helium process).
+NSArray<NSString*>* NewCrashReports() {
+  NSMutableArray* found = [NSMutableArray array];
+  NSString* dir = [NSHomeDirectory()
+      stringByAppendingPathComponent:@"Library/Logs/DiagnosticReports"];
+  for (NSString* name in [NSFileManager.defaultManager
+           contentsOfDirectoryAtPath:dir
+                               error:nil]) {
+    if (![name hasPrefix:@"Helium"]) {
+      continue;
+    }
+    NSDictionary* attrs = [NSFileManager.defaultManager
+        attributesOfItemAtPath:[dir stringByAppendingPathComponent:name]
+                         error:nil];
+    if ([attrs.fileModificationDate compare:g_start] == NSOrderedDescending) {
+      [found addObject:name];
+    }
+  }
+  return found;
+}
+
+// Cmd+1...9, Ctrl+Tab / Ctrl+Shift+Tab: sidebar order of the current space
+// (pinned, then unpinned); a favorite's hidden page in the strip never counts.
+void RunTabNumberScenario(Env& e) {
+  Note(@"scenario: Cmd+1...9 / Ctrl+Tab follow the sidebar");
+  ResetXenon(e);
+  id<XNBrowserModelProtocol> model = e.model;
+  TabStripModel* strip = e.strip;
+  [model navigateActiveTabTo:PageURL(@"N0", @"white")];
+  WaitFor(^{ return ActiveTitle(strip) == "N0" && ActiveDoneLoading(strip); }, 10);
+  XNTab* fav = OpenPage(e, @"NF", @"lightyellow");
+  OpenPage(e, @"NA", @"thistle");
+  OpenPage(e, @"NB", @"honeydew");
+  XNTab* pinned = OpenPage(e, @"NP", @"lavender");
+  PinTab(e, pinned);
+  [model addTabToFavorites:fav atIndex:-1];
+  Spin(0.4);
+  Check(model.favorites.count == 1 && strip->count() == 5,
+        [NSString stringWithFormat:@"favorite page hidden but in the strip "
+                                   @"(strip %@, sidebar %@)",
+                                   StripTitles(strip),
+                                   SpaceSummary(model.currentSpace)]);
+  BrowserWindowInterface* b = e.b;
+  auto select = [&](int command, const char* want, NSString* label) {
+    chrome::ExecuteCommand(b, command);
+    std::string w = want;
+    WaitFor(^{ return ActiveTitle(strip) == w; }, 2);
+    Check(ActiveTitle(strip) == want && !model.selectedFavorite,
+          [NSString stringWithFormat:@"%@ selects %s (got %s; sidebar %@)", label,
+                                     want, ActiveTitle(strip).c_str(),
+                                     SpaceSummary(model.currentSpace)]);
+  };
+  select(IDC_SELECT_TAB_0, "NP", @"Cmd+1 (pinned first)");
+  select(IDC_SELECT_TAB_1, "N0", @"Cmd+2");
+  select(IDC_SELECT_TAB_2, "NA", @"Cmd+3 (skips the hidden favorite)");
+  select(IDC_SELECT_TAB_3, "NB", @"Cmd+4");
+  select(IDC_SELECT_LAST_TAB, "NB", @"Cmd+9 (last sidebar tab)");
+  select(IDC_SELECT_NEXT_TAB, "NP", @"Ctrl+Tab wraps to the first sidebar tab");
+  select(IDC_SELECT_PREVIOUS_TAB, "NB", @"Ctrl+Shift+Tab wraps back");
+  chrome::ExecuteCommand(b, IDC_SELECT_TAB_7);
+  Spin(0.2);
+  Check(ActiveTitle(strip) == "NB",
+        @"Cmd+8 past the end does nothing (no hidden favorite either)");
+  ResetXenon(e);
+}
+
+// Incognito / guest: a full Xenon window with the private look, one fixed
+// space, no favorites, nothing persisted.
+void CheckPrivateWindow(XenonWindow* xw, NSString* name, NSString* label) {
+  XNBrowserWindowController* c = xw->controller();
+  id<XNBrowserModelProtocol> model = c.model;
+  Spin(1);
+  Check(c.attached && c.privateWindow && XNIsPrivateModel(model),
+        [NSString stringWithFormat:@"%@: Xenon attached, private model", label]);
+  Check(model.spaces.count == 1 && [model.currentSpace.name isEqualToString:name] &&
+            ViewHasLabel(c.sidebar.spaceHeader, name),
+        [NSString stringWithFormat:@"%@: one space, \"%@\" in the header (%@)",
+                                   label, name, model.currentSpace.name]);
+  NSView* newSpace = ButtonWithToolTip(c.sidebar, @"New Space");
+  Check(newSpace && newSpace.hiddenOrHasHiddenAncestor &&
+            [c.sidebar.spaceHeader menuForEvent:(NSEvent* _Nonnull)nil] == nil,
+        [NSString stringWithFormat:@"%@: no space switcher, no new space, no "
+                                   @"space menu", label]);
+  Check(model.favorites.count == 0 && FavoriteTiles(c).count == 0,
+        [NSString stringWithFormat:@"%@: favorites hidden", label]);
+  NSAppearance* appearance = c.sidebar.effectiveAppearance;
+  Check([[appearance bestMatchFromAppearancesWithNames:@[
+          NSAppearanceNameAqua, NSAppearanceNameDarkAqua
+        ]] isEqualToString:NSAppearanceNameDarkAqua] &&
+            ColorsMatch(c.sidebar.glassView.tintColor, XNTheme.privateGlassTint) &&
+            ColorsMatch(c.toolbar.glassView.tintColor, XNTheme.privateGlassTint),
+        [NSString stringWithFormat:@"%@: dark, violet-tinted glass", label]);
+  // Space and favorite commands are no-ops.
+  [model addSpaceNamed:@"Nope" emoji:@"❌"];
+  [c newSpace:nil];
+  Spin(0.2);
+  XNTab* tab = [model addNewTabWithURL:PageURL(@"PrivA", @"plum")];
+  TabStripModel* strip = xw->browser()->GetTabStripModel();
+  WaitFor(^{ return ActiveTitle(strip) == "PrivA"; }, 10);
+  NSUInteger i = [model.currentSpace.tabs indexOfObjectIdenticalTo:tab];
+  if (i != NSNotFound) {
+    [model togglePinAtIndex:(NSInteger)i];
+  }
+  Spin(0.3);
+  NSMenu* menu = [c.sidebar contextMenuForTabAtIndex:0];
+  Check(model.spaces.count == 1 && ![model canAddTabToFavorites:tab] &&
+            [menu indexOfItemWithTitle:@"Add to Favorites"] < 0 &&
+            TabRows(c).count == 2,
+        [NSString stringWithFormat:@"%@: no new spaces / favorites; tabs and pins "
+                                   @"work (%@)",
+                                   label, SpaceSummary(model.currentSpace)]);
+  XNProfileState* state = [XNProfileState stateForProfile:xw->browser()->GetProfile()];
+  Check(!state.persistent, [NSString stringWithFormat:@"%@: in-memory Xenon state",
+                                                      label]);
+}
+
+void RunPrivateScenarios(Env& e) {
+  Note(@"scenario: incognito window");
+  NSString* statePath = base::SysUTF8ToNSString(
+      e.b->GetProfile()->GetPath().Append("Xenon State").value());
+  [e.state flush];
+  Spin(1.5);
+  NSData* before = FileBytes(statePath);
+  NSDate* beforeDate = [[NSFileManager.defaultManager
+      attributesOfItemAtPath:statePath error:nil] fileModificationDate];
+  XenonWindow* main = e.xw;
+  chrome::ExecuteCommand(e.b, IDC_NEW_INCOGNITO_WINDOW);
+  WaitFor(^{
+    return XenonWindowWhere(^bool(XenonWindow* x) {
+             return x->browser()->GetProfile()->IsOffTheRecord() &&
+                    !x->browser()->GetProfile()->IsGuestSession();
+           }) != nullptr;
+  }, 10);
+  XenonWindow* incognito = XenonWindowWhere(^bool(XenonWindow* x) {
+    return x->browser()->GetProfile()->IsOffTheRecord() &&
+           !x->browser()->GetProfile()->IsGuestSession();
+  });
+  Check(incognito != nullptr, @"incognito window gets Xenon");
+  if (incognito) {
+    CheckPrivateWindow(incognito, @"Private", @"incognito");
+    XNBrowserWindowController* ic = incognito->controller();
+    XNBrowserWindowController* mc = main->controller();
+    Check(!mc.privateWindow && mc.model.spaces.count >= 1 &&
+              !SpaceNamed(mc.model, @"Private"),
+          @"the normal window is unaffected (no Private space)");
+    Snapshot(ic.window, @"win-01-incognito");
+    BrowserWindowInterface* ib = incognito->browser();
+    chrome::ExecuteCommand(ib, IDC_CLOSE_WINDOW);
+    WaitFor(^{ return XenonWindow::All().size() == 1; }, 10);
+  }
+  [e.state flush];
+  Spin(1.5);
+  NSData* after = FileBytes(statePath);
+  NSDate* afterDate = [[NSFileManager.defaultManager
+      attributesOfItemAtPath:statePath error:nil] fileModificationDate];
+  NSString* text = [[NSString alloc] initWithData:after encoding:NSUTF8StringEncoding];
+  Check([before isEqualToData:after] &&
+            (!beforeDate || [beforeDate isEqualToDate:afterDate]) &&
+            ![text containsString:@"PrivA"] && ![text containsString:@"Private"],
+        [NSString stringWithFormat:@"incognito wrote nothing to Xenon State "
+                                   @"(%lu -> %lu bytes)",
+                                   (unsigned long)before.length,
+                                   (unsigned long)after.length]);
+
+  Note(@"scenario: guest window");
+  chrome::ExecuteCommand(e.b, IDC_OPEN_GUEST_PROFILE);
+  auto isGuest = ^bool(XenonWindow* x) {
+    return x->browser()->GetProfile()->IsGuestSession();
+  };
+  WaitFor(^{ return XenonWindowWhere(isGuest) != nullptr; }, 15);
+  XenonWindow* guest = XenonWindowWhere(isGuest);
+  Check(guest != nullptr, @"guest window gets Xenon");
+  if (guest) {
+    CheckPrivateWindow(guest, @"Guest", @"guest");
+    Snapshot(guest->controller().window, @"win-02-guest");
+    chrome::ExecuteCommand(guest->browser(), IDC_CLOSE_WINDOW);
+    WaitFor(^{ return XenonWindowWhere(isGuest) == nullptr; }, 10);
+    Spin(1);
+  }
+}
+
+// window.open with features: Chromium's popup frame, no Xenon; a link from
+// it lands in the normal window's current space.
+void RunPopupScenario(Env& e) {
+  Note(@"scenario: popup window");
+  ResetXenon(e);
+  TabStripModel* strip = e.strip;
+  [e.model navigateActiveTabTo:PageURL(@"Opener", @"white")];
+  WaitFor(^{ return ActiveTitle(strip) == "Opener" && ActiveDoneLoading(strip); },
+          10);
+  const std::string base = PageBase();
+  NSString* url = base.empty() ? @"about:blank"
+                               : [NSString stringWithFormat:@"%sxn-popup.html",
+                                                            base.c_str()];
+  RunJS(strip->GetActiveWebContents(),
+        [NSString stringWithFormat:
+                      @"w=window.open('%@','xnpopup','popup,width=480,height="
+                      @"360,left=80,top=80');if('%@'=='about:blank'){w.document."
+                      @"write('<title>XNPopup</title><body style=\"background:"
+                      @"gold\"><h1>popup</h1>');w.document.close()}",
+                      url, url],
+        true);
+  WaitFor(^{ return BrowserOfType(BrowserWindowInterface::TYPE_POPUP) != nullptr; },
+          10);
+  BrowserWindowInterface* popup = BrowserOfType(BrowserWindowInterface::TYPE_POPUP);
+  Check(popup != nullptr, @"window.open with features makes a popup window");
+  if (!popup) {
+    return;
+  }
+  TabStripModel* pstrip = popup->GetTabStripModel();
+  WaitFor(^{ return ActiveTitle(pstrip) == "XNPopup" && ActiveDoneLoading(pstrip); },
+          10);
+  Spin(0.8);
+  Check(ActiveTitle(pstrip) == "XNPopup", [NSString stringWithFormat:
+            @"popup page renders (title %s)", ActiveTitle(pstrip).c_str()]);
+  CheckNoXenon(popup, @"popup");
+  Snapshot(WindowOf(popup), @"win-03-popup");
+
+  // A link opened from the popup goes to the tabbed (Xenon) window.
+  const int before = strip->count();
+  XNSpace* space = e.model.currentSpace;
+  NSString* link = base.empty() ? PageURL(@"FromPopup", @"wheat")
+                                : [NSString stringWithFormat:@"%sxn-popup.html?tab",
+                                                             base.c_str()];
+  if (base.empty()) {
+    // data: URLs cannot be opened by a page; open a blank tab and fill it.
+    RunJS(pstrip->GetActiveWebContents(),
+          @"t=window.open('about:blank','_blank');t.document.write("
+          @"'<title>FromPopup</title>');t.document.close()",
+          true);
+  } else {
+    RunJS(pstrip->GetActiveWebContents(),
+          [NSString stringWithFormat:@"window.open('%@','_blank')", link], true);
+  }
+  WaitFor(^{ return strip->count() == before + 1; }, 10);
+  Spin(0.8);
+  Check(strip->count() == before + 1 && pstrip->count() == 1,
+        [NSString stringWithFormat:@"link from the popup opens a tab in the "
+                                   @"normal window (%@)", StripTitles(strip)]);
+  Check(e.model.currentSpace == space && space.tabs.count == (NSUInteger)before + 1 &&
+            TabRows(e.c).count == (NSUInteger)before + 1,
+        [NSString stringWithFormat:@"it lands in the current Xenon space (%@)",
+                                   SpaceSummary(e.model.currentSpace)]);
+  WindowOf(popup).isVisible ? (void)popup->GetWindow()->Close() : (void)0;
+  WaitFor(^{ return BrowserOfType(BrowserWindowInterface::TYPE_POPUP) == nullptr; },
+          10);
+  Spin(0.5);
+  Check(!BrowserOfType(BrowserWindowInterface::TYPE_POPUP) &&
+            e.c.sidebar.window == e.c.window,
+        @"closing the popup is fine; the Xenon window is intact");
+  ResetXenon(e);
+}
+
+// Undocked DevTools and document picture-in-picture: their own windows,
+// never Xenon.
+void RunDevToolsAndPipScenario(Env& e) {
+  Note(@"scenario: undocked DevTools / picture-in-picture");
+  PrefService* prefs = e.b->GetProfile()->GetPrefs();
+  {
+    base::DictValue dict = prefs->GetDict(prefs::kDevToolsPreferences).Clone();
+    dict.Set("currentDockState", "\"undocked\"");
+    prefs->SetDict(prefs::kDevToolsPreferences, std::move(dict));
+  }
+  chrome::ExecuteCommand(e.b, IDC_DEV_TOOLS);
+  WaitFor(^{ return BrowserOfType(BrowserWindowInterface::TYPE_DEVTOOLS) != nullptr; },
+          10);
+  BrowserWindowInterface* devtools =
+      BrowserOfType(BrowserWindowInterface::TYPE_DEVTOOLS);
+  Check(devtools != nullptr, @"undocked DevTools opens its own window");
+  if (devtools) {
+    Spin(1.5);
+    CheckNoXenon(devtools, @"undocked DevTools");
+    devtools->GetWindow()->Close();
+    WaitFor(^{ return BrowserOfType(BrowserWindowInterface::TYPE_DEVTOOLS) == nullptr; },
+            10);
+  }
+  {
+    base::DictValue dict = prefs->GetDict(prefs::kDevToolsPreferences).Clone();
+    dict.Remove("currentDockState");
+    prefs->SetDict(prefs::kDevToolsPreferences, std::move(dict));
+  }
+  Check(PageRect(e.c.window).size.width > 0 && e.c.sidebar.window == e.c.window,
+        @"Xenon window intact after DevTools");
+
+  TabStripModel* strip = e.strip;
+  const std::string base = PageBase();
+  if (!base.empty()) {
+    // Document PiP needs a secure context (http://127.0.0.1 is one).
+    [e.model navigateActiveTabTo:[NSString stringWithFormat:@"%sxn-popup.html",
+                                                            base.c_str()]];
+    WaitFor(^{ return ActiveTitle(strip) == "XNPopup" && ActiveDoneLoading(strip); },
+            10);
+  }
+  RunJS(strip->GetActiveWebContents(),
+        @"window.documentPictureInPicture&&documentPictureInPicture."
+        @"requestWindow({width:320,height:200}).then(w=>{w.document.body."
+        @"innerHTML='<h1>pip</h1>'})",
+        true);
+  WaitFor(^{
+    return BrowserOfType(BrowserWindowInterface::TYPE_PICTURE_IN_PICTURE) != nullptr;
+  }, 6);
+  BrowserWindowInterface* pip =
+      BrowserOfType(BrowserWindowInterface::TYPE_PICTURE_IN_PICTURE);
+  if (!pip) {
+    Note(@"document picture-in-picture unavailable here; PiP check skipped");
+  } else {
+    Spin(1);
+    Check(!XenonWindow::FromBrowser(pip) &&
+              ViewsOfClass(WindowOf(pip).contentView.superview,
+                           XNSidebarView.class).count == 0,
+          @"picture-in-picture window: no Xenon chrome");
+    Snapshot(WindowOf(pip), @"win-04-pip");
+    pip->GetWindow()->Close();
+    WaitFor(^{
+      return BrowserOfType(BrowserWindowInterface::TYPE_PICTURE_IN_PICTURE) ==
+             nullptr;
+    }, 10);
+  }
+  Check(e.c.sidebar.window == e.c.window && XenonWindow::All().size() == 1,
+        @"Xenon window intact after PiP");
+}
+
+// Move tab to new window: the tab keeps its space in the new window.
+void RunMoveTabScenario(Env& e) {
+  Note(@"scenario: move tab to new window");
+  ResetXenon(e);
+  id<XNBrowserModelProtocol> model = e.model;
+  TabStripModel* strip = e.strip;
+  [model navigateActiveTabTo:PageURL(@"Stay", @"white")];
+  WaitFor(^{ return ActiveTitle(strip) == "Stay"; }, 10);
+  [model addSpaceNamed:@"Work" emoji:@"💼"];
+  Spin(0.5);
+  [model navigateActiveTabTo:PageURL(@"Mover", @"lightblue")];
+  WaitFor(^{ return ActiveTitle(strip) == "Mover" && ActiveDoneLoading(strip); }, 10);
+  XNSpace* work = SpaceNamed(model, @"Work");
+  const NSInteger workID = work.identifier;
+  Check(model.currentSpace == work && strip->count() == 2,
+        @"Mover is the active tab of Work");
+  chrome::ExecuteCommand(e.b, IDC_MOVE_TAB_TO_NEW_WINDOW);
+  WaitFor(^{ return XenonWindow::All().size() == 2; }, 10);
+  XenonWindow* moved = XenonWindowWhere(^bool(XenonWindow* x) {
+    return x != e.xw;
+  });
+  Check(moved != nullptr && strip->count() == 1,
+        @"the tab moved to a new Xenon window");
+  if (moved) {
+    Spin(1);
+    id<XNBrowserModelProtocol> m2 = moved->controller().model;
+    Check(m2.currentSpace.identifier == workID &&
+              [PageName(m2.activeTab) isEqualToString:@"Mover"] &&
+              TabRows(moved->controller()).count == 1,
+          [NSString stringWithFormat:@"it keeps its space there (%@: %@)",
+                                     m2.currentSpace.name,
+                                     SpaceSummary(m2.currentSpace)]);
+    Check(!TabTitled(work, @"Mover") && !TabTitled(model.currentSpace, @"Mover"),
+          @"the old window no longer lists it");
+    chrome::ExecuteCommand(moved->browser(), IDC_CLOSE_WINDOW);
+    WaitFor(^{ return XenonWindow::All().size() == 1; }, 10);
+    Spin(0.5);
+  }
+  ResetXenon(e);
+}
+
+// A page whose title tracks document.fullscreenElement.
+NSString* FullscreenPageURL() {
+  return @"data:text/html,<title>fs-off</title><body%20style='margin:0;"
+         @"background:lightseagreen'><h1>fullscreen</h1><script>document."
+         @"onfullscreenchange=()=>{document.title=document.fullscreenElement?"
+         @"'fs-on':'fs-off'}</script>";
+}
+
+bool Near(NSRect a, NSRect b) {
+  return std::fabs(NSMinX(a) - NSMinX(b)) <= 1 && std::fabs(NSMinY(a) - NSMinY(b)) <= 1 &&
+         std::fabs(NSWidth(a) - NSWidth(b)) <= 1 && std::fabs(NSHeight(a) - NSHeight(b)) <= 1;
+}
+
+// The window's bounds when it covers its screen's width and height (menu
+// bar excepted), else an empty rect.
+NSRect FullscreenBounds(NSWindow* w) {
+  const NSRect screen = w.screen.frame;
+  const bool covers = std::fabs(NSWidth(w.frame) - NSWidth(screen)) <= 1 &&
+                      NSHeight(w.frame) >= NSHeight(screen) - 40 &&
+                      std::fabs(NSMinY(w.frame) - NSMinY(screen)) <= 1;
+  return covers ? NSMakeRect(0, 0, NSWidth(w.frame), NSHeight(w.frame))
+                : NSZeroRect;
+}
+
+void NoteGeometry(XNBrowserWindowController* c, NSString* label) {
+  NSWindow* w = c.window;
+  Note([NSString stringWithFormat:
+                     @"%@: mode %ld fs %d frame %@ screen %@ frameView %@ root %@ "
+                     @"strip %@ sidebar %@ page %@ hidden sb %d tb %d",
+                     label, (long)c.chromeMode,
+                     (int)((w.styleMask & NSWindowStyleMaskFullScreen) != 0),
+                     RectString(w.frame), RectString(w.screen.frame),
+                     RectString(w.contentView.superview.bounds),
+                     RectString(RectInWindow(c.sidebar.superview)),
+                     RectString(RectInWindow(c.toolbar)),
+                     RectString(RectInWindow(c.sidebar)), RectString(PageRect(w)),
+                     c.sidebar.hiddenOrHasHiddenAncestor,
+                     c.toolbar.hiddenOrHasHiddenAncestor]);
+}
+
+void CheckPageOnly(XenonWindow* xw, NSString* label) {
+  XNBrowserWindowController* c = xw->controller();
+  NSWindow* w = c.window;
+  NoteGeometry(c, label);
+  Note([NSString stringWithFormat:@"title %s",
+                                  ActiveTitle(xw->browser()->GetTabStripModel()).c_str()]);
+  // The fullscreen window = the screen (minus the menu bar when the user
+  // keeps it shown in fullscreen).
+  const NSRect screen = FullscreenBounds(w);
+  Check(c.chromeMode == XNChromeModeContentFullscreen &&
+            Near(PageRect(w), screen),
+        [NSString stringWithFormat:@"%@: the page alone fills the screen (page %@)",
+                                   label, RectString(PageRect(w))]);
+  Check(c.sidebar.hiddenOrHasHiddenAncestor && c.toolbar.hiddenOrHasHiddenAncestor,
+        [NSString stringWithFormat:@"%@: no Xenon chrome", label]);
+  NSRect root = RectInWindow(c.sidebar.superview);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NSMinX(root) + 2, NSMidY(root));
+  [c updatePeekFromPointer];
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NSMidX(root), NSMaxY(root) - 1);
+  [c updateToolbarRevealFromPointer];
+  Spin(0.4);
+  Check(!c.sidebarPeeking && !c.toolbarRevealed,
+        [NSString stringWithFormat:@"%@: no peek, no strip reveal", label]);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NSMidX(root), NSMidY(root));
+}
+
+// Page fullscreen needs the requesting WebContents to be focused
+// (WebContentsImpl::EnterFullscreenMode). The window becomes key inside the
+// app only: the app is not activated (activation is disabled for the run).
+void FocusPage(NSWindow* w, content::WebContents* contents) {
+  if (!w.isKeyWindow) {
+    [w makeKeyWindow];
+  }
+  contents->Focus();
+  Spin(0.3);
+}
+
+void RunFullscreenScenarios(Env& e) {
+  NSRunningApplication* frontmost =
+      NSWorkspace.sharedWorkspace.frontmostApplication;
+  XenonWindow* xw = e.xw;
+  XNBrowserWindowController* c = e.c;
+  NSWindow* w = c.window;
+  TabStripModel* strip = e.strip;
+  ResetXenon(e);
+  [e.model navigateActiveTabTo:FullscreenPageURL()];
+  WaitFor(^{ return ActiveTitle(strip) == "fs-off" && ActiveDoneLoading(strip); }, 10);
+  Spin(0.5);
+  const NSRect normalPage = PageRect(w);
+  const NSRect normalHole = RectInWindow(c.webContentsContainer.superview);
+  const NSRect normalBar = RectInWindow(c.toolbar);
+  const float r = xw->GetContentsCornerRadius();
+  MultiContentsView* mcv = FindMultiContentsView(xw->browser_view());
+  Check(c.chromeMode == XNChromeModeNormal && c.sidebarVisible && r > 0,
+        @"normal window before fullscreen");
+
+  Note(@"scenario: browser fullscreen");
+  // Park the (test) pointer mid-window: the real pointer is the user's.
+  const NSRect normalRoot = RectInWindow(c.sidebar.superview);
+  XNBoxView.testPointerLocationInWindow =
+      NSMakePoint(NSMidX(normalRoot), NSMidY(normalRoot));
+  [w toggleFullScreen:nil];
+  WaitFor(^{
+    return (w.styleMask & NSWindowStyleMaskFullScreen) &&
+           c.chromeMode == XNChromeModeBrowserFullscreen &&
+           NSWidth(PageRect(w)) >= NSWidth(w.screen.frame) - 1;
+  }, 10);
+  Spin(1.2);
+  NoteGeometry(c, @"browser fullscreen");
+  const NSRect screen = FullscreenBounds(w);
+  const NSRect fsPage = PageRect(w);
+  Check(c.chromeMode == XNChromeModeBrowserFullscreen && Near(fsPage, screen),
+        [NSString stringWithFormat:@"browser fullscreen: contents rect = screen "
+                                   @"(%@ vs %@)",
+                                   RectString(fsPage), RectString(screen)]);
+  Check(Near(RectInWindow(c.webContentsContainer.superview), screen) &&
+            xw->GetContentsCornerRadius() == 0 && mcv &&
+            mcv->GetBackgroundRadii() == gfx::RoundedCornersF(0, 0, 0, 0),
+        [NSString stringWithFormat:@"browser fullscreen: edge to edge, square "
+                                   @"corners (%s)",
+                                   mcv ? mcv->GetBackgroundRadii().ToString().c_str()
+                                       : "?"]);
+  NSRect root = RectInWindow(c.sidebar.superview);
+  Check(!c.sidebarVisible && !c.sidebarPeeking &&
+            NSMaxX(RectInWindow(c.sidebar)) <= NSMinX(root) + 1,
+        @"browser fullscreen: sidebar auto-hidden");
+  Check(!c.toolbarRevealed && NSMinY(RectInWindow(c.toolbar)) >= NSMaxY(root) - 0.5,
+        [NSString stringWithFormat:@"browser fullscreen: strip hidden above the "
+                                   @"top edge (%@)",
+                                   RectString(RectInWindow(c.toolbar))]);
+  bool lightsHidden = true;
+  for (NSButton* button in c.titlebarButtons) {
+    lightsHidden &= button.hiddenOrHasHiddenAncestor;
+  }
+  Check(lightsHidden && ViewsOfClass(c.sidebar, NSClassFromString(@"XNWindowControlsView"))
+                                .count == 1,
+        @"browser fullscreen: one set of traffic lights (the sidebar's)");
+  Snapshot(w, @"fs-01-browser");
+
+  // Peek from the left edge.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NSMinX(root) + 2, NSMidY(root));
+  [c updatePeekFromPointer];
+  WaitFor(^{ return NSMinX(RectInWindow(c.sidebar)) >= kXNChromeInset - 1; }, 2);
+  Spin(0.2);
+  Check(c.sidebarPeeking && Near(PageRect(w), fsPage),
+        @"browser fullscreen: left edge peeks the sidebar over the page");
+  // Reveal the strip from the top edge.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NSMidX(root), NSMaxY(root) - 1);
+  [c updatePeekFromPointer];
+  [c updateToolbarRevealFromPointer];
+  WaitFor(^{ return std::fabs(NSMaxY(RectInWindow(c.toolbar)) - NSMaxY(root)) <= 1; },
+          2);
+  Spin(0.2);
+  const NSRect bar = RectInWindow(c.toolbar);
+  Check(c.toolbarRevealed && std::fabs(NSMaxY(bar) - NSMaxY(root)) <= 1 &&
+            std::fabs(NSWidth(bar) - NSWidth(root)) <= 1 &&
+            Near(PageRect(w), fsPage),
+        [NSString stringWithFormat:@"browser fullscreen: top edge slides the strip "
+                                   @"in over the page (%@)", RectString(bar)]);
+  XNBoxView.testPointerLocationInWindow =
+      NSMakePoint(NSMidX(root), NSMaxY(root) - kXNToolbarHeight / 2);
+  [c updateToolbarRevealFromPointer];
+  Spin(0.5);
+  Check(c.toolbarRevealed, @"browser fullscreen: strip stays while hovered");
+  Snapshot(w, @"fs-02-reveal");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NSMidX(root), NSMidY(root));
+  [c updateToolbarRevealFromPointer];
+  [c updatePeekFromPointer];
+  WaitFor(^{ return !c.toolbarRevealed &&
+                    NSMinY(RectInWindow(c.toolbar)) >= NSMaxY(root) - 0.5; }, 2);
+  Spin(0.3);
+  Check(!c.toolbarRevealed && !c.sidebarPeeking &&
+            NSMinY(RectInWindow(c.toolbar)) >= NSMaxY(root) - 0.5,
+        @"browser fullscreen: leaving hides the strip and the sidebar");
+
+  Note(@"scenario: page fullscreen from browser fullscreen");
+  FocusPage(w, strip->GetActiveWebContents());
+  RunJS(strip->GetActiveWebContents(),
+        @"document.documentElement.requestFullscreen().catch(e=>{document."
+        @"title='fs-err '+e.message})", true);
+  WaitFor(^{ return ActiveTitle(strip) == "fs-on" &&
+                    c.chromeMode == XNChromeModeContentFullscreen; }, 10);
+  Spin(1);
+  CheckPageOnly(xw, @"page fullscreen (from browser fullscreen)");
+  Snapshot(w, @"fs-03-content");
+  RunJS(strip->GetActiveWebContents(), @"document.exitFullscreen()", false);
+  WaitFor(^{ return ActiveTitle(strip) == "fs-off" &&
+                    c.chromeMode == XNChromeModeBrowserFullscreen; }, 10);
+  Spin(1);
+  Check(c.chromeMode == XNChromeModeBrowserFullscreen &&
+            (w.styleMask & NSWindowStyleMaskFullScreen) && Near(PageRect(w), fsPage) &&
+            !c.sidebar.hiddenOrHasHiddenAncestor,
+        @"exiting page fullscreen returns to browser fullscreen");
+
+  Note(@"scenario: leave browser fullscreen");
+  [w toggleFullScreen:nil];
+  WaitFor(^{
+    return !(w.styleMask & NSWindowStyleMaskFullScreen) &&
+           c.chromeMode == XNChromeModeNormal && Near(PageRect(w), normalPage);
+  }, 10);
+  Spin(1.2);
+  Check(c.chromeMode == XNChromeModeNormal && c.sidebarVisible &&
+            Near(PageRect(w), normalPage) &&
+            Near(RectInWindow(c.webContentsContainer.superview), normalHole) &&
+            Near(RectInWindow(c.toolbar), normalBar),
+        [NSString stringWithFormat:@"exit: page / hole / strip rects restored "
+                                   @"(page %@, was %@)",
+                                   RectString(PageRect(w)), RectString(normalPage)]);
+  Check(xw->GetContentsCornerRadius() == r && mcv &&
+            mcv->GetBackgroundRadii() == gfx::RoundedCornersF(0, 0, r, r),
+        @"exit: rounded page corners restored");
+  CheckPageGeometry(xw, strip, @"after fullscreen");
+
+  Note(@"scenario: page fullscreen from a normal window");
+  FocusPage(w, strip->GetActiveWebContents());
+  RunJS(strip->GetActiveWebContents(),
+        @"document.documentElement.requestFullscreen().catch(e=>{document."
+        @"title='fs-err '+e.message})", true);
+  WaitFor(^{ return ActiveTitle(strip) == "fs-on" &&
+                    (w.styleMask & NSWindowStyleMaskFullScreen) &&
+                    NSWidth(PageRect(w)) >= NSWidth(w.screen.frame) - 1; }, 10);
+  Spin(1.2);
+  CheckPageOnly(xw, @"page fullscreen (from a window)");
+  RunJS(strip->GetActiveWebContents(), @"document.exitFullscreen()", false);
+  WaitFor(^{
+    return !(w.styleMask & NSWindowStyleMaskFullScreen) &&
+           c.chromeMode == XNChromeModeNormal && Near(PageRect(w), normalPage);
+  }, 10);
+  Spin(1.2);
+  Check(c.chromeMode == XNChromeModeNormal && c.sidebarVisible &&
+            Near(PageRect(w), normalPage) && !c.toolbar.hiddenOrHasHiddenAncestor,
+        @"exiting page fullscreen restores the normal window");
+  if (w.styleMask & NSWindowStyleMaskFullScreen) {
+    [w toggleFullScreen:nil];  // Never leave the window fullscreen.
+    WaitFor(^{ return !(w.styleMask & NSWindowStyleMaskFullScreen); }, 10);
+  }
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+  Spin(0.5);
+  RestoreFrontmost(frontmost);
+  Spin(0.5);
+}
+
+void RunWindows() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: windows");
+  RunTabNumberScenario(e);
+  RunPrivateScenarios(e);
+  RunPopupScenario(e);
+  RunDevToolsAndPipScenario(e);
+  RunMoveTabScenario(e);
+  RunFullscreenScenarios(e);
+  ResetXenon(e);
+  [e.state flush];
+  Spin(0.5);
+}
+
+// Launched with --app=<url>: an app window, Chromium's own frame, no Xenon.
+void RunApp() {
+  Note(@"scenario: --app window");
+  WaitFor(^{ return BrowserOfType(BrowserWindowInterface::TYPE_APP) != nullptr; }, 10);
+  BrowserWindowInterface* app = BrowserOfType(BrowserWindowInterface::TYPE_APP);
+  Check(app != nullptr, @"--app opens an app window");
+  if (!app) {
+    return;
+  }
+  TabStripModel* strip = app->GetTabStripModel();
+  WaitFor(^{ return ActiveDoneLoading(strip) && !ActiveTitle(strip).empty(); }, 10);
+  Spin(1);
+  Note([NSString stringWithFormat:@"app page: %s (%s)", ActiveTitle(strip).c_str(),
+                                  ActiveURL(strip).c_str()]);
+  Check(XenonWindow::All().empty(), @"no Xenon window at all");
+  CheckNoXenon(app, @"app window");
+  Snapshot(WindowOf(app), @"win-05-app");
+}
+
 void RunScenario() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
   [NSFileManager.defaultManager createDirectoryAtPath:g_out_dir
@@ -2362,7 +3103,21 @@ void RunScenario() {
     RunPersist3();
   } else if (g_scenario == "favorites") {
     RunFavorites();
+  } else if (g_scenario == "windows") {
+    RunWindows();
+  } else if (g_scenario == "app") {
+    RunApp();
+  } else if (g_scenario == "fullscreen") {
+    Env e;
+    if (MakeEnv(&e)) {
+      RunFullscreenScenarios(e);
+      ResetXenon(e);
+    }
   }
+  NSArray* crashes = NewCrashReports();
+  Check(crashes.count == 0,
+        [NSString stringWithFormat:@"no new crash reports (%@)",
+                                   [crashes componentsJoinedByString:@", "]]);
   Check(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier !=
             getpid(),
         @"never became the frontmost app");
@@ -2380,9 +3135,9 @@ void RunAndQuit() {
   // Quit through the normal path (exercises Xenon teardown on exit).
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE, base::BindOnce([] {
-        std::vector<XenonWindow*> all = XenonWindow::All();
+        std::vector<BrowserWindowInterface*> all = GetAllBrowserWindowInterfaces();
         if (!all.empty()) {
-          chrome::ExecuteCommand(all.front()->browser(), IDC_EXIT);
+          chrome::ExecuteCommand(all.front(), IDC_EXIT);
         }
       }),
       base::Seconds(1));
@@ -2390,16 +3145,31 @@ void RunAndQuit() {
 
 }  // namespace
 
-void MaybeStartSelfTest() {
-  static bool started = false;
-  const base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
-  if (started || !cl->HasSwitch(kSwitch)) {
+namespace {
+bool g_started = false;
+}  // namespace
+
+void MaybeStartSelfTestWithoutXenonWindow() {
+  if (g_started) {
     return;
   }
-  started = true;
+  const base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
+  if (cl->GetSwitchValueASCII(kSwitch) == "app") {
+    MaybeStartSelfTest();
+  }
+}
+
+void MaybeStartSelfTest() {
+  const base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
+  if (g_started || !cl->HasSwitch(kSwitch)) {
+    return;
+  }
+  g_started = true;
+  g_start = [NSDate date];
   std::string out = cl->GetSwitchValueASCII(kSwitch);
   if (out == "persist-1" || out == "persist-2" || out == "persist-3" ||
-      out == "favorites") {
+      out == "favorites" || out == "windows" || out == "app" ||
+      out == "fullscreen") {
     g_scenario = out;
   } else if (!out.empty()) {
     g_out_dir = base::SysUTF8ToNSString(out);

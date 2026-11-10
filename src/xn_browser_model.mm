@@ -235,6 +235,11 @@ NSColor* XNFaviconColorForURL(NSString* url) {
 
 #pragma mark - XNBrowserModel
 
+BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
+  return [model respondsToSelector:@selector(isPrivateWindow)] &&
+         model.privateWindow;
+}
+
 @implementation XNBrowserModel {
   NSInteger _currentSpaceIndex;
   NSMutableArray<XNSpace*>* _spaces;
@@ -339,6 +344,20 @@ NSColor* XNFaviconColorForURL(NSString* url) {
                                        url:XNNewTabURL
                               faviconColor:XNHex(0x8e8e93, 1)]];
   work.activeIndex = 0;
+  return model;
+}
+
++ (instancetype)privateModel {
+  XNBrowserModel* model = [[XNBrowserModel alloc] init];
+  model->_privateWindow = YES;
+  XNSpace* space = [[XNSpace alloc] init];
+  space.name = @"Private";
+  space.emoji = @"🕶️";
+  [model->_spaces addObject:space];
+  [space.tabs addObject:[XNTab tabWithTitle:@"New Tab"
+                                        url:XNNewTabURL
+                               faviconColor:XNHex(0x8e8e93, 1)]];
+  space.activeIndex = 0;
   return model;
 }
 
@@ -514,6 +533,9 @@ NSColor* XNFaviconColorForURL(NSString* url) {
 }
 
 - (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji {
+  if (_privateWindow) {
+    return;  // One space only.
+  }
   XNSpace* space = [[XNSpace alloc] init];
   space.name = name;
   space.emoji = emoji.length ? emoji : @"✨";
@@ -720,7 +742,7 @@ NSColor* XNFaviconColorForURL(NSString* url) {
 }
 
 - (BOOL)canAddTabToFavorites:(XNTab*)tab {
-  if (!tab || tab.isFavorite || tab.isNewTabPage ||
+  if (_privateWindow || !tab || tab.isFavorite || tab.isNewTabPage ||
       (NSInteger)_favorites.count >= kXNMaxFavorites) {
     return NO;
   }

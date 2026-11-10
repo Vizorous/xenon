@@ -69,11 +69,15 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 @property(nonatomic, readonly) NSButton* pinButton;
 @end
 
+@class XNGlassView;
+
 @interface XNToolbarBubbleView : NSView
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
 @property(nonatomic, readonly) XNOmniboxView* omnibox;
 // Radius of the top corners (the web contents' radius).
 @property(nonatomic) CGFloat cornerRadius;
+// The strip's glass surface (private windows tint it).
+@property(nonatomic, readonly) XNGlassView* glassView;
 - (void)reload;
 
 // Extension action buttons currently in the strip (pinned, at most

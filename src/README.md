@@ -227,8 +227,7 @@ replaces the contentView, the window delegate or the window class:
   gear-menu items reach it.
 - Multiple windows: one `xenon::XenonWindow` (model + controller) per
   BrowserView, created lazily on its first layout.
-- Fullscreen: the host view stays in the frame view; the top container stays
-  empty even in Chromium's immersive overlay. Not polished yet.
+- Fullscreen: see "Window types & fullscreen".
 
 Bridge sources (only in the GN target `chromium/`, never in standalone):
 
@@ -287,6 +286,71 @@ only via `-[NSWindow sendEvent:]` (the page click goes to the hit-tested view
 directly, since Chromium never takes an inactive window's first click), app
 activation is disabled for the run. Window snapshots (`CGWindowListCreateImage`)
 show the Xenon chrome but not the page (remote compositor layers).
+
+### Window types & fullscreen
+
+| Window | Xenon |
+|---|---|
+| Normal (`TYPE_NORMAL`) | full Xenon chrome |
+| Incognito / guest | full Xenon, private look: always dark, violet backdrop tint and violet glass (`XNTheme.privateWindowTint` / `privateGlassTint`); one fixed space labelled "Private" / "Guest" (no switcher, no "+", no space menu, no swipe); favorites hidden (decision: hidden, not read-only, so no private page can land in the profile's favorites; "Add to Favorites" is gone). `XNBrowserModelProtocol.privateWindow`. State is in-memory only (`XNProfileState.persistent == NO`), never written |
+| Popup (`window.open` with features, OAuth), app (`--app=`, PWA), DevTools (undocked), picture-in-picture | none: Chromium's own frame. The layout hook only fires for `TYPE_NORMAL`; `XenonWindow::FromBrowser()` is null for them, so the command hook does nothing either |
+
+Tabs entering a normal window keep or get a space: "Move tab to new
+window" / drag-out carry the tab's `XenonTabData` (space id is profile
+wide), a link opened from a popup lands in the tabbed window's current
+space.
+
+Chrome modes (`XNChromeMode`, `XNBrowserWindowController.chromeMode`):
+
+- Normal.
+- Browser fullscreen (⌃⌘F, green button; `NSWindowWillEnterFullScreen` switches
+  the layout before AppKit animates): `webContentsInsets` = 0 and page radius
+  0 (backdrop hole and `MultiContentsView` radii), so the page is edge to edge.
+  The sidebar is hidden (docked state remembered for the exit) and peeks from
+  the left edge; ⌃⌘S / the toggle slide it in and out (never docks). The
+  strip is a full-width, square overlay above the top edge, revealed by a
+  4pt top hot zone (tracking area + a 0.1s pointer poll for the menu bar
+  area), kept while the pointer is over it (+10pt), the command bar /
+  popover is open or the pointer is in a bubble anchored at it; hidden 0.3s
+  after leaving. Revealed below the menu bar (Carbon menu bar reveal events,
+  as Chromium's FullscreenMenubarTracker). Traffic lights: Helium suppresses
+  AppKit's fullscreen titlebar overlay (helium-immersive-fullscreen.patch,
+  its hosted controls live in the hidden tab strip / toolbar), so the only
+  ones are the sidebar's, visible while it peeks.
+- Page fullscreen (HTML5 / video; `fullscreen_utils::IsInContentFullscreen`,
+  i.e. Helium's own test, refreshed by `FullscreenController::
+  RegisterOnFullscreenStateChanged`): only the page, sidebar and strip hidden,
+  no peek / reveal; AppKit's titlebar reveal is left to Chromium / Helium (as
+  in Chrome). Exiting returns to browser fullscreen or the normal window.
+
+The host view is sized by explicit constants from the frame view's real
+bounds: pinned by autoresizing it followed the window engine's stale
+"NSWindow-current-width" (priority 500) and kept the windowed width in
+fullscreen.
+
+Self-test scenarios (fixtures `xn-popup.html` / `xn-app.html` served from
+/tmp/xenon-dl, see above):
+
+    $S --xenon-selftest=windows --xenon-selftest-page-base=http://127.0.0.1:8765/ \
+       --disable-features=RWHVMacHasFocusReturnsFalseForNonKeyWindow,SuppressFullscreenFromUnfocusedView
+    $S --xenon-selftest=fullscreen --disable-features=...same...
+    $S --xenon-selftest=app --app=http://127.0.0.1:8765/xn-app.html
+
+`windows`: Cmd+1...9 / Ctrl+Tab with a hidden favorite page; incognito and
+guest (private look, one space, no favorites, `Xenon State` byte-identical
+before / after); `window.open` popup (no Xenon, renders, a link from it lands
+in the current space, closes cleanly); undocked DevTools and document PiP (no
+Xenon); move tab to new window (keeps its space); then `fullscreen`. The
+fullscreen part toggles the test window itself (`toggleFullScreen:`),
+parks `XNBoxView.testPointerLocationInWindow` mid-window (the real pointer
+is ignored), checks contents = fullscreen window bounds, square corners,
+hidden sidebar / strip, peek, top-edge reveal + conceal, page fullscreen from
+browser fullscreen and from a window (`requestFullscreen()` with a test user
+gesture; the two features above let a non-key window's page be "focused"),
+restored rects and radii, then gives the focus back to the previously
+frontmost app. `app` starts without a Xenon window (from the contents frame
+hook) and checks the app window has Chromium's frame. Every scenario fails
+on new `Helium*` crash reports in ~/Library/Logs/DiagnosticReports.
 
 ### Model
 
@@ -376,8 +440,9 @@ not come back. Xenon never changes the startup setting.
   WebContents. Cmd+W returns to the space's tab and closes that WebContents
   (CLOSE_NONE, no history entry); the tile stays on its saved URL. Tiles
   show the open page's favicon, else the favicon database's for the saved
-  URL. Chromium's own index-based commands (Cmd+1...9) still count the
-  hidden favorite tabs.
+  URL. Cmd+1...9 and Ctrl+(Shift+)Tab go through Xenon (command hook) and
+  use the sidebar order of the current space, so hidden favorite pages never
+  count.
 - Standalone (mock model): in memory only.
 
 **Self-tests.** `--xenon-selftest=<scenario>` runs one scenario (out dir

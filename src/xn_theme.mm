@@ -93,6 +93,12 @@ static NSColor* Ink(CGFloat a) {
 + (NSColor*)spaceDotInactive {
   return Ink(0.35);
 }
++ (NSColor*)privateWindowTint {
+  return XNRGBA(30, 22, 48, 0.82);
+}
++ (NSColor*)privateGlassTint {
+  return XNRGBA(96, 70, 170, 0.22);
+}
 
 + (NSColor*)accent {
   return XNHex(0x0a84ff, 1);

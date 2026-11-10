@@ -187,6 +187,13 @@ const char kStateUserDataKey[] = "XenonProfileState";
   }
   BOOL persistent = !profile->IsOffTheRecord() && !profile->IsGuestSession();
   XNProfileState* state = [[XNProfileState alloc] initPersistent:persistent];
+  if (!persistent) {
+    // Private windows (incognito / guest) have one fixed space; its name is
+    // the "Private" / "Guest" label in the sidebar header.
+    XNStoredSpace* only = state->_spaces.firstObject;
+    only.name = profile->IsGuestSession() ? @"Guest" : @"Private";
+    only.emoji = profile->IsGuestSession() ? @"👤" : @"🕶️";
+  }
   auto owned = std::make_unique<StateHolder>(
       state, persistent ? profile->GetPath() : base::FilePath());
   StateHolder* raw = owned.get();
@@ -239,6 +246,9 @@ const char kStateUserDataKey[] = "XenonProfileState";
 }
 
 - (XNStoredSpace*)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji {
+  if (!_persistent) {
+    return _spaces.firstObject;  // Private: one space, never more.
+  }
   XNStoredSpace* space = [[XNStoredSpace alloc] init];
   space.identifier = ++_nextSpaceID;
   space.name = name.length ? name : @"Space";

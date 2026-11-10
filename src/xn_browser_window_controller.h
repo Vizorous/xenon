@@ -43,6 +43,19 @@ extern const CGFloat kXNChromeInset;
 // 16pt on macOS 26/27 for this style); 16 if unavailable.
 CGFloat XNWindowCornerRadius(NSWindow* window);
 
+// How much chrome the window shows.
+typedef NS_ENUM(NSInteger, XNChromeMode) {
+  // Docked / hidden sidebar, toolbar strip, inset rounded page.
+  XNChromeModeNormal,
+  // Window fullscreen (⌃⌘F, green button): the page fills the screen edge to
+  // edge (no insets, square corners); the sidebar is hidden and peeks from
+  // the left edge; the strip slides in from the top edge on hover.
+  XNChromeModeBrowserFullscreen,
+  // Page fullscreen (HTML5 requestFullscreen, video): only the page, no
+  // Xenon chrome and no peek / reveal.
+  XNChromeModeContentFullscreen,
+};
+
 @interface XNBrowserWindowController : NSWindowController <XNBrowserCommands>
 // Standalone: creates and owns its own Xenon window.
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
@@ -95,6 +108,30 @@ CGFloat XNWindowCornerRadius(NSWindow* window);
 // sidebar in; leaving it hides it after 0.3s. Tracking areas call this;
 // tests inject XNBoxView.testPointerLocationInWindow.
 - (void)updatePeekFromPointer;
+
+#pragma mark Fullscreen
+@property(nonatomic, readonly) XNChromeMode chromeMode;
+// Attached: YES while the page (not the browser) is fullscreen. Asked on
+// every fullscreen change; nil = never (standalone).
+@property(nonatomic, copy, nullable) BOOL (^contentFullscreenProvider)(void);
+// Re-evaluates the chrome mode from the window's fullscreen state and
+// |contentFullscreenProvider|. Window fullscreen notifications call it; the
+// host calls it when the content fullscreen state changes.
+- (void)updateFullscreenState;
+// Browser fullscreen: YES while the toolbar strip is slid in.
+@property(nonatomic, readonly, getter=isToolbarRevealed) BOOL toolbarRevealed;
+// Browser fullscreen: pointer at the top edge reveals the strip; leaving the
+// strip hides it after 0.3s. A tracking area and a poll call this; tests
+// inject XNBoxView.testPointerLocationInWindow.
+- (void)updateToolbarRevealFromPointer;
+// Radius of the page's bottom corners: |chromeCornerRadius|, 0 in
+// fullscreen (edge to edge).
+@property(nonatomic, readonly) CGFloat contentsCornerRadius;
+// Cmd+1...8: the n-th tab of the current space in sidebar order (pinned,
+// then unpinned; favorites never count); 9 = the last one.
+- (void)selectTabWithNumber:(NSInteger)number;
+// A private window (incognito / guest model): dark, violet-tinted glass.
+@property(nonatomic, readonly, getter=isPrivateWindow) BOOL privateWindow;
 @end
 
 NS_ASSUME_NONNULL_END

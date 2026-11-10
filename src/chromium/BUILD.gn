@@ -60,6 +60,8 @@ source_set("chromium") {
     "//chrome/browser:browser_public_dependencies",
     "//chrome/browser/autocomplete",
     "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:fullscreen_util_mac",
+    "//chrome/browser/ui/exclusive_access",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/cocoa/xenon",
     "//chrome/browser/ui/navigator",

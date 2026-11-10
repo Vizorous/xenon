@@ -942,6 +942,7 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   NSScrollView* _tabScroll;
   NSStackView* _tabStack;
   XNSpaceSwitcherView* _switcher;
+  NSView* _newSpaceButton;
 
   // Space swipe.
   XNPageHostView* _pageHost;
@@ -1387,6 +1388,7 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   add.diameter = kFooterHeight;
   add.toolTip = @"New Space";
   [footer addSubview:add];
+  _newSpaceButton = add;
   XNActivate(@[
     [footer.heightAnchor constraintEqualToConstant:kFooterHeight],
     [settings.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor],
@@ -1521,6 +1523,10 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   [(XNSpaceHeaderView*)_spaceHeader configureForSpace:space];
 
   [_switcher setSpaces:model.spaces selectedIndex:model.currentSpaceIndex];
+  // Private windows have one space: no switcher, no "+" (new space).
+  const BOOL isPrivate = XNIsPrivateModel(model);
+  _switcher.hidden = isPrivate;
+  _newSpaceButton.hidden = isPrivate;
   self.needsLayout = YES;
   // Rebuilt rows start unhovered; once laid out, pick up the one (if any)
   // that ended up under the pointer.
@@ -1786,6 +1792,9 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
 }
 
 - (BOOL)handleSpaceSwipeScrollEvent:(NSEvent*)e {
+  if (XNIsPrivateModel(_model)) {
+    return NO;  // One space: the wheel only scrolls the list.
+  }
   if (_dragging || _landing) {
     return NO;  // Edge dwell switches spaces during a tab drag.
   }
@@ -2918,12 +2927,14 @@ struct XNDropGap {
     [model duplicateTabAtIndex:index];
   });
   __weak XNTab* weakTab = tab;
-  add(@"Add to Favorites", ^{
-    XNTab* t = weakTab;
-    if (t) [model addTabToFavorites:t atIndex:-1];
-  });
   menu.autoenablesItems = NO;
-  menu.itemArray.lastObject.enabled = [_model canAddTabToFavorites:tab];
+  if (!XNIsPrivateModel(_model)) {  // Private windows have no favorites.
+    add(@"Add to Favorites", ^{
+      XNTab* t = weakTab;
+      if (t) [model addTabToFavorites:t atIndex:-1];
+    });
+    menu.itemArray.lastObject.enabled = [_model canAddTabToFavorites:tab];
+  }
   [menu addItem:NSMenuItem.separatorItem];
   add(@"Move Up", ^{
     [model moveTabAtIndex:index toIndex:index - 1];
@@ -2980,6 +2991,9 @@ struct XNDropGap {
 }
 
 - (NSMenu*)spaceMenu {
+  if (XNIsPrivateModel(_model)) {
+    return nil;  // No other spaces, no new space.
+  }
   NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Spaces"];
   NSArray<XNSpace*>* spaces = _model.spaces;
   for (NSUInteger i = 0; i < spaces.count; ++i) {

@@ -49,6 +49,10 @@ BOOL XNIsDarkAppearance(NSAppearance* _Nullable appearance);
 @property(class, readonly) NSColor* webContentsShadow;
 @property(class, readonly) NSColor* spaceDotActive;
 @property(class, readonly) NSColor* spaceDotInactive;
+// Private (incognito / guest) windows: always dark, with a violet tint on
+// the window backdrop and the glass surfaces.
+@property(class, readonly) NSColor* privateWindowTint;
+@property(class, readonly) NSColor* privateGlassTint;
 
 // Controls.
 @property(class, readonly) NSColor* accent;       // #0a84ff

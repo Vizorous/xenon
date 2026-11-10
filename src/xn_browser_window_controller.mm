@@ -3,11 +3,13 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 
+#import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
@@ -29,6 +31,16 @@ constexpr CGFloat kHotZoneWidth = 8;
 constexpr NSTimeInterval kSidebarToggleDuration = 0.2;
 constexpr NSTimeInterval kSidebarPeekDuration = 0.16;
 constexpr CGFloat kFloatingToggleSize = 24;
+// Browser fullscreen: the strip slides in when the pointer is this close to
+// the top edge, and stays while it is over the strip (plus this slack).
+constexpr CGFloat kTopHotZoneHeight = 4;
+constexpr CGFloat kRevealSlack = 10;
+constexpr NSTimeInterval kRevealDuration = 0.22;
+constexpr NSTimeInterval kConcealDuration = 0.18;
+constexpr NSTimeInterval kConcealDelay = 0.3;
+// Carbon: the undocumented menu bar reveal event (fraction in 'rvlf'), as in
+// chrome/browser/ui/cocoa/fullscreen/fullscreen_menubar_tracker.mm.
+constexpr UInt32 kMenuBarRevealEventKind = 2004;
 
 // Measured at runtime (`-[NSWindow _cornerRadius]`, also on NSThemeFrame)
 // for this style (titled, full-size content, no toolbar): 16pt on macOS
@@ -167,15 +179,65 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 // covered by a Xenon view falls through to Chromium.
 @interface XNChromeHostView : XNFlippedView
 @property(nonatomic, copy, nullable) void (^onLayout)(void);
+// Pins the host to the frame view's actual bounds (see below).
+- (void)syncToSuperview;
 @end
 
-@implementation XNChromeHostView
+@implementation XNChromeHostView {
+  NSLayoutConstraint* _width;
+  NSLayoutConstraint* _height;
+}
+// Always exactly the frame view's real bounds, by explicit constants. Pinned
+// by autoresizing (or edge constraints) it followed the frame view's size in
+// the window's layout engine, which AppKit leaves at the pre-fullscreen
+// window size ("NSWindow-current-width", priority 500) in fullscreen: Xenon
+// stayed at the old width while the window was the screen's.
+- (void)viewDidMoveToSuperview {
+  [super viewDidMoveToSuperview];
+  NSView* superview = self.superview;
+  if (!superview || _width) {
+    return;
+  }
+  self.translatesAutoresizingMaskIntoConstraints = NO;
+  _width = [self.widthAnchor constraintEqualToConstant:NSWidth(superview.bounds)];
+  _height = [self.heightAnchor constraintEqualToConstant:NSHeight(superview.bounds)];
+  XNActivate(@[
+    _width, _height,
+    [self.leadingAnchor constraintEqualToAnchor:superview.leadingAnchor],
+    [self.topAnchor constraintEqualToAnchor:superview.topAnchor],
+  ]);
+}
+- (void)syncToSuperview {
+  NSView* superview = self.superview;
+  if (!superview || !_width) {
+    return;
+  }
+  const NSSize size = superview.bounds.size;
+  if (_width.constant != size.width || _height.constant != size.height) {
+    _width.constant = size.width;
+    _height.constant = size.height;
+  }
+  if (!NSEqualSizes(self.frame.size, size)) {
+    self.needsLayout = YES;
+    [superview layoutSubtreeIfNeeded];
+  }
+}
+- (void)resizeWithOldSuperviewSize:(NSSize)oldSize {
+  [self syncToSuperview];
+}
 - (NSView*)hitTest:(NSPoint)point {
   NSView* hit = [super hitTest:point];
   return hit == self ? nil : hit;
 }
 - (void)layout {
   [super layout];
+  NSView* superview = self.superview;
+  if (superview && _width &&
+      (_width.constant != NSWidth(superview.bounds) ||
+       _height.constant != NSHeight(superview.bounds))) {
+    _width.constant = NSWidth(superview.bounds);
+    _height.constant = NSHeight(superview.bounds);
+  }
   if (_onLayout) {
     _onLayout();
   }
@@ -285,6 +347,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 @end
 
 @interface XNBrowserWindowController () <NSWindowDelegate>
+- (void)menuBarRevealChanged:(CGFloat)fraction;
 @end
 
 @implementation XNBrowserWindowController {
@@ -317,9 +380,48 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   // -standardWindowButton: may return THOSE, and hiding them made the
   // traffic lights vanish from the peeking sidebar.
   NSArray<NSButton*>* _titlebarButtons;
+  // Fullscreen (see XNChromeMode).
+  XNChromeMode _mode;
+  BOOL _windowFullscreen;       // Between will-enter and will-exit.
+  BOOL _sidebarVisibleBeforeFullscreen;
+  BOOL _toolbarRevealed;
+  BOOL _concealPending;
+  CGFloat _menuBarFraction;     // Fullscreen menu bar reveal, 0...1.
+  EventHandlerRef _menuBarHandler;
+  NSTimer* _revealPoll;
+  NSLayoutConstraint* _toolbarTop;
+  NSLayoutConstraint* _webTopToToolbar;
+  NSLayoutConstraint* _webTopToRoot;
+  NSLayoutConstraint* _webTrailing;
+  NSLayoutConstraint* _webBottom;
+  XNPeekHotZoneView* _topHotZone;
+  XNBoxView* _tint;
 }
 
 static Class gWindowClass;
+
+// Fullscreen menu bar: follows its reveal so the revealed strip sits right
+// below it instead of under it.
+static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
+                                       EventRef event,
+                                       void* context) {
+  XNBrowserWindowController* self =
+      (__bridge XNBrowserWindowController*)context;
+  CGFloat fraction = -1;
+  if (GetEventKind(event) == kMenuBarRevealEventKind) {
+    GetEventParameter(event, FOUR_CHAR_CODE('rvlf'), typeCGFloat, nullptr,
+                      sizeof(CGFloat), nullptr, &fraction);
+    if (fraction <= 0 || fraction >= 1) {
+      fraction = -1;  // Other spaces send 0 / 1; trust shown / hidden.
+    }
+  } else {
+    fraction = GetEventKind(event) == kEventMenuBarShown ? 1 : 0;
+  }
+  if (fraction >= 0) {
+    [self menuBarRevealChanged:fraction];
+  }
+  return CallNextEventHandler(handler, event);
+}
 
 + (Class)windowClassForTesting {
   return gWindowClass;
@@ -412,9 +514,12 @@ static Class gWindowClass;
 }
 
 - (NSEdgeInsets)webContentsInsets {
+  if (_mode != XNChromeModeNormal) {
+    return NSEdgeInsetsZero;  // Edge to edge; the strip overlays the page.
+  }
   // The page starts below the toolbar strip.
   return NSEdgeInsetsMake(kInset + kXNToolbarHeight, _webLeading.constant,
-                          kInset, kInset);
+                          -_webBottom.constant, -_webTrailing.constant);
 }
 
 // The titlebar's own traffic lights, captured before the sidebar adds its
@@ -454,8 +559,12 @@ static Class gWindowClass;
                                   }]];
   };
   observe(NSWindowDidResizeNotification, @selector(windowDidResize:));
+  observe(NSWindowWillEnterFullScreenNotification,
+          @selector(windowWillEnterFullScreen:));
   observe(NSWindowDidEnterFullScreenNotification,
           @selector(windowDidEnterFullScreen:));
+  observe(NSWindowWillExitFullScreenNotification,
+          @selector(windowWillExitFullScreen:));
   observe(NSWindowDidExitFullScreenNotification,
           @selector(windowDidExitFullScreen:));
 
@@ -515,6 +624,8 @@ static Class gWindowClass;
   [self dismissCommandBar];
   [self dismissBubble];
   [self cancelPeekHide];
+  [self stopFullscreenTracking];
+  _contentFullscreenProvider = nil;
   if (_eventMonitor) {
     [NSEvent removeMonitor:_eventMonitor];
     _eventMonitor = nil;
@@ -541,9 +652,10 @@ static Class gWindowClass;
 // host when the web contents area moved.
 - (void)rootDidLayout {
   _backdropHole.holeRect = _web.frame;
-  _backdropHole.holeRadius = self.chromeCornerRadius;
+  _backdropHole.holeRadius = self.contentsCornerRadius;
   // Chromium may show its titlebar buttons again (fullscreen, frame updates).
-  [self setStandardWindowButtonsHidden:YES];
+  // Page fullscreen keeps AppKit's own titlebar reveal (as Chromium does).
+  [self setStandardWindowButtonsHidden:_mode != XNChromeModeContentFullscreen];
   NSEdgeInsets insets = self.webContentsInsets;
   if (!NSEdgeInsetsEqual(insets, _reportedInsets)) {
     _reportedInsets = insets;
@@ -555,6 +667,7 @@ static Class gWindowClass;
 
 - (void)dealloc {
   [self detach];
+  [self stopFullscreenTracking];
   [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
@@ -568,7 +681,6 @@ static Class gWindowClass;
     NSView* content = self.window.contentView;
     NSView* frameView = content.superview ?: content;
     XNChromeHostView* host = [[XNChromeHostView alloc] initWithFrame:frameView.bounds];
-    host.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     host.onLayout = ^{
       [weakSelf rootDidLayout];
     };
@@ -599,6 +711,7 @@ static Class gWindowClass;
   tint.draggable = YES;
   [backdropParent addSubview:tint];
   XNPinEdges(tint, backdropParent, NSEdgeInsetsZero);
+  _tint = tint;
 
   const CGFloat radius = self.chromeCornerRadius;
 
@@ -675,6 +788,15 @@ static Class gWindowClass;
   };
   [root addSubview:_hotZone];
 
+  // Browser fullscreen: the top edge reveals the toolbar strip.
+  _topHotZone = [[XNPeekHotZoneView alloc] init];
+  _topHotZone.translatesAutoresizingMaskIntoConstraints = NO;
+  _topHotZone.hidden = YES;
+  _topHotZone.onEnter = ^{
+    [weakSelf updateToolbarRevealFromPointer];
+  };
+  [root addSubview:_topHotZone];
+
   _floatToggle = [XNIconButton buttonWithSymbol:@"sidebar.left"
                                       pointSize:13
                                           alpha:0.6
@@ -698,6 +820,15 @@ static Class gWindowClass;
   _webLeading = [_web.leadingAnchor constraintEqualToAnchor:root.leadingAnchor
                                                    constant:kInset * 2 +
                                                             kXNSidebarWidth];
+  _webTrailing = [_web.trailingAnchor constraintEqualToAnchor:root.trailingAnchor
+                                                     constant:-kInset];
+  _webBottom = [_web.bottomAnchor constraintEqualToAnchor:root.bottomAnchor
+                                                 constant:-kInset];
+  _webTopToToolbar = [_web.topAnchor constraintEqualToAnchor:_toolbar.bottomAnchor];
+  // Fullscreen: the page starts at the top edge; the strip overlays it.
+  _webTopToRoot = [_web.topAnchor constraintEqualToAnchor:root.topAnchor];
+  _toolbarTop = [_toolbar.topAnchor constraintEqualToAnchor:root.topAnchor
+                                                   constant:kInset];
   XNActivate(@[
     _sidebarLeading,
     [_sidebar.topAnchor constraintEqualToAnchor:root.topAnchor constant:kInset],
@@ -716,17 +847,36 @@ static Class gWindowClass;
     [_hotZone.widthAnchor constraintEqualToConstant:kHotZoneWidth],
     _floatLeading,
     _floatCenterY,
-    [_web.trailingAnchor constraintEqualToAnchor:root.trailingAnchor
-                                        constant:-kInset],
-    [_web.topAnchor constraintEqualToAnchor:_toolbar.bottomAnchor],
-    [_web.bottomAnchor constraintEqualToAnchor:root.bottomAnchor
-                                      constant:-kInset],
+    [_topHotZone.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+    [_topHotZone.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+    [_topHotZone.topAnchor constraintEqualToAnchor:root.topAnchor],
+    [_topHotZone.heightAnchor constraintEqualToConstant:kTopHotZoneHeight],
+    _webTrailing,
+    _webTopToToolbar,
+    _webBottom,
 
     [_toolbar.leadingAnchor constraintEqualToAnchor:_web.leadingAnchor],
     [_toolbar.trailingAnchor constraintEqualToAnchor:_web.trailingAnchor],
-    [_toolbar.topAnchor constraintEqualToAnchor:root.topAnchor constant:kInset],
+    _toolbarTop,
     [_toolbar.heightAnchor constraintEqualToConstant:kXNToolbarHeight],
   ]);
+
+  if (self.privateWindow) {
+    [self applyPrivateStyle];
+  }
+}
+
+- (BOOL)isPrivateWindow {
+  return XNIsPrivateModel(_model);
+}
+
+// Incognito / guest: always dark, a deep violet backdrop tint and violet
+// glass, so a private window is recognisable at a glance (Arc / Safari).
+- (void)applyPrivateStyle {
+  _root.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  _tint.fillColor = XNTheme.privateWindowTint;
+  _sidebar.glassView.tintColor = XNTheme.privateGlassTint;
+  _toolbar.glassView.tintColor = XNTheme.privateGlassTint;
 }
 
 - (NSView*)webContentsContainer {
@@ -739,6 +889,10 @@ static Class gWindowClass;
 
 - (CGFloat)chromeCornerRadius {
   return std::max<CGFloat>(kMinChromeRadius, self.windowCornerRadius - kXNChromeInset);
+}
+
+- (CGFloat)contentsCornerRadius {
+  return _mode == XNChromeModeNormal ? self.chromeCornerRadius : 0;
 }
 
 - (NSView*)sidebarShadowView {
@@ -804,8 +958,11 @@ static Class gWindowClass;
   XNPinEdges(bar, root, NSEdgeInsetsZero);
   [root layoutSubtreeIfNeeded];
   // Centred on the browsing area (toolbar strip + page).
-  bar.contentRect =
-      [root convertRect:NSUnionRect(_toolbar.frame, _web.frame) toView:bar];
+  bar.contentRect = [root
+      convertRect:_mode == XNChromeModeNormal
+                      ? NSUnionRect(_toolbar.frame, _web.frame)
+                      : _web.frame
+           toView:bar];
   [bar presentWithText:text];
 }
 
@@ -828,6 +985,9 @@ static Class gWindowClass;
 }
 
 - (void)newSpace:(id)sender {
+  if (self.privateWindow) {
+    return;  // Private windows have one space.
+  }
   static NSArray<NSString*>* const kEmojis =
       @[ @"🚀", @"🎨", @"📚", @"🎧", @"🌱", @"🧪", @"🎮", @"☕️", @"✈️", @"🔥" ];
   NSString* defaultEmoji = kEmojis[arc4random_uniform((uint32_t)kEmojis.count)];
@@ -918,8 +1078,16 @@ static Class gWindowClass;
 }
 
 - (void)selectTabByNumber:(id)sender {
-  NSInteger n = [sender tag];
+  [self selectTabWithNumber:[sender tag]];
+}
+
+- (void)selectTabWithNumber:(NSInteger)n {
+  // The space's tabs are in sidebar order (pinned first); favorites are not
+  // in it, so hidden favorite pages never count.
   NSInteger count = _model.currentSpace.tabs.count;
+  if (count == 0 || n < 1) {
+    return;
+  }
   // ⌘9 always selects the last tab, as in Chrome.
   [_model selectTabAtIndex:n == 9 ? count - 1 : n - 1];
 }
@@ -961,7 +1129,8 @@ static Class gWindowClass;
 - (void)updateChromeForSidebarState {
   [self setStandardWindowButtonsHidden:YES];
   _floatToggle.hidden = YES;
-  _hotZone.hidden = _sidebarVisible || _peeking;
+  _hotZone.hidden = _sidebarVisible || _peeking ||
+                   _mode == XNChromeModeContentFullscreen;
 }
 
 // Lines the floating toggle up with the standard traffic lights.
@@ -1001,6 +1170,19 @@ static Class gWindowClass;
 
 - (void)toggleSidebar:(id)sender {
   [self cancelPeekHide];
+  if (_mode == XNChromeModeContentFullscreen) {
+    return;  // Only the page.
+  }
+  if (_mode == XNChromeModeBrowserFullscreen) {
+    // Fullscreen never docks (the page stays edge to edge): the toggle
+    // slides the sidebar in / out as a peek.
+    if (_peeking) {
+      [self endPeek];
+    } else {
+      [self beginPeek];
+    }
+    return;
+  }
   if (!_sidebarVisible && _peeking) {
     // Pin the peeking sidebar open: it is already in place; only the web
     // contents make room.
@@ -1035,7 +1217,7 @@ static Class gWindowClass;
 }
 
 - (void)updatePeekFromPointer {
-  if (_sidebarVisible) {
+  if (_sidebarVisible || _mode == XNChromeModeContentFullscreen) {
     return;
   }
   NSWindow* window = self.window;
@@ -1207,15 +1389,306 @@ static Class gWindowClass;
 
 #pragma mark NSWindowDelegate
 
+- (void)windowWillEnterFullScreen:(NSNotification*)notification {
+  _windowFullscreen = YES;
+  [self updateFullscreenState];
+}
+
+- (void)syncRootFrame {
+  if (_attached) {
+    [(XNChromeHostView*)_root syncToSuperview];
+  }
+}
+
 - (void)windowDidEnterFullScreen:(NSNotification*)notification {
-  [self setStandardWindowButtonsHidden:YES];
+  [self syncRootFrame];
+  _windowFullscreen = YES;
+  [self updateFullscreenState];
+  [self setStandardWindowButtonsHidden:_mode != XNChromeModeContentFullscreen];
+}
+
+- (void)windowWillExitFullScreen:(NSNotification*)notification {
+  _windowFullscreen = NO;
+  [self updateFullscreenState];
 }
 
 - (void)windowDidExitFullScreen:(NSNotification*)notification {
+  [self syncRootFrame];
+  _windowFullscreen = [self isFullScreen];
+  [self updateFullscreenState];
   [self updateChromeForSidebarState];
 }
 
+#pragma mark Fullscreen
+
+- (XNChromeMode)chromeMode {
+  return _mode;
+}
+
+- (BOOL)isToolbarRevealed {
+  return _toolbarRevealed;
+}
+
+- (void)updateFullscreenState {
+  if (!_root) {
+    return;
+  }
+  BOOL content = _contentFullscreenProvider && _contentFullscreenProvider();
+  [self applyChromeMode:content ? XNChromeModeContentFullscreen
+                       : _windowFullscreen ? XNChromeModeBrowserFullscreen
+                                           : XNChromeModeNormal];
+}
+
+// Switches the layout without animation: AppKit's fullscreen transition is
+// the animation. The sidebar's docked state is kept for the return.
+- (void)applyChromeMode:(XNChromeMode)mode {
+  const XNChromeMode old = _mode;
+  if (mode == old) {
+    return;
+  }
+  _mode = mode;
+  const BOOL fullscreen = mode != XNChromeModeNormal;
+  [self cancelPeekHide];
+  [self cancelConceal];
+  if (mode == XNChromeModeContentFullscreen) {
+    [self dismissCommandBar];
+    [self dismissBubble];
+    [_toolbar closePopover];
+  }
+  if (old == XNChromeModeNormal) {
+    _sidebarVisibleBeforeFullscreen = _sidebarVisible;
+  }
+  _peeking = NO;
+  _sidebarVisible = fullscreen ? NO : _sidebarVisibleBeforeFullscreen;
+  _sidebarShadow.alphaValue = 0;
+  _toolbarRevealed = NO;
+
+  const CGFloat inset = fullscreen ? 0 : kInset;
+  _sidebarLeading.constant = _sidebarVisible ? kInset : -kXNSidebarWidth;
+  _webLeading.constant =
+      fullscreen ? 0 : (_sidebarVisible ? kInset * 2 + kXNSidebarWidth : kInset);
+  _webTrailing.constant = -inset;
+  _webBottom.constant = -inset;
+  if (fullscreen) {
+    _webTopToToolbar.active = NO;
+    _webTopToRoot.active = YES;
+  } else {
+    _webTopToRoot.active = NO;
+    _webTopToToolbar.active = YES;
+  }
+  _toolbarTop.constant = fullscreen ? [self concealedToolbarTop] : kInset;
+  // A full-width bar flush with the top edge in fullscreen.
+  _toolbar.cornerRadius = fullscreen ? 0 : self.chromeCornerRadius;
+  const CGFloat pageRadius = self.contentsCornerRadius;
+  _web.cornerRadius = pageRadius;
+  _webClip.cornerRadius = pageRadius;
+  const BOOL pageOnly = mode == XNChromeModeContentFullscreen;
+  _toolbar.hidden = pageOnly;
+  _sidebar.hidden = pageOnly;
+  _sidebarShadow.hidden = pageOnly;
+  _topHotZone.hidden = mode != XNChromeModeBrowserFullscreen;
+  [self updateChromeForSidebarState];
+  if (mode == XNChromeModeBrowserFullscreen) {
+    [self startFullscreenTracking];
+  } else {
+    [self stopFullscreenTracking];
+  }
+  [self syncRootFrame];
+  [_root layoutSubtreeIfNeeded];
+  if (_attached) {
+    // The radius changes even when the insets do not (browser <-> page
+    // fullscreen): the host re-reads both.
+    _reportedInsets = self.webContentsInsets;
+    if (_onWebContentsInsetsChanged) {
+      _onWebContentsInsetsChanged();
+    }
+  }
+}
+
+- (CGFloat)concealedToolbarTop {
+  return -kXNToolbarHeight - 2;
+}
+
+// Where the revealed strip's top goes: right below the menu bar while it is
+// revealed (fullscreen auto-hides it), else the top edge.
+- (CGFloat)revealedToolbarTop {
+  return std::round(_menuBarFraction * NSApp.mainMenu.menuBarHeight);
+}
+
+- (void)startFullscreenTracking {
+  if (!_revealPoll) {
+    // Moves into the menu bar area are not delivered to the window; a
+    // light poll keeps the reveal in sync with the pointer there.
+    __weak XNBrowserWindowController* weakSelf = self;
+    _revealPoll = [NSTimer scheduledTimerWithTimeInterval:0.1
+                                                  repeats:YES
+                                                    block:^(NSTimer* timer) {
+                                                      [weakSelf pollReveal];
+                                                    }];
+  }
+  if (!_menuBarHandler) {
+    const EventTypeSpec specs[] = {
+        {kEventClassMenu, kMenuBarRevealEventKind},
+        {kEventClassMenu, kEventMenuBarShown},
+        {kEventClassMenu, kEventMenuBarHidden},
+    };
+    InstallApplicationEventHandler(NewEventHandlerUPP(&XNMenuBarRevealHandler),
+                                   std::size(specs), specs,
+                                   (__bridge void*)self, &_menuBarHandler);
+  }
+}
+
+- (void)stopFullscreenTracking {
+  [_revealPoll invalidate];
+  _revealPoll = nil;
+  if (_menuBarHandler) {
+    RemoveEventHandler(_menuBarHandler);
+    _menuBarHandler = nullptr;
+  }
+  _menuBarFraction = 0;
+  [self cancelConceal];
+}
+
+- (void)pollReveal {
+  // Only a real pointer: tests drive the reveal explicitly.
+  if (std::isnan(XNBoxView.testPointerLocationInWindow.x) &&
+      self.window.isVisible) {
+    [self updateToolbarRevealFromPointer];
+  }
+}
+
+- (void)menuBarRevealChanged:(CGFloat)fraction {
+  if (_mode != XNChromeModeBrowserFullscreen || !self.window.onActiveSpace) {
+    return;
+  }
+  _menuBarFraction = fraction;
+  if (_toolbarRevealed) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _toolbarTop.constant = [self revealedToolbarTop];
+    [_root layoutSubtreeIfNeeded];
+    [CATransaction commit];
+    [CATransaction flush];  // AppKit animates the menu bar in a nested loop.
+  }
+}
+
+// Keeps the revealed strip while its own UI is open, or while the pointer
+// is in a bubble anchored at it (page info, extension popups: child
+// windows). Other child windows (the exit-fullscreen hint) do not count.
+- (BOOL)stripHasOpenUIAtScreenPoint:(NSPoint)screenPoint {
+  if (_commandBar || _overlay || _toolbar.popover.shown) {
+    return YES;
+  }
+  for (NSWindow* child in self.window.childWindows) {
+    if (child.visible && child.alphaValue > 0 &&
+        ![NSStringFromClass(child.class) containsString:@"FullScreen"] &&
+        NSPointInRect(screenPoint, child.frame)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+- (NSPoint)revealPointer {
+  return std::isnan(XNBoxView.testPointerLocationInWindow.x)
+             ? self.window.mouseLocationOutsideOfEventStream
+             : XNBoxView.testPointerLocationInWindow;
+}
+
+// The revealed strip stays while the pointer is over the menu bar + strip
+// (plus a little slack) or the strip's UI is open.
+- (BOOL)pointerKeepsReveal:(NSPoint)p {
+  NSView* root = _root;
+  const NSRect rootRect = [root convertRect:root.bounds toView:nil];
+  const BOOL inColumn = p.x >= NSMinX(rootRect) && p.x <= NSMaxX(rootRect);
+  const CGFloat stripBottom = NSMaxY(rootRect) - [self revealedToolbarTop] -
+                              kXNToolbarHeight - kRevealSlack;
+  return (inColumn && p.y >= stripBottom) ||
+         [self stripHasOpenUIAtScreenPoint:[self.window convertPointToScreen:p]];
+}
+
+- (void)updateToolbarRevealFromPointer {
+  if (_mode != XNChromeModeBrowserFullscreen) {
+    return;
+  }
+  NSWindow* window = self.window;
+  if (std::isnan(XNBoxView.testPointerLocationInWindow.x) &&
+      (!window.onActiveSpace ||
+       !NSMouseInRect(NSEvent.mouseLocation, window.screen.frame, NO))) {
+    return;  // The pointer is on another screen / space.
+  }
+  const NSPoint p = [self revealPointer];
+  NSView* root = _root;
+  const NSRect rootRect = [root convertRect:root.bounds toView:nil];
+  if (!_toolbarRevealed) {
+    if (p.x >= NSMinX(rootRect) && p.x <= NSMaxX(rootRect) &&
+        p.y >= NSMaxY(rootRect) - kTopHotZoneHeight) {
+      [self setToolbarRevealed:YES];
+    }
+    return;
+  }
+  if ([self pointerKeepsReveal:p]) {
+    [self cancelConceal];
+    const CGFloat want = [self revealedToolbarTop];
+    if (std::fabs(_toolbarTop.constant - want) > 0.5) {
+      [self animateToolbarTop:want duration:kRevealDuration];
+    }
+  } else if (!_concealPending) {
+    _concealPending = YES;
+    [self performSelector:@selector(concealToolbar)
+               withObject:nil
+               afterDelay:kConcealDelay];
+  }
+}
+
+- (void)cancelConceal {
+  if (_concealPending) {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                             selector:@selector(concealToolbar)
+                                               object:nil];
+    _concealPending = NO;
+  }
+}
+
+- (void)concealToolbar {
+  _concealPending = NO;
+  if (_mode != XNChromeModeBrowserFullscreen ||
+      [self pointerKeepsReveal:[self revealPointer]]) {
+    return;  // Came back meanwhile.
+  }
+  [self setToolbarRevealed:NO];
+}
+
+- (void)setToolbarRevealed:(BOOL)revealed {
+  if (_toolbarRevealed == revealed) {
+    return;
+  }
+  _toolbarRevealed = revealed;
+  [self cancelConceal];
+  [self animateToolbarTop:revealed ? [self revealedToolbarTop]
+                                   : [self concealedToolbarTop]
+                 duration:revealed ? kRevealDuration : kConcealDuration];
+}
+
+// Safari / Arc style: decelerating slide in, quicker accelerating slide out.
+- (void)animateToolbarTop:(CGFloat)top duration:(NSTimeInterval)duration {
+  const BOOL in = top > _toolbarTop.constant;
+  CAMediaTimingFunction* curve =
+      in ? [CAMediaTimingFunction functionWithControlPoints:0.16:1:0.3:1]
+         : [CAMediaTimingFunction functionWithControlPoints:0.4:0:1:1];
+  [NSAnimationContext
+      runAnimationGroup:^(NSAnimationContext* context) {
+        context.duration = duration;
+        context.timingFunction = curve;
+        context.allowsImplicitAnimation = YES;
+        self->_toolbarTop.animator.constant = top;
+        [self->_root layoutSubtreeIfNeeded];
+      }
+      completionHandler:nil];
+}
+
 - (void)windowDidResize:(NSNotification*)notification {
+  [self syncRootFrame];
   if (!_sidebarVisible && !_peeking) {
     [self positionFloatingToggle];
   }

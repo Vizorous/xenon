@@ -48,6 +48,7 @@ if (is_mac) {
     ]
     frameworks = [
       "AppKit.framework",
+      "Carbon.framework",
       "QuartzCore.framework",
       "Symbols.framework",
       "UniformTypeIdentifiers.framework",

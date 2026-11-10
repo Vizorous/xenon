@@ -273,6 +273,11 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // delivers it later. Not implemented by the mock.
 - (nullable NSImage*)faviconForPageURL:(NSString*)url
                             completion:(nullable void (^)(NSImage* image))completion;
+// A private window (Chromium: incognito or guest profile). It has exactly
+// one space (named "Private" / "Guest"), no favorites, and nothing it does
+// is persisted. The UI drops space switching and favorites and uses the
+// private look (dark, violet-tinted glass). Not implemented = NO.
+@property(nonatomic, readonly, getter=isPrivateWindow) BOOL privateWindow;
 @required
 
 // Recent downloads, newest first.
@@ -291,7 +296,13 @@ NSColor* XNFaviconColorForURL(NSString* url);
 + (instancetype)sampleModel;
 // One "Work" space with a single New Tab page, same pinned tiles.
 + (instancetype)emptyModel;
+// A private window's model: one "Private" space, no favorites.
++ (instancetype)privateModel;
+@property(nonatomic, readonly, getter=isPrivateWindow) BOOL privateWindow;
 @end
+
+// YES when |model| is a private (incognito / guest) window's model.
+BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> _Nullable model);
 
 NS_ASSUME_NONNULL_END
 

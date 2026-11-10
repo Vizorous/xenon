@@ -154,6 +154,7 @@ class XNTabStripObserver : public TabStripModelObserver {
 @implementation XNChromiumBrowserModel {
   raw_ptr<BrowserWindowInterface> _browser;
   raw_ptr<TabStripModel> _tabStrip;
+  BOOL _privateWindow;  // Incognito or guest profile.
   std::unique_ptr<XNTabStripObserver> _observer;
   // One XNTab per WebContents, kept for the tab's lifetime so views can
   // reuse rows by identity.
@@ -218,6 +219,8 @@ class XNTabStripObserver : public TabStripModelObserver {
     XNTheme.symbolPlaceholders = YES;
     xenon::PrepareProfileState(browser->GetProfile());
     _state = [XNProfileState stateForProfile:browser->GetProfile()];
+    _privateWindow = browser->GetProfile()->IsOffTheRecord() ||
+                     browser->GetProfile()->IsGuestSession();
     [self syncSpacesFromState];
     _currentSpaceID = _state.currentSpaceID;
     [NSNotificationCenter.defaultCenter addObserver:self
@@ -1196,8 +1199,14 @@ class XNTabStripObserver : public TabStripModelObserver {
   [self rebuildAndNotify];
 }
 
+- (BOOL)isPrivateWindow {
+  return _privateWindow;
+}
+
 - (BOOL)canAddTabToFavorites:(XNTab*)tab {
-  return tab && !tab.isFavorite && !tab.isNewTabPage &&
+  // Private windows: favorites are the profile's, hidden here (decision:
+  // hidden, not read-only, so no private page ever lands in them).
+  return !_privateWindow && tab && !tab.isFavorite && !tab.isNewTabPage &&
          (NSInteger)_state.favorites.count < kXNMaxFavorites &&
          [self contentsForTab:tab] != nullptr;
 }
@@ -1483,6 +1492,9 @@ class XNTabStripObserver : public TabStripModelObserver {
 }
 
 - (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji {
+  if (_privateWindow) {
+    return;  // One space only.
+  }
   // Profile-wide: every window gets the space (empty there).
   XNStoredSpace* space = [_state addSpaceNamed:name emoji:emoji];
   _currentSpaceID = space.identifier;

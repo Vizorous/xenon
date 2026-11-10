@@ -11,6 +11,7 @@
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_hooks.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest.h"
 #include "chrome/browser/ui/views/frame/contents_container_outline.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h"
@@ -79,6 +80,7 @@ std::unique_ptr<BrowserViewLayout> MaybeCreateBrowserViewLayout(
 }
 
 bool OwnsContentsFrame() {
+  MaybeStartSelfTestWithoutXenonWindow();  // `--xenon-selftest=app` only.
   return IsEnabled();
 }
 
@@ -106,6 +108,9 @@ void XenonBrowserViewLayout::DoPreLayoutComputations(
     const BrowserLayoutParams& params) {
   if (!window_) {
     AttachXenonWindow();
+  }
+  if (window_) {
+    window_->MaybeObserveFullscreen();
   }
   // The page's own corners (Helium's rounded frame is off, see
   // xenon::OwnsContentsFrame()): square top, flush under the toolbar strip;

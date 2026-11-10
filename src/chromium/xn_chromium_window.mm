@@ -8,7 +8,11 @@
 #include <cmath>
 #include <map>
 
+#include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
+#include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
+#include "chrome/browser/ui/fullscreen_util_mac.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest.h"
 #include "chrome/app/chrome_command_ids.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
@@ -91,6 +95,14 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
   if (views::Widget* widget = browser_view->GetWidget()) {
     widget_observation_.Observe(widget);
   }
+  // Page (HTML5) fullscreen shows only the page; browser fullscreen keeps
+  // Xenon's peek / reveal chrome. Same test as Helium's rounded frame.
+  BrowserWindowInterface* const bwi = browser;
+  controller_.contentFullscreenProvider = ^BOOL {
+    return fullscreen_utils::IsInContentFullscreen(bwi);
+  };
+  MaybeObserveFullscreen();
+  [controller_ updateFullscreenState];
   MaybeStartSelfTest();
 }
 
@@ -123,8 +135,30 @@ gfx::Insets XenonWindow::GetContentsInsets() const {
 }
 
 float XenonWindow::GetContentsCornerRadius() const {
-  return controller_ ? controller_.chromeCornerRadius
+  return controller_ ? controller_.contentsCornerRadius
                      : kDefaultContentsCornerRadius;
+}
+
+void XenonWindow::MaybeObserveFullscreen() {
+  if (fullscreen_observed_ || !controller_) {
+    return;
+  }
+  // The browser's window features (and its ExclusiveAccessManager) may come
+  // after the first layout; the layout calls this again until they exist.
+  ExclusiveAccessManager* manager = ExclusiveAccessManager::From(browser_);
+  FullscreenController* fullscreen =
+      manager ? manager->fullscreen_controller() : nullptr;
+  if (!fullscreen) {
+    return;
+  }
+  fullscreen_observed_ = true;
+  fullscreen_subscription_ = fullscreen->RegisterOnFullscreenStateChanged(
+      base::BindRepeating(&XenonWindow::OnFullscreenStateChanged,
+                          base::Unretained(this)));
+}
+
+void XenonWindow::OnFullscreenStateChanged() {
+  [controller_ updateFullscreenState];
 }
 
 // static
@@ -158,6 +192,21 @@ bool XenonWindow::HandleCommand(int command_id) {
     case IDC_SELECT_PREVIOUS_TAB:
       [controller selectPreviousTab:nil];
       return true;
+    case IDC_SELECT_TAB_0:
+    case IDC_SELECT_TAB_1:
+    case IDC_SELECT_TAB_2:
+    case IDC_SELECT_TAB_3:
+    case IDC_SELECT_TAB_4:
+    case IDC_SELECT_TAB_5:
+    case IDC_SELECT_TAB_6:
+    case IDC_SELECT_TAB_7:
+      // Cmd+1...8: sidebar order of the current space. Chromium's own
+      // index would count the favorites' hidden pages in the tab strip.
+      [controller selectTabWithNumber:command_id - IDC_SELECT_TAB_0 + 1];
+      return true;
+    case IDC_SELECT_LAST_TAB:
+      [controller selectTabWithNumber:9];
+      return true;
     default:
       return false;
   }
@@ -169,6 +218,7 @@ void XenonWindow::OnWidgetDestroying(views::Widget* widget) {
 }
 
 void XenonWindow::Detach() {
+  fullscreen_subscription_ = {};
   [controller_ detach];
   controller_ = nil;
   [model_ shutdown];

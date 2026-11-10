@@ -18,6 +18,11 @@ namespace xenon {
 // `--xenon-selftest` switch is present. No-op otherwise.
 void MaybeStartSelfTest();
 
+// `--xenon-selftest=app` (launched with --app=<url>): no normal window, so
+// no Xenon window ever starts the test; called for every browser window's
+// contents frame instead.
+void MaybeStartSelfTestWithoutXenonWindow();
+
 }  // namespace xenon
 
 #endif  // CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_SELFTEST_H_

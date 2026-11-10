@@ -1032,6 +1032,10 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   _rowBottom.constant = -radius;
 }
 
+- (XNGlassView*)glassView {
+  return _glass;
+}
+
 - (NSArray<NSButton*>*)extensionButtons {
   return _extensionButtons ?: @[];
 }

@@ -11,6 +11,7 @@
 
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
 #include "ui/gfx/geometry/insets.h"
@@ -56,6 +57,9 @@ class XenonWindow : public views::WidgetObserver {
   float GetContentsCornerRadius() const;
   static constexpr float kDefaultContentsCornerRadius = 12;
 
+  // Subscribes to the browser's FullscreenController once it exists.
+  void MaybeObserveFullscreen();
+
   // See xenon::HandleBrowserCommand().
   bool HandleCommand(int command_id);
 
@@ -64,6 +68,8 @@ class XenonWindow : public views::WidgetObserver {
 
  private:
   void Detach();
+  // FullscreenController: page (tab) fullscreen started or ended.
+  void OnFullscreenStateChanged();
 
   raw_ptr<BrowserWindowInterface> browser_;
   raw_ptr<views::View> browser_view_;
@@ -71,6 +77,8 @@ class XenonWindow : public views::WidgetObserver {
   XNBrowserWindowController* __strong controller_;
   base::ScopedObservation<views::Widget, views::WidgetObserver>
       widget_observation_{this};
+  base::CallbackListSubscription fullscreen_subscription_;
+  bool fullscreen_observed_ = false;
 };
 
 }  // namespace xenon
