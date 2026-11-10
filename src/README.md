@@ -157,6 +157,35 @@ prefilled with the current URL and Enter navigates the current tab. Always
 six suggestions: typed text, open tabs (all spaces), favorites, history
 (`XNBrowserModel.history`), popular sites, then searches.
 
+### Autocomplete
+
+The rows come from `id<XNAutocompleteSession>` (xn_command_bar.h) when the
+model implements the optional `makeAutocompleteSession`; otherwise (mock,
+standalone) the bar computes the canned suggestions above. Chromium:
+`chromium/xn_chromium_autocomplete.mm`, one `AutocompleteController`
+(`ChromeAutocompleteProviderClient`, `DefaultOmniboxProviders()`: history
+URL / quick, bookmarks, search + suggest as the profile allows, shortcuts,
+zero-suggest...) per bar.
+
+- Every edit restarts it (`Start`, page classification NTP for Cmd+T, OTHER +
+  current URL for Cmd+L); rows refresh on `OnResultChanged` (max 6, MATCH
+  classifications drawn semibold); dismissal `Stop`s it (`session.stopped`).
+- Empty input: zero-suggest matches topped up with recent HistoryService pages.
+- Inline autocompletion: the default match's `inline_autocompletion` is
+  appended selected in the field editor. Programmatic text (Cmd+L prefill),
+  deletions and a caret not at the end set `prevent_inline_autocomplete`.
+- Switch to Tab = matches with `has_tab_match` (TabMatcher); Enter selects
+  that tab through the owning Xenon model (`selectTab:`, spaces aware, any
+  window), never a new tab.
+- Enter on other rows navigates `destination_url` with `transition |
+  FROM_ADDRESS_BAR` (history is recorded by the navigation) via
+  `openAutocompleteURL:transition:newTab:`; learning = `ShortcutsBackend::
+  AddOrUpdateShortcut` (+ keyword usage count), as the omnibox does.
+- Self-test: `--xenon-selftest-autocomplete-base=http://127.0.0.1:8765/`
+  serving `ac-{quokka,narwhal,pangolin,wombat}.html` (any distinct titles)
+  seeds history + a bookmark and checks history / bookmark / Switch to Tab /
+  search engine rows, inline completion + Backspace, and Esc stopping it.
+
 macOS 26+ APIs (`NSGlassEffectView`) are guarded with `@available`; the
 deployment target is 14.0.
 
@@ -209,6 +238,7 @@ Bridge sources (only in the GN target `chromium/`, never in standalone):
 | `chromium/xn_browser_view_layout.{h,mm}` | `XenonBrowserViewLayout` (a `BrowserViewLayoutImpl`), `kXenonUI`, hook entry points |
 | `chromium/xn_chromium_window.{h,mm}` | per-window glue: model + attached controller, command routing |
 | `chromium/xn_chromium_browser_model.{h,mm}` | `XNChromiumBrowserModel` (TabStripModelObserver) |
+| `chromium/xn_chromium_autocomplete.{h,mm}` | command bar suggestions from `AutocompleteController` |
 | `chromium/xn_chromium_services.{h,mm}` | page info, security level, extensions, downloads, bookmarks for the toolbar strip |
 | `chromium/xn_selftest.{h,mm}` | `--xenon-selftest[=<out dir>]`: in-process test against real Chromium tabs |
 
@@ -274,8 +304,8 @@ pin / move to space = `MoveWebContentsAt`, duplicate = `chrome::DuplicateTabAt`,
 command bar Enter = `Navigate()` with `NEW_FOREGROUND_TAB` (input resolved by
 `AutocompleteClassifier`, i.e. the profile's search engine), Cmd+L Enter =
 `CURRENT_TAB`, back / forward / reload / stop = `chrome::ExecuteCommand`.
-Not yet: favorites (empty), persistence of spaces, Chromium history in the
-command bar (in-memory visits only).
+Command bar suggestions are Chromium's autocomplete (see "Autocomplete").
+Not yet: favorites (empty), persistence of spaces.
 
 ### Hooks (patches/xenon/xenon-chromium-hooks.patch)
 

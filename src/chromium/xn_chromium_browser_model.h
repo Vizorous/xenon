@@ -22,7 +22,14 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 
+#include "ui/base/page_transition_types.h"
+
 class BrowserWindowInterface;
+class GURL;
+
+namespace content {
+class WebContents;
+}
 
 namespace views {
 class View;
@@ -39,6 +46,18 @@ class ChromiumServices;
 // Page info, extensions, downloads, bookmarks (nullptr after -shutdown).
 @property(nonatomic, readonly) xenon::ChromiumServices* services;
 - (instancetype)init NS_UNAVAILABLE;
+
+// Command bar autocomplete (xn_chromium_autocomplete.h).
+@property(nonatomic, readonly, nullable) content::WebContents* activeContents;
+// The open tab whose WebContents satisfies |predicate|, or nil.
+- (nullable XNTab*)tabWhereContents:(BOOL (^)(content::WebContents* contents))predicate;
+// Navigates the active tab (or a new foreground tab of the current space) to
+// |url| with |transition|.
+- (void)openAutocompleteURL:(const GURL&)url
+                 transition:(ui::PageTransition)transition
+                     newTab:(BOOL)newTab;
+// Brings this browser window forward (switch to a tab of another window).
+- (void)activateWindow;
 // Stops observing the tab strip; every command becomes a no-op. Called when
 // the browser window goes away.
 - (void)shutdown;

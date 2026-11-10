@@ -16,6 +16,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@protocol XNAutocompleteSession;
+
 extern NSString* const XNNewTabURL;
 // Posted on any model change. object = the model.
 extern NSNotificationName const XNBrowserModelDidChangeNotification;
@@ -241,6 +243,10 @@ NSColor* XNFaviconColorForURL(NSString* url);
 - (void)openExtensionsPage;
 
 @optional
+// Real autocomplete for the command bar (Chromium's omnibox engine). A new
+// session per command bar; the mock does not implement it (the bar then
+// computes its own suggestions).
+- (id<XNAutocompleteSession>)makeAutocompleteSession;
 // Favicon of the page at |url| (history, typed URL, favorites), looked up in
 // Chromium's favicon database. Returns the cached image right away, or nil;
 // when nil, |completion| (main thread, may be skipped when nothing is found)

@@ -23,6 +23,11 @@
 #include "chrome/app/chrome_command_ids.h"
 #include "base/files/file_path.h"
 #include "chrome/browser/download/download_prefs.h"
+#include "chrome/browser/autocomplete/chrome_autocomplete_provider_client.h"
+#include "chrome/browser/bookmarks/bookmark_model_factory.h"
+#include "components/bookmarks/browser/bookmark_model.h"
+#include "components/search_engines/template_url.h"
+#include "components/search_engines/template_url_service.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/views/extensions/extension_popup.h"
@@ -75,6 +80,9 @@ NSString* const kNoIconExtensionName = @"Xenon Robust NoIcon Extension";
 NSString* const kDisabledExtensionName = @"Xenon Robust Disabled Extension";
 // A page served over HTTP with a <link rel=icon>.
 constexpr char kFaviconSwitch[] = "xenon-selftest-favicon-url";
+// Base URL (http://host:port/) serving ac-{quokka,narwhal,pangolin,wombat}.html
+// for the autocomplete scenario.
+constexpr char kAutocompleteSwitch[] = "xenon-selftest-autocomplete-base";
 
 int g_count = 0;
 int g_failures = 0;
@@ -369,8 +377,9 @@ void CommandBarOpen(XNBrowserWindowController* c,
   NSUInteger typed = std::min<NSUInteger>(text.length, 4);
   TypeString(c.window, [text substringToIndex:typed]);
   if (typed < text.length) {
+    // Replaces an inline autocompletion (selected) if there is one.
     [fe insertText:[text substringFromIndex:typed]
-        replacementRange:NSMakeRange(fe.string.length, 0)];
+        replacementRange:fe.selectedRange];
   }
   Spin(0.1);
   KeyPress(c.window, @"\r", 36);
@@ -843,6 +852,12 @@ void RunToolbarScenarios(XenonWindow* xw) {
       }
       if (button) {
         std::string id = base::SysNSStringToUTF8(button.identifier);
+        // Buttons slide into place after the unpin: click once it is hit.
+        NSButton* target = button;
+        WaitFor(^{
+          [w.contentView layoutSubtreeIfNeeded];
+          return [[FrameView(w) hitTest:CenterInWindow(target)] isDescendantOf:target];
+        }, 3);
         ClickAt(c, CenterInWindow(button));
         WaitFor(^{ return services->IsExtensionPopupShowing(id); }, 5);
         Check(services->IsExtensionPopupShowing(id) &&
@@ -1043,9 +1058,15 @@ void RunIconScenarios(XenonWindow* xw) {
   XNSuggestion* typed = SuggestionWithKind(c, XNSuggestionKindTyped, @"zzqx");
   Check(typed && [typed.iconSymbol isEqualToString:@"magnifyingglass"],
         @"typed search shows magnifyingglass");
-  c.commandBar.queryText = @"nosuchhost.invalid";
-  Spin(0.2);
-  typed = SuggestionWithKind(c, XNSuggestionKindTyped, @"nosuchhost.invalid");
+  c.commandBar.queryText = @"nosuchhost-xenon.com";
+  Spin(0.3);
+  typed = nil;
+  for (XNSuggestion* sug in c.commandBar.suggestions) {
+    if (sug.kind == XNSuggestionKindTyped && [sug.symbol isEqualToString:@"globe"] &&
+        [sug.input containsString:@"nosuchhost-xenon.com"]) {
+      typed = sug;
+    }
+  }
   Check(typed && [typed.iconSymbol isEqualToString:@"globe"],
         @"typed URL without a favicon shows the globe");
   CheckBarIcons(c, @"typed URL");
@@ -1099,12 +1120,248 @@ void RunIconScenarios(XenonWindow* xw) {
   Snapshot(w, @"12-commandbar-favicons");
   // "Switch to Tab" row: the tab's current favicon.
   c.commandBar.queryText = favPath;
-  Spin(0.3);
-  XNSuggestion* sw = SuggestionWithKind(c, XNSuggestionKindSwitchTab, favPath);
-  Check(sw && sw.iconKind == XNSuggestionIconFavicon, @"Switch to Tab row shows the tab's favicon");
+  WaitFor(^{
+    XNSuggestion* x = SuggestionWithKind(c, XNSuggestionKindSwitchTab, favPath)
+                          ?: SuggestionWithKind(c, XNSuggestionKindHistory, favPath);
+    return x.iconKind == XNSuggestionIconFavicon;
+  }, 5);
+  XNSuggestion* sw = SuggestionWithKind(c, XNSuggestionKindSwitchTab, favPath)
+                         ?: SuggestionWithKind(c, XNSuggestionKindHistory, favPath);
+  Check(sw && sw.iconKind == XNSuggestionIconFavicon,
+        @"autocomplete row for the open page shows its favicon");
   CheckBarIcons(c, @"query matching the tab");
   KeyPress(w, @"\x1b", 53);
   Spin(0.3);
+}
+
+// Index of the first row whose URL (tab or destination) contains |part|
+// (and, when |kind| >= 0, has that kind); -1 if none.
+NSInteger RowIndex(XNBrowserWindowController* c, NSString* part, NSInteger kind) {
+  NSArray<XNSuggestion*>* list = c.commandBar.suggestions;
+  for (NSUInteger i = 0; i < list.count; ++i) {
+    XNSuggestion* sug = list[i];
+    NSString* u = sug.tab.url ?: sug.input;
+    if ([u containsString:part] && (kind < 0 || sug.kind == kind)) return i;
+  }
+  return -1;
+}
+
+NSString* RowsDescription(XNBrowserWindowController* c) {
+  NSMutableArray* out = [NSMutableArray array];
+  for (XNSuggestion* sug in c.commandBar.suggestions) {
+    [out addObject:[NSString stringWithFormat:@"[%ld %@ | %@ | %@]", (long)sug.kind,
+                                              sug.title, sug.subtitle,
+                                              sug.tab.url ?: sug.input]];
+  }
+  return [out componentsJoinedByString:@" "];
+}
+
+// Opens a fresh Cmd+T bar and types |text| as key events.
+void BarType(XNBrowserWindowController* c, BrowserWindowInterface* b, NSString* text) {
+  if (!c.commandBar) {
+    chrome::ExecuteCommand(b, IDC_NEW_TAB);
+    Spin(0.3);
+  }
+  NSTextView* fe = FieldEditor(c.window);
+  [fe selectAll:nil];
+  TypeString(c.window, text);
+}
+
+void RunAutocompleteScenarios(XenonWindow* xw) {
+  BrowserWindowInterface* b = xw->browser();
+  XNBrowserWindowController* c = xw->controller();
+  id<XNBrowserModelProtocol> model = c.model;
+  TabStripModel* strip = b->GetTabStripModel();
+  NSWindow* w = c.window;
+  std::string base = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+      kAutocompleteSwitch);
+  Note(@"scenario: real autocomplete");
+  if (base.empty()) {
+    Note(@"no --xenon-selftest-autocomplete-base; autocomplete scenario skipped");
+    return;
+  }
+  GURL baseURL(base);
+  auto page = [&](const char* name) {
+    return baseURL.Resolve(std::string("ac-") + name + ".html");
+  };
+  NSString* (^spec)(const GURL&) = ^NSString*(const GURL& u) {
+    return base::SysUTF8ToNSString(u.spec());
+  };
+  // Seed history: typed navigations of the active tab.
+  for (const char* name : {"pangolin", "narwhal", "quokka"}) {
+    GURL u = page(name);
+    [model navigateActiveTabTo:spec(u)];
+    WaitFor(^{ return ActiveURL(strip) == u.spec() && ActiveDoneLoading(strip); }, 10);
+  }
+  Check(ActiveURL(strip) == page("quokka").spec(),
+        [NSString stringWithFormat:@"seeded history from %s", base.c_str()]);
+  // A bookmark that was never visited.
+  Profile* profile = b->GetProfile();
+  bookmarks::BookmarkModel* bm = BookmarkModelFactory::GetForBrowserContext(profile);
+  WaitFor(^{ return bm && bm->loaded(); }, 5);
+  GURL wombat = page("wombat");
+  if (bm && bm->loaded() && !bm->IsBookmarked(wombat)) {
+    bm->AddURL(bm->other_node(), 0, u"Wombat Burrow Xenon", wombat);
+  }
+  Check(bm && bm->IsBookmarked(wombat), @"bookmark added");
+  Spin(1.5);  // History DB + in-memory URL index.
+
+  // History match by title.
+  BarType(c, b, @"narwh");
+  Check(c.commandBar.autocompleteSession != nil, @"Chromium model gives the bar a real session");
+  WaitFor(^{ return RowIndex(c, @"ac-narwhal", -1) >= 0; }, 5);
+  Check(RowIndex(c, @"ac-narwhal", -1) >= 0,
+        [NSString stringWithFormat:@"history match for 'narwh' (%@)", RowsDescription(c)]);
+  // Bookmark match by title.
+  BarType(c, b, @"wombat burr");
+  WaitFor(^{ return RowIndex(c, @"ac-wombat", -1) >= 0; }, 5);
+  Check(RowIndex(c, @"ac-wombat", -1) >= 0,
+        [NSString stringWithFormat:@"bookmark match for 'wombat burr' (%@)", RowsDescription(c)]);
+  Check(c.commandBar.suggestions.count <= (NSUInteger)kXNCommandBarRowCount,
+        @"at most six rows");
+  // Several real results for the snapshot.
+  BarType(c, b, @"xenon ac");
+  WaitFor(^{ return c.commandBar.suggestions.count >= 3 && c.commandBar.autocompleteSession.done; }, 5);
+  Note([NSString stringWithFormat:@"rows for 'xenon ac': %@", RowsDescription(c)]);
+  CheckBarIcons(c, @"autocomplete");
+  Snapshot(w, @"13-commandbar-autocomplete");
+  KeyPress(w, @"\x1b", 53);
+  Spin(0.3);
+
+  // Switch to Tab: the quokka page open in another (inactive) tab.
+  {
+    content::WebContents* quokkaTab = strip->GetActiveWebContents();
+    [model openNewTabWithInput:spec(page("pangolin"))];
+    WaitFor(^{ return ActiveURL(strip) == page("pangolin").spec(); }, 10);
+    int count = strip->count();
+    BarType(c, b, @"quokka");
+    WaitFor(^{ return RowIndex(c, @"ac-quokka", XNSuggestionKindSwitchTab) >= 0; }, 5);
+    NSInteger i = RowIndex(c, @"ac-quokka", XNSuggestionKindSwitchTab);
+    Check(i >= 0, [NSString stringWithFormat:@"open tab gives a Switch to Tab row (%@)",
+                                             RowsDescription(c)]);
+    if (i >= 0) {
+      Check([c.commandBar.suggestions[i].subtitle isEqualToString:@"Switch to Tab"],
+            @"Switch to Tab row style");
+      [c.commandBar selectSuggestionAtIndex:i];
+      KeyPress(w, @"\r", 36);
+      Spin(0.5);
+    }
+    Check(strip->count() == count && strip->GetActiveWebContents() == quokkaTab &&
+              c.commandBar == nil,
+          [NSString stringWithFormat:@"choosing it activates the tab, no new tab (%d -> %d)",
+                                     count, strip->count()]);
+    // Leave one tab (quokka) for the next scenarios.
+    int other = strip->GetIndexOfWebContents(quokkaTab) == 0 ? 1 : 0;
+    if (strip->count() > 1) {
+      strip->CloseWebContentsAt(other, TabCloseTypes::CLOSE_NONE);
+      Spin(0.3);
+    }
+  }
+
+  // Inline autocompletion of a typed URL prefix; Backspace removes it and
+  // does not bring it back.
+  {
+    GURL narwhal = page("narwhal");
+    std::string hostPort = std::string(narwhal.host()) + ":" + std::string(narwhal.port());
+    NSString* prefix = base::SysUTF8ToNSString(hostPort + "/ac-narw");
+    NSString* full = base::SysUTF8ToNSString(hostPort + "/ac-narwhal.html");
+    // A fresh profile's typed visits reach the history backend a little
+    // after the navigations: retype until they do.
+    for (int attempt = 0; attempt < 4; ++attempt) {
+      BarType(c, b, prefix);
+      if (WaitFor(^{ return [FieldEditor(w).string isEqualToString:full]; }, 2)) break;
+      Note([NSString stringWithFormat:@"inline attempt %d: '%@'", attempt, FieldEditor(w).string]);
+      KeyPress(w, @"\x1b", 53);
+      Spin(1.0);
+    }
+    NSTextView* fe = FieldEditor(w);
+    Check([fe.string isEqualToString:full] &&
+              NSEqualRanges(fe.selectedRange, NSMakeRange(prefix.length, full.length - prefix.length)),
+          [NSString stringWithFormat:@"inline autocomplete fills '%@' selected (field '%@' sel %@)",
+                                     full, fe.string, NSStringFromRange(fe.selectedRange)]);
+    KeyPress(w, @"\x7f", 51);
+    Spin(0.6);
+    Check([FieldEditor(w).string isEqualToString:prefix],
+          [NSString stringWithFormat:@"Backspace removes the completion and does not "
+                                     @"re-autocomplete ('%@')", FieldEditor(w).string]);
+    // Typing on re-enables it.
+    TypeString(w, @"h");
+    WaitFor(^{ return [FieldEditor(w).string isEqualToString:full]; }, 5);
+    Check([FieldEditor(w).string isEqualToString:full], @"typing again inline-completes");
+    KeyPress(w, @"\x1b", 53);
+    Spin(0.3);
+  }
+
+  // Default search engine row; Enter navigates to the engine's search URL.
+  {
+    ChromeAutocompleteProviderClient client(profile);
+    TemplateURLService* turls = client.GetTemplateURLService();
+    const TemplateURL* dsp = turls ? turls->GetDefaultSearchProvider() : nullptr;
+    if (!dsp) {
+      Note(@"no default search engine; search row skipped");
+    } else {
+      GURL expected(dsp->url_ref().ReplaceSearchTerms(
+          TemplateURLRef::SearchTermsArgs(u"zebra fjord"), turls->search_terms_data(),
+          nullptr));
+      NSString* host = base::SysUTF8ToNSString(expected.host());
+      int count = strip->count();
+      BarType(c, b, @"zebra fjord");
+      WaitFor(^{ return RowIndex(c, host, XNSuggestionKindTyped) >= 0; }, 5);
+      NSInteger i = RowIndex(c, host, XNSuggestionKindTyped);
+      if (i < 0) i = RowIndex(c, host, XNSuggestionKindSearch);
+      Check(i >= 0 && [c.commandBar.suggestions[i].iconSymbol isEqualToString:@"magnifyingglass"],
+            [NSString stringWithFormat:@"search row for the default engine %@ (%@)", host,
+                                       RowsDescription(c)]);
+      if (i >= 0) {
+        [c.commandBar selectSuggestionAtIndex:i];
+        KeyPress(w, @"\r", 36);
+      }
+      WaitFor(^{ return strip->count() == count + 1; }, 5);
+      content::WebContents* tab = strip->GetActiveWebContents();
+      GURL went = tab ? tab->GetVisibleURL() : GURL();
+      Check(strip->count() == count + 1 && went.host() == expected.host() &&
+                went.spec().find("zebra") != std::string::npos,
+            [NSString stringWithFormat:@"Enter opens a new tab on the search URL (%s, want %s)",
+                                       went.spec().c_str(), expected.spec().c_str()]);
+      if (strip->count() == count + 1) {
+        chrome::ExecuteCommand(b, IDC_CLOSE_TAB);
+        WaitFor(^{ return strip->count() == count; }, 3);
+      }
+    }
+  }
+
+  // Cmd+L opens the bar on the current URL, no inline completion; Enter on
+  // it keeps the tab count.
+  {
+    int count = strip->count();
+    chrome::ExecuteCommand(b, IDC_FOCUS_LOCATION);
+    Spin(0.4);
+    Check(c.commandBar && [c.commandBar.queryText isEqualToString:base::SysUTF8ToNSString(ActiveURL(strip))],
+          [NSString stringWithFormat:@"Cmd+L prefills the current URL ('%@')",
+                                     c.commandBar.queryText]);
+    KeyPress(w, @"\r", 36);
+    Spin(0.5);
+    Check(strip->count() == count && c.commandBar == nil, @"Cmd+L Enter stays in the tab");
+  }
+
+  // Esc stops the controller; quick re-open / dismiss cycles are safe.
+  {
+    BarType(c, b, @"pango");
+    id<XNAutocompleteSession> session = c.commandBar.autocompleteSession;
+    KeyPress(w, @"\x1b", 53);
+    Spin(0.05);
+    Check(session && session.stopped && c.commandBar == nil, @"Esc stops the autocomplete session");
+    for (int i = 0; i < 4; ++i) {
+      chrome::ExecuteCommand(b, IDC_NEW_TAB);
+      TypeString(w, @"na");
+      KeyPress(w, @"\x1b", 53);
+    }
+    chrome::ExecuteCommand(b, IDC_NEW_TAB);
+    chrome::ExecuteCommand(b, IDC_NEW_TAB);  // Toggle closed.
+    Spin(1.0);
+    Check(c.commandBar == nil && XenonWindow::All().size() == 1,
+          @"fast open / type / dismiss cycles: no crash, bar gone");
+  }
 }
 
 void RunSelfTest() {
@@ -1257,7 +1514,7 @@ void RunSelfTest() {
         @"IDC_NEW_TAB (Cmd+T) opens the command bar, no tab yet");
   Check(FieldEditor(w) != nil, @"command bar field is first responder");
   TypeString(w, @"ab");
-  Check([c.commandBar.queryText isEqualToString:@"ab"], @"key events reach the field");
+  Check([c.commandBar.queryText hasPrefix:@"ab"], @"key events reach the field");
   Snapshot(w, @"02-commandbar");
   KeyPress(w, @"\x1b", 53);
   Spin(0.3);
@@ -1595,6 +1852,7 @@ void RunSelfTest() {
   }
 
   RunIconScenarios(xw);
+  RunAutocompleteScenarios(xw);
 
   Check(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier !=
             getpid(),

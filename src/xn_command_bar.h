@@ -46,6 +46,36 @@ typedef NS_ENUM(NSInteger, XNSuggestionIconKind) {
 @property(nonatomic, strong, nullable) XNTab* tab;
 @property(nonatomic, copy, nullable) NSString* symbol;
 @property(nonatomic, strong, nullable) NSColor* swatch;
+// Real autocomplete (Chromium): ranges (NSRange values) of |title| /
+// |subtitle| that matched the typed text, drawn emphasised.
+@property(nonatomic, copy, nullable) NSArray<NSValue*>* titleMatches;
+@property(nonatomic, copy, nullable) NSArray<NSValue*>* subtitleMatches;
+// Index of the match in the session that produced it; -1 for mock rows.
+@property(nonatomic) NSInteger matchIndex;
+@end
+
+// A live autocomplete query, provided by the model (Chromium: the omnibox's
+// AutocompleteController). The command bar starts it on every edit and shows
+// whatever it publishes; models without one get Xenon's mock suggestions.
+@protocol XNAutocompleteSession <NSObject>
+// Main thread. |suggestions| has at most kXNCommandBarRowCount rows;
+// |inlineAutocompletion| is the text to append (selected) after the typed
+// text when the default (first) row completes it, else nil.
+@property(nonatomic, copy, nullable) void (^onUpdate)
+    (NSArray<XNSuggestion*>* suggestions, NSString* _Nullable inlineAutocompletion);
+// Starts (or restarts) a query for |text|. Publishes synchronously at least
+// once, then again as asynchronous providers answer.
+- (void)startWithText:(NSString*)text
+                   newTab:(BOOL)newTab
+    preventInlineAutocomplete:(BOOL)preventInline;
+// Cancels the query: no more updates. Safe to call repeatedly.
+- (void)stop;
+// Opens |suggestion| (one of the last published rows): navigates the current
+// tab, or a new tab when |newTab|; switch-to-tab rows select the open tab.
+- (void)openSuggestion:(XNSuggestion*)suggestion newTab:(BOOL)newTab;
+// Test hooks.
+@property(nonatomic, readonly) BOOL stopped;
+@property(nonatomic, readonly) BOOL done;  // No provider still running.
 @end
 
 extern const NSInteger kXNCommandBarRowCount;  // 6
@@ -84,6 +114,9 @@ extern const NSInteger kXNCommandBarRowCount;  // 6
 @property(nonatomic, readonly) NSView* panel;
 @property(nonatomic, readonly) NSTextField* field;
 @property(nonatomic, readonly) NSArray<NSView*>* rowViews;
+// The model's autocomplete session while the bar is up (nil for the mock and
+// after dismissal).
+@property(nonatomic, readonly, nullable) id<XNAutocompleteSession> autocompleteSession;
 // Animation targets of the last present / dismiss, and what is on screen now.
 @property(nonatomic, readonly) CGFloat targetScale;
 @property(nonatomic, readonly) CGFloat targetAlpha;

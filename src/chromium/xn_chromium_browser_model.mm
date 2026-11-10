@@ -14,7 +14,9 @@
 #include "chrome/browser/favicon/favicon_service_factory.h"
 #include "components/favicon/core/favicon_service.h"
 #include "components/favicon_base/favicon_types.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_autocomplete.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
+#include "ui/base/base_window.h"
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
@@ -504,6 +506,59 @@ class XNTabStripObserver : public TabStripModelObserver {
   }
   auto it = _tabs.find(contents);
   return it == _tabs.end() ? nil : it->second;
+}
+
+- (content::WebContents*)activeContents {
+  return _tabStrip ? _tabStrip->GetActiveWebContents() : nullptr;
+}
+
+- (XNTab*)tabWhereContents:(BOOL (^)(content::WebContents* contents))predicate {
+  for (const auto& [contents, tab] : _tabs) {
+    if (predicate(contents)) {
+      return tab;
+    }
+  }
+  return nil;
+}
+
+- (void)openAutocompleteURL:(const GURL&)url
+                 transition:(ui::PageTransition)transition
+                     newTab:(BOOL)newTab {
+  if (!url.is_valid() || !_browser) {
+    return;
+  }
+  if (newTab || !self.activeTab) {
+    NavigateParams params(_browser, url, transition);
+    params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
+    _pendingSpaceID = _currentSpaceID;
+    Navigate(&params);
+    _pendingSpaceID = 0;
+    if (content::WebContents* contents = params.navigated_or_inserted_contents) {
+      XenonTabData* data = TabData(contents);
+      if (data->space_id != _currentSpaceID && [self spaceWithID:_currentSpaceID]) {
+        data->space_id = _currentSpaceID;
+        [self rebuildAndNotify];
+      }
+    }
+    return;
+  }
+  NavigateParams params(_browser, url, transition);
+  params.disposition = WindowOpenDisposition::CURRENT_TAB;
+  Navigate(&params);
+}
+
+- (void)activateWindow {
+  if (_browser && _browser->GetWindow()) {
+    _browser->GetWindow()->Activate();
+  }
+}
+
+- (id<XNAutocompleteSession>)makeAutocompleteSession {
+  if (!_browser || !_browser->GetProfile()) {
+    return nil;
+  }
+  return [[XNChromiumAutocompleteSession alloc] initWithModel:self
+                                                      profile:_browser->GetProfile()];
 }
 
 // The URL typed |input| goes to, using the profile's search engine.

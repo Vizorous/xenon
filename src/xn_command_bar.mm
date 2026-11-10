@@ -81,6 +81,12 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 }  // namespace
 
 @implementation XNSuggestion
+- (instancetype)init {
+  if ((self = [super init])) {
+    _matchIndex = -1;
+  }
+  return self;
+}
 @end
 
 #pragma mark - Row
@@ -165,14 +171,63 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   s.iconSymbol = nil;
 }
 
+// |text| with |matches| emphasised (autocomplete match classification).
+- (void)setText:(NSString*)text
+        matches:(NSArray<NSValue*>*)matches
+        onLabel:(NSTextField*)label
+           font:(NSFont*)font
+       boldFont:(NSFont*)bold
+          color:(NSColor*)color {
+  text = text ?: @"";
+  if (matches.count == 0) {
+    label.attributedStringValue = [[NSAttributedString alloc] initWithString:@""];
+    label.font = font;
+    label.textColor = color;
+    label.stringValue = text;
+    return;
+  }
+  NSMutableAttributedString* a = [[NSMutableAttributedString alloc]
+      initWithString:text
+          attributes:@{NSFontAttributeName : font, NSForegroundColorAttributeName : color}];
+  for (NSValue* v in matches) {
+    NSRange r = NSIntersectionRange(v.rangeValue, NSMakeRange(0, text.length));
+    if (r.length) {
+      [a addAttribute:NSFontAttributeName value:bold range:r];
+    }
+  }
+  NSMutableParagraphStyle* p = [[NSMutableParagraphStyle alloc] init];
+  p.lineBreakMode = NSLineBreakByTruncatingTail;
+  [a addAttribute:NSParagraphStyleAttributeName value:p range:NSMakeRange(0, text.length)];
+  label.attributedStringValue = a;
+}
+
+- (void)applyText {
+  XNSuggestion* s = _current;
+  if (!s) return;
+  [self setText:s.title
+          matches:s.titleMatches
+          onLabel:_title
+             font:[XNTheme fontOfSize:14 weight:NSFontWeightRegular]
+         boldFont:[XNTheme fontOfSize:14 weight:NSFontWeightSemibold]
+            color:XNTheme.primaryText];
+  if (s.titleMatches.count == 0) {
+    _title.font = [XNTheme fontOfSize:14 weight:NSFontWeightMedium];
+  }
+  [self setText:s.subtitle
+          matches:s.subtitleMatches
+          onLabel:_subtitle
+             font:[XNTheme fontOfSize:12.5 weight:NSFontWeightRegular]
+         boldFont:[XNTheme fontOfSize:12.5 weight:NSFontWeightSemibold]
+            color:[XNTheme textWithAlpha:self.selected ? 0.62 : 0.5]];
+}
+
 - (void)configureWith:(XNSuggestion*)s model:(id<XNBrowserModelProtocol>)model {
   _current = s;
   self.hidden = s == nil;
   if (!s) {
     return;
   }
-  _title.stringValue = s.title ?: @"";
-  _subtitle.stringValue = s.subtitle ?: @"";
+  [self applyText];
   if (!XNTheme.symbolPlaceholders) {
     // Mock look (standalone).
     if (s.swatch) {
@@ -194,9 +249,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     [self showFavicon:s.tab.favicon suggestion:s];
     return;
   }
-  NSString* url = s.kind == XNSuggestionKindSwitchTab
-                      ? s.tab.url
-                      : (XNURLForInput(s.input ?: @"") ?: s.input);
+  NSString* url = s.tab.url ?: (XNURLForInput(s.input ?: @"") ?: s.input);
   [self showSymbol:@"globe" secondary:YES suggestion:s];
   if (!url.length || ![model respondsToSelector:@selector(faviconForPageURL:completion:)]) {
     return;
@@ -218,7 +271,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   [super setSelected:selected];
   BOOL glass = XNSelectableBoxView.usesGlassSelection;
   self.fillColor = (selected && !glass) ? XNTheme.tabActiveFill : nil;
-  _subtitle.textColor = [XNTheme textWithAlpha:selected ? 0.62 : 0.5];
+  [self applyText];
 }
 
 @end
@@ -244,6 +297,10 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   BOOL _closing;
   CGFloat _targetScale;
   CGFloat _targetAlpha;
+  // Real autocomplete (nil with the mock model).
+  id<XNAutocompleteSession> _session;
+  // What the user typed (the field may also hold an inline completion).
+  NSString* _userText;
 }
 
 + (BOOL)suppressDictationForTesting {
@@ -285,6 +342,11 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     XNFlippedView* content = [[XNFlippedView alloc] init];
     _glass.contentView = content;
     [self buildContent:content];
+    _userText = @"";
+    if ([model respondsToSelector:@selector(makeAutocompleteSession)]) {
+      _session = [model makeAutocompleteSession];
+      [self observeSession];
+    }
     [self reloadSuggestions];
   }
   return self;
@@ -485,7 +547,21 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 }
 
 - (void)controlTextDidChange:(NSNotification*)note {
-  [self reloadSuggestions];
+  if (!_session) {
+    [self reloadSuggestions];
+    return;
+  }
+  NSString* old = _userText ?: @"";
+  NSString* text = _field.currentEditor.string ?: _field.stringValue;
+  _userText = [text copy];
+  // As the omnibox: no inline completion right after a deletion (Backspace
+  // removing the completion, or shrinking the text), or with the caret
+  // anywhere but at the end.
+  BOOL deleted = text.length <= old.length && [old hasPrefix:text];
+  NSText* editor = _field.currentEditor;
+  BOOL caretAtEnd = !editor || (editor.selectedRange.location == text.length &&
+                                editor.selectedRange.length == 0);
+  [self startAutocompletePreventingInline:deleted || !caretAtEnd];
 }
 
 #pragma mark Suggestions
@@ -500,7 +576,62 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   if (editor) {
     editor.string = _field.stringValue;
   }
+  _userText = [_field.stringValue copy];
   [self reloadSuggestions];
+}
+
+- (id<XNAutocompleteSession>)autocompleteSession {
+  return _session;
+}
+
+- (void)observeSession {
+  __weak XNCommandBar* weakSelf = self;
+  _session.onUpdate = ^(NSArray<XNSuggestion*>* list, NSString* inlineText) {
+    [weakSelf showSessionSuggestions:list inlineAutocompletion:inlineText];
+  };
+}
+
+- (void)setMode:(XNCommandBarMode)mode {
+  if (_mode == mode) return;
+  _mode = mode;
+  if (_session && !_closing) {
+    [self startAutocompletePreventingInline:YES];
+  }
+}
+
+- (void)startAutocompletePreventingInline:(BOOL)prevent {
+  [_session startWithText:_userText ?: @""
+                     newTab:_mode == XNCommandBarModeNewTab
+  preventInlineAutocomplete:prevent];
+}
+
+- (void)showSessionSuggestions:(NSArray<XNSuggestion*>*)list
+          inlineAutocompletion:(NSString*)inlineText {
+  if (_closing) return;
+  _suggestions = [list copy];
+  for (NSInteger i = 0; i < kXNCommandBarRowCount; ++i) {
+    XNSuggestion* s = i < (NSInteger)_suggestions.count ? _suggestions[i] : nil;
+    [_rows[i] configureWith:s model:_model];
+  }
+  _selected = 0;
+  [self applySelection];
+  // Inline autocompletion: the rest of the default match, selected, after
+  // what the user typed (only while the field still holds exactly that,
+  // possibly plus a previous completion).
+  NSText* editor = _field.currentEditor;
+  NSString* user = _userText ?: @"";
+  if (!editor) return;
+  NSString* now = editor.string;
+  NSRange sel = editor.selectedRange;
+  BOOL plain = [now isEqualToString:user] && sel.location == user.length && sel.length == 0;
+  BOOL completed = now.length > user.length && [now hasPrefix:user] &&
+                   sel.location == user.length && NSMaxRange(sel) == now.length;
+  if (!plain && !completed) return;
+  NSString* want = inlineText.length ? [user stringByAppendingString:inlineText] : user;
+  if (![now isEqualToString:want]) {
+    editor.string = want;
+  }
+  editor.selectedRange = NSMakeRange(user.length, want.length - user.length);
 }
 
 - (NSArray<XNSuggestion*>*)suggestions {
@@ -620,6 +751,11 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 }
 
 - (void)reloadSuggestions {
+  if (_session) {
+    // Prefilled / programmatic text: never inline-complete it.
+    [self startAutocompletePreventingInline:YES];
+    return;
+  }
   _suggestions = [self computeSuggestions];
   for (NSInteger i = 0; i < kXNCommandBarRowCount; ++i) {
     XNSuggestion* s = i < (NSInteger)_suggestions.count ? _suggestions[i] : nil;
@@ -657,7 +793,28 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 }
 
 - (void)activateSuggestionAtIndex:(NSInteger)index {
-  if (index < 0 || index >= (NSInteger)_suggestions.count || _closing) {
+  if (_closing) {
+    return;
+  }
+  if (_session) {
+    BOOL newTab = _mode == XNCommandBarModeNewTab;
+    if (index >= 0 && index < (NSInteger)_suggestions.count) {
+      [_session openSuggestion:_suggestions[index] newTab:newTab];
+    } else if (index == 0 && _field.stringValue.length) {
+      // Nothing came back (e.g. no search engine): plain navigation.
+      if (newTab) {
+        [_model openNewTabWithInput:_field.stringValue];
+      } else {
+        [_model navigateActiveTabTo:_field.stringValue];
+      }
+    } else {
+      return;
+    }
+    [self stopSession];
+    [self requestDismiss];
+    return;
+  }
+  if (index < 0 || index >= (NSInteger)_suggestions.count) {
     return;
   }
   XNSuggestion* s = _suggestions[index];
@@ -808,9 +965,20 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   [self animateToScale:1 alpha:1 duration:kAppearDuration completion:nil];
 }
 
+- (void)stopSession {
+  [_session stop];
+  _session.onUpdate = nil;
+  _session = nil;
+}
+
+- (void)dealloc {
+  [_session stop];
+}
+
 - (void)dismissAnimated {
   if (_closing) return;
   _closing = YES;
+  [self stopSession];
   if (_listening) {
     [self toggleDictation:nil];
   }
