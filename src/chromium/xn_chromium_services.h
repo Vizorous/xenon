@@ -52,6 +52,7 @@ class View;
 namespace xenon {
 
 class AnchorView;
+class XenonIconFactoryHolder;
 
 class ChromiumServices : public ToolbarActionsModel::Observer,
                          public download::AllDownloadItemNotifier::Observer,
@@ -141,6 +142,9 @@ class ChromiumServices : public ToolbarActionsModel::Observer,
   std::map<std::string, std::unique_ptr<ExtensionActionViewModel>>
       action_view_models_;
   std::map<std::string, base::CallbackListSubscription> icon_subscriptions_;
+  // Badge-less action icons (Chromium's view model composites the badge into
+  // its icon; Xenon draws the badge itself).
+  std::map<std::string, std::unique_ptr<XenonIconFactoryHolder>> icon_factories_;
 
   std::unique_ptr<download::AllDownloadItemNotifier> download_notifier_;
   bool downloads_update_pending_ = false;

@@ -46,6 +46,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
+#include "content/public/common/page_type.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/gfx/mac/coordinate_conversion.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
@@ -67,6 +68,7 @@ constexpr char kSwitch[] = "xenon-selftest";
 constexpr char kDownloadSwitch[] = "xenon-selftest-download-url";
 // Name of an unpacked extension loaded with --load-extension.
 NSString* const kTestExtensionName = @"Xenon Test Extension";
+NSString* const kBadgeExtensionName = @"Xenon Badge Extension";
 
 int g_count = 0;
 int g_failures = 0;
@@ -416,13 +418,56 @@ BOOL ViewHasLabel(NSView* root, NSString* text) {
   return NO;
 }
 
-XNExtensionAction* TestExtension(id<XNBrowserModelProtocol> model) {
+XNExtensionAction* ExtensionNamed(id<XNBrowserModelProtocol> model, NSString* name) {
   for (XNExtensionAction* a in model.extensionActions) {
-    if ([a.name isEqualToString:kTestExtensionName]) {
+    if ([a.name isEqualToString:name]) {
       return a;
     }
   }
   return nil;
+}
+
+XNExtensionAction* TestExtension(id<XNBrowserModelProtocol> model) {
+  return ExtensionNamed(model, kTestExtensionName);
+}
+
+BOOL ColorsMatch(NSColor* a, NSColor* b) {
+  NSColor* x = [a colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  NSColor* y = [b colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  return x && y && fabs(x.redComponent - y.redComponent) < 0.02 &&
+         fabs(x.greenComponent - y.greenComponent) < 0.02 &&
+         fabs(x.blueComponent - y.blueComponent) < 0.02;
+}
+
+// The badge is inside the button's bounds and every ancestor up to the strip
+// (nothing can clip it), uses a font <= 9pt and matches |text|.
+void CheckBadgeLayout(NSButton* button, NSString* text, NSString* label) {
+  XNExtensionButton* eb = (XNExtensionButton*)button;
+  [eb.window.contentView layoutSubtreeIfNeeded];
+  XNExtensionBadgeView* badge = [eb isKindOfClass:XNExtensionButton.class] ? eb.badgeView : nil;
+  Check(badge != nil && !badge.hidden && badge.alphaValue > 0 && badge.superview == eb,
+        [NSString stringWithFormat:@"%@: badge view is shown on the button", label]);
+  if (!badge) {
+    return;
+  }
+  Check([badge.text isEqualToString:text],
+        [NSString stringWithFormat:@"%@: badge text is %@ (got %@)", label, text, badge.text]);
+  Check(badge.font.pointSize <= 9,
+        [NSString stringWithFormat:@"%@: badge font %.1fpt <= 9", label, badge.font.pointSize]);
+  NSRect inButton = badge.frame;
+  Check(NSContainsRect(eb.bounds, inButton) && NSHeight(inButton) <= 12 &&
+            NSWidth(inButton) >= NSHeight(inButton),
+        [NSString stringWithFormat:@"%@: badge frame %@ inside button bounds %@", label,
+                                   NSStringFromRect(inButton), NSStringFromRect(eb.bounds)]);
+  BOOL inAncestors = YES;
+  for (NSView* v = eb; v.superview && v != eb.window.contentView; v = v.superview) {
+    NSRect r = [badge convertRect:badge.bounds toView:v.superview];
+    if (!NSContainsRect(v.superview.bounds, r)) {
+      inAncestors = NO;
+    }
+  }
+  Check(inAncestors,
+        [NSString stringWithFormat:@"%@: badge inside every ancestor's bounds", label]);
 }
 
 void SnapshotAppearances(NSWindow* w, NSString* name) {
@@ -615,7 +660,15 @@ void RunToolbarScenarios(XenonWindow* xw) {
     content::WebContents* contents = strip->GetActiveWebContents();
     std::string url = ActiveURL(strip);
     WaitFor(^{ return model.activeTab.securityState != XNSecurityStateNeutral; }, 5);
-    BOOL https = url.rfind("https://", 0) == 0;
+    // The https page must really have loaded: offline (or a certificate
+    // error) it is an error page, which is correctly not "secure".
+    content::NavigationEntry* entry = contents->GetController().GetLastCommittedEntry();
+    BOOL loaded = entry && entry->GetPageType() == content::PAGE_TYPE_NORMAL &&
+                  !entry->GetURL().is_empty() && !contents->IsLoading();
+    BOOL https = url.rfind("https://", 0) == 0 && loaded;
+    if (url.rfind("https://", 0) == 0 && !loaded) {
+      Note(@"https page did not load (offline?): lock check skipped");
+    }
     Note([NSString stringWithFormat:@"active %s security %ld symbol %@", url.c_str(),
                                     (long)model.activeTab.securityState,
                                     c.toolbar.omnibox.securitySymbol]);
@@ -688,11 +741,23 @@ void RunToolbarScenarios(XenonWindow* xw) {
         [model setExtensionAction:ext pinned:NO];
         WaitFor(^{ return !TestExtension(model).pinned; }, 3);
       }
+      // Every other action takes a slot first, so the test extension's is the
+      // only "Pin to toolbar" row (the strip shows at most 3).
+      for (XNExtensionAction* a in model.extensionActions) {
+        if (a != ext && ![a.name isEqualToString:kTestExtensionName] && !a.pinned) {
+          [model setExtensionAction:a pinned:YES];
+        }
+      }
+      Spin(0.3);
       [c.toolbar showExtensionsMenu:nil];
       Spin(0.3);
       Check(c.toolbar.popoverKind == XNToolbarPopoverExtensionsMenu &&
                 ViewHasLabel(PopoverView(c), kTestExtensionName),
             @"puzzle menu lists the installed extension");
+      for (XNExtensionAction* a in model.extensionActions) {
+        Note([NSString stringWithFormat:@"action '%@' pinned=%d badge=%@", a.name, a.pinned,
+                                        a.badgeText]);
+      }
       NSButton* pin = ButtonWithToolTip(PopoverView(c), @"Pin to toolbar");
       NSUInteger buttons = c.toolbar.extensionButtons.count;
       [pin performClick:nil];
@@ -705,6 +770,59 @@ void RunToolbarScenarios(XenonWindow* xw) {
         if ([bb.toolTip isEqualToString:kTestExtensionName]) button = bb;
       }
       Check(button != nil, @"toolbar shows the pinned extension's button");
+      // Badge counters (real extension action badge: text + colours; the icon
+      // itself has no baked-in badge). Two extensions: "88" and "999+".
+      struct {
+        NSString* name;
+        NSString* text;
+        NSColor* fill;
+        NSColor* fg;
+      } const kBadges[] = {
+          {kTestExtensionName, @"88", XNHex(0xd93025, 1), XNHex(0xffff00, 1)},
+          {kBadgeExtensionName, @"999+", XNHex(0x188038, 1), XNHex(0xffffff, 1)},
+      };
+      for (const auto& e : kBadges) {
+        XNExtensionAction* a = ExtensionNamed(model, e.name);
+        if (a && !a.pinned) {
+          [model setExtensionAction:a pinned:YES];
+        }
+        WaitFor(^{
+          XNExtensionAction* x = ExtensionNamed(model, e.name);
+          return x.pinned && x.badgeText.length > 0;
+        }, 8);
+        NSButton* bb = nil;
+        for (NSButton* cand in c.toolbar.extensionButtons) {
+          if ([cand.toolTip isEqualToString:e.name]) bb = cand;
+        }
+        Check(bb != nil, [NSString stringWithFormat:@"badge ext '%@' has a toolbar button",
+                                                    e.name]);
+        if (!bb) continue;
+        a = ExtensionNamed(model, e.name);
+        Check([a.badgeText isEqualToString:e.text],
+              [NSString stringWithFormat:@"action badge text from the extension API (%@)",
+                                         a.badgeText]);
+        CheckBadgeLayout(bb, e.text, e.name);
+        XNExtensionBadgeView* bv = ((XNExtensionButton*)bb).badgeView;
+        Check(bv && ColorsMatch(bv.fillColor, e.fill) && ColorsMatch(bv.textColor, e.fg),
+              @"badge background and text colours match the action's");
+        Check(NSWidth(bb.frame) >= 28 && NSHeight(bb.frame) >= 28,
+              @"extension button is at least 28x28");
+      }
+      Snapshot(w, @"09-extension-badges");
+      if (XNExtensionAction* b2 = ExtensionNamed(model, kBadgeExtensionName)) {
+        if (b2.pinned) {
+          [model setExtensionAction:b2 pinned:NO];
+          WaitFor(^{ return !ExtensionNamed(model, kBadgeExtensionName).pinned; }, 3);
+        }
+      }
+      // The strip rebuilds and re-lays out its buttons on every change: let it
+      // settle, then look the button up again.
+      Spin(0.5);
+      [w.contentView layoutSubtreeIfNeeded];
+      button = nil;
+      for (NSButton* bb in c.toolbar.extensionButtons) {
+        if ([bb.toolTip isEqualToString:kTestExtensionName]) button = bb;
+      }
       if (button) {
         std::string id = base::SysNSStringToUTF8(button.identifier);
         ClickAt(c, CenterInWindow(button));

@@ -254,6 +254,37 @@ void SnapshotSettle(NSWindow* w, NSString* name, NSView* cropView, double settle
   CGImageRelease(image);
 }
 
+// The badge is inside the button's bounds and every ancestor up to the strip
+// (nothing can clip it), uses a font <= 9pt and matches |text|.
+void CheckBadgeLayout(NSButton* button, NSString* text, NSString* label) {
+  XNExtensionButton* eb = (XNExtensionButton*)button;
+  [eb.window.contentView layoutSubtreeIfNeeded];
+  XNExtensionBadgeView* badge = [eb isKindOfClass:XNExtensionButton.class] ? eb.badgeView : nil;
+  Check(badge != nil && !badge.hidden && badge.alphaValue > 0 && badge.superview == eb,
+        [NSString stringWithFormat:@"%@: badge view is shown on the button", label]);
+  if (!badge) {
+    return;
+  }
+  Check([badge.text isEqualToString:text],
+        [NSString stringWithFormat:@"%@: badge text is %@ (got %@)", label, text, badge.text]);
+  Check(badge.font.pointSize <= 9,
+        [NSString stringWithFormat:@"%@: badge font %.1fpt <= 9", label, badge.font.pointSize]);
+  NSRect inButton = badge.frame;
+  Check(NSContainsRect(eb.bounds, inButton) && NSHeight(inButton) <= 12 &&
+            NSWidth(inButton) >= NSHeight(inButton),
+        [NSString stringWithFormat:@"%@: badge frame %@ inside button bounds %@", label,
+                                   NSStringFromRect(inButton), NSStringFromRect(eb.bounds)]);
+  BOOL inAncestors = YES;
+  for (NSView* v = eb; v.superview && v != eb.window.contentView; v = v.superview) {
+    NSRect r = [badge convertRect:badge.bounds toView:v.superview];
+    if (!NSContainsRect(v.superview.bounds, r)) {
+      inAncestors = NO;
+    }
+  }
+  Check(inAncestors,
+        [NSString stringWithFormat:@"%@: badge inside every ancestor's bounds", label]);
+}
+
 void Snapshot(NSWindow* w, NSString* name, NSView* cropView) {
   SnapshotSettle(w, name, cropView, 0.4);
 }
@@ -1352,6 +1383,22 @@ void TestToolbarStrip(void) {
   Check(c.toolbar.extensionButtons.count == 3, @"three pinned extension buttons");
   Check([c.toolbar.extensionButtons[0].toolTip isEqualToString:@"uBlock Origin"],
         @"first button is the first pinned action");
+  {
+    NSButton* first = c.toolbar.extensionButtons[0];
+    CheckBadgeLayout(first, @"999+", @"mock uBlock");
+    Check(NSWidth(first.frame) >= 28 && NSHeight(first.frame) >= 28 &&
+              NSHeight(first.frame) <= 30,
+          @"extension button is at least 28x28 (bigger hit target)");
+    Check(NSHeight(first.frame) < NSHeight(c.toolbar.frame),
+          @"extension button fits in the strip");
+    XNExtensionButton* plain = (XNExtensionButton*)c.toolbar.extensionButtons[1];
+    Check(plain.badgeView == nil, @"action without badge text has no badge view");
+    XNExtensionBadgeView* bv = ((XNExtensionButton*)first).badgeView;
+    Check(CGColorEqualToColor(bv.fillColor.CGColor, XNHex(0x1a73e8, 1).CGColor) &&
+              CGColorEqualToColor(bv.textColor.CGColor, XNHex(0xffffff, 1).CGColor),
+          @"badge colours come from the action");
+    Snapshot(c.window, @"toolbar-extension-badge", c.toolbar);
+  }
   Click(c.toolbar.puzzleButton);
   NSView* menu = c.toolbar.popover.contentViewController.view;
   Check(c.toolbar.popoverKind == XNToolbarPopoverExtensionsMenu && menu &&

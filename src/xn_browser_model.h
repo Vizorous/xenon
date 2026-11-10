@@ -46,6 +46,12 @@ typedef NS_ENUM(NSInteger, XNSecurityState) {
 // The real action icon (Chromium); the mock draws |color| as a swatch.
 @property(nonatomic, strong, nullable) NSImage* icon;
 @property(nonatomic, strong, nullable) NSColor* color;
+// The action's badge (extension action API: text + colours, per active tab).
+// |icon| never has it baked in; Xenon draws the badge itself. Nil / empty
+// text = no badge.
+@property(nonatomic, copy, nullable) NSString* badgeText;
+@property(nonatomic, strong, nullable) NSColor* badgeTextColor;
+@property(nonatomic, strong, nullable) NSColor* badgeBackgroundColor;
 // Pinned actions get a toolbar button (at most kXNMaxToolbarExtensions).
 @property(nonatomic) BOOL pinned;
 @end

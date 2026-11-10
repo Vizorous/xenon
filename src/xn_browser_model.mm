@@ -893,11 +893,12 @@ NSColor* XNFaviconColorForURL(NSString* url) {
     NSString* name;
     uint32_t color;
     BOOL pinned;
+    NSString* badge;
   } const kExtensions[] = {
-      {@"ublock", @"uBlock Origin", 0xe5322d, YES},
-      {@"evergreen", @"Evergreen Notes", 0x2e7d32, YES},
-      {@"violet", @"Violet Reader", 0x7c4dff, YES},
-      {@"amber", @"Amber Translate", 0xff9f0a, NO},
+      {@"ublock", @"uBlock Origin", 0xe5322d, YES, @"999+"},
+      {@"evergreen", @"Evergreen Notes", 0x2e7d32, YES, nil},
+      {@"violet", @"Violet Reader", 0x7c4dff, YES, nil},
+      {@"amber", @"Amber Translate", 0xff9f0a, NO, nil},
   };
   _extensions = [NSMutableArray array];
   for (const auto& e : kExtensions) {
@@ -906,6 +907,11 @@ NSColor* XNFaviconColorForURL(NSString* url) {
     action.name = e.name;
     action.color = XNHex(e.color, 1);
     action.pinned = e.pinned;
+    if (e.badge) {
+      action.badgeText = e.badge;
+      action.badgeTextColor = XNHex(0xffffff, 1);
+      action.badgeBackgroundColor = XNHex(0x1a73e8, 1);
+    }
     [_extensions addObject:action];
   }
   _downloads = [NSMutableArray array];

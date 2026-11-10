@@ -24,7 +24,14 @@ namespace {
 // strip's top and bottom edges.
 constexpr CGFloat kButtonSize = 28;
 constexpr CGFloat kOmniboxHeight = 26;
-constexpr CGFloat kExtensionIconSize = 16;
+// Extension action buttons: 30 x 28 with a 19pt icon; the badge counter is a
+// 12pt pill (8.5pt font, 3pt side padding) at the icon's bottom-right.
+constexpr CGFloat kExtensionButtonWidth = 30;
+constexpr CGFloat kExtensionButtonHeight = 28;
+constexpr CGFloat kExtensionIconSize = 19;
+constexpr CGFloat kBadgeHeight = 12;
+constexpr CGFloat kBadgePadding = 3;
+constexpr CGFloat kBadgeFontSize = 8.5;
 
 NSStackView* HStack(NSArray<NSView*>* views, CGFloat spacing) {
   NSStackView* s = [NSStackView stackViewWithViews:views];
@@ -161,6 +168,109 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 - (NSView*)hitTest:(NSPoint)point {
   return nil;
 }
+@end
+
+#pragma mark - Extension badge
+
+@implementation XNExtensionBadgeView {
+  NSString* _text;
+  NSFont* _font;
+  NSColor* _textColor;
+  NSColor* _fillColor;
+}
+
+- (instancetype)initWithText:(NSString*)text
+                   textColor:(NSColor*)textColor
+                   fillColor:(NSColor*)fillColor {
+  if ((self = [super initWithFrame:NSZeroRect])) {
+    _text = [text copy];
+    _textColor = textColor;
+    _fillColor = fillColor;
+    _font = [XNTheme fontOfSize:kBadgeFontSize weight:NSFontWeightBold];
+  }
+  return self;
+}
+
+- (NSString*)text {
+  return _text;
+}
+- (NSFont*)font {
+  return _font;
+}
+- (NSColor*)textColor {
+  return _textColor;
+}
+- (NSColor*)fillColor {
+  return _fillColor;
+}
+
+- (NSDictionary*)attributes {
+  return @{NSFontAttributeName : _font, NSForegroundColorAttributeName : _textColor};
+}
+
+// Natural width: text plus padding, at least a circle.
+- (CGFloat)preferredWidth {
+  CGFloat text = ceil([_text sizeWithAttributes:[self attributes]].width);
+  return MAX(kBadgeHeight, text + 2 * kBadgePadding);
+}
+
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;  // Clicks go to the button.
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  NSRect r = self.bounds;
+  [_fillColor setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:r
+                                   xRadius:NSHeight(r) / 2
+                                   yRadius:NSHeight(r) / 2] fill];
+  NSDictionary* attrs = [self attributes];
+  NSSize size = [_text sizeWithAttributes:attrs];
+  NSRect textRect = NSMakeRect(NSMidX(r) - size.width / 2,
+                               NSMidY(r) - size.height / 2, size.width, size.height);
+  [_text drawInRect:NSIntegralRect(NSInsetRect(textRect, 0, 0)) withAttributes:attrs];
+}
+
+@end
+
+// Extension action button. The badge is a subview inside the button's bounds
+// (the button, the stack and the strip do not clip, and the badge is kept
+// inside the bounds anyway).
+@implementation XNExtensionButton {
+  XNExtensionBadgeView* _badgeView;
+}
+
+- (XNExtensionBadgeView*)badgeView {
+  return _badgeView;
+}
+
+- (void)configureWithAction:(XNExtensionAction*)action {
+  [_badgeView removeFromSuperview];
+  _badgeView = nil;
+  if (action.badgeText.length) {
+    NSColor* fill = action.badgeBackgroundColor ?: XNHex(0x1a73e8, 1);
+    NSColor* text = action.badgeTextColor ?: XNHex(0xffffff, 1);
+    _badgeView = [[XNExtensionBadgeView alloc] initWithText:action.badgeText
+                                                  textColor:text
+                                                  fillColor:fill];
+    [self addSubview:_badgeView];
+  }
+  self.needsLayout = YES;
+}
+
+- (void)layout {
+  [super layout];
+  if (!_badgeView) {
+    return;
+  }
+  NSRect b = self.bounds;
+  CGFloat width = MIN([_badgeView preferredWidth], NSWidth(b) - 2);
+  CGFloat x = MAX(1, NSMaxX(b) - 1 - width);
+  // Bottom edge of the icon area (the button may be flipped).
+  CGFloat y = self.isFlipped ? NSHeight(b) - 1 - kBadgeHeight : 1;
+  _badgeView.frame = NSMakeRect(x, y, width, kBadgeHeight);
+}
+
 @end
 
 // Icon button whose glyph changes with a symbol transition (outline ->
@@ -1048,12 +1158,15 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     [v removeFromSuperview];
   }
   for (XNExtensionAction* action in actions) {
-    XNIconButton* b =
-        [XNIconButton buttonWithImage:ExtensionImage(action, kExtensionIconSize)
-                               target:self
-                               action:@selector(extensionClicked:)];
+    NSImage* icon = [ExtensionImage(action, kExtensionIconSize) copy];
+    icon.size = NSMakeSize(kExtensionIconSize, kExtensionIconSize);
+    XNExtensionButton* b = [XNExtensionButton buttonWithImage:icon
+                                                       target:self
+                                                       action:@selector(extensionClicked:)];
     b.imageScaling = NSImageScaleProportionallyDown;
-    b.diameter = kButtonSize;
+    b.diameter = kExtensionButtonWidth;
+    b.pillHeight = kExtensionButtonHeight;
+    [b configureWithAction:action];
     b.toolTip = action.name;
     b.identifier = action.identifier;
     [_extensionStack addArrangedSubview:b];

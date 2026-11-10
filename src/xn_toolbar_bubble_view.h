@@ -14,9 +14,27 @@
 
 #import <AppKit/AppKit.h>
 
+#import "chrome/browser/ui/cocoa/xenon/xn_views.h"
+
 NS_ASSUME_NONNULL_BEGIN
 
 @protocol XNBrowserModelProtocol;
+
+// The badge counter on an extension action button: a compact pill (8.5pt
+// font) at the icon's bottom-right.
+@interface XNExtensionBadgeView : NSView
+@property(nonatomic, copy, readonly) NSString* text;
+@property(nonatomic, strong, readonly) NSFont* font;
+@property(nonatomic, strong, readonly) NSColor* textColor;
+@property(nonatomic, strong, readonly) NSColor* fillColor;
+@end
+
+// Extension action button (28pt tall, 30pt wide, 19pt icon) with an optional
+// badge counter drawn inside its bounds.
+@interface XNExtensionButton : XNIconButton
+// Nil while the action has no badge text.
+@property(nonatomic, readonly, nullable) XNExtensionBadgeView* badgeView;
+@end
 
 extern const CGFloat kXNToolbarHeight;  // 36
 // Extension actions with a toolbar button (pinned ones, in pin order).
