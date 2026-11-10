@@ -49,7 +49,8 @@ done
 
 echo "  LINK Xenon"
 xcrun clang++ -fobjc-arc -mmacosx-version-min=14.0 "${OBJS[@]}" \
-  -framework AppKit -framework QuartzCore \
+  -framework AppKit -framework QuartzCore -framework Symbols \
+  -framework UniformTypeIdentifiers \
   -o "$APP/Contents/MacOS/Xenon"
 cp "$HERE/Info.plist" "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true

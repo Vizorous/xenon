@@ -8,6 +8,10 @@
 NSString* const XNNewTabURL = @"xenon://newtab";
 NSNotificationName const XNBrowserModelDidChangeNotification =
     @"XNBrowserModelDidChangeNotification";
+NSNotificationName const XNBrowserModelExtensionsDidChangeNotification =
+    @"XNBrowserModelExtensionsDidChangeNotification";
+NSNotificationName const XNBrowserModelDownloadsDidChangeNotification =
+    @"XNBrowserModelDownloadsDidChangeNotification";
 
 const NSTimeInterval XNArchiveIntervalDefault = 12 * 60 * 60;
 
@@ -145,6 +149,19 @@ NSColor* XNFaviconColorForURL(NSString* url) {
   return [_url isEqualToString:XNNewTabURL];
 }
 
+- (void)setUrl:(NSString*)url {
+  _url = [url copy];
+  if ([_url isEqualToString:XNNewTabURL]) {
+    _securityState = XNSecurityStateNone;
+  } else if ([_url hasPrefix:@"https://"]) {
+    _securityState = XNSecurityStateSecure;
+  } else if ([_url hasPrefix:@"http://"]) {
+    _securityState = XNSecurityStateWarning;
+  } else {
+    _securityState = XNSecurityStateNeutral;
+  }
+}
+
 - (BOOL)canGoBack {
   return _canGoBack || _backStack.count > 0;
 }
@@ -159,6 +176,32 @@ NSColor* XNFaviconColorForURL(NSString* url) {
   [tab.backStack addObjectsFromArray:_backStack];
   [tab.forwardStack addObjectsFromArray:_forwardStack];
   return tab;
+}
+
+@end
+
+#pragma mark - XNExtensionAction / XNDownloadItem
+
+@implementation XNExtensionAction
+@end
+
+@implementation XNDownloadItem
+
+- (instancetype)init {
+  if ((self = [super init])) {
+    _timeRemaining = -1;
+  }
+  return self;
+}
+
+- (double)fraction {
+  if (_state == XNDownloadStateComplete) {
+    return 1;
+  }
+  if (_totalBytes <= 0) {
+    return -1;
+  }
+  return MIN(1.0, MAX(0.0, (double)_receivedBytes / (double)_totalBytes));
 }
 
 @end
@@ -203,6 +246,8 @@ NSColor* XNFaviconColorForURL(NSString* url) {
   // Set by `--archive-after=`; wins over the persisted value.
   NSTimeInterval _archiveOverride;
   BOOL _hasArchiveOverride;
+  NSMutableArray<XNExtensionAction*>* _extensions;
+  NSMutableArray<XNDownloadItem*>* _downloads;
 }
 
 + (instancetype)sampleModel {
@@ -301,6 +346,7 @@ NSColor* XNFaviconColorForURL(NSString* url) {
     _spaces = [NSMutableArray array];
     _favorites = [NSMutableArray array];
     _archivedTabs = [NSMutableArray array];
+    [self populateMockExtensionsAndDownloads];
     for (NSString* arg in NSProcessInfo.processInfo.arguments) {
       if ([arg hasPrefix:@"--archive-after="]) {
         _archiveOverride = [[arg substringFromIndex:16] doubleValue];
@@ -835,6 +881,108 @@ NSColor* XNFaviconColorForURL(NSString* url) {
   }
   tab.bookmarked = !tab.bookmarked;
   [self notify];
+}
+
+#pragma mark Page info, extensions, downloads (mock)
+
+- (void)populateMockExtensionsAndDownloads {
+  // Figma 3:42: three pinned extension actions (swatches), plus one that
+  // only lives in the puzzle menu.
+  struct {
+    NSString* identifier;
+    NSString* name;
+    uint32_t color;
+    BOOL pinned;
+  } const kExtensions[] = {
+      {@"ublock", @"uBlock Origin", 0xe5322d, YES},
+      {@"evergreen", @"Evergreen Notes", 0x2e7d32, YES},
+      {@"violet", @"Violet Reader", 0x7c4dff, YES},
+      {@"amber", @"Amber Translate", 0xff9f0a, NO},
+  };
+  _extensions = [NSMutableArray array];
+  for (const auto& e : kExtensions) {
+    XNExtensionAction* action = [[XNExtensionAction alloc] init];
+    action.identifier = e.identifier;
+    action.name = e.name;
+    action.color = XNHex(e.color, 1);
+    action.pinned = e.pinned;
+    [_extensions addObject:action];
+  }
+  _downloads = [NSMutableArray array];
+  XNDownloadItem* running = [[XNDownloadItem alloc] init];
+  running.identifier = @"mock-1";
+  running.fileName = @"helium_0.21.1.1_arm64.dmg";
+  running.receivedBytes = 112 * 1000 * 1000;
+  running.totalBytes = 186 * 1000 * 1000;
+  running.timeRemaining = 8;
+  XNDownloadItem* done = [[XNDownloadItem alloc] init];
+  done.identifier = @"mock-2";
+  done.fileName = @"xenon-ui-spec.pdf";
+  done.receivedBytes = done.totalBytes = 2400 * 1000;
+  done.state = XNDownloadStateComplete;
+  [_downloads addObjectsFromArray:@[ running, done ]];
+}
+
+- (BOOL)showPageInfoAnchoredToView:(NSView*)anchor {
+  return NO;
+}
+
+- (NSArray<XNExtensionAction*>*)extensionActions {
+  NSMutableArray* pinned = [NSMutableArray array];
+  NSMutableArray* rest = [NSMutableArray array];
+  for (XNExtensionAction* a in _extensions) {
+    [(a.pinned ? pinned : rest) addObject:a];
+  }
+  [rest sortUsingComparator:^NSComparisonResult(XNExtensionAction* a,
+                                                XNExtensionAction* b) {
+    return [a.name localizedCaseInsensitiveCompare:b.name];
+  }];
+  return [pinned arrayByAddingObjectsFromArray:rest];
+}
+
+- (BOOL)runExtensionAction:(XNExtensionAction*)action anchorView:(NSView*)anchor {
+  return NO;
+}
+
+- (void)setExtensionAction:(XNExtensionAction*)action pinned:(BOOL)pinned {
+  if (action.pinned == pinned || ![_extensions containsObject:action]) {
+    return;
+  }
+  // Newly pinned actions go to the end of the pinned list.
+  [_extensions removeObject:action];
+  action.pinned = pinned;
+  [_extensions addObject:action];
+  [NSNotificationCenter.defaultCenter
+      postNotificationName:XNBrowserModelExtensionsDidChangeNotification
+                    object:self];
+}
+
+- (void)openExtensionsPage {
+  [self addNewTabWithURL:@"chrome://extensions"];
+}
+
+- (NSArray<XNDownloadItem*>*)downloads {
+  return _downloads;
+}
+
+- (void)openDownload:(XNDownloadItem*)item {
+}
+
+- (void)showDownloadInFinder:(XNDownloadItem*)item {
+}
+
+- (void)cancelDownload:(XNDownloadItem*)item {
+  if (item.state != XNDownloadStateInProgress) {
+    return;
+  }
+  item.state = XNDownloadStateCancelled;
+  [NSNotificationCenter.defaultCenter
+      postNotificationName:XNBrowserModelDownloadsDidChangeNotification
+                    object:self];
+}
+
+- (void)openDownloadsPage {
+  [self addNewTabWithURL:@"chrome://downloads"];
 }
 
 @end

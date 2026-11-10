@@ -20,9 +20,9 @@ integration").
 | Selected-state Liquid Glass | `XNSelectableBoxView` |
 | Fading title label | `XNFadingLabel` |
 | Settings window | `XNSettingsWindowController` |
-| Web contents (radius = window radius - 4) | `XNMockPageView` in `webContentsContainer` (standalone); Chromium's contents through the backdrop hole (attached) |
+| Web contents (radius = window radius - 8, bottom corners only) | `XNMockPageView` in `webContentsContainer` (standalone); Chromium's contents through the backdrop hole (attached) |
 | Command bar (Cmd+T / Cmd+L) | `XNCommandBar` |
-| Toolbar capsule (860x44) | `XNToolbarBubbleView` |
+| Toolbar strip (36pt, glass, on top of the page) | `XNToolbarBubbleView` |
 | Omnibox | `XNOmniboxView` |
 | Save-password dialog | `XNSavePasswordBubbleView`, `XNBubbleOverlayView` |
 | Native controls | `xn_controls`, `XNControlsGalleryWindowController` |
@@ -107,6 +107,40 @@ Run `pkill -x Xenon` before running anything.
   overlaps the page. Never use `-standardWindowButton:` to hide the titlebar
   buttons: once the sidebar hosts its own, AppKit returns those.
 
+## Toolbar strip
+
+A Liquid Glass strip (same `XNGlassView` as the sidebar) attached to the top
+of the browsing area: same width as the web contents, top corners at the
+web contents' radius, square bottom edge flush on the page, whose own top
+corners are square (`XNBoxView.maskedCorners`), so strip + page read as one
+rounded container. The glass is taller than the strip by its radius and
+clipped, which removes its bottom corners and rim. `webContentsInsets.top`
+= 8 + 36, so Chromium's contents start below the strip (the existing layout
+hook, no new hook); the backdrop hole has square top corners.
+
+- Security icon: `XNTab.securityState` (Chromium:
+  `chrome_security_state::GetSecurityLevel`, refreshed on
+  `DidChangeVisibleSecurityState`). Click = Chromium's `PageInfoBubbleView`
+  anchored at the icon (standalone: a stand-in popover).
+- Star / pin: SF Symbol replace transition (Magic Replace on macOS 15+) and a
+  1.25x spring bounce; filled glyphs use `XNTheme.primaryText`. Chromium: the
+  star bookmarks / unbookmarks the URL in `BookmarkModel` and reflects its
+  real state; the pin is Xenon's per-space pin.
+- Extensions: `model.extensionActions` (Chromium: `ToolbarActionsModel` +
+  one `ExtensionActionViewModel` per action with a Xenon
+  `ExtensionActionDelegate`). Pinned actions get buttons (max 3); the puzzle
+  popover lists all with pin / unpin and "Manage Extensions"
+  (chrome://extensions). Click runs the action; its `ExtensionPopup` anchors
+  at the button. Live via `XNBrowserModelExtensionsDidChangeNotification`.
+- Downloads: `model.downloads` (Chromium: the profile's `DownloadManager`
+  via `AllDownloadItemNotifier`, coalesced 200ms). Progress ring while
+  downloading, a dot for unseen finished downloads; the popover opens /
+  reveals / cancels and links chrome://downloads. Live via
+  `XNBrowserModelDownloadsDidChangeNotification`.
+- Views bubbles need a views anchor: `chromium/xn_chromium_services.mm` adds
+  a zero-size `AnchorView` to the BrowserView whose
+  `GetAnchorBoundsInScreen()` is the Xenon button's screen rect.
+
 ## Command bar
 
 Cmd+T and the sidebar "+ New Tab" open a floating Liquid Glass bar over the
@@ -168,6 +202,7 @@ Bridge sources (only in the GN target `chromium/`, never in standalone):
 | `chromium/xn_browser_view_layout.{h,mm}` | `XenonBrowserViewLayout` (a `BrowserViewLayoutImpl`), `kXenonUI`, hook entry points |
 | `chromium/xn_chromium_window.{h,mm}` | per-window glue: model + attached controller, command routing |
 | `chromium/xn_chromium_browser_model.{h,mm}` | `XNChromiumBrowserModel` (TabStripModelObserver) |
+| `chromium/xn_chromium_services.{h,mm}` | page info, security level, extensions, downloads, bookmarks for the toolbar strip |
 | `chromium/xn_selftest.{h,mm}` | `--xenon-selftest[=<out dir>]`: in-process test against real Chromium tabs |
 
 - Helium's rounded frame / split view inset the page inside
@@ -182,16 +217,25 @@ Bridge sources (only in the GN target `chromium/`, never in standalone):
 
 ### Chromium self-test
 
+    # Optional: a test extension (MV3, action + popup) and a file to download.
+    python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/xenon-dl &
     open -g -n out/Default/Helium.app --stderr /tmp/xenon-selftest.log --args \
       --user-data-dir=/tmp/xenon-profile --use-mock-keychain --no-first-run \
-      --disable-backgrounding-occluded-windows --xenon-selftest=/tmp/xenon-selftest about:blank
+      --disable-backgrounding-occluded-windows \
+      --load-extension=/tmp/xenon-test-ext \
+      --disable-features=DisableLoadExtensionCommandLineSwitch \
+      --xenon-selftest=/tmp/xenon-selftest \
+      --xenon-selftest-download-url=http://127.0.0.1:8765/xenon-test.bin about:blank
     grep XENON-SELFTEST /tmp/xenon-selftest.log
 
 Checks real state (TabStripModel count / active index / order, WebContents
 URL / title): layout (page rect = hole, traffic lights), hit testing, page
 click + wheel scroll (page title records them), Cmd+T / Cmd+L command bar,
 new tab, row select, Ctrl+Tab, drag reorder, back / forward / reload, row
-close and Cmd+W, glass views, Cmd+N second window + close, never frontmost;
+close and Cmd+W, toolbar strip geometry (on top of the hole, no overlap),
+lock icon + page info bubble anchored at it, star = BookmarkModel add /
+remove, test extension listed / pinned / popup anchored at its button,
+download (into /tmp/xenon-selftest-downloads) listed in the popover, glass views, Cmd+N second window + close, never frontmost;
 then quits through IDC_EXIT. Same safety rules as the standalone test: events
 only via `-[NSWindow sendEvent:]` (the page click goes to the hit-tested view
 directly, since Chromium never takes an inactive window's first click), app
@@ -215,8 +259,8 @@ pin / move to space = `MoveWebContentsAt`, duplicate = `chrome::DuplicateTabAt`,
 command bar Enter = `Navigate()` with `NEW_FOREGROUND_TAB` (input resolved by
 `AutocompleteClassifier`, i.e. the profile's search engine), Cmd+L Enter =
 `CURRENT_TAB`, back / forward / reload / stop = `chrome::ExecuteCommand`.
-Not yet: favorites (empty), bookmark star (local flag only), persistence of
-spaces, Chromium history in the command bar (in-memory visits only).
+Not yet: favorites (empty), persistence of spaces, Chromium history in the
+command bar (in-memory visits only).
 
 ### Hooks (patches/xenon/xenon-chromium-hooks.patch)
 

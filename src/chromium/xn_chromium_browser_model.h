@@ -12,7 +12,8 @@
 // Chromium pinned tabs, which stay unused). The sidebar only lists the tabs of
 // the current space; the current space always follows the active tab.
 // Spaces are per window and not persisted yet. Favorites are not backed by
-// Chromium yet (empty).
+// Chromium yet (empty). The toolbar's page info, security state, extensions,
+// downloads and bookmark star come from xenon::ChromiumServices.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_BROWSER_MODEL_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_BROWSER_MODEL_H_
@@ -23,8 +24,20 @@
 
 class BrowserWindowInterface;
 
+namespace views {
+class View;
+}
+namespace xenon {
+class ChromiumServices;
+}
+
 @interface XNChromiumBrowserModel : NSObject <XNBrowserModelProtocol>
-- (instancetype)initWithBrowser:(BrowserWindowInterface*)browser;
+// |browserView| hosts the anchor view of Chromium bubbles (page info,
+// extension popups).
+- (instancetype)initWithBrowser:(BrowserWindowInterface*)browser
+                    browserView:(views::View*)browserView;
+// Page info, extensions, downloads, bookmarks (nullptr after -shutdown).
+@property(nonatomic, readonly) xenon::ChromiumServices* services;
 - (instancetype)init NS_UNAVAILABLE;
 // Stops observing the tab strip; every command becomes a no-op. Called when
 // the browser window goes away.

@@ -14,6 +14,7 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #include "ui/views/view.h"
 
 namespace xenon {
@@ -78,7 +79,8 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
     : browser_(browser), browser_view_(browser_view) {
   Registry()[browser] = this;
   KeepStartupWindowInBackground(window);
-  model_ = [[XNChromiumBrowserModel alloc] initWithBrowser:browser];
+  model_ = [[XNChromiumBrowserModel alloc] initWithBrowser:browser
+                                             browserView:browser_view];
   controller_ = [[XNBrowserWindowController alloc] initWithModel:model_
                                                 attachedToWindow:window];
   views::View* view = browser_view;
@@ -122,7 +124,7 @@ gfx::Insets XenonWindow::GetContentsInsets() const {
 
 // static
 gfx::Insets XenonWindow::DefaultContentsInsets() {
-  return ToInsets(NSEdgeInsetsMake(kXNChromeInset,
+  return ToInsets(NSEdgeInsetsMake(kXNChromeInset + kXNToolbarHeight,
                                    kXNChromeInset * 2 + kXNSidebarWidth,
                                    kXNChromeInset, kXNChromeInset));
 }

@@ -19,6 +19,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
@@ -154,6 +155,8 @@ void TypeString(NSWindow* w, NSString* s) {
   }
   Spin(0.05);
 }
+
+NSRect RectInWindow(NSView* v);
 
 XNBrowserWindowController* MakeBrowser(XNBrowserModel* model) {
   XNBrowserWindowController.windowClassForTesting = XNTestWindow.class;
@@ -1229,6 +1232,167 @@ void TestToolbarAndLabels(void) {
   Dispose(c);
 }
 
+NSArray<NSTextField*>* LabelsIn(NSView* root) {
+  return ViewsOfClass(root, NSTextField.class);
+}
+
+BOOL ContainsLabel(NSView* root, NSString* text) {
+  for (NSTextField* f in LabelsIn(root)) {
+    if ([f.stringValue isEqualToString:text]) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+NSButton* ButtonWithToolTipIn(NSView* root, NSString* tip) {
+  for (NSButton* b in ViewsOfClass(root, NSButton.class)) {
+    if ([b.toolTip isEqualToString:tip]) {
+      return b;
+    }
+  }
+  return nil;
+}
+
+BOOL SameColor(NSColor* a, NSColor* b, NSView* inView) {
+  __block BOOL same = NO;
+  [inView.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    NSColor* x = [a colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    NSColor* y = [b colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    same = x && y && fabs(x.redComponent - y.redComponent) < 0.01 &&
+           fabs(x.greenComponent - y.greenComponent) < 0.01 &&
+           fabs(x.blueComponent - y.blueComponent) < 0.01 &&
+           fabs(x.alphaComponent - y.alphaComponent) < 0.01;
+  }];
+  return same;
+}
+
+void TestToolbarStrip(void) {
+  Note(@"scenario: toolbar strip attached to the browsing area");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Layout(w);
+  NSRect strip = RectInWindow(c.toolbar);
+  NSRect page = RectInWindow(c.webContentsContainer.superview);
+  Note([NSString stringWithFormat:@"strip %@ page %@", NSStringFromRect(strip),
+                                  NSStringFromRect(page)]);
+  Check(NSHeight(strip) >= 34 && NSHeight(strip) <= 36,
+        [NSString stringWithFormat:@"strip is 34-36pt tall (%.0f)", NSHeight(strip)]);
+  Check(fabs(NSMinY(strip) - NSMaxY(page)) < 0.5,
+        @"strip sits flush on top of the page (no gap, no overlap)");
+  Check(fabs(NSMinX(strip) - NSMinX(page)) < 0.5 && fabs(NSWidth(strip) - NSWidth(page)) < 0.5,
+        @"strip spans the web contents' width");
+  Check(fabs(c.toolbar.cornerRadius - c.chromeCornerRadius) < 0.01,
+        @"strip's top corners use the web contents' radius");
+  XNBoxView* webBox = (XNBoxView*)c.webContentsContainer.superview;
+  Check(webBox.maskedCorners == (kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner),
+        @"page rounds only its bottom corners (joined to the strip)");
+  Class glass = NSClassFromString(@"NSGlassEffectView");
+  Check(!glass || ViewsOfClass(c.toolbar, glass).count > 0, @"strip is Liquid Glass");
+  for (NSView* v in @[ c.toolbar.omnibox, c.toolbar.puzzleButton, c.toolbar.downloadsButton ]) {
+    NSRect r = RectInWindow(v);
+    Check(NSMinY(r) >= NSMinY(strip) - 0.5 && NSMaxY(r) <= NSMaxY(strip) + 0.5,
+          [NSString stringWithFormat:@"%@ fits in the strip", v.className]);
+  }
+  NSView* hit = [w.contentView.superview hitTest:CenterInWindow(c.toolbar.omnibox)];
+  Check([hit isDescendantOf:c.toolbar], @"strip hit-tests as the toolbar");
+
+  Note(@"scenario: security icon");
+  Check([c.toolbar.omnibox.securitySymbol isEqualToString:@"lock.fill"],
+        [NSString stringWithFormat:@"https tab shows a lock (%@)", c.toolbar.omnibox.securitySymbol]);
+  [model navigateActiveTabTo:@"http://neverssl.com"];
+  Spin(0.1);
+  Check(model.activeTab.securityState == XNSecurityStateWarning &&
+            [c.toolbar.omnibox.securitySymbol isEqualToString:@"exclamationmark.triangle"],
+        @"http tab shows not secure");
+  [model goBack];
+  Spin(0.1);
+  Click(c.toolbar.omnibox.securityButton);
+  Check(c.toolbar.popoverKind == XNToolbarPopoverPageInfo &&
+            ContainsLabel(c.toolbar.popover.contentViewController.view, @"Connection is secure"),
+        @"lock click shows page info (mock)");
+  [c.toolbar closePopover];
+
+  Note(@"scenario: extensions (mock)");
+  Check(c.toolbar.extensionButtons.count == 3, @"three pinned extension buttons");
+  Check([c.toolbar.extensionButtons[0].toolTip isEqualToString:@"uBlock Origin"],
+        @"first button is the first pinned action");
+  Click(c.toolbar.puzzleButton);
+  NSView* menu = c.toolbar.popover.contentViewController.view;
+  Check(c.toolbar.popoverKind == XNToolbarPopoverExtensionsMenu && menu &&
+            ContainsLabel(menu, @"Amber Translate") && ContainsLabel(menu, @"uBlock Origin"),
+        @"puzzle menu lists every extension, pinned or not");
+  Check(ButtonWithToolTipIn(menu, @"Pin to toolbar") != nil &&
+            ButtonWithToolTipIn(menu, @"Unpin from toolbar") != nil,
+        @"menu rows have pin / unpin buttons");
+  Snapshot(menu.window, @"toolbar-extensions-menu", nil);
+  [(NSButton*)ButtonWithToolTipIn(menu, @"Unpin from toolbar") performClick:nil];
+  Spin(0.05);
+  Check(c.toolbar.extensionButtons.count == 2, @"unpin removes a toolbar button (live)");
+  menu = c.toolbar.popover.contentViewController.view;
+  [(NSButton*)ButtonWithToolTipIn(menu, @"Pin to toolbar") performClick:nil];
+  Spin(0.05);
+  [(NSButton*)ButtonWithToolTipIn(c.toolbar.popover.contentViewController.view,
+                                  @"Pin to toolbar") performClick:nil];
+  Spin(0.05);
+  Check(c.toolbar.extensionButtons.count == 3, @"at most three extension buttons");
+  [c.toolbar closePopover];
+  Click(c.toolbar.extensionButtons[0]);
+  Check(c.toolbar.popoverKind == XNToolbarPopoverExtension,
+        @"extension button runs the action (mock popup)");
+  [c.toolbar closePopover];
+
+  Note(@"scenario: downloads (mock)");
+  Check(c.toolbar.downloadsProgressShown, @"progress ring while downloading");
+  Click(c.toolbar.downloadsButton);
+  NSView* list = c.toolbar.popover.contentViewController.view;
+  Check(c.toolbar.popoverKind == XNToolbarPopoverDownloads &&
+            ContainsLabel(list, @"helium_0.21.1.1_arm64.dmg") &&
+            ContainsLabel(list, @"xenon-ui-spec.pdf"),
+        @"downloads popover lists the downloads");
+  Check(ButtonWithToolTipIn(list, @"Show in Finder") && ButtonWithToolTipIn(list, @"Cancel"),
+        @"rows offer show in Finder / cancel");
+  Snapshot(list.window, @"toolbar-downloads", nil);
+  [ButtonWithToolTipIn(list, @"Cancel") performClick:nil];
+  Spin(0.05);
+  list = c.toolbar.popover.contentViewController.view;
+  Check(model.downloads[0].state == XNDownloadStateCancelled && ContainsLabel(list, @"Cancelled") &&
+            !c.toolbar.downloadsProgressShown,
+        @"cancel stops the download; popover and ring update live");
+  [c.toolbar closePopover];
+
+  Note(@"scenario: star / pin toggles");
+  NSButton* star = c.toolbar.omnibox.starButton;
+  NSButton* pin = c.toolbar.omnibox.pinButton;
+  BOOL wasStarred = model.activeTab.bookmarked;
+  Click(star);
+  Check(model.activeTab.bookmarked != wasStarred &&
+            [star.layer animationForKey:@"xn.bounce"] != nil,
+        @"star click toggles the bookmark with a bounce");
+  if (!model.activeTab.bookmarked) {
+    Click(star);
+  }
+  Check(model.activeTab.bookmarked && SameColor(star.contentTintColor, XNTheme.primaryText, star),
+        @"filled star uses the primary text colour, not the accent");
+  BOOL wasPinned = model.activeTab.pinned;
+  Click(pin);
+  Check(model.activeTab.pinned != wasPinned && [pin.layer animationForKey:@"xn.bounce"] != nil,
+        @"pin click toggles the pin with a bounce");
+  BOOL pinnedNow = model.activeTab.pinned;
+  Check(pinnedNow ? SameColor(pin.contentTintColor, XNTheme.primaryText, pin)
+                  : !SameColor(pin.contentTintColor, XNTheme.accent, pin),
+        @"pin colour is never the accent");
+  Click(pin);
+  Spin(0.4);
+  Snapshot(w, @"toolbar-light", c.toolbar);
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
+  Spin(0.2);
+  Snapshot(w, @"toolbar-dark", c.toolbar);
+  [NSApp setAppearance:nil];
+  Dispose(c);
+}
+
 void TestFavoriteIsOwnTab(void) {
   Note(@"scenario: favorite is its own tab (Arc)");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
@@ -1482,8 +1646,9 @@ void TestSidebarToggleAndPeek(void) {
             fabs(NSMaxY(rb) - NSMaxY(sf) - 8) < 0.5,
         @"sidebar is inset 8pt from the window edges");
   Check(fabs(NSMinX(wf) - NSMaxX(sf) - 8) < 0.5 && fabs(NSMaxX(rb) - NSMaxX(wf) - 8) < 0.5 &&
-            fabs(NSMinY(wf) - 8) < 0.5 && fabs(NSMaxY(rb) - NSMaxY(wf) - 8) < 0.5,
-        @"web contents inset 8pt, 8pt gap to the sidebar");
+            fabs(NSMinY(wf) - 8 - kXNToolbarHeight) < 0.5 &&
+            fabs(NSMaxY(rb) - NSMaxY(wf) - 8) < 0.5,
+        @"web contents inset 8pt (below the toolbar strip), 8pt gap to the sidebar");
   CGFloat winR = XNWindowCornerRadius(w);
   Note([NSString stringWithFormat:@"window corner radius (runtime) = %.1f", winR]);
   Check(winR >= 8 && fabs(c.windowCornerRadius - winR) < 0.01, @"window corner radius read at runtime");
@@ -2345,7 +2510,17 @@ void TestAttachedMode(void) {
                                                           NSMidY(c.toolbar.bounds))
                                        toView:nil];
   hit = [frameView hitTest:inToolbar];
-  Check([hit isDescendantOf:c.toolbar], @"attached: toolbar bubble stays on top of the page");
+  Check([hit isDescendantOf:c.toolbar], @"attached: toolbar strip stays on top of the page");
+  Check(fabs(insets.top - (kXNChromeInset + kXNToolbarHeight)) < 0.5,
+        @"attached: page inset below the toolbar strip");
+  NSRect strip = c.toolbar.frame;
+  Check(fabs(NSMaxY(strip) - NSMinY(web)) < 0.5 && NSMinX(strip) == NSMinX(web) &&
+            NSWidth(strip) == NSWidth(web),
+        @"attached: strip sits flush on the hole, same width");
+  NSPoint justBelow = [host convertPoint:NSMakePoint(NSMidX(web), NSMinY(web) + 2)
+                                  toView:nil];
+  Check([frameView hitTest:justBelow] == page,
+        @"attached: the page starts right below the strip");
   // The gap between the sidebar and the page (window edges are resize zones).
   NSPoint edge = [host convertPoint:NSMakePoint((NSMaxX(c.sidebar.frame) + NSMinX(web)) / 2,
                                                 NSMidY(web))
@@ -2416,6 +2591,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPinnedHeader);
   XN_RUN(TestFavoritesHighlight);
   XN_RUN(TestToolbarAndLabels);
+  XN_RUN(TestToolbarStrip);
   XN_RUN(TestFavoriteIsOwnTab);
   XN_RUN(TestPressEffect);
   XN_RUN(TestSelectionInPlace);

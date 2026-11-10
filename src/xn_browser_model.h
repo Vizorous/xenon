@@ -20,8 +20,56 @@ extern NSString* const XNNewTabURL;
 // Posted on any model change. object = the model.
 extern NSNotificationName const XNBrowserModelDidChangeNotification;
 
+// Posted when the extension actions change (installed / removed / pinned /
+// icon updated). object = the model.
+extern NSNotificationName const XNBrowserModelExtensionsDidChangeNotification;
+// Posted (coalesced) when downloads are added, progress or finish.
+// object = the model.
+extern NSNotificationName const XNBrowserModelDownloadsDidChangeNotification;
+
 // Archive interval choices (seconds); 0 means never.
 extern const NSTimeInterval XNArchiveIntervalDefault;  // 12 hours.
+
+// Connection security of a tab, shown by the omnibox's leading icon.
+typedef NS_ENUM(NSInteger, XNSecurityState) {
+  XNSecurityStateNone,       // New Tab page: no indicator (magnifier).
+  XNSecurityStateSecure,     // Valid HTTPS: lock.
+  XNSecurityStateNeutral,    // file:, data:, chrome:// ...: info.
+  XNSecurityStateWarning,    // Plain HTTP / mixed content: "Not secure".
+  XNSecurityStateDangerous,  // Bad certificate, malware: red warning.
+};
+
+// An installed extension with a toolbar action.
+@interface XNExtensionAction : NSObject
+@property(nonatomic, copy) NSString* identifier;
+@property(nonatomic, copy) NSString* name;
+// The real action icon (Chromium); the mock draws |color| as a swatch.
+@property(nonatomic, strong, nullable) NSImage* icon;
+@property(nonatomic, strong, nullable) NSColor* color;
+// Pinned actions get a toolbar button (at most kXNMaxToolbarExtensions).
+@property(nonatomic) BOOL pinned;
+@end
+
+typedef NS_ENUM(NSInteger, XNDownloadState) {
+  XNDownloadStateInProgress,
+  XNDownloadStateComplete,
+  XNDownloadStateCancelled,
+  XNDownloadStateInterrupted,
+};
+
+// One download, as listed by the toolbar's downloads popover.
+@interface XNDownloadItem : NSObject
+@property(nonatomic, copy) NSString* identifier;  // Chromium: the GUID.
+@property(nonatomic, copy) NSString* fileName;
+@property(nonatomic) int64_t receivedBytes;
+@property(nonatomic) int64_t totalBytes;  // <= 0: unknown.
+@property(nonatomic) XNDownloadState state;
+@property(nonatomic) BOOL paused;
+// Seconds left while in progress; < 0 when unknown.
+@property(nonatomic) NSTimeInterval timeRemaining;
+// 0...1, or < 0 when the size is unknown.
+@property(nonatomic, readonly) double fraction;
+@end
 
 @interface XNTab : NSObject
 + (instancetype)tabWithTitle:(NSString*)title
@@ -31,7 +79,11 @@ extern const NSTimeInterval XNArchiveIntervalDefault;  // 12 hours.
 @property(nonatomic, copy) NSString* url;
 @property(nonatomic, strong) NSColor* faviconColor;
 @property(nonatomic) BOOL loading;
+// Real bookmark state (Chromium: BookmarkModel::IsBookmarked).
 @property(nonatomic) BOOL bookmarked;
+// Defaults from the URL scheme (setting |url| resets it); the Chromium model
+// sets the real value from the page's security level afterwards.
+@property(nonatomic) XNSecurityState securityState;
 // The real favicon (Chromium model). When nil, views draw |faviconColor|.
 @property(nonatomic, strong, nullable) NSImage* favicon;
 // Back / forward availability. The mock derives them from its stacks; the
@@ -165,6 +217,28 @@ NSColor* XNFaviconColorForURL(NSString* url);
 - (void)stopLoading;
 - (void)toggleBookmarkOnActiveTab;
 - (void)togglePinOnActiveTab;
+
+// Page info (site security, certificate, permissions, cookies) for the
+// active tab, anchored at |anchor|. NO when the model has no real page info
+// (mock): the view shows its own summary instead.
+- (BOOL)showPageInfoAnchoredToView:(NSView*)anchor;
+
+// Extension actions: pinned first (in pin order), then the rest by name.
+@property(nonatomic, readonly) NSArray<XNExtensionAction*>* extensionActions;
+// Runs |action| on the active tab; its popup (if any) anchors at |anchor|.
+// NO when nothing real ran (mock): the view shows a stand-in popover.
+- (BOOL)runExtensionAction:(XNExtensionAction*)action anchorView:(NSView*)anchor;
+- (void)setExtensionAction:(XNExtensionAction*)action pinned:(BOOL)pinned;
+// "Manage Extensions": opens chrome://extensions in a new tab.
+- (void)openExtensionsPage;
+
+// Recent downloads, newest first.
+@property(nonatomic, readonly) NSArray<XNDownloadItem*>* downloads;
+- (void)openDownload:(XNDownloadItem*)item;
+- (void)showDownloadInFinder:(XNDownloadItem*)item;
+- (void)cancelDownload:(XNDownloadItem*)item;
+// "Show all downloads": opens chrome://downloads in a new tab.
+- (void)openDownloadsPage;
 
 @end
 

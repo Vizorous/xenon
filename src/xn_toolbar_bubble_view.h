@@ -1,11 +1,13 @@
 // Copyright 2026 The Lithium Authors
 // Use of this source code is governed by a BSD-style license.
 //
-// The toolbar bubble: a single Liquid Glass capsule (NSGlassEffectView)
-// floating over the web contents. It holds back / forward / reload, the
-// omnibox, extension actions, share and downloads. The app menu lives behind the
+// The toolbar strip: a Liquid Glass bar (same glass as the sidebar) attached
+// to the top of the browsing area. It spans the web contents' width, its top
+// corners are concentric with the window and its square bottom edge sits
+// flush on the page, so strip + page read as one rounded container. It holds
+// back / forward / reload, the omnibox (security icon, URL, pin, star),
+// extension actions, share and downloads. The app menu lives behind the
 // sidebar's settings button.
-// Figma nodes 3:33 (light) / 3:58 (dark).
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_TOOLBAR_BUBBLE_VIEW_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_XN_TOOLBAR_BUBBLE_VIEW_H_
@@ -16,27 +18,62 @@ NS_ASSUME_NONNULL_BEGIN
 
 @protocol XNBrowserModelProtocol;
 
-extern const CGFloat kXNToolbarHeight;     // 44
-extern const CGFloat kXNToolbarMaxWidth;   // 860
+extern const CGFloat kXNToolbarHeight;  // 36
+// Extension actions with a toolbar button (pinned ones, in pin order).
+extern const NSUInteger kXNMaxToolbarExtensions;  // 3
 
-// The pill-shaped location bar inside the bubble (Figma 3:34).
+// What the toolbar's open popover shows (tests).
+typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
+  XNToolbarPopoverNone,
+  XNToolbarPopoverExtensionsMenu,
+  XNToolbarPopoverExtension,  // Mock stand-in for an extension popup.
+  XNToolbarPopoverDownloads,
+  XNToolbarPopoverPageInfo,  // Mock stand-in for Chromium's page info.
+};
+
+// The capsule location field inside the strip.
 @interface XNOmniboxView : NSView
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
 - (void)reload;
 - (void)beginEditing;
 // When set, clicking the URL pill calls this instead of editing inline.
 @property(nonatomic, copy, nullable) void (^onOpenRequest)(void);
+// Called by the security button when the model has no real page info.
+@property(nonatomic, copy, nullable) void (^onShowMockPageInfo)(NSView* anchor);
 @property(nonatomic, readonly, getter=isEditing) BOOL editing;
+// The leading security icon (lock / info / warning); opens page info.
+@property(nonatomic, readonly) NSButton* securityButton;
+// SF Symbol shown by |securityButton| (tests).
+@property(nonatomic, readonly, copy) NSString* securitySymbol;
 // The star button, used to anchor bubbles (bookmark / save password).
-@property(nonatomic, readonly) NSView* starButton;
+@property(nonatomic, readonly) NSButton* starButton;
 // Toggles the active tab's pinned state; sits right next to the star.
-@property(nonatomic, readonly) NSView* pinButton;
+@property(nonatomic, readonly) NSButton* pinButton;
 @end
 
 @interface XNToolbarBubbleView : NSView
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
 @property(nonatomic, readonly) XNOmniboxView* omnibox;
+// Radius of the top corners (the web contents' radius).
+@property(nonatomic) CGFloat cornerRadius;
 - (void)reload;
+
+// Extension action buttons currently in the strip (pinned, at most
+// kXNMaxToolbarExtensions), and the puzzle (extensions menu) button.
+@property(nonatomic, readonly) NSArray<NSButton*>* extensionButtons;
+@property(nonatomic, readonly) NSButton* puzzleButton;
+@property(nonatomic, readonly) NSButton* downloadsButton;
+// YES while the downloads button shows its progress ring.
+@property(nonatomic, readonly) BOOL downloadsProgressShown;
+// YES while the "finished downloads" dot is shown.
+@property(nonatomic, readonly) BOOL downloadsBadgeShown;
+
+// The open popover (extensions menu, downloads...), if any.
+@property(nonatomic, readonly, nullable) NSPopover* popover;
+@property(nonatomic, readonly) XNToolbarPopoverKind popoverKind;
+- (void)showExtensionsMenu:(nullable id)sender;
+- (void)showDownloads:(nullable id)sender;
+- (void)closePopover;
 @end
 
 NS_ASSUME_NONNULL_END

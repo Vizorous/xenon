@@ -144,6 +144,8 @@ XNBoxView* XNVerticalRule(CGFloat height, NSColor* color) {
   if ((self = [super initWithFrame:frame])) {
     self.wantsLayer = YES;
     self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+    _maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner |
+                     kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
   }
   return self;
 }
@@ -176,6 +178,7 @@ XN_REDRAW_SETTER(NSImage*, contentsImage, ContentsImage)
 XN_REDRAW_SETTER(NSColor*, borderColor, BorderColor)
 XN_REDRAW_SETTER(CGFloat, borderWidth, BorderWidth)
 XN_REDRAW_SETTER(CGFloat, cornerRadius, CornerRadius)
+XN_REDRAW_SETTER(CACornerMask, maskedCorners, MaskedCorners)
 XN_REDRAW_SETTER(BOOL, capsule, Capsule)
 XN_REDRAW_SETTER(BOOL, clipsContent, ClipsContent)
 XN_REDRAW_SETTER(NSColor*, shadowColor, ShadowColor)
@@ -210,6 +213,7 @@ XN_REDRAW_SETTER(NSColor*, hoverFillColor, HoverFillColor)
       _capsule ? MIN(NSWidth(self.bounds), NSHeight(self.bounds)) / 2
                : _cornerRadius;
   layer.cornerCurve = kCACornerCurveContinuous;
+  layer.maskedCorners = _maskedCorners;
   layer.masksToBounds = _clipsContent;
   if (_shadowColor && !_clipsContent) {
     layer.shadowColor = _shadowColor.CGColor;

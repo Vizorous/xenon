@@ -153,8 +153,7 @@ XenonBrowserViewLayout::CalculateProposedLayout(
 
   gfx::Rect contents = GetContentsBounds();
 
-  // Infobars sit along the bottom of the web contents rect, clear of the
-  // floating Xenon toolbar.
+  // Infobars sit along the bottom of the web contents rect.
   if (IsParentedTo(views().infobar_container, browser_view)) {
     const bool visible = delegate().IsInfobarVisible();
     gfx::Rect infobar_bounds;

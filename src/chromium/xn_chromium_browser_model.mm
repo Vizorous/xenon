@@ -8,7 +8,9 @@
 #include <memory>
 #include <vector>
 
+#include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
@@ -33,6 +35,7 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/image/image.h"
+#include "ui/gfx/mac/coordinate_conversion.h"
 #include "url/gurl.h"
 #include "url/url_constants.h"
 
@@ -133,9 +136,12 @@ class XNTabStripObserver : public TabStripModelObserver {
   BOOL _updatePending;
   // Last URL recorded in |_history| per tab.
   NSMapTable<XNTab*, NSString*>* _recordedURLs;
+  std::unique_ptr<xenon::ChromiumServices> _services;
+  BOOL _extensionsNotifyPending;
 }
 
-- (instancetype)initWithBrowser:(BrowserWindowInterface*)browser {
+- (instancetype)initWithBrowser:(BrowserWindowInterface*)browser
+                    browserView:(views::View*)browserView {
   if ((self = [super init])) {
     _browser = browser;
     _tabStrip = browser->GetTabStripModel();
@@ -150,6 +156,25 @@ class XNTabStripObserver : public TabStripModelObserver {
     _observer = std::make_unique<XNTabStripObserver>(self);
     _tabStrip->AddObserver(_observer.get());
     __weak XNChromiumBrowserModel* weakSelf = self;
+    xenon::ChromiumServices::Callbacks callbacks;
+    callbacks.tabs_changed = base::BindRepeating(^{
+      [weakSelf tabChanged];
+    });
+    callbacks.extensions_changed = base::BindRepeating(^{
+      [weakSelf extensionsChanged];
+    });
+    callbacks.downloads_changed = base::BindRepeating(^{
+      XNChromiumBrowserModel* strongSelf = weakSelf;
+      if (strongSelf) {
+        [NSNotificationCenter.defaultCenter
+            postNotificationName:XNBrowserModelDownloadsDidChangeNotification
+                          object:strongSelf];
+      }
+    });
+    if (browserView) {
+      _services = std::make_unique<xenon::ChromiumServices>(
+          browser, browserView, std::move(callbacks));
+    }
     _archiveTimer = [NSTimer
         scheduledTimerWithTimeInterval:kArchiveCheckSeconds
                                repeats:YES
@@ -165,7 +190,30 @@ class XNTabStripObserver : public TabStripModelObserver {
   [self shutdown];
 }
 
+- (xenon::ChromiumServices*)services {
+  return _services.get();
+}
+
+// Icon / pin / install updates come in bursts; post one notification.
+- (void)extensionsChanged {
+  if (_extensionsNotifyPending) {
+    return;
+  }
+  _extensionsNotifyPending = YES;
+  __weak XNChromiumBrowserModel* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    XNChromiumBrowserModel* strongSelf = weakSelf;
+    if (strongSelf) {
+      strongSelf->_extensionsNotifyPending = NO;
+      [NSNotificationCenter.defaultCenter
+          postNotificationName:XNBrowserModelExtensionsDidChangeNotification
+                        object:strongSelf];
+    }
+  });
+}
+
 - (void)shutdown {
+  _services.reset();
   [_archiveTimer invalidate];
   _archiveTimer = nil;
   if (_tabStrip && _observer) {
@@ -202,6 +250,7 @@ class XNTabStripObserver : public TabStripModelObserver {
 }
 
 - (void)tabStripModelDestroyed {
+  _services.reset();
   _observer.reset();
   _tabStrip = nullptr;
   _browser = nullptr;
@@ -271,15 +320,18 @@ class XNTabStripObserver : public TabStripModelObserver {
   }
   BOOL urlChanged = ![tab.url isEqualToString:url];
   tab.url = url;
+  // Real state: the page's security level and the BookmarkModel.
+  if (!ntp) {
+    tab.securityState = xenon::ChromiumServices::SecurityStateFor(contents);
+  }
+  tab.bookmarked = !ntp && _services &&
+                   _services->IsBookmarked(contents->GetLastCommittedURL());
   tab.title = title;
   tab.loading = contents->IsLoading();
   tab.canGoBack = contents->GetController().CanGoBack();
   tab.canGoForward = contents->GetController().CanGoForward();
   if (urlChanged || !tab.faviconColor) {
     tab.faviconColor = ntp ? XNHex(0x8e8e93, 1) : XNFaviconColorForURL(url);
-    if (urlChanged) {
-      tab.bookmarked = NO;
-    }
   }
   NSImage* favicon = nil;
   if (auto* driver = favicon::ContentFaviconDriver::FromWebContents(contents)) {
@@ -315,6 +367,9 @@ class XNTabStripObserver : public TabStripModelObserver {
   content::WebContents* active = nullptr;
   if (_tabStrip) {
     active = _tabStrip->GetActiveWebContents();
+    if (_services) {
+      _services->SetActiveWebContents(active);
+    }
     for (int i = 0; i < _tabStrip->count(); ++i) {
       content::WebContents* contents = _tabStrip->GetWebContentsAt(i);
       if (!contents) {
@@ -904,13 +959,12 @@ class XNTabStripObserver : public TabStripModelObserver {
 }
 
 - (void)toggleBookmarkOnActiveTab {
-  // TODO(xenon): BookmarkModel. Local state only for now.
   XNTab* tab = self.activeTab;
-  if (!tab || tab.isNewTabPage) {
+  if (!tab || tab.isNewTabPage || !_services || !_tabStrip) {
     return;
   }
-  tab.bookmarked = !tab.bookmarked;
-  [self notify];
+  // BookmarkModel observation refreshes the star.
+  _services->ToggleBookmark(_tabStrip->GetActiveWebContents());
 }
 
 - (void)togglePinOnActiveTab {
@@ -919,6 +973,75 @@ class XNTabStripObserver : public TabStripModelObserver {
   if (tab && index != NSNotFound) {
     [self togglePinAtIndex:(NSInteger)index];
   }
+}
+
+#pragma mark Page info, extensions, downloads
+
+namespace {
+
+gfx::Rect ScreenRectOfView(NSView* view) {
+  NSRect inWindow = [view convertRect:view.bounds toView:nil];
+  return gfx::ScreenRectFromNSRect([view.window convertRectToScreen:inWindow]);
+}
+
+}  // namespace
+
+- (BOOL)showPageInfoAnchoredToView:(NSView*)anchor {
+  if (!_services || !_tabStrip || !anchor.window) {
+    return NO;
+  }
+  return _services->ShowPageInfo(_tabStrip->GetActiveWebContents(),
+                                 ScreenRectOfView(anchor));
+}
+
+- (NSArray<XNExtensionAction*>*)extensionActions {
+  return _services ? _services->ExtensionActions() : @[];
+}
+
+- (BOOL)runExtensionAction:(XNExtensionAction*)action anchorView:(NSView*)anchor {
+  if (!_services || !anchor.window) {
+    return NO;
+  }
+  _services->RunExtensionAction(base::SysNSStringToUTF8(action.identifier),
+                                ScreenRectOfView(anchor));
+  return YES;  // Never the mock popup, even if the action had no effect.
+}
+
+- (void)setExtensionAction:(XNExtensionAction*)action pinned:(BOOL)pinned {
+  if (_services) {
+    _services->SetExtensionPinned(base::SysNSStringToUTF8(action.identifier),
+                                  pinned);
+  }
+}
+
+- (void)openExtensionsPage {
+  [self openURL:GURL(chrome::kChromeUIExtensionsURL) inSpace:_currentSpaceID];
+}
+
+- (NSArray<XNDownloadItem*>*)downloads {
+  return _services ? _services->Downloads() : @[];
+}
+
+- (void)openDownload:(XNDownloadItem*)item {
+  if (_services) {
+    _services->OpenDownload(base::SysNSStringToUTF8(item.identifier));
+  }
+}
+
+- (void)showDownloadInFinder:(XNDownloadItem*)item {
+  if (_services) {
+    _services->ShowDownloadInFinder(base::SysNSStringToUTF8(item.identifier));
+  }
+}
+
+- (void)cancelDownload:(XNDownloadItem*)item {
+  if (_services) {
+    _services->CancelDownload(base::SysNSStringToUTF8(item.identifier));
+  }
+}
+
+- (void)openDownloadsPage {
+  [self openURL:GURL(chrome::kChromeUIDownloadsURL) inSpace:_currentSpaceID];
 }
 
 @end

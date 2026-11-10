@@ -7,6 +7,7 @@
 #define CHROME_BROWSER_UI_COCOA_XENON_XN_VIEWS_H_
 
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -24,6 +25,9 @@ typedef NS_ENUM(NSInteger, XNPressStyle) {
 @property(nonatomic, strong, nullable) NSColor* borderColor;
 @property(nonatomic) CGFloat borderWidth;
 @property(nonatomic) CGFloat cornerRadius;
+// Which corners |cornerRadius| rounds. The layer's geometry is flipped like
+// the view (MaxY = bottom edge). Default: all four.
+@property(nonatomic) CACornerMask maskedCorners;
 // When YES the corner radius tracks min(width, height) / 2.
 @property(nonatomic) BOOL capsule;
 @property(nonatomic) BOOL clipsContent;

@@ -21,7 +21,15 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "base/files/file_path.h"
+#include "chrome/browser/download/download_prefs.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/views/extensions/extension_popup.h"
+#include "chrome/browser/ui/views/page_info/page_info_bubble_view_base.h"
+#include "chrome/common/pref_names.h"
+#include "components/prefs/pref_service.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
@@ -30,11 +38,15 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
+#include "ui/gfx/mac/coordinate_conversion.h"
+#include "ui/views/bubble/bubble_dialog_delegate_view.h"
+#include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
 // Private routing of the attached controller (its local event monitor);
@@ -48,6 +60,10 @@ namespace xenon {
 namespace {
 
 constexpr char kSwitch[] = "xenon-selftest";
+// URL of a small file served over HTTP: the downloads scenario fetches it.
+constexpr char kDownloadSwitch[] = "xenon-selftest-download-url";
+// Name of an unpacked extension loaded with --load-extension.
+NSString* const kTestExtensionName = @"Xenon Test Extension";
 
 int g_count = 0;
 int g_failures = 0;
@@ -384,6 +400,216 @@ NSString* RectString(NSRect r) {
   return NSStringFromRect(r);
 }
 
+NSView* PopoverView(XNBrowserWindowController* c) {
+  return c.toolbar.popover.contentViewController.view;
+}
+
+BOOL ViewHasLabel(NSView* root, NSString* text) {
+  for (NSTextField* f in ViewsOfClass(root, NSTextField.class)) {
+    if ([f.stringValue isEqualToString:text]) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+XNExtensionAction* TestExtension(id<XNBrowserModelProtocol> model) {
+  for (XNExtensionAction* a in model.extensionActions) {
+    if ([a.name isEqualToString:kTestExtensionName]) {
+      return a;
+    }
+  }
+  return nil;
+}
+
+void SnapshotAppearances(NSWindow* w, NSString* name) {
+  NSAppearance* saved = NSApp.appearance;
+  NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+  Spin(0.3);
+  Snapshot(w, [name stringByAppendingString:@"-light"]);
+  NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  Spin(0.3);
+  Snapshot(w, [name stringByAppendingString:@"-dark"]);
+  NSApp.appearance = saved;
+  Spin(0.2);
+}
+
+// Toolbar strip: page info, extensions, downloads, bookmarks against real
+// Chromium state. The active tab is an https page (example.com).
+void RunToolbarScenarios(XenonWindow* xw) {
+  BrowserWindowInterface* b = xw->browser();
+  XNBrowserWindowController* c = xw->controller();
+  id<XNBrowserModelProtocol> model = c.model;
+  ChromiumServices* services = xw->model().services;
+  TabStripModel* strip = b->GetTabStripModel();
+  NSWindow* w = c.window;
+  Check(services != nullptr, @"Chromium services attached to the model");
+  if (!services) {
+    return;
+  }
+
+  Note(@"scenario: security icon / page info");
+  {
+    content::WebContents* contents = strip->GetActiveWebContents();
+    std::string url = ActiveURL(strip);
+    WaitFor(^{ return model.activeTab.securityState != XNSecurityStateNeutral; }, 5);
+    BOOL https = url.rfind("https://", 0) == 0;
+    Note([NSString stringWithFormat:@"active %s security %ld symbol %@", url.c_str(),
+                                    (long)model.activeTab.securityState,
+                                    c.toolbar.omnibox.securitySymbol]);
+    Check(!https || (model.activeTab.securityState == XNSecurityStateSecure &&
+                     [c.toolbar.omnibox.securitySymbol isEqualToString:@"lock.fill"]),
+          [NSString stringWithFormat:@"https page shows the lock from the real security "
+                                     @"level (%s)", url.c_str()]);
+    ClickAt(c, CenterInWindow(c.toolbar.omnibox.securityButton));
+    WaitFor(^{ return PageInfoBubbleViewBase::IsShowing(contents); }, 3);
+    Check(PageInfoBubbleViewBase::IsShowing(contents),
+          @"lock click opens Chromium's page info bubble");
+    if (views::BubbleDialogDelegateView* bubble =
+            PageInfoBubbleViewBase::GetPageInfoBubbleForTesting()) {
+      NSRect icon = [w convertRectToScreen:RectInWindow(c.toolbar.omnibox.securityButton)];
+      gfx::Rect anchor = bubble->GetAnchorRect();
+      gfx::Rect expected = gfx::ScreenRectFromNSRect(icon);
+      Note([NSString stringWithFormat:@"page info anchor %s, icon %s",
+                                      anchor.ToString().c_str(),
+                                      expected.ToString().c_str()]);
+      Check(anchor == expected, @"page info is anchored at the lock icon");
+      Snapshot(bubble->GetWidget()->GetNativeWindow().GetNativeNSWindow(),
+               @"08-page-info");
+      bubble->GetWidget()->CloseNow();
+    }
+    Spin(0.3);
+  }
+
+  Note(@"scenario: bookmark star");
+  {
+    content::WebContents* contents = strip->GetActiveWebContents();
+    GURL url = contents->GetLastCommittedURL();
+    BOOL before = services->IsBookmarked(url);
+    if (before) {
+      [model toggleBookmarkOnActiveTab];  // Start unbookmarked.
+      Spin(0.3);
+    }
+    ClickAt(c, CenterInWindow(c.toolbar.omnibox.starButton));
+    WaitFor(^{ return model.activeTab.bookmarked; }, 3);
+    Check(services->IsBookmarked(url) && model.activeTab.bookmarked,
+          [NSString stringWithFormat:@"star click creates a bookmark in BookmarkModel (%s)",
+                                     url.spec().c_str()]);
+    NSButton* star = c.toolbar.omnibox.starButton;
+    Check([star.layer animationForKey:@"xn.bounce"] != nil, @"star bounces on toggle");
+    __block BOOL primary = NO;
+    [star.effectiveAppearance performAsCurrentDrawingAppearance:^{
+      NSColor* a = [star.contentTintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      NSColor* p = [XNTheme.primaryText colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      primary = a && p && std::fabs(a.redComponent - p.redComponent) < 0.01 &&
+                std::fabs(a.blueComponent - p.blueComponent) < 0.01 &&
+                std::fabs(a.alphaComponent - p.alphaComponent) < 0.01;
+    }];
+    Check(primary, @"filled star uses the primary text colour");
+    Spin(0.4);
+    SnapshotAppearances(w, @"07-toolbar");
+    ClickAt(c, CenterInWindow(c.toolbar.omnibox.starButton));
+    WaitFor(^{ return !model.activeTab.bookmarked; }, 3);
+    Check(!services->IsBookmarked(url) && !model.activeTab.bookmarked,
+          @"second star click removes the bookmark");
+  }
+
+  Note(@"scenario: extensions");
+  {
+    WaitFor(^{ return TestExtension(model) != nil; }, 10);
+    XNExtensionAction* ext = TestExtension(model);
+    Check(ext != nil, [NSString stringWithFormat:@"installed test extension is listed (%lu actions)",
+                                                 (unsigned long)model.extensionActions.count]);
+    if (ext) {
+      Check(ext.icon != nil, @"extension action has its real icon");
+      if (ext.pinned) {
+        [model setExtensionAction:ext pinned:NO];
+        WaitFor(^{ return !TestExtension(model).pinned; }, 3);
+      }
+      [c.toolbar showExtensionsMenu:nil];
+      Spin(0.3);
+      Check(c.toolbar.popoverKind == XNToolbarPopoverExtensionsMenu &&
+                ViewHasLabel(PopoverView(c), kTestExtensionName),
+            @"puzzle menu lists the installed extension");
+      NSButton* pin = ButtonWithToolTip(PopoverView(c), @"Pin to toolbar");
+      NSUInteger buttons = c.toolbar.extensionButtons.count;
+      [pin performClick:nil];
+      WaitFor(^{ return c.toolbar.extensionButtons.count == buttons + 1; }, 3);
+      Check(TestExtension(model).pinned && c.toolbar.extensionButtons.count == buttons + 1,
+            @"pin from the menu adds a toolbar button (ToolbarActionsModel)");
+      [c.toolbar closePopover];
+      NSButton* button = nil;
+      for (NSButton* bb in c.toolbar.extensionButtons) {
+        if ([bb.toolTip isEqualToString:kTestExtensionName]) button = bb;
+      }
+      Check(button != nil, @"toolbar shows the pinned extension's button");
+      if (button) {
+        std::string id = base::SysNSStringToUTF8(button.identifier);
+        ClickAt(c, CenterInWindow(button));
+        WaitFor(^{ return services->IsExtensionPopupShowing(id); }, 5);
+        Check(services->IsExtensionPopupShowing(id) &&
+                  ExtensionPopup::last_popup_for_testing() != nullptr,
+              @"clicking the button runs the action and opens its popup");
+        if (ExtensionPopup* popup = ExtensionPopup::last_popup_for_testing()) {
+          gfx::Rect anchor = popup->GetAnchorRect();
+          NSRect r = [w convertRectToScreen:RectInWindow(button)];
+          Check(anchor == gfx::ScreenRectFromNSRect(r),
+                @"extension popup is anchored at the button");
+          Spin(1);
+          Snapshot(popup->GetWidget()->GetNativeWindow().GetNativeNSWindow(),
+                   @"09-extension-popup");
+        }
+        services->HideExtensionPopups();
+        Spin(0.3);
+      }
+      [model setExtensionAction:TestExtension(model) pinned:NO];
+      WaitFor(^{ return c.toolbar.extensionButtons.count == buttons; }, 3);
+      Check(c.toolbar.extensionButtons.count == buttons, @"unpin removes the button again");
+    }
+  }
+
+  Note(@"scenario: downloads");
+  {
+    const base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
+    std::string url = cl->GetSwitchValueASCII(kDownloadSwitch);
+    if (url.empty()) {
+      Note(@"no --xenon-selftest-download-url; skipped");
+      return;
+    }
+    Profile* profile = b->GetProfile();
+    // Never write into the user's Downloads folder.
+    base::FilePath dir("/tmp/xenon-selftest-downloads");
+    DownloadPrefs::FromBrowserContext(profile)->SetDownloadPath(dir);
+    profile->GetPrefs()->SetBoolean(prefs::kPromptForDownload, false);
+    NSString* name = base::SysUTF8ToNSString(GURL(url).ExtractFileName());
+    NSUInteger before = model.downloads.count;
+    [model navigateActiveTabTo:base::SysUTF8ToNSString(url)];
+    XNDownloadItem* (^find)(void) = ^XNDownloadItem*(void) {
+      for (XNDownloadItem* d in model.downloads) {
+        if ([d.fileName hasPrefix:name.stringByDeletingPathExtension]) return d;
+      }
+      return nil;
+    };
+    WaitFor(^{ return model.downloads.count > before && find() != nil; }, 10);
+    Check(find() != nil, [NSString stringWithFormat:@"download of %@ appears in the model", name]);
+    WaitFor(^{ return find().state == XNDownloadStateComplete; }, 15);
+    Check(find().state == XNDownloadStateComplete && find().receivedBytes > 0,
+          @"download completes (DownloadManager)");
+    Spin(0.5);
+    Check(c.toolbar.downloadsBadgeShown, @"downloads button shows the finished dot");
+    [c.toolbar showDownloads:nil];
+    Spin(0.4);
+    NSView* list = PopoverView(c);
+    Check(c.toolbar.popoverKind == XNToolbarPopoverDownloads &&
+              ViewHasLabel(list, find().fileName) &&
+              ButtonWithToolTip(list, @"Show in Finder") != nil,
+          @"downloads popover lists the real download");
+    Check(!c.toolbar.downloadsBadgeShown, @"opening the popover clears the dot");
+    Snapshot(list.window, @"10-downloads");
+    [c.toolbar closePopover];
+  }
+}
+
 void RunSelfTest() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
   std::vector<XenonWindow*> all = XenonWindow::All();
@@ -450,6 +676,19 @@ void RunSelfTest() {
         [NSString stringWithFormat:@"web contents fill the Xenon hole (page %@, hole %@)",
                                    NSStringFromRect(pageRect),
                                    NSStringFromRect(hole)]);
+  {
+    NSRect bar = RectInWindow(c.toolbar);
+    Check(NSHeight(bar) >= 34 && NSHeight(bar) <= 36 &&
+              std::fabs(NSMinY(bar) - NSMaxY(hole)) <= 0.5 &&
+              std::fabs(NSMinX(bar) - NSMinX(hole)) <= 0.5 &&
+              std::fabs(NSWidth(bar) - NSWidth(hole)) <= 0.5,
+          [NSString stringWithFormat:@"toolbar strip sits on top of the hole, same width "
+                                     @"(strip %@)", NSStringFromRect(bar)]);
+    Check(rwhv && NSMaxY(pageRect) <= NSMinY(bar) + 0.5,
+          @"the page starts below the strip (no overlap)");
+    NSView* stripHit = [frameView hitTest:NSMakePoint(NSMidX(bar), NSMidY(bar))];
+    Check([stripHit isDescendantOf:c.toolbar], @"strip area hits the toolbar, not the page");
+  }
   Check(strip->count() == 1 && TabRows(c).count == 1,
         [NSString stringWithFormat:@"one real tab, one sidebar row (%d / %lu)",
                                    strip->count(),
@@ -560,6 +799,9 @@ void RunSelfTest() {
     Check(active == TabRows(c).lastObject, @"active row is the active tab");
   }
   Snapshot(w, @"03-three-tabs");
+  RunToolbarScenarios(xw);
+  // Back to the example.com tab state the next scenarios expect.
+  WaitFor(^{ return ActiveDoneLoading(strip); }, 5);
 
   Note(@"scenario: select");
   ClickAt(c, CenterInWindow(TabRows(c)[0]));

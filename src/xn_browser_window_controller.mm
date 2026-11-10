@@ -25,8 +25,6 @@ namespace {
 // the corners are concentric with the window's.
 constexpr CGFloat kInset = 8;  // == kXNChromeInset.
 constexpr CGFloat kMinChromeRadius = 4;
-constexpr CGFloat kToolbarTop = 10;  // 18 from window top - 8 inset.
-constexpr CGFloat kToolbarSideMargin = 16;
 constexpr CGFloat kHotZoneWidth = 8;
 constexpr NSTimeInterval kSidebarToggleDuration = 0.2;
 constexpr NSTimeInterval kSidebarPeekDuration = 0.16;
@@ -40,6 +38,11 @@ constexpr CGFloat kFallbackWindowCornerRadius = 16;
 }  // namespace
 
 const CGFloat kXNChromeInset = kInset;
+
+// Layer corners of the bottom edge. XNBoxView is flipped and AppKit flips
+// its layer's geometry too, so maxY is the bottom edge.
+static const CACornerMask kXNBottomCorners =
+    kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
 
 CGFloat XNWindowCornerRadius(NSWindow* window) {
   SEL sel = NSSelectorFromString(@"_cornerRadius");
@@ -187,6 +190,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 // its background).
 @interface XNBackdropView : XNFlippedView
 @property(nonatomic) NSRect holeRect;
+// Radius of the hole's bottom corners; its top corners are square (the
+// toolbar strip sits flush on top of the page).
 @property(nonatomic) CGFloat holeRadius;
 @end
 
@@ -223,7 +228,14 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
     hole.origin.y = NSHeight(self.bounds) - NSMaxY(_holeRect);
     CGFloat r = std::min<CGFloat>(
         _holeRadius, std::min(hole.size.width, hole.size.height) / 2);
-    CGPathAddRoundedRect(path, nullptr, hole, r, r);
+    // Layer space: minY is the bottom. Rounded bottom, square top.
+    CGFloat x0 = CGRectGetMinX(hole), x1 = CGRectGetMaxX(hole);
+    CGFloat y0 = CGRectGetMinY(hole), y1 = CGRectGetMaxY(hole);
+    CGPathMoveToPoint(path, nullptr, x0, y1);
+    CGPathAddLineToPoint(path, nullptr, x1, y1);
+    CGPathAddArcToPoint(path, nullptr, x1, y0, x1 - r, y0, r);
+    CGPathAddArcToPoint(path, nullptr, x0, y0, x0, y0 + r, r);
+    CGPathCloseSubpath(path);
   }
   _mask.path = path;
   CGPathRelease(path);
@@ -398,7 +410,9 @@ static Class gWindowClass;
 }
 
 - (NSEdgeInsets)webContentsInsets {
-  return NSEdgeInsetsMake(kInset, _webLeading.constant, kInset, kInset);
+  // The page starts below the toolbar strip.
+  return NSEdgeInsetsMake(kInset + kXNToolbarHeight, _webLeading.constant,
+                          kInset, kInset);
 }
 
 // The titlebar's own traffic lights, captured before the sidebar adds its
@@ -600,12 +614,15 @@ static Class gWindowClass;
   };
   [root addSubview:_sidebar];
 
-  // Web contents frame (1:123): white, concentric radius, 0 4 16 shadow.
-  // Attached, it is only the placeholder that positions the page (Chromium
-  // draws it below, through the backdrop hole), so it has no shadow.
+  // Web contents frame (1:123): white, 0 4 16 shadow. The toolbar strip sits
+  // flush on top of it, so only its bottom corners are rounded (concentric
+  // radius); strip + page form one rounded container. Attached, it is only
+  // the placeholder that positions the page (Chromium draws it below,
+  // through the backdrop hole), so it has no shadow.
   _web = [[XNPassthroughBoxView alloc] init];
   _web.translatesAutoresizingMaskIntoConstraints = NO;
   _web.cornerRadius = radius;
+  _web.maskedCorners = kXNBottomCorners;
   if (!_attached) {
     _web.shadowColor = XNTheme.webContentsShadow;
     _web.shadowRadius = 16;
@@ -615,6 +632,7 @@ static Class gWindowClass;
 
   _webClip = [[XNPassthroughBoxView alloc] init];
   _webClip.cornerRadius = radius;
+  _webClip.maskedCorners = kXNBottomCorners;
   _webClip.clipsContent = YES;
   [_web addSubview:_webClip];
   XNPinEdges(_webClip, _web, NSEdgeInsetsZero);
@@ -628,8 +646,9 @@ static Class gWindowClass;
     XNPinEdges(_page, _webClip, NSEdgeInsetsZero);
   }
 
-  // Toolbar bubble floats over the page (3:33), centred on the web contents.
+  // Toolbar strip: attached to the top of the web contents, same width.
   _toolbar = [[XNToolbarBubbleView alloc] initWithModel:_model];
+  _toolbar.cornerRadius = radius;
   [root addSubview:_toolbar];
   _toolbar.omnibox.onOpenRequest = ^{
     [weakSelf focusLocation:nil];
@@ -673,9 +692,6 @@ static Class gWindowClass;
 
   _sidebarLeading = [_sidebar.leadingAnchor constraintEqualToAnchor:root.leadingAnchor
                                                            constant:kInset];
-  NSLayoutConstraint* preferredWidth =
-      [_toolbar.widthAnchor constraintEqualToConstant:kXNToolbarMaxWidth];
-  preferredWidth.priority = NSLayoutPriorityDefaultHigh - 1;
   // The web contents do not follow the sidebar: peeking must not reflow them.
   _webLeading = [_web.leadingAnchor constraintEqualToAnchor:root.leadingAnchor
                                                    constant:kInset * 2 +
@@ -700,22 +716,14 @@ static Class gWindowClass;
     _floatCenterY,
     [_web.trailingAnchor constraintEqualToAnchor:root.trailingAnchor
                                         constant:-kInset],
-    [_web.topAnchor constraintEqualToAnchor:root.topAnchor constant:kInset],
+    [_web.topAnchor constraintEqualToAnchor:_toolbar.bottomAnchor],
     [_web.bottomAnchor constraintEqualToAnchor:root.bottomAnchor
                                       constant:-kInset],
 
-    [_toolbar.centerXAnchor constraintEqualToAnchor:_web.centerXAnchor],
-    [_toolbar.topAnchor constraintEqualToAnchor:_web.topAnchor
-                                       constant:kToolbarTop],
+    [_toolbar.leadingAnchor constraintEqualToAnchor:_web.leadingAnchor],
+    [_toolbar.trailingAnchor constraintEqualToAnchor:_web.trailingAnchor],
+    [_toolbar.topAnchor constraintEqualToAnchor:root.topAnchor constant:kInset],
     [_toolbar.heightAnchor constraintEqualToConstant:kXNToolbarHeight],
-    [_toolbar.widthAnchor constraintLessThanOrEqualToConstant:kXNToolbarMaxWidth],
-    [_toolbar.leadingAnchor
-        constraintGreaterThanOrEqualToAnchor:_web.leadingAnchor
-                                    constant:kToolbarSideMargin],
-    [_toolbar.trailingAnchor
-        constraintLessThanOrEqualToAnchor:_web.trailingAnchor
-                                 constant:-kToolbarSideMargin],
-    preferredWidth,
   ]);
 }
 
@@ -793,7 +801,9 @@ static Class gWindowClass;
   [root addSubview:bar];
   XNPinEdges(bar, root, NSEdgeInsetsZero);
   [root layoutSubtreeIfNeeded];
-  bar.contentRect = [root convertRect:_web.frame toView:bar];
+  // Centred on the browsing area (toolbar strip + page).
+  bar.contentRect =
+      [root convertRect:NSUnionRect(_toolbar.frame, _web.frame) toView:bar];
   [bar presentWithText:text];
 }
 

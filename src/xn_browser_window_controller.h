@@ -4,11 +4,11 @@
 // Xenon browser window (Figma 1:60 light / 1:133 dark):
 //
 //   ┌ NSVisualEffectView (UnderWindowBackground, behind-window) + tint ───┐
-//   │ ┌ sidebar glass ┐ ┌ web contents (r=12) ─────────────────────────┐ │
-//   │ │ ● ● ●         │ │      ╭ toolbar bubble (glass capsule) ╮      │ │
-//   │ │ Work ⌄        │ │      ╰────────────────────────────────╯      │ │
+//   │ ╭ sidebar glass ╮ ╭ toolbar strip (glass, 36pt, r=12 on top) ────╮ │
+//   │ │ ● ● ●         │ ├────────────────────────────────────────────────┤ │
+//   │ │ Work ⌄        │ │ web contents (r=12 at the bottom)            │ │
 //   │ │ ▢ ▢ ▢ ▢       │ │                                              │ │
-//   │ │ tabs…         │ │            page renders under the bubble     │ │
+//   │ │ tabs…         │ │                                              │ │
 //   │ │ • • •       + │ │                                              │ │
 //   │ └───────────────┘ └──────────────────────────────────────────────┘ │
 //   └────────────────────────────────────────────────────────────────────┘

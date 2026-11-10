@@ -9,8 +9,10 @@ assert(is_mac && enable_xenon_ui)
 # layout and the per-window glue. Only the Chromium build has these; the
 # standalone app never links Chromium.
 #
-# Deps are limited to targets the hooked targets already depend on (or leaf
-# components), so the hooks cannot introduce a dependency cycle.
+# Deps are limited to targets the hooked targets already depend on, leaf
+# components, or header targets that do not depend on the hooked targets
+# (page_info, extension_popup), so the hooks cannot introduce a dependency
+# cycle (checked with `gn path` + `gn gen`).
 source_set("chromium") {
   public = [ "xenon_hooks.h" ]
   sources = [
@@ -18,6 +20,8 @@ source_set("chromium") {
     "xn_browser_view_layout.mm",
     "xn_chromium_browser_model.h",
     "xn_chromium_browser_model.mm",
+    "xn_chromium_services.h",
+    "xn_chromium_services.mm",
     "xn_chromium_window.h",
     "xn_chromium_window.mm",
     "xn_selftest.h",
@@ -26,6 +30,24 @@ source_set("chromium") {
   deps = [
     "//base",
     "//chrome/app:command_ids",
+    "//chrome/browser/bookmarks",
+    "//chrome/browser/download",
+    "//chrome/browser/extensions",
+    "//chrome/browser/ssl",
+    "//chrome/browser/ui/extensions",
+    "//chrome/browser/ui/toolbar",
+    "//chrome/browser/ui/views/extensions:extension_popup",
+    "//chrome/browser/ui/views/page_info",
+    "//chrome/common:constants",
+    "//components/prefs",
+    "//components/bookmarks/browser",
+    "//components/download/content/public",
+    "//components/download/public/common:public",
+    "//components/security_state/core",
+    "//extensions/browser",
+    "//extensions/common",
+    "//ui/base",
+    "//ui/base/metadata",
     "//chrome/browser:browser_public_dependencies",
     "//chrome/browser/autocomplete",
     "//chrome/browser/ui:browser_commands",
