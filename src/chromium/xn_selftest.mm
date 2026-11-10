@@ -3072,6 +3072,78 @@ void RunWindows() {
   Spin(0.5);
 }
 
+// `--xenon-selftest=ubo --xenon-selftest-page-base=<url> [--xenon-selftest-watch-seconds=N]`:
+// cycles real navigations over three tabs and logs every change of the
+// uBlock Origin toolbar badge (live blocking, never touches the desktop).
+void RunUbo() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: uBlock Origin badge watch");
+  base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
+  std::string base = cl->GetSwitchValueASCII(kPageBaseSwitch);
+  int seconds = 300;
+  if (cl->HasSwitch("xenon-selftest-watch-seconds")) {
+    base::StringToInt(cl->GetSwitchValueASCII("xenon-selftest-watch-seconds"), &seconds);
+  }
+  id<XNBrowserModelProtocol> model = e.model;
+  auto uboAction = ^XNExtensionAction*() {
+    for (XNExtensionAction* a in model.extensionActions) {
+      if ([a.name hasPrefix:@"uBlock"]) {
+        return a;
+      }
+    }
+    return (XNExtensionAction*)nil;
+  };
+  WaitFor(^{ return uboAction() != nil; }, 60);
+  for (XNExtensionAction* a in model.extensionActions) {
+    Note([NSString stringWithFormat:@"action '%@' id=%@ pinned=%d", a.name, a.identifier, a.pinned]);
+  }
+  Check(uboAction() != nil, @"uBlock Origin is a toolbar action");
+  if (!uboAction() || base.empty()) {
+    return;
+  }
+  int iter = 0;
+  auto pageURL = ^NSString*() {
+    return base::SysUTF8ToNSString(base + "page-" + std::to_string(iter % 3) + ".html?k=" +
+                                   std::to_string(iter));
+  };
+  [model navigateActiveTabTo:pageURL()];
+  for (int i = 1; i < 3; ++i) {
+    ++iter;
+    [model openNewTabWithInput:pageURL()];
+    Spin(1.0);
+  }
+  NSString* last = nil;
+  int changes = 0;
+  NSMutableSet<NSString*>* seen = [NSMutableSet set];
+  NSDate* end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+  NSDate* nextNav = [NSDate dateWithTimeIntervalSinceNow:4];
+  while ([end timeIntervalSinceNow] > 0) {
+    XNExtensionAction* a = uboAction();
+    NSString* text = a.badgeText.length ? a.badgeText : @"";
+    if (!last || ![text isEqualToString:last]) {
+      Note([NSString stringWithFormat:@"UBO-BADGE change #%d: '%@' -> '%@' (tab %d, %s)", changes,
+                                      last ?: @"(start)", text, e.strip->active_index(),
+                                      ActiveURL(e.strip).c_str()]);
+      if (last) ++changes;
+      last = text;
+      if (text.length) [seen addObject:text];
+    }
+    if ([nextNav timeIntervalSinceNow] < 0) {
+      ++iter;
+      e.strip->ActivateTabAt(iter % e.strip->count());
+      [model navigateActiveTabTo:pageURL()];
+      nextNav = [NSDate dateWithTimeIntervalSinceNow:4];
+    }
+    Spin(0.1);
+  }
+  Note([NSString stringWithFormat:@"UBO-BADGE total changes %d, %lu distinct non-empty values, %d navigations",
+                                  changes, (unsigned long)seen.count, iter]);
+  Check(changes >= 5 && seen.count >= 2, @"uBlock badge changed repeatedly");
+}
+
 // Launched with --app=<url>: an app window, Chromium's own frame, no Xenon.
 void RunApp() {
   Note(@"scenario: --app window");
@@ -3109,6 +3181,8 @@ void RunScenario() {
     RunWindows();
   } else if (g_scenario == "app") {
     RunApp();
+  } else if (g_scenario == "ubo") {
+    RunUbo();
   } else if (g_scenario == "fullscreen") {
     Env e;
     if (MakeEnv(&e)) {
@@ -3171,7 +3245,7 @@ void MaybeStartSelfTest() {
   std::string out = cl->GetSwitchValueASCII(kSwitch);
   if (out == "persist-1" || out == "persist-2" || out == "persist-3" ||
       out == "favorites" || out == "windows" || out == "app" ||
-      out == "fullscreen") {
+      out == "fullscreen" || out == "ubo") {
     g_scenario = out;
   } else if (!out.empty()) {
     g_out_dir = base::SysUTF8ToNSString(out);
