@@ -29,6 +29,9 @@ extern NSNotificationName const XNBrowserModelExtensionsDidChangeNotification;
 // object = the model.
 extern NSNotificationName const XNBrowserModelDownloadsDidChangeNotification;
 
+// Most favorite tiles a model holds (the row wraps every 4).
+extern const NSInteger kXNMaxFavorites;  // 12
+
 // Archive interval choices (seconds); 0 means never.
 extern const NSTimeInterval XNArchiveIntervalDefault;  // 12 hours.
 
@@ -169,6 +172,21 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // Unloads the selected favorite (resets it to its home URL, history cleared),
 // deselects it and returns to the space's active tab. The tile stays.
 - (void)closeSelectedFavorite;
+// Whether |tab| (a space tab, not the New Tab page) can become a favorite
+// (fewer than kXNMaxFavorites).
+- (BOOL)canAddTabToFavorites:(XNTab*)tab;
+// Turns the space tab |tab| into a favorite at |index| of |favorites| (-1 or
+// out of range = the end): it leaves its space's list and keeps its page
+// (Chromium: the same WebContents). An active tab becomes the selected
+// favorite. NO when it cannot be added.
+- (BOOL)addTabToFavorites:(XNTab*)tab atIndex:(NSInteger)index;
+// Removes the tile. An open favorite page stays open as a normal tab of the
+// current space.
+- (void)removeFavorite:(XNTab*)favorite;
+- (void)moveFavoriteAtIndex:(NSInteger)from toIndex:(NSInteger)to;
+// "Open in New Tab": the favorite's current page in a new tab of the current
+// space, selected. Returns that tab.
+- (nullable XNTab*)openFavoriteInNewTab:(XNTab*)favorite;
 
 // Unpinned tabs that sat inactive for longer than |archiveInterval| are
 // closed by a timer and kept here, most recent first (capped at 50).
@@ -190,6 +208,8 @@ NSColor* XNFaviconColorForURL(NSString* url);
 - (void)selectTab:(XNTab*)tab;
 
 - (void)selectSpaceAtIndex:(NSInteger)index;
+// Collapses / expands |space|'s pinned section (persisted by Chromium).
+- (void)setPinnedCollapsed:(BOOL)collapsed forSpace:(XNSpace*)space;
 - (void)addSpaceNamed:(NSString*)name;
 - (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji;
 - (void)selectTabAtIndex:(NSInteger)index;

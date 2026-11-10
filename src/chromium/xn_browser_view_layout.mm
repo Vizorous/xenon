@@ -10,6 +10,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_hooks.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
 #include "chrome/browser/ui/views/frame/contents_container_outline.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate.h"
@@ -70,6 +71,9 @@ std::unique_ptr<BrowserViewLayout> MaybeCreateBrowserViewLayout(
       !IsEnabled()) {
     return nullptr;
   }
+  // Before session restore fills this window: the session's Xenon tab ids
+  // need the extended-info handler, and the state starts loading early.
+  PrepareProfileState(browser->GetProfile());
   return std::make_unique<XenonBrowserViewLayout>(std::move(delegate),
                                                   std::move(views), browser);
 }

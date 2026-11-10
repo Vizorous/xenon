@@ -14,6 +14,7 @@ NSNotificationName const XNBrowserModelDownloadsDidChangeNotification =
     @"XNBrowserModelDownloadsDidChangeNotification";
 
 const NSTimeInterval XNArchiveIntervalDefault = 12 * 60 * 60;
+const NSInteger kXNMaxFavorites = 12;
 
 namespace {
 
@@ -716,6 +717,98 @@ NSColor* XNFaviconColorForURL(NSString* url) {
   [fav.forwardStack removeAllObjects];
   _selectedFavorite = nil;
   [self notify];
+}
+
+- (BOOL)canAddTabToFavorites:(XNTab*)tab {
+  if (!tab || tab.isFavorite || tab.isNewTabPage ||
+      (NSInteger)_favorites.count >= kXNMaxFavorites) {
+    return NO;
+  }
+  for (XNSpace* space in _spaces) {
+    if ([space.tabs indexOfObjectIdenticalTo:tab] != NSNotFound) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+- (BOOL)addTabToFavorites:(XNTab*)tab atIndex:(NSInteger)index {
+  if (![self canAddTabToFavorites:tab]) {
+    return NO;
+  }
+  BOOL wasActive = tab == self.activeTab;
+  for (XNSpace* space in _spaces) {
+    NSUInteger i = [space.tabs indexOfObjectIdenticalTo:tab];
+    if (i == NSNotFound) {
+      continue;
+    }
+    XNTab* active = space.activeIndex >= 0 && space.activeIndex < (NSInteger)space.tabs.count
+                        ? space.tabs[space.activeIndex]
+                        : nil;
+    [space.tabs removeObjectAtIndex:i];
+    NSInteger left = space.tabs.count;
+    if (active && active != tab) {
+      space.activeIndex = [space.tabs indexOfObjectIdenticalTo:active];
+    } else {
+      space.activeIndex = left ? MIN((NSInteger)i, left - 1) : -1;
+    }
+  }
+  tab.pinned = NO;
+  tab.isFavorite = YES;
+  tab.homeURL = tab.url;
+  tab.homeTitle = tab.title;
+  if (index < 0 || index > (NSInteger)_favorites.count) {
+    index = _favorites.count;
+  }
+  [_favorites insertObject:tab atIndex:index];
+  if (wasActive) {
+    _selectedFavorite = tab;
+  }
+  [self notify];
+  return YES;
+}
+
+- (void)removeFavorite:(XNTab*)favorite {
+  NSUInteger i = [_favorites indexOfObjectIdenticalTo:favorite];
+  if (i == NSNotFound) {
+    return;
+  }
+  [_favorites removeObjectAtIndex:i];
+  favorite.isFavorite = NO;
+  if (_selectedFavorite == favorite) {
+    // The open page stays, as a normal tab of the current space.
+    _selectedFavorite = nil;
+    XNSpace* space = self.currentSpace;
+    [space.tabs addObject:favorite];
+    space.activeIndex = space.tabs.count - 1;
+  }
+  [self notify];
+}
+
+- (void)moveFavoriteAtIndex:(NSInteger)from toIndex:(NSInteger)to {
+  NSInteger n = _favorites.count;
+  if (from < 0 || from >= n) {
+    return;
+  }
+  to = MIN(MAX(to, (NSInteger)0), n - 1);
+  if (from == to) {
+    return;
+  }
+  XNTab* tab = _favorites[from];
+  [_favorites removeObjectAtIndex:from];
+  [_favorites insertObject:tab atIndex:to];
+  [self notify];
+}
+
+- (XNTab*)openFavoriteInNewTab:(XNTab*)favorite {
+  if (![_favorites containsObject:favorite]) {
+    return nil;
+  }
+  return [self addNewTabWithURL:favorite.url];
+}
+
+- (void)setPinnedCollapsed:(BOOL)collapsed forSpace:(XNSpace*)space {
+  space.pinnedCollapsed = collapsed;
 }
 
 - (void)togglePinAtIndex:(NSInteger)index {

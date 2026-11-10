@@ -16,6 +16,15 @@
 #include "components/favicon_base/favicon_types.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_autocomplete.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
+#include "base/callback_list.h"
+#include "chrome/browser/lifetime/browser_shutdown.h"
+#include "chrome/browser/sessions/session_restore.h"
+#include "chrome/browser/tab_list/tab_removed_reason.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+#include "content/public/browser/favicon_status.h"
+#include "content/public/browser/navigation_entry.h"
 #include "ui/base/base_window.h"
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -53,15 +62,26 @@ NSString* const kArchiveIntervalDefaultsKey = @"XNArchiveInterval";
 constexpr NSTimeInterval kArchiveCheckSeconds = 30;
 constexpr NSUInteger kMaxArchivedTabs = 50;
 constexpr NSUInteger kMaxHistory = 200;
+// A tab record's "seen" stamp is refreshed at most this often.
+constexpr NSTimeInterval kSeenRefreshSeconds = 6 * 3600;
 
 // Xenon metadata carried by each WebContents (it follows the tab if it
-// moves to another window; an unknown space id there means "current space").
+// moves to another window: space ids are per profile).
 class XenonTabData : public content::WebContentsUserData<XenonTabData> {
  public:
   ~XenonTabData() override = default;
 
+  bool initialized = false;
+  // Stable Xenon id, stamped on the tab's navigation entries and saved by
+  // the session service (see xn_profile_state.h).
+  std::string tab_id;
   NSInteger space_id = 0;  // 0 = not tagged yet.
   bool pinned = false;     // Xenon (Arc-style) pin, not a Chromium pin.
+  // Non-empty: this WebContents is the open page of that favorite; it is in
+  // the tab strip but in no space.
+  std::string favorite_id;
+  // Tagged before the profile state was read: mapped again once it is.
+  bool provisional = false;
 
  private:
   friend class content::WebContentsUserData<XenonTabData>;
@@ -89,6 +109,7 @@ BOOL IsNewTabURL(const GURL& url) {
 
 @interface XNChromiumBrowserModel ()
 - (void)tabStripModelChanged;
+- (void)tabContentsClosed:(content::WebContents*)contents;
 - (void)tabChanged;
 - (void)tabStripModelDestroyed;
 @end
@@ -104,6 +125,16 @@ class XNTabStripObserver : public TabStripModelObserver {
   void OnTabStripModelChanged(TabStripModel* model,
                               const TabStripModelChange& change,
                               const TabStripSelectionChange& selection) override {
+    if (change.type() == TabStripModelChange::kRemoved) {
+      for (const auto& removed : change.GetRemove()->contents) {
+        if (removed.contents &&
+            (removed.remove_reason == TabRemovedReason::kDeleted ||
+             removed.remove_reason ==
+                 TabRemovedReason::kDeletedAndExpandSidePanel)) {
+          [owner_ tabContentsClosed:removed.contents];
+        }
+      }
+    }
     [owner_ tabStripModelChanged];
   }
   void OnTabChangedAt(tabs::TabInterface* tab,
@@ -127,12 +158,24 @@ class XNTabStripObserver : public TabStripModelObserver {
   // One XNTab per WebContents, kept for the tab's lifetime so views can
   // reuse rows by identity.
   std::map<content::WebContents*, XNTab*> _tabs;
+  // Spaces, favorites, archive and tab records shared by every window of the
+  // profile (persisted).
+  XNProfileState* _state;
   NSMutableArray<XNSpace*>* _spaces;
+  // Per-window XNSpace objects (they hold this window's tabs) by space id.
+  NSMutableDictionary<NSNumber*, XNSpace*>* _spaceObjects;
+  // One XNTab per favorite id (stable for the tiles).
+  NSMutableDictionary<NSString*, XNTab*>* _favoriteTabs;
+  NSArray<XNTab*>* _favorites;
   NSInteger _currentSpaceID;
-  NSInteger _nextSpaceID;
   // Space new tabs are tagged with while one of our own commands opens them
   // (0 = the current space).
   NSInteger _pendingSpaceID;
+  // Favorite / Xenon id / pin a tab opened by our own command gets.
+  NSString* _pendingFavoriteID;
+  NSString* _pendingTabID;
+  BOOL _pendingPinned;
+  base::CallbackListSubscription _restoreSubscription;
   // Space id -> last active tab there, restored when switching back.
   NSMapTable<NSNumber*, XNTab*>* _lastActive;
   XNTab* _trackedActive;
@@ -160,6 +203,9 @@ class XNTabStripObserver : public TabStripModelObserver {
     _browser = browser;
     _tabStrip = browser->GetTabStripModel();
     _spaces = [NSMutableArray array];
+    _spaceObjects = [NSMutableDictionary dictionary];
+    _favoriteTabs = [NSMutableDictionary dictionary];
+    _favorites = @[];
     _lastActive = [NSMapTable strongToWeakObjectsMapTable];
     _archivedTabs = [NSMutableArray array];
     _history = [NSMutableArray array];
@@ -170,9 +216,18 @@ class XNTabStripObserver : public TabStripModelObserver {
     _faviconTracker = std::make_unique<base::CancelableTaskTracker>();
     // Real browser: neutral symbols instead of coloured placeholder boxes.
     XNTheme.symbolPlaceholders = YES;
-    XNSpace* home = [self makeSpaceNamed:@"Home" emoji:@"🏠"];
-    [_spaces addObject:home];
-    _currentSpaceID = home.identifier;
+    xenon::PrepareProfileState(browser->GetProfile());
+    _state = [XNProfileState stateForProfile:browser->GetProfile()];
+    [self syncSpacesFromState];
+    _currentSpaceID = _state.currentSpaceID;
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(profileStateChanged:)
+                                               name:XNProfileStateDidChangeNotification
+                                             object:_state];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(profileStateLoaded:)
+                                               name:XNProfileStateDidLoadNotification
+                                             object:_state];
     _observer = std::make_unique<XNTabStripObserver>(self);
     _tabStrip->AddObserver(_observer.get());
     __weak XNChromiumBrowserModel* weakSelf = self;
@@ -202,6 +257,10 @@ class XNTabStripObserver : public TabStripModelObserver {
                                    [weakSelf archiveInactiveTabs];
                                  }];
     [self rebuild];
+    [self syncArchive];
+    if (_state.loaded) {
+      [self scheduleStartupReopen];
+    }
   }
   return self;
 }
@@ -233,6 +292,14 @@ class XNTabStripObserver : public TabStripModelObserver {
 }
 
 - (void)shutdown {
+  [NSNotificationCenter.defaultCenter removeObserver:self
+                                                name:XNProfileStateDidChangeNotification
+                                              object:_state];
+  [NSNotificationCenter.defaultCenter removeObserver:self
+                                                name:XNProfileStateDidLoadNotification
+                                              object:_state];
+  [_state flush];
+  _restoreSubscription = {};
   _faviconTracker.reset();
   [_faviconWaiters removeAllObjects];
   _services.reset();
@@ -272,6 +339,7 @@ class XNTabStripObserver : public TabStripModelObserver {
 }
 
 - (void)tabStripModelDestroyed {
+  [_state flush];
   _faviconTracker.reset();
   [_faviconWaiters removeAllObjects];
   _services.reset();
@@ -281,15 +349,296 @@ class XNTabStripObserver : public TabStripModelObserver {
   _tabs.clear();
 }
 
-#pragma mark Mapping
+#pragma mark Profile state
 
-- (XNSpace*)makeSpaceNamed:(NSString*)name emoji:(NSString*)emoji {
-  XNSpace* space = [[XNSpace alloc] init];
-  space.identifier = ++_nextSpaceID;
-  space.name = name;
-  space.emoji = emoji.length ? emoji : @"✨";
-  return space;
+// Tab records, the current space and the like are not touched while the
+// window closes or the browser quits: tabs vanish then, but they come back
+// with the session.
+- (BOOL)stateFrozen {
+  return !_tabStrip || _tabStrip->closing_all() ||
+         browser_shutdown::IsTryingToQuit() ||
+         browser_shutdown::HasShutdownStarted();
 }
+
+- (void)syncSpacesFromState {
+  NSMutableArray<XNSpace*>* list = [NSMutableArray array];
+  for (XNStoredSpace* stored in _state.spaces) {
+    NSNumber* key = @(stored.identifier);
+    XNSpace* space = _spaceObjects[key];
+    if (!space) {
+      space = [[XNSpace alloc] init];
+      space.identifier = stored.identifier;
+      _spaceObjects[key] = space;
+    }
+    space.name = stored.name;
+    space.emoji = stored.emoji;
+    space.pinnedCollapsed = stored.pinnedCollapsed;
+    [list addObject:space];
+  }
+  for (NSNumber* key in [_spaceObjects allKeys]) {
+    if (![_state spaceWithID:key.integerValue]) {
+      [_spaceObjects removeObjectForKey:key];
+    }
+  }
+  [_spaces setArray:list];
+}
+
+- (void)syncArchive {
+  [_archivedTabs removeAllObjects];
+  for (XNStoredArchivedTab* stored in _state.archive) {
+    XNTab* tab = [XNTab tabWithTitle:stored.title
+                                 url:stored.url
+                        faviconColor:XNFaviconColorForURL(stored.url)];
+    tab.lastActiveDate = stored.date;
+    tab.favicon = [self faviconForPageURL:stored.url completion:nil];
+    [_archivedTabs addObject:tab];
+  }
+}
+
+- (void)profileStateChanged:(NSNotification*)note {
+  [self syncArchive];
+  [self rebuildAndNotify];
+}
+
+// The file has been read: map the tabs tagged before that.
+- (void)profileStateLoaded:(NSNotification*)note {
+  for (const auto& [contents, tab] : _tabs) {
+    XenonTabData* data = XenonTabData::FromWebContents(contents);
+    if (data && data->provisional) {
+      data->provisional = false;
+      data->favorite_id.clear();
+      data->pinned = false;
+      data->space_id = _state.currentSpaceID;
+      [self applyRecordToData:data];
+    }
+  }
+  _currentSpaceID = _state.currentSpaceID;
+  [self syncSpacesFromState];
+  [self syncArchive];
+  [self rebuildAndNotify];
+  [self scheduleStartupReopen];
+}
+
+// Space / pin / favorite from the saved record of |data->tab_id|, if any.
+- (void)applyRecordToData:(XenonTabData*)data {
+  XNStoredTab* record = _state.tabs[base::SysUTF8ToNSString(data->tab_id)];
+  if (!record) {
+    return;
+  }
+  if (record.favoriteID && [_state favoriteWithID:record.favoriteID]) {
+    data->favorite_id = base::SysNSStringToUTF8(record.favoriteID);
+    data->pinned = false;
+    return;
+  }
+  if ([_state spaceWithID:record.spaceID]) {
+    data->space_id = record.spaceID;
+    data->pinned = record.pinned;
+  }
+}
+
+// First sight of a WebContents: its Xenon id (restored from the session, or
+// new) and where it belongs.
+- (void)initializeTabData:(XenonTabData*)data
+                 contents:(content::WebContents*)contents
+                  atIndex:(int)index {
+  data->initialized = true;
+  std::string stamped = xenon::GetStampedTabID(contents);
+  if (_pendingTabID) {
+    stamped = base::SysNSStringToUTF8(_pendingTabID);
+  }
+  // A copy of an open tab's entries (rare) is a new tab.
+  if (!stamped.empty()) {
+    for (const auto& [other, tab] : _tabs) {
+      XenonTabData* od = XenonTabData::FromWebContents(other);
+      if (other != contents && od && od->tab_id == stamped) {
+        stamped.clear();
+        break;
+      }
+    }
+  }
+  if (!stamped.empty() && !_pendingTabID) {
+    // Restored (session / tab restore): mapped from its record.
+    data->tab_id = stamped;
+    data->space_id = _currentSpaceID;
+    if (_state.loaded) {
+      [self applyRecordToData:data];
+    } else {
+      data->provisional = true;
+    }
+    return;
+  }
+  data->tab_id = stamped.empty() ? xenon::NewTabID() : stamped;
+  if (_pendingFavoriteID) {
+    data->favorite_id = base::SysNSStringToUTF8(_pendingFavoriteID);
+    return;
+  }
+  data->space_id = [self spaceIDForUntaggedTabAt:index];
+  data->pinned = _pendingPinned;
+  data->provisional = !_state.loaded;
+}
+
+// Keeps the profile's record of |contents| current.
+- (void)recordTab:(XNTab*)tab
+             data:(XenonTabData*)data
+            order:(NSInteger)order {
+  if (data->tab_id.empty() || data->provisional) {
+    return;
+  }
+  NSString* key = base::SysUTF8ToNSString(data->tab_id);
+  XNStoredTab* record = _state.tabs[key];
+  BOOL dirty = NO;
+  if (!record) {
+    record = [[XNStoredTab alloc] init];
+    _state.tabs[key] = record;
+    dirty = YES;
+  }
+  NSString* favoriteID =
+      data->favorite_id.empty() ? nil : base::SysUTF8ToNSString(data->favorite_id);
+  NSInteger spaceID = favoriteID ? 0 : data->space_id;
+  BOOL pinned = !favoriteID && data->pinned;
+  if (record.spaceID != spaceID || record.pinned != pinned ||
+      record.order != order ||
+      !((record.favoriteID == nil && favoriteID == nil) ||
+        [record.favoriteID isEqualToString:favoriteID]) ||
+      ![record.url isEqualToString:tab.url] ||
+      ![record.title isEqualToString:tab.title]) {
+    dirty = YES;
+  }
+  record.spaceID = spaceID;
+  record.pinned = pinned;
+  record.favoriteID = favoriteID;
+  record.order = order;
+  record.url = tab.url;
+  record.title = tab.title;
+  if (!record.seen || -record.seen.timeIntervalSinceNow > kSeenRefreshSeconds) {
+    record.seen = [NSDate date];
+    dirty = YES;
+  }
+  if (dirty) {
+    [_state setNeedsSave];
+  }
+}
+
+- (void)tabContentsClosed:(content::WebContents*)contents {
+  if ([self stateFrozen]) {
+    return;  // Window closing / quitting: the session brings it back.
+  }
+  XenonTabData* data = XenonTabData::FromWebContents(contents);
+  if (data && !data->tab_id.empty()) {
+    [_state.tabs removeObjectForKey:base::SysUTF8ToNSString(data->tab_id)];
+    [_state setNeedsSave];
+  }
+}
+
+// Arc: pinned tabs come back on every start, even without session restore.
+// Once per profile and run, after session restore (if any) is done: pinned
+// records that no open tab claims are reopened in this window, in the
+// background, in their space.
+- (void)scheduleStartupReopen {
+  if (!_browser || !_state.loaded || _state.startupReopenDone) {
+    return;
+  }
+  Profile* profile = _browser->GetProfile();
+  if (SessionRestore::IsRestoring(profile)) {
+    if (!_restoreSubscription) {
+      __weak XNChromiumBrowserModel* weakSelf = self;
+      _restoreSubscription = SessionRestore::RegisterOnSessionRestoredCallback(
+          base::BindRepeating(^(Profile* restored, int tabs) {
+            [weakSelf scheduleStartupReopen];
+          }));
+    }
+    return;
+  }
+  _state.startupReopenDone = YES;
+  __weak XNChromiumBrowserModel* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [weakSelf reopenUnclaimedPinnedTabs];
+  });
+}
+
+- (void)reopenUnclaimedPinnedTabs {
+  if (!_browser || !_tabStrip) {
+    return;
+  }
+  Profile* profile = _browser->GetProfile();
+  NSMutableSet<NSString*>* claimed = [NSMutableSet set];
+  for (BrowserWindowInterface* browser : GetAllBrowserWindowInterfaces()) {
+    if (browser->GetProfile() != profile) {
+      continue;
+    }
+    TabStripModel* strip = browser->GetTabStripModel();
+    for (int i = 0; strip && i < strip->count(); ++i) {
+      content::WebContents* contents = strip->GetWebContentsAt(i);
+      XenonTabData* data = XenonTabData::FromWebContents(contents);
+      std::string tabID = data && !data->tab_id.empty()
+                              ? data->tab_id
+                              : xenon::GetStampedTabID(contents);
+      if (!tabID.empty()) {
+        [claimed addObject:base::SysUTF8ToNSString(tabID)];
+      }
+    }
+  }
+  NSMutableArray<NSString*>* keys = [NSMutableArray array];
+  for (NSString* key in _state.tabs) {
+    XNStoredTab* record = _state.tabs[key];
+    if (record.pinned && !record.favoriteID && ![claimed containsObject:key] &&
+        [_state spaceWithID:record.spaceID] && record.url.length) {
+      [keys addObject:key];
+    }
+  }
+  [keys sortUsingComparator:^NSComparisonResult(NSString* a, NSString* b) {
+    XNStoredTab* ra = self->_state.tabs[a];
+    XNStoredTab* rb = self->_state.tabs[b];
+    if (ra.spaceID != rb.spaceID) {
+      return ra.spaceID < rb.spaceID ? NSOrderedAscending : NSOrderedDescending;
+    }
+    return ra.order < rb.order ? NSOrderedAscending
+                               : (ra.order > rb.order ? NSOrderedDescending
+                                                      : NSOrderedSame);
+  }];
+  for (NSString* key in keys) {
+    XNStoredTab* record = _state.tabs[key];
+    // The insertion below rewrites the record; keep what it said.
+    const NSInteger spaceID = record.spaceID;
+    GURL url = [record.url isEqualToString:XNNewTabURL]
+                   ? GURL(chrome::kChromeUINewTabURL)
+                   : GURL(base::SysNSStringToUTF8(record.url));
+    if (!url.is_valid()) {
+      continue;
+    }
+    NavigateParams params(_browser, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+    params.disposition = WindowOpenDisposition::NEW_BACKGROUND_TAB;
+    _pendingSpaceID = spaceID;
+    _pendingTabID = key;
+    _pendingPinned = YES;
+    Navigate(&params);
+    _pendingSpaceID = 0;
+    _pendingTabID = nil;
+    _pendingPinned = NO;
+    if (content::WebContents* contents = params.navigated_or_inserted_contents) {
+      XenonTabData* data = TabData(contents);
+      data->tab_id = base::SysNSStringToUTF8(key);
+      data->space_id = spaceID;
+      data->pinned = true;
+      data->provisional = false;
+      // Pinned tabs sort first in their space.
+      [self rebuild];
+      auto it = _tabs.find(contents);
+      XNSpace* space = _spaceObjects[@(spaceID)];
+      if (it != _tabs.end() && space) {
+        NSArray<XNTab*>* section = [self tabsOfSpace:space
+                                              pinned:YES
+                                           excluding:it->second];
+        [self placeContents:contents
+                  inSection:section
+                    atIndex:(NSInteger)section.count];
+      }
+    }
+  }
+  [self rebuildAndNotify];
+}
+
+#pragma mark Mapping
 
 - (XNSpace*)spaceWithID:(NSInteger)spaceID {
   for (XNSpace* space in _spaces) {
@@ -320,6 +669,9 @@ class XNTabStripObserver : public TabStripModelObserver {
 // Space a newly seen tab belongs to: its opener's, else the space one of our
 // commands is opening it in, else the current space.
 - (NSInteger)spaceIDForUntaggedTabAt:(int)index {
+  if (_pendingTabID && _pendingSpaceID && [self spaceWithID:_pendingSpaceID]) {
+    return _pendingSpaceID;
+  }
   if (tabs::TabInterface* opener = _tabStrip->GetOpenerOfTabAt(index)) {
     if (XenonTabData* data = XenonTabData::FromWebContents(opener->GetContents())) {
       if ([self spaceWithID:data->space_id]) {
@@ -379,10 +731,13 @@ class XNTabStripObserver : public TabStripModelObserver {
 }
 
 // Rebuilds every space's tab list from the tab strip: pinned tabs first,
-// each section in tab strip order. The current space follows the active tab.
+// each section in tab strip order. The current space follows the active tab
+// (unless it is a favorite's page). Favorite pages are in the strip but in no
+// space; their tiles come from the profile state.
 - (void)rebuild {
   std::map<content::WebContents*, XNTab*> previous;
   previous.swap(_tabs);
+  [self syncSpacesFromState];
   NSMutableDictionary<NSNumber*, NSMutableArray<XNTab*>*>* pinned =
       [NSMutableDictionary dictionary];
   NSMutableDictionary<NSNumber*, NSMutableArray<XNTab*>*>* unpinned =
@@ -391,6 +746,8 @@ class XNTabStripObserver : public TabStripModelObserver {
     pinned[@(space.identifier)] = [NSMutableArray array];
     unpinned[@(space.identifier)] = [NSMutableArray array];
   }
+  NSMutableSet<NSString*>* openFavorites = [NSMutableSet set];
+  std::vector<std::pair<content::WebContents*, XenonTabData*>> regular;
   content::WebContents* active = nullptr;
   if (_tabStrip) {
     active = _tabStrip->GetActiveWebContents();
@@ -403,25 +760,74 @@ class XNTabStripObserver : public TabStripModelObserver {
         continue;
       }
       XenonTabData* data = TabData(contents);
+      if (!data->initialized) {
+        [self initializeTabData:data contents:contents atIndex:i];
+      }
+      xenon::StampTabID(contents, data->tab_id);
+      if (!data->favorite_id.empty()) {
+        NSString* fid = base::SysUTF8ToNSString(data->favorite_id);
+        XNStoredFavorite* record = [_state favoriteWithID:fid];
+        if (record && ![openFavorites containsObject:fid]) {
+          [openFavorites addObject:fid];
+          XNTab* tab = [self favoriteTabForRecord:record];
+          [self updateTab:tab fromContents:contents];
+          if (!tab.favicon) {
+            tab.favicon = [self faviconForPageURL:record.url completion:nil];
+          }
+          _tabs[contents] = tab;
+          if (![self stateFrozen]) {
+            [self recordTab:tab data:data order:0];
+          }
+          continue;
+        }
+        // Removed from the favorites (or a second copy): a normal tab now.
+        data->favorite_id.clear();
+        data->pinned = false;
+        data->space_id = _currentSpaceID;
+      }
       if (![self spaceWithID:data->space_id]) {
         data->space_id = [self spaceIDForUntaggedTabAt:i];
       }
       auto it = previous.find(contents);
-      XNTab* tab = it != previous.end() ? it->second : [[XNTab alloc] init];
+      XNTab* tab = it != previous.end() && !it->second.isFavorite
+                       ? it->second
+                       : [[XNTab alloc] init];
       [self updateTab:tab fromContents:contents];
       tab.pinned = data->pinned;
       _tabs[contents] = tab;
       NSNumber* key = @(data->space_id);
       [(data->pinned ? pinned : unpinned)[key] addObject:tab];
+      regular.emplace_back(contents, data);
     }
   }
+
+  // Favorite tiles: the open page's state, else the saved page.
+  NSMutableArray<XNTab*>* favorites = [NSMutableArray array];
+  NSMutableSet<NSString*>* liveFavoriteIDs = [NSMutableSet set];
+  for (XNStoredFavorite* record in _state.favorites) {
+    XNTab* tab = [self favoriteTabForRecord:record];
+    [liveFavoriteIDs addObject:record.identifier];
+    if (![openFavorites containsObject:record.identifier]) {
+      [self resetFavoriteTab:tab toRecord:record];
+    }
+    [favorites addObject:tab];
+  }
+  for (NSString* fid in [_favoriteTabs allKeys]) {
+    if (![liveFavoriteIDs containsObject:fid]) {
+      [_favoriteTabs removeObjectForKey:fid];
+    }
+  }
+  _favorites = favorites;
 
   XNTab* activeTab = nullptr;
   if (active) {
     auto it = _tabs.find(active);
     if (it != _tabs.end()) {
       activeTab = it->second;
-      _currentSpaceID = TabData(active)->space_id;
+      XenonTabData* data = TabData(active);
+      if (data->favorite_id.empty()) {
+        _currentSpaceID = data->space_id;
+      }
     }
   }
   if (![self spaceWithID:_currentSpaceID]) {
@@ -434,7 +840,8 @@ class XNTabStripObserver : public TabStripModelObserver {
     [list addObjectsFromArray:unpinned[key]];
     [space.tabs setArray:list];
     NSUInteger index = NSNotFound;
-    if (activeTab && space.identifier == _currentSpaceID) {
+    if (activeTab && !activeTab.isFavorite &&
+        space.identifier == _currentSpaceID) {
       index = [list indexOfObjectIdenticalTo:activeTab];
       [_lastActive setObject:activeTab forKey:key];
     } else if (XNTab* last = [_lastActive objectForKey:key]) {
@@ -447,6 +854,21 @@ class XNTabStripObserver : public TabStripModelObserver {
     }
   }
 
+  // Keep the profile's records current (not while closing / quitting).
+  if (![self stateFrozen]) {
+    for (const auto& [contents, data] : regular) {
+      XNTab* tab = _tabs[contents];
+      XNSpace* space = _spaceObjects[@(data->space_id)];
+      NSUInteger order = [space.tabs indexOfObjectIdenticalTo:tab];
+      [self recordTab:tab
+                 data:data
+                order:order == NSNotFound ? 0 : (NSInteger)order];
+    }
+    if (_state.loaded) {
+      _state.currentSpaceID = _currentSpaceID;
+    }
+  }
+
   // Stamp activity for auto-archiving, like the mock model.
   if (activeTab != _trackedActive) {
     NSDate* now = [NSDate date];
@@ -454,6 +876,63 @@ class XNTabStripObserver : public TabStripModelObserver {
     activeTab.lastActiveDate = now;
     _trackedActive = activeTab;
   }
+}
+
+- (XNTab*)favoriteTabForRecord:(XNStoredFavorite*)record {
+  XNTab* tab = _favoriteTabs[record.identifier];
+  if (!tab) {
+    tab = [XNTab tabWithTitle:record.title
+                          url:record.url
+                 faviconColor:XNFaviconColorForURL(record.url)];
+    _favoriteTabs[record.identifier] = tab;
+  }
+  tab.isFavorite = YES;
+  tab.pinned = NO;
+  tab.homeURL = record.url;
+  tab.homeTitle = record.title;
+  return tab;
+}
+
+// A favorite with no open page shows its saved page and the favicon from
+// the favicon database.
+- (void)resetFavoriteTab:(XNTab*)tab toRecord:(XNStoredFavorite*)record {
+  if (![tab.url isEqualToString:record.url]) {
+    tab.url = record.url;
+  }
+  tab.title = record.title;
+  tab.loading = NO;
+  tab.canGoBack = NO;
+  tab.canGoForward = NO;
+  tab.bookmarked = NO;
+  tab.faviconColor = XNFaviconColorForURL(record.url);
+  __weak XNChromiumBrowserModel* weakSelf = self;
+  NSImage* favicon = [self faviconForPageURL:record.url
+                                  completion:^(NSImage* image) {
+                                    [weakSelf tabChanged];
+                                  }];
+  if (favicon || !tab.favicon) {
+    tab.favicon = favicon;
+  }
+}
+
+- (NSString*)favoriteIDForTab:(XNTab*)tab {
+  for (NSString* fid in _favoriteTabs) {
+    if (_favoriteTabs[fid] == tab) {
+      return fid;
+    }
+  }
+  return nil;
+}
+
+- (content::WebContents*)contentsForFavoriteID:(NSString*)fid {
+  std::string id = base::SysNSStringToUTF8(fid);
+  for (const auto& [contents, tab] : _tabs) {
+    XenonTabData* data = XenonTabData::FromWebContents(contents);
+    if (data && data->favorite_id == id) {
+      return contents;
+    }
+  }
+  return nullptr;
 }
 
 - (void)notify {
@@ -628,7 +1107,7 @@ class XNTabStripObserver : public TabStripModelObserver {
 }
 
 - (NSArray<XNTab*>*)favorites {
-  return @[];  // Not backed by Chromium yet.
+  return _favorites;
 }
 
 - (NSInteger)currentSpaceIndex {
@@ -653,13 +1132,142 @@ class XNTabStripObserver : public TabStripModelObserver {
 }
 
 - (XNTab*)selectedFavorite {
-  return nil;
+  XNTab* active = self.activeTab;
+  return active.isFavorite ? active : nil;
 }
 
+// Shows the favorite's page: its open WebContents in this window, else a new
+// one (kept out of every space) on its saved URL.
 - (void)selectFavorite:(XNTab*)favorite {
+  NSString* fid = [self favoriteIDForTab:favorite];
+  XNStoredFavorite* record = fid ? [_state favoriteWithID:fid] : nil;
+  if (!record || !_browser || !_tabStrip) {
+    return;
+  }
+  if (content::WebContents* contents = [self contentsForFavoriteID:fid]) {
+    int index = _tabStrip->GetIndexOfWebContents(contents);
+    if (index != TabStripModel::kNoTab) {
+      _tabStrip->ActivateTabAt(
+          index, TabStripUserGestureDetails(
+                     TabStripUserGestureDetails::GestureType::kOther));
+    }
+    return;
+  }
+  GURL url(base::SysNSStringToUTF8(record.url));
+  if (!url.is_valid()) {
+    return;
+  }
+  NavigateParams params(_browser, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+  params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
+  _pendingFavoriteID = fid;
+  Navigate(&params);
+  _pendingFavoriteID = nil;
+  if (content::WebContents* contents = params.navigated_or_inserted_contents) {
+    XenonTabData* data = TabData(contents);
+    if (data->favorite_id != base::SysNSStringToUTF8(fid)) {
+      data->favorite_id = base::SysNSStringToUTF8(fid);
+    }
+  }
+  [self rebuildAndNotify];
 }
 
+// Cmd+W on a favorite: back to the space's tab, then the favorite's page is
+// closed (unloaded); the tile stays and reopens its saved URL.
 - (void)closeSelectedFavorite {
+  if (!_tabStrip || !self.selectedFavorite) {
+    return;
+  }
+  content::WebContents* favorite = _tabStrip->GetActiveWebContents();
+  XNSpace* space = self.currentSpace;
+  XNTab* target = [_lastActive objectForKey:@(space.identifier)];
+  if (![space.tabs containsObject:target]) {
+    target = space.tabs.firstObject;
+  }
+  if (target) {
+    [self activateTab:target];
+  } else {
+    [self openURL:GURL() inSpace:space.identifier];
+  }
+  int index = _tabStrip ? _tabStrip->GetIndexOfWebContents(favorite)
+                        : TabStripModel::kNoTab;
+  if (index != TabStripModel::kNoTab) {
+    _tabStrip->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
+  }
+  [self rebuildAndNotify];
+}
+
+- (BOOL)canAddTabToFavorites:(XNTab*)tab {
+  return tab && !tab.isFavorite && !tab.isNewTabPage &&
+         (NSInteger)_state.favorites.count < kXNMaxFavorites &&
+         [self contentsForTab:tab] != nullptr;
+}
+
+// The tab's WebContents becomes the favorite's open page (Arc: the tab moves
+// into the favorites).
+- (BOOL)addTabToFavorites:(XNTab*)tab atIndex:(NSInteger)index {
+  if (![self canAddTabToFavorites:tab]) {
+    return NO;
+  }
+  content::WebContents* contents = [self contentsForTab:tab];
+  XNStoredFavorite* record = [[XNStoredFavorite alloc] init];
+  record.identifier = base::SysUTF8ToNSString(xenon::NewTabID());
+  record.url = tab.url;
+  record.title = tab.title;
+  NSInteger count = _state.favorites.count;
+  if (index < 0 || index > count) {
+    index = count;
+  }
+  [_state.favorites insertObject:record atIndex:index];
+  XenonTabData* data = TabData(contents);
+  data->favorite_id = base::SysNSStringToUTF8(record.identifier);
+  data->pinned = false;
+  [_state changed];  // Rebuilds every window of the profile.
+  return YES;
+}
+
+- (void)removeFavorite:(XNTab*)favorite {
+  NSString* fid = [self favoriteIDForTab:favorite];
+  XNStoredFavorite* record = fid ? [_state favoriteWithID:fid] : nil;
+  if (!record) {
+    return;
+  }
+  [_state.favorites removeObject:record];
+  // Its open page (any window) turns into a normal tab on the next rebuild.
+  [_state changed];
+}
+
+- (void)moveFavoriteAtIndex:(NSInteger)from toIndex:(NSInteger)to {
+  NSInteger n = _state.favorites.count;
+  if (from < 0 || from >= n) {
+    return;
+  }
+  to = std::min(std::max(to, (NSInteger)0), n - 1);
+  if (from == to) {
+    return;
+  }
+  XNStoredFavorite* record = _state.favorites[from];
+  [_state.favorites removeObjectAtIndex:from];
+  [_state.favorites insertObject:record atIndex:to];
+  [_state changed];
+}
+
+- (XNTab*)openFavoriteInNewTab:(XNTab*)favorite {
+  NSString* url = favorite.url.length ? favorite.url : favorite.homeURL;
+  if (![self favoriteIDForTab:favorite] || !url.length) {
+    return nil;
+  }
+  return [self addNewTabWithURL:url];
+}
+
+- (void)setPinnedCollapsed:(BOOL)collapsed forSpace:(XNSpace*)space {
+  space.pinnedCollapsed = collapsed;
+  XNStoredSpace* stored = [_state spaceWithID:space.identifier];
+  if (stored && stored.pinnedCollapsed != collapsed) {
+    stored.pinnedCollapsed = collapsed;
+    // No change notification: the sidebar animates this itself; other
+    // windows pick it up on their next rebuild.
+    [_state setNeedsSave];
+  }
 }
 
 - (NSImage*)faviconForPageURL:(NSString*)urlString
@@ -772,49 +1380,80 @@ class XNTabStripObserver : public TabStripModelObserver {
   NSDate* cutoff = [NSDate dateWithTimeIntervalSinceNow:-interval];
   content::WebContents* active = _tabStrip->GetActiveWebContents();
   std::vector<content::WebContents*> stale;
-  NSMutableArray<XNTab*>* archived = [NSMutableArray array];
   for (const auto& [contents, tab] : _tabs) {
-    if (contents != active && !tab.pinned &&
+    if (contents != active && !tab.pinned && !tab.isFavorite &&
         [tab.lastActiveDate compare:cutoff] == NSOrderedAscending) {
       stale.push_back(contents);
-      XNTab* copy = [XNTab tabWithTitle:tab.title
-                                    url:tab.url
-                           faviconColor:tab.faviconColor];
-      copy.favicon = tab.favicon;
-      copy.lastActiveDate = tab.lastActiveDate;
-      [archived addObject:copy];
     }
   }
-  if (stale.empty()) {
+  [self archiveContents:stale];
+}
+
+- (void)archiveTab:(XNTab*)tab {
+  content::WebContents* contents = [self contentsForTab:tab];
+  if (contents && !tab.isFavorite) {
+    std::vector<content::WebContents*> one = {contents};
+    [self archiveContents:one];
+  }
+}
+
+// Closes |list| into Recently Archived (profile-wide, persisted, newest
+// first, max 50).
+- (void)archiveContents:(const std::vector<content::WebContents*>&)list {
+  if (list.empty() || !_tabStrip) {
     return;
   }
-  for (content::WebContents* contents : stale) {
+  NSMutableArray<XNStoredArchivedTab*>* archived = [NSMutableArray array];
+  for (content::WebContents* contents : list) {
+    auto it = _tabs.find(contents);
+    if (it == _tabs.end()) {
+      continue;
+    }
+    XNTab* tab = it->second;
+    XNStoredArchivedTab* record = [[XNStoredArchivedTab alloc] init];
+    record.title = tab.title;
+    record.url = tab.url;
+    record.date = tab.lastActiveDate ?: [NSDate date];
+    if (content::NavigationEntry* entry =
+            contents->GetController().GetLastCommittedEntry()) {
+      const GURL& icon = entry->GetFavicon().url;
+      if (icon.is_valid()) {
+        record.faviconURL = base::SysUTF8ToNSString(icon.spec());
+      }
+    }
+    if (tab.favicon && !tab.isNewTabPage) {
+      _faviconCache[tab.url] = tab.favicon;
+    }
+    [archived addObject:record];
+  }
+  for (content::WebContents* contents : list) {
     int index = _tabStrip ? _tabStrip->GetIndexOfWebContents(contents)
                           : TabStripModel::kNoTab;
     if (index != TabStripModel::kNoTab) {
       _tabStrip->CloseWebContentsAt(index, TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
     }
   }
-  [archived sortUsingComparator:^NSComparisonResult(XNTab* a, XNTab* b) {
-    return [b.lastActiveDate compare:a.lastActiveDate];
+  [archived sortUsingComparator:^NSComparisonResult(XNStoredArchivedTab* a,
+                                                    XNStoredArchivedTab* b) {
+    return [b.date compare:a.date];
   }];
-  [_archivedTabs replaceObjectsInRange:NSMakeRange(0, 0)
-                  withObjectsFromArray:archived];
-  if (_archivedTabs.count > kMaxArchivedTabs) {
-    [_archivedTabs
-        removeObjectsInRange:NSMakeRange(kMaxArchivedTabs,
-                                         _archivedTabs.count - kMaxArchivedTabs)];
+  [_state.archive replaceObjectsInRange:NSMakeRange(0, 0)
+                   withObjectsFromArray:archived];
+  while (_state.archive.count > kMaxArchivedTabs) {
+    [_state.archive removeLastObject];
   }
-  [self rebuildAndNotify];
+  [_state changed];  // Every window's archive menu.
 }
 
 - (void)restoreArchivedTabAtIndex:(NSInteger)index {
-  if (index < 0 || index >= (NSInteger)_archivedTabs.count) {
+  if (index < 0 || index >= (NSInteger)_state.archive.count) {
     return;
   }
-  XNTab* tab = _archivedTabs[index];
-  [_archivedTabs removeObjectAtIndex:index];
-  [self addNewTabWithURL:tab.isNewTabPage ? nil : tab.url];
+  XNStoredArchivedTab* record = _state.archive[index];
+  [_state.archive removeObjectAtIndex:index];
+  [_state changed];
+  BOOL ntp = [record.url isEqualToString:XNNewTabURL];
+  [self addNewTabWithURL:ntp ? nil : record.url];
 }
 
 #pragma mark Spaces
@@ -844,8 +1483,8 @@ class XNTabStripObserver : public TabStripModelObserver {
 }
 
 - (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji {
-  XNSpace* space = [self makeSpaceNamed:name emoji:emoji];
-  [_spaces addObject:space];
+  // Profile-wide: every window gets the space (empty there).
+  XNStoredSpace* space = [_state addSpaceNamed:name emoji:emoji];
   _currentSpaceID = space.identifier;
   [self openURL:GURL() inSpace:space.identifier];
   [self rebuildAndNotify];
@@ -854,6 +1493,10 @@ class XNTabStripObserver : public TabStripModelObserver {
 #pragma mark Tabs
 
 - (void)selectTab:(XNTab*)tab {
+  if (tab.isFavorite) {
+    [self selectFavorite:tab];
+    return;
+  }
   [self activateTab:tab];
 }
 

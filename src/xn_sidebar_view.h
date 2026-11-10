@@ -104,8 +104,17 @@ extern const CGFloat kXNSidebarWidth;  // 248
 // Current drop target: section and the tab it goes before (nil = section end).
 @property(nonatomic, readonly) BOOL tabDragTargetPinned;
 @property(nonatomic, readonly, nullable) XNTab* tabDragTargetBeforeTab;
+// The dragged tab is over the favorites (drop = add to favorites at
+// |tabDragFavoriteIndex|); the favorites are tinted, or a "drop" zone shows.
+@property(nonatomic, readonly) BOOL tabDragTargetFavorites;
+@property(nonatomic, readonly) NSInteger tabDragFavoriteIndex;
+// A favorite tile is being dragged (reorder within the favorites).
+@property(nonatomic, readonly) BOOL favoriteDragActive;
+// Right-click menus (tests): a favorite tile / a tab row of the current space.
+- (NSMenu*)contextMenuForFavorite:(XNTab*)favorite;
+- (NSMenu*)contextMenuForTabAtIndex:(NSInteger)index;
 // The window offers every event here first; YES = consumed (drags, mouse-up
-// and Esc while a tab drag runs).
+// and Esc while a tab or favorite drag runs).
 - (BOOL)handleTabDragEvent:(NSEvent*)event;
 // Whether the footer space switcher has collapsed to dots (valid after layout).
 @property(nonatomic, readonly) BOOL spaceSwitcherCollapsed;

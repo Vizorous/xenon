@@ -2639,6 +2639,191 @@ void TestAttachedMode(void) {
   [w orderOut:nil];
 }
 
+NSArray<XNSelectableBoxView*>* FavoriteTilesInGrid(XNBrowserWindowController* c) {
+  NSArray* tiles = ViewsOfClass(c.sidebar, NSClassFromString(@"XNFavoriteTile"));
+  return [tiles sortedArrayUsingComparator:^NSComparisonResult(NSView* a, NSView* b) {
+    NSPoint pa = CenterInWindow(a), pb = CenterInWindow(b);
+    if (fabs(pa.y - pb.y) > 4) {
+      return pa.y > pb.y ? NSOrderedAscending : NSOrderedDescending;
+    }
+    return pa.x < pb.x ? NSOrderedAscending : NSOrderedDescending;
+  }];
+}
+
+NSString* FavoriteTitles(XNBrowserModel* model) {
+  NSMutableArray* t = [NSMutableArray array];
+  for (XNTab* tab in model.favorites) {
+    [t addObject:[tab.title componentsSeparatedByString:@" "][0]];
+  }
+  return [t componentsJoinedByString:@","];
+}
+
+void TestFavoritesEditing(void) {
+  Note(@"scenario: favorites editing (menu, drag, remove, reorder, wrap)");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSidebarView* sb = c.sidebar;
+  XNSpace* work = model.currentSpace;
+  Check(model.favorites.count == 4 && FavoriteTilesInGrid(c).count == 4,
+        @"favorites: four sample tiles");
+
+  // Context menu: Add to Favorites (a fifth tile wraps to a second row).
+  XNTab* hn = TabTitled(work, @"Hacker");
+  NSMenu* menu = [sb contextMenuForTabAtIndex:[work.tabs indexOfObject:hn]];
+  NSInteger item = [menu indexOfItemWithTitle:@"Add to Favorites"];
+  Check(item >= 0 && [menu itemAtIndex:item].enabled,
+        @"favorites: tab menu has an enabled Add to Favorites");
+  if (item >= 0) [menu performActionForItemAtIndex:item];
+  Spin(0.2);
+  Layout(w);
+  NSArray<XNSelectableBoxView*>* tiles = FavoriteTilesInGrid(c);
+  Check(model.favorites.count == 5 && model.favorites.lastObject == hn &&
+            hn.isFavorite && ![work.tabs containsObject:hn],
+        @"favorites: menu moves the tab into the favorites (end)");
+  Check(tiles.count == 5 && CenterInWindow(tiles[4]).y < CenterInWindow(tiles[0]).y - 20 &&
+            fabs(CenterInWindow(tiles[4]).x - CenterInWindow(tiles[0]).x) < 1,
+        @"favorites: the fifth tile wraps to a second row");
+  Check(NSMaxY(RectInWindow(sb.spaceHeader)) < NSMinY(RectInWindow(tiles[4])),
+        @"favorites: space header stays below the wrapped row");
+
+  // Drag a row onto the first tile's left half: inserted first.
+  XNTab* yt = TabTitled(work, @"YouTube");
+  {
+    NSRect t0 = RectInWindow(tiles[0]);
+    NSPoint to = NSMakePoint(NSMinX(t0) + 6, NSMidY(t0));
+    StartDrag(c, yt, to);
+    Spin(0.15);
+    Layout(w);
+    Check(sb.tabDragActive && sb.tabDragTargetFavorites && sb.tabDragFavoriteIndex == 0,
+          @"favorites: a tab dragged over the tiles targets the favorites (index 0)");
+    Snapshot(w, @"favorites-drop-target", sb);
+    MouseTo(w, NSEventTypeLeftMouseUp, to);
+    Spin(0.5);
+    Layout(w);
+    Check(model.favorites.firstObject == yt && model.favorites.count == 6 &&
+              ![work.tabs containsObject:yt] && !sb.tabDragActive,
+          [NSString stringWithFormat:@"favorites: drop inserts YouTube first (%@)",
+                                     FavoriteTitles(model)]);
+  }
+
+  // A drag in the tab list never targets the favorites.
+  {
+    XNTab* liquid = TabTitled(work, @"Liquid");
+    StartDrag(c, liquid, GapBelow(RowForTab(c, TabTitled(work, @"Chromium"))));
+    Spin(0.1);
+    Check(sb.tabDragActive && !sb.tabDragTargetFavorites,
+          @"favorites: a drag inside the list targets a tab gap");
+    [w sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+                             modifierFlags:0 timestamp:0 windowNumber:w.windowNumber
+                                   context:nil characters:@"\e"
+               charactersIgnoringModifiers:@"\e" isARepeat:NO keyCode:53]];
+    Spin(0.4);
+    Layout(w);
+  }
+
+  // Reorder: drag the first tile onto the third.
+  {
+    tiles = FavoriteTilesInGrid(c);
+    XNTab* first = model.favorites[0];
+    NSPoint p = CenterInWindow(tiles[0]);
+    NSPoint to = CenterInWindow(tiles[2]);
+    MouseTo(w, NSEventTypeLeftMouseDown, p);
+    for (int i = 1; i <= 6; ++i) {
+      CGFloat f = i / 6.0;
+      MouseTo(w, NSEventTypeLeftMouseDragged,
+              NSMakePoint(p.x + (to.x - p.x) * f, p.y + (to.y - p.y) * f));
+      Spin(0.016);
+    }
+    Check(sb.favoriteDragActive && tiles[0].alphaValue < 0.5,
+          @"favorites: pressing and moving a tile starts a reorder (ghost tile)");
+    MouseTo(w, NSEventTypeLeftMouseUp, to);
+    Spin(0.3);
+    Layout(w);
+    Check(!sb.favoriteDragActive && model.favorites[2] == first,
+          [NSString stringWithFormat:@"favorites: tile dropped on the third slot (%@)",
+                                     FavoriteTitles(model)]);
+  }
+
+  // Tile menu: Open in New Tab, Remove from Favorites.
+  {
+    XNTab* fav = model.favorites[1];
+    NSMenu* fm = [sb contextMenuForFavorite:fav];
+    Check([fm indexOfItemWithTitle:@"Open in New Tab"] >= 0 &&
+              [fm indexOfItemWithTitle:@"Copy Link"] >= 0 &&
+              [fm indexOfItemWithTitle:@"Remove from Favorites"] >= 0,
+          @"favorites: tile menu items");
+    NSUInteger tabs = work.tabs.count;
+    [fm performActionForItemAtIndex:[fm indexOfItemWithTitle:@"Open in New Tab"]];
+    Spin(0.2);
+    Check(work.tabs.count == tabs + 1 &&
+              [model.activeTab.url isEqualToString:fav.url] && !model.selectedFavorite,
+          @"favorites: Open in New Tab opens a space tab on its URL");
+    NSUInteger n = model.favorites.count;
+    [fm performActionForItemAtIndex:[fm indexOfItemWithTitle:@"Remove from Favorites"]];
+    Spin(0.2);
+    Layout(w);
+    Check(model.favorites.count == n - 1 && ![model.favorites containsObject:fav] &&
+              FavoriteTilesInGrid(c).count == n - 1,
+          @"favorites: Remove from Favorites drops the tile");
+  }
+
+  // Full: at kXNMaxFavorites the menu item is disabled and drags do not target.
+  while ((NSInteger)model.favorites.count < kXNMaxFavorites) {
+    XNTab* t = [model addNewTabWithURL:[NSString stringWithFormat:@"https://f%lu.example",
+                                                                  model.favorites.count]];
+    [model addTabToFavorites:t atIndex:-1];
+  }
+  Spin(0.2);
+  Layout(w);
+  {
+    XNTab* t = TabTitled(work, @"imputnet");
+    NSMenu* m = [sb contextMenuForTabAtIndex:[work.tabs indexOfObject:t]];
+    NSInteger i = [m indexOfItemWithTitle:@"Add to Favorites"];
+    Check(i >= 0 && ![m itemAtIndex:i].enabled && ![model canAddTabToFavorites:t],
+          @"favorites: full at 12 (menu item disabled)");
+    Check(FavoriteTilesInGrid(c).count == 12, @"favorites: 12 tiles in three rows");
+    Snapshot(w, @"favorites-full", sb);
+  }
+  [c close];
+
+  // No favorites: dragging a tab above the space header shows a drop zone.
+  XNBrowserModel* empty = [XNBrowserModel sampleModel];
+  for (XNTab* f in [empty.favorites copy]) {
+    [empty removeFavorite:f];
+  }
+  XNBrowserWindowController* c2 = MakeBrowser(empty);
+  NSWindow* w2 = c2.window;
+  XNSidebarView* sb2 = c2.sidebar;
+  Check(empty.favorites.count == 0 && FavoriteTilesInGrid(c2).count == 0,
+        @"favorites: emptied");
+  {
+    XNSpace* space = empty.currentSpace;
+    XNTab* gh = TabTitled(space, @"Chromium");
+    NSRect header = RectInWindow(sb2.spaceHeader);
+    NSPoint to = NSMakePoint(NSMidX(header), NSMaxY(header) + 14);
+    StartDrag(c2, gh, to);
+    Spin(0.15);
+    Layout(w2);
+    BOOL zone = NO;
+    for (NSView* v in sb2.tabDragOverlay.subviews) {
+      for (NSTextField* f in ViewsOfClass(v, NSTextField.class)) {
+        zone |= [f.stringValue isEqualToString:@"Drop to add to Favorites"];
+      }
+    }
+    Check(sb2.tabDragTargetFavorites && zone,
+          @"favorites: empty row shows a drop zone above the space header");
+    Snapshot(w2, @"favorites-empty-drop-zone", sb2);
+    MouseTo(w2, NSEventTypeLeftMouseUp, to);
+    Spin(0.5);
+    Layout(w2);
+    Check(empty.favorites.count == 1 && empty.favorites[0] == gh &&
+              FavoriteTilesInGrid(c2).count == 1,
+          @"favorites: drop on the zone adds the first favorite");
+  }
+  [c2 close];
+}
+
 }  // namespace
 
 
@@ -2683,6 +2868,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestTabDragSpaces);
   XN_RUN(TestTabDragAutoScrollAndPeek);
   XN_RUN(TestAttachedMode);
+  XN_RUN(TestFavoritesEditing);
 #undef XN_RUN
   printf("# %d assertions, %d failed\n", gCount, gFailures);
   fflush(stdout);

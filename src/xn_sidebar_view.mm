@@ -278,10 +278,45 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 @interface XNFavoriteTile : XNSelectableBoxView
 - (instancetype)initWithTab:(XNTab*)tab selected:(BOOL)selected;
 - (void)updateFromTab:(XNTab*)tab;
+@property(nonatomic, readonly) XNTab* tab;
+@property(nonatomic, copy, nullable) NSMenu* _Nullable (^menuProvider)(void);
+// Fired once when a press moves more than 4pt (reorder); no click follows.
+@property(nonatomic, copy, nullable) void (^onDragBegin)(NSEvent* event,
+                                                         NSPoint startInWindow);
 @end
 
 @implementation XNFavoriteTile {
   XNBoxView* _icon;
+  NSPoint _dragStart;
+  BOOL _dragArmed;
+}
+
+- (NSMenu*)menuForEvent:(NSEvent*)event {
+  return _menuProvider ? _menuProvider() : nil;
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  _dragStart = event.locationInWindow;
+  _dragArmed = _onDragBegin != nil;
+  [super mouseDown:event];
+}
+
+- (void)mouseDragged:(NSEvent*)event {
+  [super mouseDragged:event];
+  if (!_dragArmed) {
+    return;
+  }
+  NSPoint p = event.locationInWindow;
+  if (hypot(p.x - _dragStart.x, p.y - _dragStart.y) > kDragThreshold) {
+    _dragArmed = NO;
+    [self cancelMouseTracking];
+    _onDragBegin(event, _dragStart);
+  }
+}
+
+- (void)mouseUp:(NSEvent*)event {
+  _dragArmed = NO;
+  [super mouseUp:event];
 }
 
 // The tile itself takes every click; its icon is decorative.
@@ -298,12 +333,14 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 }
 
 - (void)updateFromTab:(XNTab*)tab {
+  _tab = tab;
   self.toolTip = tab.title;
   ShowFavicon(_icon, tab);
 }
 
 - (instancetype)initWithTab:(XNTab*)tab selected:(BOOL)selected {
   if ((self = [super initWithFrame:NSZeroRect])) {
+    _tab = tab;
     self.cornerRadius = 10;
     self.pressEffect = YES;
     self.glassOnPress = YES;
@@ -896,7 +933,11 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   NSMapTable<XNTab*, XNSidebarTabRow*>* _rows;
   XNBoxView* _newTabRow;
   NSTrackingArea* _pointerArea;
-  NSStackView* _favoritesRow;
+  // Favorites: a box (drop highlight) around rows of up to 4 tiles.
+  XNBoxView* _favoritesBox;
+  NSStackView* _favoritesRow;  // Vertical: one horizontal stack per row.
+  NSMutableArray<NSStackView*>* _favoriteRowStacks;
+  XNBoxView* _favoritesDropZone;  // Shown while dragging with no favorites.
   NSStackView* _pinnedStack;
   NSScrollView* _tabScroll;
   NSStackView* _tabStack;
@@ -955,6 +996,15 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   BOOL _dropValid, _dropPinned, _indShown;
   XNTab* _dropBefore;
   CGFloat _indY, _indTargetY, _indX, _indW;
+  // Tab drag over the favorites: drop = add to favorites at |_favDropIndex|.
+  BOOL _dropFavorite;
+  NSInteger _favDropIndex;
+  // Favorite tile drag (reorder within the favorites).
+  BOOL _favDragging;
+  XNFavoriteTile* _favDragTile;
+  NSView* _favDragFloat;
+  NSPoint _favDragGrab;
+  BOOL _favDropInside;  // Pointer over the favorites: a drop reorders.
 }
 
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model {
@@ -1096,7 +1146,7 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
     return [weakSelf spaceMenu];
   };
   _spaceHeader = header;
-  [_stack setCustomSpacing:14 afterView:_favoritesRow];
+  [_stack setCustomSpacing:14 afterView:_favoritesBox];
   // The header joins the tab list in the swipeable page (see buildTabList).
 }
 
@@ -1105,7 +1155,7 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   if (space.pinnedCount == 0) {
     return;
   }
-  space.pinnedCollapsed = !space.pinnedCollapsed;
+  [_model setPinnedCollapsed:!space.pinnedCollapsed forSpace:space];
   [(XNSpaceHeaderView*)_spaceHeader setChevronExpanded:!space.pinnedCollapsed];
   [self applyPinnedCollapsedAnimated:YES];
 }
@@ -1158,13 +1208,41 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 }
 
 - (void)buildFavoritesRow {
+  _favoriteRowStacks = [NSMutableArray array];
+  _favoritesBox = [[XNBoxView alloc] init];
+  _favoritesBox.translatesAutoresizingMaskIntoConstraints = NO;
+  _favoritesBox.cornerRadius = 12;
   _favoritesRow = [[NSStackView alloc] init];
-  _favoritesRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+  _favoritesRow.orientation = NSUserInterfaceLayoutOrientationVertical;
+  _favoritesRow.alignment = NSLayoutAttributeLeading;
   _favoritesRow.spacing = 8;
-  [_stack addArrangedSubview:_favoritesRow];
-  [_favoritesRow.widthAnchor constraintEqualToAnchor:_stack.widthAnchor
-                                            constant:-2 * kPadSide]
-      .active = YES;
+  _favoritesRow.translatesAutoresizingMaskIntoConstraints = NO;
+  [_favoritesBox addSubview:_favoritesRow];
+  XNPinEdges(_favoritesRow, _favoritesBox, NSEdgeInsetsZero);
+  [self addFullWidth:_favoritesBox];
+}
+
+- (NSStackView*)xn_favoriteRowStackAtIndex:(NSUInteger)i {
+  while (_favoriteRowStacks.count <= i) {
+    NSStackView* row = [[NSStackView alloc] init];
+    row.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    row.spacing = 8;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [_favoriteRowStacks addObject:row];
+  }
+  return _favoriteRowStacks[i];
+}
+
+// Lays the tiles out 4 per row (max kXNMaxFavorites = 3 rows).
+- (void)xn_layoutFavoriteTiles:(NSArray<NSView*>*)tiles {
+  NSMutableArray<NSView*>* rows = [NSMutableArray array];
+  for (NSUInteger i = 0; i * 4 < tiles.count; ++i) {
+    NSStackView* row = [self xn_favoriteRowStackAtIndex:i];
+    NSRange r = NSMakeRange(i * 4, MIN((NSUInteger)4, tiles.count - i * 4));
+    [self syncStack:row toViews:[tiles subarrayWithRange:r] widthTo:nil];
+    [rows addObject:row];
+  }
+  [self syncStack:_favoritesRow toViews:rows widthTo:nil];
 }
 
 // The scrolling part of the sidebar: pinned tabs of the current space, the
@@ -1353,18 +1431,29 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
     XNFavoriteTile* tile = [_tiles objectForKey:favorite];
     if (!tile) {
       tile = [[XNFavoriteTile alloc] initWithTab:favorite selected:selected];
+      __weak XNTab* weakFavorite = favorite;
       tile.onClick = ^(NSEvent* event) {
-        [weakModel selectFavorite:favorite];
+        XNTab* f = weakFavorite;
+        if (f) [weakModel selectFavorite:f];
+      };
+      tile.menuProvider = ^NSMenu* {
+        XNTab* f = weakFavorite;
+        return f ? [weakSelf contextMenuForFavorite:f] : nil;
+      };
+      __weak XNFavoriteTile* weakTile = tile;
+      tile.onDragBegin = ^(NSEvent* event, NSPoint start) {
+        [weakSelf xn_beginFavoriteDrag:weakTile event:event start:start];
       };
       [_tiles setObject:tile forKey:favorite];
     } else {
       [tile updateFromTab:favorite];
       tile.selected = selected;
     }
+    tile.alphaValue = (_favDragging && tile == _favDragTile) ? kDragGhostAlpha : 1;
     [liveFavorites addObject:[NSValue valueWithNonretainedObject:favorite]];
     [tileViews addObject:tile];
   }
-  [self syncStack:_favoritesRow toViews:tileViews widthTo:nil];
+  [self xn_layoutFavoriteTiles:tileViews];
   for (XNTab* key in [[_tiles keyEnumerator] allObjects]) {
     if (![liveFavorites containsObject:[NSValue valueWithNonretainedObject:key]]) {
       [_tiles removeObjectForKey:key];
@@ -2008,6 +2097,18 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   return _dropBefore;
 }
 
+- (BOOL)tabDragTargetFavorites {
+  return _dragging && _dropFavorite;
+}
+
+- (NSInteger)tabDragFavoriteIndex {
+  return _favDropIndex;
+}
+
+- (BOOL)favoriteDragActive {
+  return _favDragging;
+}
+
 // Rows of the dragged tab are its ghost while dragging (and while a cancelled
 // copy flies back); after a drop the row waits invisible for the copy to land.
 - (void)xn_applyDragStateToRow:(XNSidebarTabRow*)row {
@@ -2167,6 +2268,26 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
 }
 
 - (BOOL)handleTabDragEvent:(NSEvent*)event {
+  if (_favDragging) {
+    switch (event.type) {
+      case NSEventTypeLeftMouseDragged:
+        [self xn_updateFavoriteDrag:event.locationInWindow];
+        return YES;
+      case NSEventTypeLeftMouseUp:
+        [self xn_updateFavoriteDrag:event.locationInWindow];
+        [self xn_finishFavoriteDrag:YES];
+        return YES;
+      case NSEventTypeKeyDown:
+        if (event.keyCode == 53) {  // Esc.
+          [self xn_finishFavoriteDrag:NO];
+        }
+        return YES;
+      case NSEventTypeKeyUp:
+        return YES;
+      default:
+        return NO;
+    }
+  }
   switch (event.type) {
     case NSEventTypeLeftMouseDown:
       if (_landing) {
@@ -2254,8 +2375,57 @@ struct XNDropGap {
   __unsafe_unretained XNTab* prev;    // Row above the gap in its section.
 };
 
+// Where a tab drop adds a favorite (overlay coordinates, y down): the
+// favorite tiles, or with none yet a 40pt zone just above the space header.
+- (NSRect)xn_favoritesDropRect {
+  NSRect header = [_dragOverlay convertRect:_spaceHeader.bounds fromView:_spaceHeader];
+  if (_model.favorites.count) {
+    return NSInsetRect([_dragOverlay convertRect:_favoritesBox.bounds
+                                        fromView:_favoritesBox],
+                       -4, -4);
+  }
+  return NSMakeRect(kPadSide, NSMinY(header) - 6 - 40,
+                    NSWidth(_dragOverlay.bounds) - 2 * kPadSide, 40);
+}
+
+// A dragged tab above the space header targets the favorites (if it can be
+// one): sets |_dropFavorite| and the insertion index among the tiles.
+- (BOOL)xn_updateFavoriteDropTarget {
+  if (!_dragTab || ![_model canAddTabToFavorites:_dragTab]) {
+    return NO;
+  }
+  NSPoint p = [_dragOverlay convertPoint:_dragPointer fromView:nil];
+  NSRect header = [_dragOverlay convertRect:_spaceHeader.bounds fromView:_spaceHeader];
+  if (p.y > NSMinY(header) - 1) {
+    return NO;
+  }
+  NSArray<XNTab*>* favorites = _model.favorites;
+  NSInteger index = favorites.count;
+  CGFloat best = CGFLOAT_MAX;
+  for (NSUInteger i = 0; i < favorites.count; ++i) {
+    XNFavoriteTile* tile = [_tiles objectForKey:favorites[i]];
+    if (!tile.window) {
+      continue;
+    }
+    NSRect r = [_dragOverlay convertRect:tile.bounds fromView:tile];
+    CGFloat d = hypot(NSMidX(r) - p.x, NSMidY(r) - p.y);
+    if (d < best) {
+      best = d;
+      index = p.x > NSMidX(r) ? (NSInteger)i + 1 : (NSInteger)i;
+    }
+  }
+  _dropFavorite = YES;
+  _favDropIndex = index;
+  return YES;
+}
+
 - (void)xn_updateDropTarget {
+  _dropFavorite = NO;
   if (!_dropValid || _animTimer) {
+    _indShown = NO;
+    return;
+  }
+  if ([self xn_updateFavoriteDropTarget]) {
     _indShown = NO;
     return;
   }
@@ -2350,6 +2520,41 @@ struct XNDropGap {
     _dragBalls[1].frame = NSMakeRect(span, 0, kDragBall, kDragBall);
   }
   [CATransaction commit];
+  // Favorites drop target: tint the tiles' box, or show the "drop" zone.
+  BOOL favoriteTarget = _dragging && _dropFavorite;
+  BOOL emptyFavorites = _model.favorites.count == 0;
+  _favoritesBox.fillColor = (favoriteTarget && !emptyFavorites)
+                                ? [XNTheme.accent colorWithAlphaComponent:0.18]
+                                : nil;
+  if (_dragging) {
+    // See-through over the favorites, so the tint / drop zone shows.
+    _dragFloat.alphaValue = favoriteTarget ? 0.55 : 1;
+  }
+  if (favoriteTarget && emptyFavorites) {
+    if (!_favoritesDropZone) {
+      XNBoxView* zone = [[XNBoxView alloc] initWithFrame:NSZeroRect];
+      zone.cornerRadius = 10;
+      zone.fillColor = [XNTheme.accent colorWithAlphaComponent:0.22];
+      NSTextField* label =
+          XNLabel(@"Drop to add to Favorites",
+                  [XNTheme fontOfSize:12 weight:NSFontWeightMedium],
+                  XNTheme.primaryText);
+      [zone addSubview:label];
+      XNActivate(@[
+        [label.centerXAnchor constraintEqualToAnchor:zone.centerXAnchor],
+        [label.centerYAnchor constraintEqualToAnchor:zone.centerYAnchor],
+      ]);
+      _favoritesDropZone = zone;
+    }
+    if (_favoritesDropZone.superview != _dragOverlay) {
+      [_dragOverlay addSubview:_favoritesDropZone
+                    positioned:NSWindowBelow
+                    relativeTo:_dragFloat];
+    }
+    _favoritesDropZone.frame = [self xn_favoritesDropRect];
+  } else {
+    [_favoritesDropZone removeFromSuperview];
+  }
   CGFloat alphaTarget = (_dragging && _indShown && !_indNoop) ? 0.8 : 0;
   if (alphaTarget != _indAlphaTarget) {
     _indAlphaTarget = alphaTarget;
@@ -2458,7 +2663,8 @@ struct XNDropGap {
   }
   [self layoutSubtreeIfNeeded];
   [self xn_updateDrag];
-  BOOL commit = drop && _dropValid && _indShown;
+  BOOL toFavorites = drop && _dropValid && _dropFavorite;
+  BOOL commit = drop && _dropValid && (_indShown || toFavorites);
   _dragging = NO;
   _edgeSide = 0;
   _edgeProgress = 0;
@@ -2466,7 +2672,19 @@ struct XNDropGap {
   _landDrop = commit;
   _landRow = nil;
   XNTab* tab = _dragTab;
-  if (commit) {
+  NSRect favoriteLanding = NSZeroRect;
+  if (toFavorites) {
+    NSInteger index = _favDropIndex;
+    if ([_model addTabToFavorites:tab atIndex:index]) {
+      [self layoutSubtreeIfNeeded];
+      NSArray<XNTab*>* favorites = _model.favorites;
+      NSInteger at = MIN(MAX(index, (NSInteger)0), (NSInteger)favorites.count - 1);
+      XNFavoriteTile* tile = at >= 0 ? [_tiles objectForKey:favorites[at]] : nil;
+      if (tile.window) {
+        favoriteLanding = [_dragOverlay convertRect:tile.bounds fromView:tile];
+      }
+    }
+  } else if (commit) {
     XNSpace* dst = _model.currentSpace;
     NSMutableArray<XNTab*>* tabs = [dst.tabs mutableCopy];
     [tabs removeObjectIdenticalTo:tab];
@@ -2500,6 +2718,12 @@ struct XNDropGap {
   _landFade = _landRow == nil;
   _landTo = _landFade ? _landFrom
                       : [_dragOverlay convertRect:_landRow.bounds fromView:_landRow].origin;
+  if (!NSIsEmptyRect(favoriteLanding)) {
+    // Shrink-free flight into the new tile, fading out.
+    NSSize size = _dragFloat.frame.size;
+    _landTo = NSMakePoint(NSMidX(favoriteLanding) - size.width / 2,
+                          NSMidY(favoriteLanding) - size.height / 2);
+  }
   _landFromLift = _lift;
   _landStart = _dragLast = CACurrentMediaTime();
   [self xn_layoutDragDecorations];
@@ -2514,6 +2738,7 @@ struct XNDropGap {
   _landing = NO;
   _dragTab = nil;
   _dropBefore = nil;
+  _dropFavorite = NO;
   _indShown = NO;
   _edgeSide = 0;
   _glowLA = _glowRA = 0;
@@ -2538,7 +2763,135 @@ struct XNDropGap {
   }
 }
 
+#pragma mark Favorite drag
+
+// Press-and-move on a tile: a snapshot follows the pointer, the tile stays as
+// a ghost; the drop moves the favorite to the tile slot nearest the pointer.
+- (void)xn_beginFavoriteDrag:(XNFavoriteTile*)tile
+                       event:(NSEvent*)event
+                       start:(NSPoint)start {
+  if (_dragging || _landing || _favDragging || !tile.window || _gestureActive ||
+      _animTimer) {
+    return;
+  }
+  NSUInteger from = [_model.favorites indexOfObjectIdenticalTo:tile.tab];
+  if (from == NSNotFound) {
+    return;
+  }
+  [self xn_ensureDragOverlay];
+  [_content layoutSubtreeIfNeeded];
+  _favDragging = YES;
+  _favDragTile = tile;
+  _favDropIndex = (NSInteger)from;
+  NSRect r = [_dragOverlay convertRect:tile.bounds fromView:tile];
+  NSPoint s = [_dragOverlay convertPoint:start fromView:nil];
+  _favDragGrab = NSMakePoint(s.x - NSMinX(r), s.y - NSMinY(r));
+  NSBitmapImageRep* rep = [tile bitmapImageRepForCachingDisplayInRect:tile.bounds];
+  [tile cacheDisplayInRect:tile.bounds toBitmapImageRep:rep];
+  NSImage* image = [[NSImage alloc] initWithSize:tile.bounds.size];
+  [image addRepresentation:rep];
+  NSImageView* copy = [NSImageView imageViewWithImage:image];
+  copy.imageScaling = NSImageScaleNone;
+  copy.frame = r;
+  copy.wantsLayer = YES;
+  copy.layer.masksToBounds = NO;
+  copy.layer.shadowColor = NSColor.blackColor.CGColor;
+  copy.layer.shadowOpacity = 0.22;
+  copy.layer.shadowRadius = 8;
+  copy.layer.shadowOffset = CGSizeMake(0, -3);
+  copy.layer.cornerRadius = 10;
+  copy.layer.backgroundColor = XNTheme.pinnedTileFill.CGColor;
+  _favDragFloat = copy;
+  [_dragOverlay addSubview:copy];
+  tile.alphaValue = kDragGhostAlpha;
+  [self xn_updateFavoriteDrag:event.locationInWindow];
+}
+
+- (void)xn_updateFavoriteDrag:(NSPoint)pointInWindow {
+  if (!_favDragging) {
+    return;
+  }
+  NSPoint p = [_dragOverlay convertPoint:pointInWindow fromView:nil];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [_favDragFloat setFrameOrigin:NSMakePoint(round(p.x - _favDragGrab.x),
+                                            round(p.y - _favDragGrab.y))];
+  [CATransaction commit];
+  // Released away from the favorites, the drag is cancelled.
+  NSRect zone = NSInsetRect(
+      [_dragOverlay convertRect:_favoritesBox.bounds fromView:_favoritesBox], -16, -16);
+  _favDropInside = NSPointInRect(p, zone);
+  NSArray<XNTab*>* favorites = _model.favorites;
+  CGFloat best = CGFLOAT_MAX;
+  for (NSUInteger i = 0; i < favorites.count; ++i) {
+    XNFavoriteTile* tile = [_tiles objectForKey:favorites[i]];
+    if (!tile.window) {
+      continue;
+    }
+    NSRect r = [_dragOverlay convertRect:tile.bounds fromView:tile];
+    CGFloat d = hypot(NSMidX(r) - p.x, NSMidY(r) - p.y);
+    if (d < best) {
+      best = d;
+      _favDropIndex = (NSInteger)i;
+    }
+  }
+}
+
+- (void)xn_finishFavoriteDrag:(BOOL)drop {
+  if (!_favDragging) {
+    return;
+  }
+  XNFavoriteTile* tile = _favDragTile;
+  _favDragging = NO;
+  _favDragTile = nil;
+  [_favDragFloat removeFromSuperview];
+  _favDragFloat = nil;
+  tile.alphaValue = 1;
+  if (!_dragging && !_landing) {
+    [_dragOverlay removeFromSuperview];
+  }
+  NSUInteger from = [_model.favorites indexOfObjectIdenticalTo:tile.tab];
+  if (drop && _favDropInside && from != NSNotFound &&
+      (NSInteger)from != _favDropIndex) {
+    [_model moveFavoriteAtIndex:from toIndex:_favDropIndex];
+  }
+}
+
 #pragma mark Menus
+
+- (NSMenu*)contextMenuForFavorite:(XNTab*)favorite {
+  NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Favorite"];
+  __weak id<XNBrowserModelProtocol> model = _model;
+  __weak XNTab* weakFavorite = favorite;
+  void (^add)(NSString*, void (^)(void)) = ^(NSString* title, void (^block)(void)) {
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
+                                                  action:@selector(xn_runBlock:)
+                                           keyEquivalent:@""];
+    item.target = self;
+    item.representedObject = [block copy];
+    [menu addItem:item];
+  };
+  add(@"Open in New Tab", ^{
+    XNTab* f = weakFavorite;
+    if (f) [model openFavoriteInNewTab:f];
+  });
+  add(@"Copy Link", ^{
+    XNTab* f = weakFavorite;
+    NSString* url = f.url.length && ![f.url isEqualToString:XNNewTabURL]
+                        ? f.url
+                        : f.homeURL;
+    if (url.length) {
+      [NSPasteboard.generalPasteboard clearContents];
+      [NSPasteboard.generalPasteboard setString:url forType:NSPasteboardTypeString];
+    }
+  });
+  [menu addItem:NSMenuItem.separatorItem];
+  add(@"Remove from Favorites", ^{
+    XNTab* f = weakFavorite;
+    if (f) [model removeFavorite:f];
+  });
+  return menu;
+}
 
 - (NSMenu*)contextMenuForTabAtIndex:(NSInteger)index {
   NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Tab"];
@@ -2564,6 +2917,13 @@ struct XNDropGap {
   add(@"Duplicate", ^{
     [model duplicateTabAtIndex:index];
   });
+  __weak XNTab* weakTab = tab;
+  add(@"Add to Favorites", ^{
+    XNTab* t = weakTab;
+    if (t) [model addTabToFavorites:t atIndex:-1];
+  });
+  menu.autoenablesItems = NO;
+  menu.itemArray.lastObject.enabled = [_model canAddTabToFavorites:tab];
   [menu addItem:NSMenuItem.separatorItem];
   add(@"Move Up", ^{
     [model moveTabAtIndex:index toIndex:index - 1];

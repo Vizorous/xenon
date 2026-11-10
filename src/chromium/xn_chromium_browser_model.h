@@ -11,8 +11,11 @@
 // belongs to and whether it is pinned in that space (Arc-style pinning, not
 // Chromium pinned tabs, which stay unused). The sidebar only lists the tabs of
 // the current space; the current space always follows the active tab.
-// Spaces are per window and not persisted yet. Favorites are not backed by
-// Chromium yet (empty). The toolbar's page info, security state, extensions,
+// Spaces, favorites, Recently Archived and each tab's Xenon id -> space / pin
+// / favorite record are per profile and persisted (XNProfileState, see
+// xn_profile_state.h); each window shows its own current space and its own
+// tabs. A favorite's open page is a real WebContents in the tab strip, kept
+// out of every space. The toolbar's page info, security state, extensions,
 // downloads and bookmark star come from xenon::ChromiumServices.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_BROWSER_MODEL_H_
@@ -58,6 +61,8 @@ class ChromiumServices;
                      newTab:(BOOL)newTab;
 // Brings this browser window forward (switch to a tab of another window).
 - (void)activateWindow;
+// Archives |tab| now, as the inactivity timer would (self-test).
+- (void)archiveTab:(XNTab*)tab;
 // Stops observing the tab strip; every command becomes a no-op. Called when
 // the browser window goes away.
 - (void)shutdown;
