@@ -72,6 +72,14 @@ BOOL XNIsDarkAppearance(NSAppearance* _Nullable appearance);
                        size:(CGFloat)size
                cornerRadius:(CGFloat)radius;
 
+// Real-browser mode (Helium): placeholder favicons are a neutral "globe"
+// symbol in secondary colour instead of coloured swatches. Off in the
+// standalone app (mock look).
+@property(class, nonatomic) BOOL symbolPlaceholders;
+// Non-template globe in secondary label colour (re-tints per appearance),
+// the "no favicon" placeholder.
++ (NSImage*)globePlaceholderWithSize:(CGFloat)size;
+
 @end
 
 // Convenience: non-editable, non-selectable single line label.

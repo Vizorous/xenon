@@ -151,6 +151,23 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   if (action.icon) {
     return action.icon;
   }
+  if (XNTheme.symbolPlaceholders) {
+    NSImage* glyph = [XNTheme symbol:@"puzzlepiece.extension"
+                           pointSize:size * 0.85
+                              weight:NSFontWeightRegular];
+    return [NSImage imageWithSize:NSMakeSize(size, size)
+                          flipped:NO
+                   drawingHandler:^BOOL(NSRect rect) {
+                     NSSize gs = glyph.size;
+                     NSRect r = NSMakeRect(NSMidX(rect) - gs.width / 2,
+                                           NSMidY(rect) - gs.height / 2,
+                                           gs.width, gs.height);
+                     [glyph drawInRect:r];
+                     [NSColor.secondaryLabelColor set];
+                     NSRectFillUsingOperation(r, NSCompositingOperationSourceIn);
+                     return YES;
+                   }];
+  }
   return [XNTheme swatchWithColor:action.color ?: XNHex(0x8e8e93, 1)
                              size:size
                      cornerRadius:size / 4];
@@ -1169,6 +1186,8 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     [b configureWithAction:action];
     b.toolTip = action.name;
     b.identifier = action.identifier;
+    // Disabled on this tab: greyed out.
+    b.alphaValue = action.disabled ? 0.4 : 1.0;
     [_extensionStack addArrangedSubview:b];
     [buttons addObject:b];
   }
@@ -1262,10 +1281,11 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     NSImageView* icon = [NSImageView
         imageViewWithImage:ExtensionImage(action, kExtensionIconSize)];
     icon.imageScaling = NSImageScaleProportionallyUpOrDown;
+    icon.alphaValue = action.disabled ? 0.4 : 1.0;
     XNSetSize(icon, kExtensionIconSize, kExtensionIconSize);
     NSTextField* name =
         XNLabel(action.name, [XNTheme fontOfSize:13 weight:NSFontWeightRegular],
-                XNTheme.primaryText);
+                action.disabled ? XNTheme.secondaryText : XNTheme.primaryText);
     name.lineBreakMode = NSLineBreakByTruncatingTail;
     [name setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                    forOrientation:

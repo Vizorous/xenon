@@ -65,7 +65,13 @@ constexpr CGFloat kDragAutoScrollZone = 32;
 constexpr CGFloat kDragAutoScrollSpeed = 520;  // pt/s at the edge.
 
 // Real favicon when the model has one, else the colour swatch.
+// In the real browser a missing favicon is a neutral globe, never a swatch.
 void ShowFavicon(XNBoxView* view, XNTab* tab) {
+  if (!tab.favicon && XNTheme.symbolPlaceholders) {
+    view.contentsImage = [XNTheme globePlaceholderWithSize:16];
+    view.fillColor = nil;
+    return;
+  }
   view.contentsImage = tab.favicon;
   view.fillColor = tab.favicon ? nil : tab.faviconColor;
 }

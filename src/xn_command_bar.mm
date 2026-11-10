@@ -86,13 +86,15 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 #pragma mark - Row
 
 @interface XNCommandBarRow : XNSelectableBoxView
-- (void)configureWith:(nullable XNSuggestion*)s;
+- (void)configureWith:(nullable XNSuggestion*)s
+                model:(nullable id<XNBrowserModelProtocol>)model;
 @end
 
 @implementation XNCommandBarRow {
   NSImageView* _icon;
   NSTextField* _title;
   NSTextField* _subtitle;
+  XNSuggestion* _current;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -144,19 +146,72 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   return self;
 }
 
-- (void)configureWith:(XNSuggestion*)s {
+- (void)showSymbol:(NSString*)name
+         secondary:(BOOL)secondary
+        suggestion:(XNSuggestion*)s {
+  _icon.image = [XNTheme symbol:name pointSize:15 weight:NSFontWeightRegular];
+  _icon.contentTintColor =
+      secondary ? NSColor.secondaryLabelColor : [XNTheme textWithAlpha:0.7];
+  s.iconKind = XNSuggestionIconSymbol;
+  s.iconSymbol = name;
+}
+
+- (void)showFavicon:(NSImage*)image suggestion:(XNSuggestion*)s {
+  NSImage* copy = [image copy];
+  copy.size = NSMakeSize(16, 16);
+  _icon.image = copy;
+  _icon.contentTintColor = nil;
+  s.iconKind = XNSuggestionIconFavicon;
+  s.iconSymbol = nil;
+}
+
+- (void)configureWith:(XNSuggestion*)s model:(id<XNBrowserModelProtocol>)model {
+  _current = s;
+  self.hidden = s == nil;
+  if (!s) {
+    return;
+  }
   _title.stringValue = s.title ?: @"";
   _subtitle.stringValue = s.subtitle ?: @"";
-  if (s.swatch) {
-    _icon.image = [XNTheme swatchWithColor:s.swatch size:20 cornerRadius:6];
-    _icon.contentTintColor = nil;
-  } else {
-    _icon.image = [XNTheme symbol:s.symbol ?: @"magnifyingglass"
-                        pointSize:15
-                           weight:NSFontWeightRegular];
-    _icon.contentTintColor = [XNTheme textWithAlpha:0.7];
+  if (!XNTheme.symbolPlaceholders) {
+    // Mock look (standalone).
+    if (s.swatch) {
+      _icon.image = [XNTheme swatchWithColor:s.swatch size:20 cornerRadius:6];
+      _icon.contentTintColor = nil;
+      s.iconKind = XNSuggestionIconSwatch;
+    } else {
+      [self showSymbol:s.symbol ?: @"magnifyingglass" secondary:NO suggestion:s];
+    }
+    return;
   }
-  self.hidden = s == nil;
+  // Real browser: favicon when there is one, else a symbol. Never a swatch.
+  if (s.kind == XNSuggestionKindSearch ||
+      (s.kind == XNSuggestionKindTyped && ![s.symbol isEqualToString:@"globe"])) {
+    [self showSymbol:@"magnifyingglass" secondary:NO suggestion:s];
+    return;
+  }
+  if (s.kind == XNSuggestionKindSwitchTab && s.tab.favicon) {
+    [self showFavicon:s.tab.favicon suggestion:s];
+    return;
+  }
+  NSString* url = s.kind == XNSuggestionKindSwitchTab
+                      ? s.tab.url
+                      : (XNURLForInput(s.input ?: @"") ?: s.input);
+  [self showSymbol:@"globe" secondary:YES suggestion:s];
+  if (!url.length || ![model respondsToSelector:@selector(faviconForPageURL:completion:)]) {
+    return;
+  }
+  __weak XNCommandBarRow* weakSelf = self;
+  NSImage* cached = [model faviconForPageURL:url
+                                  completion:^(NSImage* image) {
+                                    XNCommandBarRow* row = weakSelf;
+                                    if (row && image && row->_current == s) {
+                                      [row showFavicon:image suggestion:s];
+                                    }
+                                  }];
+  if (cached) {
+    [self showFavicon:cached suggestion:s];
+  }
 }
 
 - (void)setSelected:(BOOL)selected {
@@ -568,7 +623,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   _suggestions = [self computeSuggestions];
   for (NSInteger i = 0; i < kXNCommandBarRowCount; ++i) {
     XNSuggestion* s = i < (NSInteger)_suggestions.count ? _suggestions[i] : nil;
-    [_rows[i] configureWith:s];
+    [_rows[i] configureWith:s model:_model];
   }
   _selected = 0;
   [self applySelection];

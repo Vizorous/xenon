@@ -10,6 +10,10 @@
 
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
+#include "base/task/cancelable_task_tracker.h"
+#include "chrome/browser/favicon/favicon_service_factory.h"
+#include "components/favicon/core/favicon_service.h"
+#include "components/favicon_base/favicon_types.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -138,6 +142,14 @@ class XNTabStripObserver : public TabStripModelObserver {
   NSMapTable<XNTab*, NSString*>* _recordedURLs;
   std::unique_ptr<xenon::ChromiumServices> _services;
   BOOL _extensionsNotifyPending;
+  // Favicons by page URL spec (history / typed URLs in the command bar).
+  NSMutableDictionary<NSString*, NSImage*>* _faviconCache;
+  // URL spec -> when the database had no favicon (retried after a while).
+  NSMutableDictionary<NSString*, NSDate*>* _faviconMisses;
+  NSMutableDictionary<NSString*, NSMutableArray<void (^)(NSImage*)>*>*
+      _faviconWaiters;
+  // Cancels in-flight lookups when the model goes away.
+  std::unique_ptr<base::CancelableTaskTracker> _faviconTracker;
 }
 
 - (instancetype)initWithBrowser:(BrowserWindowInterface*)browser
@@ -150,6 +162,12 @@ class XNTabStripObserver : public TabStripModelObserver {
     _archivedTabs = [NSMutableArray array];
     _history = [NSMutableArray array];
     _recordedURLs = [NSMapTable weakToStrongObjectsMapTable];
+    _faviconCache = [NSMutableDictionary dictionary];
+    _faviconMisses = [NSMutableDictionary dictionary];
+    _faviconWaiters = [NSMutableDictionary dictionary];
+    _faviconTracker = std::make_unique<base::CancelableTaskTracker>();
+    // Real browser: neutral symbols instead of coloured placeholder boxes.
+    XNTheme.symbolPlaceholders = YES;
     XNSpace* home = [self makeSpaceNamed:@"Home" emoji:@"🏠"];
     [_spaces addObject:home];
     _currentSpaceID = home.identifier;
@@ -213,6 +231,8 @@ class XNTabStripObserver : public TabStripModelObserver {
 }
 
 - (void)shutdown {
+  _faviconTracker.reset();
+  [_faviconWaiters removeAllObjects];
   _services.reset();
   [_archiveTimer invalidate];
   _archiveTimer = nil;
@@ -250,6 +270,8 @@ class XNTabStripObserver : public TabStripModelObserver {
 }
 
 - (void)tabStripModelDestroyed {
+  _faviconTracker.reset();
+  [_faviconWaiters removeAllObjects];
   _services.reset();
   _observer.reset();
   _tabStrip = nullptr;
@@ -343,6 +365,9 @@ class XNTabStripObserver : public TabStripModelObserver {
     }
   }
   tab.favicon = favicon;
+  if (favicon && !ntp && gurl.is_valid()) {
+    _faviconCache[base::SysUTF8ToNSString(gurl.spec())] = favicon;
+  }
   // One history entry per finished navigation.
   if (!ntp && !tab.loading &&
       ![[_recordedURLs objectForKey:tab] isEqualToString:url]) {
@@ -580,6 +605,70 @@ class XNTabStripObserver : public TabStripModelObserver {
 }
 
 - (void)closeSelectedFavorite {
+}
+
+- (NSImage*)faviconForPageURL:(NSString*)urlString
+                  completion:(void (^)(NSImage* image))completion {
+  if (urlString.length == 0 || !_browser || !_faviconTracker) {
+    return nil;
+  }
+  GURL gurl(base::SysNSStringToUTF8(urlString));
+  if (!gurl.is_valid() || !gurl.SchemeIsHTTPOrHTTPS()) {
+    return nil;
+  }
+  NSString* key = base::SysUTF8ToNSString(gurl.spec());
+  if (NSImage* cached = _faviconCache[key]) {
+    return cached;
+  }
+  NSDate* missed = _faviconMisses[key];
+  if (missed && -[missed timeIntervalSinceNow] < 10) {
+    return nil;
+  }
+  Profile* profile = _browser->GetProfile();
+  favicon::FaviconService* service =
+      profile ? FaviconServiceFactory::GetForProfile(
+                    profile, ServiceAccessType::EXPLICIT_ACCESS)
+              : nullptr;
+  if (!service) {
+    return nil;
+  }
+  NSMutableArray* waiters = _faviconWaiters[key];
+  if (waiters) {
+    if (completion) {
+      [waiters addObject:[completion copy]];
+    }
+    return nil;
+  }
+  waiters = [NSMutableArray array];
+  if (completion) {
+    [waiters addObject:[completion copy]];
+  }
+  _faviconWaiters[key] = waiters;
+  __weak XNChromiumBrowserModel* weakSelf = self;
+  service->GetFaviconImageForPageURL(
+      gurl,
+      base::BindOnce(^(const favicon_base::FaviconImageResult& result) {
+        XNChromiumBrowserModel* strongSelf = weakSelf;
+        if (!strongSelf) {
+          return;
+        }
+        NSImage* image =
+            result.image.IsEmpty() ? nil : result.image.ToNSImage();
+        NSArray* blocks = strongSelf->_faviconWaiters[key];
+        [strongSelf->_faviconWaiters removeObjectForKey:key];
+        if (image) {
+          strongSelf->_faviconCache[key] = image;
+          [strongSelf->_faviconMisses removeObjectForKey:key];
+        } else {
+          strongSelf->_faviconMisses[key] = [NSDate date];
+          return;
+        }
+        for (void (^block)(NSImage*) in blocks) {
+          block(image);
+        }
+      }),
+      _faviconTracker.get());
+  return nil;
 }
 
 - (NSArray<XNHistoryEntry*>*)history {

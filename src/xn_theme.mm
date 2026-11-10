@@ -131,6 +131,37 @@ static NSColor* Ink(CGFloat a) {
   return [image imageWithSymbolConfiguration:config];
 }
 
+static BOOL gSymbolPlaceholders = NO;
++ (BOOL)symbolPlaceholders {
+  return gSymbolPlaceholders;
+}
++ (void)setSymbolPlaceholders:(BOOL)v {
+  gSymbolPlaceholders = v;
+}
+
++ (NSImage*)globePlaceholderWithSize:(CGFloat)size {
+  NSImage* glyph = [self symbol:@"globe"
+                      pointSize:size * 0.92
+                         weight:NSFontWeightRegular];
+  NSImage* image = [NSImage
+       imageWithSize:NSMakeSize(size, size)
+             flipped:NO
+      drawingHandler:^BOOL(NSRect rect) {
+        if (!glyph) {
+          return YES;
+        }
+        NSSize gs = glyph.size;
+        NSRect r = NSMakeRect(NSMidX(rect) - gs.width / 2,
+                              NSMidY(rect) - gs.height / 2, gs.width, gs.height);
+        [glyph drawInRect:r];
+        [NSColor.secondaryLabelColor set];
+        NSRectFillUsingOperation(r, NSCompositingOperationSourceIn);
+        return YES;
+      }];
+  [image setTemplate:NO];
+  return image;
+}
+
 + (NSImage*)swatchWithColor:(NSColor*)color
                        size:(CGFloat)size
                cornerRadius:(CGFloat)radius {

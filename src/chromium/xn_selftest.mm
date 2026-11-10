@@ -69,6 +69,12 @@ constexpr char kDownloadSwitch[] = "xenon-selftest-download-url";
 // Name of an unpacked extension loaded with --load-extension.
 NSString* const kTestExtensionName = @"Xenon Test Extension";
 NSString* const kBadgeExtensionName = @"Xenon Badge Extension";
+// Robustness extensions (/tmp/xenon-test-ext-{spin,noicon,disabled}).
+NSString* const kSpinExtensionName = @"Xenon Robust Spin Extension";
+NSString* const kNoIconExtensionName = @"Xenon Robust NoIcon Extension";
+NSString* const kDisabledExtensionName = @"Xenon Robust Disabled Extension";
+// A page served over HTTP with a <link rel=icon>.
+constexpr char kFaviconSwitch[] = "xenon-selftest-favicon-url";
 
 int g_count = 0;
 int g_failures = 0;
@@ -744,7 +750,8 @@ void RunToolbarScenarios(XenonWindow* xw) {
       // Every other action takes a slot first, so the test extension's is the
       // only "Pin to toolbar" row (the strip shows at most 3).
       for (XNExtensionAction* a in model.extensionActions) {
-        if (a != ext && ![a.name isEqualToString:kTestExtensionName] && !a.pinned) {
+        if (a != ext && ![a.name isEqualToString:kTestExtensionName] &&
+            ![a.name hasPrefix:@"Xenon Robust"] && !a.pinned) {
           [model setExtensionAction:a pinned:YES];
         }
       }
@@ -758,7 +765,13 @@ void RunToolbarScenarios(XenonWindow* xw) {
         Note([NSString stringWithFormat:@"action '%@' pinned=%d badge=%@", a.name, a.pinned,
                                         a.badgeText]);
       }
-      NSButton* pin = ButtonWithToolTip(PopoverView(c), @"Pin to toolbar");
+      NSButton* pin = nil;
+      for (NSButton* pb in ViewsOfClass(PopoverView(c), NSButton.class)) {
+        if ([pb.toolTip isEqualToString:@"Pin to toolbar"] &&
+            [pb.identifier isEqualToString:ext.identifier]) {
+          pin = pb;
+        }
+      }
       NSUInteger buttons = c.toolbar.extensionButtons.count;
       [pin performClick:nil];
       WaitFor(^{ return c.toolbar.extensionButtons.count == buttons + 1; }, 3);
@@ -797,6 +810,11 @@ void RunToolbarScenarios(XenonWindow* xw) {
         Check(bb != nil, [NSString stringWithFormat:@"badge ext '%@' has a toolbar button",
                                                     e.name]);
         if (!bb) continue;
+        Spin(0.3);
+        [w.contentView layoutSubtreeIfNeeded];
+        for (NSButton* cand in c.toolbar.extensionButtons) {
+          if ([cand.toolTip isEqualToString:e.name]) bb = cand;
+        }
         a = ExtensionNamed(model, e.name);
         Check([a.badgeText isEqualToString:e.text],
               [NSString stringWithFormat:@"action badge text from the extension API (%@)",
@@ -832,6 +850,10 @@ void RunToolbarScenarios(XenonWindow* xw) {
               @"clicking the button runs the action and opens its popup");
         if (ExtensionPopup* popup = ExtensionPopup::last_popup_for_testing()) {
           gfx::Rect anchor = popup->GetAnchorRect();
+          // The strip rebuilds on every badge change: use the live button.
+          for (NSButton* bb in c.toolbar.extensionButtons) {
+            if ([bb.toolTip isEqualToString:kTestExtensionName]) button = bb;
+          }
           NSRect r = [w convertRectToScreen:RectInWindow(button)];
           Check(anchor == gfx::ScreenRectFromNSRect(r),
                 @"extension popup is anchored at the button");
@@ -845,6 +867,80 @@ void RunToolbarScenarios(XenonWindow* xw) {
       [model setExtensionAction:TestExtension(model) pinned:NO];
       WaitFor(^{ return c.toolbar.extensionButtons.count == buttons; }, 3);
       Check(c.toolbar.extensionButtons.count == buttons, @"unpin removes the button again");
+    }
+  }
+
+  Note(@"scenario: extension robustness (changing badge, no icon, disabled)");
+  {
+    WaitFor(^{
+      return ExtensionNamed(model, kSpinExtensionName) &&
+             ExtensionNamed(model, kNoIconExtensionName) &&
+             ExtensionNamed(model, kDisabledExtensionName);
+    }, 10);
+    XNExtensionAction* spin = ExtensionNamed(model, kSpinExtensionName);
+    XNExtensionAction* noicon = ExtensionNamed(model, kNoIconExtensionName);
+    XNExtensionAction* disabled = ExtensionNamed(model, kDisabledExtensionName);
+    Check(spin && noicon && disabled, @"robustness extensions are listed");
+    if (spin && noicon && disabled) {
+      // Only these three on the strip.
+      for (XNExtensionAction* a in model.extensionActions) {
+        BOOL mine = [a.name hasPrefix:@"Xenon Robust"];
+        if (a.pinned != mine) {
+          [model setExtensionAction:a pinned:mine];
+        }
+      }
+      WaitFor(^{ return c.toolbar.extensionButtons.count == 3; }, 5);
+      Check(c.toolbar.extensionButtons.count == 3, @"three robustness buttons on the strip");
+      // Rapid badge changes (the extension runs setInterval) while the model
+      // keeps announcing extension changes and the strip reloads.
+      NSDate* end = [NSDate dateWithTimeIntervalSinceNow:3];
+      NSUInteger rounds = 0;
+      NSMutableSet<NSString*>* texts = [NSMutableSet set];
+      while (end.timeIntervalSinceNow > 0) {
+        [NSNotificationCenter.defaultCenter
+            postNotificationName:XNBrowserModelExtensionsDidChangeNotification
+                          object:model];
+        for (XNExtensionAction* a in model.extensionActions) {
+          if (a.badgeText) [texts addObject:a.badgeText];
+          if (a.icon) (void)a.icon.TIFFRepresentation;  // Forces rendering.
+        }
+        ++rounds;
+        Spin(0.02);
+      }
+      Check(rounds > 20, [NSString stringWithFormat:@"survived %lu rapid change rounds "
+                                                    @"(%lu distinct badge texts)",
+                                                    (unsigned long)rounds,
+                                                    (unsigned long)texts.count]);
+      Check(texts.count > 1, @"the badge really changed during the burst");
+      spin = ExtensionNamed(model, kSpinExtensionName);
+      Check(spin.icon != nil && spin.icon.TIFFRepresentation.length > 0,
+            @"changing-badge extension: icon renders (no baked-in badge)");
+      NSButton* (^buttonFor)(NSString*) = ^NSButton*(NSString* name) {
+        for (NSButton* bb in c.toolbar.extensionButtons) {
+          if ([bb.toolTip isEqualToString:name]) return bb;
+        }
+        return nil;
+      };
+      NSButton* nb = buttonFor(kNoIconExtensionName);
+      Check(nb.image != nil && nb.image.size.width > 0 &&
+                nb.image.TIFFRepresentation.length > 0,
+            @"extension without an icon still shows an image on its button");
+      Check(ExtensionNamed(model, kNoIconExtensionName).badgeText.length == 0,
+            @"no-icon extension has no badge");
+      WaitFor(^{ return ExtensionNamed(model, kDisabledExtensionName).disabled; }, 5);
+      Check(ExtensionNamed(model, kDisabledExtensionName).disabled &&
+                !ExtensionNamed(model, kSpinExtensionName).disabled,
+            @"action.disable() shows as disabled, others enabled");
+      NSButton* db = buttonFor(kDisabledExtensionName);
+      NSButton* sb = buttonFor(kSpinExtensionName);
+      Check(db && sb && db.alphaValue < 0.7 && sb.alphaValue > 0.99,
+            @"disabled action is greyed out on the strip");
+      Check(db.image.TIFFRepresentation.length > 0, @"disabled action still has an icon");
+      Snapshot(w, @"09-extension-robust");
+      for (XNExtensionAction* a in model.extensionActions) {
+        if ([a.name hasPrefix:@"Xenon Robust"]) [model setExtensionAction:a pinned:NO];
+      }
+      Spin(0.3);
     }
   }
 
@@ -888,6 +984,127 @@ void RunToolbarScenarios(XenonWindow* xw) {
     Snapshot(list.window, @"10-downloads");
     [c.toolbar closePopover];
   }
+}
+
+// The command bar's icons are never placeholder swatches: real favicons when
+// Chromium has them, else the magnifyingglass / globe symbols.
+void CheckBarIcons(XNBrowserWindowController* c, NSString* label) {
+  NSArray<XNSuggestion*>* list = c.commandBar.suggestions;
+  BOOL ok = list.count > 0;
+  for (XNSuggestion* sug in list) {
+    BOOL good = sug.iconKind == XNSuggestionIconFavicon ||
+                (sug.iconKind == XNSuggestionIconSymbol &&
+                 ([sug.iconSymbol isEqualToString:@"magnifyingglass"] ||
+                  [sug.iconSymbol isEqualToString:@"globe"]));
+    if (!good) {
+      Note([NSString stringWithFormat:@"%@: bad icon kind %ld symbol %@ for '%@'", label,
+                                      (long)sug.iconKind, sug.iconSymbol, sug.title]);
+    }
+    ok &= good;
+    if (sug.kind == XNSuggestionKindSearch) {
+      ok &= sug.iconKind == XNSuggestionIconSymbol &&
+            [sug.iconSymbol isEqualToString:@"magnifyingglass"];
+    }
+  }
+  for (NSView* row in c.commandBar.rowViews) {
+    if (row.hidden) continue;
+    NSImageView* iv = [row valueForKey:@"icon"];
+    ok &= iv.image != nil;
+  }
+  Check(ok, [NSString stringWithFormat:@"%@: every row icon is a favicon or "
+                                       @"magnifyingglass / globe (no swatches)", label]);
+}
+
+XNSuggestion* SuggestionWithKind(XNBrowserWindowController* c,
+                                 XNSuggestionKind kind,
+                                 NSString* urlPart) {
+  for (XNSuggestion* sug in c.commandBar.suggestions) {
+    NSString* u = sug.tab ? sug.tab.url : sug.input;
+    if (sug.kind == kind && [u containsString:urlPart]) return sug;
+  }
+  return nil;
+}
+
+void RunIconScenarios(XenonWindow* xw) {
+  BrowserWindowInterface* b = xw->browser();
+  XNBrowserWindowController* c = xw->controller();
+  id<XNBrowserModelProtocol> model = c.model;
+  TabStripModel* strip = b->GetTabStripModel();
+  NSWindow* w = c.window;
+
+  Note(@"scenario: command bar / sidebar icons");
+  Check(XNTheme.symbolPlaceholders, @"Helium mode uses symbol placeholders");
+  // Typed search / URL with nothing known yet.
+  chrome::ExecuteCommand(b, IDC_NEW_TAB);
+  Spin(0.3);
+  TypeString(w, @"zzqx");
+  Spin(0.2);
+  CheckBarIcons(c, @"search text");
+  XNSuggestion* typed = SuggestionWithKind(c, XNSuggestionKindTyped, @"zzqx");
+  Check(typed && [typed.iconSymbol isEqualToString:@"magnifyingglass"],
+        @"typed search shows magnifyingglass");
+  c.commandBar.queryText = @"nosuchhost.invalid";
+  Spin(0.2);
+  typed = SuggestionWithKind(c, XNSuggestionKindTyped, @"nosuchhost.invalid");
+  Check(typed && [typed.iconSymbol isEqualToString:@"globe"],
+        @"typed URL without a favicon shows the globe");
+  CheckBarIcons(c, @"typed URL");
+  Snapshot(w, @"11-commandbar-symbols");
+  KeyPress(w, @"\x1b", 53);
+  Spin(0.3);
+
+  std::string fav = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+      kFaviconSwitch);
+  if (fav.empty()) {
+    Note(@"no --xenon-selftest-favicon-url; favicon rows skipped");
+    return;
+  }
+  NSString* favURL = base::SysUTF8ToNSString(fav);
+  NSString* favPath = base::SysUTF8ToNSString(GURL(fav).path());
+  [model navigateActiveTabTo:favURL];
+  WaitFor(^{ return ActiveURL(strip).find(fav) != std::string::npos && ActiveDoneLoading(strip); }, 15);
+  XNTab* tab = model.activeTab;
+  WaitFor(^{ return model.activeTab.favicon != nil; }, 10);
+  Check(model.activeTab.favicon != nil, @"active tab got the page's real favicon (FaviconDriver)");
+  // Sidebar row: favicon, not a swatch / placeholder.
+  Spin(0.5);
+  BOOL rowHasFavicon = NO;
+  for (XNSidebarTabRow* row in TabRows(c)) {
+    if (row.active) {
+      XNBoxView* box = [row valueForKey:@"favicon"];
+      rowHasFavicon = box.contentsImage != nil && box.fillColor == nil;
+    }
+  }
+  Check(rowHasFavicon, @"sidebar row shows the real favicon");
+  (void)tab;
+  // Let the history entry be recorded, then open the bar with no text:
+  // history rows look the favicon up by page URL (FaviconService).
+  Spin(1.0);
+  chrome::ExecuteCommand(b, IDC_NEW_TAB);
+  Spin(0.3);
+  Check(SuggestionWithKind(c, XNSuggestionKindHistory, favPath) != nil ||
+            SuggestionWithKind(c, XNSuggestionKindSwitchTab, favPath) != nil,
+        @"fav page is suggested (history or open tab)");
+  WaitFor(^{
+    XNSuggestion* h = SuggestionWithKind(c, XNSuggestionKindHistory, favPath)
+                          ?: SuggestionWithKind(c, XNSuggestionKindSwitchTab, favPath);
+    return h.iconKind == XNSuggestionIconFavicon;
+  }, 8);
+  XNSuggestion* h = SuggestionWithKind(c, XNSuggestionKindHistory, favPath)
+                        ?: SuggestionWithKind(c, XNSuggestionKindSwitchTab, favPath);
+  Check(h.iconKind == XNSuggestionIconFavicon,
+        [NSString stringWithFormat:@"history row shows the real favicon (kind %ld)",
+                                   (long)h.iconKind]);
+  CheckBarIcons(c, @"empty query");
+  Snapshot(w, @"12-commandbar-favicons");
+  // "Switch to Tab" row: the tab's current favicon.
+  c.commandBar.queryText = favPath;
+  Spin(0.3);
+  XNSuggestion* sw = SuggestionWithKind(c, XNSuggestionKindSwitchTab, favPath);
+  Check(sw && sw.iconKind == XNSuggestionIconFavicon, @"Switch to Tab row shows the tab's favicon");
+  CheckBarIcons(c, @"query matching the tab");
+  KeyPress(w, @"\x1b", 53);
+  Spin(0.3);
 }
 
 void RunSelfTest() {
@@ -1376,6 +1593,8 @@ void RunSelfTest() {
     Check(c.sidebar.window == w && TabRows(c).count == 1,
           @"first window still intact");
   }
+
+  RunIconScenarios(xw);
 
   Check(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier !=
             getpid(),

@@ -27,7 +27,17 @@ typedef NS_ENUM(NSInteger, XNSuggestionKind) {
   XNSuggestionKindSearch,
 };
 
+// What a row shows as its icon (set by the row; test hook).
+typedef NS_ENUM(NSInteger, XNSuggestionIconKind) {
+  XNSuggestionIconNone,
+  XNSuggestionIconFavicon,  // The page's real favicon.
+  XNSuggestionIconSymbol,   // SF Symbol, see |iconSymbol|.
+  XNSuggestionIconSwatch,   // Mock-only colour swatch.
+};
+
 @interface XNSuggestion : NSObject
+@property(nonatomic) XNSuggestionIconKind iconKind;
+@property(nonatomic, copy, nullable) NSString* iconSymbol;
 @property(nonatomic) XNSuggestionKind kind;
 @property(nonatomic, copy) NSString* title;
 @property(nonatomic, copy) NSString* subtitle;

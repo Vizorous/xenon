@@ -85,15 +85,24 @@ class XenonIconFactoryHolder
   XenonIconFactoryHolder(const extensions::Extension* extension,
                          extensions::ExtensionAction* action,
                          base::RepeatingClosure on_update)
-      : factory_(extension, action, this), on_update_(std::move(on_update)) {}
+      : extension_(extension),
+        action_(action),
+        factory_(extension, action, this),
+        on_update_(std::move(on_update)) {}
   ~XenonIconFactoryHolder() override = default;
 
   // extensions::ExtensionActionIconFactory::Observer:
   void OnIconUpdated() override { on_update_.Run(); }
 
   gfx::Image GetIcon(int tab_id) { return factory_.GetIcon(tab_id); }
+  bool Matches(const extensions::Extension* extension,
+               const extensions::ExtensionAction* action) const {
+    return extension_ == extension && action_ == action;
+  }
 
  private:
+  raw_ptr<const extensions::Extension, DanglingUntriaged> extension_;
+  raw_ptr<const extensions::ExtensionAction, DanglingUntriaged> action_;
   extensions::ExtensionActionIconFactory factory_;
   base::RepeatingClosure on_update_;
 };
@@ -371,64 +380,81 @@ void ChromiumServices::OnToolbarActionsModelShutdown() {
 NSArray<XNExtensionAction*>* ChromiumServices::ExtensionActions() {
   NSMutableArray<XNExtensionAction*>* pinned = [NSMutableArray array];
   NSMutableArray<XNExtensionAction*>* rest = [NSMutableArray array];
-  if (!actions_model_) {
+  if (!actions_model_ || !browser_) {
     return pinned;
   }
+  TabStripModel* tab_strip = browser_->GetTabStripModel();
   content::WebContents* contents =
-      browser_->GetTabStripModel()->GetActiveWebContents();
+      tab_strip ? tab_strip->GetActiveWebContents() : nullptr;
   auto make = [&](const std::string& id) -> XNExtensionAction* {
     auto it = action_view_models_.find(id);
-    if (it == action_view_models_.end()) {
+    if (it == action_view_models_.end() || !it->second) {
       return nil;
     }
     ExtensionActionViewModel* vm = it->second.get();
+    // Unloaded / not enabled any more (the notification and this call are
+    // separated by a dispatch_async): not listed.
+    const extensions::Extension* extension = vm->GetExtension();
+    if (!extension) {
+      icon_factories_.erase(id);
+      return nil;
+    }
     XNExtensionAction* action = [[XNExtensionAction alloc] init];
     action.identifier = base::SysUTF8ToNSString(id);
     action.name = base::SysUTF16ToNSString(vm->GetActionName());
     action.pinned = actions_model_->IsActionPinned(id);
-    if (contents) {
-      // The icon without Chromium's baked-in badge (Xenon draws its own,
-      // from the action's badge text and colours).
-      const extensions::Extension* extension = vm->GetExtension();
-      extensions::ExtensionAction* ext_action =
-          extension ? extensions::ExtensionActionManager::Get(
-                          browser_->GetProfile())
-                          ->GetExtensionAction(*extension)
-                    : nullptr;
-      if (ext_action) {
-        extensions::ExtensionAction::TabID tab_id =
-            sessions::SessionTabHelper::IdForTab(contents).id();
-        std::unique_ptr<XenonIconFactoryHolder>& holder = icon_factories_[id];
-        if (!holder) {
-          holder = std::make_unique<XenonIconFactoryHolder>(
-              extension, ext_action,
-              base::BindRepeating(&ChromiumServices::ExtensionsChanged,
-                                  weak_factory_.GetWeakPtr()));
-        }
-        gfx::ImageSkia skia = holder->GetIcon(tab_id).AsImageSkia();
-        if (!skia.isNull()) {
-          skia.EnsureRepsForSupportedScales();
-          action.icon = gfx::Image(skia).ToNSImage();
-        }
-        std::string text = ext_action->GetDisplayBadgeText(tab_id);
-        if (!text.empty()) {
-          // As Chromium: a transparent background / text colour means the
-          // default background and a maximum-contrast text colour.
-          SkColor bg = ext_action->GetBadgeBackgroundColor(tab_id);
-          SkColor fg = ext_action->GetBadgeTextColor(tab_id);
-          if (SkColorGetA(bg) == SK_AlphaTRANSPARENT) {
-            bg = contents->GetColorProvider().GetColor(
-                kColorExtensionIconBadgeBackgroundDefault);
-          }
-          bg = SkColorSetA(bg, SK_AlphaOPAQUE);
-          if (SkColorGetA(fg) == SK_AlphaTRANSPARENT) {
-            fg = color_utils::GetColorWithMaxContrast(bg);
-          }
-          action.badgeText = base::SysUTF8ToNSString(text);
-          action.badgeBackgroundColor = skia::SkColorToSRGBNSColor(bg);
-          action.badgeTextColor = skia::SkColorToSRGBNSColor(fg);
-        }
+    if (!contents) {
+      return action;
+    }
+    action.disabled = !vm->IsEnabled(contents);
+    // The icon without Chromium's baked-in badge (Xenon draws its own, from
+    // the action's badge text and colours). Never IconWithBadgeImageSource.
+    extensions::ExtensionAction* ext_action =
+        extensions::ExtensionActionManager::Get(browser_->GetProfile())
+            ->GetExtensionAction(*extension);
+    if (!ext_action) {
+      return action;
+    }
+    // -1 (no tab id) is the action's default tab id: its default state.
+    int tab_id = sessions::SessionTabHelper::IdForTab(contents).id();
+    if (tab_id < 0) {
+      tab_id = extensions::ExtensionAction::kDefaultTabId;
+    }
+    std::unique_ptr<XenonIconFactoryHolder>& holder = icon_factories_[id];
+    if (holder && !holder->Matches(extension, ext_action)) {
+      holder.reset();  // The extension was reloaded.
+    }
+    if (!holder) {
+      holder = std::make_unique<XenonIconFactoryHolder>(
+          extension, ext_action,
+          base::BindRepeating(&ChromiumServices::ExtensionsChanged,
+                              weak_factory_.GetWeakPtr()));
+    }
+    gfx::Image icon = holder->GetIcon(tab_id);
+    if (!icon.IsEmpty()) {
+      gfx::ImageSkia skia = icon.AsImageSkia();
+      if (!skia.isNull()) {
+        skia.EnsureRepsForSupportedScales();
+        action.icon = gfx::Image(skia).ToNSImage();
       }
+    }
+    std::string text = ext_action->GetDisplayBadgeText(tab_id);
+    if (!text.empty()) {
+      // As Chromium: a transparent background / text colour means the
+      // default background and a maximum-contrast text colour.
+      SkColor bg = ext_action->GetBadgeBackgroundColor(tab_id);
+      SkColor fg = ext_action->GetBadgeTextColor(tab_id);
+      if (SkColorGetA(bg) == SK_AlphaTRANSPARENT) {
+        bg = contents->GetColorProvider().GetColor(
+            kColorExtensionIconBadgeBackgroundDefault);
+      }
+      bg = SkColorSetA(bg, SK_AlphaOPAQUE);
+      if (SkColorGetA(fg) == SK_AlphaTRANSPARENT) {
+        fg = color_utils::GetColorWithMaxContrast(bg);
+      }
+      action.badgeText = base::SysUTF8ToNSString(text);
+      action.badgeBackgroundColor = skia::SkColorToSRGBNSColor(bg);
+      action.badgeTextColor = skia::SkColorToSRGBNSColor(fg);
     }
     return action;
   };

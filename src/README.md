@@ -235,6 +235,14 @@ Bridge sources (only in the GN target `chromium/`, never in standalone):
       --xenon-selftest-download-url=http://127.0.0.1:8765/xenon-test.bin about:blank
     grep XENON-SELFTEST /tmp/xenon-selftest.log
 
+Extra scenarios use more fixtures (all optional): extensions
+`/tmp/xenon-test-ext-{badge,spin,noicon,disabled}` (changing badge, no icon,
+`action.disable()`; add them to `--load-extension`) and
+`--xenon-selftest-favicon-url=http://127.0.0.1:8765/fav.html` (a page with a
+`<link rel=icon>`, served from the same /tmp/xenon-dl server). In Helium mode
+(`XNTheme.symbolPlaceholders`) a missing favicon is a neutral globe, search
+is `magnifyingglass`, never a coloured swatch.
+
 Checks real state (TabStripModel count / active index / order, WebContents
 URL / title): layout (page rect = hole, traffic lights), hit testing, page
 click + wheel scroll (page title records them), Cmd+T / Cmd+L command bar,

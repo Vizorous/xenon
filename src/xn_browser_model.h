@@ -54,6 +54,8 @@ typedef NS_ENUM(NSInteger, XNSecurityState) {
 @property(nonatomic, strong, nullable) NSColor* badgeBackgroundColor;
 // Pinned actions get a toolbar button (at most kXNMaxToolbarExtensions).
 @property(nonatomic) BOOL pinned;
+// The action is disabled on the active tab (greyed out, as in Chromium).
+@property(nonatomic) BOOL disabled;
 @end
 
 typedef NS_ENUM(NSInteger, XNDownloadState) {
@@ -237,6 +239,15 @@ NSColor* XNFaviconColorForURL(NSString* url);
 - (void)setExtensionAction:(XNExtensionAction*)action pinned:(BOOL)pinned;
 // "Manage Extensions": opens chrome://extensions in a new tab.
 - (void)openExtensionsPage;
+
+@optional
+// Favicon of the page at |url| (history, typed URL, favorites), looked up in
+// Chromium's favicon database. Returns the cached image right away, or nil;
+// when nil, |completion| (main thread, may be skipped when nothing is found)
+// delivers it later. Not implemented by the mock.
+- (nullable NSImage*)faviconForPageURL:(NSString*)url
+                            completion:(nullable void (^)(NSImage* image))completion;
+@required
 
 // Recent downloads, newest first.
 @property(nonatomic, readonly) NSArray<XNDownloadItem*>* downloads;
