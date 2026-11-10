@@ -1217,7 +1217,9 @@ void RunAutocompleteScenarios(XenonWindow* xw) {
     return base::SysUTF8ToNSString(u.spec());
   };
   // Seed history: typed navigations of the active tab.
-  for (const char* name : {"pangolin", "narwhal", "quokka"}) {
+  // Typed twice: Chromium only inline-completes URLs with typed_count > 1
+  // (or 4+ visits), so a single typed visit never completes.
+  for (const char* name : {"pangolin", "narwhal", "pangolin", "narwhal", "quokka"}) {
     GURL u = page(name);
     [model navigateActiveTabTo:spec(u)];
     WaitFor(^{ return ActiveURL(strip) == u.spec() && ActiveDoneLoading(strip); }, 10);
