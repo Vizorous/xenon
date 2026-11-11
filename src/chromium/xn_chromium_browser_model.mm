@@ -19,6 +19,7 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
 #include "base/callback_list.h"
+#include "base/command_line.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/tab_list/tab_removed_reason.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -234,6 +235,10 @@ class XNTabStripObserver : public TabStripModelObserver {
   NSMutableArray<XNTab*>* _archivedTabs;
   NSMutableArray<XNHistoryEntry*>* _history;
   NSTimer* _archiveTimer;
+  // `--archive-after=<seconds>`: wins over the persisted value for this run;
+  // never written to defaults.
+  BOOL _hasArchiveOverride;
+  NSTimeInterval _archiveOverride;
   BOOL _updatePending;
   BOOL _stripSyncPending;
   BOOL _stateChangePending;
@@ -308,6 +313,14 @@ class XNTabStripObserver : public TabStripModelObserver {
     if (browserView) {
       _services = std::make_unique<xenon::ChromiumServices>(
           browser, browserView, std::move(callbacks));
+    }
+    {
+      const base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
+      if (cl->HasSwitch("archive-after")) {
+        _archiveOverride = [base::SysUTF8ToNSString(
+            cl->GetSwitchValueASCII("archive-after")) doubleValue];
+        _hasArchiveOverride = YES;
+      }
     }
     _archiveTimer = [NSTimer
         scheduledTimerWithTimeInterval:kArchiveCheckSeconds
@@ -1600,12 +1613,16 @@ class XNTabStripObserver : public TabStripModelObserver {
 }
 
 - (NSTimeInterval)archiveInterval {
+  if (_hasArchiveOverride) {
+    return _archiveOverride;
+  }
   NSNumber* stored = [NSUserDefaults.standardUserDefaults
       objectForKey:kArchiveIntervalDefaultsKey];
   return stored ? stored.doubleValue : XNArchiveIntervalDefault;
 }
 
 - (void)setArchiveInterval:(NSTimeInterval)interval {
+  _hasArchiveOverride = NO;
   [NSUserDefaults.standardUserDefaults setDouble:std::max(0.0, interval)
                                           forKey:kArchiveIntervalDefaultsKey];
 }

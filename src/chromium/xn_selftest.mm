@@ -102,7 +102,7 @@ int g_count = 0;
 int g_failures = 0;
 NSString* g_out_dir = @"/tmp/xenon-selftest";
 // `--xenon-selftest=<scenario>`: persist-1 / persist-2 / favorites /
-// windows / app / ubo / fullscreen run only that scenario (empty: the full
+// windows / app / ubo / archive / fullscreen run only that scenario (empty: the full
 // self-test).
 std::string g_scenario;
 NSDate* g_start = nil;
@@ -3415,6 +3415,47 @@ void RunApp() {
   Snapshot(WindowOf(app), @"win-05-app");
 }
 
+// `--xenon-selftest=archive --archive-after=5`: the switch overrides the
+// archive interval for this run only (defaults stay untouched).
+void RunArchive() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: archive (--archive-after=5)");
+  ResetXenon(e);
+  NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+  id before = [d objectForKey:@"XNArchiveInterval"];
+  id<XNBrowserModelProtocol> model = e.model;
+  Check(model.archiveInterval == 5, @"--archive-after=5 sets the interval");
+  XNTab* stale = OpenPage(e, @"ArcStale", @"lightyellow");
+  XNTab* pinned = OpenPage(e, @"ArcPinned", @"thistle");
+  PinTab(e, pinned);
+  XNTab* fresh = OpenPage(e, @"ArcFresh", @"honeydew");
+  XNTab* active = OpenPage(e, @"ArcActive", @"white");
+  NSDate* old = [NSDate dateWithTimeIntervalSinceNow:-60];
+  stale.lastActiveDate = old;
+  pinned.lastActiveDate = old;
+  active.lastActiveDate = old;  // active tab is never archived
+  fresh.lastActiveDate = [NSDate date];
+  [model archiveInactiveTabs];
+  Spin(0.5);
+  XNSpace* cur = model.currentSpace;
+  Check(!TabTitled(cur, @"ArcStale"), @"inactive unpinned tab archived");
+  Check(TabTitled(cur, @"ArcPinned") != nil, @"pinned tab stays");
+  Check(TabTitled(cur, @"ArcActive") != nil, @"active tab stays");
+  Check(TabTitled(cur, @"ArcFresh") != nil, @"recently used tab stays");
+  bool inArchive = false;
+  for (XNTab* t in model.archivedTabs) {
+    inArchive |= [t.title isEqualToString:@"ArcStale"];
+  }
+  Check(inArchive, @"archived tab is in Recently Archived");
+  id after = [d objectForKey:@"XNArchiveInterval"];
+  Check((before == nil && after == nil) || [before isEqual:after],
+        @"persisted archive interval unchanged");
+  Check(model.archiveInterval == 5, @"override still active");
+}
+
 void RunScenario() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
   [NSFileManager.defaultManager createDirectoryAtPath:g_out_dir
@@ -3433,6 +3474,8 @@ void RunScenario() {
     RunApp();
   } else if (g_scenario == "ubo") {
     RunUbo();
+  } else if (g_scenario == "archive") {
+    RunArchive();
   } else if (g_scenario == "fullscreen") {
     Env e;
     if (MakeEnv(&e)) {
@@ -3495,7 +3538,7 @@ void MaybeStartSelfTest() {
   std::string out = cl->GetSwitchValueASCII(kSwitch);
   if (out == "persist-1" || out == "persist-2" ||
       out == "favorites" || out == "windows" || out == "app" ||
-      out == "fullscreen" || out == "ubo") {
+      out == "fullscreen" || out == "ubo" || out == "archive") {
     g_scenario = out;
   } else if (!out.empty()) {
     g_out_dir = base::SysUTF8ToNSString(out);
