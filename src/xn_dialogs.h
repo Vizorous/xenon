@@ -39,6 +39,21 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)anchorBelowRect:(NSRect)anchorRect;
 @end
 
+// Accessory view of the "New Space" alert: a 220pt name field and a compact
+// emoji field, laid out with plain frames (a stack view without a width
+// constraint collapsed the name field to ~20pt). Factored out of the modal so
+// tests can check the layout and the result mapping.
+@interface XNNewSpaceForm : NSView
+- (instancetype)initWithDefaultEmoji:(NSString*)defaultEmoji
+                   placeholderName:(NSString*)placeholder;
+@property(nonatomic, readonly) NSTextField* nameField;
+@property(nonatomic, readonly) NSTextField* emojiField;
+// Typed name, or the placeholder when empty.
+@property(nonatomic, readonly) NSString* resolvedName;
+// First grapheme cluster of the emoji field, or the default when empty.
+@property(nonatomic, readonly) NSString* resolvedEmoji;
+@end
+
 @interface XNControlsGalleryWindowController : NSWindowController
 + (instancetype)sharedController;
 @end

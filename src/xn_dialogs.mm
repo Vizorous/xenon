@@ -254,6 +254,47 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
 
 #pragma mark - XNControlsGalleryWindowController
 
+@implementation XNNewSpaceForm {
+  NSString* _defaultEmoji;
+}
+
+- (instancetype)initWithDefaultEmoji:(NSString*)defaultEmoji
+                   placeholderName:(NSString*)placeholder {
+  constexpr CGFloat kNameWidth = 220, kEmojiWidth = 48, kGap = 8, kHeight = 24;
+  self = [super initWithFrame:NSMakeRect(0, 0, kNameWidth + kGap + kEmojiWidth,
+                                         kHeight)];
+  if (self) {
+    _defaultEmoji = [defaultEmoji copy];
+    _nameField = [NSTextField textFieldWithString:@""];
+    _nameField.placeholderString = placeholder;
+    _nameField.frame = NSMakeRect(0, 0, kNameWidth, kHeight);
+    _emojiField = [NSTextField textFieldWithString:defaultEmoji];
+    _emojiField.alignment = NSTextAlignmentCenter;
+    _emojiField.font = [NSFont systemFontOfSize:16];
+    _emojiField.toolTip = @"Emoji";
+    _emojiField.frame =
+        NSMakeRect(kNameWidth + kGap, 0, kEmojiWidth, kHeight);
+    [self addSubview:_nameField];
+    [self addSubview:_emojiField];
+  }
+  return self;
+}
+
+- (NSString*)resolvedName {
+  return _nameField.stringValue.length ? _nameField.stringValue
+                                       : _nameField.placeholderString;
+}
+
+- (NSString*)resolvedEmoji {
+  NSString* s = _emojiField.stringValue;
+  if (!s.length) {
+    return _defaultEmoji;
+  }
+  return [s substringWithRange:[s rangeOfComposedCharacterSequenceAtIndex:0]];
+}
+
+@end
+
 @implementation XNControlsGalleryWindowController
 
 + (instancetype)sharedController {

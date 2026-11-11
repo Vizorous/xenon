@@ -1000,35 +1000,20 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   alert.informativeText = @"Pick an emoji and give the space a name.";
   [alert addButtonWithTitle:@"Create"];
   [alert addButtonWithTitle:@"Cancel"];
-  NSTextField* emoji = [NSTextField textFieldWithString:defaultEmoji];
-  emoji.alignment = NSTextAlignmentCenter;
-  emoji.font = [NSFont systemFontOfSize:16];
-  emoji.toolTip = @"Emoji";
-  NSTextField* name = [NSTextField textFieldWithString:@""];
-  name.placeholderString =
-      [NSString stringWithFormat:@"Space %lu", _model.spaces.count + 1];
-  NSStackView* fields = [NSStackView stackViewWithViews:@[ emoji, name ]];
-  fields.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-  fields.spacing = 8;
-  fields.frame = NSMakeRect(0, 0, 220, 24);
-  [emoji.widthAnchor constraintEqualToConstant:44].active = YES;
-  alert.accessoryView = fields;
-  alert.window.initialFirstResponder = name;
+  XNNewSpaceForm* form = [[XNNewSpaceForm alloc]
+      initWithDefaultEmoji:defaultEmoji
+           placeholderName:[NSString stringWithFormat:@"Space %lu",
+                                                      _model.spaces.count + 1]];
+  alert.accessoryView = form;
+  alert.window.initialFirstResponder = form.nameField;
   __weak XNBrowserWindowController* weakSelf = self;
   [alert beginSheetModalForWindow:self.window
                 completionHandler:^(NSModalResponse response) {
                   if (response != NSAlertFirstButtonReturn) {
                     return;
                   }
-                  NSString* title = name.stringValue.length
-                                        ? name.stringValue
-                                        : name.placeholderString;
-                  // Keep only the first character (grapheme cluster).
-                  NSString* chosen = emoji.stringValue;
-                  chosen = chosen.length ? [chosen substringWithRange:
-                                                       [chosen rangeOfComposedCharacterSequenceAtIndex:0]]
-                                         : defaultEmoji;
-                  [weakSelf.model addSpaceNamed:title emoji:chosen];
+                  [weakSelf.model addSpaceNamed:form.resolvedName
+                                emoji:form.resolvedEmoji];
                   [weakSelf.toolbar.omnibox beginEditing];
                 }];
 }

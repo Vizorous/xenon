@@ -18,6 +18,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
@@ -774,6 +775,39 @@ void TestCommandBar(void) {
   [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
   XNCommandBar.suppressDictationForTesting = NO;
   Dispose(c);
+}
+
+void TestNewSpaceForm(void) {
+  XNNewSpaceForm* form = [[XNNewSpaceForm alloc] initWithDefaultEmoji:@"🚀"
+                                                      placeholderName:@"Space 2"];
+  // Lay it out inside a real NSAlert, as newSpace: does.
+  NSAlert* alert = [[NSAlert alloc] init];
+  alert.messageText = @"New Space";
+  [alert addButtonWithTitle:@"Create"];
+  [alert addButtonWithTitle:@"Cancel"];
+  alert.accessoryView = form;
+  [alert layout];
+  [form layoutSubtreeIfNeeded];
+  Check(NSWidth(form.nameField.frame) >= 200,
+        [NSString stringWithFormat:@"new space: name field >=200pt (%.0f)",
+                                   NSWidth(form.nameField.frame)]);
+  Check(NSWidth(form.emojiField.frame) >= 32 &&
+            NSWidth(form.emojiField.frame) <= 64,
+        @"new space: emoji field compact");
+  Check(NSMaxX(form.emojiField.frame) <= NSWidth(form.bounds) + 0.5 &&
+            NSMinX(form.emojiField.frame) >= NSMaxX(form.nameField.frame),
+        @"new space: fields do not overlap and fit the form");
+  Check([form.resolvedName isEqual:@"Space 2"] &&
+            [form.resolvedEmoji isEqual:@"🚀"],
+        @"new space: untouched form gives placeholder and default emoji");
+  form.nameField.stringValue = @"XN Test";
+  form.emojiField.stringValue = @"🧪";
+  Check([form.resolvedName isEqual:@"XN Test"] &&
+            [form.resolvedEmoji isEqual:@"🧪"],
+        @"new space: typed name and emoji map exactly");
+  form.emojiField.stringValue = @"🧪🚀x";
+  Check([form.resolvedEmoji isEqual:@"🧪"],
+        @"new space: only first emoji kept");
 }
 
 void TestGearMenu(void) {
@@ -2929,6 +2963,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestTabClickPinSpace);
   XN_RUN(TestNewTabTypeClose);
   XN_RUN(TestCommandBar);
+  XN_RUN(TestNewSpaceForm);
   XN_RUN(TestGearMenu);
   XN_RUN(TestHoverAfterScroll);
   XN_RUN(TestFadingAndSwitcher);
