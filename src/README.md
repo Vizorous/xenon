@@ -62,6 +62,32 @@ Run `pkill -x Xenon` before running anything.
 - Pinned tabs scroll with everything else: pinned rows, the separator,
   "+ New Tab" and unpinned tabs share one scroll view. Pinned only means
   "never auto-archived" (Arc model), not "locked in place".
+- Virtualised tab list: each space page's list is one view-based `NSTableView`
+  (`XNTabList` / `XNTabTable` in xn_sidebar_view.mm), so only the visible rows
+  have views (200 tabs = about 18 row views). Row kinds: pinned tab, separator
+  (1pt rule, 12pt above / below), "+ New Tab", tab (`XNListItem`). Row
+  height 34, `intercellSpacing` (20, 4): AppKit insets cells by half of it, so
+  the 10pt side padding and the 4pt gap come from the table; the 2pt of gap
+  above the first cell is hidden by a clipping container, so the first cell is
+  flush with the list top as before. `XNSidebarTabRow` is recycled through
+  `makeViewWithIdentifier:` + `-prepareForReuse` (a reused row starts
+  unhovered, unpressed, unglassed unless active; `-configureWithTab:active:`
+  re-targets it without a fade). Model changes diff a row-identity snapshot:
+  removes, then moves (the longest in-order run stays), then inserts, in one
+  `beginUpdates` / `endUpdates` (instant: zero-duration animation group;
+  animated only for the pinned collapse: fade + slide, active pinned row
+  stays). A selection or content change touches only the visible row views
+  (`active` toggle with the glass fade, `updateFromTab`), never reloads;
+  `reloadData` runs once, for the first population. The table never selects
+  and never takes focus. Click, close X, middle click and the context menu
+  resolve the tab from the row view's current tab through the model at click
+  time (rows are recycled, nothing captures an index). The swipe neighbour
+  page is a second `XNTabList` (same widths and insets). Favicons use the
+  existing in-memory images; `viewForRow` never decodes. Drag-to-reorder reads
+  geometry from `rectOfRow:` (so gaps exist for scrolled-out rows) and
+  auto-scrolls the clip view; it does not use the table's own drag and drop.
+  Tests: `TestTabListTable` (standalone) checks view counts, in-place
+  selection, diffs, reuse and drag in a scrolled table.
 - Auto-archive: unpinned, non-active tabs idle for longer than the archive
   interval (Settings: 12 hours default, 24 hours, 7 days, 30 days, Never;
   `--archive-after=<seconds>` overrides it for testing) are closed by a

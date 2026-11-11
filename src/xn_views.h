@@ -46,6 +46,10 @@ typedef NS_ENUM(NSInteger, XNPressStyle) {
 // Ends the current click without firing |onClick|: the press springs back
 // and the coming mouse-up is ignored (a drag took the gesture over).
 - (void)cancelMouseTracking;
+// Back to a neutral interaction state without animating or calling back:
+// not hovered, not pressed (scale and glass bloom dropped). For views reused
+// by a table (`-prepareForReuse`).
+- (void)resetInteractionState;
 // Subclass hook, called in the same CATransaction as the press animation.
 - (void)pressShownDidChange:(BOOL)shown;
 // View scaled by the press effect; nil = the box itself.
@@ -97,6 +101,9 @@ BOOL XNLiquidGlassAvailable(void);
 // Fades the (already selected) highlight in over 0.2s; setSelected: alone
 // fades only when toggled on a live view.
 - (void)fadeInSelection;
+// Sets |selected| and its glass / fill state at once, with no fade, whether
+// or not the view is in a window (reused table rows).
+- (void)setSelectedImmediately:(BOOL)selected;
 // Glass blooms in with the press (same transaction, duration and curve as
 // the scale); a cancelled press fades it out again unless selected.
 @property(nonatomic) BOOL glassOnPress;

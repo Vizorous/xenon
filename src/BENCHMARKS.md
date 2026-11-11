@@ -77,10 +77,31 @@ and `setFont:` / `setTextColor:` are no-ops for equal values.
 
 (Before: tabs titled `about:blank`; after: unique titles, a harder case. Stock was 4.9 / 6.3 s for the two sets.)
 
+## Virtualised sidebar list (NSTableView): before / after
+
+The tab list is now one view-based `NSTableView` per space page (see README, "Virtualised tab list"). Same
+dev build, Xenon only, 2 runs of `--xenon-selftest=bench` (phases `load,switch,sidebar`), run back to back
+on the same machine. The machine was busy with other work during both runs (startup was 2-3x slower than in
+the table above), so compare the two columns, not against the older table.
+
+| 200 tabs, Xenon | before (stack views) | after (table) | target |
+|---|---|---|---|
+| add all tabs (ms total) | 32086 / 33660 | 26817 / 30282 | <= 8000: **not met** |
+| window relayout (median / p90 ms) | 78.3 / 108.4 | 45.9 / 59.2 | <= 18: **not met** (-41%) |
+| sidebar scroll frame (median / p90 ms) | 55.5 / 63.7 | 14.9 / 19.7 | <= 8: **not met** (-73%) |
+| browser RSS, 200 tabs (MB) | 715 / 970 | 941 / 950 | lower: **not seen** (noise, see below) |
+| browser RSS, 30 tabs (MB) | 416 | 418 | |
+| row views alive at 200 tabs | 200 | 18 | |
+
+Why the rest is not met: a `sample` of the add loop shows the main thread inside Chromium
+(`TabStripModel::AddTab`, `BrowserView::OnActiveTabChanged`, WebContents attach / show), not in the sidebar;
+the sidebar now only diffs 200 identities and inserts one row. RSS at 200 tabs is dominated by 200 web contents
+in the browser process; the sidebar's row views were a small part of it, and run-to-run spread (715 vs 970 in
+the "before" runs) is larger than the difference. Relayout and scroll still include Chromium's layout of the
+window. Re-measure on a quiet machine before quoting absolute numbers.
+
 ## Open issues (not fixed)
 
-- Adding a tab with 200 rows still costs about 90 ms: `-[XNSidebarView reload]` walks all rows
-  (`updateFromTab`, `syncStack`, which also scans `superview.constraints` per view, O(n^2) when the list changes)
-  and the NSStackView relayouts everything. A real fix is a virtualised / diffing list: not small.
-- Sidebar scroll at 200 rows is about 29 ms per frame (programmatic, includes layout); likely Auto Layout again.
+- (Fixed by the NSTableView list, see the section above: sidebar cost per added tab is now small; the remaining
+  per-tab cost is Chromium's tab strip / WebContents work.)
 - Public-site loads not measured (no network here). `xn_bench.sh` takes `PUBLIC=url1,url2,url3`.

@@ -140,6 +140,26 @@ XNBoxView* XNVerticalRule(CGFloat height, NSColor* color) {
   [self setPressShown:NO];
 }
 
+- (void)resetInteractionState {
+  _mouseDownInside = NO;
+  _hovered = NO;
+  if (_pressShown) {
+    _pressShown = NO;
+    NSView* target = _pressScaleView ?: self;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [target.layer removeAnimationForKey:@"xn.press"];
+    target.layer.transform = CATransform3DIdentity;
+    [CATransaction commit];
+  }
+  self.needsDisplay = YES;
+}
+
+- (void)prepareForReuse {
+  [super prepareForReuse];
+  [self resetInteractionState];
+}
+
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
     self.wantsLayer = YES;
@@ -536,6 +556,32 @@ static float XNShownOpacity(CALayer* layer) {
   } else if (!_selected) {
     [self fadeOutGlassWithDuration:d];
   }
+}
+
+- (void)resetInteractionState {
+  [super resetInteractionState];
+  if (_glassPressed) {
+    _glassPressed = NO;
+  }
+  [_glass.layer removeAnimationForKey:@"xn.fade"];
+  [self.layer removeAnimationForKey:@"xn.selfade"];
+}
+
+- (void)setSelectedImmediately:(BOOL)selected {
+  _selected = selected;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  if (selected) {
+    [self ensureGlass];
+  }
+  _glass.hidden = !selected;
+  if (_glass) {
+    _glass.wantsLayer = YES;
+    [_glass.layer removeAnimationForKey:@"xn.fade"];
+    _glass.layer.opacity = 1;
+  }
+  [CATransaction commit];
+  self.needsDisplay = YES;
 }
 
 - (void)setSelected:(BOOL)selected {

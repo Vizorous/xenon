@@ -26,6 +26,11 @@ extern const CGFloat kXNSidebarWidth;  // 248
 @interface XNSidebarTabRow : XNSelectableBoxView
 - (instancetype)initWithTab:(XNTab*)tab active:(BOOL)active;
 @property(nonatomic, readonly) XNTab* tab;
+// Table reuse: the row is positioned by its table (no Auto Layout height),
+// and a recycled row is re-pointed at another tab, clean (unhovered,
+// unpressed, no glass unless |active|, no ghost).
+- (void)useFrameLayout;
+- (void)configureWithTab:(XNTab*)tab active:(BOOL)active;
 @property(nonatomic) BOOL active;
 @property(nonatomic, copy, nullable) void (^onSelect)(void);
 @property(nonatomic, copy, nullable) void (^onClose)(void);
@@ -118,6 +123,17 @@ extern const CGFloat kXNSidebarWidth;  // 248
 @property(nonatomic, readonly) NSInteger tabDragFavoriteIndex;
 // A favorite tile is being dragged (reorder within the favorites).
 @property(nonatomic, readonly) BOOL favoriteDragActive;
+// The tab list is one virtualised NSTableView (pinned rows, separator,
+// "+ New Tab" and tabs scroll together). Only visible rows have views.
+@property(nonatomic, readonly) NSTableView* tabListTable;
+@property(nonatomic, readonly) NSScrollView* tabListScrollView;
+// Row views allocated / viewForRow calls / full reloads of the live table
+// (tests: diffs must not recreate or reload unaffected rows).
+@property(nonatomic, readonly) NSUInteger tabListRowViewsCreated;
+@property(nonatomic, readonly) NSUInteger tabListViewForRowCalls;
+@property(nonatomic, readonly) NSUInteger tabListReloadCount;
+// The visible row view of |tab| in the current space (nil = scrolled out).
+- (nullable XNSidebarTabRow*)visibleRowForTab:(XNTab*)tab;
 // Right-click menus (tests): a favorite tile / a tab row of the current space.
 - (NSMenu*)contextMenuForFavorite:(XNTab*)favorite;
 - (NSMenu*)contextMenuForTabAtIndex:(NSInteger)index;

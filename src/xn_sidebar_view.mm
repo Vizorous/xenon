@@ -5,7 +5,9 @@
 
 #import <QuartzCore/QuartzCore.h>
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
@@ -86,6 +88,7 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   XNFadingLabel* _title;
   XNIconButton* _close;
   NSLayoutConstraint* _titleTrailing;
+  NSLayoutConstraint* _heightConstraint;
   NSPoint _dragStart;
   BOOL _dragArmed;
 }
@@ -129,8 +132,9 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
     _close.hidden = YES;
     [self addSubview:_close];
 
+    _heightConstraint = [self.heightAnchor constraintEqualToConstant:kTabRowHeight];
+    _heightConstraint.active = YES;
     XNActivate(@[
-      [self.heightAnchor constraintEqualToConstant:kTabRowHeight],
       [_favicon.leadingAnchor constraintEqualToAnchor:self.leadingAnchor
                                              constant:10],
       [_favicon.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
@@ -163,6 +167,36 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
     self.active = active;
   }
   return self;
+}
+
+// Table rows get their frame from the table, not from Auto Layout.
+- (void)useFrameLayout {
+  _heightConstraint.active = NO;
+  self.translatesAutoresizingMaskIntoConstraints = YES;
+}
+
+// A clean slate for reuse: not hovered, not pressed, not glassed, not a ghost.
+- (void)prepareForReuse {
+  [super prepareForReuse];
+  _dragArmed = NO;
+  _ghost = NO;
+  _active = NO;
+  self.alphaValue = 1;
+  [self setSelectedImmediately:NO];
+  _close.hidden = YES;
+  [_spinner stopAnimation:nil];
+}
+
+// Re-targets a recycled row at |tab|, with no fade (it is a different tab).
+- (void)configureWithTab:(XNTab*)tab active:(BOOL)active {
+  [self prepareForReuse];
+  _tab = tab;
+  self.toolTip = tab.url;
+  _title.stringValue = tab.title;
+  ShowFavicon(_favicon, tab);
+  _active = active;
+  [self setSelectedImmediately:active];
+  [self refreshState];
 }
 
 - (void)updateFromTab {
@@ -1140,6 +1174,538 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 }
 @end
 
+#pragma mark - Virtualised tab list
+
+// The scrolling list of one space page is a single view-based NSTableView:
+// pinned rows, the separator, "+ New Tab" and the unpinned rows are all rows,
+// so they scroll together and only the visible ones have views. Tab rows are
+// recycled (XNSidebarTabRow -prepareForReuse). Model changes are applied as
+// inserts / removes / moves against a row-identity snapshot; selection and
+// content changes touch only the visible views.
+
+namespace {
+
+// Table geometry. Cells are inset by half the intercell spacing, so a 20pt
+// horizontal spacing gives the 10pt side padding, and a 4pt vertical one the
+// 4pt row gap (2pt of every row rect is gap above and below the cell).
+constexpr CGFloat kListCellInsetY = 2;
+constexpr CGFloat kSeparatorGap = 8;  // Cell edge to the 1pt rule (+ 4 gap = 12).
+
+enum XNListKind {
+  XNListKindPinnedTab,
+  XNListKindPinnedHeader,  // Reserved: the header lives above the table.
+  XNListKindSeparator,
+  XNListKindNewTab,
+  XNListKindTab,
+  XNListKindPlaceholder,   // Reserved: collapsed-pinned stand-in (not needed).
+};
+
+}  // namespace
+
+@interface XNListItem : NSObject
+@property(nonatomic) XNListKind kind;
+@property(nonatomic, strong, nullable) XNTab* tab;
+// What the row is: the tab itself, or a per-kind singleton.
+@property(nonatomic, readonly) id identity;
+@end
+
+@implementation XNListItem
++ (id)singletonForKind:(XNListKind)kind {
+  static NSObject* singletons[8];
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    for (int i = 0; i < 8; ++i) singletons[i] = [[NSObject alloc] init];
+  });
+  return singletons[kind];
+}
+- (id)identity {
+  return _tab ?: [XNListItem singletonForKind:_kind];
+}
+@end
+
+// Rows draw nothing themselves (no selection, no background).
+@interface XNListRowView : NSTableRowView
+@end
+@implementation XNListRowView
+- (void)drawBackgroundInRect:(NSRect)dirtyRect {
+}
+- (void)drawSelectionInRect:(NSRect)dirtyRect {
+}
+- (void)drawSeparatorInRect:(NSRect)dirtyRect {
+}
+- (void)drawRect:(NSRect)dirtyRect {
+}
+- (BOOL)isOpaque {
+  return NO;
+}
+// Gaps between rows drag the window, like the old stack's gaps did.
+- (BOOL)mouseDownCanMoveWindow {
+  return YES;
+}
+@end
+
+// Never selects, never takes focus; Xenon draws its own highlight.
+@interface XNTabTable : NSTableView
+@end
+@implementation XNTabTable
+- (void)mouseDown:(NSEvent*)event {
+}
+- (BOOL)acceptsFirstResponder {
+  return NO;
+}
+- (BOOL)isOpaque {
+  return NO;
+}
+- (BOOL)mouseDownCanMoveWindow {
+  return YES;
+}
+- (void)drawBackgroundInClipRect:(NSRect)clipRect {
+}
+- (NSMenu*)menuForEvent:(NSEvent*)event {
+  return nil;
+}
+@end
+
+// The 1pt hairline between pinned and unpinned tabs.
+@interface XNSeparatorCell : NSView
+@property(nonatomic) CGFloat topInset;
+@end
+@implementation XNSeparatorCell {
+  XNBoxView* _rule;
+}
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    _rule = [[XNBoxView alloc] init];
+    _rule.fillColor = XNTheme.sidebarHairline;
+    [self addSubview:_rule];
+    _topInset = kSeparatorGap;
+  }
+  return self;
+}
+- (BOOL)isFlipped {
+  return YES;
+}
+- (BOOL)mouseDownCanMoveWindow {
+  return YES;
+}
+- (void)setTopInset:(CGFloat)topInset {
+  _topInset = topInset;
+  self.needsLayout = YES;
+}
+- (void)layout {
+  [super layout];
+  _rule.frame = NSMakeRect(0, _topInset, NSWidth(self.bounds), 1);
+}
+@end
+
+// "+  New Tab" row.
+@interface XNNewTabCell : XNBoxView
+@end
+@implementation XNNewTabCell
+@end
+
+@interface XNSidebarView ()
+- (void)xn_setUpTabRow:(XNSidebarTabRow*)row;
+- (void)xn_applyDragStateToRow:(XNSidebarTabRow*)row;
+- (XNBoxView*)makeNewTabRow;
+@end
+
+@interface XNTabList : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+- (instancetype)initWithSidebar:(XNSidebarView*)sidebar interactive:(BOOL)interactive;
+@property(nonatomic, readonly) NSScrollView* scroll;
+// Clips |scroll|'s top 2pt; this is what the page lays out.
+@property(nonatomic, readonly) NSView* container;
+@property(nonatomic, readonly) XNTabTable* table;
+@property(nonatomic, readonly) NSArray<XNListItem*>* items;
+@property(nonatomic, readonly) NSUInteger rowViewsCreated;
+@property(nonatomic, readonly) NSUInteger viewForRowCalls;
+@property(nonatomic, readonly) NSUInteger reloadCount;
+// Brings the table to |space|'s rows with the fewest row changes.
+- (void)updateWithSpace:(XNSpace*)space
+        selectedFavorite:(nullable XNTab*)favorite
+                animated:(BOOL)animated;
+- (NSInteger)rowForTab:(XNTab*)tab;
+- (nullable XNSidebarTabRow*)visibleRowForTab:(XNTab*)tab;
+- (NSArray<XNSidebarTabRow*>*)visibleTabRows;
+// The row cell's rect in table coordinates (row rect minus the gap).
+- (NSRect)cellRectForRow:(NSInteger)row;
+@end
+
+@implementation XNTabList {
+  __weak XNSidebarView* _sidebar;
+  BOOL _interactive;
+  NSMutableArray<XNListItem*>* _items;
+  XNTab* _activeTab;
+  BOOL _populated;
+  BOOL _sepFirst;
+}
+
+- (instancetype)initWithSidebar:(XNSidebarView*)sidebar interactive:(BOOL)interactive {
+  if ((self = [super init])) {
+    _sidebar = sidebar;
+    _interactive = interactive;
+    _items = [NSMutableArray array];
+
+    _table = [[XNTabTable alloc] init];
+    _table.headerView = nil;
+    _table.style = NSTableViewStylePlain;
+    _table.backgroundColor = NSColor.clearColor;
+    _table.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
+    _table.gridStyleMask = NSTableViewGridNone;
+    _table.focusRingType = NSFocusRingTypeNone;
+    _table.allowsColumnSelection = NO;
+    _table.allowsTypeSelect = NO;
+    _table.floatsGroupRows = NO;
+    _table.usesAutomaticRowHeights = NO;
+    _table.rowHeight = kTabRowHeight;
+    _table.intercellSpacing = NSMakeSize(2 * kPadSide, kTabRowGap);
+    _table.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
+    NSTableColumn* column = [[NSTableColumn alloc] initWithIdentifier:@"xn.col"];
+    column.minWidth = 0;
+    column.resizingMask = NSTableColumnAutoresizingMask;
+    [_table addTableColumn:column];
+    _table.dataSource = self;
+    _table.delegate = self;
+
+    _scroll = [[NSScrollView alloc] init];
+    _scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    _scroll.drawsBackground = NO;
+    _scroll.hasVerticalScroller = YES;
+    _scroll.autohidesScrollers = YES;
+    _scroll.scrollerStyle = NSScrollerStyleOverlay;
+    _scroll.verticalScrollElasticity = NSScrollElasticityAllowed;
+    _scroll.horizontalScrollElasticity = NSScrollElasticityNone;
+    _scroll.contentView.drawsBackground = NO;
+    _scroll.documentView = _table;
+
+    // Each row rect carries 2pt of gap above its cell. The scroll view sits
+    // 2pt above this container, which clips it: the first cell is flush with
+    // the visible top edge, and its glass edge clips there, as it always did.
+    _container = [[NSView alloc] init];
+    _container.translatesAutoresizingMaskIntoConstraints = NO;
+    _container.clipsToBounds = YES;
+    [_container addSubview:_scroll];
+    XNActivate(@[
+      [_scroll.leadingAnchor constraintEqualToAnchor:_container.leadingAnchor],
+      [_scroll.trailingAnchor constraintEqualToAnchor:_container.trailingAnchor],
+      [_scroll.topAnchor constraintEqualToAnchor:_container.topAnchor
+                                        constant:-kListCellInsetY],
+      [_scroll.bottomAnchor constraintEqualToAnchor:_container.bottomAnchor],
+    ]);
+  }
+  return self;
+}
+
+- (NSArray<XNListItem*>*)items {
+  return _items;
+}
+
+- (CGFloat)heightForItem:(XNListItem*)item row:(NSInteger)row {
+  switch (item.kind) {
+    case XNListKindSeparator:
+      // The rule sits at the very top when no pinned row is above it.
+      return (row == 0 ? 0 : kSeparatorGap) + 1 + kSeparatorGap;
+    default:
+      return kTabRowHeight;
+  }
+}
+
+- (NSRect)cellRectForRow:(NSInteger)row {
+  return NSInsetRect([_table rectOfRow:row], 0, kListCellInsetY);
+}
+
+- (NSInteger)rowForTab:(XNTab*)tab {
+  for (NSUInteger i = 0; i < _items.count; ++i) {
+    if (_items[i].tab == tab) return (NSInteger)i;
+  }
+  return -1;
+}
+
+- (XNSidebarTabRow*)visibleRowForTab:(XNTab*)tab {
+  NSInteger r = [self rowForTab:tab];
+  if (r < 0) return nil;
+  NSView* v = [_table viewAtColumn:0 row:r makeIfNecessary:NO];
+  return [v isKindOfClass:XNSidebarTabRow.class] ? (XNSidebarTabRow*)v : nil;
+}
+
+- (NSArray<XNSidebarTabRow*>*)visibleTabRows {
+  NSMutableArray* rows = [NSMutableArray array];
+  NSRange vis = [_table rowsInRect:_table.visibleRect];
+  for (NSUInteger r = vis.location; r < NSMaxRange(vis) && r < _items.count; ++r) {
+    NSView* v = [_table viewAtColumn:0 row:r makeIfNecessary:NO];
+    if ([v isKindOfClass:XNSidebarTabRow.class]) [rows addObject:v];
+  }
+  return rows;
+}
+
+#pragma mark Update
+
+- (NSMutableArray<XNListItem*>*)buildItemsForSpace:(XNSpace*)space
+                                   selectedFavorite:(XNTab*)favorite
+                                          activeTab:(XNTab* __strong*)activeOut {
+  NSArray<XNTab*>* tabs = space.tabs;
+  XNTab* active = (!favorite && space.activeIndex >= 0 &&
+                   space.activeIndex < (NSInteger)tabs.count)
+                      ? tabs[space.activeIndex]
+                      : nil;
+  *activeOut = active;
+  // Collapsed pinned section: only the active tab's row stays (as in Arc).
+  BOOL collapsed = space.pinnedCollapsed && space.pinnedCount > 0;
+  NSMutableArray<XNListItem*>* items = [NSMutableArray arrayWithCapacity:tabs.count + 2];
+  for (XNTab* tab in tabs) {
+    if (!tab.pinned || (collapsed && tab != active)) continue;
+    XNListItem* item = [[XNListItem alloc] init];
+    item.kind = XNListKindPinnedTab;
+    item.tab = tab;
+    [items addObject:item];
+  }
+  XNListItem* sep = [[XNListItem alloc] init];
+  sep.kind = XNListKindSeparator;
+  [items addObject:sep];
+  XNListItem* newTab = [[XNListItem alloc] init];
+  newTab.kind = XNListKindNewTab;
+  [items addObject:newTab];
+  for (XNTab* tab in tabs) {
+    if (tab.pinned) continue;
+    XNListItem* item = [[XNListItem alloc] init];
+    item.kind = XNListKindTab;
+    item.tab = tab;
+    [items addObject:item];
+  }
+  return items;
+}
+
+// Longest increasing subsequence of |a| (indices into |a|), O(n log n).
+static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
+  std::vector<int> tails, tailIdx, prev(a.size(), -1);
+  for (int i = 0; i < (int)a.size(); ++i) {
+    auto it = std::lower_bound(tails.begin(), tails.end(), a[i]);
+    int pos = (int)(it - tails.begin());
+    if (it == tails.end()) {
+      tails.push_back(a[i]);
+      tailIdx.push_back(i);
+    } else {
+      *it = a[i];
+      tailIdx[pos] = i;
+    }
+    prev[i] = pos > 0 ? tailIdx[pos - 1] : -1;
+  }
+  std::vector<int> out;
+  for (int i = tails.empty() ? -1 : tailIdx.back(); i >= 0; i = prev[i]) {
+    out.push_back(i);
+  }
+  std::reverse(out.begin(), out.end());
+  return out;
+}
+
+- (void)updateWithSpace:(XNSpace*)space
+        selectedFavorite:(XNTab*)favorite
+                animated:(BOOL)animated {
+  XNTab* active = nil;
+  NSMutableArray<XNListItem*>* items =
+      [self buildItemsForSpace:space selectedFavorite:favorite activeTab:&active];
+  _activeTab = active;
+  NSArray<XNListItem*>* old = _items;
+  NSInteger newSep = 0;
+  for (NSUInteger i = 0; i < items.count; ++i) {
+    if (items[i].kind == XNListKindSeparator) newSep = (NSInteger)i;
+  }
+  BOOL newSepFirst = newSep == 0;
+
+  if (!_populated) {
+    _populated = YES;
+    _items = items;
+    _sepFirst = newSepFirst;
+    _reloadCount++;
+    [_table reloadData];
+    return;
+  }
+
+  // Row identity diff: removes (old indices), then moves, then inserts (new
+  // indices), applied in that order.
+  NSMapTable* oldIndex = [NSMapTable strongToStrongObjectsMapTable];
+  NSMapTable* newIndex = [NSMapTable strongToStrongObjectsMapTable];
+  for (NSUInteger i = 0; i < old.count; ++i) {
+    [oldIndex setObject:@(i) forKey:old[i].identity];
+  }
+  for (NSUInteger i = 0; i < items.count; ++i) {
+    [newIndex setObject:@(i) forKey:items[i].identity];
+  }
+  NSMutableIndexSet* removes = [NSMutableIndexSet indexSet];
+  NSMutableIndexSet* inserts = [NSMutableIndexSet indexSet];
+  std::vector<id> keptOld, keptNew;
+  for (NSUInteger i = 0; i < old.count; ++i) {
+    if ([newIndex objectForKey:old[i].identity]) {
+      keptOld.push_back(old[i].identity);
+    } else {
+      [removes addIndex:i];
+    }
+  }
+  for (NSUInteger i = 0; i < items.count; ++i) {
+    if ([oldIndex objectForKey:items[i].identity]) {
+      keptNew.push_back(items[i].identity);
+    } else {
+      [inserts addIndex:i];
+    }
+  }
+  // Moves among the survivors: the longest run already in order stays, every
+  // other row is moved right after its predecessor in the new order.
+  std::vector<std::pair<NSInteger, NSInteger>> moves;
+  {
+    BOOL same = keptOld.size() == keptNew.size();
+    for (size_t i = 0; same && i < keptOld.size(); ++i) {
+      same = keptOld[i] == keptNew[i];
+    }
+    if (!same) {
+      NSMapTable* newPos = [NSMapTable strongToStrongObjectsMapTable];
+      for (size_t i = 0; i < keptNew.size(); ++i) {
+        [newPos setObject:@(i) forKey:keptNew[i]];
+      }
+      std::vector<int> seq;
+      for (id k : keptOld) seq.push_back([[newPos objectForKey:k] intValue]);
+      std::vector<int> lis = LongestIncreasing(seq);
+      std::vector<BOOL> settled(keptNew.size(), NO);
+      for (int idx : lis) settled[seq[idx]] = YES;
+      std::vector<id> cur = keptOld;
+      for (size_t j = 0; j < keptNew.size(); ++j) {
+        if (settled[j]) continue;
+        id key = keptNew[j];
+        NSInteger from = std::find(cur.begin(), cur.end(), key) - cur.begin();
+        cur.erase(cur.begin() + from);
+        NSInteger to = 0;
+        if (j > 0) {
+          to = (std::find(cur.begin(), cur.end(), keptNew[j - 1]) - cur.begin()) + 1;
+        }
+        cur.insert(cur.begin() + to, key);
+        settled[j] = YES;
+        if (from != to) moves.push_back({from, to});
+      }
+    }
+  }
+
+  _items = items;
+  BOOL sepFirstChanged = newSepFirst != _sepFirst;
+  _sepFirst = newSepFirst;
+  if (removes.count || inserts.count || !moves.empty()) {
+    NSTableViewAnimationOptions outOpt =
+        animated ? (NSTableViewAnimationEffectFade | NSTableViewAnimationSlideUp)
+                 : NSTableViewAnimationEffectNone;
+    NSTableViewAnimationOptions inOpt =
+        animated ? (NSTableViewAnimationEffectFade | NSTableViewAnimationSlideDown)
+                 : NSTableViewAnimationEffectNone;
+    void (^apply)(void) = ^{
+      [_table beginUpdates];
+      if (removes.count) [_table removeRowsAtIndexes:removes withAnimation:outOpt];
+      for (auto& m : moves) [_table moveRowAtIndex:m.first toIndex:m.second];
+      if (inserts.count) [_table insertRowsAtIndexes:inserts withAnimation:inOpt];
+      [_table endUpdates];
+    };
+    if (animated) {
+      apply();
+    } else {
+      // No row animation: a zero-duration group makes moves land at once.
+      [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+        ctx.duration = 0;
+        ctx.allowsImplicitAnimation = NO;
+        apply();
+      }];
+    }
+  }
+  if (sepFirstChanged) {
+    [_table noteHeightOfRowsWithIndexesChanged:[NSIndexSet indexSetWithIndex:newSep]];
+    XNSeparatorCell* cell =
+        (XNSeparatorCell*)[_table viewAtColumn:0 row:newSep makeIfNecessary:NO];
+    if ([cell isKindOfClass:XNSeparatorCell.class]) {
+      cell.topInset = newSepFirst ? 0 : kSeparatorGap;
+    }
+  }
+
+  // Content / selection changes only touch the views that exist.
+  NSRange vis = [_table rowsInRect:_table.visibleRect];
+  for (NSUInteger r = vis.location; r < NSMaxRange(vis) && r < _items.count; ++r) {
+    XNListItem* item = _items[r];
+    if (!item.tab) continue;
+    NSView* v = [_table viewAtColumn:0 row:r makeIfNecessary:NO];
+    if (![v isKindOfClass:XNSidebarTabRow.class]) continue;
+    XNSidebarTabRow* row = (XNSidebarTabRow*)v;
+    if (row.tab != item.tab) continue;
+    [row updateFromTab];
+    row.active = item.tab == _activeTab;
+    if (_interactive) [_sidebar xn_applyDragStateToRow:row];
+  }
+}
+
+#pragma mark NSTableView
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView*)tableView {
+  return (NSInteger)_items.count;
+}
+
+- (CGFloat)tableView:(NSTableView*)tableView heightOfRow:(NSInteger)row {
+  if (row < 0 || row >= (NSInteger)_items.count) return kTabRowHeight;
+  return [self heightForItem:_items[row] row:row];
+}
+
+- (BOOL)tableView:(NSTableView*)tableView shouldSelectRow:(NSInteger)row {
+  return NO;
+}
+
+- (NSTableRowView*)tableView:(NSTableView*)tableView rowViewForRow:(NSInteger)row {
+  XNListRowView* rv = [tableView makeViewWithIdentifier:@"xn.row" owner:nil];
+  if (![rv isKindOfClass:XNListRowView.class]) {
+    rv = [[XNListRowView alloc] init];
+    rv.identifier = @"xn.row";
+  }
+  return rv;
+}
+
+- (NSView*)tableView:(NSTableView*)tableView
+    viewForTableColumn:(NSTableColumn*)tableColumn
+                   row:(NSInteger)row {
+  _viewForRowCalls++;
+  if (row < 0 || row >= (NSInteger)_items.count) return nil;
+  XNListItem* item = _items[row];
+  switch (item.kind) {
+    case XNListKindPinnedTab:
+    case XNListKindTab: {
+      BOOL active = item.tab == _activeTab;
+      XNSidebarTabRow* v = [tableView makeViewWithIdentifier:@"xn.tab" owner:nil];
+      if (![v isKindOfClass:XNSidebarTabRow.class]) {
+        v = [[XNSidebarTabRow alloc] initWithTab:item.tab active:active];
+        v.identifier = @"xn.tab";
+        [v useFrameLayout];
+        if (_interactive) [_sidebar xn_setUpTabRow:v];
+        _rowViewsCreated++;
+      } else {
+        [v configureWithTab:item.tab active:active];
+      }
+      if (_interactive) [_sidebar xn_applyDragStateToRow:v];
+      return v;
+    }
+    case XNListKindSeparator: {
+      XNSeparatorCell* v = [tableView makeViewWithIdentifier:@"xn.sep" owner:nil];
+      if (![v isKindOfClass:XNSeparatorCell.class]) {
+        v = [[XNSeparatorCell alloc] initWithFrame:NSZeroRect];
+        v.identifier = @"xn.sep";
+      }
+      v.topInset = row == 0 ? 0 : kSeparatorGap;
+      return v;
+    }
+    case XNListKindNewTab: {
+      XNBoxView* v = [tableView makeViewWithIdentifier:@"xn.new" owner:nil];
+      if (![v isKindOfClass:XNNewTabCell.class]) {
+        v = [_sidebar makeNewTabRow];
+        v.identifier = @"xn.new";
+      }
+      return v;
+    }
+    default:
+      return nil;
+  }
+}
+
+@end
+
 #pragma mark - XNSidebarView
 
 @implementation XNSidebarView {
@@ -1149,17 +1715,17 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   NSStackView* _stack;
 
   NSMapTable<XNTab*, XNFavoriteTile*>* _tiles;
-  NSMapTable<XNTab*, XNSidebarTabRow*>* _rows;
-  XNBoxView* _newTabRow;
   NSTrackingArea* _pointerArea;
   // Favorites: a box (drop highlight) around rows of up to 4 tiles.
   XNBoxView* _favoritesBox;
   NSStackView* _favoritesRow;  // Vertical: one horizontal stack per row.
   NSMutableArray<NSStackView*>* _favoriteRowStacks;
   XNFavoritesEmptyView* _favoritesEmpty;  // Placeholder when there are none.
-  NSStackView* _pinnedStack;
+  XNTabList* _list;
+  XNTabList* _neighbourList;
+  BOOL _animateNextListUpdate;
+  BOOL _hoverRefreshQueued;
   NSScrollView* _tabScroll;
-  NSStackView* _tabStack;
   XNSpaceSwitcherView* _switcher;
   NSView* _newSpaceButton;
 
@@ -1188,7 +1754,6 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   CFTimeInterval _mouseLockUntil;  // Debounce for horizontal mouse scrolls.
 
   // Tab drag-to-reorder.
-  NSView* _pinRule;
   XNTab* _dragTab;
   XNSidebarTabRow* _dragGhost;
   XNSidebarTabRow* _landRow;
@@ -1238,7 +1803,6 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
     NSPointerFunctionsOptions opts =
         NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality;
     _tiles = [NSMapTable mapTableWithKeyOptions:opts valueOptions:opts];
-    _rows = [NSMapTable mapTableWithKeyOptions:opts valueOptions:opts];
     self.translatesAutoresizingMaskIntoConstraints = NO;
 
     _glass = [[XNGlassView alloc] initWithFrame:self.bounds];
@@ -1381,56 +1945,17 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   if (space.pinnedCount == 0) {
     return;
   }
+  // The pinned rows slide / fade away (or back) as table rows; the active
+  // pinned row stays. A model reload inside the call consumes the flag.
+  _animateNextListUpdate = YES;
   [_model setPinnedCollapsed:!space.pinnedCollapsed forSpace:space];
   [(XNSpaceHeaderView*)_spaceHeader setChevronExpanded:!space.pinnedCollapsed];
-  [self applyPinnedCollapsedAnimated:YES];
-}
-
-// Hides the pinned rows when the current space's pinned section is
-// collapsed, except the active tab's row (as in Arc).
-- (void)applyPinnedCollapsedAnimated:(BOOL)animated {
-  XNSpace* space = _model.currentSpace;
-  BOOL collapsed = space.pinnedCollapsed && space.pinnedCount > 0;
-  NSMutableArray<NSView*>* toHide = [NSMutableArray array];
-  NSMutableArray<NSView*>* toShow = [NSMutableArray array];
-  BOOL anyVisible = NO;
-  for (NSView* v in _pinnedStack.arrangedSubviews) {
-    XNSidebarTabRow* row = (XNSidebarTabRow*)v;
-    BOOL hide = collapsed && !row.active;
-    anyVisible = anyVisible || !hide;
-    [hide ? toHide : toShow addObject:row];
+  if (_animateNextListUpdate) {
+    _animateNextListUpdate = NO;
+    [_list updateWithSpace:_model.currentSpace
+           selectedFavorite:_model.selectedFavorite
+                   animated:YES];
   }
-  BOOL stackHidden = space.pinnedCount == 0 || !anyVisible;
-  if (!animated) {
-    for (NSView* v in toHide) v.hidden = YES;
-    for (NSView* v in toShow) v.hidden = NO;
-    _pinnedStack.hidden = stackHidden;
-    return;
-  }
-  // Show first so hidden rows have a layout to animate from.
-  for (NSView* v in toShow) {
-    v.hidden = NO;
-  }
-  _pinnedStack.hidden = stackHidden;
-  [NSAnimationContext
-      runAnimationGroup:^(NSAnimationContext* context) {
-        context.duration = 0.2;
-        context.allowsImplicitAnimation = YES;
-        for (NSView* v in toHide) {
-          v.animator.alphaValue = 0;
-          v.animator.hidden = YES;
-        }
-        for (NSView* v in toShow) {
-          v.animator.alphaValue = 1;
-        }
-        [self.window.contentView layoutSubtreeIfNeeded];
-      }
-      completionHandler:^{
-        for (NSView* v in toHide) {
-          v.hidden = YES;
-          v.alphaValue = 1;
-        }
-      }];
 }
 
 - (void)buildFavoritesRow {
@@ -1484,50 +2009,11 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 }
 
 // The scrolling part of the sidebar: pinned tabs of the current space, the
-// separator, "+ New Tab" and the unpinned tabs all live in one scroll
-// document, so they scroll together. Pinned only means "not auto-archived".
+// separator, "+ New Tab" and the unpinned tabs are all rows of one table, so
+// they scroll together. Pinned only means "not auto-archived".
 - (void)buildTabList {
-  _pinnedStack = [self makeRowStack];
-  _tabStack = [self makeRowStack];
-
-  XNBoxView* rule = [[XNBoxView alloc] init];
-  rule.fillColor = XNTheme.sidebarHairline;
-  rule.translatesAutoresizingMaskIntoConstraints = NO;
-  [rule.heightAnchor constraintEqualToConstant:1].active = YES;
-  _pinRule = rule;
-
-  NSStackView* sections = [[NSStackView alloc] init];
-  sections.orientation = NSUserInterfaceLayoutOrientationVertical;
-  sections.alignment = NSLayoutAttributeLeading;
-  sections.spacing = kSectionGap;
-  sections.translatesAutoresizingMaskIntoConstraints = NO;
-  for (NSView* v in @[ _pinnedStack, rule, _tabStack ]) {
-    [sections addArrangedSubview:v];
-    [v.widthAnchor constraintEqualToAnchor:sections.widthAnchor].active = YES;
-  }
-
-  XNFlippedView* document = [[XNFlippedView alloc] init];
-  document.translatesAutoresizingMaskIntoConstraints = NO;
-  [document addSubview:sections];
-  XNActivate(@[
-    [sections.leadingAnchor constraintEqualToAnchor:document.leadingAnchor
-                                           constant:kPadSide],
-    [sections.trailingAnchor constraintEqualToAnchor:document.trailingAnchor
-                                            constant:-kPadSide],
-    [sections.topAnchor constraintEqualToAnchor:document.topAnchor],
-    [sections.bottomAnchor constraintEqualToAnchor:document.bottomAnchor],
-  ]);
-
-  _tabScroll = [[NSScrollView alloc] init];
-  _tabScroll.translatesAutoresizingMaskIntoConstraints = NO;
-  _tabScroll.drawsBackground = NO;
-  _tabScroll.hasVerticalScroller = YES;
-  _tabScroll.autohidesScrollers = YES;
-  _tabScroll.scrollerStyle = NSScrollerStyleOverlay;
-  _tabScroll.verticalScrollElasticity = NSScrollElasticityAllowed;
-  _tabScroll.horizontalScrollElasticity = NSScrollElasticityNone;
-  _tabScroll.contentView.drawsBackground = NO;
-  _tabScroll.documentView = document;
+  _list = [[XNTabList alloc] initWithSidebar:self interactive:YES];
+  _tabScroll = _list.scroll;
   NSClipView* clip = _tabScroll.contentView;
   // Scrolling moves rows under a stationary pointer without mouse events, so
   // re-derive hover from the pointer position whenever the clip view scrolls.
@@ -1537,16 +2023,12 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
          selector:@selector(tabListScrolled:)
              name:NSViewBoundsDidChangeNotification
            object:clip];
-  XNActivate(@[
-    [document.leadingAnchor constraintEqualToAnchor:clip.leadingAnchor],
-    [document.topAnchor constraintEqualToAnchor:clip.topAnchor],
-    [document.widthAnchor constraintEqualToAnchor:clip.widthAnchor],
-  ]);
-  [_tabScroll setContentHuggingPriority:1
-                         forOrientation:NSLayoutConstraintOrientationVertical];
-  [_tabScroll setContentCompressionResistancePriority:1
-                                       forOrientation:
-                                           NSLayoutConstraintOrientationVertical];
+  NSView* listView = _list.container;
+  [listView setContentHuggingPriority:1
+                       forOrientation:NSLayoutConstraintOrientationVertical];
+  [listView setContentCompressionResistancePriority:1
+                                     forOrientation:
+                                         NSLayoutConstraintOrientationVertical];
 
   // Page = space header + scroll view; it slides as one during a swipe.
   _pageStack = [[NSStackView alloc] init];
@@ -1556,11 +2038,11 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   _pageStack.distribution = NSStackViewDistributionFill;
   _pageStack.translatesAutoresizingMaskIntoConstraints = NO;
   [_pageStack addArrangedSubview:_spaceHeader];
-  [_pageStack addArrangedSubview:_tabScroll];
+  [_pageStack addArrangedSubview:listView];
   [_spaceHeader.widthAnchor constraintEqualToAnchor:_pageStack.widthAnchor
                                            constant:-2 * kPadSide]
       .active = YES;
-  [_tabScroll.widthAnchor constraintEqualToAnchor:_pageStack.widthAnchor]
+  [listView.widthAnchor constraintEqualToAnchor:_pageStack.widthAnchor]
       .active = YES;
   _pageHost = [[XNPageHostView alloc] initWithFrame:NSZeroRect];
   _pageMover = [[NSView alloc] init];
@@ -1582,13 +2064,58 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
       YES;
 }
 
-- (NSStackView*)makeRowStack {
-  NSStackView* stack = [[NSStackView alloc] init];
-  stack.orientation = NSUserInterfaceLayoutOrientationVertical;
-  stack.alignment = NSLayoutAttributeLeading;
-  stack.spacing = kTabRowGap;
-  stack.translatesAutoresizingMaskIntoConstraints = NO;
-  return stack;
+- (NSTableView*)tabListTable {
+  return _list.table;
+}
+
+- (NSScrollView*)tabListScrollView {
+  return _tabScroll;
+}
+
+- (NSUInteger)tabListRowViewsCreated {
+  return _list.rowViewsCreated;
+}
+
+- (NSUInteger)tabListViewForRowCalls {
+  return _list.viewForRowCalls;
+}
+
+- (NSUInteger)tabListReloadCount {
+  return _list.reloadCount;
+}
+
+- (XNSidebarTabRow*)visibleRowForTab:(XNTab*)tab {
+  return [_list visibleRowForTab:tab];
+}
+
+// Wires a freshly created table row. The row is recycled for other tabs, so
+// every handler resolves the tab (and its index) through the model when the
+// click happens, never from a captured index.
+- (void)xn_setUpTabRow:(XNSidebarTabRow*)row {
+  __weak id<XNBrowserModelProtocol> weakModel = _model;
+  __weak XNSidebarView* weakSelf = self;
+  __weak XNSidebarTabRow* weakRow = row;
+  NSInteger (^indexOfTab)(void) = ^NSInteger {
+    XNTab* t = weakRow.tab;
+    NSUInteger idx = t ? [weakModel.currentSpace.tabs indexOfObjectIdenticalTo:t]
+                       : NSNotFound;
+    return idx == NSNotFound ? -1 : (NSInteger)idx;
+  };
+  row.onSelect = ^{
+    NSInteger idx = indexOfTab();
+    if (idx >= 0) [weakModel selectTabAtIndex:idx];
+  };
+  row.onClose = ^{
+    NSInteger idx = indexOfTab();
+    if (idx >= 0) [weakModel closeTabAtIndex:idx];  // Unpins pinned tabs.
+  };
+  row.menuProvider = ^NSMenu* {
+    NSInteger idx = indexOfTab();
+    return idx >= 0 ? [weakSelf contextMenuForTabAtIndex:idx] : nil;
+  };
+  row.onDragBegin = ^(NSEvent* event, NSPoint start) {
+    [weakSelf xn_beginTabDrag:weakRow event:event start:start];
+  };
 }
 
 - (void)buildFooter {
@@ -1649,6 +2176,19 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
     return;  // No hover fills under a dragged tab (auto-scroll).
   }
   [XNBoxView refreshHoverInViewTree:_tabScroll.documentView];
+  // Rows the scroll just pulled in are created after this notification.
+  if (!_hoverRefreshQueued) {
+    _hoverRefreshQueued = YES;
+    __weak XNSidebarView* weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      XNSidebarView* strong = weakSelf;
+      if (!strong) return;
+      strong->_hoverRefreshQueued = NO;
+      if (!strong->_dragging && !strong->_landing) {
+        [XNBoxView refreshHoverInViewTree:strong->_tabScroll.documentView];
+      }
+    });
+  }
 }
 
 - (void)reload {
@@ -1706,64 +2246,12 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
     }
   }
 
-  // Pinned tabs, then (below "+ New Tab") the unpinned ones. Rows are reused
-  // by tab identity so selection changes only toggle |active| on live views.
-  if (!_newTabRow) {
-    [self addNewTabRowToTabStack];
-  }
-  NSMutableArray<NSView*>* pinnedViews = [NSMutableArray array];
-  NSMutableArray<NSView*>* unpinnedViews =
-      [NSMutableArray arrayWithObject:_newTabRow];
-  NSMutableSet* liveTabs = [NSMutableSet set];
-  for (NSUInteger i = 0; i < space.tabs.count; ++i) {
-    XNTab* tab = space.tabs[i];
-    BOOL active = (NSInteger)i == space.activeIndex && !selectedFavorite;
-    XNSidebarTabRow* row = [_rows objectForKey:tab];
-    if (!row) {
-      row = [[XNSidebarTabRow alloc] initWithTab:tab active:active];
-      __weak XNTab* weakTab = tab;
-      // Indices shift as tabs come and go, so resolve at call time.
-      NSInteger (^indexOfTab)(void) = ^NSInteger {
-        XNTab* t = weakTab;
-        NSUInteger idx = t ? [weakModel.currentSpace.tabs indexOfObjectIdenticalTo:t]
-                           : NSNotFound;
-        return idx == NSNotFound ? -1 : (NSInteger)idx;
-      };
-      row.onSelect = ^{
-        NSInteger idx = indexOfTab();
-        if (idx >= 0) [weakModel selectTabAtIndex:idx];
-      };
-      row.onClose = ^{
-        NSInteger idx = indexOfTab();
-        if (idx >= 0) [weakModel closeTabAtIndex:idx];  // Unpins pinned tabs.
-      };
-      row.menuProvider = ^NSMenu* {
-        NSInteger idx = indexOfTab();
-        return idx >= 0 ? [weakSelf contextMenuForTabAtIndex:idx] : nil;
-      };
-      __weak XNSidebarTabRow* weakRow = row;
-      row.onDragBegin = ^(NSEvent* event, NSPoint start) {
-        [weakSelf xn_beginTabDrag:weakRow event:event start:start];
-      };
-      [_rows setObject:row forKey:tab];
-    } else {
-      [row updateFromTab];
-      row.active = active;
-    }
-    [self xn_applyDragStateToRow:row];
-    [liveTabs addObject:[NSValue valueWithNonretainedObject:tab]];
-    [tab.pinned ? pinnedViews : unpinnedViews addObject:row];
-  }
-  [self syncStack:_pinnedStack toViews:pinnedViews widthTo:_pinnedStack];
-  [self syncStack:_tabStack toViews:unpinnedViews widthTo:_tabStack];
-  [_tabStack setCustomSpacing:4 afterView:_newTabRow];
-  for (XNTab* key in [[_rows keyEnumerator] allObjects]) {
-    if (![liveTabs containsObject:[NSValue valueWithNonretainedObject:key]]) {
-      [_rows removeObjectForKey:key];
-    }
-  }
+  // Pinned tabs, the separator, "+ New Tab", then the unpinned ones: one
+  // table, diffed by row identity (selection only toggles |active|).
+  BOOL animate = _animateNextListUpdate;
+  _animateNextListUpdate = NO;
+  [_list updateWithSpace:space selectedFavorite:selectedFavorite animated:animate];
 
-  [self applyPinnedCollapsedAnimated:NO];
   [(XNSpaceHeaderView*)_spaceHeader configureForSpace:space];
 
   [_switcher setSpaces:model.spaces selectedIndex:model.currentSpaceIndex];
@@ -1817,15 +2305,10 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 }
 
 // "+   New Tab" (Figma 1:101: pl 12, 13pt @ 75%), first in the tab list.
-- (void)addNewTabRowToTabStack {
-  _newTabRow = [self makeNewTabRow];
-}
-
 - (XNBoxView*)makeNewTabRow {
   __weak id<XNBrowserModelProtocol> weakModel = _model;
   __weak XNSidebarView* weakSelf = self;
-  XNBoxView* newTab = [[XNBoxView alloc] init];
-  newTab.translatesAutoresizingMaskIntoConstraints = NO;
+  XNBoxView* newTab = [[XNNewTabCell alloc] init];
   newTab.cornerRadius = 10;
   newTab.hoverFillColor = XNTheme.tabHoverFill;
   NSImageView* plus =
@@ -1840,7 +2323,6 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   [newTab addSubview:plus];
   [newTab addSubview:label];
   XNActivate(@[
-    [newTab.heightAnchor constraintEqualToConstant:kTabRowHeight],
     [plus.leadingAnchor constraintEqualToAnchor:newTab.leadingAnchor
                                        constant:12],
     [plus.centerYAnchor constraintEqualToAnchor:newTab.centerYAnchor],
@@ -1881,8 +2363,8 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   return NSWidth(_pageHost.bounds);
 }
 
-// A real page for |space|: header + pinned rows + rule + "New Tab" + rows,
-// built from the same row views as the live list.
+// A real page for |space|: header + a table with its pinned rows, rule,
+// "New Tab" and rows (a second XNTabList, same widths and insets as live).
 - (NSView*)xn_buildPageForSpace:(XNSpace*)space {
   XNFlippedView* page = [[XNFlippedView alloc] init];
   page.translatesAutoresizingMaskIntoConstraints = YES;
@@ -1891,69 +2373,25 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   XNSpaceHeaderView* header = [[XNSpaceHeaderView alloc] init];
   [header configureForSpace:space];
 
-  BOOL collapsed = space.pinnedCollapsed && space.pinnedCount > 0;
-  NSStackView* pinned = [self makeRowStack];
-  NSStackView* tabs = [self makeRowStack];
-  XNBoxView* newTab = [self makeNewTabRow];
-  [tabs addArrangedSubview:newTab];
-  [tabs setCustomSpacing:4 afterView:newTab];
-  for (NSUInteger i = 0; i < space.tabs.count; ++i) {
-    XNTab* tab = space.tabs[i];
-    BOOL active = (NSInteger)i == space.activeIndex;
-    XNSidebarTabRow* row = [[XNSidebarTabRow alloc] initWithTab:tab active:active];
-    if (_dragging && tab == _dragTab) {
-      row.ghost = YES;
-    }
-    if (tab.pinned) {
-      if (collapsed && !active) continue;
-      [pinned addArrangedSubview:row];
-    } else {
-      [tabs addArrangedSubview:row];
-    }
-  }
-  XNBoxView* rule = [[XNBoxView alloc] init];
-  rule.fillColor = XNTheme.sidebarHairline;
-  rule.translatesAutoresizingMaskIntoConstraints = NO;
-  [rule.heightAnchor constraintEqualToConstant:1].active = YES;
-
-  NSStackView* sections = [[NSStackView alloc] init];
-  sections.orientation = NSUserInterfaceLayoutOrientationVertical;
-  sections.alignment = NSLayoutAttributeLeading;
-  sections.spacing = kSectionGap;
-  sections.translatesAutoresizingMaskIntoConstraints = NO;
-  if (pinned.arrangedSubviews.count) [sections addArrangedSubview:pinned];
-  [sections addArrangedSubview:rule];
-  [sections addArrangedSubview:tabs];
-
-  NSStackView* stack = [[NSStackView alloc] init];
-  stack.orientation = NSUserInterfaceLayoutOrientationVertical;
-  stack.alignment = NSLayoutAttributeLeading;
-  stack.spacing = 6;
-  stack.translatesAutoresizingMaskIntoConstraints = NO;
-  [stack addArrangedSubview:header];
-  [stack addArrangedSubview:sections];
-  [page addSubview:stack];
+  _neighbourList = [[XNTabList alloc] initWithSidebar:self interactive:NO];
+  [_neighbourList updateWithSpace:space selectedFavorite:nil animated:NO];
+  NSView* scroll = _neighbourList.container;
+  [page addSubview:header];
+  [page addSubview:scroll];
   XNActivate(@[
-    // Same side padding as the live page (header, rule and rows are all
-    // page width - 2 * kPadSide), so swipes do not change row widths.
-    [stack.leadingAnchor constraintEqualToAnchor:page.leadingAnchor
-                                        constant:kPadSide],
-    [stack.trailingAnchor constraintEqualToAnchor:page.trailingAnchor
-                                         constant:-kPadSide],
-    [stack.topAnchor constraintEqualToAnchor:page.topAnchor],
-    [header.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
-    [sections.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
-    [rule.widthAnchor constraintEqualToAnchor:sections.widthAnchor],
-    [tabs.widthAnchor constraintEqualToAnchor:sections.widthAnchor],
+    // Same side padding as the live page (header = page width - 2 * kPadSide;
+    // the table insets its rows by the same 10pt), so swipes do not change
+    // row widths.
+    [header.leadingAnchor constraintEqualToAnchor:page.leadingAnchor
+                                         constant:kPadSide],
+    [header.trailingAnchor constraintEqualToAnchor:page.trailingAnchor
+                                          constant:-kPadSide],
+    [header.topAnchor constraintEqualToAnchor:page.topAnchor],
+    [scroll.leadingAnchor constraintEqualToAnchor:page.leadingAnchor],
+    [scroll.trailingAnchor constraintEqualToAnchor:page.trailingAnchor],
+    [scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:6],
+    [scroll.bottomAnchor constraintEqualToAnchor:page.bottomAnchor],
   ]);
-  if (pinned.arrangedSubviews.count) {
-    [pinned.widthAnchor constraintEqualToAnchor:sections.widthAnchor].active = YES;
-  }
-  for (NSStackView* s in @[ pinned, tabs ]) {
-    for (NSView* v in s.arrangedSubviews) {
-      [v.widthAnchor constraintEqualToAnchor:s.widthAnchor].active = YES;
-    }
-  }
   return page;
 }
 
@@ -1961,6 +2399,7 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   [_neighbourSlot removeFromSuperview];
   _neighbourSlot = nil;
   _neighbourPage = nil;
+  _neighbourList = nil;
   _neighbourIndex = -1;
 }
 
@@ -2323,7 +2762,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
 }
 
 - (XNSidebarTabRow*)tabDragGhostRow {
-  return (_dragging || _landing) ? _dragGhost : nil;
+  return (_dragging || _landing) ? [_list visibleRowForTab:_dragTab] : nil;
 }
 
 - (NSView*)tabDragIndicator {
@@ -2680,51 +3119,47 @@ struct XNDropGap {
     _indShown = NO;
     return;
   }
-  NSView* doc = _tabScroll.documentView;
+  NSTableView* table = _list.table;
   NSRect visible = _tabScroll.contentView.bounds;
-  CGFloat py = [doc convertPoint:_dragPointer fromView:nil].y;
+  CGFloat py = [table convertPoint:_dragPointer fromView:nil].y;
   py = MAX(NSMinY(visible), MIN(NSMaxY(visible), py));
 
+  // Gaps come from the table's row geometry (not from row views), so they
+  // exist for rows that are scrolled out too. A row rect is the cell plus
+  // half the 4pt gap on each side, so its edges are the gaps themselves.
   std::vector<XNDropGap> gaps;
-  auto rectOf = [&](NSView* v) { return [doc convertRect:v.bounds fromView:v]; };
-  auto addSection = [&](NSArray<NSView*>* views, BOOL pinned, CGFloat topY) {
-    NSMutableArray<XNSidebarTabRow*>* rows = [NSMutableArray array];
-    for (NSView* v in views) {
-      if (!v.hidden && [v isKindOfClass:XNSidebarTabRow.class]) {
-        [rows addObject:(XNSidebarTabRow*)v];
-      }
+  NSArray<XNListItem*>* items = _list.items;
+  NSInteger sepRow = -1, newRow = -1;
+  std::vector<NSInteger> pinnedRows, tabRows;
+  for (NSInteger i = 0; i < (NSInteger)items.count; ++i) {
+    switch (items[i].kind) {
+      case XNListKindPinnedTab: pinnedRows.push_back(i); break;
+      case XNListKindTab: tabRows.push_back(i); break;
+      case XNListKindSeparator: sepRow = i; break;
+      case XNListKindNewTab: newRow = i; break;
+      default: break;
     }
-    if (!rows.count) {
-      gaps.push_back({topY, pinned, nil, nil});
-      return;
-    }
-    CGFloat prevBottom = NAN;
-    XNTab* prevTab = nil;
-    for (XNSidebarTabRow* r in rows) {
-      NSRect f = rectOf(r);
-      CGFloat y = std::isnan(prevBottom) ? (std::isnan(topY) ? NSMinY(f) - kTabRowGap / 2
-                                                             : (topY + NSMinY(f)) / 2)
-                                         : (prevBottom + NSMinY(f)) / 2;
-      gaps.push_back({y, pinned, r.tab, prevTab});
-      prevBottom = NSMaxY(f);
-      prevTab = r.tab;
-    }
-    gaps.push_back({prevBottom + kTabRowGap / 2, pinned, nil, prevTab});
-  };
-  NSRect rule = rectOf(_pinRule);
-  if (!_pinnedStack.hidden) {
-    addSection(_pinnedStack.arrangedSubviews, YES, NAN);
-  } else {
-    // No visible pinned row: one gap above the separator pins the tab.
-    gaps.push_back({MAX(2, NSMinY(rule) - kSectionGap / 2), YES, nil, nil});
   }
-  NSRect newTab = rectOf(_newTabRow);
-  NSMutableArray* unpinned = [_tabStack.arrangedSubviews mutableCopy];
-  [unpinned removeObject:_newTabRow];
-  if (unpinned.count) {
-    addSection(unpinned, NO, NSMaxY(newTab));
-  } else {
-    gaps.push_back({NSMaxY(newTab) + kTabRowGap / 2, NO, nil, nil});
+  auto addSection = [&](const std::vector<NSInteger>& rows, BOOL pinned) {
+    XNTab* prevTab = nil;
+    for (NSInteger r : rows) {
+      gaps.push_back({NSMinY([table rectOfRow:r]), pinned, items[r].tab, prevTab});
+      prevTab = items[r].tab;
+    }
+    gaps.push_back({NSMaxY([table rectOfRow:rows.back()]), pinned, nil, prevTab});
+  };
+  if (!pinnedRows.empty()) {
+    addSection(pinnedRows, YES);
+  } else if (sepRow >= 0) {
+    // No visible pinned row: one gap above the separator pins the tab.
+    NSRect sepCell = [_list cellRectForRow:sepRow];
+    CGFloat ruleY = NSMinY(sepCell) + (sepRow == 0 ? 0 : kSeparatorGap);
+    gaps.push_back({MAX(2, ruleY - kSectionGap / 2), YES, nil, nil});
+  }
+  if (!tabRows.empty()) {
+    addSection(tabRows, NO);
+  } else if (newRow >= 0) {
+    gaps.push_back({NSMaxY([table rectOfRow:newRow]), NO, nil, nil});
   }
   const XNDropGap* best = nullptr;
   for (const XNDropGap& g : gaps) {
@@ -2740,11 +3175,11 @@ struct XNDropGap {
   _dropBefore = best->before;
   // Gaps directly above / below the dragged tab's own slot are no-ops.
   _indNoop = _dragTab && (best->before == _dragTab || best->prev == _dragTab);
-  NSRect clipInOverlay = [_dragOverlay convertRect:_tabScroll.contentView.bounds
-                                          fromView:_tabScroll.contentView];
-  NSPoint at = [_dragOverlay convertPoint:NSMakePoint(kPadSide, best->y) fromView:doc];
+  NSRect clipInOverlay = [_dragOverlay convertRect:_list.container.bounds
+                                          fromView:_list.container];
+  NSPoint at = [_dragOverlay convertPoint:NSMakePoint(kPadSide, best->y) fromView:table];
   _indX = at.x;
-  _indW = NSWidth(doc.bounds) - 2 * kPadSide;
+  _indW = NSWidth(table.bounds) - 2 * kPadSide;
   _indTargetY = MAX(NSMinY(clipInOverlay) + 1, MIN(NSMaxY(clipInOverlay) - 1, at.y));
   if (!_indShown) {
     _indY = _indTargetY;
@@ -2932,14 +3367,17 @@ struct XNDropGap {
               index:index
              pinned:_dropPinned];
     [self layoutSubtreeIfNeeded];
-    XNSidebarTabRow* row = [_rows objectForKey:tab];
+    XNSidebarTabRow* row = [_list visibleRowForTab:tab];
     if (row && row.window && !row.hidden) {
       row.ghost = NO;
       row.alphaValue = 0;
       _landRow = row;
     }
-  } else if (_dragGhost.window && !_dragGhost.hidden && _dragGhost.tab == tab) {
-    _landRow = _dragGhost;  // Fly back to the ghost.
+  } else {
+    XNSidebarTabRow* ghost = [_list visibleRowForTab:tab];
+    if (ghost.window && !ghost.hidden) {
+      _landRow = ghost;  // Fly back to the ghost.
+    }
   }
   _landFrom = _dragFloat.frame.origin;
   _landFade = _landRow == nil;
@@ -2959,7 +3397,6 @@ struct XNDropGap {
 - (void)xn_endLanding {
   [_dragTimer invalidate];
   _dragTimer = nil;
-  XNTab* tab = _dragTab;
   BOOL wasActive = _dragging || _landing;
   _dragging = NO;
   _landing = NO;
@@ -2973,9 +3410,16 @@ struct XNDropGap {
   _dragFloat = nil;
   _dragLift = nil;
   _dragGlass = nil;
+  // The ghost / landing row may have been recycled while the list scrolled:
+  // clear every row view that still shows drag state.
+  for (XNSidebarTabRow* r in [_list visibleTabRows]) {
+    if (r.ghost || r.alphaValue != 1) {
+      r.ghost = NO;
+      r.alphaValue = 1;
+    }
+  }
   for (XNSidebarTabRow* r in @[ _dragGhost ?: (id)NSNull.null,
-                                _landRow ?: (id)NSNull.null,
-                                (tab ? [_rows objectForKey:tab] : nil) ?: (id)NSNull.null ]) {
+                                _landRow ?: (id)NSNull.null ]) {
     if ((id)r == NSNull.null) continue;
     r.ghost = NO;
     r.alphaValue = 1;

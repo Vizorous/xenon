@@ -1072,7 +1072,8 @@ void TestPinnedHeader(void) {
   Check(work.pinnedCollapsed, @"header click collapses (stored on XNSpace)");
   p0 = RowForTab(c, work.tabs[0]);
   p1 = RowForTab(c, work.tabs[1]);
-  Check(p0 && !p0.hidden && p1 && p1.hidden,
+  // Collapsed pinned rows are removed from the table (no row view).
+  Check(p0 && !p0.hidden && p1 == nil,
         @"collapsed: only the active pinned row stays visible");
   Snapshot(w, @"pinned-collapsed-active", c.sidebar);
 
@@ -1080,7 +1081,7 @@ void TestPinnedHeader(void) {
   Layout(w);
   p0 = RowForTab(c, work.tabs[0]);
   p1 = RowForTab(c, work.tabs[1]);
-  Check(p0.hidden && p1.hidden, @"collapsed, active tab elsewhere: all pinned hidden");
+  Check(p0 == nil && p1 == nil, @"collapsed, active tab elsewhere: all pinned hidden");
   [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
   Snapshot(w, @"pinned-collapsed-dark", c.sidebar);
   [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
@@ -1090,7 +1091,7 @@ void TestPinnedHeader(void) {
   Check(!model.currentSpace.pinnedCollapsed, @"collapsed state is per space");
   [model selectSpaceAtIndex:0];
   Layout(w);
-  Check(work.pinnedCollapsed && RowForTab(c, work.tabs[1]).hidden,
+  Check(work.pinnedCollapsed && RowForTab(c, work.tabs[1]) == nil,
         @"collapsed state restored when switching back");
 
   Click(c.sidebar.spaceHeader);
@@ -2618,6 +2619,323 @@ void TestTabDragAutoScrollAndPeek(void) {
   Dispose(c2);
 }
 
+
+#pragma mark Virtualised tab list
+
+NSArray<NSString*>* VisibleRowTitles(XNBrowserWindowController* c) {
+  NSMutableArray* t = [NSMutableArray array];
+  for (XNSidebarTabRow* r in TabRows(c)) {
+    [t addObject:r.tab.title];
+  }
+  return t;
+}
+
+// Titles of the model's tabs in sidebar order (pinned, then the rest) that
+// are inside the visible rows' span.
+NSArray<NSString*>* ModelTitlesInSidebarOrder(XNSpace* space) {
+  NSMutableArray* t = [NSMutableArray array];
+  for (BOOL pinned : {YES, NO}) {
+    for (XNTab* tab in space.tabs) {
+      if (tab.pinned == pinned) [t addObject:tab.title];
+    }
+  }
+  return t;
+}
+
+void TestTabListTable(void) {
+  Note(@"scenario: virtualised tab list (NSTableView)");
+  // 1. Only visible rows have views, for 200 tabs.
+  {
+    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    for (int i = 0; i < 200; ++i) {
+      [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/t%d", i]];
+    }
+    XNBrowserWindowController* c = MakeBrowser(model);
+    XNSidebarView* sb = c.sidebar;
+    Layout(c.window);
+    NSTableView* table = sb.tabListTable;
+    {
+      NSRect firstCell = [sb.tabListTable convertRect:[(NSView*)TabRows(c)[0] bounds]
+                                             fromView:TabRows(c)[0]];
+      NSRect inClip = [sb.tabListScrollView.contentView convertRect:firstCell
+                                                           fromView:sb.tabListTable];
+      Note([NSString stringWithFormat:@"launch clip origin y=%.1f first cell in table y=%.1f in clip y=%.1f",
+            sb.tabListScrollView.contentView.bounds.origin.y, NSMinY(firstCell), NSMinY(inClip)]);
+    }
+    NSUInteger rowViews = ViewsOfClass(table, XNSidebarTabRow.class).count;
+    CGFloat visibleH = NSHeight(sb.tabListScrollView.contentView.bounds);
+    NSUInteger maxRows = (NSUInteger)ceil(visibleH / 38.0) + 12;
+    Check(table.numberOfRows >= 200 && rowViews > 5 && rowViews <= maxRows,
+          [NSString stringWithFormat:@"200 tabs: only visible rows have views (%lu views, %ld rows, max %lu)",
+                                     (unsigned long)rowViews, (long)table.numberOfRows,
+                                     (unsigned long)maxRows]);
+    Check(sb.tabListRowViewsCreated <= maxRows,
+          [NSString stringWithFormat:@"200 tabs: only a screenful of row views allocated (%lu)",
+                                     (unsigned long)sb.tabListRowViewsCreated]);
+    // Scrolling recycles views instead of allocating one per tab.
+    NSClipView* clip = sb.tabListScrollView.contentView;
+    NSUInteger created0 = sb.tabListRowViewsCreated;
+    for (int i = 0; i < 40; ++i) {
+      [clip scrollToPoint:NSMakePoint(0, i * 150)];
+      [sb.tabListScrollView reflectScrolledClipView:clip];
+      Layout(c.window);
+    }
+    NSUInteger rowViews2 = ViewsOfClass(table, XNSidebarTabRow.class).count;
+    Check(rowViews2 <= maxRows && sb.tabListRowViewsCreated - created0 <= 14,
+          [NSString stringWithFormat:@"scrolling recycles rows (%lu views, %lu new allocations)",
+                                     (unsigned long)rowViews2,
+                                     (unsigned long)(sb.tabListRowViewsCreated - created0)]);
+    // Row views sit exactly where the table's geometry says (cell = row rect
+    // minus 2pt gap above and below, 10pt side inset).
+    BOOL geometry = YES;
+    for (XNSidebarTabRow* r in TabRows(c)) {
+      NSInteger idx = [table rowForView:r];
+      NSRect cell = NSInsetRect([table rectOfRow:idx], 0, 2);
+      NSRect f = [table convertRect:r.bounds fromView:r];
+      geometry = geometry && idx >= 0 && fabs(NSMinY(f) - NSMinY(cell)) < 0.5 &&
+                 fabs(NSHeight(f) - 34) < 0.5 && fabs(NSMinX(f) - 10) < 0.5 &&
+                 fabs(NSWidth(f) - (NSWidth(table.bounds) - 20)) < 0.5;
+    }
+    Check(geometry, @"rows: 34pt tall, 4pt gap, 10pt side inset");
+    Note([NSString stringWithFormat:@"clip %@ inset %@ doc %@", NSStringFromRect(clip.bounds),
+          [NSString stringWithFormat:@"%.0f", sb.tabListScrollView.contentInsets.top], NSStringFromRect(table.frame)]);
+    Dispose(c);
+  }
+
+  // 2. Diffs: unaffected rows keep their view; selection never reloads.
+  {
+    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    for (int i = 0; i < 6; ++i) {
+      XNTab* t = [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/d%d", i]];
+      t.title = [NSString stringWithFormat:@"D%d", i];
+    }
+    XNBrowserWindowController* c = MakeBrowser(model);
+    XNSidebarView* sb = c.sidebar;
+    NSWindow* w = c.window;
+    XNSpace* space = model.currentSpace;
+    Layout(w);
+    NSMapTable* views = [NSMapTable strongToWeakObjectsMapTable];
+    auto snapshot = [&] {
+      [views removeAllObjects];
+      for (XNSidebarTabRow* r in TabRows(c)) [views setObject:r forKey:r.tab];
+    };
+    auto unchanged = [&](XNTab* except) {
+      BOOL ok = YES;
+      for (XNTab* t in [[views keyEnumerator] allObjects]) {
+        if (t == except) continue;
+        ok = ok && [sb visibleRowForTab:t] == [views objectForKey:t];
+      }
+      return ok;
+    };
+    snapshot();
+    NSUInteger calls0 = sb.tabListViewForRowCalls, reloads0 = sb.tabListReloadCount,
+               created0 = sb.tabListRowViewsCreated;
+
+    // Selection change: only |active| toggles, no reload, no viewForRow.
+    XNTab* other = space.tabs[space.tabs.count - 2];
+    XNTab* old = model.activeTab;
+    [model selectTabAtIndex:[space.tabs indexOfObject:other]];
+    Spin(0.3);
+    Layout(w);
+    XNSidebarTabRow* orow = [sb visibleRowForTab:other];
+    XNSidebarTabRow* nrow = [sb visibleRowForTab:old];
+    Check(orow.active && !nrow.active && sb.tabListViewForRowCalls == calls0 &&
+              sb.tabListReloadCount == reloads0 && unchanged(nil),
+          [NSString stringWithFormat:@"selection change toggles rows in place, no reload (%lu calls)",
+                                     (unsigned long)(sb.tabListViewForRowCalls - calls0)]);
+    // The glass still fades: the newly active row's glass is on its way in.
+    Check(orow.selected && orow.selectionView && !orow.selectionView.hidden,
+          @"selection keeps the glass highlight on the new active row");
+
+    // Title change: updated in place.
+    other.title = @"Renamed";
+    [model reload];
+    Spin(0.2);
+    Layout(w);
+    Check([sb visibleRowForTab:other] == orow && sb.tabListReloadCount == reloads0 &&
+              [VisibleRowTitles(c) containsObject:@"Renamed"],
+          @"content change updates the visible row in place");
+    other.title = @"D4";
+    [model reload];
+    snapshot();
+
+    // Add: one new view at most, others untouched.
+    calls0 = sb.tabListViewForRowCalls;
+    created0 = sb.tabListRowViewsCreated;
+    XNTab* added = [model addNewTabWithURL:@"https://example.com/added"];
+    added.title = @"Added";
+    [model reload];
+    Spin(0.2);
+    Layout(w);
+    Check(unchanged(nil) && [sb visibleRowForTab:added] != nil &&
+              sb.tabListRowViewsCreated - created0 <= 1 && sb.tabListReloadCount == reloads0,
+          [NSString stringWithFormat:@"adding a tab creates at most one row view (%lu)",
+                                     (unsigned long)(sb.tabListRowViewsCreated - created0)]);
+    snapshot();
+
+    // Close a middle row: the others keep their views.
+    created0 = sb.tabListRowViewsCreated;
+    XNTab* victim = space.tabs[space.tabs.count - 4];
+    NSInteger vi = [space.tabs indexOfObject:victim];
+    [model closeTabAtIndex:vi];
+    Spin(0.2);
+    Layout(w);
+    Check(unchanged(victim) && [sb visibleRowForTab:victim] == nil &&
+              sb.tabListRowViewsCreated == created0 && sb.tabListReloadCount == reloads0,
+          @"closing a tab keeps the other rows' views");
+    snapshot();
+
+    // Move: every other row keeps its view, and the order follows the model.
+    XNTab* mover = space.tabs.lastObject;
+    NSInteger mi = [space.tabs indexOfObject:mover];
+    [model moveTabAtIndex:mi toIndex:mi - 3];
+    Spin(0.3);
+    Layout(w);
+    Check(unchanged(nil) && sb.tabListReloadCount == reloads0 &&
+              [VisibleRowTitles(c) isEqualToArray:ModelTitlesInSidebarOrder(space)],
+          [NSString stringWithFormat:@"moving a tab keeps views and follows the model (%@)",
+                                     [VisibleRowTitles(c) componentsJoinedByString:@","]]);
+
+    // Random edits: the table always equals the model's order.
+    srand(7);
+    BOOL ordered = YES;
+    for (int i = 0; i < 40 && ordered; ++i) {
+      NSInteger n = (NSInteger)space.tabs.count;
+      int op = rand() % 4;
+      if (op == 0 && n < 14) {
+        XNTab* t = [model addNewTabWithURL:@"https://example.com/r"];
+        t.title = [NSString stringWithFormat:@"R%d", i];
+      } else if (op == 1 && n > 6) {
+        NSInteger k = rand() % n;
+        if (space.tabs[k] != model.activeTab) [model closeTabAtIndex:k];
+      } else if (op == 2) {
+        [model moveTabAtIndex:rand() % n toIndex:rand() % n];
+      } else {
+        [model togglePinAtIndex:rand() % n];
+      }
+      [model reload];
+      Layout(w);
+      ordered = [VisibleRowTitles(c) isEqualToArray:ModelTitlesInSidebarOrder(space)];
+      if (!ordered) {
+        Note([NSString stringWithFormat:@"random edit %d: %@ vs %@", i,
+                                        [VisibleRowTitles(c) componentsJoinedByString:@","],
+                                        [ModelTitlesInSidebarOrder(space) componentsJoinedByString:@","]]);
+      }
+    }
+    Check(ordered, @"40 random add / close / move / pin edits: rows always match the model");
+    Dispose(c);
+  }
+
+  // 3. A reused row is clean.
+  {
+    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    for (int i = 0; i < 60; ++i) {
+      XNTab* t = [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/c%d", i]];
+      t.title = [NSString stringWithFormat:@"C%d", i];
+    }
+    [model selectTabAtIndex:0];
+    XNBrowserWindowController* c = MakeBrowser(model);
+    XNSidebarView* sb = c.sidebar;
+    NSWindow* w = c.window;
+    Layout(w);
+    NSArray<XNSidebarTabRow*>* rows = TabRows(c);
+    XNSidebarTabRow* victim = rows[rows.count / 2 + 1];
+    // Hover it, press it (mouse down, no up) and make it a ghost.
+    XNBoxView.testPointerLocationInWindow = CenterInWindow(victim);
+    [XNBoxView refreshHoverInViewTree:c.sidebar];
+    [w sendEvent:MouseEvent(w, NSEventTypeLeftMouseDown, CenterInWindow(victim))];
+    victim.ghost = YES;
+    Check(victim.hovered && victim.alphaValue < 1, @"reuse: row is dirty before reuse (hovered, ghost)");
+    [victim prepareForReuse];
+    BOOL clean = !victim.hovered && !victim.ghost && victim.alphaValue == 1 && !victim.active &&
+                 victim.layer.transform.m11 == 1 && !victim.selected &&
+                 (!victim.selectionView || victim.selectionView.hidden);
+    Check(clean, @"reuse: prepareForReuse leaves the row unhovered, unpressed, unglassed");
+    [w sendEvent:MouseEvent(w, NSEventTypeLeftMouseUp, NSMakePoint(-500, -500))];
+    Dispose(c);
+
+    // Through the table: hover + press a row, scroll far, every recycled row
+    // shows only its own tab's state.
+    XNBrowserWindowController* c2 = MakeBrowser(model);
+    XNSidebarView* sb2 = c2.sidebar;
+    NSWindow* w2 = c2.window;
+    Layout(w2);
+    NSArray<XNSidebarTabRow*>* rows2 = TabRows(c2);
+    XNSidebarTabRow* v2 = rows2[rows2.count / 2];
+    XNBoxView.testPointerLocationInWindow = CenterInWindow(v2);
+    [XNBoxView refreshHoverInViewTree:c2.sidebar];
+    [w2 sendEvent:MouseEvent(w2, NSEventTypeLeftMouseDown, CenterInWindow(v2))];
+    XNBoxView.testPointerLocationInWindow = NSMakePoint(-300, -300);
+    NSClipView* clip = sb2.tabListScrollView.contentView;
+    [clip scrollToPoint:NSMakePoint(0, 1500)];
+    [sb2.tabListScrollView reflectScrolledClipView:clip];
+    Layout(w2);
+    Spin(0.1);
+    BOOL allClean = TabRows(c2).count > 5;
+    for (XNSidebarTabRow* r in TabRows(c2)) {
+      BOOL isActive = r.tab == model.activeTab;
+      allClean = allClean && !r.hovered && !r.ghost && r.alphaValue == 1 &&
+                 r.active == isActive && r.layer.transform.m11 == 1 &&
+                 (isActive || !r.selectionView || r.selectionView.hidden ||
+                  r.selectionView.layer.opacity < 0.01);
+    }
+    Check(allClean, @"reuse: rows recycled by scrolling start unhovered, unpressed, unglassed");
+    [w2 sendEvent:MouseEvent(w2, NSEventTypeLeftMouseUp, NSMakePoint(-500, -500))];
+    (void)sb;
+    Dispose(c2);
+  }
+
+  // 4. Drag across a scrolled table lands at the right index.
+  {
+    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    for (int i = 0; i < 50; ++i) {
+      XNTab* t = [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/s%d", i]];
+      t.title = [NSString stringWithFormat:@"S%d", i];
+    }
+    [model selectTabAtIndex:0];
+    XNBrowserWindowController* c = MakeBrowser(model);
+    XNSidebarView* sb = c.sidebar;
+    NSWindow* w = c.window;
+    XNSpace* space = model.currentSpace;
+    Layout(w);
+    NSClipView* clip = sb.tabListScrollView.contentView;
+    [clip scrollToPoint:NSMakePoint(0, 900)];
+    [sb.tabListScrollView reflectScrolledClipView:clip];
+    Layout(w);
+    Spin(0.1);
+    NSArray<XNSidebarTabRow*>* vis = TabRows(c);
+    Check(vis.count > 5 && !NSEqualPoints(clip.bounds.origin, NSZeroPoint),
+          @"scrolled table has visible rows");
+    // Drag a visible row up above another visible row.
+    XNSidebarTabRow* moving = vis[vis.count - 3];
+    XNSidebarTabRow* target = vis[2];
+    XNTab* movingTab = moving.tab;
+    XNTab* targetTab = target.tab;
+    DragDrop(c, movingTab, GapAbove(target));
+    NSUInteger mi = [space.tabs indexOfObjectIdenticalTo:movingTab];
+    NSUInteger ti = [space.tabs indexOfObjectIdenticalTo:targetTab];
+    Check(mi + 1 == ti && clip.bounds.origin.y > 500,
+          [NSString stringWithFormat:@"drag in a scrolled table: dropped just above the target (%lu, %lu)",
+                                     (unsigned long)mi, (unsigned long)ti]);
+    Check(!sb.tabDragActive && !sb.tabDragLanding && sb.tabDragOverlay == nil &&
+              [sb visibleRowForTab:movingTab] != nil &&
+              [sb visibleRowForTab:movingTab].alphaValue == 1,
+          @"drag in a scrolled table: landed row visible");
+    // And down below another row.
+    vis = TabRows(c);
+    XNSidebarTabRow* mv2 = vis[2];
+    XNSidebarTabRow* tg2 = vis[vis.count - 3];
+    XNTab* mt2 = mv2.tab;
+    XNTab* tt2 = tg2.tab;
+    DragDrop(c, mt2, GapBelow(tg2));
+    NSUInteger mi2 = [space.tabs indexOfObjectIdenticalTo:mt2];
+    NSUInteger ti2 = [space.tabs indexOfObjectIdenticalTo:tt2];
+    Check(mi2 == ti2 + 1, [NSString stringWithFormat:@"drag in a scrolled table: dropped just below the target (%lu, %lu)",
+                                                     (unsigned long)mi2, (unsigned long)ti2]);
+    Dispose(c);
+  }
+}
+
 }  // namespace
 
 // Attached mode (how Chromium hosts Xenon): a foreign window keeps its own
@@ -3223,6 +3541,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragSpaces);
   XN_RUN(TestTabDragAutoScrollAndPeek);
+  XN_RUN(TestTabListTable);
   XN_RUN(TestAttachedMode);
   XN_RUN(TestFavoritesEditing);
   XN_RUN(TestLoadingBarUnit);
