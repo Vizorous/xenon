@@ -493,6 +493,7 @@ first window). A favorite can be open in several windows at once.
     $S --xenon-selftest=persist-1                         # fill, quit
     $S --xenon-selftest=persist-2 --restore-last-session  # lazy restore
     $S --xenon-selftest=favorites
+    $S --xenon-selftest=archive --archive-after=5          # auto-archive; --archive-after overrides the interval for this run only (not persisted)
 
 persist-1 sets Chromium's startup setting to "Continue where you left off",
 resets Xenon, builds Home (P1 pinned, U1, U2, U3, the favicon page,
