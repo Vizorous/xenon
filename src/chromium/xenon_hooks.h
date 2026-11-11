@@ -10,16 +10,14 @@
 
 #include <memory>
 
+#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"  // IsEnabled()
+
 class BrowserViewLayout;
 class BrowserViewLayoutDelegate;
 class BrowserWindowInterface;
 struct BrowserViewLayoutViews;
 
 namespace xenon {
-
-// Whether Xenon replaces the browser chrome (base::Feature "XenonUI", on by
-// default; `--disable-features=XenonUI` restores the Helium UI).
-bool IsEnabled();
 
 // Hook in BrowserViewLayout::CreateLayout(). For a normal tabbed browser
 // window with Xenon enabled, returns the Xenon layout (contents only, no

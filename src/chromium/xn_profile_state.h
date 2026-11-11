@@ -1,40 +1,48 @@
 // Copyright 2026 The Lithium Authors
 // Use of this source code is governed by a BSD-style license.
 //
-// Xenon state that outlives a browser window, one per Profile: spaces, the
-// current space, favorites, Recently Archived, and the tab -> space / pin /
-// favorite mapping. Every window of the profile shares it (Arc model: spaces
-// belong to the profile, each window shows its own current space and holds
-// its own tabs).
+// Everything Xenon keeps for a profile, in Xenon's own file: spaces, folders,
+// favorites, pinned and unpinned tabs (with their order), the current space
+// and Recently Archived. One per Profile, shared by all its windows. Chromium
+// bookmarks, Chromium pinned tabs and Chromium session restore are not used:
+// normal windows are not recorded by Chromium's session service at all
+// (xenon::OwnsNormalWindowSessions()), this file is the only source.
 //
-// Persistence: `<profile dir>/Xenon State`, JSON, written atomically and
-// debounced by base::ImportantFileWriter on a BLOCK_SHUTDOWN sequence, read
-// asynchronously on that same sequence at first use. Off-the-record and guest
-// profiles get an in-memory state that is never written.
+// Items (favorites and tabs) carry only what an unloaded sidebar row needs:
+// URL, title, favicon (URL + a small PNG), space, folder, pin, order (array
+// order) and the last time they were active (auto-archive). No back / forward
+// history. At launch they are rows without a WebContents; a WebContents is
+// created only when one is clicked, and it keeps its item current while it
+// navigates (see XNChromiumBrowserModel).
 //
-// Tab identity across restarts: every tab gets a Xenon id (uuid) that is
-// stamped on each of its NavigationEntries and serialized by Chromium's own
-// session code through a registered sessions::ExtendedInfoHandler
-// ("xenon_tab_id"). Session restore and tab restore (Cmd+Shift+T) hand it
-// back on the restored entries; the model looks it up in |tabs| here.
+// Windows (Arc model): spaces, folders and favorites belong to the profile and
+// show in every window. Each tab item belongs to one window at runtime
+// (|owner|, never saved). At launch every saved tab is unowned and the first
+// window adopts them all; later windows start empty. A window closed by the
+// user drops its tabs unless it is the profile's last window (then they stay
+// unowned and the next window adopts them); quitting keeps everything.
+//
+// Persistence: `<profile dir>/Xenon State`, JSON (schema version 2), written
+// atomically and debounced by base::ImportantFileWriter on a BLOCK_SHUTDOWN
+// sequence, read asynchronously at first use. Version 1 files (spaces,
+// favorites, archive, and tab records tied to Chromium's session) are
+// migrated: spaces, favorites, archive and pinned tabs are kept; unpinned tab
+// records are dropped. Off-the-record and guest profiles get an in-memory
+// state that is never written.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_PROFILE_STATE_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_PROFILE_STATE_H_
 
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 
 #include <string>
 
 class Profile;
 
-namespace content {
-class WebContents;
-}
-
 NS_ASSUME_NONNULL_BEGIN
 
-// Posted when spaces / favorites / archive change (object = the state), so
-// every window of the profile rebuilds.
+// Posted when spaces / favorites / archive / tab ownership change (object =
+// the state), so every window of the profile rebuilds.
 extern NSNotificationName const XNProfileStateDidChangeNotification;
 // Posted once the file has been read (object = the state).
 extern NSNotificationName const XNProfileStateDidLoadNotification;
@@ -46,29 +54,43 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic) BOOL pinnedCollapsed;
 @end
 
-@interface XNStoredFavorite : NSObject
+// A folder of favorites (spaceID 0) or of a space's pinned tabs. Saved and
+// loaded; no UI yet. Items point at it with |folderID|.
+@interface XNStoredFolder : NSObject
 @property(nonatomic, copy) NSString* identifier;  // uuid.
-@property(nonatomic, copy) NSString* url;
+@property(nonatomic, copy) NSString* name;
+@property(nonatomic) NSInteger spaceID;  // 0 = the favorites area.
+@property(nonatomic, copy, nullable) NSString* parentID;  // Nested folders.
+@property(nonatomic) BOOL collapsed;
+@end
+
+// A favorite, pinned tab or unpinned tab.
+@interface XNStoredItem : NSObject
+@property(nonatomic, copy) NSString* identifier;  // uuid.
+@property(nonatomic, copy) NSString* url;  // XNNewTabURL for the New Tab page.
 @property(nonatomic, copy) NSString* title;
+@property(nonatomic, copy, nullable) NSString* faviconURL;
+// A small PNG (32px) of the favicon, so unloaded rows show the real icon.
+@property(nonatomic, copy, nullable) NSData* faviconPNG;
+// |faviconPNG| decoded (cached; not saved).
+@property(nonatomic, readonly, nullable) NSImage* faviconImage;
+@property(nonatomic) NSInteger spaceID;               // 0 for favorites.
+@property(nonatomic, copy, nullable) NSString* folderID;
+@property(nonatomic) BOOL pinned;                     // Tabs only.
+@property(nonatomic, strong) NSDate* lastActive;
+// Runtime only, never saved: the window model listing this tab (nil =
+// unowned: adopted by the next window) and whether it is that window's
+// active tab (saved with "now" as its last-active time).
+@property(nonatomic, weak, nullable) id owner;
+@property(nonatomic) BOOL active;
 @end
 
 @interface XNStoredArchivedTab : NSObject
 @property(nonatomic, copy) NSString* title;
 @property(nonatomic, copy) NSString* url;
 @property(nonatomic, copy, nullable) NSString* faviconURL;
+@property(nonatomic, copy, nullable) NSData* faviconPNG;
 @property(nonatomic, strong) NSDate* date;  // Last active.
-@end
-
-// What Xenon knows about one tab (keyed by its Xenon id).
-@interface XNStoredTab : NSObject
-@property(nonatomic) NSInteger spaceID;
-@property(nonatomic) BOOL pinned;
-@property(nonatomic, copy, nullable) NSString* favoriteID;
-// Last known page and position in its space (pinned fallback reopen).
-@property(nonatomic, copy, nullable) NSString* url;
-@property(nonatomic, copy, nullable) NSString* title;
-@property(nonatomic) NSInteger order;
-@property(nonatomic, strong) NSDate* seen;
 @end
 
 @interface XNProfileState : NSObject
@@ -86,42 +108,45 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 // Last current space of any window (the start space after a restart).
 @property(nonatomic) NSInteger currentSpaceID;
 
-@property(nonatomic, readonly) NSMutableArray<XNStoredFavorite*>* favorites;
-- (nullable XNStoredFavorite*)favoriteWithID:(NSString*)identifier;
+@property(nonatomic, readonly) NSMutableArray<XNStoredFolder*>* folders;
+- (nullable XNStoredFolder*)folderWithID:(nullable NSString*)identifier;
+// Favorites, in tile order.
+@property(nonatomic, readonly) NSMutableArray<XNStoredItem*>* favorites;
+- (nullable XNStoredItem*)favoriteWithID:(nullable NSString*)identifier;
+// Pinned and unpinned tabs of every space and window. A window lists the
+// ones it owns, per space, pinned first, in this array's order.
+@property(nonatomic, readonly) NSMutableArray<XNStoredItem*>* tabs;
+- (nullable XNStoredItem*)tabWithID:(nullable NSString*)identifier;
 // Newest first, capped at 50.
 @property(nonatomic, readonly) NSMutableArray<XNStoredArchivedTab*>* archive;
-// Xenon tab id -> record.
-@property(nonatomic, readonly) NSMutableDictionary<NSString*, XNStoredTab*>* tabs;
 
-// Set once per profile per run when the first window has reopened pinned
-// tabs that session restore did not bring back.
-@property(nonatomic) BOOL startupReopenDone;
+// The window models of this profile that are alive (weak).
+@property(nonatomic, readonly) NSHashTable* windowModels;
 
-// Structural change (spaces, favorites, archive): saves and posts
+// Structural change (spaces, favorites, archive, ownership): saves and posts
 // XNProfileStateDidChangeNotification.
 - (void)changed;
-// Saves (debounced), no notification (tab records, current space).
+// Saves (debounced), no notification (tab items, current space).
 - (void)setNeedsSave;
 // Writes a pending save now (window closing).
 - (void)flush;
-// Back to one empty "Home" space, no favorites / archive / tab records.
+// Back to one empty "Home" space, no folders / favorites / tabs / archive.
 - (void)resetForTesting;
+// The JSON that would be written now.
+- (NSString*)serializedForTesting;
+// Replaces everything with |json| as if it had been read from the file
+// (migration test). Items from the data are unowned.
+- (void)loadSerializedForTesting:(NSString*)json;
 @end
 
 namespace xenon {
 
-// Registers the session "xenon_tab_id" handler (once) and starts loading the
-// profile's state. Called as early as possible: before session restore
-// creates the first window's tabs.
+// Starts loading the profile's state as early as possible (the layout hook,
+// before the window's first tab).
 void PrepareProfileState(Profile* profile);
 
-// The Xenon id stamped on |contents|' navigation entries ("" when none).
-std::string GetStampedTabID(content::WebContents* contents);
-// Stamps |id| on every entry of |contents| that does not carry it yet and
-// tells the session service about the changed entries.
-void StampTabID(content::WebContents* contents, const std::string& id);
 // A new random id.
-std::string NewTabID();
+std::string NewItemID();
 
 }  // namespace xenon
 

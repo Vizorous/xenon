@@ -18,6 +18,15 @@ group("hooks") {
   }
 }
 
+# For hooks in low-level targets (chrome/browser/sessions): the buildflag and
+# the XenonUI feature, nothing else.
+group("feature_hooks") {
+  public_deps = [ ":buildflags" ]
+  if (enable_xenon_ui) {
+    public_deps += [ "//chrome/browser/ui/cocoa/xenon/chromium:feature" ]
+  }
+}
+
 if (is_mac) {
   # Native AppKit UI. No Chromium dependencies: the same sources build the
   # standalone app (standalone/build.sh). ARC is on by default for .mm files.

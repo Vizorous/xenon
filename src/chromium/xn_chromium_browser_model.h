@@ -6,17 +6,19 @@
 // the Browser's TabStripModel, and commands map onto TabStripModel,
 // Navigate() and chrome::ExecuteCommand().
 //
-// Xenon concepts Chromium has no notion of live here as Xenon-side metadata:
-// every WebContents is tagged (WebContentsUserData) with the id of the space it
-// belongs to and whether it is pinned in that space (Arc-style pinning, not
-// Chromium pinned tabs, which stay unused). The sidebar only lists the tabs of
-// the current space; the current space always follows the active tab.
-// Spaces, favorites, Recently Archived and each tab's Xenon id -> space / pin
-// / favorite record are per profile and persisted (XNProfileState, see
-// xn_profile_state.h); each window shows its own current space and its own
-// tabs. A favorite's open page is a real WebContents in the tab strip, kept
-// out of every space. The toolbar's page info, security state, extensions,
-// downloads and bookmark star come from xenon::ChromiumServices.
+// Xenon concepts Chromium has no notion of live in Xenon's own per-profile
+// state (XNProfileState, see xn_profile_state.h): spaces, favorites, pinned
+// and unpinned tabs are items there, and the sidebar is built from the items
+// this window owns, not from the tab strip. A row is "loaded" when a
+// WebContents of the strip shows its item (WebContentsUserData: item id);
+// saved rows stay unloaded (no WebContents) until selected, then open their
+// saved URL in a new tab. A loaded tab keeps its item's URL / title / favicon
+// current. Chromium pinned tabs and session restore are not used (bookmarks
+// only back the toolbar star).
+// The (hidden) strip is kept in sidebar order. A favorite's open page is a
+// real WebContents in the strip, kept out of every space. The toolbar's page
+// info, security state, extensions, downloads and bookmark star come from
+// xenon::ChromiumServices.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_BROWSER_MODEL_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_BROWSER_MODEL_H_
@@ -61,7 +63,8 @@ class ChromiumServices;
                      newTab:(BOOL)newTab;
 // Brings this browser window forward (switch to a tab of another window).
 - (void)activateWindow;
-// Archives |tab| now, as the inactivity timer would (self-test).
+// Archives |tab| (loaded or not) now, as the inactivity timer would
+// (self-test).
 - (void)archiveTab:(XNTab*)tab;
 // Stops observing the tab strip; every command becomes a no-op. Called when
 // the browser window goes away.

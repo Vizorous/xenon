@@ -29,9 +29,6 @@
 
 namespace xenon {
 
-// "XenonUI": `--disable-features=XenonUI` brings back the Helium chrome.
-BASE_FEATURE(kXenonUI, base::FEATURE_ENABLED_BY_DEFAULT);
-
 namespace {
 
 // Contents never shrink below this, whatever the window size.
@@ -59,10 +56,6 @@ gfx::Insets ContentsFrameInsets(const views::View* view) {
 
 }  // namespace
 
-bool IsEnabled() {
-  return base::FeatureList::IsEnabled(kXenonUI);
-}
-
 std::unique_ptr<BrowserViewLayout> MaybeCreateBrowserViewLayout(
     std::unique_ptr<BrowserViewLayoutDelegate>& delegate,
     BrowserWindowInterface* browser,
@@ -72,8 +65,7 @@ std::unique_ptr<BrowserViewLayout> MaybeCreateBrowserViewLayout(
       !IsEnabled()) {
     return nullptr;
   }
-  // Before session restore fills this window: the session's Xenon tab ids
-  // need the extended-info handler, and the state starts loading early.
+  // The profile's Xenon state starts loading before the window's first tab.
   PrepareProfileState(browser->GetProfile());
   return std::make_unique<XenonBrowserViewLayout>(std::move(delegate),
                                                   std::move(views), browser);

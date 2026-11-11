@@ -13,6 +13,15 @@ assert(is_mac && enable_xenon_ui)
 # components, or header targets that do not depend on the hooked targets
 # (page_info, extension_popup), so the hooks cannot introduce a dependency
 # cycle (checked with `gn path` + `gn gen`).
+# The XenonUI feature alone (//base only): the session service hook uses it.
+source_set("feature") {
+  sources = [
+    "xenon_feature.cc",
+    "xenon_feature.h",
+  ]
+  deps = [ "//base" ]
+}
+
 source_set("chromium") {
   public = [ "xenon_hooks.h" ]
   sources = [
@@ -31,6 +40,7 @@ source_set("chromium") {
     "xn_selftest.h",
     "xn_selftest.mm",
   ]
+  public_deps = [ ":feature" ]
   deps = [
     "//base",
     "//chrome/app:command_ids",

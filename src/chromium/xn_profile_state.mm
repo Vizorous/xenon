@@ -8,7 +8,10 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
+#include "base/base64.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
@@ -24,11 +27,6 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/profiles/profile.h"
-#include "components/sessions/content/content_serialized_navigation_driver.h"
-#include "components/sessions/content/extended_info_handler.h"
-#include "content/public/browser/navigation_controller.h"
-#include "content/public/browser/navigation_entry.h"
-#include "content/public/browser/web_contents.h"
 
 NSNotificationName const XNProfileStateDidChangeNotification =
     @"XNProfileStateDidChangeNotification";
@@ -37,42 +35,15 @@ NSNotificationName const XNProfileStateDidLoadNotification =
 
 namespace {
 
-constexpr char kTabIDKey[] = "xenon_tab_id";  // Session extended info key.
 constexpr base::FilePath::CharType kStateFileName[] =
     FILE_PATH_LITERAL("Xenon State");
-constexpr int kVersion = 1;
+// 1: ea34724 (tab records keyed by an id in Chromium's session data).
+// 2: items (favorites / pinned / unpinned tabs) are Xenon's own, lazy.
+constexpr int kVersion = 2;
 constexpr NSUInteger kMaxArchived = 50;
-constexpr NSUInteger kMaxTabRecords = 2000;
-constexpr NSTimeInterval kTabRecordLifetime = 14 * 24 * 3600;
-
-// The Xenon id carried by a NavigationEntry. Not cloned: a duplicated tab
-// gets its own id.
-class EntryTabID : public base::SupportsUserData::Data {
- public:
-  explicit EntryTabID(std::string id) : id(std::move(id)) {}
-  std::string id;
-};
-
-const char kEntryKey[] = "XenonEntryTabID";
-
-const std::string* EntryID(content::NavigationEntry* entry) {
-  auto* data = static_cast<EntryTabID*>(entry->GetUserData(kEntryKey));
-  return data ? &data->id : nullptr;
-}
-
-class TabIDHandler : public sessions::ExtendedInfoHandler {
- public:
-  std::string GetExtendedInfo(content::NavigationEntry* entry) const override {
-    const std::string* id = EntryID(entry);
-    return id ? *id : std::string();
-  }
-  void RestoreExtendedInfo(const std::string& info,
-                           content::NavigationEntry* entry) override {
-    if (!info.empty() && info.size() < 64) {
-      entry->SetUserData(kEntryKey, std::make_unique<EntryTabID>(info));
-    }
-  }
-};
+constexpr NSUInteger kMaxTabs = 2000;
+// Larger favicon PNGs are not kept (the encoder makes ~1-3 KB ones).
+constexpr NSUInteger kMaxFaviconBytes = 24 * 1024;
 
 std::string Str(NSString* s) {
   return s ? base::SysNSStringToUTF8(s) : std::string();
@@ -90,15 +61,73 @@ std::string ReadStateFile(const base::FilePath& path) {
   return data;
 }
 
+void SetPNG(base::DictValue& d, NSData* png) {
+  if (png.length && png.length <= kMaxFaviconBytes) {
+    d.Set("favicon_png",
+          base::Base64Encode(std::string_view(
+              static_cast<const char*>(png.bytes), png.length)));
+  }
+}
+
+NSData* GetPNG(const base::DictValue& d) {
+  const std::string* b64 = d.FindString("favicon_png");
+  if (!b64 || b64->empty() || b64->size() > kMaxFaviconBytes * 2) {
+    return nil;
+  }
+  std::optional<std::vector<uint8_t>> bytes = base::Base64Decode(*b64);
+  if (!bytes || bytes->empty()) {
+    return nil;
+  }
+  return [NSData dataWithBytes:bytes->data() length:bytes->size()];
+}
+
+NSDate* GetDate(const base::DictValue& d, const char* key) {
+  return [NSDate dateWithTimeIntervalSince1970:d.FindDouble(key).value_or(0)];
+}
+
 }  // namespace
 
 @implementation XNStoredSpace
 @end
-@implementation XNStoredFavorite
+
+@implementation XNStoredFolder
 @end
+
+@implementation XNStoredItem {
+  NSImage* _faviconImage;
+  BOOL _decoded;
+}
+
+- (instancetype)init {
+  if ((self = [super init])) {
+    _identifier = base::SysUTF8ToNSString(xenon::NewItemID());
+    _url = @"";
+    _title = @"";
+    _lastActive = [NSDate date];
+  }
+  return self;
+}
+
+- (void)setFaviconPNG:(NSData*)faviconPNG {
+  _faviconPNG = [faviconPNG copy];
+  _faviconImage = nil;
+  _decoded = NO;
+}
+
+- (NSImage*)faviconImage {
+  if (!_decoded) {
+    _decoded = YES;
+    _faviconImage =
+        _faviconPNG.length ? [[NSImage alloc] initWithData:_faviconPNG] : nil;
+    // 32px bitmap drawn at 16pt: sharp on Retina.
+    _faviconImage.size = NSMakeSize(16, 16);
+  }
+  return _faviconImage;
+}
+
+@end
+
 @implementation XNStoredArchivedTab
-@end
-@implementation XNStoredTab
 @end
 
 @interface XNProfileState ()
@@ -211,9 +240,11 @@ const char kStateUserDataKey[] = "XenonProfileState";
   if ((self = [super init])) {
     _persistent = persistent;
     _spaces = [NSMutableArray array];
+    _folders = [NSMutableArray array];
     _favorites = [NSMutableArray array];
+    _tabs = [NSMutableArray array];
     _archive = [NSMutableArray array];
-    _tabs = [NSMutableDictionary dictionary];
+    _windowModels = [NSHashTable weakObjectsHashTable];
     [self addDefaultSpace];
   }
   return self;
@@ -266,13 +297,37 @@ const char kStateUserDataKey[] = "XenonProfileState";
   [self setNeedsSave];
 }
 
-- (XNStoredFavorite*)favoriteWithID:(NSString*)identifier {
-  if (!identifier) {
+- (XNStoredFolder*)folderWithID:(NSString*)identifier {
+  if (!identifier.length) {
     return nil;
   }
-  for (XNStoredFavorite* favorite in _favorites) {
-    if ([favorite.identifier isEqualToString:identifier]) {
-      return favorite;
+  for (XNStoredFolder* folder in _folders) {
+    if ([folder.identifier isEqualToString:identifier]) {
+      return folder;
+    }
+  }
+  return nil;
+}
+
+- (XNStoredItem*)favoriteWithID:(NSString*)identifier {
+  if (!identifier.length) {
+    return nil;
+  }
+  for (XNStoredItem* item in _favorites) {
+    if ([item.identifier isEqualToString:identifier]) {
+      return item;
+    }
+  }
+  return nil;
+}
+
+- (XNStoredItem*)tabWithID:(NSString*)identifier {
+  if (!identifier.length) {
+    return nil;
+  }
+  for (XNStoredItem* item in _tabs) {
+    if ([item.identifier isEqualToString:identifier]) {
+      return item;
     }
   }
   return nil;
@@ -302,14 +357,52 @@ const char kStateUserDataKey[] = "XenonProfileState";
 
 - (void)resetForTesting {
   [_spaces removeAllObjects];
+  [_folders removeAllObjects];
   [_favorites removeAllObjects];
-  [_archive removeAllObjects];
   [_tabs removeAllObjects];
+  [_archive removeAllObjects];
   [self addDefaultSpace];
   [self changed];
 }
 
+- (NSString*)serializedForTesting {
+  return base::SysUTF8ToNSString([self serialized]);
+}
+
+- (void)loadSerializedForTesting:(NSString*)json {
+  [_spaces removeAllObjects];
+  [_folders removeAllObjects];
+  [_favorites removeAllObjects];
+  [_tabs removeAllObjects];
+  [_archive removeAllObjects];
+  [self addDefaultSpace];
+  _loaded = NO;
+  [self applyLoadedData:Str(json)];
+}
+
 #pragma mark Serialization
+
+- (base::DictValue)dictForItem:(XNStoredItem*)item favorite:(BOOL)favorite {
+  base::DictValue d;
+  d.Set("id", Str(item.identifier));
+  d.Set("url", Str(item.url));
+  d.Set("title", Str(item.title));
+  if (item.faviconURL.length) {
+    d.Set("favicon_url", Str(item.faviconURL));
+  }
+  SetPNG(d, item.faviconPNG);
+  if (!favorite) {
+    d.Set("space", static_cast<int>(item.spaceID));
+    d.Set("pinned", static_cast<bool>(item.pinned));
+  }
+  if (item.folderID.length) {
+    d.Set("folder", Str(item.folderID));
+  }
+  // An active tab was in use until now (quit while looking at it).
+  NSDate* lastActive = item.active ? [NSDate date] : item.lastActive;
+  d.Set("last_active", lastActive.timeIntervalSince1970);
+  return d;
+}
 
 - (std::string)serialized {
   base::DictValue root;
@@ -326,15 +419,34 @@ const char kStateUserDataKey[] = "XenonProfileState";
     spaces.Append(std::move(d));
   }
   root.Set("spaces", std::move(spaces));
-  base::ListValue favorites;
-  for (XNStoredFavorite* favorite in _favorites) {
+  base::ListValue folders;
+  for (XNStoredFolder* folder in _folders) {
     base::DictValue d;
-    d.Set("id", Str(favorite.identifier));
-    d.Set("url", Str(favorite.url));
-    d.Set("title", Str(favorite.title));
-    favorites.Append(std::move(d));
+    d.Set("id", Str(folder.identifier));
+    d.Set("name", Str(folder.name));
+    d.Set("space", static_cast<int>(folder.spaceID));
+    if (folder.parentID.length) {
+      d.Set("parent", Str(folder.parentID));
+    }
+    d.Set("collapsed", static_cast<bool>(folder.collapsed));
+    folders.Append(std::move(d));
+  }
+  root.Set("folders", std::move(folders));
+  base::ListValue favorites;
+  for (XNStoredItem* item in _favorites) {
+    favorites.Append([self dictForItem:item favorite:YES]);
   }
   root.Set("favorites", std::move(favorites));
+  base::ListValue tabs;
+  for (XNStoredItem* item in _tabs) {
+    // A blank New Tab page carries nothing worth bringing back.
+    if (!item.url.length ||
+        (!item.pinned && [item.url isEqualToString:XNNewTabURL])) {
+      continue;
+    }
+    tabs.Append([self dictForItem:item favorite:NO]);
+  }
+  root.Set("tabs", std::move(tabs));
   base::ListValue archive;
   for (XNStoredArchivedTab* tab in _archive) {
     base::DictValue d;
@@ -343,34 +455,66 @@ const char kStateUserDataKey[] = "XenonProfileState";
     if (tab.faviconURL.length) {
       d.Set("favicon_url", Str(tab.faviconURL));
     }
+    SetPNG(d, tab.faviconPNG);
     d.Set("time", tab.date.timeIntervalSince1970);
     archive.Append(std::move(d));
   }
   root.Set("archive", std::move(archive));
-  base::DictValue tabs;
-  for (NSString* key in _tabs) {
-    XNStoredTab* tab = _tabs[key];
-    base::DictValue d;
-    d.Set("space", static_cast<int>(tab.spaceID));
-    d.Set("pinned", static_cast<bool>(tab.pinned));
-    if (tab.favoriteID.length) {
-      d.Set("favorite", Str(tab.favoriteID));
-    }
-    if (tab.url.length) {
-      d.Set("url", Str(tab.url));
-    }
-    if (tab.title.length) {
-      d.Set("title", Str(tab.title));
-    }
-    d.Set("order", static_cast<int>(tab.order));
-    d.Set("seen", tab.seen.timeIntervalSince1970);
-    tabs.Set(Str(key), std::move(d));
-  }
-  root.Set("tabs", std::move(tabs));
   std::string out;
   base::JSONWriter::WriteWithOptions(
       root, base::JSONWriter::OPTIONS_PRETTY_PRINT, &out);
   return out;
+}
+
+- (XNStoredItem*)itemFromDict:(const base::DictValue&)d {
+  NSString* identifier = NS(d.FindString("id"));
+  NSString* url = NS(d.FindString("url"));
+  if (!identifier.length || identifier.length > 64 || !url.length) {
+    return nil;
+  }
+  XNStoredItem* item = [[XNStoredItem alloc] init];
+  item.identifier = identifier;
+  item.url = url;
+  item.title = NS(d.FindString("title")) ?: url;
+  item.faviconURL = NS(d.FindString("favicon_url"));
+  item.faviconPNG = GetPNG(d);
+  item.spaceID = d.FindInt("space").value_or(0);
+  item.pinned = d.FindBool("pinned").value_or(false);
+  item.folderID = NS(d.FindString("folder"));
+  item.lastActive = GetDate(d, "last_active");
+  return item;
+}
+
+// Version 1 tab records: {id: {space, pinned, favorite, url, title, order}}.
+// They only made sense with Chromium's session restore, so only pinned tabs
+// (which version 1 reopened on every start) are kept.
+- (NSArray<XNStoredItem*>*)migratedV1Tabs:(const base::DictValue&)records {
+  NSMutableArray<XNStoredItem*>* items = [NSMutableArray array];
+  NSMutableDictionary<NSString*, NSNumber*>* order = [NSMutableDictionary dictionary];
+  for (const auto [key, v] : records) {
+    const base::DictValue* d = v.GetIfDict();
+    NSString* url = d ? NS(d->FindString("url")) : nil;
+    if (!d || !d->FindBool("pinned").value_or(false) || !url.length ||
+        d->FindString("favorite") || key.empty() || key.size() > 64) {
+      continue;
+    }
+    XNStoredItem* item = [[XNStoredItem alloc] init];
+    item.identifier = base::SysUTF8ToNSString(key);
+    item.url = url;
+    item.title = NS(d->FindString("title")) ?: url;
+    item.spaceID = d->FindInt("space").value_or(0);
+    item.pinned = YES;
+    item.lastActive = GetDate(*d, "seen");
+    order[item.identifier] = @(d->FindInt("order").value_or(0));
+    [items addObject:item];
+  }
+  [items sortUsingComparator:^NSComparisonResult(XNStoredItem* a, XNStoredItem* b) {
+    if (a.spaceID != b.spaceID) {
+      return a.spaceID < b.spaceID ? NSOrderedAscending : NSOrderedDescending;
+    }
+    return [order[a.identifier] compare:order[b.identifier]];
+  }];
+  return items;
 }
 
 - (void)applyLoadedData:(const std::string&)data {
@@ -379,15 +523,18 @@ const char kStateUserDataKey[] = "XenonProfileState";
   }
   _loaded = YES;
   std::optional<base::DictValue> root =
-      data.empty() ? std::nullopt : base::JSONReader::ReadDict(data, base::JSON_PARSE_RFC);
+      data.empty() ? std::nullopt
+                   : base::JSONReader::ReadDict(data, base::JSON_PARSE_RFC);
   if (root) {
+    const int version = root->FindInt("version").value_or(1);
+    // Spaces.
     NSMutableArray<XNStoredSpace*>* spaces = [NSMutableArray array];
     NSInteger maxID = 0;
     if (const base::ListValue* list = root->FindList("spaces")) {
       for (const base::Value& v : *list) {
         const base::DictValue* d = v.GetIfDict();
         std::optional<int> sid = d ? d->FindInt("id") : std::nullopt;
-        if (!sid || *sid <= 0) {
+        if (!sid || *sid <= 0 || [self spaceIn:spaces withID:*sid]) {
           continue;
         }
         XNStoredSpace* space = [[XNStoredSpace alloc] init];
@@ -407,24 +554,87 @@ const char kStateUserDataKey[] = "XenonProfileState";
       _currentSpaceID =
           [self spaceWithID:current] ? current : spaces.firstObject.identifier;
     }
-    NSMutableArray<XNStoredFavorite*>* favorites = [NSMutableArray array];
-    if (const base::ListValue* list = root->FindList("favorites")) {
+    // Folders.
+    if (const base::ListValue* list = root->FindList("folders")) {
       for (const base::Value& v : *list) {
         const base::DictValue* d = v.GetIfDict();
         NSString* fid = d ? NS(d->FindString("id")) : nil;
-        NSString* url = d ? NS(d->FindString("url")) : nil;
-        if (!fid.length || !url.length || favorites.count >= (NSUInteger)kXNMaxFavorites) {
+        if (!fid.length || [self folderWithID:fid]) {
           continue;
         }
-        XNStoredFavorite* favorite = [[XNStoredFavorite alloc] init];
-        favorite.identifier = fid;
-        favorite.url = url;
-        favorite.title = NS(d->FindString("title")) ?: url;
-        [favorites addObject:favorite];
+        XNStoredFolder* folder = [[XNStoredFolder alloc] init];
+        folder.identifier = fid;
+        folder.name = NS(d->FindString("name")) ?: @"Folder";
+        folder.spaceID = d->FindInt("space").value_or(0);
+        folder.parentID = NS(d->FindString("parent"));
+        folder.collapsed = d->FindBool("collapsed").value_or(false);
+        if (folder.spaceID && ![self spaceWithID:folder.spaceID]) {
+          continue;
+        }
+        [_folders addObject:folder];
+      }
+    }
+    // Favorites (before the ones made since startup, if any).
+    NSMutableArray<XNStoredItem*>* favorites = [NSMutableArray array];
+    if (const base::ListValue* list = root->FindList("favorites")) {
+      for (const base::Value& v : *list) {
+        const base::DictValue* d = v.GetIfDict();
+        XNStoredItem* item = d ? [self itemFromDict:*d] : nil;
+        if (!item || favorites.count >= (NSUInteger)kXNMaxFavorites ||
+            [self favoriteWithID:item.identifier]) {
+          continue;
+        }
+        item.spaceID = 0;
+        item.pinned = NO;
+        [favorites addObject:item];
       }
     }
     [favorites addObjectsFromArray:_favorites];
     [_favorites setArray:favorites];
+    // Tabs, unowned (the first window adopts them). Tabs opened since
+    // startup (before the file was read) follow them in the start space.
+    NSMutableArray<XNStoredItem*>* tabs = [NSMutableArray array];
+    if (version < 2) {
+      if (const base::DictValue* records = root->FindDict("tabs")) {
+        [tabs addObjectsFromArray:[self migratedV1Tabs:*records]];
+      }
+    } else if (const base::ListValue* list = root->FindList("tabs")) {
+      for (const base::Value& v : *list) {
+        const base::DictValue* d = v.GetIfDict();
+        XNStoredItem* item = d ? [self itemFromDict:*d] : nil;
+        if (item && tabs.count < kMaxTabs) {
+          [tabs addObject:item];
+        }
+      }
+    }
+    NSMutableSet<NSString*>* seen = [NSMutableSet set];
+    NSMutableArray<XNStoredItem*>* kept = [NSMutableArray array];
+    for (XNStoredItem* item in tabs) {
+      if ([seen containsObject:item.identifier] ||
+          [self favoriteWithID:item.identifier] ||
+          [self tabWithID:item.identifier]) {
+        continue;  // Ids are unique across favorites and tabs.
+      }
+      [seen addObject:item.identifier];
+      if (![self spaceWithID:item.spaceID]) {
+        item.spaceID = _currentSpaceID;
+      }
+      [kept addObject:item];
+    }
+    for (XNStoredItem* item in _tabs) {
+      item.spaceID = _currentSpaceID;
+    }
+    [kept addObjectsFromArray:_tabs];
+    [_tabs setArray:kept];
+    // Folder references that went away.
+    for (NSArray<XNStoredItem*>* list in @[ _favorites, _tabs ]) {
+      for (XNStoredItem* item in list) {
+        if (item.folderID && ![self folderWithID:item.folderID]) {
+          item.folderID = nil;
+        }
+      }
+    }
+    // Archive.
     NSMutableArray<XNStoredArchivedTab*>* archive = [NSMutableArray array];
     if (const base::ListValue* list = root->FindList("archive")) {
       for (const base::Value& v : *list) {
@@ -437,51 +647,14 @@ const char kStateUserDataKey[] = "XenonProfileState";
         tab.url = url;
         tab.title = NS(d->FindString("title")) ?: url;
         tab.faviconURL = NS(d->FindString("favicon_url"));
-        tab.date = [NSDate
-            dateWithTimeIntervalSince1970:d->FindDouble("time").value_or(0)];
+        tab.faviconPNG = GetPNG(*d);
+        tab.date = GetDate(*d, "time");
         [archive addObject:tab];
       }
     }
-    [_archive insertObjects:archive
-                  atIndexes:[NSIndexSet indexSetWithIndexesInRange:
-                                            NSMakeRange(_archive.count,
-                                                        archive.count)]];
-    NSDate* cutoff = [NSDate dateWithTimeIntervalSinceNow:-kTabRecordLifetime];
-    if (const base::DictValue* tabs = root->FindDict("tabs")) {
-      for (const auto [key, v] : *tabs) {
-        const base::DictValue* d = v.GetIfDict();
-        NSString* tid = base::SysUTF8ToNSString(key);
-        if (!d || _tabs[tid]) {
-          continue;  // Records made since startup win.
-        }
-        XNStoredTab* tab = [[XNStoredTab alloc] init];
-        tab.spaceID = d->FindInt("space").value_or(0);
-        tab.pinned = d->FindBool("pinned").value_or(false);
-        tab.favoriteID = NS(d->FindString("favorite"));
-        tab.url = NS(d->FindString("url"));
-        tab.title = NS(d->FindString("title"));
-        tab.order = d->FindInt("order").value_or(0);
-        tab.seen =
-            [NSDate dateWithTimeIntervalSince1970:d->FindDouble("seen").value_or(0)];
-        // Pinned tabs never go stale: they come back on every start.
-        if (!tab.pinned && [tab.seen compare:cutoff] == NSOrderedAscending) {
-          continue;
-        }
-        _tabs[tid] = tab;
-      }
-    }
-    if (_tabs.count > kMaxTabRecords) {
-      NSArray<NSString*>* keys =
-          [_tabs keysSortedByValueUsingComparator:^NSComparisonResult(
-                     XNStoredTab* a, XNStoredTab* b) {
-            if (a.pinned != b.pinned) {
-              return a.pinned ? NSOrderedAscending : NSOrderedDescending;
-            }
-            return [b.seen compare:a.seen];
-          }];
-      [_tabs removeObjectsForKeys:[keys subarrayWithRange:NSMakeRange(
-                                            kMaxTabRecords,
-                                            keys.count - kMaxTabRecords)]];
+    [_archive addObjectsFromArray:archive];
+    if (version < 2) {
+      [self setNeedsSave];  // Rewrite as version 2.
     }
   }
   [NSNotificationCenter.defaultCenter
@@ -490,69 +663,27 @@ const char kStateUserDataKey[] = "XenonProfileState";
   [self changed];
 }
 
+- (XNStoredSpace*)spaceIn:(NSArray<XNStoredSpace*>*)spaces
+                   withID:(NSInteger)identifier {
+  for (XNStoredSpace* space in spaces) {
+    if (space.identifier == identifier) {
+      return space;
+    }
+  }
+  return nil;
+}
+
 @end
 
 namespace xenon {
 
 void PrepareProfileState(Profile* profile) {
-  static bool registered = false;
-  if (!registered) {
-    registered = true;
-    sessions::ContentSerializedNavigationDriver::GetInstance()
-        ->RegisterExtendedInfoHandler(kTabIDKey,
-                                      std::make_unique<TabIDHandler>());
-  }
   if (profile) {
     [XNProfileState stateForProfile:profile];
   }
 }
 
-std::string GetStampedTabID(content::WebContents* contents) {
-  content::NavigationController& controller = contents->GetController();
-  if (content::NavigationEntry* entry = controller.GetLastCommittedEntry()) {
-    if (const std::string* id = EntryID(entry)) {
-      return *id;
-    }
-  }
-  for (int i = controller.GetEntryCount() - 1; i >= 0; --i) {
-    if (const std::string* id = EntryID(controller.GetEntryAtIndex(i))) {
-      return *id;
-    }
-  }
-  if (content::NavigationEntry* pending = controller.GetPendingEntry()) {
-    if (const std::string* id = EntryID(pending)) {
-      return *id;
-    }
-  }
-  return std::string();
-}
-
-void StampTabID(content::WebContents* contents, const std::string& id) {
-  if (id.empty()) {
-    return;
-  }
-  content::NavigationController& controller = contents->GetController();
-  for (int i = 0; i < controller.GetEntryCount(); ++i) {
-    content::NavigationEntry* entry = controller.GetEntryAtIndex(i);
-    const std::string* current = EntryID(entry);
-    if (current && *current == id) {
-      continue;
-    }
-    entry->SetUserData(kEntryKey, std::make_unique<EntryTabID>(id));
-    if (!entry->IsInitialEntry()) {
-      // Re-serialized into the session by SessionTabHelper.
-      controller.NotifyEntryChanged(entry);
-    }
-  }
-  if (content::NavigationEntry* pending = controller.GetPendingEntry()) {
-    const std::string* current = EntryID(pending);
-    if (!current || *current != id) {
-      pending->SetUserData(kEntryKey, std::make_unique<EntryTabID>(id));
-    }
-  }
-}
-
-std::string NewTabID() {
+std::string NewItemID() {
   return base::Uuid::GenerateRandomV4().AsLowercaseString();
 }
 

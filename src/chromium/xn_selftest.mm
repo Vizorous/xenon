@@ -94,12 +94,15 @@ constexpr char kAutocompleteSwitch[] = "xenon-selftest-autocomplete-base";
 // <title>XNPopup</title>) for the windows / app scenarios. Optional: without
 // it the popup is about:blank filled in by script.
 constexpr char kPageBaseSwitch[] = "xenon-selftest-page-base";
+// The `windows` phase runs its browser / page fullscreen scenarios only with
+// this switch (they switch macOS Spaces on the screen).
+constexpr char kFullscreenSwitch[] = "xenon-selftest-fullscreen";
 
 int g_count = 0;
 int g_failures = 0;
 NSString* g_out_dir = @"/tmp/xenon-selftest";
-// `--xenon-selftest=<scenario>`: persist-1 / persist-2 / persist-3 /
-// favorites / windows / app run only that scenario (empty: the full
+// `--xenon-selftest=<scenario>`: persist-1 / persist-2 / favorites /
+// windows / app / ubo / fullscreen run only that scenario (empty: the full
 // self-test).
 std::string g_scenario;
 NSDate* g_start = nil;
@@ -1429,6 +1432,13 @@ void RunSelfTest() {
                                   NSWorkspace.sharedWorkspace.frontmostApplication
                                       .localizedName]);
 
+  {
+    // Saved rows of earlier runs (Xenon State) would add sidebar rows.
+    XNProfileState* state = [XNProfileState stateForProfile:b->GetProfile()];
+    WaitFor(^{ return (bool)state.loaded; }, 10);
+    [state resetForTesting];
+    Spin(0.3);
+  }
   Note(@"scenario: launch");
   WaitFor(^{ return ActiveDoneLoading(strip); }, 10);
   Spin(0.5);
@@ -1948,8 +1958,7 @@ NSInteger SpaceIndex(id<XNBrowserModelProtocol> model, NSString* name) {
 
 // A test page's name: its title, or (restored, not loaded yet: Chromium
 // shows the URL) the <title> inside its data: URL.
-NSString* PageName(XNTab* tab) {
-  NSString* title = tab.title ?: @"";
+NSString* PageNameOfTitle(NSString* title) {
   if ([title hasPrefix:@"data:"]) {
     NSRange open = [title rangeOfString:@"<title>"];
     NSRange close = [title rangeOfString:@"</title>"];
@@ -1960,6 +1969,10 @@ NSString* PageName(XNTab* tab) {
     }
   }
   return title;
+}
+
+NSString* PageName(XNTab* tab) {
+  return PageNameOfTitle(tab.title ?: @"");
 }
 
 // "P1*,U1" (pinned marked with *), space tab order.
@@ -2056,27 +2069,109 @@ void Drag(XNBrowserWindowController* c, NSPoint from, NSPoint to,
   Spin(0.6);
 }
 
-// Run 1: two spaces with pinned / unpinned tabs, two favorites, one archived
-// tab, Work current; then quit (IDC_EXIT).
+// Rows of |space| except New Tab pages (startup / empty-space pages are not
+// saved).
+NSString* SavedSummary(XNSpace* space) {
+  NSMutableArray* parts = [NSMutableArray array];
+  for (XNTab* tab in space.tabs) {
+    if (!tab.isNewTabPage) {
+      [parts addObject:[NSString stringWithFormat:@"%@%@", PageName(tab),
+                                                  tab.pinned ? @"*" : @""]];
+    }
+  }
+  return [parts componentsJoinedByString:@","];
+}
+
+std::vector<content::WebContents*> StripContents(TabStripModel* strip) {
+  std::vector<content::WebContents*> out;
+  for (int i = 0; i < strip->count(); ++i) {
+    out.push_back(strip->GetWebContentsAt(i));
+  }
+  return out;
+}
+
+// WebContents of |strip| on |url| (visible URL).
+int ContentsOnURL(TabStripModel* strip, NSString* url) {
+  int n = 0;
+  for (int i = 0; i < strip->count(); ++i) {
+    n += url.length &&
+         [base::SysUTF8ToNSString(strip->GetWebContentsAt(i)->GetVisibleURL().spec())
+             isEqualToString:url];
+  }
+  return n;
+}
+
+bool IsBlankTab(content::WebContents* contents) {
+  const GURL& url = contents->GetVisibleURL();
+  return url.is_empty() || url.IsAboutBlank() ||
+         (url.SchemeIs("chrome") &&
+          (url.host() == "newtab" || url.host() == "new-tab-page"));
+}
+
+XNSidebarTabRow* RowTitled(XNBrowserWindowController* c, NSString* title) {
+  for (XNSidebarTabRow* row in TabRows(c)) {
+    if ([PageName(row.tab) isEqualToString:title]) {
+      return row;
+    }
+  }
+  return nil;
+}
+
+NSDictionary* StateJSON(Env& e) {
+  [e.state flush];
+  Spin(1.5);
+  NSString* path = base::SysUTF8ToNSString(
+      e.b->GetProfile()->GetPath().Append("Xenon State").value());
+  NSData* data = [NSData dataWithContentsOfFile:path];
+  id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil]
+                 : nil;
+  return [json isKindOfClass:NSDictionary.class] ? json : nil;
+}
+
+NSArray<NSString*>* JSONTitles(NSDictionary* json, NSString* key) {
+  NSMutableArray* titles = [NSMutableArray array];
+  for (NSDictionary* item in json[key]) {
+    [titles addObject:PageNameOfTitle(item[@"title"] ?: @"")];
+  }
+  return titles;
+}
+
+// Run 1: Home (P1 pinned, U1, U2, U3, pinned collapsed), Work (W2 pinned,
+// W1), two favorites (F2 in a folder), W3 archived, Work / W1 current; then
+// quit (IDC_EXIT). Chromium's startup setting is "Continue where you left
+// off": its session restore must not bring anything back (Xenon owns normal
+// windows' tabs).
 void RunPersist1() {
   Env e;
   if (!MakeEnv(&e)) {
     return;
   }
-  Note(@"scenario: persist-1 (set up, then quit)");
+  Note(@"scenario: persist-1 (fill Xenon State, then quit)");
   SessionStartupPref::SetStartupPref(e.b->GetProfile(),
-                                     SessionStartupPref(SessionStartupPref::DEFAULT));
+                                     SessionStartupPref(SessionStartupPref::LAST));
   ResetXenon(e);
   id<XNBrowserModelProtocol> model = e.model;
-  [model navigateActiveTabTo:PageURL(@"P1", @"lavender")];
   TabStripModel* strip = e.strip;
+  [model navigateActiveTabTo:PageURL(@"P1", @"lavender")];
   WaitFor(^{ return ActiveTitle(strip) == "P1"; }, 10);
   Spin(0.3);
   PinTab(e, model.activeTab);
   OpenPage(e, @"U1", @"honeydew");
+  OpenPage(e, @"U2", @"azure");
+  OpenPage(e, @"U3", @"beige");
+  std::string fav = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+      kFaviconSwitch);
+  if (!fav.empty()) {
+    [model addNewTabWithURL:base::SysUTF8ToNSString(fav)];
+    WaitFor(^{ return model.activeTab.favicon != nil && ActiveDoneLoading(strip); },
+            15);
+    Spin(1);
+    Check(model.activeTab.favicon != nil, @"favicon page has its favicon");
+  }
   XNSpace* home = model.currentSpace;
   [model setPinnedCollapsed:YES forSpace:home];
-  Check([SpaceSummary(home) isEqualToString:@"P1*,U1"],
+  NSString* homeWant = fav.empty() ? @"P1*,U1,U2,U3" : nil;
+  Check(!homeWant || [SpaceSummary(home) isEqualToString:homeWant],
         [NSString stringWithFormat:@"Home: %@", SpaceSummary(home)]);
 
   [model addSpaceNamed:@"Work" emoji:@"💼"];
@@ -2093,6 +2188,14 @@ void RunPersist1() {
   Check([model addTabToFavorites:f2 atIndex:-1], @"F2 added to favorites");
   [e.model archiveTab:w3];
   Spin(0.3);
+  // A folder (no UI yet): F2 lives in it.
+  XNStoredFolder* folder = [[XNStoredFolder alloc] init];
+  folder.identifier = @"folder-reading";
+  folder.name = @"Reading";
+  folder.spaceID = 0;
+  [e.state.folders addObject:folder];
+  e.state.favorites.lastObject.folderID = folder.identifier;
+  [e.state changed];
   XNSpace* work = SpaceNamed(model, @"Work");
   [model selectTab:TabTitled(work, @"W1")];
   WaitFor(^{ return ActiveTitle(strip) == "W1"; }, 5);
@@ -2107,121 +2210,264 @@ void RunPersist1() {
   Check([model.currentSpace.name isEqualToString:@"Work"] &&
             ActiveTitle(strip) == "W1",
         @"current space Work, W1 active");
-  Check(strip->count() == 6, [NSString stringWithFormat:@"strip holds 6 tabs "
-                                                        @"(favorite pages "
-                                                        @"included): %@",
-                                                        StripTitles(strip)]);
-  [e.state flush];
-  Spin(3);  // Session service commit.
+  NSDictionary* json = StateJSON(e);
+  Check([json[@"version"] intValue] == 2 &&
+            [JSONTitles(json, @"favorites") isEqualToArray:@[ @"F1", @"F2" ]] &&
+            [json[@"folders"] count] == 1,
+        [NSString stringWithFormat:@"Xenon State v2 written (tabs %@)",
+                                   JSONTitles(json, @"tabs")]);
+  Spin(1);
 }
 
-// Run 2 (`--restore-last-session`): everything back.
+// Run 2 (`--restore-last-session` on top of "Continue where you left off"):
+// the sidebar is back from Xenon State alone, nothing is loaded, a click
+// opens exactly one tab, and unloaded rows can be moved, pinned, closed and
+// archived. Then a version 1 file is migrated, and everything is reset.
 void RunPersist2() {
   Env e;
   if (!MakeEnv(&e)) {
     return;
   }
-  Note(@"scenario: persist-2 (after restart with session restore)");
+  Note(@"scenario: persist-2 (after restart: lazy rows from Xenon State)");
   id<XNBrowserModelProtocol> model = e.model;
+  XNBrowserWindowController* c = e.c;
   TabStripModel* strip = e.strip;
-  WaitFor(^{ return strip->count() >= 6; }, 10);
-  // Background tabs load progressively after restore (titles = URL while a
-  // data: page loads).
-  WaitFor(^{
-    for (int i = 0; i < strip->count(); ++i) {
-      if (strip->GetWebContentsAt(i)->IsLoading()) {
-        return false;
-      }
-    }
-    return true;
-  }, 15);
-  Spin(1);
+  WaitFor(^{ return (bool)TabTitled(SpaceNamed(model, @"Work"), @"W1"); }, 10);
+  Spin(2);  // Anything Chromium would restore would have shown up by now.
   XNSpace* home = SpaceNamed(model, @"Home");
   XNSpace* work = SpaceNamed(model, @"Work");
+  Check(strip->count() == 0 || (strip->count() == 1 &&
+                                IsBlankTab(strip->GetWebContentsAt(0))),
+        [NSString stringWithFormat:@"no tab loaded at launch: the strip has "
+                                   @"one blank tab (%d: %@)",
+                                   strip->count(), StripTitles(strip)]);
+  Check(XenonWindow::All().size() == 1, @"one window (Chromium restored none)");
   Check(model.spaces.count == 2 && home && work &&
             [home.emoji isEqualToString:@"🏠"] && [work.emoji isEqualToString:@"💼"] &&
             SpaceIndex(model, @"Home") == 0,
-        [NSString stringWithFormat:@"spaces restored in order (%lu)",
+        [NSString stringWithFormat:@"spaces back in order (%lu)",
                                    (unsigned long)model.spaces.count]);
-  Check([model.currentSpace.name isEqualToString:@"Work"] &&
-            ActiveTitle(strip) == "W1",
-        [NSString stringWithFormat:@"current space Work, W1 active (%@, %s)",
-                                   model.currentSpace.name,
-                                   ActiveTitle(strip).c_str()]);
-  Check([SpaceSummary(home) isEqualToString:@"P1*,U1"],
-        [NSString stringWithFormat:@"Home tabs and pin restored: %@",
-                                   SpaceSummary(home)]);
-  Check([SpaceSummary(work) isEqualToString:@"W2*,W1"],
-        [NSString stringWithFormat:@"Work tabs and pin restored: %@",
-                                   SpaceSummary(work)]);
-  Check(home.pinnedCollapsed && !work.pinnedCollapsed,
-        @"pinned-collapsed restored per space");
-  Check([FavoriteSummary(model) isEqualToString:@"F1,F2"],
-        [NSString stringWithFormat:@"favorites restored: %@",
-                                   FavoriteSummary(model)]);
-  Check(strip->count() == 6 && TabRows(e.c).count <= 2,
-        [NSString stringWithFormat:@"favorite pages restored in the strip, not "
-                                   @"in a space (%d: %@)",
-                                   strip->count(), StripTitles(strip)]);
-  Check(FavoriteTiles(e.c).count == 2, @"two favorite tiles");
-  Check(model.archivedTabs.count == 1 &&
-            [model.archivedTabs.firstObject.title isEqualToString:@"W3"] &&
-            [model.archivedTabs.firstObject.url hasPrefix:@"data:"],
-        @"Recently Archived restored (W3)");
-  // Restoring an archived tab opens it in the current space.
-  [model restoreArchivedTabAtIndex:0];
-  WaitFor(^{ return ActiveTitle(strip) == "W3" && ActiveDoneLoading(strip); }, 10);
-  Spin(0.5);
-  Check(ActiveTitle(strip) == "W3" && TabTitled(work, @"W3") &&
-            model.archivedTabs.count == 0,
-        [NSString stringWithFormat:@"archived W3 reopened in Work (%@)",
-                                   SpaceSummary(work)]);
-  // Favorite click shows its restored page, no new tab.
-  int before = strip->count();
-  ClickAt(e.c, CenterInWindow(FavoriteTiles(e.c)[0]));
-  WaitFor(^{ return ActiveTitle(strip) == "F1"; }, 5);
-  Check(ActiveTitle(strip) == "F1" && strip->count() == before &&
-            model.selectedFavorite == model.favorites[0],
-        @"restored favorite F1 selected, no new tab");
-  [model selectTab:TabTitled(work, @"W1")];
-  Spin(0.3);
-  [e.state flush];
-  Spin(2);
-}
-
-// Run 3 (startup pref = New Tab page, no restore flag): pinned tabs and
-// favorites still come back (Arc); unpinned tabs do not. Then cleanup.
-void RunPersist3() {
-  Env e;
-  if (!MakeEnv(&e)) {
-    return;
-  }
-  Note(@"scenario: persist-3 (restart without session restore)");
-  id<XNBrowserModelProtocol> model = e.model;
-  TabStripModel* strip = e.strip;
-  WaitFor(^{
-    XNSpace* h = SpaceNamed(model, @"Home");
-    XNSpace* w = SpaceNamed(model, @"Work");
-    return (bool)(TabTitled(h, @"P1") && TabTitled(w, @"W2"));
-  }, 10);
-  Spin(1);
-  XNSpace* home = SpaceNamed(model, @"Home");
-  XNSpace* work = SpaceNamed(model, @"Work");
-  XNTab* p1 = TabTitled(home, @"P1");
-  XNTab* w2 = TabTitled(work, @"W2");
-  Check(p1.pinned && w2.pinned,
-        [NSString stringWithFormat:@"pinned tabs reopened in their spaces (Home %@, "
-                                   @"Work %@)",
-                                   SpaceSummary(home), SpaceSummary(work)]);
-  Check(!TabTitled(home, @"U1") && !TabTitled(work, @"W1"),
-        @"unpinned tabs not reopened without session restore");
-  Check([FavoriteSummary(model) isEqualToString:@"F1,F2"] &&
-            FavoriteTiles(e.c).count == 2,
-        @"favorites still there");
   Check([model.currentSpace.name isEqualToString:@"Work"],
-        [NSString stringWithFormat:@"start space is the last current space (%@)",
-                                   model.currentSpace.name]);
-  Note([NSString stringWithFormat:@"strip: %@", StripTitles(strip)]);
+        [NSString stringWithFormat:@"current space Work (%@)", model.currentSpace.name]);
+  std::string fav = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+      kFaviconSwitch);
+  NSString* homeSaved = SavedSummary(home);
+  if (!fav.empty() && [homeSaved hasSuffix:@",U3"] == NO) {
+    // The favicon page's title is whatever the fixture says: drop it.
+    NSMutableArray* parts = [[homeSaved componentsSeparatedByString:@","] mutableCopy];
+    [parts removeLastObject];
+    homeSaved = [parts componentsJoinedByString:@","];
+  }
+  Check([homeSaved isEqualToString:@"P1*,U1,U2,U3"],
+        [NSString stringWithFormat:@"Home rows and pin back: %@", SavedSummary(home)]);
+  Check([SavedSummary(work) isEqualToString:@"W2*,W1"],
+        [NSString stringWithFormat:@"Work rows and pin back: %@", SavedSummary(work)]);
+  Check(home.pinnedCollapsed && !work.pinnedCollapsed,
+        @"pinned-collapsed back per space");
+  Check([FavoriteSummary(model) isEqualToString:@"F1,F2"] &&
+            FavoriteTiles(c).count == 2,
+        [NSString stringWithFormat:@"favorites back: %@", FavoriteSummary(model)]);
+  Check(model.archivedTabs.count == 1 &&
+            [model.archivedTabs.firstObject.title isEqualToString:@"W3"],
+        @"Recently Archived back (W3)");
+  XNStoredFolder* folder = [e.state folderWithID:@"folder-reading"];
+  Check(folder && [folder.name isEqualToString:@"Reading"] &&
+            [e.state.favorites.lastObject.folderID isEqualToString:@"folder-reading"] &&
+            !e.state.favorites.firstObject.folderID,
+        @"folder and the favorite's folder id back");
+  // Every saved row and tile is unloaded; no item shows twice.
+  bool allUnloaded = true;
+  NSMutableSet* ids = [NSMutableSet set];
+  NSUInteger rows = 0;
+  for (XNSpace* space in model.spaces) {
+    for (XNTab* tab in space.tabs) {
+      if (tab.isNewTabPage) {
+        continue;
+      }
+      allUnloaded &= (bool)tab.unloaded;
+      if (tab.itemID) {
+        [ids addObject:tab.itemID];
+      }
+      ++rows;
+    }
+  }
+  for (XNTab* tile in model.favorites) {
+    allUnloaded &= (bool)tile.unloaded;
+    [ids addObject:tile.itemID ?: @""];
+    ++rows;
+  }
+  Check(allUnloaded, @"saved rows and tiles are unloaded");
+  Check(ids.count == rows, [NSString stringWithFormat:@"no duplicate rows (%lu ids, "
+                                                      @"%lu rows)",
+                                                      (unsigned long)ids.count,
+                                                      (unsigned long)rows]);
+  if (!fav.empty()) {
+    XNTab* icon = home.tabs.count > 4 ? home.tabs[4] : nil;
+    Check(icon.unloaded && icon.favicon != nil,
+          [NSString stringWithFormat:@"unloaded row shows its saved favicon (%@)",
+                                     icon.title]);
+  }
+  NSDate* launch = g_start;
+  XNTab* u2 = TabTitled(home, @"U2");
+  Check(u2 && [u2.lastActiveDate compare:launch] == NSOrderedAscending,
+        @"unloaded rows keep their saved last-active time (auto-archive)");
+  NSDictionary* json = StateJSON(e);
+  NSString* raw = [[NSString alloc]
+      initWithData:[NSJSONSerialization dataWithJSONObject:json ?: @{} options:0 error:nil]
+          encoding:NSUTF8StringEncoding];
+  Check([json[@"version"] intValue] == 2 && ![raw containsString:@"xenon_tab_id"],
+        @"Xenon State is version 2");
+  Snapshot(c.window, @"persist-01-lazy");
+
+  // A click opens exactly one tab, on the saved URL; the blank startup tab
+  // it replaces goes.
+  {
+    XNTab* w1 = TabTitled(work, @"W1");
+    XNStoredItem* item = [e.state tabWithID:w1.itemID];
+    NSString* url = item.url;
+    std::vector<content::WebContents*> before = StripContents(strip);
+    XNSidebarTabRow* row = RowTitled(c, @"W1");
+    Check(row != nil, @"W1 row visible");
+    if (row) {
+      ClickAt(c, CenterInWindow(row));
+    }
+    WaitFor(^{ return ActiveTitle(strip) == "W1" && ActiveDoneLoading(strip); }, 10);
+    Spin(0.5);
+    int fresh = 0;
+    for (content::WebContents* contents : StripContents(strip)) {
+      fresh += std::find(before.begin(), before.end(), contents) == before.end();
+    }
+    Check(fresh == 1 && ContentsOnURL(strip, url) == 1 && ActiveTitle(strip) == "W1",
+          [NSString stringWithFormat:@"clicking W1 opens one tab on its URL (%d new, "
+                                     @"%d on the URL)",
+                                     fresh, ContentsOnURL(strip, url)]);
+    Check(strip->count() == 1 && !w1.unloaded && TabTitled(work, @"W1") == w1,
+          [NSString stringWithFormat:@"the blank startup tab was replaced, same row "
+                                     @"(%d: %@)",
+                                     strip->count(), StripTitles(strip)]);
+    Check(!w1.canGoBack, @"no back history: the tab starts at its saved page");
+    ClickAt(c, CenterInWindow(RowTitled(c, @"W1") ?: row));
+    Spin(0.3);
+    Check(strip->count() == 1, @"clicking the loaded row again opens nothing");
+  }
+  // A favorite tile: one tab, the favorite's page.
+  {
+    int before = strip->count();
+    ClickAt(c, CenterInWindow(FavoriteTiles(c)[0]));
+    WaitFor(^{ return ActiveTitle(strip) == "F1"; }, 10);
+    Spin(0.3);
+    Check(ActiveTitle(strip) == "F1" && strip->count() == before + 1 &&
+              model.selectedFavorite == model.favorites[0] &&
+              ContentsOnURL(strip, model.favorites[0].homeURL) == 1,
+          [NSString stringWithFormat:@"clicking F1 opens its page once (%d -> %d)",
+                                     before, strip->count()]);
+    ClickAt(c, CenterInWindow(FavoriteTiles(c)[0]));
+    Spin(0.3);
+    Check(strip->count() == before + 1, @"clicking F1 again opens nothing");
+  }
+  // Unloaded rows: pin, move to another space, reorder, close, archive.
+  {
+    const int count = strip->count();
+    XNTab* w2 = TabTitled(work, @"W2");
+    [model selectTab:TabTitled(work, @"W1")];
+    Spin(0.3);
+    NSUInteger i = [work.tabs indexOfObjectIdenticalTo:w2];
+    [model togglePinAtIndex:(NSInteger)i];
+    Spin(0.3);
+    // Unpinning starts the unpinned section.
+    Check(!w2.pinned && w2.unloaded && [SavedSummary(work) isEqualToString:@"W2,W1"] &&
+              strip->count() == count,
+          [NSString stringWithFormat:@"unpinning an unloaded row (%@)", SavedSummary(work)]);
+    [model moveTab:w2 toSpace:SpaceIndex(model, @"Home") index:home.tabs.count pinned:NO];
+    Spin(0.3);
+    Check(!TabTitled(work, @"W2") && TabTitled(home, @"W2") == w2 && w2.unloaded &&
+              strip->count() == count &&
+              [model.currentSpace.name isEqualToString:@"Work"],
+          [NSString stringWithFormat:@"moving an unloaded row to Home (%@ / %@)",
+                                     SavedSummary(work), SavedSummary(home)]);
+    [model selectSpaceAtIndex:SpaceIndex(model, @"Home")];
+    Spin(0.5);
+    Check([model.currentSpace.name isEqualToString:@"Home"] &&
+              strip->count() == count + 1 && IsBlankTab(strip->GetActiveWebContents()),
+          @"switching to a space with only saved rows opens a blank tab, loads none");
+    // Sidebar drag of an unloaded row: U3 above U2.
+    XNSidebarTabRow* u3row = RowTitled(c, @"U3");
+    XNSidebarTabRow* u2row = RowTitled(c, @"U2");
+    if (u3row && u2row) {
+      NSRect target = RectInWindow(u2row);
+      XNSidebarView* sidebar = c.sidebar;
+      Drag(c, CenterInWindow(u3row), NSMakePoint(NSMidX(target), NSMaxY(target) - 3),
+           ^bool { return sidebar.tabDragActive; }, @"dragging an unloaded row");
+    }
+    NSString* homeNow = SavedSummary(home);
+    Check([homeNow hasPrefix:@"P1*,U1,U3,U2"] && strip->count() == count + 1 &&
+              TabTitled(home, @"U3").unloaded,
+          [NSString stringWithFormat:@"drag reorders unloaded rows (%@)", homeNow]);
+    XNTab* u1 = TabTitled(home, @"U1");
+    [model closeTabAtIndex:(NSInteger)[home.tabs indexOfObjectIdenticalTo:u1]];
+    Spin(0.3);
+    Check(!TabTitled(home, @"U1") && strip->count() == count + 1,
+          @"closing an unloaded row removes it, no tab involved");
+    [e.model archiveTab:TabTitled(home, @"U2")];
+    Spin(0.3);
+    Check(!TabTitled(home, @"U2") && model.archivedTabs.count == 2 &&
+              [model.archivedTabs.firstObject.title isEqualToString:@"U2"] &&
+              strip->count() == count + 1,
+          @"archiving an unloaded row");
+    // P1 (pinned, collapsed section): replaces the blank tab of Home.
+    [model selectTab:TabTitled(home, @"P1")];
+    WaitFor(^{ return ActiveTitle(strip) == "P1"; }, 10);
+    Spin(0.3);
+    Check(ActiveTitle(strip) == "P1" && strip->count() == count + 1 &&
+              ContentsOnURL(strip, [e.state tabWithID:TabTitled(home, @"P1").itemID].url) == 1,
+          [NSString stringWithFormat:@"selecting P1 loads it in place of the blank "
+                                     @"tab (%d: %@)",
+                                     strip->count(), StripTitles(strip)]);
+    NSDictionary* saved = StateJSON(e);
+    NSArray* titles = JSONTitles(saved, @"tabs");
+    Check(![titles containsObject:@"U1"] && ![titles containsObject:@"U2"] &&
+              [titles containsObject:@"W2"] && [titles containsObject:@"U3"],
+          [NSString stringWithFormat:@"Xenon State follows (tabs %@)", titles]);
+  }
+  // Live tabs keep their item current.
+  {
+    [model selectTab:TabTitled(work, @"W1")];
+    WaitFor(^{ return ActiveTitle(strip) == "W1"; }, 5);
+    XNTab* w1 = model.activeTab;
+    [model navigateActiveTabTo:PageURL(@"W1b", @"pink")];
+    WaitFor(^{ return ActiveTitle(strip) == "W1b" && ActiveDoneLoading(strip); }, 10);
+    Spin(0.5);
+    XNStoredItem* item = [e.state tabWithID:w1.itemID];
+    Check([PageNameOfTitle(item.title) isEqualToString:@"W1b"] &&
+              [item.url containsString:@"W1b"],
+          [NSString stringWithFormat:@"navigating updates the item (%@)", item.title]);
+  }
+  // Version 1 (ea34724) files: spaces, favorites, archive and pinned tabs
+  // migrate; unpinned records (Chromium-session based) are dropped.
+  {
+    NSString* v1 =
+        @"{\"version\":1,\"next_space_id\":5,\"current_space_id\":5,"
+        @"\"spaces\":[{\"id\":4,\"name\":\"Alpha\",\"emoji\":\"🅰️\"},"
+        @"{\"id\":5,\"name\":\"Beta\",\"emoji\":\"🅱️\",\"pinned_collapsed\":true}],"
+        @"\"favorites\":[{\"id\":\"f-1\",\"url\":\"https://example.com/\",\"title\":\"FV\"}],"
+        @"\"archive\":[{\"title\":\"AV\",\"url\":\"https://example.org/\",\"time\":1}],"
+        @"\"tabs\":{\"t-1\":{\"space\":5,\"pinned\":true,\"url\":\"https://example.net/\","
+        @"\"title\":\"PV\",\"order\":0,\"seen\":1},"
+        @"\"t-2\":{\"space\":4,\"pinned\":false,\"url\":\"https://example.edu/\","
+        @"\"title\":\"UV\",\"order\":1,\"seen\":1}}}";
+    [e.state loadSerializedForTesting:v1];
+    Spin(0.5);
+    XNStoredItem* pv = [e.state tabWithID:@"t-1"];
+    Check(e.state.spaces.count == 2 && [e.state.spaces[1].name isEqualToString:@"Beta"] &&
+              e.state.spaces[1].pinnedCollapsed && e.state.favorites.count == 1 &&
+              [e.state.favorites[0].title isEqualToString:@"FV"] && pv.pinned &&
+              pv.spaceID == 5 && ![e.state tabWithID:@"t-2"] &&
+              e.state.archive.count == 1,
+          @"version 1 state migrated (spaces, favorite, pinned tab, archive; "
+          @"unpinned record dropped)");
+    Check([[e.state serializedForTesting] containsString:@"\"version\": 2"],
+          @"migrated state saves as version 2");
+  }
   Note(@"cleanup: reset Xenon state");
   ResetXenon(e);
   [e.state flush];
@@ -3066,7 +3312,13 @@ void RunWindows() {
   RunPopupScenario(e);
   RunDevToolsAndPipScenario(e);
   RunMoveTabScenario(e);
-  RunFullscreenScenarios(e);
+  // Fullscreen moves the window to its own Space on the user's screen: only
+  // with --xenon-selftest-fullscreen.
+  if (base::CommandLine::ForCurrentProcess()->HasSwitch(kFullscreenSwitch)) {
+    RunFullscreenScenarios(e);
+  } else {
+    Note(@"fullscreen scenarios skipped (pass --xenon-selftest-fullscreen)");
+  }
   ResetXenon(e);
   [e.state flush];
   Spin(0.5);
@@ -3173,8 +3425,6 @@ void RunScenario() {
     RunPersist1();
   } else if (g_scenario == "persist-2") {
     RunPersist2();
-  } else if (g_scenario == "persist-3") {
-    RunPersist3();
   } else if (g_scenario == "favorites") {
     RunFavorites();
   } else if (g_scenario == "windows") {
@@ -3243,7 +3493,7 @@ void MaybeStartSelfTest() {
   g_started = true;
   g_start = [NSDate date];
   std::string out = cl->GetSwitchValueASCII(kSwitch);
-  if (out == "persist-1" || out == "persist-2" || out == "persist-3" ||
+  if (out == "persist-1" || out == "persist-2" ||
       out == "favorites" || out == "windows" || out == "app" ||
       out == "fullscreen" || out == "ubo") {
     g_scenario = out;

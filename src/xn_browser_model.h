@@ -119,6 +119,13 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 // A favorite's original page; closing the favorite resets it to this.
 @property(nonatomic, copy, nullable) NSString* homeURL;
 @property(nonatomic, copy, nullable) NSString* homeTitle;
+// Chromium model: the id of the tab's saved item (Xenon State). Nil in the
+// mock.
+@property(nonatomic, copy, nullable) NSString* itemID;
+// Chromium model: a saved tab / favorite with no page yet (after a restart):
+// the row shows its saved title and favicon; selecting it opens the page.
+// Views draw it like any other row.
+@property(nonatomic) BOOL unloaded;
 @end
 
 @interface XNSpace : NSObject

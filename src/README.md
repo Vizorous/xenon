@@ -239,7 +239,8 @@ Bridge sources (only in the GN target `chromium/`, never in standalone):
 | `chromium/xn_chromium_browser_model.{h,mm}` | `XNChromiumBrowserModel` (TabStripModelObserver) |
 | `chromium/xn_chromium_autocomplete.{h,mm}` | command bar suggestions from `AutocompleteController` |
 | `chromium/xn_chromium_services.{h,mm}` | page info, security level, extensions, downloads, bookmarks for the toolbar strip |
-| `chromium/xn_profile_state.{h,mm}` | per-profile Xenon state (spaces, favorites, archive, tab records), `<profile>/Xenon State`, session tab-id handler |
+| `chromium/xn_profile_state.{h,mm}` | per-profile Xenon state (spaces, folders, favorites, pinned / unpinned tab items, archive), `<profile>/Xenon State` |
+| `chromium/xenon_feature.{h,cc}` | the `XenonUI` feature and the session hook; GN `:feature`, //base only (used by `chrome/browser/sessions`) |
 | `chromium/xn_selftest.{h,mm}` | `--xenon-selftest[=<out dir>\|<scenario>]`: in-process test against real Chromium tabs |
 
 - Helium's rounded frame is off under Xenon (hook above). Split view still
@@ -296,8 +297,8 @@ show the Xenon chrome but not the page (remote compositor layers).
 | Popup (`window.open` with features, OAuth), app (`--app=`, PWA), DevTools (undocked), picture-in-picture | none: Chromium's own frame. The layout hook only fires for `TYPE_NORMAL`; `XenonWindow::FromBrowser()` is null for them, so the command hook does nothing either |
 
 Tabs entering a normal window keep or get a space: "Move tab to new
-window" / drag-out carry the tab's `XenonTabData` (space id is profile
-wide), a link opened from a popup lands in the tabbed window's current
+window" / drag-out carry the tab's item id (`XenonTabData`; items and
+space ids are profile wide), a link opened from a popup lands in the tabbed window's current
 space.
 
 Chrome modes (`XNChromeMode`, `XNBrowserWindowController.chromeMode`):
@@ -340,7 +341,10 @@ Self-test scenarios (fixtures `xn-popup.html` / `xn-app.html` served from
 guest (private look, one space, no favorites, `Xenon State` byte-identical
 before / after); `window.open` popup (no Xenon, renders, a link from it lands
 in the current space, closes cleanly); undocked DevTools and document PiP (no
-Xenon); move tab to new window (keeps its space); then `fullscreen`. The
+Xenon); move tab to new window (keeps its space). The fullscreen scenarios
+switch macOS Spaces on the screen, so `windows` skips them unless
+`--xenon-selftest-fullscreen` is passed (`--xenon-selftest=fullscreen` runs
+only them). The
 fullscreen part toggles the test window itself (`toggleFullScreen:`),
 parks `XNBoxView.testPointerLocationInWindow` mid-window (the real pointer
 is ignored), checks contents = fullscreen window bounds, square corners,
@@ -359,14 +363,16 @@ Views only see `id<XNBrowserModelProtocol>` (xn_browser_model.h).
 `XNChromiumBrowserModel` wraps `TabStripModel`: one stable `XNTab` per
 WebContents (title, visible URL, real favicon via `ContentFaviconDriver`,
 loading, can go back / forward). Spaces and Arc-style pins are Xenon
-metadata on each WebContents (`WebContentsUserData`: Xenon tab id, space id,
-pinned, favorite id); new tabs join their opener's space, else the current
-one. The sidebar lists the
-current space (pinned first, each section in strip order); the current space
-always follows the active tab, and switching to an empty space opens a New
-Tab page there. Commands: select = `ActivateTabAt`, close =
-`CloseWebContentsAt` (picks a neighbour in the same space first), reorder /
-pin / move to space = `MoveWebContentsAt`, duplicate = `chrome::DuplicateTabAt`,
+items in Xenon State (see "Persistence & favorites"); each WebContents
+carries the id of the item it shows (`WebContentsUserData`). New tabs join
+the space a Xenon command opens them in, else their opener's, else the
+current one. The sidebar lists the current space (pinned first, each
+section in item order, loaded or not); the current space always follows
+the active tab, and switching to a space with no open page opens a New Tab
+page there. Commands: select = `ActivateTabAt` (or open an unloaded
+row's URL), close = `CloseWebContentsAt` (picks a loaded neighbour in the
+same space first) or drop the item, reorder / pin / move to space = item
+order (the strip follows), duplicate = `chrome::DuplicateTabAt`,
 command bar Enter = `Navigate()` with `NEW_FOREGROUND_TAB` (input resolved by
 `AutocompleteClassifier`, i.e. the profile's search engine), Cmd+L Enter =
 `CURRENT_TAB`, back / forward / reload / stop = `chrome::ExecuteCommand`.
@@ -376,52 +382,67 @@ favorites".
 
 ### Persistence & favorites
 
-**Where.** `XNProfileState` (chromium/xn_profile_state.h), one per Profile
-(Profile user data), shared by all its windows: spaces (id, name, emoji,
-order, pinned-collapsed), the last current space, favorites (id, URL, title),
-Recently Archived (title, URL, favicon URL, time; newest first, max 50) and
-one record per tab (Xenon tab id -> space, pinned, favorite id, last URL /
-title / order). Saved as JSON in `<profile dir>/Xenon State` by
+**Own storage only.** Everything Xenon keeps lives in `XNProfileState`
+(chromium/xn_profile_state.h), one per Profile (Profile user data), shared by
+all its windows, saved as JSON in `<profile dir>/Xenon State` by
 `base::ImportantFileWriter` (atomic, 1s debounce, BLOCK_SHUTDOWN sequence,
-flushed when a window closes and when the profile goes away); read
-asynchronously at the first window's layout. Incognito and guest profiles
-get an in-memory state, never written. The archive interval stays in
-NSUserDefaults (unchanged).
+flushed when a window goes and when the profile goes away), read
+asynchronously at the first window's layout. Chromium bookmarks, Chromium
+pinned tabs and Chromium session restore are not used for it. Incognito and
+guest profiles get an in-memory state, never written. The archive interval
+stays in NSUserDefaults (unchanged).
 
-**Windows (decision: Arc model).** Spaces and favorites belong to the
-profile and are shared by every window; each window has its own current
-space and its own tabs (a space can be empty in one window and full in
-another; switching to an empty space opens a New Tab page there). Space ids
-are profile-wide, so a tab dragged to another window keeps its space.
+**Schema (version 2).** `spaces` (id, name, emoji, pinned-collapsed, order),
+`current_space_id`, `folders` (id, name, space: 0 = favorites area, parent,
+collapsed; saved and loaded, no UI yet), `favorites` and `tabs` (items),
+`archive` (title, URL, favicon URL + PNG, time; newest first, max 50). An
+item is only what an unloaded row needs: `id` (uuid), `url`, `title`,
+`favicon_url`, `favicon_png` (base64, 32px, so rows show the real icon
+without loading anything), `space`, `folder` (nullable), `pinned`,
+`last_active`. Order is array order. No back / forward history. Unpinned
+New Tab pages are not saved. Version 1 files (ea34724: tab records tied to
+Chromium's session data via a `xenon_tab_id` extended-info entry) are
+migrated: spaces, favorites, archive and pinned tabs are kept, unpinned
+records are dropped, and the file is rewritten as version 2.
 
-**Tab -> space mapping across restarts (decision: session extended info).**
-Every tab gets a Xenon id (uuid) stamped on all its `NavigationEntry`s
-(entry user data). A `sessions::ExtendedInfoHandler` registered with
-`ContentSerializedNavigationDriver` under `"xenon_tab_id"` makes Chromium's
-own SessionService / TabRestoreService write it with each navigation and
-hand it back on restored entries (session restore and Cmd+Shift+T); after a
-stamp the entry is re-sent to the session with
-`NavigationController::NotifyEntryChanged`. On first sight of a WebContents
-the model reads the id and applies the tab's record (space, pin, favorite);
-tabs with no record go to the current space. The handler is registered (and
-the state starts loading) from the layout hook, i.e. before session restore
-creates the window's tabs. No Chromium patch: `AddTabExtraData` would need
-a read hook and is dropped when the session file is rebuilt; extended info
-survives rebuilds because it is part of each serialized navigation. No
-index / URL matching. Tab records are not changed while a window closes or
-the browser quits (`closing_all()`, `browser_shutdown::IsTryingToQuit()`),
-so quitting keeps the mapping; a user close (Cmd+W, archive) drops it.
-Unpinned records not seen for 14 days are pruned (cap 2000).
+**Lazy tabs.** At launch the window's rows come from the file with no
+WebContents (`XNTab.unloaded`, drawn like any other row, Arc style: saved
+title + favicon). Selecting a row (click, Cmd+1...9, Ctrl+Tab, command bar
+"open tabs") or a favorite tile opens its saved URL in a new tab
+(`PAGE_TRANSITION_AUTO_BOOKMARK`); an untouched blank New Tab page that was
+showing (the startup tab, an empty space's tab) is closed, so a click opens
+exactly one tab. Switching to a space with no open page opens a New Tab page
+there; saved rows never load by themselves. Closing the active tab picks the
+nearest loaded neighbour in the space (else a New Tab page). A WebContents
+carries its item id (WebContentsUserData); a loaded tab keeps its item's
+URL, title and favicon current as it navigates (a favorite keeps its saved
+URL; only its icon follows the site). Unloaded rows: close = remove the
+item; drag, pin / unpin, move to another space, duplicate (opens a copy),
+add to favorites and auto-archive (by the saved `last_active`; an active
+tab is saved as active "now") all work on them. The sidebar is built from
+the items, not from the tab strip; the hidden strip is re-sorted to sidebar
+order afterwards (deferred: the strip cannot change inside its observer).
 
-**Startup.** With Helium's "Continue where you left off" (or
-`--restore-last-session`) everything comes back: tabs in their spaces,
-pins, the open favorite pages, the current space (it follows the restored
-active tab). Without session restore (the default "Open the New Tab page"),
-Xenon does what Arc does: once per run, after session restore (if any)
-finished (`SessionRestore::RegisterOnSessionRestoredCallback`), pinned tabs
-that no open tab claims are reopened in the background in their spaces, in
-order; favorites and spaces are always there (state file); unpinned tabs do
-not come back. Xenon never changes the startup setting.
+**Chromium restore is off for Xenon windows.** One guarded hook,
+`SessionService::ShouldRestoreWindowOfType()`, returns false for
+`TYPE_NORMAL` while XenonUI is on (`xenon::OwnsNormalWindowSessions()`): the
+session service neither records normal windows nor restores them (startup
+"Continue where you left off", `--restore-last-session`, crash restore,
+"reopen closed window" across restarts). Popups and app windows are still
+tracked and restored as before; incognito has no session service. The
+window starts with Chromium's one blank tab, then the sidebar fills from the
+file. Closed-tab restore (Cmd+Shift+T within a run) is unchanged: it opens a
+new tab in the current space. Xenon never changes the startup setting.
+
+**Windows (decision).** Spaces, folders and favorites belong to the profile
+and show in every window; each window has its own current space and its own
+tabs. Each tab item has a runtime owner (never saved). At launch all saved
+tabs are unowned and the first window adopts them all; Cmd+N windows start
+empty. A tab dragged / moved to another window takes its item along (same
+id, same space). Closing a window closes its tabs (items removed), unless it
+is the profile's last window: then they stay unowned and the next window
+adopts them. Quitting keeps everything (every window's tabs come back in the
+first window). A favorite can be open in several windows at once.
 
 **Favorites.** Up to 12 (`kXNMaxFavorites`), 4 per row, the row wraps.
 - Add: tab context menu "Add to Favorites", or drag a tab row onto the
@@ -448,27 +469,33 @@ not come back. Xenon never changes the startup setting.
 **Self-tests.** `--xenon-selftest=<scenario>` runs one scenario (out dir
 /tmp/xenon-selftest):
 
-    S="open -g -n out/Default/Helium.app --stderr /tmp/xn.log --args \
-      --user-data-dir=/tmp/xenon-profile --use-mock-keychain --no-first-run \
-      --disable-backgrounding-occluded-windows"
-    $S --xenon-selftest=persist-1                         # set up, quit
-    $S --xenon-selftest=persist-2 --restore-last-session  # all restored
-    $S --xenon-selftest=persist-3                         # no restore: pins
+    S="open -g -n -W out/Default/Helium.app --stderr /tmp/xn.log --args \
+      --user-data-dir=/tmp/xenon-persist --use-mock-keychain --no-first-run \
+      --disable-backgrounding-occluded-windows \
+      --xenon-selftest-favicon-url=http://127.0.0.1:8765/fav.html"
+    $S --xenon-selftest=persist-1                         # fill, quit
+    $S --xenon-selftest=persist-2 --restore-last-session  # lazy restore
     $S --xenon-selftest=favorites
 
-persist-1 sets the profile's startup pref to "New Tab page", resets Xenon,
-builds Home (P1 pinned, U1, pinned-collapsed) and Work (W2 pinned, W1), two
-favorites (F1, F2, their pages open), archives W3 and quits with Work / W1
-current. persist-2 checks spaces, order, emojis, tab -> space, pins,
-pinned-collapsed, favorites (pages restored in the strip, not in a space),
-the archive (and that restoring it opens W3 in Work) and the current space.
-persist-3 checks the Arc fallback (P1 / W2 reopened pinned in their spaces,
-U1 / W1 not, favorites and current space kept), then resets Xenon so the
-full self-test starts clean. favorites: context menu add, drag onto the
-row, click = same WebContents, navigate inside, Cmd+W reset + reopen, Open
-in New Tab, tile drag reorder, Remove from Favorites. The standalone suite
-covers the same UI against the mock (`TestFavoritesEditing`: wrap, drop
-index, empty drop zone, full at 12).
+persist-1 sets Chromium's startup setting to "Continue where you left off",
+resets Xenon, builds Home (P1 pinned, U1, U2, U3, the favicon page,
+pinned-collapsed) and Work (W2 pinned, W1), two favorites (F2 in a folder),
+archives W3 and quits with Work / W1 current. persist-2 (also passing
+`--restore-last-session`) checks: one window whose strip holds only one
+blank tab (Chromium restored nothing), spaces / order / emojis / pins /
+pinned-collapsed / favorites / folder / archive / current space, every row
+and tile unloaded, no duplicate items, a saved favicon on an unloaded row,
+saved last-active times, schema version 2; a row click opens exactly one tab
+on the saved URL (replacing the blank tab, same row, no back history), a
+second click opens nothing, a tile click opens one tab; unloaded rows:
+unpin, move to Home, space switch opens a blank tab only, sidebar drag
+reorder, close, archive; the file follows; a navigating tab updates its
+item; a version 1 file migrates. Then it resets Xenon (the full self-test
+also resets at its start). favorites: context menu add, drag onto the row,
+click = same WebContents, navigate inside, Cmd+W reset + reopen, Open in New
+Tab, tile drag reorder, Remove from Favorites. The standalone suite covers
+the same UI against the mock (`TestFavoritesEditing`: wrap, drop index,
+empty drop zone, full at 12).
 
 ### Hooks (patches/xenon/xenon-chromium-hooks.patch)
 
@@ -482,6 +509,7 @@ Everything else is new files in xenon-ui.patch. Each hook is guarded by
 | `chrome/browser/ui/views/frame/BUILD.gn:2996` (`browser_view_layout_core_impl`) | dep on `//chrome/browser/ui/cocoa/xenon:hooks` | link + buildflag header | low |
 | `chrome/browser/ui/views/frame/multi_contents_view.cc` (`ShouldUseRoundedFrame`) + include, `BUILD.gn` (`multi_contents_view_impl`) dep | returns false when `xenon::OwnsContentsFrame()` | Helium's rounded frame rounds the page's top corners and adds a margin / ring; Xenon frames the page itself (square top under the strip) | low: top of a function |
 | `chrome/browser/ui/BUILD.gn:681` (`browser_command_controller_impl`) | same dep | same | low |
+| `chrome/browser/sessions/session_service.cc` (`SessionService::ShouldRestoreWindowOfType`) + include, `chrome/browser/sessions/BUILD.gn` (`impl`) dep on `:feature_hooks` | returns false for `TYPE_NORMAL` when `xenon::OwnsNormalWindowSessions()` | Xenon State is the only source of normal windows' tabs: Chromium neither records nor restores them (no double restore); popups / apps untouched | low: top of a one-line function; `:feature_hooks` is buildflag + a //base-only target, so no GN cycle |
 
 `:hooks` is a group: the buildflag header, plus the bridge when enabled. The
 bridge only depends on targets the hooked targets already depend on, so the

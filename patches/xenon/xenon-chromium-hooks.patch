@@ -114,3 +114,40 @@
  #if BUILDFLAG(IS_MAC)
    const bool is_fullscreen =
        fullscreen_utils::IsInContentFullscreen(browser_view_->browser());
+--- a/chrome/browser/sessions/BUILD.gn
++++ b/chrome/browser/sessions/BUILD.gn
+@@ -138,6 +138,7 @@
+     ]
+ 
+     deps += [
++      "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+       "//chrome/browser:after_startup_task_utils",
+       "//chrome/browser/content_settings:content_settings_factory",
+       "//chrome/browser/devtools",
+--- a/chrome/browser/sessions/session_service.cc
++++ b/chrome/browser/sessions/session_service.cc
+@@ -43,6 +43,10 @@
+ #include "chrome/browser/ui/browser_window.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"  // Xenon
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"  // Xenon
++#endif
+ #include "chrome/browser/ui/session_crashed_bubble.h"
+ #include "chrome/browser/ui/startup/profile_launch_observer.h"
+ #include "chrome/browser/ui/startup/startup_browser_creator.h"
+@@ -587,6 +591,13 @@
+ 
+ bool SessionService::ShouldRestoreWindowOfType(
+     sessions::SessionWindow::WindowType window_type) const {
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: normal windows' tabs live in Xenon's own state.
++  if (window_type == sessions::SessionWindow::TYPE_NORMAL &&
++      xenon::OwnsNormalWindowSessions()) {
++    return false;
++  }
++#endif
+   // TYPE_APP and TYPE_APP_POPUP are handled by app_session_service.
+   return IsRelevantWindowType(window_type);
+ }
