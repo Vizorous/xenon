@@ -356,6 +356,23 @@ frontmost app. `app` starts without a Xenon window (from the contents frame
 hook) and checks the app window has Chromium's frame. Every scenario fails
 on new `Helium*` crash reports in ~/Library/Logs/DiagnosticReports.
 
+#### Fullscreen verification (done)
+
+Selftests, with `--disable-features=RWHVMacHasFocusReturnsFalseForNonKeyWindow,SuppressFullscreenFromUnfocusedView`
+and `--xenon-selftest-page-base=http://127.0.0.1:8765/`: `--xenon-selftest=fullscreen`
+30 PASS / 0 fail; `--xenon-selftest=windows --xenon-selftest-fullscreen` 74 PASS / 0 fail.
+An earlier 73-assertion run with 5 page-fullscreen failures logged Chromium's
+"Cannot enter fullscreen without a transient activation": the test page never got the
+activation (environment / focus), not a Xenon regression. Rerun is clean.
+
+Real-pointer sweep (CGWarpMouseCursorPosition + posted mouseMoved, green light click, a
+page with a `requestFullscreen` button): browser fullscreen edge to edge with sidebar and
+strip hidden; cursor at x=1 peeks the sidebar with one set of traffic lights; centre hides
+it in under 0.8s; top edge reveals strip + menu bar and centre hides them; green light
+exits to the restored window. Page fullscreen from a window: page only, no peek at the left
+edge, top edge shows only AppKit's own titlebar and menu bar (no Xenon strip); holding Esc
+restores the window. Posting Ctrl+Cmd+F to the pid did not toggle fullscreen; click the green light.
+
 ### Model
 
 Views only see `id<XNBrowserModelProtocol>` (xn_browser_model.h).
