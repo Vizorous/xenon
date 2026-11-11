@@ -48,6 +48,7 @@ source_set("chromium") {
     "//chrome/browser/download",
     "//chrome/browser/extensions",
     "//chrome/browser/ssl",
+    "//chrome/browser/themes",
     "//chrome/browser/ui/extensions",
     "//chrome/browser/ui/toolbar",
     "//chrome/browser/ui/views/extensions:extension_popup",

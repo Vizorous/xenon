@@ -899,3 +899,271 @@ static float XNShownOpacity(CALayer* layer) {
 }
 
 @end
+
+
+#pragma mark - XNLoadingBarView
+
+const CGFloat kXNLoadingBarHeight = 40;
+const CGFloat kXNLoadingBarLineHeight = 2;
+const NSTimeInterval kXNLoadingBarFadeDuration = 0.3;
+
+namespace {
+constexpr CGFloat kGlowDiameter = 40;
+constexpr CGFloat kTailLength = 150;
+constexpr double kMinShownProgress = 0.05;
+}  // namespace
+
+@implementation XNLoadingBarView {
+  CALayer* _base;
+  CAGradientLayer* _tail;
+  CAGradientLayer* _tailGlow;
+  CAGradientLayer* _glow;
+  CALayer* _core;
+  __weak id _key;
+  BOOL _active;
+  BOOL _finishing;
+  double _displayed;
+  double _target;
+  CGFloat _fade;
+  NSTimer* _timer;
+  CFTimeInterval _lastTick;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.wantsLayer = YES;
+    self.layer.masksToBounds = YES;
+    self.hidden = YES;
+    _fade = 1;
+    _base = [CALayer layer];
+    _tailGlow = [CAGradientLayer layer];
+    _tail = [CAGradientLayer layer];
+    _glow = [CAGradientLayer layer];
+    _core = [CALayer layer];
+    for (CAGradientLayer* g in @[ _tailGlow, _tail ]) {
+      g.startPoint = CGPointMake(0, 0.5);
+      g.endPoint = CGPointMake(1, 0.5);
+    }
+    _glow.type = kCAGradientLayerRadial;
+    _glow.startPoint = CGPointMake(0.5, 0.5);
+    _glow.endPoint = CGPointMake(1, 1);
+    _glow.locations = @[ @0, @0.25, @1 ];
+    _core.cornerRadius = 3;
+    for (CALayer* l in @[ _base, _tailGlow, _tail, _glow, _core ]) {
+      [self.layer addSublayer:l];
+    }
+    [self updateColors];
+  }
+  return self;
+}
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;  // Never intercepts clicks.
+}
+
+- (void)dealloc {
+  [_timer invalidate];
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self updateColors];
+}
+
+// Accent-tinted; lighter in dark mode so the glow reads on dark glass.
+- (void)updateColors {
+  [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    BOOL dark = XNIsDarkAppearance(nil);
+    NSColor* accent = [NSColor.controlAccentColor
+        colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    NSColor* c = dark ? [accent blendedColorWithFraction:0.35
+                                                 ofColor:NSColor.whiteColor]
+                      : accent;
+    c = c ?: XNTheme.accent;
+    auto with = [&](CGFloat a) {
+      return (id)[c colorWithAlphaComponent:a].CGColor;
+    };
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self->_base.backgroundColor = [c colorWithAlphaComponent:0.5].CGColor;
+    self->_tail.colors = @[ with(0), with(1) ];
+    self->_tailGlow.colors = @[ with(0), with(0.6) ];
+    self->_glow.colors = @[ with(1), with(0.6), with(0) ];
+    self->_core.backgroundColor =
+        [[c blendedColorWithFraction:0.6 ofColor:NSColor.whiteColor]
+            colorWithAlphaComponent:1].CGColor;
+    [CATransaction commit];
+  }];
+}
+
+- (BOOL)active {
+  return _active;
+}
+- (double)displayedProgress {
+  return _displayed;
+}
+- (double)targetProgress {
+  return _target;
+}
+- (CGFloat)fadeAlpha {
+  return _fade;
+}
+- (BOOL)isFinishing {
+  return _finishing;
+}
+
+- (CGFloat)headX {
+  return std::round(_displayed * NSWidth(self.bounds) * 2) / 2;
+}
+
+- (NSRect)lineRect {
+  return NSMakeRect(0, (NSHeight(self.bounds) - kXNLoadingBarLineHeight) / 2,
+                    self.headX, kXNLoadingBarLineHeight);
+}
+
+- (NSPoint)headCenter {
+  return NSMakePoint(self.headX, NSMidY(self.bounds));
+}
+
+- (void)layout {
+  [super layout];
+  [self applyState];
+}
+
+- (void)applyState {
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  const CGFloat w = NSWidth(self.bounds);
+  const CGFloat midY = NSMidY(self.bounds);
+  const CGFloat hx = self.headX;
+  const CGFloat lh = kXNLoadingBarLineHeight;
+  _base.frame = CGRectMake(0, midY - lh / 2, hx, lh);
+  const CGFloat tl = MIN(hx, kTailLength);
+  _tail.frame = CGRectMake(hx - tl, midY - lh / 2, tl, lh);
+  _tailGlow.frame = CGRectMake(hx - tl, midY - 4, tl, 8);
+  _tailGlow.cornerRadius = 4;
+  _glow.frame = CGRectMake(hx - kGlowDiameter / 2, midY - kGlowDiameter / 2,
+                           kGlowDiameter, kGlowDiameter);
+  _core.frame = CGRectMake(hx - 3, midY - 3, 6, 6);
+  (void)w;
+  self.alphaValue = _fade;
+  self.hidden = !_active || _suppressed;
+  [CATransaction commit];
+}
+
+- (void)deactivate {
+  _active = NO;
+  _finishing = NO;
+  _displayed = _target = 0;
+  _fade = 1;
+  [_timer invalidate];
+  _timer = nil;
+  [self applyState];
+}
+
+- (void)startTimerIfNeeded {
+  if (_timer || self.manualStepping || !_active) {
+    return;
+  }
+  _lastTick = CACurrentMediaTime();
+  __weak XNLoadingBarView* weakSelf = self;
+  _timer = [NSTimer timerWithTimeInterval:1.0 / 60
+                                  repeats:YES
+                                    block:^(NSTimer* timer) {
+    XNLoadingBarView* strong = weakSelf;
+    if (!strong) {
+      [timer invalidate];
+      return;
+    }
+    CFTimeInterval now = CACurrentMediaTime();
+    CFTimeInterval dt = MIN(now - strong->_lastTick, 0.1);
+    strong->_lastTick = now;
+    [strong stepBy:dt];
+  }];
+  [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
+}
+
+- (void)showLoading:(BOOL)loading progress:(double)progress forKey:(id)key {
+  progress = MIN(MAX(progress, 0), 1);
+  const BOOL keyChanged = key != _key;
+  _key = key;
+  if (keyChanged) {  // Tab switch: show that tab's state at once.
+    if (!loading) {
+      [self deactivate];
+      return;
+    }
+    _active = YES;
+    _finishing = NO;
+    _fade = 1;
+    _displayed = _target = MAX(progress, kMinShownProgress);
+    [self applyState];
+    [self startTimerIfNeeded];
+    return;
+  }
+  if (loading) {
+    if (!_active || _finishing) {  // A new load: start over.
+      _active = YES;
+      _finishing = NO;
+      _fade = 1;
+      _displayed = 0;
+      _target = 0;
+    }
+    _target = MAX(_target, MAX(progress, kMinShownProgress));
+    [self applyState];
+    [self startTimerIfNeeded];
+  } else if (_active && !_finishing) {
+    _finishing = YES;
+    _target = 1;
+    [self startTimerIfNeeded];
+  }
+}
+
+- (void)stepBy:(NSTimeInterval)dt {
+  if (!_active || dt <= 0) {
+    return;
+  }
+  const BOOL wasAtEnd = _displayed >= 1;
+  const double delta = _target - _displayed;
+  if (delta > 0) {
+    // Exponential glide with a minimum speed so it always arrives.
+    const double glide = delta * (1 - std::exp(-5 * dt));
+    const double minimum = MIN(delta, (_finishing ? 1.8 : 0.06) * dt);
+    _displayed += MAX(glide, minimum);
+  }
+  if (_finishing && !wasAtEnd && _displayed >= 0.9995) {
+    _displayed = 1;  // Arrived: the fade starts on the next step.
+    [self applyState];
+    return;
+  }
+  if (_finishing && wasAtEnd) {
+    _fade -= dt / kXNLoadingBarFadeDuration;
+    if (_fade <= 0) {
+      [self deactivate];
+      return;
+    }
+  }
+  [self applyState];
+  if (!_finishing && std::abs(_target - _displayed) < 1e-4) {
+    [_timer invalidate];  // Settled until the next update.
+    _timer = nil;
+  }
+}
+
+- (void)setSuppressed:(BOOL)suppressed {
+  _suppressed = suppressed;
+  [self applyState];
+}
+
+- (void)setManualStepping:(BOOL)manualStepping {
+  _manualStepping = manualStepping;
+  if (manualStepping) {
+    [_timer invalidate];
+    _timer = nil;
+  }
+}
+
+@end

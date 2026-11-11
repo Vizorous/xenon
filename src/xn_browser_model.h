@@ -22,6 +22,10 @@ extern NSString* const XNNewTabURL;
 // Posted on any model change. object = the model.
 extern NSNotificationName const XNBrowserModelDidChangeNotification;
 
+// Posted (often, no full reload) when a tab's |loadProgress| changed.
+// object = the model; userInfo[@"tab"] = the XNTab.
+extern NSNotificationName const XNBrowserModelLoadProgressDidChangeNotification;
+
 // Posted when the extension actions change (installed / removed / pinned /
 // icon updated). object = the model.
 extern NSNotificationName const XNBrowserModelExtensionsDidChangeNotification;
@@ -92,6 +96,9 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 @property(nonatomic, copy) NSString* url;
 @property(nonatomic, strong) NSColor* faviconColor;
 @property(nonatomic) BOOL loading;
+// Real load progress 0...1 while |loading| (Chromium:
+// WebContents::GetLoadProgress; mock: the fake load).
+@property(nonatomic) double loadProgress;
 // Real bookmark state (Chromium: BookmarkModel::IsBookmarked).
 @property(nonatomic) BOOL bookmarked;
 // Defaults from the URL scheme (setting |url| resets it); the Chromium model

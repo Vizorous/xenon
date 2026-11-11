@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <initializer_list>
+#include <vector>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
@@ -2911,30 +2912,261 @@ void TestFavoritesEditing(void) {
   Check(empty.favorites.count == 0 && FavoriteTilesInGrid(c2).count == 0,
         @"favorites: emptied");
   {
+    // Empty state: a 40pt dashed drop box directly below the traffic-lights
+    // row and above the space header.
+    NSView* box = sb2.favoritesEmptyView;
+    Layout(w2);
+    NSRect boxR = RectInWindow(box);
+    NSRect toggle = RectInWindow(sb2.toggleButton);
+    NSRect header = RectInWindow(sb2.spaceHeader);
+    Check(!box.hidden && sb2.favoritesBoxView.hidden,
+          @"favorites empty: drop box shown instead of the tile row");
+    Check(fabs(NSHeight(boxR) - 40) < 1 &&
+              fabs(NSWidth(boxR) - (NSWidth(sb2.bounds) - 20)) < 1.5,
+          @"favorites empty: ~40pt tall, full sidebar content width");
+    Check(NSMaxY(boxR) <= NSMinY(toggle) + 1 && NSMinY(toggle) - NSMaxY(boxR) < 30,
+          @"favorites empty: box directly below the traffic-lights row");
+    Check(NSMinY(boxR) >= NSMaxY(header) - 0.5 && NSMinY(boxR) - NSMaxY(header) < 30,
+          @"favorites empty: box above the space header");
+    Check(![[box valueForKey:@"highlighted"] boolValue],
+          @"favorites empty: not highlighted at rest");
+    Snapshot(w2, @"favorites-empty-box", sb2);
+
     XNSpace* space = empty.currentSpace;
     XNTab* gh = TabTitled(space, @"Chromium");
-    NSRect header = RectInWindow(sb2.spaceHeader);
-    NSPoint to = NSMakePoint(NSMidX(header), NSMaxY(header) + 14);
+    NSPoint to = NSMakePoint(NSMidX(boxR), NSMidY(boxR));
     StartDrag(c2, gh, to);
     Spin(0.15);
     Layout(w2);
-    BOOL zone = NO;
-    for (NSView* v in sb2.tabDragOverlay.subviews) {
-      for (NSTextField* f in ViewsOfClass(v, NSTextField.class)) {
-        zone |= [f.stringValue isEqualToString:@"Drop to add to Favorites"];
-      }
-    }
-    Check(sb2.tabDragTargetFavorites && zone,
-          @"favorites: empty row shows a drop zone above the space header");
+    Check(sb2.tabDragTargetFavorites &&
+              [[box valueForKey:@"highlighted"] boolValue],
+          @"favorites empty: drag over the box highlights it as a drop target");
     Snapshot(w2, @"favorites-empty-drop-zone", sb2);
     MouseTo(w2, NSEventTypeLeftMouseUp, to);
     Spin(0.5);
     Layout(w2);
     Check(empty.favorites.count == 1 && empty.favorites[0] == gh &&
               FavoriteTilesInGrid(c2).count == 1,
-          @"favorites: drop on the zone adds the first favorite");
+          @"favorites: drop on the box adds the first favorite");
+    Check(box.hidden && !sb2.favoritesBoxView.hidden,
+          @"favorites: the box is replaced by the tile row");
+    NSRect rowR = RectInWindow(sb2.favoritesBoxView);
+    Check(fabs(NSMaxY(rowR) - NSMaxY(boxR)) < 1.5,
+          @"favorites: the tile row sits in the same place below the traffic lights");
+    [empty removeFavorite:gh];
+    Spin(0.2);
+    Layout(w2);
+    Check(!box.hidden && sb2.favoritesBoxView.hidden,
+          @"favorites: removing the last favorite shows the drop box again");
   }
   [c2 close];
+}
+
+#pragma mark Loading bar and appearance
+
+// Bar geometry and fade, on a bare view driven by hand (no timers).
+void TestLoadingBarUnit(void) {
+  Note(@"scenario: loading bar geometry and fade");
+  XNLoadingBarView* bar =
+      [[XNLoadingBarView alloc] initWithFrame:NSMakeRect(0, 0, 400, kXNLoadingBarHeight)];
+  bar.manualStepping = YES;
+  Check(bar.hidden && !bar.active, @"loading bar: hidden when not loading");
+  Check([bar hitTest:NSMakePoint(10, 20)] == nil,
+        @"loading bar: never intercepts clicks");
+  Check(bar.layer.masksToBounds, @"loading bar: clipped to its bounds");
+  Check(kXNLoadingBarLineHeight == 2, @"loading bar: line is 2pt");
+
+  NSString* tabA = @"a";
+  [bar showLoading:YES progress:0.5 forKey:tabA];
+  Check(bar.active && !bar.hidden && bar.displayedProgress == 0.5,
+        @"loading bar: shows the tab's progress at once");
+  Check(NSHeight(bar.lineRect) == 2 &&
+            fabs(NSMidY(bar.lineRect) - NSHeight(bar.bounds) / 2) < 0.01,
+        @"loading bar: 2pt line centred on the seam (view middle)");
+  Check(fabs(NSWidth(bar.lineRect) - 200) < 0.6 &&
+            fabs(bar.headCenter.x - NSMaxX(bar.lineRect)) < 0.01,
+        @"loading bar: head at progress * width");
+
+  [bar showLoading:YES progress:0.9 forKey:tabA];
+  double last = bar.displayedProgress, maxStep = 0;
+  BOOL monotone = YES;
+  for (int i = 0; i < 120; ++i) {
+    [bar stepBy:1.0 / 60];
+    maxStep = MAX(maxStep, bar.displayedProgress - last);
+    monotone &= bar.displayedProgress >= last;
+    last = bar.displayedProgress;
+  }
+  Check(monotone && maxStep < 0.04 && fabs(bar.displayedProgress - 0.9) < 0.01,
+        @"loading bar: glides to the new progress without jumps");
+  Check(bar.fadeAlpha == 1 && !bar.finishing, @"loading bar: opaque while loading");
+
+  [bar showLoading:NO progress:0 forKey:tabA];
+  Check(bar.finishing && bar.active, @"loading bar: finishing keeps it visible");
+  int steps = 0;
+  while (bar.displayedProgress < 1 && steps++ < 600) {
+    [bar stepBy:1.0 / 60];
+  }
+  Check(bar.displayedProgress == 1 && bar.fadeAlpha == 1 &&
+            fabs(bar.headCenter.x - 400) < 0.01,
+        @"loading bar: at 100% the head runs to the end before fading");
+  [bar stepBy:0.15];
+  Check(fabs(bar.fadeAlpha - 0.5) < 0.02, @"loading bar: fade is ~0.3s (half at 0.15s)");
+  [bar stepBy:0.16];
+  Check(!bar.active && bar.hidden, @"loading bar: hidden after the fade");
+
+  // Switching tabs shows the new tab's state at once.
+  NSString* tabB = @"b";
+  [bar showLoading:YES progress:0.4 forKey:tabB];
+  Check(bar.active && fabs(bar.displayedProgress - 0.4) < 1e-9,
+        @"loading bar: switching to a loading tab snaps to its progress");
+  [bar showLoading:NO progress:0 forKey:@"c"];
+  Check(!bar.active && bar.hidden,
+        @"loading bar: switching to an idle tab hides it at once");
+}
+
+void TestLoadingBarInWindow(void) {
+  Note(@"scenario: loading bar on the strip / page seam");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNLoadingBarView* bar = c.loadingBar;
+  NSView* web = c.webContentsContainer;
+  Check(bar && bar.hidden && !bar.active, @"loading bar: hidden at rest");
+  bar.manualStepping = YES;
+
+  [model navigateActiveTabTo:@"example.com"];
+  Spin(0.05);
+  Layout(w);
+  Check(bar.active && !bar.hidden, @"loading bar: visible while the page loads");
+  std::vector<double> targets;
+  double lastDisplayed = 0;
+  BOOL mono = YES;
+  for (int i = 0; i < 12 && model.activeTab.loading; ++i) {
+    Spin(0.05);
+    [bar stepBy:0.05];
+    targets.push_back(bar.targetProgress);
+    mono &= bar.displayedProgress >= lastDisplayed &&
+            bar.displayedProgress <= bar.targetProgress + 1e-9;
+    lastDisplayed = bar.displayedProgress;
+  }
+  Check(targets.size() > 4 && targets.back() > targets.front() + 0.2 && mono,
+        @"loading bar: progress rises gradually (mock fake load)");
+  // On the seam, clipped to the web contents width.
+  NSRect line = [bar convertRect:bar.lineRect toView:nil];
+  NSRect strip = RectInWindow(c.toolbar);
+  NSRect page = RectInWindow(web);
+  Check(fabs(NSMidY(line) - NSMinY(strip)) < 0.51 &&
+            fabs(NSMidY(line) - NSMaxY(page)) < 0.51,
+        @"loading bar: line sits exactly on the strip / page seam");
+  NSRect barR = RectInWindow(bar);
+  Check(fabs(NSMinX(barR) - NSMinX(page)) < 0.51 &&
+            fabs(NSWidth(barR) - NSWidth(page)) < 0.51,
+        @"loading bar: as wide as the web contents");
+  Check([bar hitTest:[bar.superview convertPoint:NSMakePoint(NSMidX(strip), NSMinY(strip))
+                                         fromView:nil]] != bar,
+        @"loading bar: clicks pass through");
+
+  // Light and dark snapshots, frozen mid-load.
+  for (NSString* name in @[ @"light", @"dark" ]) {
+    w.appearance = [NSAppearance appearanceNamed:[name isEqualToString:@"dark"]
+                                                     ? NSAppearanceNameDarkAqua
+                                                     : NSAppearanceNameAqua];
+    [bar showLoading:YES progress:0.62 forKey:[@"snap-" stringByAppendingString:name]];
+    Layout(w);
+    Snapshot(w, [@"loading-bar-" stringByAppendingString:name], bar);
+  }
+  w.appearance = nil;
+
+  // Finish: head runs to the end, fades, hides.
+  [bar showLoading:YES progress:0.5 forKey:model.activeTab];
+  [bar showLoading:NO progress:0 forKey:model.activeTab];
+  for (int i = 0; i < 300 && bar.active; ++i) {
+    [bar stepBy:1.0 / 60];
+  }
+  Check(!bar.active && bar.hidden, @"loading bar: hidden after the load finished");
+
+  // Sidebar hidden: still on the seam, still the page's width.
+  [model navigateActiveTabTo:@"example.org"];
+  Spin(0.1);
+  [c toggleSidebar:nil];
+  Spin(0.6);
+  Layout(w);
+  strip = RectInWindow(c.toolbar);
+  page = RectInWindow(web);
+  line = [bar convertRect:bar.lineRect toView:nil];
+  barR = RectInWindow(bar);
+  Check(bar.active && fabs(NSMidY(line) - NSMinY(strip)) < 0.51 &&
+            fabs(NSWidth(barR) - NSWidth(page)) < 0.51 &&
+            fabs(NSMinX(barR) - NSMinX(page)) < 0.51,
+        @"loading bar: on the seam with the sidebar hidden");
+
+  // Browser fullscreen: strip hidden, the bar is at the top of the page.
+  [c setTreatAsWindowFullscreenForTesting:YES];
+  Spin(0.3);
+  Layout(w);
+  line = [bar convertRect:bar.lineRect toView:nil];
+  page = RectInWindow(web);
+  Check(fabs(NSMaxY(line) - NSMaxY(page)) < 1.01,
+        @"loading bar: fullscreen with the strip hidden, at the top of the page");
+  [c setTreatAsWindowFullscreenForTesting:NO];
+  Spin(0.3);
+  Dispose(c);
+}
+
+void TestAppearanceSwitch(void) {
+  Note(@"scenario: appearance switch (settings + gear menu)");
+  NSAppearance* saved = NSApp.appearance;
+  XNAppearanceChoice savedChoice = XNCurrentAppearanceChoice();
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  __block NSInteger notified = -1;
+  XNSetAppearanceChangeHandler(^(XNAppearanceChoice choice) {
+    notified = choice;
+  });
+  NSMenu* menu = [c.sidebar settingsMenu];
+  NSMenu* sub = nil;
+  for (NSMenuItem* i in menu.itemArray) {
+    if ([i.title isEqualToString:@"Appearance"]) sub = i.submenu;
+  }
+  [sub update];
+  Check(sub.itemArray.count == 3, @"appearance: Match System / Light / Dark in the gear menu");
+  BOOL allEnabled = YES;
+  for (NSMenuItem* i in sub.itemArray) allEnabled &= i.enabled;
+  Check(allEnabled, @"appearance: gear menu items are enabled");
+  [sub performActionForItemAtIndex:2];
+  Check(NSApp.appearance && XNIsDarkAppearance(NSApp.effectiveAppearance) &&
+            XNCurrentAppearanceChoice() == XNAppearanceChoiceDark &&
+            notified == XNAppearanceChoiceDark,
+        @"appearance: gear menu Dark switches the app and notifies the host");
+  [sub update];
+  Check([sub itemAtIndex:2].state == NSControlStateValueOn &&
+            [sub itemAtIndex:0].state == NSControlStateValueOff,
+        @"appearance: gear menu checkmark follows");
+  Check(XNIsDarkAppearance(c.window.effectiveAppearance),
+        @"appearance: the window follows");
+  [sub performActionForItemAtIndex:1];
+  Check(!XNIsDarkAppearance(NSApp.effectiveAppearance) && notified == XNAppearanceChoiceLight,
+        @"appearance: gear menu Light");
+
+  XNSettingsWindowController* settings = [XNSettingsWindowController sharedController];
+  NSPopUpButton* popup = nil;
+  for (NSPopUpButton* b in ViewsOfClass(settings.window.contentView, NSPopUpButton.class)) {
+    if (b.numberOfItems == 3 && !popup) popup = b;
+  }
+  Check(popup && popup.enabled, @"appearance: Settings window has an enabled switch");
+  [popup selectItemAtIndex:2];
+  [popup sendAction:popup.action to:popup.target];
+  Check(XNIsDarkAppearance(NSApp.effectiveAppearance) && notified == XNAppearanceChoiceDark,
+        @"appearance: Settings Dark");
+  [popup selectItemAtIndex:0];
+  [popup sendAction:popup.action to:popup.target];
+  Check(NSApp.appearance == nil && notified == XNAppearanceChoiceSystem,
+        @"appearance: Settings Match System clears the override");
+
+  XNSetAppearanceChangeHandler(nil);
+  XNApplyAppearanceFromHost(savedChoice);
+  NSApp.appearance = saved;
+  Dispose(c);
 }
 
 }  // namespace
@@ -2984,6 +3216,9 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestTabDragAutoScrollAndPeek);
   XN_RUN(TestAttachedMode);
   XN_RUN(TestFavoritesEditing);
+  XN_RUN(TestLoadingBarUnit);
+  XN_RUN(TestLoadingBarInWindow);
+  XN_RUN(TestAppearanceSwitch);
 #undef XN_RUN
   printf("# %d assertions, %d failed\n", gCount, gFailures);
   fflush(stdout);

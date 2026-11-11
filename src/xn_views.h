@@ -139,6 +139,41 @@ BOOL XNLiquidGlassAvailable(void);
 - (void)setSymbol:(NSString*)symbol pointSize:(CGFloat)pointSize;
 @end
 
+// Thin page-load progress line with a glowing comet head, drawn on the seam
+// between the toolbar strip and the web contents. Transparent to events and
+// clipped to its own bounds (the web contents width). The view is
+// |kXNLoadingBarHeight| tall so the glow fits; the 2pt line is centred
+// vertically, so the seam passes through the middle of the view.
+extern const CGFloat kXNLoadingBarHeight;   // 40
+extern const CGFloat kXNLoadingBarLineHeight;  // 2
+extern const NSTimeInterval kXNLoadingBarFadeDuration;  // 0.3
+
+@interface XNLoadingBarView : NSView
+// Shows |loading| / |progress| (0...1) of the thing identified by |key| (the
+// tab). A different key snaps to its state (no animation, switching tabs);
+// the same key animates: progress glides, loading -> not loading runs the
+// head to the end, then fades out.
+- (void)showLoading:(BOOL)loading progress:(double)progress forKey:(nullable id)key;
+// Advances the animation by |dt| seconds (a 60Hz timer calls it while active;
+// tests call it directly).
+- (void)stepBy:(NSTimeInterval)dt;
+// Visible: loading, running to the end, or fading.
+@property(nonatomic, readonly) BOOL active;
+@property(nonatomic, readonly) double displayedProgress;
+@property(nonatomic, readonly) double targetProgress;
+// Opacity 0...1 (fades from 1 over |kXNLoadingBarFadeDuration| after the end).
+@property(nonatomic, readonly) CGFloat fadeAlpha;
+// Finished and running to the end / fading.
+@property(nonatomic, readonly, getter=isFinishing) BOOL finishing;
+// The line and the head, in the view's coordinates.
+@property(nonatomic, readonly) NSRect lineRect;
+@property(nonatomic, readonly) NSPoint headCenter;
+// Stops the timer (tests drive stepBy: themselves).
+@property(nonatomic) BOOL manualStepping;
+// Hides the bar regardless of state (page fullscreen).
+@property(nonatomic) BOOL suppressed;
+@end
+
 // Press scale shared by every pressable item.
 static const CGFloat kXNPressedScale = 1.06;
 static const CGFloat kXNPressedShrinkScale = 0.97;

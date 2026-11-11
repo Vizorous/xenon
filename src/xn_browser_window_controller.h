@@ -26,6 +26,7 @@ NS_ASSUME_NONNULL_BEGIN
 @class XNCommandBar;
 @class XNSidebarView;
 @class XNToolbarBubbleView;
+@class XNLoadingBarView;
 
 // The browser window: offers scroll events over the sidebar to the space
 // swipe recogniser before AppKit routes them (NSScrollView stops scrolling
@@ -84,6 +85,8 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 @property(nonatomic, readonly) id<XNBrowserModelProtocol> model;
 @property(nonatomic, readonly) XNSidebarView* sidebar;
 @property(nonatomic, readonly) XNToolbarBubbleView* toolbar;
+// The page-load progress line on the strip / page seam.
+@property(nonatomic, readonly) XNLoadingBarView* loadingBar;
 // The open floating command bar (Cmd+T / Cmd+L), or nil.
 @property(nonatomic, readonly, nullable) XNCommandBar* commandBar;
 - (void)dismissCommandBar;

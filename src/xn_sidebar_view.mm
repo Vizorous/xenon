@@ -1054,6 +1054,92 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 }
 @end
 
+#pragma mark - Favorites empty state
+
+// Placeholder shown where the favorite tiles go while there are none: a dashed
+// squircle with a hint. Highlighted while a tab drag is over it.
+@interface XNFavoritesEmptyView : NSView
+@property(nonatomic) BOOL highlighted;
+@end
+
+@implementation XNFavoritesEmptyView
+- (BOOL)isFlipped {
+  return YES;
+}
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+- (void)setHighlighted:(BOOL)highlighted {
+  if (_highlighted != highlighted) {
+    _highlighted = highlighted;
+    self.needsDisplay = YES;
+  }
+}
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  self.needsDisplay = YES;
+}
+- (void)drawRect:(NSRect)dirty {
+  [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    NSRect r = NSInsetRect(self.bounds, 0.5, 0.5);
+    NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:r
+                                                         xRadius:12
+                                                         yRadius:12];
+    if (self->_highlighted) {
+      [[XNTheme.accent colorWithAlphaComponent:0.2] setFill];
+      [path fill];
+      // Glass-like top sheen.
+      [[NSColor.whiteColor colorWithAlphaComponent:0.12] setFill];
+      [path fill];
+    }
+    NSColor* border = self->_highlighted
+        ? [XNTheme.accent colorWithAlphaComponent:0.9]
+        : [XNTheme.secondaryText colorWithAlphaComponent:0.45];
+    [border setStroke];
+    path.lineWidth = self->_highlighted ? 1.5 : 1;
+    const CGFloat dash[2] = {4, 3};
+    if (!self->_highlighted) {
+      [path setLineDash:dash count:2 phase:0];
+    }
+    [path stroke];
+
+    NSColor* fg = self->_highlighted ? XNTheme.primaryText : XNTheme.secondaryText;
+    NSDictionary* attrs = @{
+      NSFontAttributeName : [XNTheme fontOfSize:12 weight:NSFontWeightRegular],
+      NSForegroundColorAttributeName : fg,
+    };
+    NSString* text = self->_highlighted ? @"Drop to add to Favorites"
+                                        : @"Drag tabs here for Favorites";
+    NSSize ts = [text sizeWithAttributes:attrs];
+    NSImage* icon = [NSImage imageWithSystemSymbolName:@"star"
+                              accessibilityDescription:nil];
+    icon = [icon imageWithSymbolConfiguration:
+                     [NSImageSymbolConfiguration
+                         configurationWithPointSize:12
+                                             weight:NSFontWeightRegular]];
+    NSSize is = icon.size;
+    const CGFloat gap = 6;
+    CGFloat total = is.width + gap + ts.width;
+    CGFloat x = std::round((NSWidth(self.bounds) - total) / 2);
+    CGFloat midY = NSMidY(self.bounds);
+    NSImage* tinted = [icon copy];
+    [tinted lockFocus];
+    [fg set];
+    NSRectFillUsingOperation(NSMakeRect(0, 0, is.width, is.height),
+                             NSCompositingOperationSourceAtop);
+    [tinted unlockFocus];
+    [tinted drawInRect:NSMakeRect(x, midY - is.height / 2, is.width, is.height)
+              fromRect:NSZeroRect
+             operation:NSCompositingOperationSourceOver
+              fraction:1
+        respectFlipped:YES
+                 hints:nil];
+    [text drawAtPoint:NSMakePoint(x + is.width + gap, midY - ts.height / 2)
+       withAttributes:attrs];
+  }];
+}
+@end
+
 #pragma mark - XNSidebarView
 
 @implementation XNSidebarView {
@@ -1070,7 +1156,7 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   XNBoxView* _favoritesBox;
   NSStackView* _favoritesRow;  // Vertical: one horizontal stack per row.
   NSMutableArray<NSStackView*>* _favoriteRowStacks;
-  XNBoxView* _favoritesDropZone;  // Shown while dragging with no favorites.
+  XNFavoritesEmptyView* _favoritesEmpty;  // Placeholder when there are none.
   NSStackView* _pinnedStack;
   NSScrollView* _tabScroll;
   NSStackView* _tabStack;
@@ -1286,6 +1372,7 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   };
   _spaceHeader = header;
   [_stack setCustomSpacing:14 afterView:_favoritesBox];
+  [_stack setCustomSpacing:14 afterView:_favoritesEmpty];
   // The header joins the tab list in the swipeable page (see buildTabList).
 }
 
@@ -1359,6 +1446,18 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   [_favoritesBox addSubview:_favoritesRow];
   XNPinEdges(_favoritesRow, _favoritesBox, NSEdgeInsetsZero);
   [self addFullWidth:_favoritesBox];
+  _favoritesEmpty = [[XNFavoritesEmptyView alloc] init];
+  _favoritesEmpty.translatesAutoresizingMaskIntoConstraints = NO;
+  [self addFullWidth:_favoritesEmpty];
+  [_favoritesEmpty.heightAnchor constraintEqualToConstant:40].active = YES;
+}
+
+- (NSView*)favoritesEmptyView {
+  return _favoritesEmpty;
+}
+
+- (NSView*)favoritesBoxView {
+  return _favoritesBox;
 }
 
 - (NSStackView*)xn_favoriteRowStackAtIndex:(NSUInteger)i {
@@ -1594,6 +1693,13 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
     [tileViews addObject:tile];
   }
   [self xn_layoutFavoriteTiles:tileViews];
+  {
+    BOOL none = tileViews.count == 0;
+    BOOL showEmpty = none && !XNIsPrivateModel(model);
+    _favoritesBox.hidden = none;
+    _favoritesEmpty.hidden = !showEmpty;
+    if (!showEmpty) _favoritesEmpty.highlighted = NO;
+  }
   for (XNTab* key in [[_tiles keyEnumerator] allObjects]) {
     if (![liveFavorites containsObject:[NSValue valueWithNonretainedObject:key]]) {
       [_tiles removeObjectForKey:key];
@@ -2525,14 +2631,12 @@ struct XNDropGap {
 // Where a tab drop adds a favorite (overlay coordinates, y down): the
 // favorite tiles, or with none yet a 40pt zone just above the space header.
 - (NSRect)xn_favoritesDropRect {
-  NSRect header = [_dragOverlay convertRect:_spaceHeader.bounds fromView:_spaceHeader];
   if (_model.favorites.count) {
     return NSInsetRect([_dragOverlay convertRect:_favoritesBox.bounds
                                         fromView:_favoritesBox],
                        -4, -4);
   }
-  return NSMakeRect(kPadSide, NSMinY(header) - 6 - 40,
-                    NSWidth(_dragOverlay.bounds) - 2 * kPadSide, 40);
+  return [_dragOverlay convertRect:_favoritesEmpty.bounds fromView:_favoritesEmpty];
 }
 
 // A dragged tab above the space header targets the favorites (if it can be
@@ -2677,31 +2781,7 @@ struct XNDropGap {
     // See-through over the favorites, so the tint / drop zone shows.
     _dragFloat.alphaValue = favoriteTarget ? 0.55 : 1;
   }
-  if (favoriteTarget && emptyFavorites) {
-    if (!_favoritesDropZone) {
-      XNBoxView* zone = [[XNBoxView alloc] initWithFrame:NSZeroRect];
-      zone.cornerRadius = 10;
-      zone.fillColor = [XNTheme.accent colorWithAlphaComponent:0.22];
-      NSTextField* label =
-          XNLabel(@"Drop to add to Favorites",
-                  [XNTheme fontOfSize:12 weight:NSFontWeightMedium],
-                  XNTheme.primaryText);
-      [zone addSubview:label];
-      XNActivate(@[
-        [label.centerXAnchor constraintEqualToAnchor:zone.centerXAnchor],
-        [label.centerYAnchor constraintEqualToAnchor:zone.centerYAnchor],
-      ]);
-      _favoritesDropZone = zone;
-    }
-    if (_favoritesDropZone.superview != _dragOverlay) {
-      [_dragOverlay addSubview:_favoritesDropZone
-                    positioned:NSWindowBelow
-                    relativeTo:_dragFloat];
-    }
-    _favoritesDropZone.frame = [self xn_favoritesDropRect];
-  } else {
-    [_favoritesDropZone removeFromSuperview];
-  }
+  _favoritesEmpty.highlighted = favoriteTarget && emptyFavorites;
   CGFloat alphaTarget = (_dragging && _indShown && !_indNoop) ? 0.8 : 0;
   if (alphaTarget != _indAlphaTarget) {
     _indAlphaTarget = alphaTarget;
@@ -3101,7 +3181,7 @@ struct XNDropGap {
   // Nil-targeted items resolve against the *key* window's responder chain,
   // which may not be this window (e.g. it isn't key yet). Target this
   // window's controller explicitly for every command it handles.
-  [self xn_retargetMenu:menu to:self.window.windowController];
+  [self xn_retargetMenu:menu to:[self xn_commandTarget]];
   return menu;
 }
 
@@ -3112,6 +3192,22 @@ struct XNDropGap {
   [menu popUpMenuPositioningItem:nil
                                    atLocation:NSMakePoint(0, 0)
                                        inView:anchor];
+}
+
+// The window's Xenon controller: its windowController standalone; attached to
+// a Chromium window the controller is in the responder chain instead.
+- (id)xn_commandTarget {
+  Class cls = NSClassFromString(@"XNBrowserWindowController");
+  id wc = self.window.windowController;
+  if ([wc isKindOfClass:cls]) {
+    return wc;
+  }
+  for (NSResponder* r = self.window.nextResponder; r; r = r.nextResponder) {
+    if ([r isKindOfClass:cls]) {
+      return r;
+    }
+  }
+  return wc;
 }
 
 - (void)xn_retargetMenu:(NSMenu*)menu to:(id)controller {

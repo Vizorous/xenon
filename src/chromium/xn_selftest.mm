@@ -29,6 +29,8 @@
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_service.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/themes/theme_service.h"
+#include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/views/extensions/extension_popup.h"
 #include "chrome/browser/ui/views/page_info/page_info_bubble_view_base.h"
@@ -46,6 +48,8 @@
 #include "ui/views/view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
@@ -1823,6 +1827,7 @@ void RunSelfTest() {
     // ⌃⌘S (Chromium's menu has no such item: Xenon's event monitor).
     ToggleShortcut(c);
     WaitFor(^{ return NSMinX(PageRect(w)) <= kXNChromeInset + 1; }, 3);
+    Spin(0.3);
     Check(!c.sidebarVisible && NSEqualRects(PageRect(w), hidden),
           @"Ctrl+Cmd+S hides the sidebar and expands the contents");
     ToggleShortcut(c);
@@ -3456,6 +3461,182 @@ void RunArchive() {
   Check(model.archiveInterval == 5, @"override still active");
 }
 
+// `--xenon-selftest=loading --xenon-selftest-page-base=http://127.0.0.1:8799/`
+// (xn_slow_server.py): the loading bar follows a slow real page load.
+void RunLoading() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: loading bar");
+  ResetXenon(e);
+  XNBrowserWindowController* c = e.c;
+  XNLoadingBarView* bar = c.loadingBar;
+  const std::string base = PageBase();
+  Check(!base.empty(), @"page base given");
+  WaitFor(^{ return !bar.active; }, 5);
+  Check(bar && bar.hidden && !bar.active, @"loading bar hidden when idle");
+  NSString* url = [base::SysUTF8ToNSString(base) stringByAppendingString:@"slow.html"];
+  TabStripModel* strip = e.strip;
+  [e.model navigateActiveTabTo:url];
+  std::vector<double> samples;
+  bool seamOk = true, widthOk = true, shown = false;
+  NSRect web = RectInWindow(c.webContentsContainer);
+  for (int i = 0; i < 100; ++i) {
+    Spin(0.1);
+    content::WebContents* contents = strip->GetActiveWebContents();
+    if (bar.active && !bar.hidden) {
+      shown = true;
+      samples.push_back(bar.displayedProgress);
+      NSRect line = [bar convertRect:bar.lineRect toView:nil];
+      NSRect strip_r = RectInWindow(c.toolbar);
+      NSRect page = RectInWindow(c.webContentsContainer);
+      seamOk &= std::fabs(NSMidY(line) - NSMinY(strip_r)) < 0.51 &&
+                std::fabs(NSMidY(line) - NSMaxY(page)) < 0.51;
+      NSRect br = RectInWindow(bar);
+      widthOk &= std::fabs(NSWidth(br) - NSWidth(page)) < 0.51 &&
+                 std::fabs(NSMinX(br) - NSMinX(page)) < 0.51;
+    }
+    if (contents && !contents->IsLoading() && !bar.active) {
+      break;
+    }
+    if (i == 20) {
+      Snapshot(c.window, @"loading-bar-helium-light");
+    }
+  }
+  (void)web;
+  Check(shown, @"loading bar visible while the page loads");
+  bool rising = samples.size() > 5, distinct = false;
+  for (size_t i = 1; i < samples.size(); ++i) {
+    rising &= samples[i] >= samples[i - 1];
+    distinct |= samples[i] > samples[i - 1] + 0.02;
+  }
+  Check(rising && distinct && samples.back() > samples.front() + 0.2,
+        [NSString stringWithFormat:@"progress rises gradually (%zu samples, %.2f -> %.2f)",
+                                   samples.size(), samples.empty() ? 0 : samples.front(),
+                                   samples.empty() ? 0 : samples.back()]);
+  Check(seamOk, @"bar sits exactly on the strip / page seam");
+  Check(widthOk, @"bar is clipped to the web contents width");
+  WaitFor(^{ return !bar.active; }, 3);
+  Check(bar.hidden && !bar.active, @"bar hidden after the load");
+
+  // Dark snapshot mid-load of a second load.
+  XNApplyAppearance(XNAppearanceChoiceDark);
+  [e.model navigateActiveTabTo:[url stringByAppendingString:@"?2"]];
+  for (int i = 0; i < 6; ++i) {
+    Spin(0.4);
+    Note([NSString stringWithFormat:@"t=%.1f active=%d disp=%.2f tgt=%.2f loading=%d prog=%.2f",
+                                    (i + 1) * 0.4, bar.active, bar.displayedProgress,
+                                    bar.targetProgress, e.model.activeTab.loading,
+                                    e.model.activeTab.loadProgress]);
+  }
+  Check(bar.active, @"bar active again on a second load");
+  Snapshot(c.window, @"loading-bar-helium-dark");
+
+  // Sidebar hidden, then browser fullscreen look (no real Space).
+  [c toggleSidebar:nil];
+  Spin(0.6);
+  NSRect line = [bar convertRect:bar.lineRect toView:nil];
+  NSRect strip_r = RectInWindow(c.toolbar);
+  Check(!bar.active || std::fabs(NSMidY(line) - NSMinY(strip_r)) < 0.51,
+        @"bar on the seam with the sidebar hidden");
+  [c toggleSidebar:nil];
+  Spin(0.4);
+  [c setTreatAsWindowFullscreenForTesting:YES];
+  Spin(0.3);
+  if (bar.active) {
+    line = [bar convertRect:bar.lineRect toView:nil];
+    NSRect page = RectInWindow(c.webContentsContainer);
+    Check(std::fabs(NSMaxY(line) - NSMaxY(page)) < 1.01,
+          @"bar at the top of the page in fullscreen with the strip hidden");
+  }
+  [c setTreatAsWindowFullscreenForTesting:NO];
+  XNApplyAppearance(XNAppearanceChoiceSystem);
+  WaitFor(^{ return !bar.active; }, 8);
+}
+
+// `--xenon-selftest=appearance --xenon-selftest-page-base=http://127.0.0.1:8799/`:
+// the colour mode switch drives Xenon, Chromium and prefers-color-scheme.
+void RunAppearance() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: appearance");
+  ResetXenon(e);
+  const std::string base = PageBase();
+  NSString* url = [base::SysUTF8ToNSString(base) stringByAppendingString:@"scheme.html"];
+  TabStripModel* strip = e.strip;
+  Profile* profile = e.b->GetProfile();
+  ThemeService* theme = ThemeServiceFactory::GetForProfile(profile);
+  [e.model navigateActiveTabTo:url];
+  WaitFor(^{
+    return ActiveTitle(strip).rfind("scheme-", 0) == 0;
+  }, 10);
+
+  NSMenu* menu = [e.c.sidebar settingsMenu];
+  NSMenu* sub = nil;
+  for (NSMenuItem* i in menu.itemArray) {
+    if ([i.title isEqualToString:@"Appearance"]) sub = i.submenu;
+  }
+  [sub update];
+  bool enabled = sub.itemArray.count == 3;
+  for (NSMenuItem* i in sub.itemArray) enabled &= i.enabled;
+  Check(enabled, @"gear menu Appearance items present and enabled");
+
+  auto expect = ^(NSString* title, NSString* label) {
+    bool ok = WaitFor(^{
+      return ActiveTitle(strip) == base::SysNSStringToUTF8(title);
+    }, 5);
+    Check(ok, [NSString stringWithFormat:@"%@: page prefers-color-scheme -> %@ (title %s)",
+                                         label, title, ActiveTitle(strip).c_str()]);
+  };
+  // Gear menu: Dark.
+  [sub performActionForItemAtIndex:2];
+  Spin(0.3);
+  Check(theme->GetBrowserColorScheme() == ThemeService::BrowserColorScheme::kDark,
+        @"Dark: Chromium browser colour scheme pref is kDark");
+  Check(XNIsDarkAppearance(NSApp.effectiveAppearance) &&
+            XNIsDarkAppearance(e.c.window.effectiveAppearance),
+        @"Dark: Xenon app and window appearance are dark");
+  expect(@"scheme-dark", @"Dark");
+  Check(profile->GetPrefs()->GetInteger(prefs::kBrowserColorScheme) == 2,
+        @"Dark persisted in the profile pref");
+  // Gear menu: Light.
+  [sub performActionForItemAtIndex:1];
+  Spin(0.3);
+  Check(theme->GetBrowserColorScheme() == ThemeService::BrowserColorScheme::kLight &&
+            !XNIsDarkAppearance(NSApp.effectiveAppearance),
+        @"Light: pref kLight and Xenon light");
+  expect(@"scheme-light", @"Light");
+  // Settings window popup: Dark, then Match System.
+  XNSettingsWindowController* settings = [XNSettingsWindowController sharedController];
+  NSPopUpButton* popup = nil;
+  for (NSPopUpButton* b in ViewsOfClass(settings.window.contentView, NSPopUpButton.class)) {
+    if (b.numberOfItems == 3 && !popup) popup = b;
+  }
+  Check(popup != nil, @"Settings window has the appearance switch");
+  [popup selectItemAtIndex:2];
+  [popup sendAction:popup.action to:popup.target];
+  expect(@"scheme-dark", @"Settings Dark");
+  [popup selectItemAtIndex:0];
+  [popup sendAction:popup.action to:popup.target];
+  Spin(0.3);
+  Check(theme->GetBrowserColorScheme() == ThemeService::BrowserColorScheme::kSystem &&
+            NSApp.appearance == nil,
+        @"Match System: pref kSystem, no app override");
+  NSString* osTitle = XNIsDarkAppearance(NSApp.effectiveAppearance) ? @"scheme-dark"
+                                                                    : @"scheme-light";
+  expect(osTitle, @"Match System (follows the OS)");
+  // Launch sync: Xenon takes the profile's scheme.
+  theme->SetBrowserColorScheme(ThemeService::BrowserColorScheme::kDark);
+  Spin(0.2);
+  XNApplyAppearanceFromHost(XNAppearanceChoiceLight);
+  Check(!XNIsDarkAppearance(NSApp.effectiveAppearance), @"host-only apply is light");
+  theme->SetBrowserColorScheme(ThemeService::BrowserColorScheme::kSystem);
+  XNApplyAppearanceFromHost(XNAppearanceChoiceSystem);
+}
+
 void RunScenario() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
   [NSFileManager.defaultManager createDirectoryAtPath:g_out_dir
@@ -3476,6 +3657,10 @@ void RunScenario() {
     RunUbo();
   } else if (g_scenario == "archive") {
     RunArchive();
+  } else if (g_scenario == "loading") {
+    RunLoading();
+  } else if (g_scenario == "appearance") {
+    RunAppearance();
   } else if (g_scenario == "fullscreen") {
     Env e;
     if (MakeEnv(&e)) {
@@ -3538,7 +3723,8 @@ void MaybeStartSelfTest() {
   std::string out = cl->GetSwitchValueASCII(kSwitch);
   if (out == "persist-1" || out == "persist-2" ||
       out == "favorites" || out == "windows" || out == "app" ||
-      out == "fullscreen" || out == "ubo" || out == "archive") {
+      out == "fullscreen" || out == "ubo" || out == "archive" ||
+      out == "loading" || out == "appearance") {
     g_scenario = out;
   } else if (!out.empty()) {
     g_out_dir = base::SysUTF8ToNSString(out);

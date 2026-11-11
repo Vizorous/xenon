@@ -52,8 +52,16 @@ NSMenu* XNCreateAppMenu(void);
 // The full main menu bar for the standalone harness / future app shim.
 NSMenu* XNCreateMainMenu(NSString* appName);
 
-// Applies |choice| to NSApp.appearance and remembers it.
+// Applies |choice| to NSApp.appearance (and every window's appearance),
+// remembers it and calls the handler below. The Settings window and the gear
+// menu use this.
 void XNApplyAppearance(XNAppearanceChoice choice);
+// Same, but the handler is not called (syncing from Chromium's pref).
+void XNApplyAppearanceFromHost(XNAppearanceChoice choice);
+// Called after the user picks an appearance. Chromium registers one that
+// persists it in the profile's browser colour scheme pref, which also sets
+// the web contents' prefers-color-scheme.
+void XNSetAppearanceChangeHandler(void (^_Nullable handler)(XNAppearanceChoice));
 XNAppearanceChoice XNCurrentAppearanceChoice(void);
 
 NS_ASSUME_NONNULL_END

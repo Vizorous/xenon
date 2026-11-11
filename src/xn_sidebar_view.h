@@ -47,6 +47,11 @@ extern const CGFloat kXNSidebarWidth;  // 248
 @property(nonatomic, readonly) NSView* settingsButton;
 // The space-name header below the favorites; click collapses the pinned tabs.
 @property(nonatomic, readonly) NSView* spaceHeader;
+// Where the favorites go, directly below the traffic-lights row: the tile
+// box when there are favorites, else the empty-state drop box (one of them is
+// visible). Private windows show neither.
+@property(nonatomic, readonly) NSView* favoritesBoxView;
+@property(nonatomic, readonly) NSView* favoritesEmptyView;
 // The "sidebar.left" button in the traffic-lights row.
 @property(nonatomic, readonly) NSView* toggleButton;
 // Fullscreen: shows Xenon's own traffic lights instead of the system ones

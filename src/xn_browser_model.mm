@@ -6,6 +6,8 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 NSString* const XNNewTabURL = @"xenon://newtab";
+NSNotificationName const XNBrowserModelLoadProgressDidChangeNotification =
+    @"XNBrowserModelLoadProgressDidChangeNotification";
 NSNotificationName const XNBrowserModelDidChangeNotification =
     @"XNBrowserModelDidChangeNotification";
 NSNotificationName const XNBrowserModelExtensionsDidChangeNotification =
@@ -853,17 +855,35 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 
 - (void)startFakeLoadForTab:(XNTab*)tab {
   tab.loading = YES;
+  tab.loadProgress = 0.1;
   __weak XNBrowserModel* weakSelf = self;
   __weak XNTab* weakTab = tab;
-  dispatch_after(
-      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kFakeLoadSeconds * NSEC_PER_SEC)),
-      dispatch_get_main_queue(), ^{
-        XNTab* t = weakTab;
-        if (t && t.loading) {
-          t.loading = NO;
-          [weakSelf notify];
-        }
-      });
+  const CFTimeInterval start = CACurrentMediaTime();
+  // Progress rises (eased) to 0.9 over the fake load, then the load ends.
+  NSTimer* fakeTimer = [NSTimer timerWithTimeInterval:1.0 / 30
+                                  repeats:YES
+                                    block:^(NSTimer* timer) {
+    XNTab* t = weakTab;
+    XNBrowserModel* self2 = weakSelf;
+    if (!t || !t.loading || !self2) {
+      [timer invalidate];
+      return;
+    }
+    double f = (CACurrentMediaTime() - start) / kFakeLoadSeconds;
+    if (f >= 1) {
+      [timer invalidate];
+      t.loading = NO;
+      t.loadProgress = 1;
+      [self2 notify];
+      return;
+    }
+    t.loadProgress = 0.1 + 0.8 * (1 - (1 - f) * (1 - f));
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:XNBrowserModelLoadProgressDidChangeNotification
+                      object:self2
+                    userInfo:@{@"tab" : t}];
+  }];
+  [NSRunLoop.mainRunLoop addTimer:fakeTimer forMode:NSRunLoopCommonModes];
 }
 
 - (NSArray<XNHistoryEntry*>*)history {
@@ -980,6 +1000,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     return;
   }
   tab.loading = NO;
+  tab.loadProgress = 0;
   [self notify];
 }
 

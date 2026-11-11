@@ -10,6 +10,10 @@
 
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/themes/theme_service.h"
+#include "chrome/browser/themes/theme_service_factory.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/fullscreen_util_mac.h"
@@ -17,6 +21,7 @@
 #include "chrome/app/chrome_command_ids.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #include "ui/views/view.h"
@@ -69,6 +74,61 @@ void KeepStartupWindowInBackground(NSWindow* window) {
               }];
 }
 
+using BrowserColorScheme = ThemeService::BrowserColorScheme;
+
+BrowserColorScheme SchemeFor(XNAppearanceChoice choice) {
+  switch (choice) {
+    case XNAppearanceChoiceLight:
+      return BrowserColorScheme::kLight;
+    case XNAppearanceChoiceDark:
+      return BrowserColorScheme::kDark;
+    case XNAppearanceChoiceSystem:
+    default:
+      return BrowserColorScheme::kSystem;
+  }
+}
+
+XNAppearanceChoice ChoiceFor(BrowserColorScheme scheme) {
+  switch (scheme) {
+    case BrowserColorScheme::kLight:
+      return XNAppearanceChoiceLight;
+    case BrowserColorScheme::kDark:
+      return XNAppearanceChoiceDark;
+    case BrowserColorScheme::kSystem:
+    default:
+      return XNAppearanceChoiceSystem;
+  }
+}
+
+// Xenon's appearance (Settings window, gear menu) is Chromium's browser
+// colour scheme: it is stored in the profile pref and sets the web contents'
+// prefers-color-scheme and Chromium's own UI colours. Picking one applies it
+// to every profile with a Xenon window.
+void InstallAppearanceHandler() {
+  static bool installed = false;
+  if (installed) {
+    return;
+  }
+  installed = true;
+  XNSetAppearanceChangeHandler(^(XNAppearanceChoice choice) {
+    for (XenonWindow* window : XenonWindow::All()) {
+      Profile* profile = window->browser()->GetProfile();
+      if (ThemeService* theme =
+              ThemeServiceFactory::GetForProfile(profile->GetOriginalProfile())) {
+        theme->SetBrowserColorScheme(SchemeFor(choice));
+      }
+    }
+  });
+}
+
+// Launch / new window: Xenon follows the profile's saved colour scheme.
+void SyncAppearanceFromProfile(Profile* profile) {
+  if (ThemeService* theme =
+          ThemeServiceFactory::GetForProfile(profile->GetOriginalProfile())) {
+    XNApplyAppearanceFromHost(ChoiceFor(theme->GetBrowserColorScheme()));
+  }
+}
+
 gfx::Insets ToInsets(NSEdgeInsets insets) {
   return gfx::Insets::TLBR(std::lround(insets.top), std::lround(insets.left),
                            std::lround(insets.bottom),
@@ -83,6 +143,8 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
     : browser_(browser), browser_view_(browser_view) {
   Registry()[browser] = this;
   KeepStartupWindowInBackground(window);
+  InstallAppearanceHandler();
+  SyncAppearanceFromProfile(browser->GetProfile());
   model_ = [[XNChromiumBrowserModel alloc] initWithBrowser:browser
                                              browserView:browser_view];
   controller_ = [[XNBrowserWindowController alloc] initWithModel:model_

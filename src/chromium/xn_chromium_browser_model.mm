@@ -46,6 +46,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "third_party/metrics_proto/omnibox_event.pb.h"
 #include "ui/base/page_transition_types.h"
@@ -152,6 +153,8 @@ NSData* FaviconPNG(NSImage* image) {
 }  // namespace
 
 @interface XNChromiumBrowserModel ()
+- (void)loadProgressChanged:(double)progress
+                forContents:(content::WebContents*)contents;
 - (void)tabStripModelChanged;
 - (void)tabContentsClosed:(content::WebContents*)contents;
 - (void)contentsReplaced:(content::WebContents*)old
@@ -162,6 +165,24 @@ NSData* FaviconPNG(NSImage* image) {
 @end
 
 namespace {
+
+// Real load progress of the active tab (WebContentsObserver).
+class XNProgressObserver : public content::WebContentsObserver {
+ public:
+  explicit XNProgressObserver(XNChromiumBrowserModel* owner) : owner_(owner) {}
+  ~XNProgressObserver() override = default;
+  void Watch(content::WebContents* contents) {
+    if (web_contents() != contents) {
+      Observe(contents);
+    }
+  }
+  void LoadProgressChanged(double progress) override {
+    [owner_ loadProgressChanged:progress forContents:web_contents()];
+  }
+
+ private:
+  __weak XNChromiumBrowserModel* owner_;
+};
 
 // Forwards TabStripModel notifications to the model.
 class XNTabStripObserver : public TabStripModelObserver {
@@ -207,6 +228,7 @@ class XNTabStripObserver : public TabStripModelObserver {
   raw_ptr<TabStripModel> _tabStrip;
   BOOL _privateWindow;  // Incognito or guest profile.
   std::unique_ptr<XNTabStripObserver> _observer;
+  std::unique_ptr<XNProgressObserver> _progressObserver;
   // Loaded tabs: the XNTab of each WebContents (a favorite's tile, or the
   // row of a tab item).
   std::map<content::WebContents*, XNTab*> _tabs;
@@ -378,6 +400,7 @@ class XNTabStripObserver : public TabStripModelObserver {
     _tabStrip->RemoveObserver(_observer.get());
   }
   _observer.reset();
+  _progressObserver.reset();
   _tabStrip = nullptr;
   _browser = nullptr;
   _tabs.clear();
@@ -413,6 +436,7 @@ class XNTabStripObserver : public TabStripModelObserver {
   [_faviconWaiters removeAllObjects];
   _services.reset();
   _observer.reset();
+  _progressObserver.reset();
   _tabStrip = nullptr;
   _browser = nullptr;
   _tabs.clear();
@@ -807,6 +831,7 @@ class XNTabStripObserver : public TabStripModelObserver {
                    _services->IsBookmarked(contents->GetLastCommittedURL());
   tab.title = title;
   tab.loading = contents->IsLoading();
+  tab.loadProgress = tab.loading ? contents->GetLoadProgress() : 0;
   tab.canGoBack = contents->GetController().CanGoBack();
   tab.canGoForward = contents->GetController().CanGoForward();
   tab.unloaded = NO;
@@ -1155,7 +1180,26 @@ class XNTabStripObserver : public TabStripModelObserver {
 
 - (void)rebuildAndNotify {
   [self rebuild];
+  if (!_progressObserver) {
+    _progressObserver = std::make_unique<XNProgressObserver>(self);
+  }
+  _progressObserver->Watch(_tabStrip ? _tabStrip->GetActiveWebContents()
+                                     : nullptr);
   [self notify];
+}
+
+- (void)loadProgressChanged:(double)progress
+                forContents:(content::WebContents*)contents {
+  auto it = _tabs.find(contents);
+  if (it == _tabs.end()) {
+    return;
+  }
+  XNTab* tab = it->second;
+  tab.loadProgress = progress;
+  [NSNotificationCenter.defaultCenter
+      postNotificationName:XNBrowserModelLoadProgressDidChangeNotification
+                    object:self
+                  userInfo:@{@"tab" : tab}];
 }
 
 #pragma mark Commands helpers

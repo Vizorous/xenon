@@ -205,21 +205,42 @@ NSMenu* XNCreateMainMenu(NSString* appName) {
   return bar;
 }
 
-void XNApplyAppearance(XNAppearanceChoice choice) {
+namespace {
+void (^g_appearance_handler)(XNAppearanceChoice);
+}
+
+void XNSetAppearanceChangeHandler(void (^handler)(XNAppearanceChoice)) {
+  g_appearance_handler = [handler copy];
+}
+
+void XNApplyAppearanceFromHost(XNAppearanceChoice choice) {
   [NSUserDefaults.standardUserDefaults setInteger:choice
                                            forKey:kAppearanceDefaultsKey];
+  NSAppearance* appearance = nil;
   switch (choice) {
     case XNAppearanceChoiceLight:
-      NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+      appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
       break;
     case XNAppearanceChoiceDark:
-      NSApp.appearance =
-          [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+      appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
       break;
     case XNAppearanceChoiceSystem:
     default:
-      NSApp.appearance = nil;
       break;
+  }
+  NSApp.appearance = appearance;
+  // Chromium may give its windows an explicit appearance: keep them in step.
+  for (NSWindow* window in NSApp.windows) {
+    if (window.appearance != appearance) {
+      window.appearance = appearance;
+    }
+  }
+}
+
+void XNApplyAppearance(XNAppearanceChoice choice) {
+  XNApplyAppearanceFromHost(choice);
+  if (g_appearance_handler) {
+    g_appearance_handler(choice);
   }
 }
 

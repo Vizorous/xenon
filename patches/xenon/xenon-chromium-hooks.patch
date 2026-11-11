@@ -1,5 +1,7 @@
---- a/chrome/browser/ui/BUILD.gn
-+++ b/chrome/browser/ui/BUILD.gn
+Index: src/chrome/browser/ui/BUILD.gn
+===================================================================
+--- src.orig/chrome/browser/ui/BUILD.gn	2026-11-11 02:30:35.283752000 -0500
++++ src/chrome/browser/ui/BUILD.gn	2026-11-11 02:30:52.290768100 -0500
 @@ -678,6 +678,7 @@
      sources = [ "browser_command_controller.cc" ]
      public_deps = [ ":browser_command_controller" ]
@@ -8,8 +10,10 @@
        ":accelerator_table",
        ":browser_actions",
        ":browser_commands",
---- a/chrome/browser/ui/browser_command_controller.cc
-+++ b/chrome/browser/ui/browser_command_controller.cc
+Index: src/chrome/browser/ui/browser_command_controller.cc
+===================================================================
+--- src.orig/chrome/browser/ui/browser_command_controller.cc	2026-11-11 02:30:35.283869000 -0500
++++ src/chrome/browser/ui/browser_command_controller.cc	2026-11-11 02:30:52.292231944 -0500
 @@ -205,6 +205,12 @@
  #include "chrome/browser/ui/signin/signin_view_controller.h"
  #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
@@ -38,8 +42,10 @@
    // The order of commands in this switch statement must match the function
    // declaration order in browser.h!
    switch (id) {
---- a/chrome/browser/ui/views/frame/BUILD.gn
-+++ b/chrome/browser/ui/views/frame/BUILD.gn
+Index: src/chrome/browser/ui/views/frame/BUILD.gn
+===================================================================
+--- src.orig/chrome/browser/ui/views/frame/BUILD.gn	2026-11-11 02:30:35.283941000 -0500
++++ src/chrome/browser/ui/views/frame/BUILD.gn	2026-11-11 02:30:52.293348369 -0500
 @@ -2993,6 +2993,7 @@
      ":browser_view_tabbed_layout_impl",
      ":multi_contents_view",
@@ -56,8 +62,10 @@
      ":browser_view_header",
      ":contents_container_view",
      ":contents_separator",
---- a/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
-+++ b/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
+Index: src/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
+===================================================================
+--- src.orig/chrome/browser/ui/views/frame/layout/browser_view_layout.cc	2026-11-11 02:30:35.284077000 -0500
++++ src/chrome/browser/ui/views/frame/layout/browser_view_layout.cc	2026-11-11 02:30:52.294071082 -0500
 @@ -24,6 +24,12 @@
  #include "ui/views/widget/widget.h"
  #include "ui/views/widget/widget_observer.h"
@@ -85,8 +93,10 @@
          return std::make_unique<BrowserViewTabbedLayoutImpl>(
              std::move(delegate), std::move(views));
        case BrowserWindowInterface::Type::TYPE_APP:
---- a/chrome/browser/ui/views/frame/multi_contents_view.cc
-+++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
+Index: src/chrome/browser/ui/views/frame/multi_contents_view.cc
+===================================================================
+--- src.orig/chrome/browser/ui/views/frame/multi_contents_view.cc	2026-11-11 02:30:35.284011000 -0500
++++ src/chrome/browser/ui/views/frame/multi_contents_view.cc	2026-11-11 02:30:52.294886797 -0500
 @@ -56,6 +56,12 @@
  #include "chrome/browser/ui/fullscreen_util_mac.h"
  #endif
@@ -114,8 +124,10 @@
  #if BUILDFLAG(IS_MAC)
    const bool is_fullscreen =
        fullscreen_utils::IsInContentFullscreen(browser_view_->browser());
---- a/chrome/browser/sessions/BUILD.gn
-+++ b/chrome/browser/sessions/BUILD.gn
+Index: src/chrome/browser/sessions/BUILD.gn
+===================================================================
+--- src.orig/chrome/browser/sessions/BUILD.gn	2026-11-11 02:30:35.284141000 -0500
++++ src/chrome/browser/sessions/BUILD.gn	2026-11-11 02:30:52.295494634 -0500
 @@ -138,6 +138,7 @@
      ]
  
@@ -124,8 +136,10 @@
        "//chrome/browser:after_startup_task_utils",
        "//chrome/browser/content_settings:content_settings_factory",
        "//chrome/browser/devtools",
---- a/chrome/browser/sessions/session_service.cc
-+++ b/chrome/browser/sessions/session_service.cc
+Index: src/chrome/browser/sessions/session_service.cc
+===================================================================
+--- src.orig/chrome/browser/sessions/session_service.cc	2026-11-11 02:30:35.284199000 -0500
++++ src/chrome/browser/sessions/session_service.cc	2026-11-11 02:30:52.296347641 -0500
 @@ -43,6 +43,10 @@
  #include "chrome/browser/ui/browser_window.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"

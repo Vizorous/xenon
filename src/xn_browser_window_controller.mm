@@ -363,6 +363,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSEdgeInsets _reportedInsets;
   XNBoxView* _web;          // Shadow + rounded frame.
   XNBoxView* _webClip;      // Clips page content to r=12.
+  XNLoadingBarView* _loadingBar;  // On the strip / page seam.
   XNMockPageView* _page;
   NSLayoutConstraint* _sidebarLeading;
   NSLayoutConstraint* _webLeading;
@@ -478,6 +479,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
            selector:@selector(modelDidChange:)
                name:XNBrowserModelDidChangeNotification
              object:model];
+    [NSNotificationCenter.defaultCenter
+        addObserver:self
+           selector:@selector(modelLoadProgressChanged:)
+               name:XNBrowserModelLoadProgressDidChangeNotification
+             object:model];
     [self reload];
     [window center];
   }
@@ -501,6 +507,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
         addObserver:self
            selector:@selector(modelDidChange:)
                name:XNBrowserModelDidChangeNotification
+             object:model];
+    [NSNotificationCenter.defaultCenter
+        addObserver:self
+           selector:@selector(modelLoadProgressChanged:)
+               name:XNBrowserModelLoadProgressDidChangeNotification
              object:model];
     [self reload];
   }
@@ -779,6 +790,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _sidebarShadow.alphaValue = 0;
   [root addSubview:_sidebarShadow positioned:NSWindowAbove relativeTo:_toolbar];
   [root addSubview:_sidebar positioned:NSWindowAbove relativeTo:_sidebarShadow];
+  // The loading bar is above the strip and the page, below the sidebar.
+  _loadingBar = [[XNLoadingBarView alloc] init];
+  _loadingBar.translatesAutoresizingMaskIntoConstraints = NO;
+  [root addSubview:_loadingBar positioned:NSWindowBelow relativeTo:_sidebarShadow];
   _sidebar.onPointerMoved = ^{
     [weakSelf updatePeekFromPointer];
   };
@@ -858,6 +873,20 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     _webTopToToolbar,
     _webBottom,
 
+    [_loadingBar.leadingAnchor constraintEqualToAnchor:_web.leadingAnchor],
+    [_loadingBar.trailingAnchor constraintEqualToAnchor:_web.trailingAnchor],
+    [_loadingBar.heightAnchor constraintEqualToConstant:kXNLoadingBarHeight],
+    // The seam: the strip's bottom edge (the page's top edge), but never
+    // above the window's top (fullscreen with the strip hidden: the top of
+    // the page).
+    [_loadingBar.centerYAnchor constraintGreaterThanOrEqualToAnchor:root.topAnchor
+                                                           constant:kXNLoadingBarLineHeight / 2],
+    ({
+      NSLayoutConstraint* seam = [_loadingBar.centerYAnchor
+          constraintEqualToAnchor:_toolbar.bottomAnchor];
+      seam.priority = NSLayoutPriorityDefaultHigh;
+      seam;
+    }),
     [_toolbar.leadingAnchor constraintEqualToAnchor:_web.leadingAnchor],
     [_toolbar.trailingAnchor constraintEqualToAnchor:_web.trailingAnchor],
     _toolbarTop,
@@ -921,9 +950,26 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [self reload];
 }
 
+- (void)modelLoadProgressChanged:(NSNotification*)note {
+  if (note.userInfo[@"tab"] == _model.activeTab) {
+    [self updateLoadingBar];
+  }
+}
+
+- (XNLoadingBarView*)loadingBar {
+  return _loadingBar;
+}
+
+// Shows the active tab's load state (a different tab snaps to its state).
+- (void)updateLoadingBar {
+  XNTab* tab = _model.activeTab;
+  [_loadingBar showLoading:tab.loading progress:tab.loadProgress forKey:tab];
+}
+
 - (void)reload {
   [_sidebar reload];
   [_toolbar reload];
+  [self updateLoadingBar];
   XNTab* tab = _model.activeTab;
   if (_attached) {
     return;  // Chromium owns the page and the window title.
@@ -1411,10 +1457,47 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [_model restoreArchivedTabAtIndex:sender.tag];
 }
 
+#pragma mark Appearance and settings
+
+// Gear menu: Appearance > Match System / Light / Dark.
+- (void)chooseAppearance:(id)sender {
+  XNApplyAppearance((XNAppearanceChoice)[sender tag]);
+}
+
+- (void)showSettings:(id)sender {
+  __weak XNBrowserWindowController* weakSelf = self;
+  id<XNBrowserModelProtocol> model = _model;
+  XNSettingsWindowController* settings =
+      [XNSettingsWindowController sharedController];
+  settings.sidebarVisibleProvider = ^BOOL {
+    XNBrowserWindowController* strong = weakSelf;
+    return strong ? strong.sidebarVisible : YES;
+  };
+  settings.onSidebarVisibleChanged = ^(BOOL visible) {
+    XNBrowserWindowController* strong = weakSelf;
+    if (strong && strong.sidebarVisible != visible) {
+      [strong toggleSidebar:nil];
+    }
+  };
+  settings.archiveIntervalProvider = ^NSTimeInterval {
+    return model.archiveInterval;
+  };
+  settings.onArchiveIntervalChanged = ^(NSTimeInterval interval) {
+    model.archiveInterval = interval;
+  };
+  [settings showWindow:sender];
+}
+
 #pragma mark Validation
 
 - (BOOL)validateMenuItem:(NSMenuItem*)item {
   SEL action = item.action;
+  if (action == @selector(chooseAppearance:)) {
+    item.state = item.tag == XNCurrentAppearanceChoice()
+                     ? NSControlStateValueOn
+                     : NSControlStateValueOff;
+    return YES;
+  }
   XNTab* tab = _model.activeTab;
   if (action == @selector(goBack:)) {
     return tab.canGoBack;
@@ -1542,6 +1625,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _webClip.cornerRadius = pageRadius;
   const BOOL pageOnly = mode == XNChromeModeContentFullscreen;
   _toolbar.hidden = pageOnly;
+  _loadingBar.suppressed = pageOnly;
   _sidebar.hidden = pageOnly;
   _sidebarShadow.hidden = pageOnly;
   _topHotZone.hidden = mode != XNChromeModeBrowserFullscreen;

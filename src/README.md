@@ -532,3 +532,24 @@ Everything else is new files in xenon-ui.patch. Each hook is guarded by
 `:hooks` is a group: the buildflag header, plus the bridge when enabled. The
 bridge only depends on targets the hooked targets already depend on, so the
 hooks cannot create a GN cycle (verified with `gn gen` + `gn check`).
+
+## Loading bar, colour mode, favorites drop box
+
+- `XNLoadingBarView` (xn_views): 2pt line + comet head on the strip / page
+  seam, as wide as the web contents, never takes clicks. Driven by
+  `XNTab.loadProgress` (Chromium: `WebContentsObserver::LoadProgressChanged`
+  of the active tab -> `XNBrowserModelLoadProgressDidChangeNotification`;
+  mock: the fake load). Glides without jumps, runs to the end at 100%, fades
+  0.3s. A different tab snaps to its own state. Fullscreen with the strip
+  hidden: the top of the page.
+- Appearance (Settings window, gear menu > Appearance) works in Helium too:
+  `XNApplyAppearance` sets NSApp / window appearance and calls a handler that
+  stores `ThemeService::SetBrowserColorScheme(kSystem/kLight/kDark)` (profile
+  pref; web `prefers-color-scheme` and Chromium UI follow). A window syncs
+  Xenon from the pref when it opens.
+- Empty favorites show a dashed 40pt drop box below the traffic-lights row
+  ("Drag tabs here for Favorites"); it highlights as a drop target and is
+  replaced by the tile row once a favorite exists.
+- Selftests: `--xenon-selftest=loading` and `=appearance` with
+  `--xenon-selftest-page-base=http://127.0.0.1:8799/` served by
+  `python3 chromium/xn_slow_server.py 8799`.
