@@ -6,6 +6,8 @@
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #include <objc/runtime.h>
+#include <mach/mach.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -15,6 +17,7 @@
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
+#include "base/strings/stringprintf.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/current_thread.h"
@@ -68,6 +71,8 @@
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
+#include "ui/base/page_transition_types.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 
 // Private routing of the attached controller (its local event monitor);
 // [NSWindow sendEvent:] bypasses monitors, so the test offers events itself.
@@ -3491,11 +3496,13 @@ void RunLoading() {
       NSRect line = [bar convertRect:bar.lineRect toView:nil];
       NSRect strip_r = RectInWindow(c.toolbar);
       NSRect page = RectInWindow(c.webContentsContainer);
-      seamOk &= std::fabs(NSMidY(line) - NSMinY(strip_r)) < 0.51 &&
-                std::fabs(NSMidY(line) - NSMaxY(page)) < 0.51;
       NSRect br = RectInWindow(bar);
-      widthOk &= std::fabs(NSWidth(br) - NSWidth(page)) < 0.51 &&
-                 std::fabs(NSMinX(br) - NSMinX(page)) < 0.51;
+      seamOk &= NSContainsRect(NSInsetRect(strip_r, -0.01, -0.01), br) &&
+                std::fabs(NSMinY(br) - NSMinY(strip_r)) < 0.51 &&
+                std::fabs(NSMinY(line) - NSMinY(strip_r)) < 0.51 &&
+                !NSIntersectsRect(NSInsetRect(br, 0, 0.01), page);
+      widthOk &= std::fabs(NSWidth(br) - NSWidth(strip_r)) < 0.51 &&
+                 std::fabs(NSMinX(br) - NSMinX(strip_r)) < 0.51;
     }
     if (contents && !contents->IsLoading() && !bar.active) {
       break;
@@ -3515,8 +3522,8 @@ void RunLoading() {
         [NSString stringWithFormat:@"progress rises gradually (%zu samples, %.2f -> %.2f)",
                                    samples.size(), samples.empty() ? 0 : samples.front(),
                                    samples.empty() ? 0 : samples.back()]);
-  Check(seamOk, @"bar sits exactly on the strip / page seam");
-  Check(widthOk, @"bar is clipped to the web contents width");
+  Check(seamOk, @"bar is inside the strip, flush with its bottom, off the page");
+  Check(widthOk, @"bar is as wide as the strip");
   WaitFor(^{ return !bar.active; }, 3);
   Check(bar.hidden && !bar.active, @"bar hidden after the load");
 
@@ -3538,8 +3545,8 @@ void RunLoading() {
   Spin(0.6);
   NSRect line = [bar convertRect:bar.lineRect toView:nil];
   NSRect strip_r = RectInWindow(c.toolbar);
-  Check(!bar.active || std::fabs(NSMidY(line) - NSMinY(strip_r)) < 0.51,
-        @"bar on the seam with the sidebar hidden");
+  Check(!bar.active || std::fabs(NSMinY(line) - NSMinY(strip_r)) < 0.51,
+        @"bar in the strip with the sidebar hidden");
   [c toggleSidebar:nil];
   Spin(0.4);
   [c setTreatAsWindowFullscreenForTesting:YES];
@@ -3547,8 +3554,8 @@ void RunLoading() {
   if (bar.active) {
     line = [bar convertRect:bar.lineRect toView:nil];
     NSRect page = RectInWindow(c.webContentsContainer);
-    Check(std::fabs(NSMaxY(line) - NSMaxY(page)) < 1.01,
-          @"bar at the top of the page in fullscreen with the strip hidden");
+    Check(!NSIntersectsRect(NSInsetRect(RectInWindow(bar), 0, 0.01), page),
+          @"bar off the page in fullscreen with the strip hidden");
   }
   [c setTreatAsWindowFullscreenForTesting:NO];
   XNApplyAppearance(XNAppearanceChoiceSystem);
@@ -3637,6 +3644,309 @@ void RunAppearance() {
   XNApplyAppearanceFromHost(XNAppearanceChoiceSystem);
 }
 
+
+// ---- Benchmark (`--xenon-selftest=bench`) -------------------------------
+// Runs with Xenon on or off (`--disable-features=XenonUI`): everything but the
+// sidebar / command bar steps uses plain Chromium APIs. Results go to stderr
+// as `XENON-BENCH <key> <value>` lines. See xenon/BENCHMARKS.md.
+//   --xenon-bench-base=http://127.0.0.1:PORT/   (light.html, heavy.html)
+//   --xenon-bench-public=url1,url2,url3         (optional)
+//   --xenon-bench-phases=startup,load,newtab,switch,sidebar (default: all;
+//                         `startup` alone quits right after the first load)
+double g_bench_window_visible = 0, g_bench_first_load = 0;  // epoch seconds
+NSTimer* g_bench_timer = nil;
+
+double Wall() {
+  return NSDate.date.timeIntervalSince1970;
+}
+
+double ProcessStartWall() {
+  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)getpid()};
+  struct kinfo_proc info;
+  size_t size = sizeof(info);
+  if (sysctl(mib, 4, &info, &size, nullptr, 0) != 0) {
+    return 0;
+  }
+  return info.kp_proc.p_starttime.tv_sec + info.kp_proc.p_starttime.tv_usec / 1e6;
+}
+
+void BenchEmit(NSString* key, double value) {
+  fprintf(stderr, "XENON-BENCH %s %.3f\n", key.UTF8String, value);
+  fflush(stderr);
+}
+
+// Starts at the first call (window creation), before the window shows.
+void BenchStartTimer() {
+  if (g_bench_timer) {
+    return;
+  }
+  g_bench_timer = [NSTimer
+      scheduledTimerWithTimeInterval:0.002
+                             repeats:YES
+                               block:^(NSTimer* t) {
+    std::vector<BrowserWindowInterface*> all = GetAllBrowserWindowInterfaces();
+    if (all.empty()) {
+      return;
+    }
+    if (g_bench_window_visible == 0) {
+      NSWindow* w = WindowOf(all.front());
+      if (w && w.visible) {
+        g_bench_window_visible = Wall();
+      }
+    }
+    content::WebContents* c = all.front()->GetTabStripModel()->GetActiveWebContents();
+    if (g_bench_first_load == 0 && g_bench_window_visible != 0 && c &&
+        !c->IsLoading() && c->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
+      g_bench_first_load = Wall();
+      [t invalidate];
+    }
+  }];
+  [NSRunLoop.mainRunLoop addTimer:g_bench_timer forMode:NSRunLoopCommonModes];
+}
+
+double NowS() {
+  return NSProcessInfo.processInfo.systemUptime;
+}
+
+// Navigates the active tab; returns ms until committed and loaded (-1 on
+// timeout).
+double TimedLoad(content::WebContents* wc, const GURL& url) {
+  const content::NavigationEntry* before = wc->GetController().GetLastCommittedEntry();
+  double t0 = NowS();
+  content::NavigationController::LoadURLParams params(url);
+  params.transition_type = ui::PAGE_TRANSITION_TYPED;
+  wc->GetController().LoadURLWithParams(params);
+  while (NowS() - t0 < 30) {
+    const content::NavigationEntry* now = wc->GetController().GetLastCommittedEntry();
+    if (now && now != before && !wc->IsLoading() && !wc->GetController().GetPendingEntry()) {
+      return (NowS() - t0) * 1000;
+    }
+    Spin(0.001);
+  }
+  return -1;
+}
+
+double RssMB() {
+  mach_task_basic_info info;
+  mach_msg_type_number_t n = MACH_TASK_BASIC_INFO_COUNT;
+  if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &n) !=
+      KERN_SUCCESS) {
+    return 0;
+  }
+  return info.resident_size / 1048576.0;
+}
+
+// Main-thread drain: time until three chained zero-delay main-queue blocks
+// ran (queued layout / coalesced model updates included).
+double DrainMs(double t0) {
+  __block int hops = 0;
+  __block void (^recur)(void) = nil;
+  recur = ^{
+    if (++hops < 3) {
+      dispatch_async(dispatch_get_main_queue(), recur);
+    }
+  };
+  dispatch_async(dispatch_get_main_queue(), recur);
+  while (hops < 3) {
+    Spin(0.0005);
+  }
+  recur = nil;  // Break the block's self-reference.
+  return (NowS() - t0) * 1000;
+}
+
+void RunBench() {
+  const base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
+  std::string base_url = cl->GetSwitchValueASCII("xenon-bench-base");
+  std::string pub = cl->GetSwitchValueASCII("xenon-bench-public");
+  std::string phases = cl->HasSwitch("xenon-bench-phases")
+                           ? cl->GetSwitchValueASCII("xenon-bench-phases")
+                           : "startup,load,newtab,switch,sidebar";
+  auto has = [&](const char* p) { return phases.find(p) != std::string::npos; };
+  const bool xenon = !XenonWindow::All().empty();
+  fprintf(stderr, "XENON-BENCH mode %s\n", xenon ? "xenon" : "stock");
+
+  WaitFor(^{ return g_bench_first_load != 0; }, 60);
+  double start = ProcessStartWall();
+  BenchEmit(@"startup_window_ms", (g_bench_window_visible - start) * 1000);
+  BenchEmit(@"startup_firstload_ms", (g_bench_first_load - start) * 1000);
+  if (!has("load")) {
+    return;
+  }
+  std::vector<BrowserWindowInterface*> all = GetAllBrowserWindowInterfaces();
+  BrowserWindowInterface* b = all.front();
+  TabStripModel* strip = b->GetTabStripModel();
+  NSWindow* win = WindowOf(b);
+  XenonWindow* xw = xenon ? XenonWindow::All().front() : nullptr;
+  XNBrowserWindowController* c = xw ? xw->controller() : nil;
+  Spin(2);
+
+  // Page load.
+  for (int i = 0; i < 7; ++i) {
+    BenchEmit(@"load_local_heavy_ms",
+              TimedLoad(strip->GetActiveWebContents(),
+                        GURL(base_url + "heavy.html?r=" + std::to_string(i))));
+    Spin(0.3);
+  }
+  if (!pub.empty()) {
+    size_t pos = 0;
+    while (pos < pub.size()) {
+      size_t comma = pub.find(',', pos);
+      std::string site = pub.substr(pos, comma == std::string::npos ? comma : comma - pos);
+      pos = comma == std::string::npos ? pub.size() : comma + 1;
+      for (int i = 0; i < 5; ++i) {
+        BenchEmit([NSString stringWithFormat:@"load_public_%s_ms", site.c_str()],
+                  TimedLoad(strip->GetActiveWebContents(), GURL(site)));
+        Spin(0.5);
+      }
+    }
+  }
+  TimedLoad(strip->GetActiveWebContents(), GURL(base_url + "light.html"));
+  Spin(3);
+  BenchEmit(@"rss_1tab_mb", RssMB());
+
+  // New tab: Cmd+T -> command bar (Xenon) / New Tab Page loaded (stock); then
+  // Enter -> page committed.
+  if (has("newtab")) {
+    for (int i = 0; i < 7; ++i) {
+      int count = strip->count();
+      double t0 = NowS();
+      chrome::ExecuteCommand(b, IDC_NEW_TAB);
+      double ms = -1;
+      while (NowS() - t0 < 10) {
+        if (xenon) {
+          if (FieldEditor(win)) {
+            ms = (NowS() - t0) * 1000;
+            break;
+          }
+        } else if (strip->count() == count + 1 && strip->GetActiveWebContents() &&
+                   !strip->GetActiveWebContents()->IsLoading() &&
+                   strip->GetActiveWebContents()->GetLastCommittedURL().is_valid()) {
+          ms = (NowS() - t0) * 1000;
+          break;
+        }
+        Spin(0.001);
+      }
+      BenchEmit(@"newtab_visible_ms", ms);
+      Spin(0.3);
+      std::string target = base_url + "light.html?n=" + std::to_string(i);
+      double e0 = NowS(), e1 = -1;
+      if (xenon) {
+        NSTextView* fe = FieldEditor(win);
+        [fe selectAll:nil];
+        [fe insertText:base::SysUTF8ToNSString(target) replacementRange:fe.selectedRange];
+        Spin(0.15);
+        e0 = NowS();
+        KeyPress(win, @"\r", 36);
+        while (NowS() - e0 < 15) {
+          content::WebContents* wc = strip->GetActiveWebContents();
+          if (strip->count() == count + 1 && wc && !wc->IsLoading() &&
+              wc->GetLastCommittedURL().spec() == target) {
+            e1 = NowS();
+            break;
+          }
+          Spin(0.001);
+        }
+      } else {
+        content::WebContents* wc = strip->GetActiveWebContents();
+        e0 = NowS();
+        e1 = TimedLoad(wc, GURL(target)) >= 0 ? NowS() : -1;
+      }
+      BenchEmit(@"newtab_enter_commit_ms", e1 < 0 ? -1 : (e1 - e0) * 1000);
+      Spin(0.3);
+      while (strip->count() > 1) {
+        strip->CloseWebContentsAt(strip->count() - 1, TabCloseTypes::CLOSE_NONE);
+      }
+      Spin(0.3);
+    }
+  }
+
+  // 30 tabs: memory, tab switch.
+  if (has("switch")) {
+    for (int i = 1; i < 30; ++i) {
+      if (xenon) {
+        [c.model addNewTabWithURL:base::SysUTF8ToNSString(base_url + "light.html?t=" +
+                                                         std::to_string(i))];
+      } else {
+        b->GetTabStripModel()->delegate()->AddTabAt(
+            GURL(base_url + "light.html?t=" + std::to_string(i)), -1, true);
+      }
+      Spin(0.05);
+    }
+    WaitFor(^{
+      for (int i = 0; i < strip->count(); ++i) {
+        if (strip->GetWebContentsAt(i)->IsLoading()) {
+          return false;
+        }
+      }
+      return strip->count() >= 30;
+    }, 60);
+    Spin(4);
+    BenchEmit(@"rss_30tabs_mb", RssMB());
+    for (int round = 0; round < 3; ++round) {
+      for (int i = 0; i < strip->count(); ++i) {
+        int target = (i * 7 + round) % strip->count();
+        double t0 = NowS();
+        strip->ActivateTabAt(target);
+        double sync = (NowS() - t0) * 1000;
+        BenchEmit(@"tabswitch_sync_ms", sync);
+        BenchEmit(@"tabswitch_settled_ms", DrainMs(t0));
+        Spin(0.02);
+      }
+    }
+  }
+
+  // 200 tabs: build time, window relayout, sidebar scroll.
+  if (has("sidebar")) {
+    double t0 = NowS();
+    for (int i = strip->count(); i < 200; ++i) {
+      if (xenon) {
+        [c.model addNewTabWithURL:[NSString stringWithFormat:
+            @"data:text/html,<title>Tab number %d lorem ipsum dolor</title>", i]];
+      } else {
+        strip->delegate()->AddTabAt(
+            GURL(base::StringPrintf("data:text/html,<title>Tab number %d lorem ipsum dolor</title>", i)),
+            -1, true);
+      }
+      DrainMs(NowS());
+    }
+    BenchEmit(@"add_to_200tabs_total_ms", (NowS() - t0) * 1000);
+    Spin(3);
+    BenchEmit(@"rss_200tabs_mb", RssMB());
+    NSRect f0 = win.frame;
+    for (int i = 0; i < 30; ++i) {
+      NSRect f = f0;
+      f.size.width -= (i % 2) ? 0 : 60;
+      double t1 = NowS();
+      [win setFrame:f display:YES];
+      [win.contentView layoutSubtreeIfNeeded];
+      [win displayIfNeeded];
+      BenchEmit(@"relayout_200tabs_ms", DrainMs(t1));
+      Spin(0.02);
+    }
+    [win setFrame:f0 display:YES];
+    if (xenon) {
+      NSScrollView* sv = nil;
+      for (NSScrollView* v in ViewsOfClass(c.sidebar, NSScrollView.class)) {
+        if (!sv || NSHeight(v.frame) > NSHeight(sv.frame)) sv = v;
+      }
+      if (sv) {
+        NSClipView* clip = sv.contentView;
+        CGFloat maxY = MAX(0, NSHeight(sv.documentView.frame) - NSHeight(clip.bounds));
+        BenchEmit(@"sidebar_scroll_range_pt", maxY);
+        for (int i = 0; i < 120; ++i) {
+          CGFloat y = maxY * (i <= 60 ? i / 60.0 : (120 - i) / 60.0);
+          double t1 = NowS();
+          [clip scrollToPoint:NSMakePoint(0, y)];
+          [sv reflectScrolledClipView:clip];
+          [win displayIfNeeded];
+          BenchEmit(@"sidebar_scroll_frame_ms", (NowS() - t1) * 1000);
+          Spin(0.004);
+        }
+      }
+    }
+  }
+}
+
 void RunScenario() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
   [NSFileManager.defaultManager createDirectoryAtPath:g_out_dir
@@ -3657,6 +3967,8 @@ void RunScenario() {
     RunUbo();
   } else if (g_scenario == "archive") {
     RunArchive();
+  } else if (g_scenario == "bench") {
+    RunBench();
   } else if (g_scenario == "loading") {
     RunLoading();
   } else if (g_scenario == "appearance") {
@@ -3708,7 +4020,8 @@ void MaybeStartSelfTestWithoutXenonWindow() {
     return;
   }
   const base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
-  if (cl->GetSwitchValueASCII(kSwitch) == "app") {
+  const std::string scenario = cl->GetSwitchValueASCII(kSwitch);
+  if (scenario == "app" || scenario == "bench") {
     MaybeStartSelfTest();
   }
 }
@@ -3724,8 +4037,11 @@ void MaybeStartSelfTest() {
   if (out == "persist-1" || out == "persist-2" ||
       out == "favorites" || out == "windows" || out == "app" ||
       out == "fullscreen" || out == "ubo" || out == "archive" ||
-      out == "loading" || out == "appearance") {
+      out == "loading" || out == "appearance" || out == "bench") {
     g_scenario = out;
+    if (out == "bench") {
+      BenchStartTimer();
+    }
   } else if (!out.empty()) {
     g_out_dir = base::SysUTF8ToNSString(out);
   }

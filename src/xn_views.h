@@ -140,12 +140,12 @@ BOOL XNLiquidGlassAvailable(void);
 @end
 
 // Thin page-load progress line with a glowing comet head, drawn on the seam
-// between the toolbar strip and the web contents. Transparent to events and
-// clipped to its own bounds (the web contents width). The view is
-// |kXNLoadingBarHeight| tall so the glow fits; the 2pt line is centred
-// vertically, so the seam passes through the middle of the view.
-extern const CGFloat kXNLoadingBarHeight;   // 40
-extern const CGFloat kXNLoadingBarLineHeight;  // 2
+// along the bottom edge of the toolbar strip, inside it (a subview of the
+// strip; never over the page). Transparent to events and clipped to its own
+// bounds. The view is |kXNLoadingBarHeight| tall; the line is flush with its
+// bottom edge and the glow is clipped to the strip.
+extern const CGFloat kXNLoadingBarHeight;   // 10
+extern const CGFloat kXNLoadingBarLineHeight;  // 1.5
 extern const NSTimeInterval kXNLoadingBarFadeDuration;  // 0.3
 
 @interface XNLoadingBarView : NSView

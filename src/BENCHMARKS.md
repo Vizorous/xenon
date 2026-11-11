@@ -1,0 +1,86 @@
+# Xenon vs stock Helium: benchmarks
+
+Same dev build (`out/Default/Helium.app`, component build, Chromium 157 + Helium 0.21.1.1),
+Xenon ON (default) vs OFF (`--disable-features=XenonUI`, the runtime switch in the README).
+
+Machine: Apple M1 Pro, 10 cores, 16 GB, macOS 27.0.1. Not a release build: absolute
+numbers are inflated by the component build, ratios are what counts.
+
+## Method
+
+- Fresh `/tmp/xenon-bench-<mode>-N` profiles, `--use-mock-keychain --no-first-run`, background
+  launches (`open -g -n`), no real input; the user's instances are never touched.
+- Driver: `chromium/xn_bench.sh <Helium.app> <out> [runs]`, summary: `chromium/xn_bench_summary.py`.
+  In-process timing is `--xenon-selftest=bench` (`RunBench` in `chromium/xn_selftest.mm`); it uses plain
+  Chromium APIs, so it runs in both modes. Results are `XENON-BENCH key value` lines on stderr.
+- Pages: local `python3 -m http.server` on 127.0.0.1 (`light.html` tiny; `heavy.html` 6000 flex rows +
+  layout-forcing script). Network was unreachable on this machine: **no public-site numbers**.
+- Startup: 5 launches with a fresh profile ("cold": first run of a profile, OS file cache warm) and 5 relaunches
+  of the same profile ("warm"). Origin = process start time (sysctl), marks polled every 2 ms:
+  first browser window visible, then first http page loaded (`!IsLoading`). The ~1.9 s gap
+  between the two is the same in both modes (first renderer + service startup).
+- Page load: `LoadURLWithParams` -> committed and `!IsLoading`, 7 loads x 2 processes per mode.
+  The first load of a process pays renderer start-up (about 9 s on this build, both modes): that is the p90.
+- New tab: Xenon = `IDC_NEW_TAB` -> command bar field editor first responder. Stock = `IDC_NEW_TAB` -> New Tab
+  Page loaded. "Enter -> committed": Xenon types a URL in the command bar and presses Enter (opens the tab
+  and navigates); stock navigates the New Tab Page tab with `LoadURLWithParams`. Different work, same user intent.
+- Tab switch: 30 tabs, 90 `ActivateTabAt` x 2 processes. "sync" = the call; "settled" = until three chained
+  zero-delay main-queue blocks ran (layout, coalesced model updates).
+- 200 tabs: unique-title `data:` tabs added one by one, with a main-thread drain after each. Relayout = window resize
+  with `setFrame:display:YES` + layout + display (30 x 2). Scroll = programmatic scroll of the sidebar list
+  (120 frames x 2, layout + display each); Xenon only (stock has no sidebar).
+- Memory: browser-process resident size (`task_info`), 1 tab, 30 tabs, 200 tabs.
+- Idle: `about:blank`, 20 s settle, then `top -l 2 -s 60` on the browser process.
+
+Format: median / p90 in ms unless noted. n = samples.
+
+## Results (after the label fix below)
+
+| Metric | Xenon | Stock | Note |
+|---|---|---|---|
+| Startup cold: window visible | 2614 / 2742 (n=5) | 2474 / 2660 (n=5) | +140 ms (+6%) |
+| Startup cold: first page loaded | 4459 / 4577 (n=5) | 4460 / 4776 (n=5) | same |
+| Startup warm: window visible | 2570 / 2586 (n=5) | 2438 / 2466 (n=5) | +130 ms |
+| Startup warm: first page loaded | 4403 / 4445 (n=5) | 4360 / 4406 (n=5) | +40 ms, noise |
+| Page load, local heavy page | 1926 / 9140 (n=14) | 1476 / 9144 (n=14) | p90 = first load of a process |
+| New tab: visible | 20 / 39 (n=14) | 254 / 310 (n=14) | command bar vs New Tab Page |
+| New tab: Enter -> page committed | 266 / 648 (n=14) | 1398 / 1431 (n=14) | not the same work (see method) |
+| Tab switch, 30 tabs, sync | 8.3 / 9.2 (n=180) | 6.2 / 7.0 (n=180) | |
+| Tab switch, 30 tabs, settled | 26.6 / 29.8 (n=180) | 12.5 / 14.9 (n=180) | +14 ms |
+| 200 tabs: add all (ms total, 2 runs) | 18239 / 18499 | 6279 / 6346 | 91 vs 31 ms per tab |
+| 200 tabs: window relayout | 39.5 / 45.9 (n=60) | 14.4 / 17.8 (n=60) | |
+| 200 tabs: sidebar scroll frame | 28.7 / 33.1 (n=240) | n/a | about 35 fps, see open issues |
+| Browser RSS, 1 tab (MB) | 345 | 336 | |
+| Browser RSS, 30 tabs (MB) | 396 | 356 | +40 MB |
+| Browser RSS, 200 tabs (MB) | 1119 | 808 | +310 MB (row views, favicons, layers) |
+| Idle CPU, 60 s, about:blank | 2.4 % (1.5 s CPU) | 2.5 % (1.6 s CPU) | same |
+| Idle wakeups (`top` IDLEW) | 2 | 0 | negligible |
+
+Idle: no Xenon timer runs while idle. The pointer-watch timer (10 Hz) exists only while peeking / revealed and
+removes itself; the fullscreen reveal poll only in browser fullscreen; the loading bar's 60 Hz timer only while a
+load is animating and stops once settled; the archive check is minutes. No spinner is created for idle tabs.
+
+## Hotspot found and fixed
+
+200 tabs in the sidebar: `XNSidebarTabRow -refreshState` re-applied the title font on every sidebar reload (one per
+model change), `XNFadingLabel -setFont:` always invalidated, and `-intrinsicContentSize` / `-layout` measured the
+`NSTextField` again (NSCell + string measurement cache, which degrades with many rows) each constraint pass.
+Profile (`sample`): about 36 % of the main thread in `XNFadingLabel intrinsicContentSize`.
+Fix (small, in `xn_views.mm`): `XNFadingLabel` caches the measured text size (invalidated by text / font changes),
+and `setFont:` / `setTextColor:` are no-ops for equal values.
+
+| 200 tabs, Xenon | before | after |
+|---|---|---|
+| add all tabs | 71.9 s | 18.2 s |
+| window relayout (median) | 397 ms | 39.5 ms |
+| tab switch settled (30 tabs) | 45.1 ms | 26.6 ms |
+
+(Before: tabs titled `about:blank`; after: unique titles, a harder case. Stock was 4.9 / 6.3 s for the two sets.)
+
+## Open issues (not fixed)
+
+- Adding a tab with 200 rows still costs about 90 ms: `-[XNSidebarView reload]` walks all rows
+  (`updateFromTab`, `syncStack`, which also scans `superview.constraints` per view, O(n^2) when the list changes)
+  and the NSStackView relayouts everything. A real fix is a virtualised / diffing list: not small.
+- Sidebar scroll at 200 rows is about 29 ms per frame (programmatic, includes layout); likely Auto Layout again.
+- Public-site loads not measured (no network here). `xn_bench.sh` takes `PUBLIC=url1,url2,url3`.

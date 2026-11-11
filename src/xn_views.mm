@@ -608,6 +608,19 @@ static float XNShownOpacity(CALayer* layer) {
 @implementation XNFadingLabel {
   NSTextField* _label;
   CAGradientLayer* _mask;
+  // The label's measured size: NSTextField re-measures (NSCell, string
+  // cache) on every call, and every row asks on each constraint / layout
+  // pass (200 rows: ~35% of a sidebar update). Invalidated by text / font.
+  NSSize _textSize;
+  BOOL _textSizeValid;
+}
+
+- (NSSize)measuredTextSize {
+  if (!_textSizeValid) {
+    _textSize = _label.intrinsicContentSize;
+    _textSizeValid = YES;
+  }
+  return _textSize;
 }
 
 - (instancetype)initWithText:(NSString*)text
@@ -634,7 +647,7 @@ static float XNShownOpacity(CALayer* layer) {
 }
 
 - (NSSize)intrinsicContentSize {
-  return NSMakeSize(NSViewNoIntrinsicMetric, ceil(_label.intrinsicContentSize.height));
+  return NSMakeSize(NSViewNoIntrinsicMetric, ceil([self measuredTextSize].height));
 }
 
 - (NSString*)stringValue {
@@ -646,6 +659,7 @@ static float XNShownOpacity(CALayer* layer) {
     return;
   }
   _label.stringValue = value;
+  _textSizeValid = NO;
   self.needsLayout = YES;
 }
 
@@ -654,7 +668,11 @@ static float XNShownOpacity(CALayer* layer) {
 }
 
 - (void)setFont:(NSFont*)font {
+  if ([_label.font isEqual:font]) {
+    return;  // Rows re-apply their style on every sidebar reload.
+  }
   _label.font = font;
+  _textSizeValid = NO;
   [self invalidateIntrinsicContentSize];
   self.needsLayout = YES;
 }
@@ -664,6 +682,9 @@ static float XNShownOpacity(CALayer* layer) {
 }
 
 - (void)setTextColor:(NSColor*)color {
+  if ([_label.textColor isEqual:color]) {
+    return;
+  }
   _label.textColor = color;
 }
 
@@ -680,7 +701,7 @@ static float XNShownOpacity(CALayer* layer) {
 
 - (void)layout {
   [super layout];
-  NSSize text = _label.intrinsicContentSize;
+  NSSize text = [self measuredTextSize];
   CGFloat w = NSWidth(self.bounds);
   CGFloat h = NSHeight(self.bounds);
   // Allow ~2pt for glyph overhang / right side bearing past the measured width.
@@ -903,13 +924,13 @@ static float XNShownOpacity(CALayer* layer) {
 
 #pragma mark - XNLoadingBarView
 
-const CGFloat kXNLoadingBarHeight = 40;
-const CGFloat kXNLoadingBarLineHeight = 2;
+const CGFloat kXNLoadingBarHeight = 10;
+const CGFloat kXNLoadingBarLineHeight = 1.5;
 const NSTimeInterval kXNLoadingBarFadeDuration = 0.3;
 
 namespace {
-constexpr CGFloat kGlowDiameter = 40;
-constexpr CGFloat kTailLength = 150;
+constexpr CGFloat kGlowDiameter = 10;  // 5pt radius
+constexpr CGFloat kTailLength = 36;
 constexpr double kMinShownProgress = 0.05;
 }  // namespace
 
@@ -948,7 +969,7 @@ constexpr double kMinShownProgress = 0.05;
     _glow.startPoint = CGPointMake(0.5, 0.5);
     _glow.endPoint = CGPointMake(1, 1);
     _glow.locations = @[ @0, @0.25, @1 ];
-    _core.cornerRadius = 3;
+    _core.cornerRadius = 1.5;
     for (CALayer* l in @[ _base, _tailGlow, _tail, _glow, _core ]) {
       [self.layer addSublayer:l];
     }
@@ -991,7 +1012,7 @@ constexpr double kMinShownProgress = 0.05;
     [CATransaction setDisableActions:YES];
     self->_base.backgroundColor = [c colorWithAlphaComponent:0.5].CGColor;
     self->_tail.colors = @[ with(0), with(1) ];
-    self->_tailGlow.colors = @[ with(0), with(0.6) ];
+    self->_tailGlow.colors = @[ with(0), with(0.3) ];
     self->_glow.colors = @[ with(1), with(0.6), with(0) ];
     self->_core.backgroundColor =
         [[c blendedColorWithFraction:0.6 ofColor:NSColor.whiteColor]
@@ -1021,12 +1042,13 @@ constexpr double kMinShownProgress = 0.05;
 }
 
 - (NSRect)lineRect {
-  return NSMakeRect(0, (NSHeight(self.bounds) - kXNLoadingBarLineHeight) / 2,
+  // Along the bottom edge of the view (the strip's bottom edge).
+  return NSMakeRect(0, NSHeight(self.bounds) - kXNLoadingBarLineHeight,
                     self.headX, kXNLoadingBarLineHeight);
 }
 
 - (NSPoint)headCenter {
-  return NSMakePoint(self.headX, NSMidY(self.bounds));
+  return NSMakePoint(self.headX, NSMidY(self.lineRect));
 }
 
 - (void)layout {
@@ -1037,19 +1059,25 @@ constexpr double kMinShownProgress = 0.05;
 - (void)applyState {
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  const CGFloat w = NSWidth(self.bounds);
-  const CGFloat midY = NSMidY(self.bounds);
+  const CGFloat H = NSHeight(self.bounds);
   const CGFloat hx = self.headX;
   const CGFloat lh = kXNLoadingBarLineHeight;
-  _base.frame = CGRectMake(0, midY - lh / 2, hx, lh);
   const CGFloat tl = MIN(hx, kTailLength);
-  _tail.frame = CGRectMake(hx - tl, midY - lh / 2, tl, lh);
-  _tailGlow.frame = CGRectMake(hx - tl, midY - 4, tl, 8);
-  _tailGlow.cornerRadius = 4;
-  _glow.frame = CGRectMake(hx - kGlowDiameter / 2, midY - kGlowDiameter / 2,
-                           kGlowDiameter, kGlowDiameter);
-  _core.frame = CGRectMake(hx - 3, midY - 3, 6, 6);
-  (void)w;
+  const BOOL flipped = self.layer.isGeometryFlipped;
+  // |y| is in view coordinates (y down); layers may be y-up.
+  auto rect = [&](CGFloat x, CGFloat y, CGFloat w, CGFloat h) {
+    return CGRectMake(x, flipped ? y : H - y - h, w, h);
+  };
+  const CGFloat lineY = H - lh;
+  const CGFloat midY = lineY + lh / 2;
+  _base.frame = rect(0, lineY, hx, lh);
+  _tail.frame = rect(hx - tl, lineY, tl, lh);
+  const CGFloat tg = 4;  // Soft halo around the tail.
+  _tailGlow.frame = rect(hx - tl, midY - tg / 2, tl, tg);
+  _tailGlow.cornerRadius = tg / 2;
+  _glow.frame = rect(hx - kGlowDiameter / 2, midY - kGlowDiameter / 2,
+                     kGlowDiameter, kGlowDiameter);
+  _core.frame = rect(hx - 1.5, midY - 1.5, 3, 3);
   self.alphaValue = _fade;
   self.hidden = !_active || _suppressed;
   [CATransaction commit];

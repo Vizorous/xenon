@@ -553,3 +553,4 @@ hooks cannot create a GN cycle (verified with `gn gen` + `gn check`).
 - Selftests: `--xenon-selftest=loading` and `=appearance` with
   `--xenon-selftest-page-base=http://127.0.0.1:8799/` served by
   `python3 chromium/xn_slow_server.py 8799`.
+- Benchmarks (Xenon vs `--disable-features=XenonUI`): `BENCHMARKS.md`; `chromium/xn_bench.sh` + `--xenon-selftest=bench`.

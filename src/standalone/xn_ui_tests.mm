@@ -2974,15 +2974,16 @@ void TestLoadingBarUnit(void) {
   Check([bar hitTest:NSMakePoint(10, 20)] == nil,
         @"loading bar: never intercepts clicks");
   Check(bar.layer.masksToBounds, @"loading bar: clipped to its bounds");
-  Check(kXNLoadingBarLineHeight == 2, @"loading bar: line is 2pt");
+  Check(kXNLoadingBarLineHeight == 1.5 && kXNLoadingBarHeight <= 12,
+        @"loading bar: 1.5pt line, small view (5pt glow radius)");
 
   NSString* tabA = @"a";
   [bar showLoading:YES progress:0.5 forKey:tabA];
   Check(bar.active && !bar.hidden && bar.displayedProgress == 0.5,
         @"loading bar: shows the tab's progress at once");
-  Check(NSHeight(bar.lineRect) == 2 &&
-            fabs(NSMidY(bar.lineRect) - NSHeight(bar.bounds) / 2) < 0.01,
-        @"loading bar: 2pt line centred on the seam (view middle)");
+  Check(NSHeight(bar.lineRect) == 1.5 &&
+            fabs(NSMaxY(bar.lineRect) - NSHeight(bar.bounds)) < 0.01,
+        @"loading bar: 1.5pt line flush with the view's bottom edge");
   Check(fabs(NSWidth(bar.lineRect) - 200) < 0.6 &&
             fabs(bar.headCenter.x - NSMaxX(bar.lineRect)) < 0.01,
         @"loading bar: head at progress * width");
@@ -3051,17 +3052,24 @@ void TestLoadingBarInWindow(void) {
   }
   Check(targets.size() > 4 && targets.back() > targets.front() + 0.2 && mono,
         @"loading bar: progress rises gradually (mock fake load)");
-  // On the seam, clipped to the web contents width.
+  // Inside the strip, flush with its bottom edge, never over the page.
   NSRect line = [bar convertRect:bar.lineRect toView:nil];
   NSRect strip = RectInWindow(c.toolbar);
   NSRect page = RectInWindow(web);
-  Check(fabs(NSMidY(line) - NSMinY(strip)) < 0.51 &&
-            fabs(NSMidY(line) - NSMaxY(page)) < 0.51,
-        @"loading bar: line sits exactly on the strip / page seam");
   NSRect barR = RectInWindow(bar);
-  Check(fabs(NSMinX(barR) - NSMinX(page)) < 0.51 &&
-            fabs(NSWidth(barR) - NSWidth(page)) < 0.51,
-        @"loading bar: as wide as the web contents");
+  Check(bar.superview == c.toolbar, @"loading bar: a subview of the strip");
+  Check(NSContainsRect(NSInsetRect(strip, -0.01, -0.01), barR) &&
+            NSContainsRect(NSInsetRect(strip, -0.01, -0.01), line),
+        @"loading bar: frame and line are inside the strip's bounds");
+  Check(fabs(NSMinY(barR) - NSMinY(strip)) < 0.51 &&
+            fabs(NSMinY(line) - NSMinY(strip)) < 0.51,
+        @"loading bar: bottom aligns with the strip's bottom edge");
+  Check(!NSIntersectsRect(NSInsetRect(barR, 0, 0.01), page) &&
+            !NSIntersectsRect(NSInsetRect(line, 0, 0.01), page),
+        @"loading bar: does not overlap the page rect");
+  Check(fabs(NSMinX(barR) - NSMinX(strip)) < 0.51 &&
+            fabs(NSWidth(barR) - NSWidth(strip)) < 0.51,
+        @"loading bar: as wide as the strip");
   Check([bar hitTest:[bar.superview convertPoint:NSMakePoint(NSMidX(strip), NSMinY(strip))
                                          fromView:nil]] != bar,
         @"loading bar: clicks pass through");
@@ -3085,7 +3093,7 @@ void TestLoadingBarInWindow(void) {
   }
   Check(!bar.active && bar.hidden, @"loading bar: hidden after the load finished");
 
-  // Sidebar hidden: still on the seam, still the page's width.
+  // Sidebar hidden: still in the strip, off the page.
   [model navigateActiveTabTo:@"example.org"];
   Spin(0.1);
   [c toggleSidebar:nil];
@@ -3095,19 +3103,20 @@ void TestLoadingBarInWindow(void) {
   page = RectInWindow(web);
   line = [bar convertRect:bar.lineRect toView:nil];
   barR = RectInWindow(bar);
-  Check(bar.active && fabs(NSMidY(line) - NSMinY(strip)) < 0.51 &&
-            fabs(NSWidth(barR) - NSWidth(page)) < 0.51 &&
-            fabs(NSMinX(barR) - NSMinX(page)) < 0.51,
-        @"loading bar: on the seam with the sidebar hidden");
+  Check(bar.active && NSContainsRect(NSInsetRect(strip, -0.01, -0.01), barR) &&
+            fabs(NSMinY(barR) - NSMinY(strip)) < 0.51 &&
+            !NSIntersectsRect(NSInsetRect(barR, 0, 0.01), page),
+        @"loading bar: in the strip with the sidebar hidden");
 
-  // Browser fullscreen: strip hidden, the bar is at the top of the page.
+  // Browser fullscreen: the strip is concealed; the bar goes with it and
+  // never touches the page.
   [c setTreatAsWindowFullscreenForTesting:YES];
   Spin(0.3);
   Layout(w);
-  line = [bar convertRect:bar.lineRect toView:nil];
   page = RectInWindow(web);
-  Check(fabs(NSMaxY(line) - NSMaxY(page)) < 1.01,
-        @"loading bar: fullscreen with the strip hidden, at the top of the page");
+  barR = RectInWindow(bar);
+  Check(!NSIntersectsRect(NSInsetRect(barR, 0, 0.01), page) && bar.superview == c.toolbar,
+        @"loading bar: fullscreen with the strip hidden, still off the page");
   [c setTreatAsWindowFullscreenForTesting:NO];
   Spin(0.3);
   Dispose(c);

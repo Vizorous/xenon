@@ -363,7 +363,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSEdgeInsets _reportedInsets;
   XNBoxView* _web;          // Shadow + rounded frame.
   XNBoxView* _webClip;      // Clips page content to r=12.
-  XNLoadingBarView* _loadingBar;  // On the strip / page seam.
+  XNLoadingBarView* _loadingBar;  // Inside the strip, along its bottom edge.
   XNMockPageView* _page;
   NSLayoutConstraint* _sidebarLeading;
   NSLayoutConstraint* _webLeading;
@@ -790,10 +790,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _sidebarShadow.alphaValue = 0;
   [root addSubview:_sidebarShadow positioned:NSWindowAbove relativeTo:_toolbar];
   [root addSubview:_sidebar positioned:NSWindowAbove relativeTo:_sidebarShadow];
-  // The loading bar is above the strip and the page, below the sidebar.
+  // The loading bar is a subview of the strip, along its bottom edge.
   _loadingBar = [[XNLoadingBarView alloc] init];
   _loadingBar.translatesAutoresizingMaskIntoConstraints = NO;
-  [root addSubview:_loadingBar positioned:NSWindowBelow relativeTo:_sidebarShadow];
+  [_toolbar addSubview:_loadingBar];
   _sidebar.onPointerMoved = ^{
     [weakSelf updatePeekFromPointer];
   };
@@ -873,20 +873,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     _webTopToToolbar,
     _webBottom,
 
-    [_loadingBar.leadingAnchor constraintEqualToAnchor:_web.leadingAnchor],
-    [_loadingBar.trailingAnchor constraintEqualToAnchor:_web.trailingAnchor],
+    [_loadingBar.leadingAnchor constraintEqualToAnchor:_toolbar.leadingAnchor],
+    [_loadingBar.trailingAnchor constraintEqualToAnchor:_toolbar.trailingAnchor],
+    [_loadingBar.bottomAnchor constraintEqualToAnchor:_toolbar.bottomAnchor],
     [_loadingBar.heightAnchor constraintEqualToConstant:kXNLoadingBarHeight],
-    // The seam: the strip's bottom edge (the page's top edge), but never
-    // above the window's top (fullscreen with the strip hidden: the top of
-    // the page).
-    [_loadingBar.centerYAnchor constraintGreaterThanOrEqualToAnchor:root.topAnchor
-                                                           constant:kXNLoadingBarLineHeight / 2],
-    ({
-      NSLayoutConstraint* seam = [_loadingBar.centerYAnchor
-          constraintEqualToAnchor:_toolbar.bottomAnchor];
-      seam.priority = NSLayoutPriorityDefaultHigh;
-      seam;
-    }),
     [_toolbar.leadingAnchor constraintEqualToAnchor:_web.leadingAnchor],
     [_toolbar.trailingAnchor constraintEqualToAnchor:_web.trailingAnchor],
     _toolbarTop,
