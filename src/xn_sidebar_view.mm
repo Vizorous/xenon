@@ -546,12 +546,96 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 // (Figma 1:63). Implements the informal hover-group hook AppKit queries so
 // all three show their glyphs together when the pointer is over any of them.
 @interface XNWindowControlsView : NSView
+// Fullscreen: the system buttons are hidden and Xenon's own are shown.
+- (void)setFullscreenStyle:(BOOL)fullscreen;
 @end
+
+// Fallback traffic light drawn by Xenon: AppKit hides the standalone system
+// buttons in a fullscreen window, so fullscreen uses these instead.
+@interface XNFallbackLightButton : NSButton
+@property(nonatomic) NSInteger kind;  // NSWindowButton.
+@property(nonatomic) BOOL groupHover;
+@end
+
+@implementation XNFallbackLightButton
+- (instancetype)initWithKind:(NSInteger)kind {
+  if ((self = [super initWithFrame:NSMakeRect(0, 0, 12, 12)])) {
+    _kind = kind;
+    self.bordered = NO;
+    self.title = @"";
+    self.focusRingType = NSFocusRingTypeNone;
+    self.refusesFirstResponder = YES;
+  }
+  return self;
+}
+- (BOOL)isFlipped {
+  return YES;
+}
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  return YES;
+}
+- (void)setGroupHover:(BOOL)hover {
+  _groupHover = hover;
+  self.needsDisplay = YES;
+}
+- (void)drawRect:(NSRect)dirty {
+  NSColor* fill = _kind == NSWindowCloseButton
+                      ? [NSColor colorWithSRGBRed:1 green:0.37 blue:0.34 alpha:1]
+                  : _kind == NSWindowMiniaturizeButton
+                      ? [NSColor colorWithSRGBRed:1 green:0.74 blue:0.18 alpha:1]
+                      : [NSColor colorWithSRGBRed:0.16 green:0.79 blue:0.25 alpha:1];
+  NSRect r = NSInsetRect(self.bounds, 0.5, 0.5);
+  [fill setFill];
+  [[NSBezierPath bezierPathWithOvalInRect:r] fill];
+  [[NSColor colorWithWhite:0 alpha:0.2] setStroke];
+  [[NSBezierPath bezierPathWithOvalInRect:r] stroke];
+  if (!_groupHover) {
+    return;
+  }
+  [[NSColor colorWithWhite:0 alpha:0.55] setStroke];
+  NSBezierPath* g = [NSBezierPath bezierPath];
+  g.lineWidth = 1.2;
+  g.lineCapStyle = NSLineCapStyleRound;
+  CGFloat cx = NSMidX(self.bounds), cy = NSMidY(self.bounds);
+  if (_kind == NSWindowCloseButton) {
+    [g moveToPoint:NSMakePoint(cx - 2.2, cy - 2.2)];
+    [g lineToPoint:NSMakePoint(cx + 2.2, cy + 2.2)];
+    [g moveToPoint:NSMakePoint(cx + 2.2, cy - 2.2)];
+    [g lineToPoint:NSMakePoint(cx - 2.2, cy + 2.2)];
+  } else if (_kind == NSWindowMiniaturizeButton) {
+    [g moveToPoint:NSMakePoint(cx - 2.6, cy)];
+    [g lineToPoint:NSMakePoint(cx + 2.6, cy)];
+  } else {
+    // Exit fullscreen: two inward arrows.
+    [g moveToPoint:NSMakePoint(cx - 2.5, cy - 0.5)];
+    [g lineToPoint:NSMakePoint(cx - 0.5, cy - 0.5)];
+    [g lineToPoint:NSMakePoint(cx - 0.5, cy - 2.5)];
+    [g moveToPoint:NSMakePoint(cx + 2.5, cy + 0.5)];
+    [g lineToPoint:NSMakePoint(cx + 0.5, cy + 0.5)];
+    [g lineToPoint:NSMakePoint(cx + 0.5, cy + 2.5)];
+  }
+  [g stroke];
+}
+@end
+
+@interface XNFullscreenLightsView : NSView
+@end
+@implementation XNFullscreenLightsView
+- (BOOL)isFlipped {
+  return YES;
+}
+- (BOOL)mouseDownCanMoveWindow {
+  return YES;
+}
+@end
+
 
 @implementation XNWindowControlsView {
   NSTrackingArea* _area;
   BOOL _mouseInside;
   NSArray<NSButton*>* _buttons;
+  XNFullscreenLightsView* _fsLights;
+  NSArray<XNFallbackLightButton*>* _fsButtons;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -574,8 +658,52 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
       }
     }
     _buttons = buttons;
+    _fsLights = [[XNFullscreenLightsView alloc] initWithFrame:NSMakeRect(0, 0, 66, 18)];
+    _fsLights.hidden = YES;
+    NSMutableArray* fs = [NSMutableArray array];
+    NSInteger i = 0;
+    for (NSNumber* kind in @[
+           @(NSWindowCloseButton), @(NSWindowMiniaturizeButton),
+           @(NSWindowZoomButton)
+         ]) {
+      XNFallbackLightButton* b =
+          [[XNFallbackLightButton alloc] initWithKind:kind.integerValue];
+      b.frame = NSMakeRect(6 + 20 * i++, 0, 12, 12);
+      b.target = self;
+      b.action = @selector(fallbackClicked:);
+      [_fsLights addSubview:b];
+      [fs addObject:b];
+    }
+    _fsButtons = fs;
+    [self addSubview:_fsLights];
   }
   return self;
+}
+
+- (void)setFullscreenStyle:(BOOL)fullscreen {
+  _fsLights.hidden = !fullscreen;
+  _fsLights.alphaValue = 1;
+  for (NSButton* b in _buttons) {
+    b.hidden = fullscreen;
+  }
+  for (XNFallbackLightButton* b in _fsButtons) {
+    b.hidden = NO;
+    b.alphaValue = 1;
+  }
+}
+
+- (void)fallbackClicked:(XNFallbackLightButton*)sender {
+  NSWindow* w = self.window;
+  if (sender.kind == NSWindowCloseButton) {
+    [w performClose:sender];
+  } else if (sender.kind == NSWindowMiniaturizeButton) {
+    // A fullscreen window cannot miniaturize directly: leave fullscreen first.
+    if (w.styleMask & NSWindowStyleMaskFullScreen) {
+      [w toggleFullScreen:sender];
+    }
+  } else {
+    [w toggleFullScreen:sender];  // Green exits fullscreen.
+  }
 }
 
 - (BOOL)isFlipped {
@@ -588,6 +716,7 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 
 - (void)layout {
   [super layout];
+  _fsLights.frame = self.bounds;
   // Figma: 12pt circles at x = 6, 26, 46 (8pt gap), top-aligned in an 18pt
   // row. The system buttons carry a little padding around the circle.
   CGFloat x = 6;
@@ -617,6 +746,9 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   _mouseInside = inside;
   for (NSButton* b in _buttons) {
     b.needsDisplay = YES;
+  }
+  for (XNFallbackLightButton* b in _fsButtons) {
+    b.groupHover = inside;
   }
 }
 
@@ -925,6 +1057,7 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 #pragma mark - XNSidebarView
 
 @implementation XNSidebarView {
+  XNWindowControlsView* _windowControls;
   XNGlassView* _glass;
   XNBoxView* _content;
   NSStackView* _stack;
@@ -1094,8 +1227,13 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
       .active = YES;
 }
 
+- (void)setFullscreenTrafficLights:(BOOL)fullscreen {
+  [_windowControls setFullscreenStyle:fullscreen];
+}
+
 - (void)buildWindowControls {
   XNWindowControlsView* controls = [[XNWindowControlsView alloc] init];
+  _windowControls = controls;
   NSView* row = [[NSView alloc] init];
   row.translatesAutoresizingMaskIntoConstraints = NO;
   [row addSubview:controls];

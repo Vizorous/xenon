@@ -108,6 +108,12 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // sidebar in; leaving it hides it after 0.3s. Tracking areas call this;
 // tests inject XNBoxView.testPointerLocationInWindow.
 - (void)updatePeekFromPointer;
+// The pointer watch (local mouse monitor + 10Hz timer) runs only while
+// peeking or while the strip is revealed; a tick re-evaluates both.
+@property(nonatomic, readonly, getter=isPointerWatchActive) BOOL pointerWatchActive;
+- (void)tickPointerWatch;
+// Tests: behaves as browser fullscreen without a real fullscreen Space.
+- (void)setTreatAsWindowFullscreenForTesting:(BOOL)fullscreen;
 
 #pragma mark Fullscreen
 @property(nonatomic, readonly) XNChromeMode chromeMode;

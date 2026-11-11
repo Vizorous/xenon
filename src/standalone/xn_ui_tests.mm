@@ -1705,6 +1705,85 @@ NSString* GlassDescription(XNSidebarView* sidebar) {
                                     sidebar.layer.shadowOpacity];
 }
 
+// Peek robustness: the pointer watch (timer tick) hides a peek / reveal even
+// without tracking-area exits; fullscreen shows exactly one set of lights.
+NSArray<NSButton*>* FullscreenLights(XNSidebarView* sidebar) {
+  NSMutableArray* out = [NSMutableArray array];
+  for (NSButton* b in ViewsOfClass(sidebar, NSButton.class)) {
+    if ([b.superview.className isEqualToString:@"XNFullscreenLightsView"]) {
+      [out addObject:b];
+    }
+  }
+  return out;
+}
+
+void TestPeekWatchAndFullscreenLights(void) {
+  Note(@"scenario: pointer watch hides peek / reveal; fullscreen traffic lights");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  [c toggleSidebar:nil];
+  Spin(0.4);
+  Layout(w);
+  Check(!c.pointerWatchActive, @"watch idle while not peeking");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Check(c.sidebarPeeking && c.pointerWatchActive, @"peek starts the pointer watch");
+  Spin(0.4);
+  Layout(w);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(120, 400);
+  [c tickPointerWatch];
+  Check(c.sidebarPeeking, @"tick with pointer over the sidebar keeps the peek");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NSWidth(w.contentView.bounds) / 2, 400);
+  [c tickPointerWatch];
+  Check(!c.sidebarPeeking && !c.pointerWatchActive,
+        @"tick with pointer at the centre hides the peek and stops the watch");
+  Spin(0.4);
+
+  // Simulated browser fullscreen (no real Space switch).
+  [c setTreatAsWindowFullscreenForTesting:YES];
+  Layout(w);
+  Check(c.chromeMode == XNChromeModeBrowserFullscreen, @"simulated fullscreen mode");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Spin(0.4);
+  Layout(w);
+  Check(c.sidebarPeeking, @"fullscreen: left edge peeks");
+  NSArray<NSButton*>* fs = FullscreenLights(c.sidebar);
+  Check(fs.count == 3, @"fullscreen: sidebar has its own 3 lights");
+  BOOL fsVisible = fs.count == 3;
+  for (NSButton* b in fs) {
+    fsVisible = fsVisible && !b.hidden && !b.hiddenOrHasHiddenAncestor && b.alphaValue == 1.0;
+  }
+  Check(fsVisible, @"fullscreen peek: sidebar lights visible, alpha 1");
+  BOOL sysHidden = YES;
+  for (NSButton* b in SidebarTrafficLights(c.sidebar)) sysHidden = sysHidden && b.hiddenOrHasHiddenAncestor;
+  for (NSButton* b in c.titlebarButtons) sysHidden = sysHidden && b.hidden;
+  Check(sysHidden, @"fullscreen: system buttons hidden, exactly one set visible");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NSWidth(w.contentView.bounds) / 2, 400);
+  [c tickPointerWatch];
+  Check(!c.sidebarPeeking, @"fullscreen: tick at the centre hides the peek");
+
+  // Top strip reveal.
+  XNBoxView.testPointerLocationInWindow =
+      NSMakePoint(400, NSHeight(w.contentView.bounds) - 1);
+  [c updateToolbarRevealFromPointer];
+  Check(c.toolbarRevealed && c.pointerWatchActive, @"top edge reveals and starts the watch");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(400, 200);
+  [c tickPointerWatch];
+  Spin(0.6);
+  Check(!c.toolbarRevealed && !c.pointerWatchActive, @"tick away conceals the strip and stops the watch");
+
+  [c setTreatAsWindowFullscreenForTesting:NO];
+  Layout(w);
+  Check(c.chromeMode == XNChromeModeNormal, @"left simulated fullscreen");
+  Check(LightsVisible(c.sidebar), @"windowed again: system lights visible");
+  BOOL fsHidden = YES;
+  for (NSButton* b in FullscreenLights(c.sidebar)) fsHidden = fsHidden && b.hiddenOrHasHiddenAncestor;
+  Check(fsHidden, @"windowed: fullscreen lights hidden");
+  Dispose(c);
+}
+
 void TestSidebarToggleAndPeek(void) {
   Note(@"scenario: sidebar toggle button / floating toggle / peek");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
@@ -2863,6 +2942,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSelectionInPlace);
   XN_RUN(TestRowWidths);
   XN_RUN(TestSidebarToggleAndPeek);
+  XN_RUN(TestPeekWatchAndFullscreenLights);
   XN_RUN(TestSpaceSwipe);
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragSpaces);

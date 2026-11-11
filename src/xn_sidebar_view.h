@@ -49,6 +49,9 @@ extern const CGFloat kXNSidebarWidth;  // 248
 @property(nonatomic, readonly) NSView* spaceHeader;
 // The "sidebar.left" button in the traffic-lights row.
 @property(nonatomic, readonly) NSView* toggleButton;
+// Fullscreen: shows Xenon's own traffic lights instead of the system ones
+// (AppKit hides those in a fullscreen window); exactly one set is visible.
+- (void)setFullscreenTrafficLights:(BOOL)fullscreen;
 // Fired by |toggleButton|. The window controller sets it: attached to a
 // Chromium window, the window's windowController is not Xenon's.
 @property(nonatomic, copy, nullable) void (^onToggleSidebar)(void);

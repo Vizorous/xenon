@@ -389,6 +389,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   CGFloat _menuBarFraction;     // Fullscreen menu bar reveal, 0...1.
   EventHandlerRef _menuBarHandler;
   NSTimer* _revealPoll;
+  NSTimer* _watchTimer;   // 10Hz, only while peeking or revealed.
+  id _watchMonitor;       // Local mouse-moved / dragged monitor, same span.
   NSLayoutConstraint* _toolbarTop;
   NSLayoutConstraint* _webTopToToolbar;
   NSLayoutConstraint* _webTopToRoot;
@@ -624,6 +626,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [self dismissCommandBar];
   [self dismissBubble];
   [self cancelPeekHide];
+  [self stopPointerWatch];
   [self stopFullscreenTracking];
   _contentFullscreenProvider = nil;
   if (_eventMonitor) {
@@ -1128,6 +1131,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 // sidebar comes back by hovering the left edge (peek) or ⌃⌘S.
 - (void)updateChromeForSidebarState {
   [self setStandardWindowButtonsHidden:YES];
+  // Fullscreen: AppKit hides the sidebar's system buttons, so Xenon's own set
+  // shows (exactly one set) whenever the sidebar is visible.
+  [_sidebar setFullscreenTrafficLights:_mode == XNChromeModeBrowserFullscreen];
   _floatToggle.hidden = YES;
   _hotZone.hidden = _sidebarVisible || _peeking ||
                    _mode == XNChromeModeContentFullscreen;
@@ -1187,6 +1193,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     // Pin the peeking sidebar open: it is already in place; only the web
     // contents make room.
     _peeking = NO;
+    [self updatePointerWatch];
     _sidebarVisible = YES;
     [self setSidebarShadowShown:NO];
     [self updateChromeForSidebarState];
@@ -1207,6 +1214,71 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 #pragma mark Peek
 
+#pragma mark Pointer watch
+
+// While peeking or revealed, tracking-area exits are not reliable (fullscreen,
+// pointer leaving fast, other spaces): a local mouse-moved / dragged monitor
+// and a 10Hz timer both re-read the pointer and hide when it left the region.
+- (void)startPointerWatch {
+  NSWindow* window = self.window;
+  if (!_watchMonitor) {
+    window.acceptsMouseMovedEvents = YES;
+    __weak XNBrowserWindowController* weakSelf = self;
+    _watchMonitor = [NSEvent
+        addLocalMonitorForEventsMatchingMask:NSEventMaskMouseMoved |
+                                             NSEventMaskLeftMouseDragged |
+                                             NSEventMaskRightMouseDragged
+                                     handler:^NSEvent*(NSEvent* event) {
+                                       [weakSelf tickPointerWatch];
+                                       return event;
+                                     }];
+  }
+  if (!_watchTimer) {
+    __weak XNBrowserWindowController* weakSelf = self;
+    _watchTimer = [NSTimer scheduledTimerWithTimeInterval:0.1
+                                                  repeats:YES
+                                                    block:^(NSTimer* timer) {
+                                                      [weakSelf tickPointerWatch];
+                                                    }];
+  }
+}
+
+- (void)stopPointerWatch {
+  [_watchTimer invalidate];
+  _watchTimer = nil;
+  if (_watchMonitor) {
+    [NSEvent removeMonitor:_watchMonitor];
+    _watchMonitor = nil;
+  }
+}
+
+- (void)updatePointerWatch {
+  if (_peeking || _toolbarRevealed) {
+    [self startPointerWatch];
+  } else {
+    [self stopPointerWatch];
+  }
+}
+
+- (BOOL)isPointerWatchActive {
+  return _watchTimer != nil;
+}
+
+- (void)tickPointerWatch {
+  if (_peeking) {
+    [self updatePeekFromPointer];
+  }
+  if (_toolbarRevealed) {
+    [self updateToolbarRevealFromPointer];
+  }
+  [self updatePointerWatch];
+}
+
+- (void)setTreatAsWindowFullscreenForTesting:(BOOL)fullscreen {
+  _windowFullscreen = fullscreen;
+  [self updateFullscreenState];
+}
+
 - (void)cancelPeekHide {
   if (_hidePending) {
     [NSObject cancelPreviousPerformRequestsWithTarget:self
@@ -1220,10 +1292,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   if (_sidebarVisible || _mode == XNChromeModeContentFullscreen) {
     return;
   }
-  NSWindow* window = self.window;
-  NSPoint p = std::isnan(XNBoxView.testPointerLocationInWindow.x)
-                  ? window.mouseLocationOutsideOfEventStream
-                  : XNBoxView.testPointerLocationInWindow;
+  NSPoint p = [self revealPointer];
   NSView* root = _root;
   NSRect rootRect = [root convertRect:root.bounds toView:nil];
   BOOL inWindow = NSPointInRect(p, rootRect);
@@ -1233,8 +1302,8 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     }
     return;
   }
-  if (_sidebar.tabDragActive) {
-    [self cancelPeekHide];  // Never slide away under a tab drag.
+  if (_sidebar.tabDragActive || NSEvent.pressedMouseButtons != 0) {
+    [self cancelPeekHide];  // Never slide away under a drag.
     return;
   }
   // Peeking: the region is the left strip plus the sidebar itself.
@@ -1256,6 +1325,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   }
   [self cancelPeekHide];
   _peeking = YES;
+  [self startPointerWatch];
   [self setSidebarShadowShown:YES];
   [self updateChromeForSidebarState];
   [self setSidebarLeading:kInset webLeading:_webLeading.constant duration:kSidebarPeekDuration];
@@ -1267,6 +1337,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     return;
   }
   _peeking = NO;
+  [self updatePointerWatch];
   [self updateChromeForSidebarState];
   [self setSidebarLeading:-kXNSidebarWidth
                webLeading:_webLeading.constant
@@ -1459,6 +1530,8 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     _sidebarVisibleBeforeFullscreen = _sidebarVisible;
   }
   _peeking = NO;
+  _toolbarRevealed = NO;
+  [self updatePointerWatch];
   _sidebarVisible = fullscreen ? NO : _sidebarVisibleBeforeFullscreen;
   _sidebarShadow.alphaValue = 0;
   _toolbarRevealed = NO;
@@ -1590,9 +1663,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 }
 
 - (NSPoint)revealPointer {
-  return std::isnan(XNBoxView.testPointerLocationInWindow.x)
-             ? self.window.mouseLocationOutsideOfEventStream
-             : XNBoxView.testPointerLocationInWindow;
+  if (!std::isnan(XNBoxView.testPointerLocationInWindow.x)) {
+    return XNBoxView.testPointerLocationInWindow;
+  }
+  return [self.window convertPointFromScreen:NSEvent.mouseLocation];
 }
 
 // The revealed strip stays while the pointer is over the menu bar + strip
@@ -1664,6 +1738,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     return;
   }
   _toolbarRevealed = revealed;
+  [self updatePointerWatch];
   [self cancelConceal];
   [self animateToolbarTop:revealed ? [self revealedToolbarTop]
                                    : [self concealedToolbarTop]
