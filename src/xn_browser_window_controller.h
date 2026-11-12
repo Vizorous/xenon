@@ -27,6 +27,9 @@ NS_ASSUME_NONNULL_BEGIN
 @class XNSidebarView;
 @class XNToolbarBubbleView;
 @class XNLoadingBarView;
+@class XNFindBarView;
+@class XNPermissionPrompt;
+@class XNPermissionPromptView;
 
 // The browser window: offers scroll events over the sidebar to the space
 // swipe recogniser before AppKit routes them (NSScrollView stops scrolling
@@ -171,6 +174,31 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 - (void)closeOtherTabsInSpace;
 // A private window (incognito / guest model): dark, violet-tinted glass.
 @property(nonatomic, readonly, getter=isPrivateWindow) BOOL privateWindow;
+
+#pragma mark Find bar
+// The find bar capsule (top-right of the page, under the strip), created on
+// first use; nil before. Driven by the Chromium bridge's FindBar (or by a mock
+// in the standalone app).
+@property(nonatomic, readonly, nullable) XNFindBarView* findBarView;
+@property(nonatomic, readonly, getter=isFindBarVisible) BOOL findBarVisible;
+- (XNFindBarView*)showFindBarAnimated:(BOOL)animated;
+- (void)hideFindBarAnimated:(BOOL)animated;
+// Moves the capsule left, away from the active match (|rect|: the match in
+// the page's own coordinates, top left origin; empty = none).
+- (void)setFindBarAvoidRect:(NSRect)rect;
+
+#pragma mark Permission prompt
+// Shows |prompt|: a glass popover under the lock, or (quiet) only a chip in
+// the strip whose click opens it. Replaces the previous one; callbacks run
+// only for user action, never for -hidePermissionPrompt.
+- (void)showPermissionPrompt:(XNPermissionPrompt*)prompt;
+- (void)hidePermissionPrompt;
+// Re-anchors the popover under the lock (window resized, fullscreen).
+- (void)repositionPermissionPrompt;
+@property(nonatomic, readonly, nullable) XNPermissionPromptView* permissionPromptView;
+@property(nonatomic, readonly, nullable) XNPermissionPrompt* permissionPrompt;
+// Opens the popover of a quiet prompt (the chip does this when clicked).
+- (void)openPermissionBubble;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -23,6 +23,8 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_find_bar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
@@ -4173,6 +4175,255 @@ void TestNoNeedlessRedrawOrLayout(void) {
   Dispose(c);
 }
 
+// As NSApplication does: key equivalents first, then the window's sendEvent.
+void KeyPressWithFlags(NSWindow* w, NSString* chars, unsigned short keyCode,
+                       NSEventModifierFlags flags) {
+  for (NSEventType type : {NSEventTypeKeyDown, NSEventTypeKeyUp}) {
+    NSEvent* e = [NSEvent keyEventWithType:type
+                                  location:NSZeroPoint
+                             modifierFlags:flags
+                                 timestamp:NSProcessInfo.processInfo.systemUptime
+                              windowNumber:w.windowNumber
+                                   context:nil
+                                characters:chars
+               charactersIgnoringModifiers:chars
+                                 isARepeat:NO
+                                   keyCode:keyCode];
+    if (type == NSEventTypeKeyDown && [w performKeyEquivalent:e]) {
+      continue;
+    }
+    [w sendEvent:e];
+  }
+}
+
+// The find bar capsule (mock of what the Chromium bridge's FindBar drives):
+// top right of the page under the strip, above the sidebar, field focus,
+// typing / Enter / Shift+Enter / arrows / X / Esc callbacks, the "n of m"
+// count states, accessibility labels, hide.
+void TestFindBar(void) {
+  Note(@"scenario: find bar");
+  XNBrowserWindowController* c = MakeBrowser([XNBrowserModel sampleModel]);
+  NSWindow* w = c.window;
+  Check(!c.findBarVisible && c.findBarView == nil, @"find bar: not created until used");
+
+  XNFindBarView* bar = [c showFindBarAnimated:NO];
+  Layout(w);
+  Check(c.findBarVisible && bar.superview != nil && !bar.hidden, @"find bar: shown");
+  NSRect barRect = [bar convertRect:bar.bounds toView:nil];
+  NSRect toolbarRect = [c.toolbar convertRect:c.toolbar.bounds toView:nil];
+  NSRect webRect = [c.webContentsContainer convertRect:c.webContentsContainer.bounds
+                                                toView:nil];
+  Check(NSContainsRect(w.contentView.bounds, barRect), @"find bar: inside the window");
+  // Window coordinates: y up, so "below the strip" = maxY of the bar <= minY of the strip.
+  Check(NSMaxY(barRect) <= NSMinY(toolbarRect) + 0.5,
+        [NSString stringWithFormat:@"find bar: below the toolbar strip (%@ vs %@)",
+                                   NSStringFromRect(barRect), NSStringFromRect(toolbarRect)]);
+  Check(NSMaxX(barRect) <= NSMaxX(webRect) - 10 && NSMaxX(barRect) >= NSMaxX(webRect) - 20,
+        @"find bar: top right of the page area");
+  Check(!NSIntersectsRect(barRect, [c.sidebar convertRect:c.sidebar.bounds toView:nil]),
+        @"find bar: clear of the docked sidebar");
+  Check(fabs(NSWidth(barRect) - [XNFindBarView preferredSize].width) < 0.5 &&
+            fabs(NSHeight(barRect) - [XNFindBarView preferredSize].height) < 0.5,
+        @"find bar: capsule size");
+  NSArray<NSView*>* subs = bar.superview.subviews;
+  Check([subs indexOfObject:bar] > [subs indexOfObject:c.sidebar],
+        @"find bar: above the sidebar (a peeking sidebar never covers it)");
+
+  NSMutableArray<NSString*>* typed = [NSMutableArray array];
+  NSMutableArray<NSNumber*>* nexts = [NSMutableArray array];
+  __block int closes = 0;
+  bar.onTextChange = ^(NSString* text) {
+    [typed addObject:text];
+  };
+  bar.onNext = ^(BOOL forward) {
+    [nexts addObject:@(forward)];
+  };
+  bar.onClose = ^{
+    ++closes;
+  };
+
+  [bar focusField];
+  Check(bar.fieldFocused && w.firstResponder != nil, @"find bar: focusField focuses the text field");
+  TypeString(w, @"alpha");
+  Check([bar.text isEqualToString:@"alpha"] && typed.count == 5 &&
+            [typed.lastObject isEqualToString:@"alpha"],
+        [NSString stringWithFormat:@"find bar: typing searches per key (%@)", typed]);
+  Check([bar.countText isEqualToString:@""], @"find bar: no count before results");
+
+  [bar setActiveOrdinal:2 total:5];
+  Check([bar.countText isEqualToString:@"2 of 5"] && bar.nextButton.enabled &&
+            bar.previousButton.enabled,
+        @"find bar: count '2 of 5', arrows enabled");
+  [bar setActiveOrdinal:0 total:0];
+  Check([bar.countText isEqualToString:@"No results"] && !bar.nextButton.enabled &&
+            !bar.previousButton.enabled,
+        @"find bar: 'No results', arrows disabled");
+  [bar setActiveOrdinal:-1 total:-1];
+  Check([bar.countText isEqualToString:@""], @"find bar: count cleared");
+  [bar setActiveOrdinal:1 total:3];
+
+  [nexts removeAllObjects];
+  KeyPress(w, @"\r", 36);
+  Check(nexts.count == 1 && [nexts[0] boolValue], @"find bar: Enter = next");
+  KeyPressWithFlags(w, @"\r", 36, NSEventModifierFlagShift);
+  Check(nexts.count == 2 && ![nexts[1] boolValue],
+        [NSString stringWithFormat:@"find bar: Shift+Enter = previous (%@)", nexts]);
+  Click(bar.nextButton);
+  Click(bar.previousButton);
+  Check(nexts.count == 4 && [nexts[2] boolValue] && ![nexts[3] boolValue],
+        @"find bar: arrow buttons = next / previous");
+  Click(bar.closeButton);
+  Check(closes == 1, @"find bar: X closes");
+  KeyPress(w, @"\e", 53);
+  Check(closes == 2, @"find bar: Esc closes");
+  bar.text = @"set from outside";
+  Check([bar.text isEqualToString:@"set from outside"] && typed.count == 5,
+        @"find bar: -setText: does not search");
+
+  Check([bar.closeButton.accessibilityLabel isEqualToString:@"Close find bar"] &&
+            [bar.nextButton.accessibilityLabel isEqualToString:@"Next match"] &&
+            [bar.previousButton.accessibilityLabel isEqualToString:@"Previous match"] &&
+            [bar.textField.accessibilityLabel isEqualToString:@"Find in page"] &&
+            bar.accessibilityLabel.length > 0,
+        @"find bar: accessibility labels on field and buttons");
+
+  bar.text = @"alpha";
+  [bar setActiveOrdinal:2 total:7];
+  Layout(w);
+  Snapshot(w, @"find-bar", nil);
+
+  [c hideFindBarAnimated:NO];
+  Check(!c.findBarVisible && !bar.fieldFocused, @"find bar: hidden, field unfocused");
+  [c showFindBarAnimated:NO];
+  Check(c.findBarVisible && c.findBarView == bar, @"find bar: shown again (same view)");
+
+  // Moves left of the active match when that overlaps it.
+  NSRect before = [bar convertRect:bar.bounds toView:nil];
+  const CGFloat pageWidth = NSWidth(c.webContentsContainer.frame);
+  [c setFindBarAvoidRect:NSMakeRect(pageWidth - 200, 5, 60, 20)];
+  Layout(w);
+  NSRect after = [bar convertRect:bar.bounds toView:nil];
+  Check(NSMaxX(after) < NSMinX(before) + NSWidth(before) - 100,
+        @"find bar: moves left of a match under it");
+  [c setFindBarAvoidRect:NSZeroRect];
+  Layout(w);
+  Check(fabs(NSMaxX([bar convertRect:bar.bounds toView:nil]) - NSMaxX(before)) < 0.5,
+        @"find bar: back to the corner");
+  Dispose(c);
+}
+
+// The permission prompt popover and the quiet chip (mock of what the bridge's
+// PermissionPrompt drives): anchored under the lock, buttons / Esc callbacks,
+// chip in the strip for quiet requests, hide without callbacks.
+XNPermissionPrompt* MakePrompt(BOOL quiet, BOOL once, int* counts) {
+  XNPermissionPrompt* p = [[XNPermissionPrompt alloc] init];
+  p.origin = @"example.com";
+  p.title = @"example.com wants to";
+  p.lines = @[
+    [XNPermissionLine lineWithSymbol:@"video" text:@"Use your camera"],
+    [XNPermissionLine lineWithSymbol:@"mic" text:@"Use your microphone"],
+  ];
+  p.allowTitle = once ? @"Allow while visiting the site" : @"Allow";
+  p.allowOnceTitle = once ? @"Allow this time" : nil;
+  p.blockTitle = once ? @"Never allow" : @"Block";
+  p.quiet = quiet;
+  p.chipText = @"Notifications blocked";
+  p.chipSymbol = @"bell.slash";
+  p.onAllow = ^{ ++counts[0]; };
+  p.onAllowOnce = ^{ ++counts[1]; };
+  p.onBlock = ^{ ++counts[2]; };
+  p.onDismiss = ^{ ++counts[3]; };
+  return p;
+}
+
+void TestPermissionPrompt(void) {
+  Note(@"scenario: permission prompt");
+  XNBrowserWindowController* c = MakeBrowser([XNBrowserModel sampleModel]);
+  NSWindow* w = c.window;
+  int counts[4] = {0, 0, 0, 0};
+  Check(c.permissionPromptView == nil && c.toolbar.omnibox.permissionChip.hidden,
+        @"permission: nothing shown at start");
+
+  [c showPermissionPrompt:MakePrompt(NO, YES, counts)];
+  Layout(w);
+  XNPermissionPromptView* view = c.permissionPromptView;
+  Check(view != nil && view.superview != nil, @"permission: popover shown for a loud prompt");
+  Check(c.toolbar.omnibox.permissionChip.hidden, @"permission: no chip for a loud prompt");
+  NSRect rect = [view convertRect:view.bounds toView:nil];
+  NSRect lock = [c.toolbar.omnibox.securityButton convertRect:c.toolbar.omnibox.securityButton.bounds
+                                                       toView:nil];
+  NSRect toolbarRect = [c.toolbar convertRect:c.toolbar.bounds toView:nil];
+  Check(NSContainsRect(w.contentView.bounds, rect), @"permission: popover inside the window");
+  Check(NSMaxY(rect) <= NSMinY(lock) + 0.5,
+        [NSString stringWithFormat:@"permission: popover below the lock (%@ vs %@)",
+                                   NSStringFromRect(rect), NSStringFromRect(lock)]);
+  Check(NSMinX(rect) <= NSMinX(lock) + 0.5 && NSMaxX(rect) >= NSMinX(lock),
+        @"permission: popover horizontally at the lock");
+  Check(NSMaxY(rect) <= NSMinY(toolbarRect) + 10, @"permission: popover hangs from the strip, not over it");
+  Check([view.titleLabel.stringValue isEqualToString:@"example.com wants to"] &&
+            view.lineLabels.count == 2 &&
+            [view.lineLabels[0].stringValue isEqualToString:@"Use your camera"],
+        @"permission: origin title and one line per permission");
+  Check(view.allowOnceButton != nil &&
+            [view.allowOnceButton.title isEqualToString:@"Allow this time"] &&
+            [view.blockButton.title isEqualToString:@"Never allow"],
+        @"permission: Allow / Allow this time / Block buttons");
+  Check(view.window.firstResponder == view.allowButton, @"permission: keyboard focus on the first button");
+  Check(view.accessibilityLabel.length > 0 && view.closeButton.accessibilityLabel.length > 0,
+        @"permission: accessibility labels");
+  Snapshot(w, @"permission-prompt", nil);
+
+  Click(view.allowButton);
+  Click(view.allowOnceButton);
+  Click(view.blockButton);
+  Click(view.closeButton);
+  Check(counts[0] == 1 && counts[1] == 1 && counts[2] == 1 && counts[3] == 1,
+        [NSString stringWithFormat:@"permission: each button runs its callback (%d %d %d %d)",
+                                   counts[0], counts[1], counts[2], counts[3]]);
+  KeyPress(w, @"\e", 53);
+  Check(counts[3] == 2, @"permission: Esc dismisses");
+
+  [c hidePermissionPrompt];
+  Layout(w);
+  Check(c.permissionPromptView == nil && c.permissionPrompt == nil &&
+            counts[0] == 1 && counts[3] == 2,
+        @"permission: hide removes the popover without callbacks");
+
+  // Two-button prompt (no "Allow this time").
+  [c showPermissionPrompt:MakePrompt(NO, NO, counts)];
+  Layout(w);
+  Check(c.permissionPromptView.allowOnceButton == nil &&
+            [c.permissionPromptView.allowButton.title isEqualToString:@"Allow"],
+        @"permission: no 'Allow this time' when unsupported");
+  [c hidePermissionPrompt];
+
+  // Quiet: only the chip; its click opens the popover, again closes it.
+  [c showPermissionPrompt:MakePrompt(YES, NO, counts)];
+  Layout(w);
+  NSButton* chip = c.toolbar.omnibox.permissionChip;
+  Check(c.permissionPromptView == nil && !chip.hidden &&
+            [chip.accessibilityLabel isEqualToString:@"Notifications blocked"],
+        @"permission: quiet prompt shows only the chip");
+  NSRect chipRect = [chip convertRect:chip.bounds toView:nil];
+  NSRect omnibox = [c.toolbar.omnibox convertRect:c.toolbar.omnibox.bounds toView:nil];
+  Check(NSContainsRect(omnibox, chipRect) && NSMinX(chipRect) >= NSMaxX(lock) - 1 &&
+            NSWidth(chipRect) > 40,
+        [NSString stringWithFormat:@"permission: chip in the omnibox right of the lock (%@)",
+                                   NSStringFromRect(chipRect)]);
+  Snapshot(w, @"permission-chip", nil);
+  Click(chip);
+  Check(c.permissionPromptView != nil, @"permission: chip click opens the popover");
+  NSRect chipPop = [c.permissionPromptView convertRect:c.permissionPromptView.bounds toView:nil];
+  Check(NSMinX(chipPop) <= NSMinX(chipRect) && NSMaxY(chipPop) <= NSMinY(chipRect) + 0.5,
+        @"permission: popover below the chip");
+  Click(chip);
+  Check(c.permissionPromptView == nil && !chip.hidden, @"permission: chip click again closes it");
+  [c hidePermissionPrompt];
+  Layout(w);
+  Check(chip.hidden, @"permission: hide removes the chip");
+  Dispose(c);
+}
+
 }  // namespace
 
 
@@ -4228,6 +4479,8 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPlaceholderCacheAndChurn);
   XN_RUN(TestCoalescedReloads);
   XN_RUN(TestNoNeedlessRedrawOrLayout);
+  XN_RUN(TestFindBar);
+  XN_RUN(TestPermissionPrompt);
 #undef XN_RUN
   printf("# %d assertions, %d failed\n", gCount, gFailures);
   fflush(stdout);

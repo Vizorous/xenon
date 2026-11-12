@@ -14,6 +14,8 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_find_bar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_mock_page_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
@@ -26,6 +28,7 @@ namespace {
 // them. Corner radius is the window's (read at runtime) minus the inset, so
 // the corners are concentric with the window's.
 constexpr CGFloat kInset = 8;  // == kXNChromeInset.
+constexpr CGFloat kFindBarMargin = 14;  // Find bar to the page's right edge.
 constexpr CGFloat kMinChromeRadius = 4;
 constexpr CGFloat kHotZoneWidth = 8;
 constexpr NSTimeInterval kSidebarToggleDuration = 0.2;
@@ -374,6 +377,12 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   BOOL _peeking;
   BOOL _hidePending;
   XNBubbleOverlayView* _overlay;
+  XNFindBarView* _findBar;
+  NSLayoutConstraint* _findBarTrailing;
+  XNPermissionPrompt* _permissionPrompt;
+  XNPermissionPromptView* _permissionBubble;
+  NSLayoutConstraint* _permissionTop;
+  NSLayoutConstraint* _permissionLeading;
   XNCommandBar* _commandBar;
   XNSidebarShadowView* _sidebarShadow;
   // The real titlebar traffic lights, captured before the sidebar adds its
@@ -653,6 +662,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   }
   [self dismissCommandBar];
   [self dismissBubble];
+  [self hidePermissionPrompt];
+  [_findBar removeFromSuperview];
+  _findBar = nil;
   [self cancelPeekHide];
   [self stopPointerWatch];
   [self stopFullscreenTracking];
@@ -685,6 +697,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 // Attached mode: keeps the backdrop hole on the web contents and tells the
 // host when the web contents area moved.
 - (void)rootDidLayout {
+  [self repositionPermissionPrompt];
   _backdropHole.holeRect = _web.frame;
   _backdropHole.holeRadius = self.contentsCornerRadius;
   // Chromium may show its titlebar buttons again (fullscreen, frame updates).
@@ -1664,6 +1677,195 @@ static NSRect ScreenRectOf(NSView* view) {
   [self dismissBubble];
 }
 
+#pragma mark Find bar
+
+- (XNFindBarView*)findBarView {
+  return _findBar;
+}
+
+- (BOOL)isFindBarVisible {
+  return _findBar && !_findBar.hidden;
+}
+
+- (XNFindBarView*)showFindBarAnimated:(BOOL)animated {
+  if (!_findBar) {
+    _findBar = [[XNFindBarView alloc] init];
+    _findBar.hidden = YES;
+    // Above the sidebar (a peeking sidebar never covers it) but below the
+    // command bar and bubbles, which are added later.
+    [_root addSubview:_findBar positioned:NSWindowAbove relativeTo:_sidebar];
+    _findBarTrailing = [_findBar.trailingAnchor
+        constraintEqualToAnchor:_web.trailingAnchor
+                       constant:-kFindBarMargin];
+    XNActivate(@[
+      [_findBar.topAnchor constraintEqualToAnchor:_web.topAnchor constant:10],
+      _findBarTrailing,
+    ]);
+  }
+  if (_findBar.hidden) {
+    _findBar.hidden = NO;
+    if (animated) {
+      _findBar.alphaValue = 0;
+      [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+        context.duration = 0.15;
+        self->_findBar.animator.alphaValue = 1;
+      }];
+    } else {
+      _findBar.alphaValue = 1;
+    }
+    [_root layoutSubtreeIfNeeded];
+  }
+  return _findBar;
+}
+
+- (void)setFindBarAvoidRect:(NSRect)rect {
+  if (!_findBar || !_findBarTrailing) {
+    return;
+  }
+  CGFloat trailing = -kFindBarMargin;
+  if (!NSIsEmptyRect(rect)) {
+    // Where the capsule is by default, in the page's coordinates.
+    const CGFloat width = [XNFindBarView preferredSize].width;
+    const CGFloat height = [XNFindBarView preferredSize].height;
+    const CGFloat page_width = NSWidth(_web.frame);
+    NSRect home = NSMakeRect(page_width - kFindBarMargin - width, 10, width, height);
+    if (NSIntersectsRect(home, rect)) {
+      const CGFloat max_x = NSMinX(rect) - 5;
+      // Not off the page's left edge.
+      if (max_x - width >= 0) {
+        trailing = -(page_width - max_x);
+      }
+    }
+  }
+  XNSetConstantIfChanged(_findBarTrailing, trailing);
+}
+
+- (void)hideFindBarAnimated:(BOOL)animated {
+  if (!self.findBarVisible) {
+    return;
+  }
+  if (_findBar.fieldFocused) {
+    [self.window makeFirstResponder:nil];
+  }
+  XNFindBarView* bar = _findBar;
+  if (!animated) {
+    bar.hidden = YES;
+    return;
+  }
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+    context.duration = 0.12;
+    bar.animator.alphaValue = 0;
+  }
+      completionHandler:^{
+        // Shown again meanwhile: leave it.
+        if (bar.alphaValue == 0) {
+          bar.hidden = YES;
+          bar.alphaValue = 1;
+        }
+      }];
+}
+
+#pragma mark Permission prompt
+
+- (XNPermissionPromptView*)permissionPromptView {
+  return _permissionBubble;
+}
+
+- (XNPermissionPrompt*)permissionPrompt {
+  return _permissionPrompt;
+}
+
+- (void)showPermissionPrompt:(XNPermissionPrompt*)prompt {
+  [self hidePermissionPrompt];
+  _permissionPrompt = prompt;
+  if (prompt.quiet) {
+    __weak XNBrowserWindowController* weakSelf = self;
+    [_toolbar.omnibox setPermissionChipWithSymbol:prompt.chipSymbol
+                                             text:prompt.chipText
+                                          handler:^{
+                                            [weakSelf toggleQuietBubble];
+                                          }];
+    return;
+  }
+  [self openPermissionBubble];
+}
+
+- (void)toggleQuietBubble {
+  if (_permissionBubble) {
+    [self closePermissionBubble];
+  } else {
+    [self openPermissionBubble];
+  }
+}
+
+- (void)openPermissionBubble {
+  if (!_permissionPrompt || _permissionBubble) {
+    return;
+  }
+  _permissionBubble =
+      [[XNPermissionPromptView alloc] initWithPrompt:_permissionPrompt];
+  NSView* root = _root;
+  [root addSubview:_permissionBubble positioned:NSWindowAbove relativeTo:_sidebar];
+  _permissionTop = [_permissionBubble.topAnchor constraintEqualToAnchor:root.topAnchor
+                                                               constant:48];
+  _permissionLeading =
+      [_permissionBubble.leadingAnchor constraintEqualToAnchor:root.leadingAnchor
+                                                      constant:300];
+  XNActivate(@[ _permissionTop, _permissionLeading ]);
+  [self repositionPermissionPrompt];
+  [root layoutSubtreeIfNeeded];
+  _permissionBubble.alphaValue = 0;
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+    context.duration = 0.15;
+    self->_permissionBubble.animator.alphaValue = 1;
+  }];
+  [self.window makeFirstResponder:_permissionBubble.allowButton];
+}
+
+- (void)closePermissionBubble {
+  if (!_permissionBubble) {
+    return;
+  }
+  if (_permissionBubble.window.firstResponder != nil &&
+      [_permissionBubble.window.firstResponder isKindOfClass:NSView.class] &&
+      [(NSView*)_permissionBubble.window.firstResponder
+          isDescendantOf:_permissionBubble]) {
+    [self.window makeFirstResponder:nil];
+  }
+  [_permissionBubble removeFromSuperview];
+  _permissionBubble = nil;
+  _permissionTop = nil;
+  _permissionLeading = nil;
+}
+
+- (void)hidePermissionPrompt {
+  [self closePermissionBubble];
+  [_toolbar.omnibox clearPermissionChip];
+  _permissionPrompt = nil;
+}
+
+- (void)repositionPermissionPrompt {
+  if (!_permissionBubble || !_permissionTop) {
+    return;
+  }
+  NSView* root = _root;
+  NSView* anchor = _toolbar.omnibox.permissionChip.hidden
+                       ? (NSView*)_toolbar.omnibox.securityButton
+                       : (NSView*)_toolbar.omnibox.permissionChip;
+  CGFloat left = 24, top = 48;
+  if (anchor.window && !anchor.hiddenOrHasHiddenAncestor) {
+    NSRect r = [root convertRect:anchor.bounds fromView:anchor];
+    left = NSMinX(r) - 6;
+    top = NSMaxY(r) + 10;
+  }
+  const CGFloat width = NSWidth(_permissionBubble.frame) > 0
+                            ? NSWidth(_permissionBubble.frame)
+                            : 320;
+  left = MAX(8, MIN(left, NSWidth(root.bounds) - width - 8));
+  XNSetConstantIfChanged(_permissionLeading, left);
+  XNSetConstantIfChanged(_permissionTop, top);
+}
+
 #pragma mark Recently Archived
 
 - (void)populateArchivedTabsMenu:(NSMenu*)menu {
@@ -2085,6 +2287,7 @@ static NSRect ScreenRectOf(NSView* view) {
 
 - (void)windowDidResize:(NSNotification*)notification {
   [self syncRootFrame];
+  [self repositionPermissionPrompt];
   if (!_sidebarVisible && !_peeking) {
     [self positionFloatingToggle];
   }

@@ -53,6 +53,21 @@
 #include "components/prefs/pref_service.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "chrome/browser/ui/find_bar/find_bar.h"
+#include "chrome/browser/infobars/simple_alert_infobar_creator.h"
+#include "components/infobars/content/content_infobar_manager.h"
+#include "components/javascript_dialogs/tab_modal_dialog_manager.h"
+#include "components/web_modal/web_contents_modal_dialog_manager.h"
+#include "content/public/browser/host_zoom_map.h"
+#include "chrome/browser/ui/views/infobars/infobar_container_view.h"
+#include "chrome/browser/ui/find_bar/find_bar_controller.h"
+#include "components/content_settings/core/browser/host_content_settings_map.h"
+#include "components/content_settings/core/common/content_settings_types.h"
+#include "components/content_settings/core/common/pref_names.h"
+#include "components/find_in_page/find_tab_helper.h"
+#include "chrome/browser/ui/cocoa/xenon/xn_find_bar_view.h"
+#include "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
@@ -1450,6 +1465,9 @@ void RunAutocompleteScenarios(XenonWindow* xw) {
 
 void RunIncrementalScenarios();
 void RunShortcutScenarios();
+void RunFindBarScenarios();
+void RunPermissionScenarios();
+void RunPromptsScenarios();
 
 void RunSelfTest() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
@@ -1950,6 +1968,8 @@ void RunSelfTest() {
   RunAutocompleteScenarios(xw);
   RunIncrementalScenarios();
   RunShortcutScenarios();
+  RunFindBarScenarios();
+  RunPermissionScenarios();
 
   NSArray* crashes = NewCrashReports();
   Check(crashes.count == 0,
@@ -3622,6 +3642,633 @@ void RunShortcutScenarios() {
   ResetXenon(e);
 }
 
+
+#pragma mark Find bar and permission prompts
+
+NSString* FindPageURL(NSString* name, NSString* body) {
+  return [NSString stringWithFormat:@"data:text/html,<title>%@</title>"
+                                    @"<body%%20style='font-size:28px'>%@",
+                                    name, body];
+}
+
+find_in_page::FindTabHelper* FindHelper(TabStripModel* strip) {
+  return find_in_page::FindTabHelper::FromWebContents(strip->GetActiveWebContents());
+}
+
+NSString* FindCount(XNBrowserWindowController* c) {
+  return c.findBarView.countText ?: @"";
+}
+
+bool WaitCount(XNBrowserWindowController* c, NSString* want) {
+  return WaitFor(^{ return [FindCount(c) isEqualToString:want]; }, 5);
+}
+
+void RunFindBarScenarios() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: native find bar");
+  ResetXenon(e);
+  XNBrowserWindowController* c = e.c;
+  NSWindow* w = c.window;
+  TabStripModel* strip = e.strip;
+  BrowserWindowInterface* b = e.b;
+  // The find pasteboard is global (as in Chromium on macOS): keep the user's.
+  NSPasteboard* find_board = [NSPasteboard pasteboardWithName:NSPasteboardNameFind];
+  NSString* saved_find = [find_board stringForType:NSPasteboardTypeString];
+
+  OpenPage(e, @"FindA", @"white");  // Replaced below: a page with repeated words.
+  [e.model navigateActiveTabTo:FindPageURL(@"FindA", @"foo bar foo baz foo qux foo")];
+  WaitFor(^{ return ActiveTitle(strip) == "FindA" && ActiveDoneLoading(strip); }, 10);
+  Spin(0.3);
+  FindBarController* controller = FindBarController::From(b);
+  Check(!c.findBarVisible, @"find: no bar before Cmd+F");
+
+  Check(PressKey(w, @"f", 3, kCmd), @"find: Cmd+F is handled");
+  XNFindBarView* bar = c.findBarView;
+  Check(bar != nil && c.findBarVisible && bar.fieldFocused,
+        @"find: Cmd+F opens the Xenon find bar with the field focused");
+  Check(controller->HasFindBar() && controller->find_bar()->IsFindBarVisible() &&
+            controller->find_bar()->GetFindBarTesting() != nullptr &&
+            FindHelper(strip)->find_ui_active(),
+        @"find: FindBar / FindTabHelper state follows (visible, ui active)");
+  {
+    NSRect r = RectInWindow(bar);
+    NSRect page = RectInWindow(c.webContentsContainer);
+    NSRect strip_rect = RectInWindow(c.toolbar);
+    NSRect sidebar = RectInWindow(c.sidebar);
+    Check(NSContainsRect(page, r) && NSMaxY(r) <= NSMinY(strip_rect) + 0.5 &&
+              !NSIntersectsRect(r, sidebar) && NSMaxX(r) > NSMaxX(page) - 30,
+          [NSString stringWithFormat:@"find: bar %@ is top right of the page %@, "
+                                     @"under the strip, clear of the sidebar",
+                                     NSStringFromRect(r), NSStringFromRect(page)]);
+  }
+
+  TypeString(w, @"foo");
+  Check(WaitCount(c, @"1 of 4"),
+        [NSString stringWithFormat:@"find: typing 'foo' finds 4 matches, 1 of 4 (%@)",
+                                   FindCount(c)]);
+  Check(FindHelper(strip)->find_result().number_of_matches() == 4 &&
+            FindHelper(strip)->find_result().active_match_ordinal() == 1 &&
+            !FindHelper(strip)->find_result().selection_rect().IsEmpty(),
+        @"find: FindTabHelper result: 4 matches, active 1, active-match rect set");
+  gfx::Rect first_rect = FindHelper(strip)->find_result().selection_rect();
+  Check(controller->find_bar()->GetFindBarTesting()->GetMatchCountText() == u"1 of 4",
+        @"find: FindBarTesting reports the match count text");
+
+  PressKey(w, @"g", 5, kCmd);
+  Check(WaitCount(c, @"2 of 4"), [NSString stringWithFormat:@"find: Cmd+G -> 2 of 4 (%@)", FindCount(c)]);
+  Check(FindHelper(strip)->find_result().selection_rect() != first_rect,
+        @"find: the active-match rect moves with Cmd+G");
+  PressKey(w, @"G", 5, kCmd | kShift);
+  Check(WaitCount(c, @"1 of 4"), [NSString stringWithFormat:@"find: Cmd+Shift+G -> 1 of 4 (%@)", FindCount(c)]);
+  [bar focusField];
+  KeyPress(w, @"\r", 36);
+  Check(WaitCount(c, @"2 of 4"), [NSString stringWithFormat:@"find: Enter -> 2 of 4 (%@)", FindCount(c)]);
+  PressKey(w, @"\r", 36, kShift);
+  Check(WaitCount(c, @"1 of 4"), [NSString stringWithFormat:@"find: Shift+Enter -> 1 of 4 (%@)", FindCount(c)]);
+  [bar.nextButton performClick:nil];
+  Check(WaitCount(c, @"2 of 4"), @"find: the next arrow button -> 2 of 4");
+  [bar.previousButton performClick:nil];
+  Check(WaitCount(c, @"1 of 4"), @"find: the previous arrow button -> 1 of 4");
+
+  // No match.
+  TypeString(w, @"zzz");
+  Check(WaitCount(c, @"No results") && !bar.nextButton.enabled,
+        [NSString stringWithFormat:@"find: 'foozzz' = No results, arrows off (%@)", FindCount(c)]);
+  for (int i = 0; i < 6; ++i) {
+    [FieldEditor(w) deleteBackward:nil];
+  }
+  TypeString(w, @"foo");
+  Check(WaitCount(c, @"1 of 4"),
+        [NSString stringWithFormat:@"find: deleting back to 'foo' finds 4 again (text '%@', count '%@', editor %d)",
+                                   c.findBarView.text, FindCount(c), FieldEditor(w) != nil]);
+  Snapshot(w, @"find-bar-chromium");
+
+  // Per-tab state: another tab has no find bar; coming back restores it.
+  XNTab* tabB = OpenPage(e, @"FindB", @"white");
+  [e.model navigateActiveTabTo:FindPageURL(@"FindB", @"foo foo bar")];
+  WaitFor(^{ return ActiveTitle(strip) == "FindB" && ActiveDoneLoading(strip); }, 10);
+  Spin(0.3);
+  Check(!c.findBarVisible && !controller->find_bar()->IsFindBarVisible(),
+        @"find: switching to another tab hides the bar");
+  Check(PressKey(w, @"f", 3, kCmd) && c.findBarVisible && c.findBarView.fieldFocused,
+        @"find: Cmd+F in the second tab opens it there");
+  TypeString(w, @"bar");
+  Check(WaitCount(c, @"1 of 1"),
+        [NSString stringWithFormat:@"find: second tab searches its own page: 'foobar'... (%@)",
+                                   FindCount(c)]);
+  // Back to the first tab.
+  XNTab* tabA = TabTitled(e.model.currentSpace, @"FindA");
+  [e.model selectTab:tabA];
+  WaitFor(^{ return ActiveTitle(strip) == "FindA"; }, 5);
+  Spin(0.5);
+  Check(c.findBarVisible && FindHelper(strip)->find_ui_active(),
+        @"find: back on the first tab its find bar is shown again");
+  // The find text is global on macOS (find pasteboard), as in Chromium: the
+  // first tab searches the text typed in the second one, and keeps its bar.
+  Check(WaitFor(^{ return [FindCount(c) hasSuffix:@" of 1"]; }, 5) &&
+            [c.findBarView.text isEqualToString:@"bar"] &&
+            FindHelper(strip)->find_text() == u"bar",
+        [NSString stringWithFormat:@"find: first tab's bar shows the shared text and its own "
+                                   @"result (%@ / %@)", c.findBarView.text, FindCount(c)]);
+  [e.model selectTab:tabB];
+  WaitFor(^{ return ActiveTitle(strip) == "FindB"; }, 5);
+  Spin(0.4);
+  Check(c.findBarVisible && FindHelper(strip)->find_ui_active(),
+        @"find: second tab's bar is still its own");
+
+  // Esc closes and clears the highlight; focus goes back to the page.
+  [c.findBarView focusField];
+  KeyPress(w, @"\e", 53);
+  Spin(0.4);
+  Check(!c.findBarVisible && !controller->find_bar()->IsFindBarVisible() &&
+            !FindHelper(strip)->find_ui_active() &&
+            FindHelper(strip)->find_text().empty() &&
+            FindHelper(strip)->find_result().number_of_matches() == -1,
+        @"find: Esc closes the bar and ends the find session (highlight cleared)");
+  Check(!c.findBarView.fieldFocused, @"find: focus left the find field");
+  // The command state follows: Esc-to-close is no longer a find action.
+  Check(PressKey(w, @"f", 3, kCmd) && c.findBarVisible,
+        @"find: Cmd+F opens it again");
+  chrome::ExecuteCommand(b, IDC_CLOSE_FIND_OR_STOP);
+  Spin(0.4);
+  Check(!c.findBarVisible, @"find: IDC_CLOSE_FIND_OR_STOP (Esc with the page focused) closes it");
+  Check(c.findBarView.accessibilityLabel.length > 0 &&
+            c.findBarView.closeButton.accessibilityLabel.length > 0,
+        @"find: accessibility labels");
+
+  if (saved_find) {
+    [find_board clearContents];
+    [find_board setString:saved_find forType:NSPasteboardTypeString];
+  }
+  ResetXenon(e);
+}
+
+NSString* PermissionPageURL() {
+  NSString* path = [NSTemporaryDirectory()
+      stringByAppendingPathComponent:@"xenon-permission-page.html"];
+  NSString* html =
+      @"<!doctype html><title>perm</title><script>"
+      @"function ask(){Notification.requestPermission().then(p=>{"
+      @"document.title='notif:'+p})}"
+      @"function geo(){navigator.geolocation.getCurrentPosition("
+      @"()=>{document.title='geo:ok'},e=>{document.title='geo:err'+e.code})}"
+      @"function status(){navigator.permissions.query({name:'notifications'}).then("
+      @"r=>{document.title='status:'+r.state})}"
+      @"</script><body>permission page";
+  [html writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  return [@"file://" stringByAppendingString:path];
+}
+
+void ResetPermissions(Profile* profile) {
+  HostContentSettingsMap* map = HostContentSettingsMapFactory::GetForProfile(profile);
+  map->ClearSettingsForOneType(ContentSettingsType::NOTIFICATIONS);
+  map->ClearSettingsForOneType(ContentSettingsType::GEOLOCATION);
+}
+
+void RunPermissionScenarios() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: native permission prompts");
+  ResetXenon(e);
+  XNBrowserWindowController* c = e.c;
+  NSWindow* w = c.window;
+  TabStripModel* strip = e.strip;
+  BrowserWindowInterface* b = e.b;
+  Profile* profile = b->GetProfile();
+  ResetPermissions(profile);
+
+  [e.model addNewTabWithURL:PermissionPageURL()];
+  WaitFor(^{ return ActiveTitle(strip) == "perm" && ActiveDoneLoading(strip); }, 10);
+  Spin(0.3);
+  Check(ActiveTitle(strip) == "perm", @"permission: test page loaded");
+  content::WebContents* page = strip->GetActiveWebContents();
+  auto title = ^{ return base::SysUTF8ToNSString(ActiveTitle(strip)); };
+  auto waitTitle = ^(NSString* want) {
+    return WaitFor(^{ return [title() isEqualToString:want]; }, 6);
+  };
+  auto reload = ^{
+    RunJS(page, @"document.title='x'", false);
+    chrome::ExecuteCommand(b, IDC_RELOAD);
+    WaitFor(^{ return ActiveTitle(strip) == "perm" && ActiveDoneLoading(strip); }, 10);
+    Spin(0.3);
+  };
+  auto waitPrompt = ^(bool shown) {
+    return WaitFor(^{ return (c.permissionPromptView != nil) == shown; }, 6);
+  };
+
+  // Loud, geolocation (one-time capable): popover with Allow / Allow this
+  // time / Block under the lock. Only Block is pressed: never touches
+  // CoreLocation.
+  RunJS(page, @"geo()", false);
+  Check(waitPrompt(true), @"permission: a geolocation request shows Xenon's popover");
+  XNPermissionPromptView* view = c.permissionPromptView;
+  if (view) {
+    Spin(0.4);
+    NSRect r = RectInWindow(view);
+    NSRect lock = RectInWindow(c.toolbar.omnibox.securityButton);
+    NSRect sidebar = RectInWindow(c.sidebar);
+    Check(NSContainsRect(w.contentView.bounds, r) && NSMaxY(r) <= NSMinY(lock) + 0.5 &&
+              NSMinX(r) <= NSMinX(lock) + 0.5 && NSMaxX(r) >= NSMinX(lock) &&
+              !NSIntersectsRect(r, sidebar),
+          [NSString stringWithFormat:@"permission: popover %@ hangs under the lock %@",
+                                     NSStringFromRect(r), NSStringFromRect(lock)]);
+    Check(view.titleLabel.stringValue.length > 0 && view.lineLabels.count == 1 &&
+              view.lineLabels[0].stringValue.length > 0,
+          [NSString stringWithFormat:@"permission: title '%@' and line '%@'",
+                                     view.titleLabel.stringValue,
+                                     view.lineLabels.count ? view.lineLabels[0].stringValue : @""]);
+    Check(view.allowOnceButton != nil &&
+              [view.allowOnceButton.title isEqualToString:@"Allow this time"],
+          @"permission: geolocation offers 'Allow this time'");
+    Check(c.toolbar.omnibox.permissionChip.hidden, @"permission: no chip for a loud request");
+    Snapshot(w, @"permission-prompt-chromium");
+    [view.blockButton performClick:nil];
+    Check(waitPrompt(false) && waitTitle(@"geo:err1"),
+          [NSString stringWithFormat:@"permission: Block denies geolocation (%@)", title()]);
+  }
+
+  // Notifications: Allow.
+  ResetPermissions(profile);
+  reload();
+  RunJS(page, @"ask()", false);
+  Check(waitPrompt(true), @"permission: a notification request shows the popover");
+  view = c.permissionPromptView;
+  if (view) {
+    Check(view.allowOnceButton == nil && [view.allowButton.title isEqualToString:@"Allow"],
+          @"permission: notifications offer Allow / Block only");
+    [view.allowButton performClick:nil];
+    Check(waitPrompt(false) && waitTitle(@"notif:granted"),
+          [NSString stringWithFormat:@"permission: Allow grants notifications (%@)", title()]);
+  }
+
+  // Notifications: Block.
+  ResetPermissions(profile);
+  reload();
+  RunJS(page, @"ask()", false);
+  Check(waitPrompt(true), @"permission: second notification request shows the popover");
+  if (c.permissionPromptView) {
+    [c.permissionPromptView.blockButton performClick:nil];
+    Check(waitPrompt(false) && waitTitle(@"notif:denied"),
+          [NSString stringWithFormat:@"permission: Block denies notifications (%@)", title()]);
+  }
+
+  // Tab switch: the prompt goes with the tab and comes back.
+  ResetPermissions(profile);
+  reload();
+  RunJS(page, @"ask()", false);
+  Check(waitPrompt(true),
+        [NSString stringWithFormat:@"permission: request pending (title %@)", title()]);
+  XNTab* permTab = e.model.activeTab;
+  OpenPage(e, @"OtherTab", @"white");
+  Check(waitPrompt(false), @"permission: switching tabs hides the prompt");
+  [e.model selectTab:permTab];
+  Check(waitPrompt(true), @"permission: coming back restores the prompt");
+  if (c.permissionPromptView) {
+    [c.permissionPromptView.closeButton performClick:nil];  // Dismiss.
+    Check(waitPrompt(false), @"permission: the X dismisses it");
+  }
+
+  // Quiet UI: a chip in the strip, no popover until it is clicked.
+  ResetPermissions(profile);
+  PrefService* prefs = profile->GetPrefs();
+  const bool quiet_before =
+      prefs->GetBoolean(prefs::kEnableQuietNotificationPermissionUi);
+  prefs->SetBoolean(prefs::kEnableQuietNotificationPermissionUi, true);
+  reload();
+  RunJS(page, @"ask()", false);
+  bool chip = WaitFor(^{ return !c.toolbar.omnibox.permissionChip.hidden; }, 6);
+  Check(chip && c.permissionPromptView == nil,
+        @"permission: a quiet request shows only the chip in the toolbar");
+  if (chip) {
+    NSButton* chipButton = c.toolbar.omnibox.permissionChip;
+    NSRect cr = RectInWindow(chipButton);
+    Check(NSContainsRect(RectInWindow(c.toolbar.omnibox), cr) && chipButton.accessibilityLabel.length > 0,
+          [NSString stringWithFormat:@"permission: chip '%@' inside the omnibox",
+                                     chipButton.accessibilityLabel]);
+    Snapshot(w, @"permission-chip-chromium");
+    [chipButton performClick:nil];
+    Check(c.permissionPromptView != nil, @"permission: the chip opens the popover");
+    [c.permissionPromptView.allowButton performClick:nil];
+    Check(waitPrompt(false) && c.toolbar.omnibox.permissionChip.hidden &&
+              waitTitle(@"notif:granted"),
+          [NSString stringWithFormat:@"permission: Allow from the quiet popover grants (%@)",
+                                     title()]);
+  }
+  prefs->SetBoolean(prefs::kEnableQuietNotificationPermissionUi, quiet_before);
+  ResetPermissions(profile);
+  ResetXenon(e);
+}
+
+// ---------------------------------------------------------------------------
+// `--xenon-selftest=prompts`: Chromium's built-in bars and prompts under
+// Xenon (see PROMPTS.md): triggers what can be triggered in-process, asserts
+// the rect is inside the window, not under the sidebar and not under the
+// toolbar strip, and logs `XENON-PROMPT` lines (feature, shown, rect, keyboard,
+// accessibility) that PROMPTS.md summarises.
+
+NSRect ScreenNSRect(const gfx::Rect& r) {
+  return gfx::ScreenRectToNSRect(r);
+}
+
+void PromptLine(NSString* feature, bool shown, NSRect rect, NSString* a11y,
+                NSString* note) {
+  fprintf(stderr, "XENON-PROMPT %s | shown=%d | rect=%s | a11y=%s | %s\n",
+          feature.UTF8String, shown, NSStringFromRect(rect).UTF8String,
+          a11y.UTF8String, note.UTF8String);
+}
+
+// |rect| in screen coordinates: inside the window, clear of the docked
+// sidebar, below (or at most |overlap| pt into) the toolbar strip.
+void CheckPromptRect(Env& e, NSString* feature, NSRect rect, CGFloat overlap,
+                     bool own_window = false) {
+  NSWindow* w = e.c.window;
+  const NSRect win = w.frame;
+  const NSRect sidebar = [w convertRectToScreen:RectInWindow(e.c.sidebar)];
+  const NSRect strip = [w convertRectToScreen:RectInWindow(e.c.toolbar)];
+  // A popover is its own window: it may hang past the window's edge (the
+  // arrow stays on the button); it must still start inside the window.
+  Check(own_window ? (NSMinX(rect) >= NSMinX(win) - 1 && NSMaxY(rect) <= NSMaxY(win) + 1 &&
+                      NSMinY(rect) >= NSMinY(win) - 1)
+                   : NSContainsRect(NSInsetRect(win, -1, -1), rect),
+        [NSString stringWithFormat:@"prompts: %@ %@ is inside the window %@", feature,
+                                   NSStringFromRect(rect), NSStringFromRect(win)]);
+  Check(!e.c.sidebarVisible || !NSIntersectsRect(rect, sidebar),
+        [NSString stringWithFormat:@"prompts: %@ is not under the sidebar", feature]);
+  const NSRect inter = NSIntersectionRect(rect, strip);
+  Check(NSHeight(inter) <= overlap && !NSIsEmptyRect(rect),
+        [NSString stringWithFormat:@"prompts: %@ is not under the toolbar strip (overlap %.0fpt)",
+                                   feature, NSHeight(inter)]);
+}
+
+NSString* A11yOf(views::Widget* widget) {
+  if (!widget || !widget->GetRootView()) {
+    return @"(no widget)";
+  }
+  views::View* contents = widget->GetContentsView() ?: widget->GetRootView();
+  return [NSString
+      stringWithFormat:@"role=%d name='%@'", (int)contents->GetViewAccessibility().GetCachedRole(),
+                       base::SysUTF16ToNSString(contents->GetViewAccessibility().GetCachedName())];
+}
+
+NSString* A11yOf(NSView* view) {
+  return [NSString stringWithFormat:@"role=%@ label='%@'", view.accessibilityRole,
+                                    view.accessibilityLabel ?: @""];
+}
+
+NSArray<NSWindow*>* NewWindows(NSSet<NSWindow*>* before) {
+  NSMutableArray* out = [NSMutableArray array];
+  for (NSWindow* win in NSApp.windows) {
+    if (![before containsObject:win] && win.visible) {
+      [out addObject:win];
+    }
+  }
+  return out;
+}
+
+void RunPromptsScenarios() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: built-in bars and prompts (PROMPTS.md)");
+  ResetXenon(e);
+  XNBrowserWindowController* c = e.c;
+  NSWindow* w = c.window;
+  TabStripModel* strip = e.strip;
+  BrowserWindowInterface* b = e.b;
+  OpenPage(e, @"PromptsPage", @"white");
+  content::WebContents* page = strip->GetActiveWebContents();
+
+  // Zoom: Cmd+= / Cmd+- / Cmd+0 and the bubble.
+  {
+    Check(PressKey(w, @"+", 24, kCmd | kShift), @"prompts: Cmd+= (Zoom In) is handled");
+    bool zoomed = WaitFor(^{ return content::HostZoomMap::GetZoomLevel(page) > 0; }, 3);
+    Check(zoomed, @"prompts: Cmd+= zooms in");
+    PressKey(w, @"-", 27, kCmd);
+    PressKey(w, @"-", 27, kCmd);
+    bool out = WaitFor(^{ return content::HostZoomMap::GetZoomLevel(page) < 0; }, 3);
+    Check(out, @"prompts: Cmd+- zooms out");
+    ZoomBubbleCoordinator* zoom = ZoomBubbleCoordinator::From(b);
+    ZoomBubbleView* bubble = zoom ? zoom->bubble() : nullptr;
+    if (bubble) {
+      NSRect r = ScreenNSRect(bubble->GetWidget()->GetWindowBoundsInScreen());
+      CheckPromptRect(e, @"zoom bubble", r, 12);
+      PromptLine(@"zoom bubble", true, r, A11yOf(bubble->GetWidget()),
+                 @"shown by Cmd+=/-, anchored at Xenon lock");
+    } else {
+      Note(@"zoom bubble not open in a background window (Cmd+= works)");
+      PromptLine(@"zoom bubble", false, NSZeroRect, @"-", @"not open in background window");
+    }
+    PressKey(w, @"0", 29, kCmd);
+    Check(WaitFor(^{ return content::HostZoomMap::GetZoomLevel(page) == 0; }, 3),
+          @"prompts: Cmd+0 resets the zoom");
+    if (zoom) {
+      zoom->Hide();
+    }
+  }
+
+  // Bookmark (Cmd+D): the Xenon star, no Chromium bubble.
+  {
+    BOOL before = e.model.activeTab.bookmarked;
+    PressKey(w, @"d", 2, kCmd);
+    Spin(0.5);
+    Check(e.model.activeTab.bookmarked != before, @"prompts: Cmd+D toggles the bookmark star");
+    Check(BookmarkBubbleView::bookmark_bubble() == nullptr,
+          @"prompts: no Chromium bookmark bubble (Xenon's star toggles directly)");
+    NSButton* star = c.toolbar.omnibox.starButton;
+    PromptLine(@"bookmark bubble (Cmd+D)", false, NSZeroRect, A11yOf(star),
+               @"star toggles, no edit bubble");
+    if (e.model.activeTab.bookmarked != before) {
+      PressKey(w, @"d", 2, kCmd);
+      Spin(0.3);
+    }
+  }
+
+  // VoiceOver labels of Xenon's strip buttons: words, not SF Symbol names.
+  {
+    for (NSButton* button : @[ (NSButton*)c.toolbar.omnibox.starButton,
+                               c.toolbar.downloadsButton, c.toolbar.puzzleButton,
+                               c.toolbar.omnibox.securityButton ]) {
+      NSString* label = button.accessibilityLabel;
+      Check(label.length > 0 && ![label containsString:@"."] &&
+                [button.accessibilityRole isEqualToString:NSAccessibilityButtonRole],
+            [NSString stringWithFormat:@"prompts: strip button label '%@' is a word and role is button",
+                                       label]);
+    }
+  }
+
+  // Infobars: Chromium's container at the bottom of the page area.
+  {
+    infobars::ContentInfoBarManager* manager =
+        infobars::ContentInfoBarManager::FromWebContents(page);
+    CreateSimpleAlertInfoBar(manager, infobars::InfoBarDelegate::BAD_FLAGS_INFOBAR_DELEGATE,
+                             nullptr, u"Xenon test infobar", false, false);
+    Spin(0.8);
+    BrowserView* bv = BrowserView::GetBrowserViewForBrowser(b);
+    views::View* container = bv ? bv->infobar_container() : nullptr;
+    if (container && container->GetVisible() && !container->bounds().IsEmpty()) {
+      NSRect r = ScreenNSRect(container->GetBoundsInScreen());
+      CheckPromptRect(e, @"infobar", r, 0);
+      Check(NSContainsRect(NSInsetRect([w convertRectToScreen:RectInWindow(c.webContentsContainer)], -2, -2), r),
+            @"prompts: the infobar is inside the page area");
+      PromptLine(@"infobar", true, r,
+                 [NSString stringWithFormat:@"role=%d", (int)container->GetViewAccessibility().GetCachedRole()],
+                 @"bottom of page area");
+    } else {
+      Check(false, @"prompts: the infobar container is shown");
+      PromptLine(@"infobar", false, NSZeroRect, @"-", @"container not visible");
+    }
+    manager->RemoveAllInfoBars(false);
+    Spin(0.3);
+  }
+
+  // Downloads (Cmd+Opt+L): Xenon's popover.
+  {
+    chrome::ExecuteCommand(b, IDC_SHOW_DOWNLOADS);
+    Spin(0.6);
+    NSPopover* pop = c.toolbar.popover;
+    if (pop && pop.contentViewController.view.window) {
+      NSRect r = pop.contentViewController.view.window.frame;
+      CheckPromptRect(e, @"download bubble (Xenon popover)", r, 14, true);
+      PromptLine(@"download bubble", true, r, A11yOf(c.toolbar.downloadsButton),
+                 @"Xenon NSPopover under the downloads button");
+      [c.toolbar closePopover];
+    } else {
+      Check(false, @"prompts: Cmd+Opt+L shows Xenon's downloads popover");
+      PromptLine(@"download bubble", false, NSZeroRect, @"-", @"no popover");
+    }
+  }
+
+  // Sharing: Xenon's share button (the Chromium sharing hub is never shown).
+  {
+    NSButton* share = ButtonWithToolTip(c.toolbar, @"Share");
+    Check(share != nil && share.enabled && share.accessibilityLabel.length > 0,
+          @"prompts: Xenon share button exists with an accessibility label");
+    PromptLine(@"sharing", false, share ? RectInWindow(share) : NSZeroRect,
+               share ? A11yOf(share) : @"-", @"Xenon button -> NSSharingServicePicker (not popped up)");
+  }
+
+  // JavaScript dialogs: tab-modal views dialogs.
+  {
+    javascript_dialogs::TabModalDialogManager* manager =
+        javascript_dialogs::TabModalDialogManager::FromWebContents(page);
+    struct Case { NSString* name; NSString* js; };
+    Case cases[] = {
+        {@"JS alert", @"setTimeout(()=>{alert('xenon alert')},0)"},
+        {@"JS confirm", @"setTimeout(()=>{confirm('xenon confirm')},0)"},
+        {@"JS prompt", @"setTimeout(()=>{prompt('xenon prompt','x')},0)"},
+    };
+    for (const Case& cs : cases) {
+      // Chromium suppresses a dialog right after another one: fresh page.
+      chrome::ExecuteCommand(b, IDC_RELOAD);
+      WaitFor(^{ return ActiveTitle(strip) == "PromptsPage" && ActiveDoneLoading(strip); }, 10);
+      Spin(1.5);
+      NSSet* before = [NSSet setWithArray:NSApp.windows];
+      RunJS(page, cs.js, false);
+      bool shown = manager && WaitFor(^{ return manager->IsShowingDialogForTesting(); }, 6);
+      Check(shown, [NSString stringWithFormat:@"prompts: %@ dialog shown", cs.name]);
+      if (shown) {
+        Spin(0.5);
+        NSArray<NSWindow*>* fresh = NewWindows(before);
+        NSRect r = NSZeroRect;
+        for (NSWindow* win in fresh) {
+          r = NSUnionRect(r, win.frame);
+        }
+        BrowserView* bv = BrowserView::GetBrowserViewForBrowser(b);
+        gfx::Point pos = bv->GetWebContentsModalDialogHost()->GetDialogPosition(gfx::Size());
+        Note([NSString stringWithFormat:@"%@: %lu new window(s) %@, dialog host top y=%d",
+                                        cs.name, (unsigned long)fresh.count,
+                                        NSStringFromRect(r), pos.y()]);
+        if (!NSIsEmptyRect(r)) {
+          CheckPromptRect(e, cs.name, r, 6);
+        } else {
+          const int strip_bottom = (int)std::lround(c.webContentsInsets.top);
+          Check(pos.y() >= strip_bottom - 4 && pos.y() <= strip_bottom + 4,
+                [NSString stringWithFormat:@"prompts: %@ hangs from the dialog host at y=%d "
+                                           @"(strip bottom %d)", cs.name, pos.y(), strip_bottom]);
+        }
+        PromptLine(cs.name, true, r, [NSString stringWithFormat:@"dialog host y=%d", pos.y()],
+                   @"tab-modal views dialog");
+        manager->ClickDialogButtonForTesting(false, u"");
+        Spin(0.4);
+      } else {
+        PromptLine(cs.name, false, NSZeroRect, @"-", @"not shown");
+      }
+    }
+  }
+
+  // HTTP auth (needs --xenon-selftest-page-base=http://127.0.0.1:8799/, whose
+  // xn_slow_server.py answers /auth with 401).
+  if (!PageBase().empty()) {
+    NSSet* before = [NSSet setWithArray:NSApp.windows];
+    [e.model navigateActiveTabTo:base::SysUTF8ToNSString(PageBase() + "auth")];
+    web_modal::WebContentsModalDialogManager* modal =
+        web_modal::WebContentsModalDialogManager::FromWebContents(
+            strip->GetActiveWebContents());
+    WaitFor(^{ return modal && modal->IsDialogActive(); }, 8);
+    Spin(0.8);
+    NSArray<NSWindow*>* fresh = NewWindows(before);
+    NSRect r = NSZeroRect;
+    for (NSWindow* win in fresh) {
+      r = NSUnionRect(r, win.frame);
+    }
+    BrowserView* bv = BrowserView::GetBrowserViewForBrowser(b);
+    gfx::Point pos = bv->GetWebContentsModalDialogHost()->GetDialogPosition(gfx::Size());
+    bool shown = modal && modal->IsDialogActive();
+    Note([NSString stringWithFormat:@"HTTP auth: url=%s title=%s modal=%d fresh=%lu loading=%d",
+                                    ActiveURL(strip).c_str(), ActiveTitle(strip).c_str(), shown,
+                                    (unsigned long)fresh.count, !ActiveDoneLoading(strip)]);
+    Check(shown, @"prompts: HTTP auth dialog shown");
+    if (shown && !NSIsEmptyRect(r)) {
+      CheckPromptRect(e, @"HTTP auth", r, 6);
+    }
+    PromptLine(@"HTTP auth", shown, r, [NSString stringWithFormat:@"dialog host y=%d", pos.y()],
+               @"tab-modal login dialog");
+    [e.model navigateActiveTabTo:@"about:blank"];
+    Spin(0.8);
+  } else {
+    PromptLine(@"HTTP auth", false, NSZeroRect, @"-", @"needs --xenon-selftest-page-base (401 server)");
+  }
+
+  // Print preview (Cmd+P).
+  {
+    [e.model navigateActiveTabTo:PageURL(@"PrintPage", @"white")];
+    WaitFor(^{ return ActiveTitle(strip) == "PrintPage" && ActiveDoneLoading(strip); }, 10);
+    Spin(0.5);
+    NSSet* before = [NSSet setWithArray:NSApp.windows];
+    chrome::ExecuteCommand(b, IDC_PRINT);
+    Spin(3);
+    NSArray<NSWindow*>* fresh = NewWindows(before);
+    NSRect r = NSZeroRect;
+    for (NSWindow* win in fresh) {
+      r = NSUnionRect(r, win.frame);
+    }
+    PromptLine(@"print", !NSIsEmptyRect(r), r, @"-",
+               [NSString stringWithFormat:@"IDC_PRINT (print preview): %lu new window(s)",
+                                          (unsigned long)fresh.count]);
+    Check(!NSIsEmptyRect(r), @"prompts: the print preview dialog is shown");
+    if (!NSIsEmptyRect(r)) {
+      CheckPromptRect(e, @"print", r, 6);
+      // The preview goes away with the initiator's navigation.
+      [e.model navigateActiveTabTo:@"about:blank"];
+      Spin(1.5);
+    }
+  }
+
+  // Not triggerable in-process without taking over the UI or a real form
+  // submission: see PROMPTS.md.
+  PromptLine(@"page context menu", false, NSZeroRect, @"native NSMenu",
+             @"not popped up (tracking loop would take over the UI)");
+  PromptLine(@"passwords bubble", false, NSZeroRect, @"-",
+             @"needs a real credential form submission: not triggered");
+  ResetXenon(e);
+}
+
 // Incognito / guest: a full Xenon window with the private look, one fixed
 // space, no favorites, nothing persisted.
 void CheckPrivateWindow(XenonWindow* xw, NSString* name, NSString* label) {
@@ -4820,6 +5467,12 @@ void RunScenario() {
     RunUbo();
   } else if (g_scenario == "archive") {
     RunArchive();
+  } else if (g_scenario == "find") {
+    RunFindBarScenarios();
+  } else if (g_scenario == "permissions") {
+    RunPermissionScenarios();
+  } else if (g_scenario == "prompts") {
+    RunPromptsScenarios();
   } else if (g_scenario == "bench") {
     RunBench();
   } else if (g_scenario == "loading") {
@@ -4890,7 +5543,8 @@ void MaybeStartSelfTest() {
   if (out == "persist-1" || out == "persist-2" ||
       out == "favorites" || out == "windows" || out == "app" ||
       out == "fullscreen" || out == "ubo" || out == "archive" ||
-      out == "loading" || out == "appearance" || out == "bench") {
+      out == "loading" || out == "appearance" || out == "bench" ||
+      out == "find" || out == "permissions" || out == "prompts") {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();

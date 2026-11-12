@@ -23,6 +23,15 @@ source_set("feature") {
   deps = [ "//base" ]
 }
 
+# Declaration of the permission prompt hook (see ../BUILD.gn).
+source_set("permission_hooks") {
+  sources = [ "xenon_permission_hooks.h" ]
+  public_deps = [
+    "//components/permissions",
+    "//content/public/browser",
+  ]
+}
+
 source_set("chromium") {
   public = [ "xenon_hooks.h" ]
   sources = [
@@ -32,6 +41,10 @@ source_set("chromium") {
     "xn_chromium_autocomplete.mm",
     "xn_chromium_browser_model.h",
     "xn_chromium_browser_model.mm",
+    "xn_chromium_find_bar.h",
+    "xn_chromium_find_bar.mm",
+    "xn_chromium_permission_prompt.mm",
+    "xenon_permission_hooks.h",
     "xn_chromium_services.h",
     "xn_chromium_services.mm",
     "xn_chromium_window.h",
@@ -41,11 +54,26 @@ source_set("chromium") {
     "xn_selftest.h",
     "xn_selftest.mm",
   ]
-  public_deps = [ ":feature" ]
+  public_deps = [
+    ":feature",
+    ":permission_hooks",
+  ]
   deps = [
     "//base",
+    "//components/find_in_page",
+    "//components/permissions",
+    "//components/strings",
+    "//components/url_formatter",
+    "//chrome/browser/ui/find_bar",
+    "//components/tabs:public",
     "//chrome/app:command_ids",
     "//chrome/browser/bookmarks",
+    "//chrome/browser/infobars:infobars",
+    "//components/infobars/content",
+    "//components/javascript_dialogs",
+    "//chrome/browser/content_settings",
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
     "//chrome/browser/download",
     "//chrome/browser/extensions",
     "//chrome/browser/ssl",

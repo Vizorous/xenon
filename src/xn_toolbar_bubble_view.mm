@@ -504,6 +504,11 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   XNToggleSymbolButton* _pin;
   NSString* _urlBeforeEditing;
   BOOL _selectingText;
+  // Permission chip between the lock and the host (quiet permission prompts).
+  NSButton* _chip;
+  NSLayoutConstraint* _hostAfterSecurity;
+  NSLayoutConstraint* _hostAfterChip;
+  void (^_chipHandler)(void);
   // Last shown state, to animate only real toggles on the same tab.
   __weak XNTab* _shownTab;
   BOOL _shownStarred;
@@ -590,13 +595,37 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     _pin.toolTip = @"Pin tab";
     [_pill addSubview:_pin];
 
+    _chip = [NSButton buttonWithTitle:@""
+                               target:self
+                               action:@selector(chipClicked:)];
+    _chip.translatesAutoresizingMaskIntoConstraints = NO;
+    _chip.bordered = NO;
+    _chip.imagePosition = NSImageLeft;
+    _chip.imageHugsTitle = YES;
+    _chip.wantsLayer = YES;
+    _chip.layer.cornerRadius = 10;
+    _chip.layer.cornerCurve = kCACornerCurveContinuous;
+    _chip.hidden = YES;
+    _chip.accessibilityLabel = @"Permission request";
+    [_chip setContentCompressionResistancePriority:NSLayoutPriorityDefaultHigh
+                                    forOrientation:
+                                        NSLayoutConstraintOrientationHorizontal];
+    [_pill addSubview:_chip];
+    _hostAfterSecurity =
+        [_host.leadingAnchor constraintEqualToAnchor:_security.trailingAnchor
+                                            constant:3];
+    _hostAfterChip = [_host.leadingAnchor constraintEqualToAnchor:_chip.trailingAnchor
+                                                         constant:6];
     XNActivate(@[
       [self.heightAnchor constraintEqualToConstant:kOmniboxHeight],
       [_security.leadingAnchor constraintEqualToAnchor:_pill.leadingAnchor
                                               constant:3],
       [_security.centerYAnchor constraintEqualToAnchor:_pill.centerYAnchor],
-      [_host.leadingAnchor constraintEqualToAnchor:_security.trailingAnchor
-                                          constant:3],
+      [_chip.leadingAnchor constraintEqualToAnchor:_security.trailingAnchor
+                                          constant:2],
+      [_chip.centerYAnchor constraintEqualToAnchor:_pill.centerYAnchor],
+      [_chip.heightAnchor constraintEqualToConstant:20],
+      _hostAfterSecurity,
       [_host.centerYAnchor constraintEqualToAnchor:_pill.centerYAnchor],
       [_path.leadingAnchor constraintEqualToAnchor:_host.trailingAnchor
                                           constant:6],
@@ -626,6 +655,64 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 
 - (NSButton*)securityButton {
   return _security;
+}
+
+- (NSButton*)permissionChip {
+  return _chip;
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self applyChipColors];
+}
+
+- (void)applyChipColors {
+  [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    self->_chip.layer.backgroundColor =
+        [XNTheme.accent colorWithAlphaComponent:0.16].CGColor;
+  }];
+}
+
+- (void)setPermissionChipWithSymbol:(NSString*)symbol
+                               text:(NSString*)text
+                            handler:(void (^)(void))handler {
+  _chipHandler = [handler copy];
+  NSImage* image = [XNTheme symbol:symbol
+                         pointSize:11
+                            weight:NSFontWeightMedium];
+  _chip.image = image;
+  _chip.contentTintColor = XNTheme.accent;
+  _chip.attributedTitle = [[NSAttributedString alloc]
+      initWithString:[@" " stringByAppendingString:text]
+          attributes:@{
+            NSFontAttributeName : [XNTheme fontOfSize:11
+                                               weight:NSFontWeightMedium],
+            NSForegroundColorAttributeName : XNTheme.accent,
+          }];
+  _chip.accessibilityLabel = text;
+  _chip.toolTip = text;
+  [self applyChipColors];
+  _chip.hidden = NO;
+  _hostAfterSecurity.active = NO;
+  _hostAfterChip.active = YES;
+  [self layoutSubtreeIfNeeded];
+}
+
+- (void)clearPermissionChip {
+  _chipHandler = nil;
+  if (_chip.hidden) {
+    return;
+  }
+  _chip.hidden = YES;
+  _hostAfterChip.active = NO;
+  _hostAfterSecurity.active = YES;
+  [self layoutSubtreeIfNeeded];
+}
+
+- (void)chipClicked:(id)sender {
+  if (_chipHandler) {
+    _chipHandler();
+  }
 }
 
 - (NSButton*)starButton {

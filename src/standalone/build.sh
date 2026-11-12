@@ -23,6 +23,8 @@ SOURCES=(
   "$XENON"/xn_toolbar_bubble_view.mm
   "$XENON"/xn_mock_page_view.mm
   "$XENON"/xn_dialogs.mm
+  "$XENON"/xn_find_bar_view.mm
+  "$XENON"/xn_permission_prompt_view.mm
   "$XENON"/xn_command_bar.mm
   "$XENON"/xn_browser_window_controller.mm
   "$HERE"/xn_ui_tests.mm

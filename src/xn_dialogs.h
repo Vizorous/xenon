@@ -15,6 +15,8 @@ NS_ASSUME_NONNULL_BEGIN
 // Generic glass dialog bubble: 340pt wide, r=20, 20pt padding, 14pt gap.
 @interface XNDialogBubbleView : NSView
 - (instancetype)initWithArrangedViews:(NSArray<NSView*>*)views;
+- (instancetype)initWithArrangedViews:(NSArray<NSView*>*)views
+                                width:(CGFloat)width;
 @property(nonatomic, readonly) NSStackView* stack;
 // Short horizontal shake, used to reject invalid input.
 - (void)shake;

@@ -49,10 +49,17 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
 
 @implementation XNDialogBubbleView {
   XNGlassView* _glass;
+  CGFloat _width;
 }
 
 - (instancetype)initWithArrangedViews:(NSArray<NSView*>*)views {
-  if ((self = [super initWithFrame:NSMakeRect(0, 0, kBubbleWidth, 200)])) {
+  return [self initWithArrangedViews:views width:kBubbleWidth];
+}
+
+- (instancetype)initWithArrangedViews:(NSArray<NSView*>*)views
+                                width:(CGFloat)width {
+  if ((self = [super initWithFrame:NSMakeRect(0, 0, width, 200)])) {
+    _width = width;
     self.translatesAutoresizingMaskIntoConstraints = NO;
     self.wantsLayer = YES;
     // Figma: 0 16 40 rgba(0,0,0,.25).
@@ -80,7 +87,7 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
 
     // The glass content view is frame-based, so size the bubble from the
     // stack's fitting height.
-    [self.widthAnchor constraintEqualToConstant:kBubbleWidth].active = YES;
+    [self.widthAnchor constraintEqualToConstant:width].active = YES;
   }
   return self;
 }
@@ -92,7 +99,7 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
 - (NSSize)intrinsicContentSize {
   [_stack layoutSubtreeIfNeeded];
   NSSize fit = _stack.fittingSize;
-  return NSMakeSize(kBubbleWidth, fit.height);
+  return NSMakeSize(_width, fit.height);
 }
 
 - (void)shake {

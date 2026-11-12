@@ -825,6 +825,24 @@ static float XNShownOpacity(CALayer* layer) {
   // a no-op instead of a new image and a redraw.
   NSString* _shownSymbol;
   CGFloat _shownSymbolSize;
+  NSString* _axLabel;
+}
+
+// VoiceOver: an icon-only button reads its explicit label, else its tooltip
+// ("Downloads"), never the SF Symbol name the image carries.
+- (NSString*)accessibilityLabel {
+  if (_axLabel.length) {
+    return _axLabel;
+  }
+  return self.toolTip.length ? self.toolTip : [super accessibilityLabel];
+}
+
+- (void)setAccessibilityLabel:(NSString*)label {
+  _axLabel = [label copy];
+}
+
+- (NSAccessibilityRole)accessibilityRole {
+  return NSAccessibilityButtonRole;
 }
 
 + (instancetype)buttonWithSymbol:(NSString*)symbol

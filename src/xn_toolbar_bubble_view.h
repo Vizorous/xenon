@@ -67,6 +67,13 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 @property(nonatomic, readonly) NSButton* starButton;
 // Toggles the active tab's pinned state; sits right next to the star.
 @property(nonatomic, readonly) NSButton* pinButton;
+// Small chip between the lock and the URL for a quiet permission prompt
+// ("Notifications blocked"); hidden until set. |handler| runs on click.
+@property(nonatomic, readonly) NSButton* permissionChip;
+- (void)setPermissionChipWithSymbol:(NSString*)symbol
+                               text:(NSString*)text
+                            handler:(void (^)(void))handler;
+- (void)clearPermissionChip;
 @end
 
 @class XNGlassView;

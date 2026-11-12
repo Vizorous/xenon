@@ -45,8 +45,16 @@ Index: src/chrome/browser/ui/browser_command_controller.cc
 Index: src/chrome/browser/ui/views/frame/BUILD.gn
 ===================================================================
 --- src.orig/chrome/browser/ui/views/frame/BUILD.gn	2026-11-12 01:46:32.916811000 -0500
-+++ src/chrome/browser/ui/views/frame/BUILD.gn	2026-11-12 01:46:33.908677655 -0500
-@@ -2993,6 +2993,7 @@
++++ src/chrome/browser/ui/views/frame/BUILD.gn	2026-11-12 02:54:55.984835823 -0500
+@@ -773,6 +773,7 @@
+     "//chrome/browser:browser_public_dependencies",
+   ]
+   deps = [
++    "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+     ":app_menu_button",
+     ":browser_frame_view",
+     ":browser_native_widget",
+@@ -2993,6 +2994,7 @@
      ":browser_view_tabbed_layout_impl",
      ":multi_contents_view",
      "//base",
@@ -54,7 +62,7 @@ Index: src/chrome/browser/ui/views/frame/BUILD.gn
      "//chrome/browser/ui:ui_features",
      "//chrome/browser/ui/browser_window",
      "//chrome/browser/ui/views/exclusive_access",
-@@ -3330,6 +3331,7 @@
+@@ -3330,6 +3332,7 @@
      "//chrome/browser:browser_public_dependencies",
    ]
    deps = [
@@ -300,3 +308,78 @@ Index: src/chrome/browser/ui/views/location_bar/zoom_bubble_manager_views.cc
    auto* immersive_mode_controller =
        ImmersiveModeController::From(browser_view_->browser());
  
+Index: src/chrome/browser/ui/views/frame/browser_view.cc
+===================================================================
+--- src.orig/chrome/browser/ui/views/frame/browser_view.cc	2026-11-08 06:53:06.993017591 -0500
++++ src/chrome/browser/ui/views/frame/browser_view.cc	2026-11-12 02:54:55.984653072 -0500
+@@ -166,6 +166,12 @@
+ #include "chrome/browser/ui/views/eye_dropper/eye_dropper.h"
+ #include "chrome/browser/ui/views/find_bar_host.h"
+ #include "chrome/browser/ui/views/find_bar_owner.h"
++
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h"
++#endif
+ #include "chrome/browser/ui/views/frame/app_menu_button.h"
+ #include "chrome/browser/ui/views/frame/browser_frame_view.h"
+ #include "chrome/browser/ui/views/frame/browser_native_widget.h"
+@@ -4118,6 +4124,13 @@
+ }
+ 
+ std::unique_ptr<FindBar> BrowserView::CreateFindBar() {
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: the find bar is Xenon's native capsule.
++  if (std::unique_ptr<FindBar> xenon_find_bar =
++          xenon::MaybeCreateFindBar(browser_.get())) {
++    return xenon_find_bar;
++  }
++#endif
+   return std::make_unique<FindBarHost>(FindBarOwner::From(browser_.get()));
+ }
+ 
+Index: src/chrome/browser/ui/views/permissions/BUILD.gn
+===================================================================
+--- src.orig/chrome/browser/ui/views/permissions/BUILD.gn	2026-11-02 18:22:33.000000000 -0500
++++ src/chrome/browser/ui/views/permissions/BUILD.gn	2026-11-12 02:54:55.986026500 -0500
+@@ -118,6 +118,7 @@
+     ]
+ 
+     deps = [
++      "//chrome/browser/ui/cocoa/xenon:permission_hooks",  # Xenon
+       ":permissions",
+       "//chrome/app/vector_icons",
+       "//chrome/browser:primitives",
+Index: src/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
+===================================================================
+--- src.orig/chrome/browser/ui/views/permissions/permission_prompt_factory.cc	2026-11-02 18:22:33.000000000 -0500
++++ src/chrome/browser/ui/views/permissions/permission_prompt_factory.cc	2026-11-12 02:54:55.985410536 -0500
+@@ -39,6 +39,12 @@
+ #include "third_party/blink/public/common/features_generated.h"
+ #include "url/origin.h"
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_permission_hooks.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_permission_hooks.h"
++#endif
++
+ #if BUILDFLAG(IS_MAC)
+ #include "chrome/browser/ui/views/permissions/permission_prompt_notifications_mac.h"
+ #include "chrome/browser/web_applications/os_integration/mac/web_app_shortcut_mac.h"
+@@ -292,6 +298,14 @@
+ std::unique_ptr<permissions::PermissionPrompt> CreatePermissionPrompt(
+     content::WebContents* web_contents,
+     permissions::PermissionPrompt::Delegate* delegate) {
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: the prompt (and the quiet-request chip) is drawn by Xenon's
++  // toolbar strip; nullptr (other windows, unsupported kinds) continues below.
++  if (auto xenon_prompt =
++          xenon::MaybeCreatePermissionPrompt(web_contents, delegate)) {
++    return xenon_prompt;
++  }
++#endif
+   if (delegate->ShouldDropCurrentRequestIfCannotShowQuietly() &&
+       IsFullScreenMode(web_contents)) {
+     return nullptr;

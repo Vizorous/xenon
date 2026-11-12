@@ -632,6 +632,24 @@ for app-menu style bubbles. Native sheets and constrained dialogs hang from
 the strip's bottom: `XenonBrowserViewLayout` reports the strip as the hidden
 toolbar's bounds (`GetDialogTop`).
 
+### Find bar and permission prompts
+
+Both are native Xenon views driven through Chromium's own interfaces.
+`chromium/xn_chromium_find_bar.{h,mm}`: `XenonFindBar` implements `FindBar` /
+`FindBarTesting` (created by the hook in `BrowserView::CreateFindBar`); it shows
+`XNFindBarView` (glass capsule top right of the page, above the sidebar) through
+`-[XNBrowserWindowController showFindBarAnimated:]` and forwards typing, Enter,
+Shift+Enter, the arrows and Esc / X to `FindTabHelper` / `FindBarController`;
+results come back through `UpdateUIForFindResult`. Per-tab state, Cmd+G and the
+find pasteboard stay Chromium's. `chromium/xn_chromium_permission_prompt.mm`:
+`XenonPermissionPrompt` (a `permissions::PermissionPrompt`, created by the hook at
+the top of `CreatePermissionPrompt`) shows `XNPermissionPromptView` under the lock
+(`-showPermissionPrompt:`), or only a chip in the omnibox for quiet requests;
+Allow / Allow this time / Block / X call `Accept` / `AcceptThisTime` / `Deny` /
+`Dismiss`; a tab switch destroys it and Chromium rebuilds it. See `PROMPTS.md`
+for every other built-in bar and prompt. Selftests: `--xenon-selftest=find`,
+`=permissions`, `=prompts` (all also run in the default self-test except prompts).
+
 ### Hooks (patches/xenon/xenon-chromium-hooks.patch)
 
 Everything else is new files in xenon-ui.patch. Each hook is guarded by
@@ -646,6 +664,8 @@ Everything else is new files in xenon-ui.patch. Each hook is guarded by
 | `chrome/browser/ui/BUILD.gn:681` (`browser_command_controller_impl`) | same dep | same | low |
 | `chrome/browser/sessions/session_service.cc` (`SessionService::ShouldRestoreWindowOfType`) + include, `chrome/browser/sessions/BUILD.gn` (`impl`) dep on `:feature_hooks` | returns false for `TYPE_NORMAL` when `xenon::OwnsNormalWindowSessions()` | Xenon State is the only source of normal windows' tabs: Chromium neither records nor restores them (no double restore); popups / apps untouched | low: top of a one-line function; `:feature_hooks` is buildflag + a //base-only target, so no GN cycle |
 | `chrome/browser/ui/views/bubble_anchor_util_views.cc` (`GetPageInfoAnchorConfiguration`) + include, `views/BUILD.gn` (`bubble_anchor_util_views_impl`) dep on `:feature_hooks` | returns `xenon::BubbleAnchorView()` when non-null | page info, permission prompts, file-system / chooser / safety-tip bubbles anchor at the hidden location bar (window top-left corner); now at Xenon's lock icon (app-menu style bubbles: Xenon's downloads button) | low: top of a function |
+| `chrome/browser/ui/views/frame/browser_view.cc` (`CreateFindBar`) + include, `frame/BUILD.gn` (`browser_view`) dep `:feature_hooks` | returns `xenon::MaybeCreateFindBar()` when non-null | the find bar is Xenon's capsule | low |
+| `chrome/browser/ui/views/permissions/permission_prompt_factory.cc` (`CreatePermissionPrompt`) + include, `permissions/BUILD.gn` dep `:permission_hooks` | returns `xenon::MaybeCreatePermissionPrompt()` when non-null | native permission popover / quiet chip | low |
 | `chrome/browser/ui/views/location_bar/zoom_bubble_manager_views.cc` (`GetZoomBubbleAnchor`) + include, `location_bar/BUILD.gn` (`impl`) dep | same | the zoom bubble anchors at the (hidden) zoom page action | low |
 | `chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc` (`GetReferenceButtonForPopup`) + include, `extensions/BUILD.gn` (`extensions_toolbar_desktop`) dep | returns `xenon::ExtensionPopupAnchorView()` when non-null | a popup opened by a keyboard shortcut (`_execute_action`) goes through Chromium's hidden toolbar delegate (the shortcut stays registered there); it anchors at the action's Xenon button (the puzzle button if unpinned) | low |
 
