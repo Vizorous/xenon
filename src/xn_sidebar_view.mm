@@ -2210,6 +2210,17 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   NSView* footer = [[NSView alloc] init];
   footer.translatesAutoresizingMaskIntoConstraints = NO;
 
+  XNIconButton* customize = [XNIconButton buttonWithSymbol:@"paintpalette"
+                                                 pointSize:13
+                                                     alpha:0.6
+                                                    target:self
+                                                    action:@selector(customizeSpace:)];
+  customize.diameter = kFooterHeight;
+  customize.toolTip = @"Customize Space";
+  customize.accessibilityLabel = @"Customize Space";
+  [footer addSubview:customize];
+  _customizeButton = customize;
+
   XNIconButton* settings = [XNIconButton buttonWithSymbol:@"gearshape"
                                                 pointSize:13
                                                     alpha:0.6
@@ -2217,6 +2228,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
                                                    action:@selector(showSettingsMenu:)];
   settings.diameter = kFooterHeight;
   settings.toolTip = @"Settings";
+  settings.accessibilityLabel = @"Settings";
   [footer addSubview:settings];
   _settingsButton = settings;
 
@@ -2239,7 +2251,9 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   _newSpaceButton = add;
   XNActivate(@[
     [footer.heightAnchor constraintEqualToConstant:kFooterHeight],
-    [settings.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor],
+    [customize.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor],
+    [customize.centerYAnchor constraintEqualToAnchor:footer.centerYAnchor],
+    [settings.leadingAnchor constraintEqualToAnchor:customize.trailingAnchor],
     [settings.centerYAnchor constraintEqualToAnchor:footer.centerYAnchor],
     [add.trailingAnchor constraintEqualToAnchor:footer.trailingAnchor],
     [add.centerYAnchor constraintEqualToAnchor:footer.centerYAnchor],
@@ -2343,6 +2357,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   const BOOL isPrivate = XNIsPrivateModel(model);
   _switcher.hidden = isPrivate;
   _newSpaceButton.hidden = isPrivate;
+  _customizeButton.hidden = isPrivate;
   self.needsLayout = YES;
   // Rebuilt rows start unhovered; once laid out, pick up the one (if any)
   // that ended up under the pointer. One pass for a burst of reloads.
@@ -3804,6 +3819,12 @@ struct XNDropGap {
 
 - (void)spaceMenuItemChosen:(NSMenuItem*)item {
   [_model selectSpaceAtIndex:item.tag];
+}
+
+- (void)customizeSpace:(id)sender {
+  if (_onCustomizeSpace) {
+    _onCustomizeSpace();
+  }
 }
 
 - (void)newSpace:(id)sender {

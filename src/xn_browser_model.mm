@@ -14,6 +14,8 @@ NSNotificationName const XNBrowserModelDidChangeNotification =
     @"XNBrowserModelDidChangeNotification";
 NSNotificationName const XNBrowserModelExtensionsDidChangeNotification =
     @"XNBrowserModelExtensionsDidChangeNotification";
+NSNotificationName const XNBrowserModelSettingsDidChangeNotification =
+    @"XNBrowserModelSettingsDidChangeNotification";
 NSNotificationName const XNBrowserModelDownloadsDidChangeNotification =
     @"XNBrowserModelDownloadsDidChangeNotification";
 
@@ -258,6 +260,12 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   BOOL _hasArchiveOverride;
   NSMutableArray<XNExtensionAction*>* _extensions;
   NSMutableArray<XNDownloadItem*>* _downloads;
+  // Settings (in memory; the archive interval is in NSUserDefaults).
+  BOOL _sidebarVisibleSetting;
+  BOOL _sidebarPeekEnabled;
+  NSMutableArray<NSNumber*>* _executedCommands;
+  NSString* _lastOpenedSettingsPage;
+  NSInteger _activeZoomPercent;
 }
 
 + (instancetype)sampleModel {
@@ -370,6 +378,10 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     _spaces = [NSMutableArray array];
     _favorites = [NSMutableArray array];
     _archivedTabs = [NSMutableArray array];
+    _sidebarVisibleSetting = YES;
+    _sidebarPeekEnabled = YES;
+    _executedCommands = [NSMutableArray array];
+    _activeZoomPercent = 100;
     [self populateMockExtensionsAndDownloads];
     for (NSString* arg in NSProcessInfo.processInfo.arguments) {
       if ([arg hasPrefix:@"--archive-after="]) {
@@ -1160,6 +1172,99 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 
 - (void)openDownloadsPage {
   [self addNewTabWithURL:@"chrome://downloads"];
+}
+
+#pragma mark Settings and browser menu commands
+
+- (BOOL)sidebarVisibleSetting {
+  return _sidebarVisibleSetting;
+}
+
+- (void)setSidebarVisibleSetting:(BOOL)visible {
+  if (visible != _sidebarVisibleSetting) {
+    _sidebarVisibleSetting = visible;
+    [self postSettingsChange];
+  }
+}
+
+- (BOOL)sidebarPeekEnabled {
+  return _sidebarPeekEnabled;
+}
+
+- (void)setSidebarPeekEnabled:(BOOL)enabled {
+  if (enabled != _sidebarPeekEnabled) {
+    _sidebarPeekEnabled = enabled;
+    [self postSettingsChange];
+  }
+}
+
+- (BOOL)showLoadingBar {
+  return YES;
+}
+
+- (void)postSettingsChange {
+  [NSNotificationCenter.defaultCenter
+      postNotificationName:XNBrowserModelSettingsDidChangeNotification
+                    object:self];
+}
+
+- (void)openSettingsPage:(NSString*)subpage {
+  _lastOpenedSettingsPage = [subpage copy];
+  if (_onOpenSettings) {
+    _onOpenSettings(subpage);
+  }
+}
+
+- (NSString*)lastOpenedSettingsPage {
+  return _lastOpenedSettingsPage;
+}
+
+- (NSArray<NSNumber*>*)executedBrowserCommands {
+  return _executedCommands;
+}
+
+- (NSInteger)activeZoomPercent {
+  return _activeZoomPercent;
+}
+
+- (void)setActiveZoomPercent:(NSInteger)percent {
+  _activeZoomPercent = percent;
+}
+
+- (BOOL)isBrowserCommandEnabled:(XNBrowserCommand)command {
+  switch (command) {
+    case XNBrowserCommandPrint:
+    case XNBrowserCommandSavePage:
+    case XNBrowserCommandFind:
+      return self.activeTab && !self.activeTab.isNewTabPage;
+    case XNBrowserCommandNewIncognitoWindow:
+      return !_privateWindow;
+    default:
+      return YES;
+  }
+}
+
+- (void)executeBrowserCommand:(XNBrowserCommand)command {
+  [_executedCommands addObject:@(command)];
+  switch (command) {
+    case XNBrowserCommandNewTab:
+      [self addNewTabWithURL:nil];
+      break;
+    case XNBrowserCommandZoomIn:
+      _activeZoomPercent = MIN(500, _activeZoomPercent + 10);
+      break;
+    case XNBrowserCommandZoomOut:
+      _activeZoomPercent = MAX(25, _activeZoomPercent - 10);
+      break;
+    case XNBrowserCommandZoomReset:
+      _activeZoomPercent = 100;
+      break;
+    case XNBrowserCommandSettings:
+      [self openSettingsPage:nil];
+      break;
+    default:
+      break;
+  }
 }
 
 @end

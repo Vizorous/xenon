@@ -3,6 +3,12 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 
+#import <objc/runtime.h>
+
+#import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_views.h"
+
 namespace {
 
 NSString* const kAppearanceDefaultsKey = @"XNAppearanceChoice";
@@ -277,4 +283,280 @@ void XNApplyAppearance(XNAppearanceChoice choice) {
 XNAppearanceChoice XNCurrentAppearanceChoice(void) {
   return (XNAppearanceChoice)[NSUserDefaults.standardUserDefaults
       integerForKey:kAppearanceDefaultsKey];
+}
+
+#pragma mark - Browser app menu (toolbar "more")
+
+const NSInteger kXNAppMenuZoomItemTag = 9100;
+
+namespace {
+
+const char kHandlerKey = 0;
+const char kZoomLabelKey = 0;
+
+// Fallback key equivalents (Chromium's defaults) for models that do not
+// report one (the mock, tests).
+struct DefaultKey {
+  XNBrowserCommand command;
+  NSString* key;
+  NSEventModifierFlags modifiers;
+};
+
+bool DefaultKeyFor(XNBrowserCommand command, NSString** key,
+                   NSEventModifierFlags* modifiers) {
+  const NSEventModifierFlags cmd = NSEventModifierFlagCommand;
+  const NSEventModifierFlags shift = NSEventModifierFlagShift;
+  const NSEventModifierFlags opt = NSEventModifierFlagOption;
+  switch (command) {
+    case XNBrowserCommandNewTab: *key = @"t"; *modifiers = cmd; return true;
+    case XNBrowserCommandNewWindow: *key = @"n"; *modifiers = cmd; return true;
+    case XNBrowserCommandNewIncognitoWindow:
+      *key = @"n"; *modifiers = cmd | shift; return true;
+    case XNBrowserCommandShowHistory: *key = @"y"; *modifiers = cmd; return true;
+    case XNBrowserCommandShowDownloads:
+      *key = @"j"; *modifiers = cmd | shift; return true;
+    case XNBrowserCommandShowBookmarks:
+      *key = @"b"; *modifiers = cmd | opt; return true;
+    case XNBrowserCommandPrint: *key = @"p"; *modifiers = cmd; return true;
+    case XNBrowserCommandFind: *key = @"f"; *modifiers = cmd; return true;
+    case XNBrowserCommandSavePage: *key = @"s"; *modifiers = cmd; return true;
+    case XNBrowserCommandDeveloperTools:
+      *key = @"i"; *modifiers = cmd | opt; return true;
+    case XNBrowserCommandClearBrowsingData:
+      *key = @"\b"; *modifiers = cmd | shift; return true;
+    case XNBrowserCommandSettings: *key = @","; *modifiers = cmd; return true;
+    case XNBrowserCommandQuit: *key = @"q"; *modifiers = cmd; return true;
+    default: return false;
+  }
+}
+
+}  // namespace
+
+@implementation XNAppMenuHandler {
+  __weak id<XNBrowserModelProtocol> _model;
+  __weak NSTextField* _zoomLabel;
+}
+
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model {
+  if ((self = [super init])) {
+    _model = model;
+  }
+  return self;
+}
+
+- (void)setZoomLabel:(NSTextField*)label {
+  _zoomLabel = label;
+}
+
+- (void)performBrowserCommand:(NSMenuItem*)sender {
+  id<XNBrowserModelProtocol> model = _model;
+  if ([model respondsToSelector:@selector(executeBrowserCommand:)]) {
+    [model executeBrowserCommand:(XNBrowserCommand)sender.tag];
+  }
+}
+
+- (void)run:(XNBrowserCommand)command {
+  id<XNBrowserModelProtocol> model = _model;
+  if ([model respondsToSelector:@selector(executeBrowserCommand:)]) {
+    [model executeBrowserCommand:command];
+  }
+  // The new zoom shows once Chromium applied it.
+  [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                           selector:@selector(refreshZoom)
+                                             object:nil];
+  // The menu tracks in the event-tracking mode: run there too.
+  [self performSelector:@selector(refreshZoom)
+             withObject:nil
+             afterDelay:0.05
+                inModes:@[ NSRunLoopCommonModes ]];
+}
+
+- (void)refreshZoom {
+  id<XNBrowserModelProtocol> model = _model;
+  if ([model respondsToSelector:@selector(activeZoomPercent)]) {
+    _zoomLabel.stringValue =
+        [NSString stringWithFormat:@"%ld%%", (long)model.activeZoomPercent];
+  }
+}
+
+- (void)zoomOutClicked:(id)sender { [self run:XNBrowserCommandZoomOut]; }
+- (void)zoomResetClicked:(id)sender { [self run:XNBrowserCommandZoomReset]; }
+- (void)zoomInClicked:(id)sender { [self run:XNBrowserCommandZoomIn]; }
+- (void)fullscreenClicked:(id)sender {
+  id<XNBrowserModelProtocol> model = _model;
+  if ([model respondsToSelector:@selector(executeBrowserCommand:)]) {
+    [model executeBrowserCommand:XNBrowserCommandToggleFullscreen];
+  }
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem*)item {
+  id<XNBrowserModelProtocol> model = _model;
+  if (![model respondsToSelector:@selector(isBrowserCommandEnabled:)]) {
+    return YES;
+  }
+  return [model isBrowserCommandEnabled:(XNBrowserCommand)item.tag];
+}
+
+@end
+
+namespace {
+
+NSMenuItem* BrowserItem(XNAppMenuHandler* handler,
+                        id<XNBrowserModelProtocol> model, NSString* title,
+                        XNBrowserCommand command) {
+  NSMenuItem* item = [[NSMenuItem alloc]
+      initWithTitle:title
+             action:@selector(performBrowserCommand:)
+      keyEquivalent:@""];
+  item.target = handler;
+  item.tag = command;
+  NSString* key = nil;
+  NSEventModifierFlags modifiers = 0;
+  if ([model respondsToSelector:@selector(keyEquivalentForBrowserCommand:
+                                                              modifiers:)]) {
+    key = [model keyEquivalentForBrowserCommand:command modifiers:&modifiers];
+  }
+  if (!key.length) {
+    DefaultKeyFor(command, &key, &modifiers);
+  }
+  if (key.length) {
+    item.keyEquivalent = key;
+    item.keyEquivalentModifierMask = modifiers;
+  }
+  return item;
+}
+
+// "Zoom   -  100%  +  [fullscreen]": buttons keep the menu open.
+NSMenuItem* ZoomItem(XNAppMenuHandler* handler,
+                     id<XNBrowserModelProtocol> model) {
+  const CGFloat kRowHeight = 34;
+  NSView* row = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 250, kRowHeight)];
+  NSTextField* title =
+      XNLabel(@"Zoom", [XNTheme fontOfSize:13 weight:NSFontWeightRegular],
+              XNTheme.primaryText);
+  NSInteger percent = 100;
+  if ([model respondsToSelector:@selector(activeZoomPercent)]) {
+    percent = model.activeZoomPercent;
+  }
+  NSTextField* value = XNLabel([NSString stringWithFormat:@"%ld%%", (long)percent],
+                               [XNTheme fontOfSize:13 weight:NSFontWeightMedium],
+                               XNTheme.primaryText);
+  value.alignment = NSTextAlignmentCenter;
+  XNIconButton* minus = [XNIconButton buttonWithSymbol:@"minus"
+                                             pointSize:12
+                                                 alpha:0.85
+                                                target:handler
+                                                action:@selector(zoomOutClicked:)];
+  minus.toolTip = @"Zoom out";
+  XNIconButton* plus = [XNIconButton buttonWithSymbol:@"plus"
+                                            pointSize:12
+                                                alpha:0.85
+                                               target:handler
+                                               action:@selector(zoomInClicked:)];
+  plus.toolTip = @"Zoom in";
+  XNIconButton* full =
+      [XNIconButton buttonWithSymbol:@"arrow.up.left.and.arrow.down.right"
+                           pointSize:12
+                               alpha:0.85
+                              target:handler
+                              action:@selector(fullscreenClicked:)];
+  full.toolTip = @"Enter full screen";
+  for (XNIconButton* b in @[ minus, plus, full ]) {
+    b.diameter = 28;
+  }
+  value.toolTip = @"Reset zoom";
+  NSClickGestureRecognizer* reset = [[NSClickGestureRecognizer alloc]
+      initWithTarget:handler
+              action:@selector(zoomResetClicked:)];
+  [value addGestureRecognizer:reset];
+  [handler setZoomLabel:value];
+  for (NSView* v in @[ title, minus, value, plus, full ]) {
+    v.translatesAutoresizingMaskIntoConstraints = NO;
+    [row addSubview:v];
+  }
+  [NSLayoutConstraint activateConstraints:@[
+    [title.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:14],
+    [title.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+    [full.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-10],
+    [full.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+    [plus.trailingAnchor constraintEqualToAnchor:full.leadingAnchor constant:-8],
+    [plus.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+    [value.trailingAnchor constraintEqualToAnchor:plus.leadingAnchor],
+    [value.widthAnchor constraintEqualToConstant:46],
+    [value.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+    [minus.trailingAnchor constraintEqualToAnchor:value.leadingAnchor],
+    [minus.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+  ]];
+  NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"Zoom"
+                                                action:nil
+                                         keyEquivalent:@""];
+  item.tag = kXNAppMenuZoomItemTag;
+  item.view = row;
+  objc_setAssociatedObject(item, &kZoomLabelKey, value,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  return item;
+}
+
+}  // namespace
+
+NSMenu* XNCreateBrowserAppMenu(id<XNBrowserModelProtocol> model,
+                               id xenonTarget) {
+  NSMenu* menu = [[NSMenu alloc] initWithTitle:@"More"];
+  XNAppMenuHandler* handler = [[XNAppMenuHandler alloc] initWithModel:model];
+  objc_setAssociatedObject(menu, &kHandlerKey, handler,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  auto add = ^(NSString* title, XNBrowserCommand command) {
+    [menu addItem:BrowserItem(handler, model, title, command)];
+  };
+  add(@"New Tab", XNBrowserCommandNewTab);
+  add(@"New Window", XNBrowserCommandNewWindow);
+  add(@"New Incognito Window", XNBrowserCommandNewIncognitoWindow);
+  [menu addItem:NSMenuItem.separatorItem];
+  add(@"History", XNBrowserCommandShowHistory);
+  add(@"Downloads", XNBrowserCommandShowDownloads);
+  add(@"Bookmarks", XNBrowserCommandShowBookmarks);
+  [menu addItem:NSMenuItem.separatorItem];
+  [menu addItem:ZoomItem(handler, model)];
+  [menu addItem:NSMenuItem.separatorItem];
+  add(@"Print…", XNBrowserCommandPrint);
+  add(@"Find…", XNBrowserCommandFind);
+  add(@"Save Page As…", XNBrowserCommandSavePage);
+  NSMenu* tools = [[NSMenu alloc] initWithTitle:@"More Tools"];
+  auto addTool = ^(NSString* title, XNBrowserCommand command) {
+    [tools addItem:BrowserItem(handler, model, title, command)];
+  };
+  addTool(@"Extensions", XNBrowserCommandShowExtensions);
+  addTool(@"Task Manager", XNBrowserCommandTaskManager);
+  addTool(@"Developer Tools", XNBrowserCommandDeveloperTools);
+  addTool(@"Clear Browsing Data…", XNBrowserCommandClearBrowsingData);
+  [menu addItem:Submenu(@"More Tools", tools)];
+  [menu addItem:NSMenuItem.separatorItem];
+  // Xenon's own commands (the window controller).
+  NSMenuItem* newSpace = Item(@"New Space…", @selector(newSpace:), @"n",
+                              kSpaceModifiers);
+  newSpace.target = xenonTarget;
+  [menu addItem:newSpace];
+  NSMenuItem* archived = XNCreateRecentlyArchivedMenuItem();
+  [menu addItem:archived];
+  NSMenuItem* toggle = XNCreateToggleSidebarMenuItem();
+  toggle.target = xenonTarget;
+  [menu addItem:toggle];
+  [menu addItem:NSMenuItem.separatorItem];
+  add(@"Settings…", XNBrowserCommandSettings);
+  NSMenu* help = [[NSMenu alloc] initWithTitle:@"Help"];
+  [help addItem:BrowserItem(handler, model, @"About", XNBrowserCommandAbout)];
+  [help addItem:BrowserItem(handler, model, @"Help Center", XNBrowserCommandHelp)];
+  [menu addItem:Submenu(@"Help", help)];
+  [menu addItem:NSMenuItem.separatorItem];
+  add(@"Quit", XNBrowserCommandQuit);
+  return menu;
+}
+
+XNAppMenuHandler* XNAppMenuHandlerForMenu(NSMenu* menu) {
+  return objc_getAssociatedObject(menu, &kHandlerKey);
+}
+
+NSTextField* XNAppMenuZoomValueLabel(NSMenu* menu) {
+  NSMenuItem* item = [menu itemWithTag:kXNAppMenuZoomItemTag];
+  return objc_getAssociatedObject(item, &kZoomLabelKey);
 }

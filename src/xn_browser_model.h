@@ -14,6 +14,8 @@
 
 #import <AppKit/AppKit.h>
 
+#import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
+
 NS_ASSUME_NONNULL_BEGIN
 
 @protocol XNAutocompleteSession;
@@ -36,6 +38,10 @@ extern NSNotificationName const XNBrowserModelExtensionsDidChangeNotification;
 // Posted (coalesced) when downloads are added, progress or finish.
 // object = the model.
 extern NSNotificationName const XNBrowserModelDownloadsDidChangeNotification;
+// Posted when a Xenon setting changed (the sidebar / peek / loading-bar
+// settings below, or the colour mode): windows apply them live. With Chromium
+// it is the xenon.* prefs observer.
+extern NSNotificationName const XNBrowserModelSettingsDidChangeNotification;
 
 // Most favorite tiles a model holds (the row wraps every 4).
 extern const NSInteger kXNMaxFavorites;  // 12
@@ -283,6 +289,32 @@ NSColor* XNFaviconColorForURL(NSString* url);
 - (void)openExtensionsPage;
 
 @optional
+#pragma mark Settings
+// Xenon's settings. With Chromium they are the xenon.* profile prefs, edited
+// in chrome://settings and observed live (XNBrowserModelSettingsDid
+// ChangeNotification); archiveInterval above is xenon.archive_after_seconds.
+// Whether the sidebar is docked: written by the sidebar toggle.
+@property(nonatomic) BOOL sidebarVisibleSetting;
+// Whether a hidden sidebar slides in when the pointer hits the left edge.
+@property(nonatomic) BOOL sidebarPeekEnabled;
+// Whether the strip shows its page-load progress line (Helium's "Show
+// progress bar" setting).
+@property(nonatomic, readonly) BOOL showLoadingBar;
+// Opens the settings page (Chromium: chrome://settings/|subpage|; the Xenon
+// card is on "appearance"; nil = the settings home).
+- (void)openSettingsPage:(nullable NSString*)subpage;
+
+#pragma mark Browser menu commands
+// The toolbar's "more" menu (XNCreateBrowserAppMenu).
+- (BOOL)isBrowserCommandEnabled:(XNBrowserCommand)command;
+- (void)executeBrowserCommand:(XNBrowserCommand)command;
+// The key equivalent of |command| (Chromium: its Mac menu's accelerator), or
+// nil.
+- (nullable NSString*)keyEquivalentForBrowserCommand:(XNBrowserCommand)command
+                                           modifiers:(NSEventModifierFlags*)modifiers;
+// Zoom of the active page in percent.
+@property(nonatomic, readonly) NSInteger activeZoomPercent;
+
 // Archives |tab| now (as the inactivity timer would). Not for pinned tabs.
 - (void)archiveTab:(XNTab*)tab;
 // Real autocomplete for the command bar (Chromium's omnibox engine). A new
@@ -321,6 +353,12 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // A private window's model: one "Private" space, no favorites.
 + (instancetype)privateModel;
 @property(nonatomic, readonly, getter=isPrivateWindow) BOOL privateWindow;
+// Tests: the commands run and the settings page opened since creation.
+@property(nonatomic, readonly) NSArray<NSNumber*>* executedBrowserCommands;
+@property(nonatomic, readonly, nullable) NSString* lastOpenedSettingsPage;
+@property(nonatomic) NSInteger activeZoomPercent;
+// Standalone: shows the native settings window (nothing else to open).
+@property(nonatomic, copy, nullable) void (^onOpenSettings)(NSString* _Nullable subpage);
 @end
 
 // YES when |model| is a private (incognito / guest) window's model.

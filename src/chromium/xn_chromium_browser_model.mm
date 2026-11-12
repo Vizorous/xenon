@@ -4,6 +4,8 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
 
 #include <algorithm>
+#include <cmath>
+#include <string>
 #include <initializer_list>
 #include <map>
 #include <set>
@@ -43,6 +45,14 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
 #include "chrome/common/webui_url_constants.h"
+#include "chrome/browser/themes/theme_service.h"
+#include "chrome/browser/themes/theme_service_factory.h"
+#include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
+#include "chrome/common/pref_names.h"
+#include "components/prefs/pref_change_registrar.h"
+#include "components/prefs/pref_service.h"
+#include "content/public/browser/host_zoom_map.h"
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/omnibox/browser/autocomplete_classifier.h"
 #include "components/omnibox/browser/autocomplete_match.h"
@@ -305,12 +315,96 @@ class XNTabStripObserver : public TabStripModelObserver {
 
 }  // namespace
 
+void XNMigrateDefaultsToPrefs(PrefService* prefs) {
+  if (!prefs || prefs->GetBoolean(xenon::xprefs::kDefaultsMigrated)) {
+    return;
+  }
+  // Xenon used to keep the archive interval in NSUserDefaults. Copy it once
+  // (unless the pref was already set); the old key stays, unused.
+  NSNumber* stored = [NSUserDefaults.standardUserDefaults
+      objectForKey:kArchiveIntervalDefaultsKey];
+  if (stored && !prefs->GetUserPrefValue(xenon::xprefs::kArchiveAfterSeconds)) {
+    prefs->SetInteger(xenon::xprefs::kArchiveAfterSeconds,
+                      static_cast<int>(std::max(0.0, stored.doubleValue)));
+  }
+  prefs->SetBoolean(xenon::xprefs::kDefaultsMigrated, true);
+}
+
+namespace {
+// ThemeService::BrowserColorScheme (0 system, 1 light, 2 dark) as Xenon's
+// appearance choice.
+XNAppearanceChoice AppearanceForScheme(int scheme) {
+  switch (static_cast<ThemeService::BrowserColorScheme>(scheme)) {
+    case ThemeService::BrowserColorScheme::kLight:
+      return XNAppearanceChoiceLight;
+    case ThemeService::BrowserColorScheme::kDark:
+      return XNAppearanceChoiceDark;
+    case ThemeService::BrowserColorScheme::kSystem:
+    default:
+      return XNAppearanceChoiceSystem;
+  }
+}
+
+// The Chromium command a toolbar menu command runs.
+int CommandFor(XNBrowserCommand command) {
+  switch (command) {
+    case XNBrowserCommandNewTab: return IDC_NEW_TAB;
+    case XNBrowserCommandNewWindow: return IDC_NEW_WINDOW;
+    case XNBrowserCommandNewIncognitoWindow: return IDC_NEW_INCOGNITO_WINDOW;
+    case XNBrowserCommandShowHistory: return IDC_SHOW_HISTORY;
+    case XNBrowserCommandShowDownloads: return IDC_SHOW_DOWNLOADS;
+    case XNBrowserCommandShowBookmarks: return IDC_SHOW_BOOKMARK_MANAGER;
+    case XNBrowserCommandZoomOut: return IDC_ZOOM_MINUS;
+    case XNBrowserCommandZoomReset: return IDC_ZOOM_NORMAL;
+    case XNBrowserCommandZoomIn: return IDC_ZOOM_PLUS;
+    case XNBrowserCommandToggleFullscreen: return IDC_FULLSCREEN;
+    case XNBrowserCommandPrint: return IDC_PRINT;
+    case XNBrowserCommandFind: return IDC_FIND;
+    case XNBrowserCommandSavePage: return IDC_SAVE_PAGE;
+    case XNBrowserCommandShowExtensions: return IDC_MANAGE_EXTENSIONS;
+    case XNBrowserCommandTaskManager: return IDC_TASK_MANAGER;
+    case XNBrowserCommandDeveloperTools: return IDC_DEV_TOOLS;
+    case XNBrowserCommandClearBrowsingData: return IDC_CLEAR_BROWSING_DATA;
+    case XNBrowserCommandSettings: return IDC_OPTIONS;
+    case XNBrowserCommandAbout: return IDC_ABOUT;
+    case XNBrowserCommandHelp: return IDC_HELP_PAGE_VIA_MENU;
+    case XNBrowserCommandQuit: return IDC_EXIT;
+  }
+  return 0;
+}
+
+// The key equivalent of Chromium command |command| as the Mac main menu
+// shows it (menu items carry the command id as their tag; Helium's custom
+// shortcuts update them).
+NSMenuItem* FindMainMenuItem(NSMenu* menu, NSInteger tag) {
+  for (NSMenuItem* item in menu.itemArray) {
+    if (item.tag == tag && item.keyEquivalent.length) {
+      return item;
+    }
+    if (NSMenuItem* found = FindMainMenuItem(item.submenu, tag)) {
+      return found;
+    }
+  }
+  return nil;
+}
+}  // namespace
+
+int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
+  return CommandFor(command);
+}
+
 @implementation XNChromiumBrowserModel {
   raw_ptr<BrowserWindowInterface> _browser;
   raw_ptr<TabStripModel> _tabStrip;
   BOOL _privateWindow;  // Incognito or guest profile.
   std::unique_ptr<XNTabStripObserver> _observer;
   std::unique_ptr<XNProgressObserver> _progressObserver;
+  // The xenon.* settings (and the Helium / Chromium prefs Xenon maps to its
+  // own UI), observed live.
+  PrefChangeRegistrar _prefObserver;
+  // Tests: record the Chromium command ids instead of running them.
+  BOOL _logCommandsOnly;
+  NSMutableArray<NSNumber*>* _commandLog;
   // Loaded tabs: the XNTab of each WebContents (a favorite's tile, or the
   // row of a tab item).
   std::map<content::WebContents*, XNTab*> _tabs;
@@ -396,6 +490,8 @@ class XNTabStripObserver : public TabStripModelObserver {
     // Real browser: neutral symbols instead of coloured placeholder boxes.
     XNTheme.symbolPlaceholders = YES;
     xenon::PrepareProfileState(browser->GetProfile());
+    XNMigrateDefaultsToPrefs(browser->GetProfile()->GetOriginalProfile()->GetPrefs());
+    [self observePrefs];
     _state = [XNProfileState stateForProfile:browser->GetProfile()];
     [_state.windowModels addObject:self];
     _privateWindow = browser->GetProfile()->IsOffTheRecord() ||
@@ -490,6 +586,7 @@ class XNTabStripObserver : public TabStripModelObserver {
   _faviconTracker.reset();
   [_faviconWaiters removeAllObjects];
   _services.reset();
+  _prefObserver.Reset();
   [_archiveTimer invalidate];
   _archiveTimer = nil;
   if (_tabStrip && _observer) {
@@ -1971,19 +2068,23 @@ class XNTabStripObserver : public TabStripModelObserver {
   return _archivedTabs;
 }
 
+// xenon.archive_after_seconds (the `--archive-after=<s>` switch wins until the
+// setting is changed).
 - (NSTimeInterval)archiveInterval {
   if (_hasArchiveOverride) {
     return _archiveOverride;
   }
-  NSNumber* stored = [NSUserDefaults.standardUserDefaults
-      objectForKey:kArchiveIntervalDefaultsKey];
-  return stored ? stored.doubleValue : XNArchiveIntervalDefault;
+  PrefService* prefs = [self prefs];
+  return prefs ? prefs->GetInteger(xenon::xprefs::kArchiveAfterSeconds)
+               : XNArchiveIntervalDefault;
 }
 
 - (void)setArchiveInterval:(NSTimeInterval)interval {
   _hasArchiveOverride = NO;
-  [NSUserDefaults.standardUserDefaults setDouble:std::max(0.0, interval)
-                                          forKey:kArchiveIntervalDefaultsKey];
+  if (PrefService* prefs = [self prefs]) {
+    prefs->SetInteger(xenon::xprefs::kArchiveAfterSeconds,
+                      static_cast<int>(std::max(0.0, interval)));
+  }
 }
 
 // Unpinned tabs of this window, loaded or not, idle for longer than the
@@ -2482,6 +2583,145 @@ gfx::Rect ScreenRectOfView(NSView* view) {
 
 - (void)openDownloadsPage {
   [self openURL:GURL(chrome::kChromeUIDownloadsURL) inSpace:_currentSpaceID];
+}
+
+#pragma mark Settings (xenon.* prefs)
+
+- (PrefService*)prefs {
+  return _browser ? _browser->GetProfile()->GetPrefs() : nullptr;
+}
+
+// Every setting change, wherever it was made (chrome://settings, another
+// window, a pref policy), applies live.
+- (void)observePrefs {
+  PrefService* prefs = [self prefs];
+  if (!prefs) {
+    return;
+  }
+  _prefObserver.Init(prefs);
+  __weak XNChromiumBrowserModel* weakSelf = self;
+  auto changed = base::BindRepeating(^(const std::string& path) {
+    [weakSelf prefChanged:path];
+  });
+  for (const char* path :
+       {xenon::xprefs::kArchiveAfterSeconds, xenon::xprefs::kSidebarVisible,
+        xenon::xprefs::kSidebarPeek, ::prefs::kHeliumShowProgressBar,
+        ::prefs::kBrowserColorScheme}) {
+    _prefObserver.Add(path, changed);
+  }
+}
+
+- (void)prefChanged:(const std::string&)path {
+  PrefService* prefs = [self prefs];
+  if (!prefs) {
+    return;
+  }
+  if (path == xenon::xprefs::kArchiveAfterSeconds) {
+    // A change made in the settings replaces the `--archive-after` switch.
+    _hasArchiveOverride = NO;
+    [self archiveInactiveTabs];
+  } else if (path == ::prefs::kBrowserColorScheme) {
+    XNApplyAppearanceFromHost(
+        AppearanceForScheme(prefs->GetInteger(::prefs::kBrowserColorScheme)));
+  }
+  [NSNotificationCenter.defaultCenter
+      postNotificationName:XNBrowserModelSettingsDidChangeNotification
+                    object:self];
+}
+
+- (BOOL)sidebarVisibleSetting {
+  PrefService* prefs = [self prefs];
+  return !prefs || prefs->GetBoolean(xenon::xprefs::kSidebarVisible);
+}
+
+- (void)setSidebarVisibleSetting:(BOOL)visible {
+  if (PrefService* prefs = [self prefs]) {
+    prefs->SetBoolean(xenon::xprefs::kSidebarVisible, visible);
+  }
+}
+
+- (BOOL)sidebarPeekEnabled {
+  PrefService* prefs = [self prefs];
+  return !prefs || prefs->GetBoolean(xenon::xprefs::kSidebarPeek);
+}
+
+- (void)setSidebarPeekEnabled:(BOOL)enabled {
+  if (PrefService* prefs = [self prefs]) {
+    prefs->SetBoolean(xenon::xprefs::kSidebarPeek, enabled);
+  }
+}
+
+- (BOOL)showLoadingBar {
+  PrefService* prefs = [self prefs];
+  return !prefs || prefs->GetBoolean(::prefs::kHeliumShowProgressBar);
+}
+
+- (void)openSettingsPage:(NSString*)subpage {
+  if (!_browser) {
+    return;
+  }
+  if (subpage.length) {
+    chrome::ShowSettingsSubPage(_browser, base::SysNSStringToUTF8(subpage));
+  } else {
+    chrome::ShowSettings(_browser);
+  }
+}
+
+#pragma mark Browser menu commands
+
+- (BOOL)isBrowserCommandEnabled:(XNBrowserCommand)command {
+  if (!_browser) {
+    return NO;
+  }
+  int idc = CommandFor(command);
+  return idc && chrome::IsCommandEnabled(_browser, idc);
+}
+
+- (void)executeBrowserCommand:(XNBrowserCommand)command {
+  int idc = CommandFor(command);
+  if (!_browser || !idc) {
+    return;
+  }
+  if (_logCommandsOnly) {
+    [_commandLog addObject:@(idc)];
+    return;
+  }
+  if (command == XNBrowserCommandShowExtensions) {
+    [self openExtensionsPage];  // A tab of the current space.
+    return;
+  }
+  chrome::ExecuteCommand(_browser, idc);
+}
+
+- (void)setLogsBrowserCommandsOnly:(BOOL)logOnly {
+  _logCommandsOnly = logOnly;
+  if (logOnly) {
+    _commandLog = [NSMutableArray array];
+  }
+}
+
+- (NSArray<NSNumber*>*)loggedChromiumCommands {
+  return _commandLog ?: @[];
+}
+
+- (NSString*)keyEquivalentForBrowserCommand:(XNBrowserCommand)command
+                                  modifiers:(NSEventModifierFlags*)modifiers {
+  NSMenuItem* item = FindMainMenuItem(NSApp.mainMenu, CommandFor(command));
+  if (!item) {
+    return nil;
+  }
+  *modifiers = item.keyEquivalentModifierMask;
+  return item.keyEquivalent;
+}
+
+- (NSInteger)activeZoomPercent {
+  content::WebContents* contents = self.activeContents;
+  if (!contents) {
+    return 100;
+  }
+  // blink::ZoomLevelToZoomFactor: 1.2 ^ level.
+  return std::lround(
+      std::pow(1.2, content::HostZoomMap::GetZoomLevel(contents)) * 100);
 }
 
 @end

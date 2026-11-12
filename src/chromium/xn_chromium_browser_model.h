@@ -43,6 +43,14 @@ namespace xenon {
 class ChromiumServices;
 }
 
+class PrefService;
+
+// Copies the old NSUserDefaults archive interval into the xenon.* prefs, once
+// per profile (xenon.defaults_migrated). Self-test hook.
+void XNMigrateDefaultsToPrefs(PrefService* prefs);
+// The Chromium command (IDC_*) behind a toolbar menu command.
+int XNChromiumCommandForBrowserCommand(XNBrowserCommand command);
+
 @interface XNChromiumBrowserModel : NSObject <XNBrowserModelProtocol>
 // |browserView| hosts the anchor view of Chromium bubbles (page info,
 // extension popups).
@@ -66,6 +74,10 @@ class ChromiumServices;
 // Archives |tab| (loaded or not) now, as the inactivity timer would
 // (self-test).
 - (void)archiveTab:(XNTab*)tab;
+// Self-test: while set, -executeBrowserCommand: records the Chromium command
+// ids instead of running them.
+- (void)setLogsBrowserCommandsOnly:(BOOL)logOnly;
+@property(nonatomic, readonly) NSArray<NSNumber*>* loggedChromiumCommands;
 // Self-test hooks: the favicon cache (bounded, keyed by host) and the model
 // rebuild counters.
 - (void)testStoreFavicon:(NSImage*)image forPageURL:(NSString*)url;

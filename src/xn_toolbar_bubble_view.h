@@ -6,8 +6,9 @@
 // corners are concentric with the window and its square bottom edge sits
 // flush on the page, so strip + page read as one rounded container. It holds
 // back / forward / reload, the omnibox (security icon, URL, pin, star),
-// extension actions, share and downloads. The app menu lives behind the
-// sidebar's settings button.
+// extension actions, share, downloads, settings (gear: opens chrome://settings)
+// and "more" (3 dots: the browser app menu, XNCreateBrowserAppMenu). The
+// sidebar's own gear keeps the Xenon menu.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_TOOLBAR_BUBBLE_VIEW_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_XN_TOOLBAR_BUBBLE_VIEW_H_
@@ -94,6 +95,20 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 - (NSUInteger)extensionReloadCount;
 @property(nonatomic, readonly) NSButton* puzzleButton;
 @property(nonatomic, readonly) NSButton* downloadsButton;
+// Right-end buttons: the gear opens the settings page (the model's
+// -openSettingsPage:), "more" pops up the browser app menu under itself.
+@property(nonatomic, readonly) NSButton* settingsButton;
+@property(nonatomic, readonly) NSButton* moreButton;
+// Receives the Xenon items of the "more" menu (New Space, Toggle Sidebar...);
+// the window controller.
+@property(nonatomic, weak, nullable) id commandTarget;
+// The "more" menu as it would be shown now (tests build it without popping
+// it up).
+- (NSMenu*)makeAppMenu;
+// Shows |menu| under |anchor|. Replaced in tests, since a real menu is modal.
+@property(nonatomic, copy, nullable) void (^menuPresenter)(NSMenu* menu, NSView* anchor);
+- (void)showAppMenu:(nullable id)sender;
+- (void)openSettings:(nullable id)sender;
 // YES while the downloads button shows its progress ring.
 @property(nonatomic, readonly) BOOL downloadsProgressShown;
 // YES while the "finished downloads" dot is shown.

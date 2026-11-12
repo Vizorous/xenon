@@ -93,6 +93,11 @@ extern "C" void XNRunUITests(void);
 }
 
 - (XNBrowserWindowController*)openWindowWithModel:(XNBrowserModel*)model {
+  // No chrome://settings here: the gear and Cmd+, show the native window.
+  __weak XNAppDelegate* weakSelf = self;
+  model.onOpenSettings = ^(NSString* subpage) {
+    [weakSelf showSettings:nil];
+  };
   XNBrowserWindowController* controller =
       [[XNBrowserWindowController alloc] initWithModel:model];
   [_windows addObject:controller];

@@ -86,6 +86,10 @@ extern const CGFloat kXNSidebarWidth;  // 248
 // landing, space swipe commit, pinned collapse).
 @property(nonatomic, copy, nullable) void (^flushModelChanges)(void);
 @property(nonatomic, copy, nullable) void (^onNewSpace)(void);
+// The footer "Customize Space" button (bottom left) and its action (the
+// window edits the current space).
+@property(nonatomic, readonly) NSView* customizeButton;
+@property(nonatomic, copy, nullable) void (^onCustomizeSpace)(void);
 // The gear menu, retargeted at the window controller. Not shown; used by
 // -showSettingsMenu: and by tests.
 - (NSMenu*)settingsMenu;

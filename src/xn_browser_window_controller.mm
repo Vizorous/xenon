@@ -394,6 +394,9 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNChromeMode _mode;
   BOOL _windowFullscreen;       // Between will-enter and will-exit.
   BOOL _sidebarVisibleBeforeFullscreen;
+  // YES while a settings change is being applied (the sidebar toggle must not
+  // write the setting back).
+  BOOL _applyingSettings;
   BOOL _toolbarRevealed;
   BOOL _concealPending;
   CGFloat _menuBarFraction;     // Fullscreen menu bar reveal, 0...1.
@@ -505,6 +508,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
            selector:@selector(modelLoadProgressChanged:)
                name:XNBrowserModelLoadProgressDidChangeNotification
              object:model];
+    [self installSettingsObservation];
     [self reload];
     [window center];
   }
@@ -539,6 +543,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
            selector:@selector(modelLoadProgressChanged:)
                name:XNBrowserModelLoadProgressDidChangeNotification
              object:model];
+    [self installSettingsObservation];
     [self reload];
   }
   return self;
@@ -776,6 +781,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _sidebar.onNewSpace = ^{
     [weakSelf newSpace:nil];
   };
+  _sidebar.onCustomizeSpace = ^{
+    [weakSelf renameSpace:nil];
+  };
   _sidebar.onToggleSidebar = ^{
     [weakSelf toggleSidebar:nil];
   };
@@ -815,6 +823,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
   // Toolbar strip: attached to the top of the web contents, same width.
   _toolbar = [[XNToolbarBubbleView alloc] initWithModel:_model];
+  _toolbar.commandTarget = self;
   _toolbar.cornerRadius = radius;
   [root addSubview:_toolbar];
   _toolbar.omnibox.onOpenRequest = ^{
@@ -1096,7 +1105,13 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 // Shows the active tab's load state (a different tab snaps to its state).
 - (void)updateLoadingBar {
   XNTab* tab = _model.activeTab;
-  [_loadingBar showLoading:tab.loading progress:tab.loadProgress forKey:tab];
+  id<XNBrowserModelProtocol> model = _model;
+  // Helium's "Show progress bar" setting.
+  BOOL show = ![model respondsToSelector:@selector(showLoadingBar)] ||
+              model.showLoadingBar;
+  [_loadingBar showLoading:show && tab.loading
+                  progress:tab.loadProgress
+                    forKey:tab];
 }
 
 - (void)reload {
@@ -1351,7 +1366,8 @@ static NSRect ScreenRectOf(NSView* view) {
 }
 
 - (NSRect)trailingToolbarScreenRect {
-  NSRect rect = ScreenRectOf(_toolbar.downloadsButton);
+  // Where Chromium's app menu button would be: the "more" button.
+  NSRect rect = ScreenRectOf(_toolbar.moreButton);
   return NSIsEmptyRect(rect) ? ScreenRectOf(_toolbar) : rect;
 }
 
@@ -1490,7 +1506,58 @@ static NSRect ScreenRectOf(NSView* view) {
   [self updateChromeForSidebarState];
   [self setSidebarLeading:visible ? kInset : -kXNSidebarWidth
                webLeading:visible ? kInset * 2 + kXNSidebarWidth : kInset
-                 duration:kSidebarToggleDuration];
+                 duration:_applyingSettings ? 0 : kSidebarToggleDuration];
+  [self writeSidebarSetting];
+}
+
+#pragma mark Settings
+
+// The model's Xenon settings (Chromium: the xenon.* prefs) are the one source
+// of truth: a change anywhere (chrome://settings, another window) applies
+// live, and the sidebar toggle writes its state back.
+- (void)installSettingsObservation {
+  [NSNotificationCenter.defaultCenter
+      addObserver:self
+         selector:@selector(modelSettingsDidChange:)
+             name:XNBrowserModelSettingsDidChangeNotification
+           object:_model];
+  [self applySettings];
+}
+
+- (void)modelSettingsDidChange:(NSNotification*)note {
+  [self applySettings];
+}
+
+- (BOOL)sidebarPeekEnabled {
+  id<XNBrowserModelProtocol> model = _model;
+  return ![model respondsToSelector:@selector(sidebarPeekEnabled)] ||
+         model.sidebarPeekEnabled;
+}
+
+- (void)writeSidebarSetting {
+  id<XNBrowserModelProtocol> model = _model;
+  if (_applyingSettings || _mode != XNChromeModeNormal ||
+      ![model respondsToSelector:@selector(setSidebarVisibleSetting:)]) {
+    return;
+  }
+  model.sidebarVisibleSetting = _sidebarVisible;
+}
+
+- (void)applySettings {
+  id<XNBrowserModelProtocol> model = _model;
+  if ([model respondsToSelector:@selector(sidebarVisibleSetting)] &&
+      _mode == XNChromeModeNormal &&
+      model.sidebarVisibleSetting != _sidebarVisible) {
+    // Docks / hides the sidebar without writing the setting back (animated
+    // once the window is on screen).
+    _applyingSettings = YES;
+    [self toggleSidebar:nil];
+    _applyingSettings = NO;
+  }
+  if (!self.sidebarPeekEnabled && _peeking && _mode == XNChromeModeNormal) {
+    [self endPeek];
+  }
+  [self updateLoadingBar];
 }
 
 #pragma mark Peek
@@ -1578,7 +1645,9 @@ static NSRect ScreenRectOf(NSView* view) {
   NSRect rootRect = [root convertRect:root.bounds toView:nil];
   BOOL inWindow = NSPointInRect(p, rootRect);
   if (!_peeking) {
-    if (inWindow && p.x <= NSMinX(rootRect) + kHotZoneWidth) {
+    // The "Peek at the sidebar on hover" setting (fullscreen always peeks).
+    if (inWindow && p.x <= NSMinX(rootRect) + kHotZoneWidth &&
+        (self.sidebarPeekEnabled || _mode != XNChromeModeNormal)) {
       [self beginPeek];
     }
     return;
@@ -1903,28 +1972,15 @@ static NSRect ScreenRectOf(NSView* view) {
   XNApplyAppearance((XNAppearanceChoice)[sender tag]);
 }
 
+// The gear menu's Settings… and the toolbar gear: chrome://settings, the
+// Appearance page where the "Xenon" card is. The native settings window is
+// gone from Chromium builds (the standalone app's mock model shows it through
+// |onOpenSettings|).
 - (void)showSettings:(id)sender {
-  __weak XNBrowserWindowController* weakSelf = self;
   id<XNBrowserModelProtocol> model = _model;
-  XNSettingsWindowController* settings =
-      [XNSettingsWindowController sharedController];
-  settings.sidebarVisibleProvider = ^BOOL {
-    XNBrowserWindowController* strong = weakSelf;
-    return strong ? strong.sidebarVisible : YES;
-  };
-  settings.onSidebarVisibleChanged = ^(BOOL visible) {
-    XNBrowserWindowController* strong = weakSelf;
-    if (strong && strong.sidebarVisible != visible) {
-      [strong toggleSidebar:nil];
-    }
-  };
-  settings.archiveIntervalProvider = ^NSTimeInterval {
-    return model.archiveInterval;
-  };
-  settings.onArchiveIntervalChanged = ^(NSTimeInterval interval) {
-    model.archiveInterval = interval;
-  };
-  [settings showWindow:sender];
+  if ([model respondsToSelector:@selector(openSettingsPage:)]) {
+    [model openSettingsPage:@"appearance"];
+  }
 }
 
 #pragma mark Validation

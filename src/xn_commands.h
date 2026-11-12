@@ -12,6 +12,35 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@protocol XNBrowserModelProtocol;
+
+// The browser commands of the toolbar's "more" menu. With Chromium they map
+// onto chrome::ExecuteCommand / IsCommandEnabled (XNChromiumBrowserModel's
+// ChromiumCommandFor: IDC_NEW_TAB ...); the mock records them.
+typedef NS_ENUM(NSInteger, XNBrowserCommand) {
+  XNBrowserCommandNewTab = 1,
+  XNBrowserCommandNewWindow,
+  XNBrowserCommandNewIncognitoWindow,
+  XNBrowserCommandShowHistory,
+  XNBrowserCommandShowDownloads,
+  XNBrowserCommandShowBookmarks,
+  XNBrowserCommandZoomOut,
+  XNBrowserCommandZoomReset,
+  XNBrowserCommandZoomIn,
+  XNBrowserCommandToggleFullscreen,
+  XNBrowserCommandPrint,
+  XNBrowserCommandFind,
+  XNBrowserCommandSavePage,
+  XNBrowserCommandShowExtensions,
+  XNBrowserCommandTaskManager,
+  XNBrowserCommandDeveloperTools,
+  XNBrowserCommandClearBrowsingData,
+  XNBrowserCommandSettings,
+  XNBrowserCommandAbout,
+  XNBrowserCommandHelp,
+  XNBrowserCommandQuit,
+};
+
 typedef NS_ENUM(NSInteger, XNAppearanceChoice) {
   XNAppearanceChoiceSystem = 0,
   XNAppearanceChoiceLight = 1,
@@ -52,6 +81,37 @@ typedef NS_ENUM(NSInteger, XNAppearanceChoice) {
 
 // The app menu, popped up by the sidebar's settings button. Items are nil-targeted.
 NSMenu* XNCreateAppMenu(void);
+
+// Menu item tags of the "more" menu's Xenon items (tests find them by tag).
+extern const NSInteger kXNAppMenuZoomItemTag;
+
+// The toolbar's "more" (3-dot) menu, modelled on Chromium's app menu: New
+// Tab / Window / Incognito Window; History, Downloads, Bookmarks; a Zoom row
+// (- value + fullscreen); Print, Find, Save Page As; More Tools (Extensions,
+// Task Manager, Developer Tools, Clear Browsing Data); the Xenon items (New
+// Space, Recently Archived, Toggle Sidebar); Settings, Help (About), Quit.
+// Browser items have tag = XNBrowserCommand and run |model|'s
+// -executeBrowserCommand: through a handler the menu owns; they are enabled
+// by -isBrowserCommandEnabled: and show the key equivalent the model reports
+// (Chromium's accelerator), else a built-in default. The Xenon items are
+// targeted at |xenonTarget| (the window controller). Items are never added
+// that Xenon cannot run (Cast, tab groups, profiles).
+NSMenu* XNCreateBrowserAppMenu(id<XNBrowserModelProtocol> model,
+                               id _Nullable xenonTarget);
+// The handler the menu uses: -performBrowserCommand: is the action of every
+// browser item (tests call it directly instead of popping the menu up).
+@interface XNAppMenuHandler : NSObject <NSMenuItemValidation>
+- (void)performBrowserCommand:(NSMenuItem*)sender;
+// Zoom row buttons.
+- (void)zoomOutClicked:(nullable id)sender;
+- (void)zoomResetClicked:(nullable id)sender;
+- (void)zoomInClicked:(nullable id)sender;
+- (void)fullscreenClicked:(nullable id)sender;
+@end
+// The handler of |menu| built by XNCreateBrowserAppMenu.
+XNAppMenuHandler* _Nullable XNAppMenuHandlerForMenu(NSMenu* menu);
+// The labels of the zoom row of |menu| (tests): value text and its buttons.
+NSTextField* _Nullable XNAppMenuZoomValueLabel(NSMenu* menu);
 
 // The full main menu bar for the standalone harness / future app shim.
 NSMenu* XNCreateMainMenu(NSString* appName);

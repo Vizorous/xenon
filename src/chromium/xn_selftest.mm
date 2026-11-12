@@ -69,6 +69,7 @@
 #include "chrome/browser/ui/cocoa/xenon/xn_find_bar_view.h"
 #include "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
@@ -1468,6 +1469,7 @@ void RunShortcutScenarios();
 void RunFindBarScenarios();
 void RunPermissionScenarios();
 void RunPromptsScenarios();
+void RunSettingsScenarios();
 
 void RunSelfTest() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
@@ -1970,6 +1972,7 @@ void RunSelfTest() {
   RunShortcutScenarios();
   RunFindBarScenarios();
   RunPermissionScenarios();
+  RunSettingsScenarios();
 
   NSArray* crashes = NewCrashReports();
   Check(crashes.count == 0,
@@ -3948,8 +3951,9 @@ void RunPermissionScenarios() {
     NSButton* chipButton = c.toolbar.omnibox.permissionChip;
     NSRect cr = RectInWindow(chipButton);
     Check(NSContainsRect(RectInWindow(c.toolbar.omnibox), cr) && chipButton.accessibilityLabel.length > 0,
-          [NSString stringWithFormat:@"permission: chip '%@' inside the omnibox",
-                                     chipButton.accessibilityLabel]);
+          [NSString stringWithFormat:@"permission: chip '%@' inside the omnibox (chip %@ omnibox %@)",
+                                     chipButton.accessibilityLabel, NSStringFromRect(cr),
+                                     NSStringFromRect(RectInWindow(c.toolbar.omnibox))]);
     Snapshot(w, @"permission-chip-chromium");
     [chipButton performClick:nil];
     Check(c.permissionPromptView != nil, @"permission: the chip opens the popover");
@@ -4960,8 +4964,70 @@ void RunArchive() {
   Check(inArchive, @"archived tab is in Recently Archived");
   id after = [d objectForKey:@"XNArchiveInterval"];
   Check((before == nil && after == nil) || [before isEqual:after],
-        @"persisted archive interval unchanged");
+        @"old NSUserDefaults archive interval untouched");
+  Check(!e.b->GetProfile()->GetPrefs()->GetUserPrefValue(
+            xenon::xprefs::kArchiveAfterSeconds),
+        @"--archive-after does not write the xenon.archive_after_seconds pref");
   Check(model.archiveInterval == 5, @"override still active");
+
+  // The periodic timer path: fire the model's own archive timer (no direct
+  // archiveInactiveTabs call).
+  XNTab* timed = OpenPage(e, @"ArcTimer", @"lavender");
+  NSString* timedURL = [timed.url copy];
+  XNTab* active2 = OpenPage(e, @"ArcActive2", @"white");
+  timed.lastActiveDate = old;
+  active2.lastActiveDate = old;
+  fresh.lastActiveDate = [NSDate date];
+  NSTimer* timer = [(NSObject*)model valueForKey:@"_archiveTimer"];
+  Check(timer.valid, @"model has a live archive timer");
+  Check(TabTitled(model.currentSpace, @"ArcTimer") != nil, @"ArcTimer open before the timer fires");
+  [timer fire];
+  Spin(0.5);
+  Check(!TabTitled(model.currentSpace, @"ArcTimer"), @"archive timer archives the inactive tab");
+  Check(TabTitled(model.currentSpace, @"ArcActive2") != nil, @"timer keeps the active tab");
+  Check(TabTitled(model.currentSpace, @"ArcFresh") != nil, @"timer keeps the recently used tab");
+
+  // Restore through the model.
+  auto archiveIndex = ^NSInteger(NSString* url) {
+    for (NSUInteger i = 0; i < model.archivedTabs.count; ++i) {
+      if ([model.archivedTabs[i].url isEqualToString:url]) {
+        return (NSInteger)i;
+      }
+    }
+    return -1;
+  };
+  NSInteger staleIdx = archiveIndex(PageURL(@"ArcStale", @"lightyellow"));
+  NSInteger timerIdx = archiveIndex(timedURL);
+  Check(staleIdx >= 0 && timerIdx >= 0, @"both archived tabs are in the list");
+  NSUInteger tabsBefore = model.currentSpace.tabs.count;
+  NSUInteger archBefore = model.archivedTabs.count;
+  [model restoreArchivedTabAtIndex:staleIdx];
+  WaitFor(^{ return ActiveTitle(e.strip) == "ArcStale" && ActiveDoneLoading(e.strip); }, 10);
+  Spin(0.3);
+  Check(model.currentSpace.tabs.count == tabsBefore + 1 &&
+            model.archivedTabs.count == archBefore - 1,
+        @"restoreArchivedTabAtIndex: reopens the tab (tab count +1, archive -1)");
+  Check(TabTitled(model.currentSpace, @"ArcStale") != nil &&
+            [model.activeTab.url isEqualToString:PageURL(@"ArcStale", @"lightyellow")],
+        @"restored tab is active with the archived URL");
+
+  // Restore through the menu action (Recently Archived item).
+  NSInteger idx2 = archiveIndex(timedURL);
+  Check(idx2 >= 0, @"ArcTimer still archived");
+  tabsBefore = model.currentSpace.tabs.count;
+  archBefore = model.archivedTabs.count;
+  NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"x"
+                                                action:@selector(reopenArchivedTab:)
+                                         keyEquivalent:@""];
+  item.tag = idx2;
+  [e.c reopenArchivedTab:item];
+  WaitFor(^{ return ActiveTitle(e.strip) == "ArcTimer" && ActiveDoneLoading(e.strip); }, 10);
+  Spin(0.3);
+  Check(model.currentSpace.tabs.count == tabsBefore + 1 &&
+            model.archivedTabs.count == archBefore - 1,
+        @"reopenArchivedTab: reopens the tab (tab count +1, archive -1)");
+  Check([model.activeTab.url isEqualToString:timedURL],
+        @"menu-restored tab has the archived URL");
 }
 
 // `--xenon-selftest=loading --xenon-selftest-page-base=http://127.0.0.1:8799/`
@@ -5107,7 +5173,7 @@ void RunAppearance() {
             XNIsDarkAppearance(e.c.window.effectiveAppearance),
         @"Dark: Xenon app and window appearance are dark");
   expect(@"scheme-dark", @"Dark");
-  Check(profile->GetPrefs()->GetInteger(prefs::kBrowserColorScheme) == 2,
+  Check(profile->GetPrefs()->GetInteger(::prefs::kBrowserColorScheme) == 2,
         @"Dark persisted in the profile pref");
   // Gear menu: Light.
   [sub performActionForItemAtIndex:1];
@@ -5144,6 +5210,236 @@ void RunAppearance() {
   XNApplyAppearanceFromHost(XNAppearanceChoiceSystem);
 }
 
+
+
+// ---- Settings: xenon.* prefs, gear, 3-dot menu ---------------------------
+
+void RunSettingsScenarios() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: settings (xenon.* prefs, toolbar gear, 3-dot menu)");
+  ResetXenon(e);
+  XNBrowserWindowController* c = e.c;
+  XNChromiumBrowserModel* model = e.model;
+  Profile* profile = e.b->GetProfile();
+  PrefService* prefs = profile->GetPrefs();
+  TabStripModel* strip = e.strip;
+
+  // Registered with the right defaults, and reachable from chrome://settings.
+  Check(prefs->FindPreference(xenon::xprefs::kArchiveAfterSeconds) &&
+            prefs->FindPreference(xenon::xprefs::kSidebarVisible) &&
+            prefs->FindPreference(xenon::xprefs::kSidebarPeek),
+        @"settings: xenon.* prefs are registered");
+  prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
+  prefs->ClearPref(xenon::xprefs::kSidebarVisible);
+  prefs->ClearPref(xenon::xprefs::kSidebarPeek);
+  Spin(0.3);
+  Check(model.archiveInterval == 12 * 60 * 60 && model.sidebarVisibleSetting &&
+            model.sidebarPeekEnabled && c.sidebarVisible,
+        @"settings: defaults 12h, sidebar shown, peek on");
+
+  // Live: archive-after.
+  prefs->SetInteger(xenon::xprefs::kArchiveAfterSeconds, 7 * 24 * 3600);
+  Check(model.archiveInterval == 7 * 24 * 3600,
+        @"settings: archive-after pref change applies at once");
+  model.archiveInterval = 0;
+  Check(prefs->GetInteger(xenon::xprefs::kArchiveAfterSeconds) == 0,
+        @"settings: setting archiveInterval writes the pref");
+  // A shorter interval archives a stale tab right away.
+  XNTab* stale = OpenPage(e, @"SetStale", @"lightyellow");
+  OpenPage(e, @"SetActive", @"white");
+  stale.lastActiveDate = [NSDate dateWithTimeIntervalSinceNow:-7200];
+  prefs->SetInteger(xenon::xprefs::kArchiveAfterSeconds, 3600);
+  Spin(0.5);
+  bool archived = false;
+  for (XNTab* t in model.archivedTabs) {
+    archived |= [t.title isEqualToString:@"SetStale"];
+  }
+  Check(archived, @"settings: lowering archive-after archives idle tabs live");
+  prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
+
+  // Live: sidebar visible / peek.
+  NSWindow* w = c.window;
+  prefs->SetBoolean(xenon::xprefs::kSidebarVisible, false);
+  Spin(0.6);
+  Check(!c.sidebarVisible, @"settings: sidebar_visible=false hides the sidebar live");
+  prefs->SetBoolean(xenon::xprefs::kSidebarVisible, true);
+  Spin(0.6);
+  Check(c.sidebarVisible, @"settings: sidebar_visible=true docks it again");
+  [c toggleSidebar:nil];
+  Spin(0.5);
+  Check(!prefs->GetBoolean(xenon::xprefs::kSidebarVisible),
+        @"settings: the sidebar toggle writes the pref");
+  prefs->SetBoolean(xenon::xprefs::kSidebarPeek, false);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 300);
+  [c updatePeekFromPointer];
+  Spin(0.3);
+  Check(!c.sidebarPeeking, @"settings: sidebar_peek=false: no hover peek");
+  prefs->SetBoolean(xenon::xprefs::kSidebarPeek, true);
+  [c updatePeekFromPointer];
+  Spin(0.3);
+  Check(c.sidebarPeeking, @"settings: sidebar_peek=true: hover peek again");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+  [c toggleSidebar:nil];  // Pin it open (also from peek).
+  Spin(0.5);
+  prefs->ClearPref(xenon::xprefs::kSidebarVisible);
+  prefs->ClearPref(xenon::xprefs::kSidebarPeek);
+  Spin(0.4);
+  Check(c.sidebarVisible && !c.sidebarPeeking, @"settings: back to docked");
+  (void)w;
+
+  // Mapped Helium pref: "Show progress bar" is Xenon's loading bar.
+  prefs->SetBoolean(::prefs::kHeliumShowProgressBar, false);
+  Check(!model.showLoadingBar, @"settings: show_progress_bar=false hides the loading bar");
+  prefs->ClearPref(::prefs::kHeliumShowProgressBar);
+  Check(model.showLoadingBar, @"settings: show_progress_bar default shows it");
+
+  // Mode: the browser colour scheme pref (the Xenon card's dropdown).
+  prefs->SetInteger(::prefs::kBrowserColorScheme, 2);
+  Spin(0.3);
+  Check(XNCurrentAppearanceChoice() == XNAppearanceChoiceDark &&
+            XNIsDarkAppearance(NSApp.effectiveAppearance),
+        @"settings: colour mode pref = dark applies to Xenon live");
+  prefs->SetInteger(::prefs::kBrowserColorScheme, 0);
+  Spin(0.3);
+  Check(XNCurrentAppearanceChoice() == XNAppearanceChoiceSystem,
+        @"settings: colour mode pref = system applies live");
+
+  // Migration from the old NSUserDefaults archive interval.
+  NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+  id savedDefault = [d objectForKey:@"XNArchiveInterval"];
+  prefs->ClearPref(xenon::xprefs::kDefaultsMigrated);
+  prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
+  [d setDouble:7200 forKey:@"XNArchiveInterval"];
+  XNMigrateDefaultsToPrefs(prefs);
+  Check(prefs->GetInteger(xenon::xprefs::kArchiveAfterSeconds) == 7200 &&
+            prefs->GetBoolean(xenon::xprefs::kDefaultsMigrated),
+        @"settings: old NSUserDefaults archive interval migrated once (7200)");
+  [d setDouble:99 forKey:@"XNArchiveInterval"];
+  prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
+  XNMigrateDefaultsToPrefs(prefs);
+  Check(prefs->GetInteger(xenon::xprefs::kArchiveAfterSeconds) == 12 * 3600,
+        @"settings: no second migration");
+  prefs->ClearPref(xenon::xprefs::kDefaultsMigrated);
+  prefs->SetInteger(xenon::xprefs::kArchiveAfterSeconds, 86400);
+  XNMigrateDefaultsToPrefs(prefs);
+  Check(prefs->GetInteger(xenon::xprefs::kArchiveAfterSeconds) == 86400,
+        @"settings: a pref the user already set is not overwritten");
+  if (savedDefault) {
+    [d setObject:savedDefault forKey:@"XNArchiveInterval"];
+  } else {
+    [d removeObjectForKey:@"XNArchiveInterval"];
+  }
+  prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
+
+  // The gear opens chrome://settings/appearance (the Xenon card) in a tab.
+  XNToolbarBubbleView* tb = c.toolbar;
+  Check(tb.settingsButton && tb.moreButton, @"settings: toolbar has gear and ⋯");
+  [tb.settingsButton performClick:nil];
+  WaitFor(^{ return ActiveURL(strip).find("chrome://settings/appearance") == 0; }, 10);
+  Check(ActiveURL(strip).find("chrome://settings/appearance") == 0,
+        @"settings: gear opens chrome://settings/appearance");
+  Check([c.window isEqual:w], @"settings: no native settings window");
+
+  // The 3-dot menu: contents, commands, key equivalents, enabled state.
+  NSMenu* menu = [tb makeAppMenu];
+  [menu update];
+  Check([menu itemWithTitle:@"New Incognito Window"] != nil &&
+            [menu itemWithTitle:@"Settings…"] != nil && [menu itemWithTitle:@"Quit"] != nil,
+        @"menu: built from the real model");
+  struct { XNBrowserCommand cmd; int idc; } map[] = {
+    {XNBrowserCommandNewTab, IDC_NEW_TAB},
+    {XNBrowserCommandNewWindow, IDC_NEW_WINDOW},
+    {XNBrowserCommandNewIncognitoWindow, IDC_NEW_INCOGNITO_WINDOW},
+    {XNBrowserCommandShowHistory, IDC_SHOW_HISTORY},
+    {XNBrowserCommandShowDownloads, IDC_SHOW_DOWNLOADS},
+    {XNBrowserCommandShowBookmarks, IDC_SHOW_BOOKMARK_MANAGER},
+    {XNBrowserCommandZoomOut, IDC_ZOOM_MINUS},
+    {XNBrowserCommandZoomReset, IDC_ZOOM_NORMAL},
+    {XNBrowserCommandZoomIn, IDC_ZOOM_PLUS},
+    {XNBrowserCommandToggleFullscreen, IDC_FULLSCREEN},
+    {XNBrowserCommandPrint, IDC_PRINT},
+    {XNBrowserCommandFind, IDC_FIND},
+    {XNBrowserCommandSavePage, IDC_SAVE_PAGE},
+    {XNBrowserCommandShowExtensions, IDC_MANAGE_EXTENSIONS},
+    {XNBrowserCommandTaskManager, IDC_TASK_MANAGER},
+    {XNBrowserCommandDeveloperTools, IDC_DEV_TOOLS},
+    {XNBrowserCommandClearBrowsingData, IDC_CLEAR_BROWSING_DATA},
+    {XNBrowserCommandSettings, IDC_OPTIONS},
+    {XNBrowserCommandAbout, IDC_ABOUT},
+    {XNBrowserCommandHelp, IDC_HELP_PAGE_VIA_MENU},
+    {XNBrowserCommandQuit, IDC_EXIT},
+  };
+  bool mapped = true, enabledMatches = true;
+  for (auto& m : map) {
+    mapped &= XNChromiumCommandForBrowserCommand(m.cmd) == m.idc;
+    enabledMatches &= [model isBrowserCommandEnabled:m.cmd] ==
+                      chrome::IsCommandEnabled(e.b, m.idc);
+  }
+  Check(mapped, @"menu: every command maps to its IDC_*");
+  Check(enabledMatches, @"menu: enabled state is chrome::IsCommandEnabled");
+  Check([[menu itemWithTitle:@"New Tab"] isEnabled] &&
+            [[menu itemWithTitle:@"Settings…"] isEnabled],
+        @"menu: New Tab and Settings enabled");
+
+  // Actions run the right Chromium commands (logged, not executed).
+  [model setLogsBrowserCommandsOnly:YES];
+  XNAppMenuHandler* handler = XNAppMenuHandlerForMenu(menu);
+  NSMutableArray<NSNumber*>* expected = [NSMutableArray array];
+  auto run = [&](NSMenuItem* item) {
+    if (item.isSeparatorItem || item.view || item.action != @selector(performBrowserCommand:)) {
+      return;
+    }
+    [handler performBrowserCommand:item];
+    [expected addObject:@(XNChromiumCommandForBrowserCommand((XNBrowserCommand)item.tag))];
+  };
+  for (NSMenuItem* i in menu.itemArray) {
+    run(i);
+    for (NSMenuItem* sub in i.submenu.itemArray) {
+      run(sub);
+    }
+  }
+  [handler zoomInClicked:nil];
+  [expected addObject:@(IDC_ZOOM_PLUS)];
+  [handler zoomOutClicked:nil];
+  [expected addObject:@(IDC_ZOOM_MINUS)];
+  [handler zoomResetClicked:nil];
+  [expected addObject:@(IDC_ZOOM_NORMAL)];
+  [handler fullscreenClicked:nil];
+  [expected addObject:@(IDC_FULLSCREEN)];
+  Check([model.loggedChromiumCommands isEqualToArray:expected] && expected.count >= 20,
+        [NSString stringWithFormat:@"menu: actions invoke %@ (got %@)", expected,
+                                   model.loggedChromiumCommands]);
+  [model setLogsBrowserCommandsOnly:NO];
+
+  // Key equivalents are Chromium's (its main menu), when it has them.
+  NSString* key = nil;
+  NSEventModifierFlags mods = 0;
+  key = [model keyEquivalentForBrowserCommand:XNBrowserCommandNewTab modifiers:&mods];
+  Check(!key || [[menu itemWithTitle:@"New Tab"].keyEquivalent isEqualToString:key],
+        @"menu: New Tab shows Chromium's accelerator");
+
+  // Zoom for real: + zooms the page, reset restores.
+  OpenPage(e, @"ZoomPage", @"white");
+  [handler zoomInClicked:nil];
+  Spin(0.3);
+  Check(model.activeZoomPercent > 100, @"menu: zoom + zooms the page");
+  [handler zoomResetClicked:nil];
+  Spin(0.3);
+  Check(model.activeZoomPercent == 100, @"menu: zoom reset");
+
+  // Presenter hook: ⋯ builds the menu and hands it to the presenter.
+  __block bool presented = false;
+  tb.menuPresenter = ^(NSMenu* m, NSView* anchor) {
+    presented = m.itemArray.count > 10 && anchor == tb.moreButton;
+  };
+  [tb.moreButton performClick:nil];
+  tb.menuPresenter = nil;
+  Check(presented, @"menu: ⋯ presents the menu under itself");
+  Snapshot(c.window, @"settings-toolbar");
+}
 
 // ---- Benchmark (`--xenon-selftest=bench`) -------------------------------
 // Runs with Xenon on or off (`--disable-features=XenonUI`): everything but the
@@ -5473,6 +5769,8 @@ void RunScenario() {
     RunPermissionScenarios();
   } else if (g_scenario == "prompts") {
     RunPromptsScenarios();
+  } else if (g_scenario == "settings") {
+    RunSettingsScenarios();
   } else if (g_scenario == "bench") {
     RunBench();
   } else if (g_scenario == "loading") {
@@ -5544,7 +5842,8 @@ void MaybeStartSelfTest() {
       out == "favorites" || out == "windows" || out == "app" ||
       out == "fullscreen" || out == "ubo" || out == "archive" ||
       out == "loading" || out == "appearance" || out == "bench" ||
-      out == "find" || out == "permissions" || out == "prompts") {
+      out == "find" || out == "permissions" || out == "prompts" ||
+      out == "settings") {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();

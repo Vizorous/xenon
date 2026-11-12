@@ -19,8 +19,14 @@ source_set("feature") {
     "xenon_anchor_hooks.h",
     "xenon_feature.cc",
     "xenon_feature.h",
+    "xenon_prefs.cc",
+    "xenon_prefs.h",
   ]
-  deps = [ "//base" ]
+  deps = [
+    "//base",
+    "//components/pref_registry",
+    "//components/prefs",
+  ]
 }
 
 # Declaration of the permission prompt hook (see ../BUILD.gn).

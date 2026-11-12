@@ -984,6 +984,8 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   XNIconButton* _reload;
   XNDownloadsButton* _downloads;
   XNIconButton* _share;
+  XNIconButton* _settings;
+  XNIconButton* _more;
   XNIconButton* _puzzle;
   NSStackView* _extensionStack;
   NSArray<NSButton*>* _extensionButtons;
@@ -1078,11 +1080,24 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
                                               target:self
                                               action:@selector(showDownloads:)];
     _downloads.toolTip = @"Downloads";
-    for (XNIconButton* b in @[ _back, _forward, _reload, _puzzle, _share, _downloads ]) {
+    _settings = [XNIconButton buttonWithSymbol:@"gearshape"
+                                     pointSize:13
+                                         alpha:0.75
+                                        target:self
+                                        action:@selector(openSettings:)];
+    _settings.toolTip = @"Settings";
+    _more = [XNIconButton buttonWithSymbol:@"ellipsis"
+                                 pointSize:13
+                                     alpha:0.75
+                                    target:self
+                                    action:@selector(showAppMenu:)];
+    _more.toolTip = @"More";
+    for (XNIconButton* b in @[ _back, _forward, _reload, _puzzle, _share,
+                               _downloads, _settings, _more ]) {
       b.diameter = kButtonSize;
     }
-    NSStackView* row =
-        HStack(@[ nav, _omnibox, extensions, _share, _downloads ], 2);
+    NSStackView* row = HStack(
+        @[ nav, _omnibox, extensions, _share, _downloads, _settings, _more ], 2);
     // No separator rules; extra spacing keeps the groups reading as groups.
     for (NSView* v in @[ nav, _omnibox, extensions ]) {
       [row setCustomSpacing:8 afterView:v];
@@ -1143,6 +1158,14 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   return _downloads;
 }
 
+- (NSButton*)settingsButton {
+  return _settings;
+}
+
+- (NSButton*)moreButton {
+  return _more;
+}
+
 - (BOOL)downloadsProgressShown {
   return _downloads.ringShown;
 }
@@ -1169,6 +1192,35 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 
 - (void)goBack:(id)sender {
   [_model goBack];
+}
+
+// The gear: chrome://settings (Appearance, where the Xenon card is).
+- (void)openSettings:(id)sender {
+  [self closePopover];
+  if ([_model respondsToSelector:@selector(openSettingsPage:)]) {
+    [_model openSettingsPage:@"appearance"];
+  }
+}
+
+- (NSMenu*)makeAppMenu {
+  return XNCreateBrowserAppMenu(_model, _commandTarget);
+}
+
+// The 3-dot menu: Chromium's app menu commands plus the Xenon ones.
+- (void)showAppMenu:(id)sender {
+  [self closePopover];
+  NSMenu* menu = [self makeAppMenu];
+  if (_menuPresenter) {
+    _menuPresenter(menu, _more);
+    return;
+  }
+  [self.window makeKeyAndOrderFront:nil];
+  const NSRect b = _more.bounds;
+  [menu popUpMenuPositioningItem:nil
+                      atLocation:NSMakePoint(NSMaxX(b) + 4 - menu.size.width,
+                                             _more.isFlipped ? NSMaxY(b) + 4
+                                                             : -4)
+                          inView:_more];
 }
 
 - (void)goForward:(id)sender {

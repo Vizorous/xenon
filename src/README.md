@@ -19,7 +19,7 @@ integration").
 | Space switcher (emoji, collapses to dots) | `XNSpaceSwitcherView` |
 | Selected-state Liquid Glass | `XNSelectableBoxView` |
 | Fading title label | `XNFadingLabel` |
-| Settings window | `XNSettingsWindowController` |
+| Settings window (standalone app only; Helium uses chrome://settings) | `XNSettingsWindowController` |
 | Web contents (radius = window radius - 8, bottom corners only) | `XNMockPageView` in `webContentsContainer` (standalone); Chromium's contents through the backdrop hole (attached) |
 | Command bar (Cmd+T / Cmd+L) | `XNCommandBar` |
 | Toolbar strip (36pt, glass, on top of the page) | `XNToolbarBubbleView` |
@@ -111,8 +111,9 @@ Run `pkill -x Xenon` before running anything.
   counters for `setNeedsDisplay`, `drawRect:`, `updateLayer`, `layout`, forced
   layout, constraint constants and the reload entry points).
 - Auto-archive: unpinned, non-active tabs idle for longer than the archive
-  interval (Settings: 12 hours default, 24 hours, 7 days, 30 days, Never;
-  `--archive-after=<seconds>` overrides it for testing) are closed by a
+  interval (setting `xenon.archive_after_seconds`: 12 hours default, 24 hours,
+  7 days, 30 days, Never; `--archive-after=<seconds>` overrides it for testing
+  until the setting is changed) are closed by a
   30s timer in every space. They land in `XNBrowserModel.archivedTabs`
   (newest first, max 50) and can be reopened from "Recently Archived" in the
   gear menu and History menu. Favorites, pinned tabs and the active tab are
@@ -459,8 +460,8 @@ all its windows, saved as JSON in `<profile dir>/Xenon State` by
 flushed when a window goes and when the profile goes away), read
 asynchronously at the first window's layout. Chromium bookmarks, Chromium
 pinned tabs and Chromium session restore are not used for it. Incognito and
-guest profiles get an in-memory state, never written. The archive interval
-stays in NSUserDefaults (unchanged).
+guest profiles get an in-memory state, never written. The file holds state
+only; settings are Chromium prefs (see "Settings").
 
 **Schema (version 2).** `spaces` (id, name, emoji, pinned-collapsed, order),
 `current_space_id`, `folders` (id, name, space: 0 = favorites area, parent,
@@ -594,7 +595,7 @@ meaning is kept unless Xenon needs the key.
 | ⌘⌥L (and Downloads) | `IDC_SHOW_DOWNLOADS` | Xenon's downloads popover |
 | tab group keys, ⌘⇧L (zen), ⌘⇧M (avatar) | `IDC_*GROUP*`, `IDC_TOGGLE_ZEN_MODE_TOP_CHROME_PIN`, `IDC_SHOW_AVATAR_MENU` | swallowed (their UI is the hidden Chromium chrome) |
 | ⌘N, ⌘⇧N, ⌘⌥N | new window, incognito, split tab | Chromium's |
-| ⌘, | `IDC_OPTIONS` | `chrome://settings` (Xenon's Settings window: gear menu) |
+| ⌘, | `IDC_OPTIONS` | `chrome://settings` (the gear menu's Settings… and the toolbar gear open `chrome://settings/appearance`, where the Xenon card is) |
 | ⌃⌘S | Xenon | toggle sidebar (also View menu) |
 | ⌃1...⌃9 | Xenon | select space n |
 | ⌃⌘→ / ⌃⌘← | Xenon | next / previous space |
@@ -676,6 +677,56 @@ Everything else is new files in xenon-ui.patch. Each hook is guarded by
 bridge only depends on targets the hooked targets already depend on, so the
 hooks cannot create a GN cycle (verified with `gn gen` + `gn check`).
 
+## Settings
+
+One home: **chrome://settings > Appearance > "Xenon"** (a card in place of
+Helium's Layout card). Everything is a Chromium profile pref, observed live
+(`PrefChangeRegistrar` in `XNChromiumBrowserModel`; changes post
+`XNBrowserModelSettingsDidChangeNotification`, windows apply them at once).
+`Xenon State` keeps spaces / tabs / favorites / archive, not settings. The
+native Settings window is gone from Helium: the sidebar gear's Settings…, the
+toolbar gear and ⌘, all open chrome://settings (`-openSettingsPage:`); the
+standalone app (no Chromium) still shows `XNSettingsWindowController` through
+`XNBrowserModel.onOpenSettings`.
+
+| Setting | Pref | UI | Where it was |
+|---|---|---|---|
+| Archive inactive tabs after (12 h / 24 h / 7 d / 30 d / never) | `xenon.archive_after_seconds` (int, 43200) | Xenon card | NSUserDefaults `XNArchiveInterval` (migrated once, `xenon.defaults_migrated`) |
+| Show the sidebar | `xenon.sidebar_visible` (bool, true); the sidebar toggle writes it, all windows follow | Xenon card | window state |
+| Peek at the sidebar on hover | `xenon.sidebar_peek` (bool, true) | Xenon card | always on |
+| Mode (system / light / dark) | `browser.theme.color_scheme2` (Chromium's) | Xenon card | pref + NSUserDefaults `XNAppearanceChoice` mirror (kept as the in-process / standalone cache) |
+| Show progress bar | `helium.browser.show_progress_bar` (Helium's) = Xenon's loading bar | Xenon card | Helium layout page |
+
+Hooks: prefs registered in `browser_ui_prefs.cc` (`chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.{h,cc}`,
+in the `:feature` target), settings_private allowlist (`prefs_util.cc`),
+loadTimeData `xenonUi` + strings (`settings_localized_strings_provider.cc`,
+`settings_strings.grdp`), the card (`appearance_xenon_page.*`, registered in
+`appearance_page_index`). While Xenon is active (`xenonUi`) these Helium /
+Chromium settings do nothing and are hidden: Layout card (layout, vertical
+tabs, centered / minimal location bar, zen mode; progress bar is mapped to
+the Xenon card), rounded frame, native frame materials, tab styling (glass),
+home button, bookmarks bar, tab groups in the bookmarks bar, customize
+toolbar, page zoom indicator, Ctrl+Tab MRU, and in Behavior: new tab next to
+active, MRU tab cycling, vertical collapse shortcut, auto-pin tab groups,
+split view drag and drop.
+
+### Toolbar gear and 3-dot menu
+
+The strip ends with `settingsButton` (gear, opens chrome://settings/appearance:
+the page with the Xenon card) and `moreButton` (ellipsis). The menu
+(`XNCreateBrowserAppMenu`, xn_commands.mm) is built per click from the model:
+New Tab / Window / Incognito Window; History, Downloads, Bookmarks; a Zoom row
+(- value + and a fullscreen button, buttons keep the menu open); Print, Find,
+Save Page As; More Tools (Extensions, Task Manager, Developer Tools, Clear
+Browsing Data); New Space, Recently Archived, Toggle Sidebar; Settings, Help
+(About, Help Center); Quit. Each browser item has tag = `XNBrowserCommand`;
+`XNChromiumBrowserModel` maps it to `IDC_*` (`chrome::ExecuteCommand`, enabled
+by `chrome::IsCommandEnabled`, key equivalent read from Chromium's Mac main
+menu item with that tag, so Helium's custom shortcuts show). Left out because
+they cannot work under Xenon: Cast, tab groups, profile / avatar, bookmarks
+bar toggles, the Chromium zoom bubble. Tests build the menu and call the
+actions (`XNAppMenuHandler`), never pop it up (`menuPresenter` hook).
+
 ## Loading bar, colour mode, favorites drop box
 
 - `XNLoadingBarView` (xn_views): 2pt line + comet head on the strip / page
@@ -685,7 +736,7 @@ hooks cannot create a GN cycle (verified with `gn gen` + `gn check`).
   mock: the fake load). Glides without jumps, runs to the end at 100%, fades
   0.3s. A different tab snaps to its own state. Fullscreen with the strip
   hidden: the top of the page.
-- Appearance (Settings window, gear menu > Appearance) works in Helium too:
+- Appearance (gear menu > Appearance, or the Xenon card's Mode dropdown) works in Helium too:
   `XNApplyAppearance` sets NSApp / window appearance and calls a handler that
   stores `ThemeService::SetBrowserColorScheme(kSystem/kLight/kDark)` (profile
   pref; web `prefers-color-scheme` and Chromium UI follow). A window syncs

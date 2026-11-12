@@ -345,17 +345,10 @@ void TestLaunch(void) {
   Check(c.sidebarVisible && c.sidebar.frame.origin.x >= 0 && !c.sidebar.hidden,
         @"sidebar visible");
 
-  BOOL ellipsis = NO;
-  for (NSButton* b in ViewsOfClass(c.toolbar, NSButton.class)) {
-    NSString* tip = b.toolTip ?: @"";
-    if ([b.title containsString:@"⋯"] || [b.title containsString:@"..."] ||
-        [tip localizedCaseInsensitiveContainsString:@"more"] ||
-        [tip localizedCaseInsensitiveContainsString:@"menu"] ||
-        [tip localizedCaseInsensitiveContainsString:@"customize"]) {
-      ellipsis = YES;
-    }
-  }
-  Check(!ellipsis, @"toolbar has no ⋯ button");
+  // The strip ends with a gear (settings) and a 3-dot "more" menu button.
+  Check(c.toolbar.settingsButton && c.toolbar.moreButton &&
+            [c.toolbar.moreButton.toolTip isEqualToString:@"More"],
+        @"toolbar has the settings gear and the ⋯ menu button");
 
   // Row geometry: 34pt rows, 4pt gap, favicon / title centred.
   NSArray<XNSidebarTabRow*>* rows = TabRows(c);
@@ -3646,6 +3639,309 @@ void TestAppearanceSwitch(void) {
   Dispose(c);
 }
 
+
+#pragma mark Toolbar settings / more menu
+
+// Captures |w| and writes the crop of |view| as <name>.png.
+void SnapshotViewCrop(NSWindow* w, NSString* name, NSView* view) {
+  Layout(w);
+  Spin(0.4);
+  CGImageRef image = CaptureWindow(w);
+  if (!image) {
+    Check(NO, [NSString stringWithFormat:@"snapshot %@ captured", name]);
+    return;
+  }
+  CGFloat scale = (CGFloat)CGImageGetWidth(image) / NSWidth(w.contentView.bounds);
+  NSRect r = [view convertRect:view.bounds toView:nil];
+  CGRect crop = CGRectMake(r.origin.x * scale,
+                           (NSHeight(w.contentView.bounds) - NSMaxY(r)) * scale,
+                           r.size.width * scale, r.size.height * scale);
+  CGImageRef cropped = CGImageCreateWithImageInRect(image, crop);
+  NSString* path = [gOutDir stringByAppendingPathComponent:
+                                [name stringByAppendingString:@".png"]];
+  BOOL ok = cropped && WritePNG(cropped, path);
+  Check(ok, [NSString stringWithFormat:@"snapshot %@ written", name]);
+  Note([NSString stringWithFormat:@"snapshot %@ -> %@", name, path]);
+  if (cropped) CGImageRelease(cropped);
+  CGImageRelease(image);
+}
+
+NSMenuItem* MenuItemTitled(NSMenu* menu, NSString* title) {
+  for (NSMenuItem* i in menu.itemArray) {
+    if ([i.title isEqualToString:title]) return i;
+  }
+  return nil;
+}
+
+void TestToolbarSettingsAndMenu(void) {
+  Note(@"scenario: toolbar gear + 3-dot menu");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNToolbarBubbleView* tb = c.toolbar;
+  Layout(w);
+
+  // Buttons: icon buttons like the downloads button, at the right end.
+  NSButton* gear = tb.settingsButton;
+  NSButton* more = tb.moreButton;
+  NSButton* dl = tb.downloadsButton;
+  Check([gear isKindOfClass:XNIconButton.class] && [more isKindOfClass:XNIconButton.class],
+        @"gear and ⋯ are XNIconButtons");
+  Check([gear.toolTip isEqualToString:@"Settings"] && [more.toolTip isEqualToString:@"More"] &&
+            [gear.accessibilityLabel isEqualToString:@"Settings"] &&
+            [more.accessibilityLabel isEqualToString:@"More"],
+        @"gear / ⋯ have tooltips and VoiceOver labels");
+  NSRect gr = [gear convertRect:gear.bounds toView:nil];
+  NSRect mr = [more convertRect:more.bounds toView:nil];
+  NSRect dr = [dl convertRect:dl.bounds toView:nil];
+  NSRect tr = [tb convertRect:tb.bounds toView:nil];
+  Check(NSMinX(gr) >= NSMaxX(dr) - 0.5 && NSMinX(mr) >= NSMaxX(gr) - 0.5 &&
+            NSMaxX(mr) <= NSMaxX(tr) + 0.5,
+        @"order: downloads, gear, ⋯ at the strip's right end");
+  Check(fabs(NSWidth(gr) - NSWidth(dr)) < 0.5 && fabs(NSWidth(mr) - NSWidth(dr)) < 0.5 &&
+            fabs(NSHeight(gr) - NSHeight(dr)) < 0.5 &&
+            fabs(NSMidY(gr) - NSMidY(dr)) < 0.5 && fabs(NSMidY(mr) - NSMidY(dr)) < 0.5,
+        @"gear / ⋯ match the downloads button's size and centre line");
+  Check(gear.enabled && more.enabled && !gear.hidden && !more.hidden, @"gear / ⋯ enabled");
+  Check([tb.omnibox convertRect:tb.omnibox.bounds toView:nil].size.width > 150,
+        @"the omnibox keeps room next to the new buttons");
+
+  // The gear opens the settings (the Xenon card is on "appearance").
+  [gear performClick:nil];
+  Check([model.lastOpenedSettingsPage isEqualToString:@"appearance"],
+        @"gear opens chrome://settings/appearance");
+  Check([(XNBrowserWindowController*)c respondsToSelector:@selector(showSettings:)], @"showSettings:");
+  [c showSettings:nil];
+  Check([model.lastOpenedSettingsPage isEqualToString:@"appearance"],
+        @"gear menu / Cmd+, path: showSettings: opens the same page");
+
+  // ⋯ pops up the menu under itself (a real NSMenu is modal: the presenter
+  // hook stands in).
+  __block NSMenu* shown = nil;
+  __block NSView* shownAnchor = nil;
+  tb.menuPresenter = ^(NSMenu* m, NSView* anchor) {
+    shown = m;
+    shownAnchor = anchor;
+  };
+  [more performClick:nil];
+  Check(shown && shownAnchor == more, @"⋯ presents the menu anchored to itself");
+
+  NSMenu* menu = [tb makeAppMenu];
+  [menu update];
+  NSMutableArray<NSString*>* titles = [NSMutableArray array];
+  for (NSMenuItem* i in menu.itemArray) {
+    [titles addObject:i.isSeparatorItem ? @"-" : i.title];
+  }
+  NSArray* expected = @[
+    @"New Tab", @"New Window", @"New Incognito Window", @"-", @"History",
+    @"Downloads", @"Bookmarks", @"-", @"Zoom", @"-", @"Print…", @"Find…",
+    @"Save Page As…", @"More Tools", @"-", @"New Space…", @"Recently Archived",
+    @"Hide Sidebar", @"-", @"Settings…", @"Help", @"-", @"Quit"
+  ];
+  Check([titles isEqualToArray:expected],
+        [NSString stringWithFormat:@"menu items: %@", [titles componentsJoinedByString:@" | "]]);
+
+  // Key equivalents (the defaults here; Chromium's accelerators in Helium).
+  struct { NSString* title; NSString* key; NSEventModifierFlags mods; } keys[] = {
+    {@"New Tab", @"t", NSEventModifierFlagCommand},
+    {@"New Window", @"n", NSEventModifierFlagCommand},
+    {@"New Incognito Window", @"n", NSEventModifierFlagCommand | NSEventModifierFlagShift},
+    {@"History", @"y", NSEventModifierFlagCommand},
+    {@"Downloads", @"j", NSEventModifierFlagCommand | NSEventModifierFlagShift},
+    {@"Print…", @"p", NSEventModifierFlagCommand},
+    {@"Find…", @"f", NSEventModifierFlagCommand},
+    {@"Settings…", @",", NSEventModifierFlagCommand},
+    {@"Quit", @"q", NSEventModifierFlagCommand},
+  };
+  for (auto& k : keys) {
+    NSMenuItem* i = MenuItemTitled(menu, k.title);
+    Check(i && [i.keyEquivalent isEqualToString:k.key] &&
+              (i.keyEquivalentModifierMask & NSEventModifierFlagDeviceIndependentFlagsMask) == k.mods,
+          [NSString stringWithFormat:@"menu: %@ key equivalent", k.title]);
+  }
+
+  // Items that are not offered (cannot work in Xenon).
+  for (NSString* t in @[ @"Cast…", @"Save and Share", @"New Tab Group", @"Profiles",
+                         @"Passwords and Autofill" ]) {
+    Check(!MenuItemTitled(menu, t), [NSString stringWithFormat:@"menu: no %@", t]);
+  }
+
+  // Sub-menus.
+  NSMenu* tools = MenuItemTitled(menu, @"More Tools").submenu;
+  NSMutableArray* toolTitles = [NSMutableArray array];
+  for (NSMenuItem* i in tools.itemArray) [toolTitles addObject:i.title];
+  Check([toolTitles isEqualToArray:(@[ @"Extensions", @"Task Manager", @"Developer Tools",
+                                       @"Clear Browsing Data…" ])],
+        @"More Tools: Extensions, Task Manager, Developer Tools, Clear Browsing Data");
+  NSMenu* help = MenuItemTitled(menu, @"Help").submenu;
+  Check(help.itemArray.count == 2 && [help.itemArray[0].title isEqualToString:@"About"],
+        @"Help: About, Help Center");
+  Check(MenuItemTitled(menu, @"Recently Archived").submenu != nil,
+        @"Recently Archived is a submenu");
+
+  // Enabled state follows the model: Print / Find / Save are off on a New Tab page.
+  [model addNewTabWithURL:nil];
+  Spin(0.1);
+  [menu update];
+  Check(![MenuItemTitled(menu, @"Print…") isEnabled] && ![MenuItemTitled(menu, @"Find…") isEnabled] &&
+            [MenuItemTitled(menu, @"New Tab") isEnabled],
+        @"Print / Find disabled on the New Tab page, New Tab enabled");
+  [model navigateActiveTabTo:@"example.com"];
+  Spin(0.3);
+  [menu update];
+  Check([MenuItemTitled(menu, @"Print…") isEnabled] && [MenuItemTitled(menu, @"Find…") isEnabled] &&
+            [MenuItemTitled(menu, @"Save Page As…") isEnabled],
+        @"Print / Find / Save enabled on a page");
+
+  // Actions run the right commands (called directly: the menu is modal).
+  XNAppMenuHandler* handler = XNAppMenuHandlerForMenu(menu);
+  Check(handler != nil, @"menu has its handler");
+  struct { NSString* title; XNBrowserCommand cmd; } actions[] = {
+    {@"New Window", XNBrowserCommandNewWindow},
+    {@"New Incognito Window", XNBrowserCommandNewIncognitoWindow},
+    {@"History", XNBrowserCommandShowHistory},
+    {@"Downloads", XNBrowserCommandShowDownloads},
+    {@"Bookmarks", XNBrowserCommandShowBookmarks},
+    {@"Print…", XNBrowserCommandPrint},
+    {@"Find…", XNBrowserCommandFind},
+    {@"Save Page As…", XNBrowserCommandSavePage},
+    {@"Settings…", XNBrowserCommandSettings},
+    {@"Quit", XNBrowserCommandQuit},
+  };
+  for (auto& a : actions) {
+    NSMenuItem* i = MenuItemTitled(menu, a.title);
+    NSUInteger before = model.executedBrowserCommands.count;
+    [NSApp sendAction:i.action to:i.target from:i];
+    Check(i.target == handler && model.executedBrowserCommands.count == before + 1 &&
+              model.executedBrowserCommands.lastObject.integerValue == a.cmd,
+          [NSString stringWithFormat:@"%@ runs command %ld", a.title, (long)a.cmd]);
+  }
+  const XNBrowserCommand toolCmds[] = {
+    XNBrowserCommandShowExtensions, XNBrowserCommandTaskManager,
+    XNBrowserCommandDeveloperTools, XNBrowserCommandClearBrowsingData};
+  for (NSUInteger n = 0; n < tools.itemArray.count; ++n) {
+    NSMenuItem* i = tools.itemArray[n];
+    [handler performBrowserCommand:i];
+    Check(model.executedBrowserCommands.lastObject.integerValue == toolCmds[n] &&
+              i.tag == toolCmds[n],
+          [NSString stringWithFormat:@"More Tools > %@ runs command %ld", i.title,
+                                     (long)toolCmds[n]]);
+  }
+  Check([model.lastOpenedSettingsPage length] == 0 ||
+            [model.lastOpenedSettingsPage isEqualToString:@"appearance"],
+        @"Settings… ran the settings command");
+
+  // Zoom row: - / + / reset and the value follow the model; fullscreen button.
+  NSMenuItem* zoom = [menu itemWithTag:kXNAppMenuZoomItemTag];
+  NSTextField* value = XNAppMenuZoomValueLabel(menu);
+  Check(zoom.view && value && [value.stringValue isEqualToString:@"100%"], @"zoom row shows 100%");
+  [handler zoomInClicked:nil];
+  Spin(0.15);
+  Check(model.executedBrowserCommands.lastObject.integerValue == XNBrowserCommandZoomIn &&
+            [value.stringValue isEqualToString:@"110%"],
+        [NSString stringWithFormat:@"zoom + runs zoom in and the value updates (%@, last %@, model %ld)",
+                                   value.stringValue, model.executedBrowserCommands.lastObject,
+                                   (long)model.activeZoomPercent]);
+  [handler zoomOutClicked:nil];
+  [handler zoomOutClicked:nil];
+  Spin(0.15);
+  Check([value.stringValue isEqualToString:@"90%"], @"zoom - twice: 90%");
+  [handler zoomResetClicked:nil];
+  Spin(0.15);
+  Check([value.stringValue isEqualToString:@"100%"], @"zoom reset: 100%");
+  [handler fullscreenClicked:nil];
+  Check(model.executedBrowserCommands.lastObject.integerValue == XNBrowserCommandToggleFullscreen,
+        @"fullscreen button runs the fullscreen command");
+  NSUInteger buttons = 0;
+  for (NSButton* b in ViewsOfClass(zoom.view, NSButton.class)) {
+    buttons += b.accessibilityLabel.length ? 1 : 0;
+  }
+  Check(buttons == 3, @"zoom row buttons have accessibility labels");
+
+  // Xenon items: New Space, Toggle Sidebar go to the window controller.
+  NSMenuItem* newSpace = MenuItemTitled(menu, @"New Space…");
+  Check(newSpace.target == c && newSpace.action == @selector(newSpace:),
+        @"New Space… targets the window controller");
+  NSMenuItem* toggle = nil;
+  for (NSMenuItem* i in menu.itemArray) {
+    if (i.action == @selector(toggleSidebar:)) toggle = i;
+  }
+  Check(toggle && toggle.target == c, @"Toggle Sidebar targets the window controller");
+  [NSApp sendAction:toggle.action to:toggle.target from:toggle];
+  Spin(0.5);
+  Check(!c.sidebarVisible && !model.sidebarVisibleSetting,
+        @"Toggle Sidebar hides the sidebar and writes the setting");
+  [NSApp sendAction:toggle.action to:toggle.target from:toggle];
+  Spin(0.5);
+  Check(c.sidebarVisible && model.sidebarVisibleSetting, @"... and shows it again");
+
+  // Snapshots of the strip (light and dark).
+  NSAppearance* saved = NSApp.appearance;
+  [model navigateActiveTabTo:@"https://example.com"];
+  Spin(0.4);
+  NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+  SnapshotViewCrop(w, @"toolbar-more-light", tb);
+  NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  SnapshotViewCrop(w, @"toolbar-more-dark", tb);
+  NSApp.appearance = saved;
+  Dispose(c);
+}
+
+// Settings are live: model changes (chrome://settings in Chromium) apply to
+// open windows at once.
+void TestSettingsApplyLive(void) {
+  Note(@"scenario: settings apply live");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Check(c.sidebarVisible, @"sidebar docked by default");
+
+  model.sidebarVisibleSetting = NO;
+  Spin(0.5);
+  Layout(w);
+  Check(!c.sidebarVisible && c.sidebar.frame.origin.x < -100,
+        @"setting 'Show sidebar' off hides the sidebar live");
+  model.sidebarVisibleSetting = YES;
+  Spin(0.5);
+  Layout(w);
+  Check(c.sidebarVisible && c.sidebar.frame.origin.x >= 0, @"... and on docks it again");
+
+  // A window opened while the setting is off starts hidden.
+  model.sidebarVisibleSetting = NO;
+  Spin(0.4);
+  XNBrowserWindowController* c2 = MakeBrowser(model);
+  Spin(0.3);
+  Check(!c2.sidebarVisible, @"a new window follows the setting at launch");
+  Dispose(c2);
+
+  // Peek on hover can be turned off.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Spin(0.3);
+  Check(c.sidebarPeeking, @"peek on (default): the left edge slides the sidebar in");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(900, 400);
+  [c updatePeekFromPointer];
+  Spin(0.4);
+  model.sidebarPeekEnabled = NO;
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Spin(0.3);
+  Check(!c.sidebarPeeking, @"peek off: the left edge does nothing");
+  model.sidebarPeekEnabled = YES;
+  [c updatePeekFromPointer];
+  Spin(0.3);
+  Check(c.sidebarPeeking, @"peek on again: works at once");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(900, 400);
+  [c updatePeekFromPointer];
+  Dispose(c);
+
+  // Archive interval keeps its own storage in the standalone model.
+  NSTimeInterval old = model.archiveInterval;
+  model.archiveInterval = 3600;
+  Check(model.archiveInterval == 3600, @"archive interval setting round-trips");
+  model.archiveInterval = old;
+}
+
 // Placeholder icons are cached; toolbar buttons / extensions skip no-op updates.
 void TestPlaceholderCacheAndChurn(void) {
   Note(@"scenario: placeholder cache, no-op toolbar updates");
@@ -4336,6 +4632,40 @@ XNPermissionPrompt* MakePrompt(BOOL quiet, BOOL once, int* counts) {
   return p;
 }
 
+void TestCustomizeButton(void) {
+  Note(@"scenario: sidebar Customize button");
+  XNBrowserWindowController* c = MakeBrowser([XNBrowserModel sampleModel]);
+  NSWindow* w = c.window;
+  Layout(w);
+  NSView* btn = c.sidebar.customizeButton;
+  Check([btn isKindOfClass:XNIconButton.class] && !btn.hidden && btn.window == w,
+        @"Customize button exists in the sidebar footer");
+  Check([btn.toolTip isEqualToString:@"Customize Space"] &&
+            [btn.accessibilityLabel isEqualToString:@"Customize Space"],
+        @"Customize button has tooltip and VoiceOver label");
+  NSRect br = [btn convertRect:btn.bounds toView:nil];
+  NSRect gr = [c.sidebar.settingsButton convertRect:c.sidebar.settingsButton.bounds
+                                             toView:nil];
+  NSRect sr = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
+  Check(NSMinX(br) < NSMinX(gr) && NSMinX(br) - NSMinX(sr) < 40 &&
+            NSMinY(br) - NSMinY(sr) < 60,
+        @"Customize button at the footer's bottom-left, left of the gear");
+  Check(c.sidebar.settingsButton && !c.sidebar.settingsButton.hidden,
+        @"gear still in the footer");
+  __block int fired = 0;
+  void (^orig)(void) = c.sidebar.onCustomizeSpace;
+  Check(orig != nil, @"window wires the Customize action");
+  c.sidebar.onCustomizeSpace = ^{ ++fired; };
+  [(NSButton*)btn performClick:nil];
+  Check(fired == 1, @"clicking Customize fires its action");
+  c.sidebar.onCustomizeSpace = orig;
+  [(NSButton*)btn performClick:nil];
+  Check(w.attachedSheet != nil, @"default Customize action opens the space sheet");
+  if (w.attachedSheet) {
+    [w endSheet:w.attachedSheet];
+  }
+}
+
 void TestPermissionPrompt(void) {
   Note(@"scenario: permission prompt");
   XNBrowserWindowController* c = MakeBrowser([XNBrowserModel sampleModel]);
@@ -4476,10 +4806,13 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestLoadingBarUnit);
   XN_RUN(TestLoadingBarInWindow);
   XN_RUN(TestAppearanceSwitch);
+  XN_RUN(TestToolbarSettingsAndMenu);
+  XN_RUN(TestSettingsApplyLive);
   XN_RUN(TestPlaceholderCacheAndChurn);
   XN_RUN(TestCoalescedReloads);
   XN_RUN(TestNoNeedlessRedrawOrLayout);
   XN_RUN(TestFindBar);
+  XN_RUN(TestCustomizeButton);
   XN_RUN(TestPermissionPrompt);
 #undef XN_RUN
   printf("# %d assertions, %d failed\n", gCount, gFailures);
