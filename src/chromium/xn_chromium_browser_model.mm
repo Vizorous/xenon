@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <initializer_list>
 #include <map>
+#include <set>
+#include <unordered_map>
+#include <vector>
 #include <memory>
 #include <vector>
 
@@ -62,6 +65,14 @@ namespace {
 
 NSString* const kArchiveIntervalDefaultsKey = @"XNArchiveInterval";
 constexpr NSTimeInterval kArchiveCheckSeconds = 30;
+// Favicons cached for history / unloaded rows / the command bar.
+constexpr NSUInteger kFaviconCacheLimit = 500;
+
+// Cache key of a page's favicon: its host (one icon per site, so thousands
+// of page URLs of a site share an entry); the whole spec for host-less URLs.
+NSString* FaviconCacheKey(const GURL& gurl) {
+  return base::SysUTF8ToNSString(gurl.has_host() ? gurl.host() : gurl.spec());
+}
 constexpr NSUInteger kMaxArchivedTabs = 50;
 constexpr NSUInteger kMaxHistory = 200;
 // Saved favicons are this many pixels square (16pt at 2x).
@@ -152,10 +163,63 @@ NSData* FaviconPNG(NSImage* image) {
 
 }  // namespace
 
+// A strict LRU with a hard count limit (NSCache's countLimit is only a hint
+// and kept every one of 4000 small entries in testing).
+@interface XNLRUCache<KeyType, ObjectType> : NSObject
+- (instancetype)initWithLimit:(NSUInteger)limit;
+- (nullable ObjectType)objectForKey:(KeyType)key;
+- (void)setObject:(ObjectType)object forKey:(KeyType)key;
+- (void)removeObjectForKey:(KeyType)key;
+@property(nonatomic, readonly) NSUInteger count;
+@end
+
+@implementation XNLRUCache {
+  NSUInteger _limit;
+  NSMutableDictionary* _objects;
+  NSMutableOrderedSet* _order;  // Least recently used first.
+}
+- (instancetype)initWithLimit:(NSUInteger)limit {
+  if ((self = [super init])) {
+    _limit = limit;
+    _objects = [NSMutableDictionary dictionary];
+    _order = [NSMutableOrderedSet orderedSet];
+  }
+  return self;
+}
+- (NSUInteger)count {
+  return _objects.count;
+}
+- (id)objectForKey:(id)key {
+  id object = _objects[key];
+  if (object && ![_order.lastObject isEqual:key]) {
+    [_order removeObject:key];
+    [_order addObject:key];
+  }
+  return object;
+}
+- (void)setObject:(id)object forKey:(id)key {
+  _objects[key] = object;
+  [_order removeObject:key];
+  [_order addObject:key];
+  while (_order.count > _limit) {
+    [_objects removeObjectForKey:_order.firstObject];
+    [_order removeObjectAtIndex:0];
+  }
+}
+- (void)removeObjectForKey:(id)key {
+  [_objects removeObjectForKey:key];
+  [_order removeObject:key];
+}
+@end
+
 @interface XNChromiumBrowserModel ()
 - (void)loadProgressChanged:(double)progress
                 forContents:(content::WebContents*)contents;
 - (void)tabStripModelChanged;
+- (void)tabStripModelChangedWithDirty:(std::vector<content::WebContents*>)dirty
+                               simple:(BOOL)simple;
+- (void)tabChangedForContents:(content::WebContents*)contents;
+- (void)unloadedFaviconArrived;
 - (void)tabContentsClosed:(content::WebContents*)contents;
 - (void)contentsReplaced:(content::WebContents*)old
                     with:(content::WebContents*)replacement;
@@ -207,11 +271,29 @@ class XNTabStripObserver : public TabStripModelObserver {
       [owner_ contentsReplaced:replace->old_contents
                           with:replace->new_contents];
     }
-    [owner_ tabStripModelChanged];
+    // Insert / remove / move / selection only touch the tabs they name;
+    // anything else (replace, group, ...) is rebuilt in full.
+    std::vector<content::WebContents*> dirty;
+    bool simple = true;
+    switch (change.type()) {
+      case TabStripModelChange::kInserted:
+        for (const auto& inserted : change.GetInsert()->contents) {
+          dirty.push_back(inserted.contents);
+        }
+        break;
+      case TabStripModelChange::kRemoved:
+      case TabStripModelChange::kMoved:
+      case TabStripModelChange::kSelectionOnly:
+        break;
+      default:
+        simple = false;
+        break;
+    }
+    [owner_ tabStripModelChangedWithDirty:std::move(dirty) simple:simple];
   }
   void OnTabChangedAt(tabs::TabInterface* tab,
                       TabChangeType change_type) override {
-    [owner_ tabChanged];
+    [owner_ tabChangedForContents:tab ? tab->GetContents() : nullptr];
   }
   void OnTabStripModelDestroyed(TabStripModel* model) override {
     [owner_ tabStripModelDestroyed];
@@ -262,6 +344,19 @@ class XNTabStripObserver : public TabStripModelObserver {
   BOOL _hasArchiveOverride;
   NSTimeInterval _archiveOverride;
   BOOL _updatePending;
+  // Incremental updates: WebContents whose page state must be re-read at the
+  // next rebuild; |_fullDirty| = re-read everything (anything that is not a
+  // plain insert / remove / move / per-tab change).
+  std::set<content::WebContents*> _dirtyContents;
+  BOOL _fullDirty;
+  BOOL _forceFullNotify;
+  NSMutableArray<XNTab*>* _refreshedTabs;
+  // Fingerprint of everything the sidebar's structure shows (see
+  // -structureSignature), to tell a content-only update from a structural one.
+  std::vector<uintptr_t> _structureSignature;
+  NSUInteger _fullRebuildCount;
+  NSUInteger _incrementalUpdateCount;
+  NSUInteger _tabsRefreshedCount;
   BOOL _stripSyncPending;
   BOOL _stateChangePending;
   BOOL _windowGone;
@@ -269,10 +364,11 @@ class XNTabStripObserver : public TabStripModelObserver {
   NSMapTable<XNTab*, NSString*>* _recordedURLs;
   std::unique_ptr<xenon::ChromiumServices> _services;
   BOOL _extensionsNotifyPending;
-  // Favicons by page URL spec (history / typed URLs in the command bar).
-  NSMutableDictionary<NSString*, NSImage*>* _faviconCache;
-  // URL spec -> when the database had no favicon (retried after a while).
-  NSMutableDictionary<NSString*, NSDate*>* _faviconMisses;
+  // Favicons by site (host; the page URL spec when it has no host), for
+  // history / typed URLs / unloaded rows. Bounded (kFaviconCacheLimit).
+  XNLRUCache<NSString*, NSImage*>* _faviconCache;
+  // Site key -> when the database had no favicon (retried after a while).
+  XNLRUCache<NSString*, NSDate*>* _faviconMisses;
   NSMutableDictionary<NSString*, NSMutableArray<void (^)(NSImage*)>*>*
       _faviconWaiters;
   // Cancels in-flight lookups when the model goes away.
@@ -293,8 +389,8 @@ class XNTabStripObserver : public TabStripModelObserver {
     _archivedTabs = [NSMutableArray array];
     _history = [NSMutableArray array];
     _recordedURLs = [NSMapTable weakToStrongObjectsMapTable];
-    _faviconCache = [NSMutableDictionary dictionary];
-    _faviconMisses = [NSMutableDictionary dictionary];
+    _faviconCache = [[XNLRUCache alloc] initWithLimit:kFaviconCacheLimit];
+    _faviconMisses = [[XNLRUCache alloc] initWithLimit:kFaviconCacheLimit];
     _faviconWaiters = [NSMutableDictionary dictionary];
     _faviconTracker = std::make_unique<base::CancelableTaskTracker>();
     // Real browser: neutral symbols instead of coloured placeholder boxes.
@@ -409,13 +505,23 @@ class XNTabStripObserver : public TabStripModelObserver {
 #pragma mark Tab strip notifications
 
 - (void)tabStripModelChanged {
-  // Structural changes are applied synchronously: callers such as "New Tab
-  // Below" open a tab and immediately move it.
-  [self rebuildAndNotify];
+  [self tabStripModelChangedWithDirty:{} simple:NO];
 }
 
-- (void)tabChanged {
-  // Title / loading / favicon updates arrive in bursts; coalesce them.
+- (void)tabStripModelChangedWithDirty:(std::vector<content::WebContents*>)dirty
+                               simple:(BOOL)simple {
+  // Structural changes are applied synchronously: callers such as "New Tab
+  // Below" open a tab and immediately move it.
+  if (!simple) {
+    [self rebuildAndNotify];
+    return;
+  }
+  _dirtyContents.insert(dirty.begin(), dirty.end());
+  [self incrementalUpdateAndNotify];
+}
+
+// Title / loading / favicon updates arrive in bursts; coalesce them.
+- (void)scheduleIncrementalUpdate {
   if (_updatePending) {
     return;
   }
@@ -425,9 +531,33 @@ class XNTabStripObserver : public TabStripModelObserver {
     XNChromiumBrowserModel* strongSelf = weakSelf;
     if (strongSelf) {
       strongSelf->_updatePending = NO;
-      [strongSelf rebuildAndNotify];
+      [strongSelf incrementalUpdateAndNotify];
     }
   });
+}
+
+// A change with an unknown cause (bookmarks, security state, services):
+// everything is re-read.
+- (void)tabChanged {
+  _fullDirty = YES;
+  [self scheduleIncrementalUpdate];
+}
+
+// One tab's page state changed (title, loading, favicon, URL).
+- (void)tabChangedForContents:(content::WebContents*)contents {
+  if (!contents) {
+    [self tabChanged];
+    return;
+  }
+  _dirtyContents.insert(contents);
+  [self scheduleIncrementalUpdate];
+}
+
+// An icon for an unloaded row / favorite arrived: those rows refill from the
+// cache on every rebuild, no loaded tab needs re-reading.
+- (void)unloadedFaviconArrived {
+  _forceFullNotify = YES;  // Rows / favorite tiles that are not "refreshed".
+  [self scheduleIncrementalUpdate];
 }
 
 - (void)tabStripModelDestroyed {
@@ -759,7 +889,7 @@ class XNTabStripObserver : public TabStripModelObserver {
     __weak XNChromiumBrowserModel* weakSelf = self;
     favicon = [self faviconForPageURL:item.url
                            completion:^(NSImage* image) {
-                             [weakSelf tabChanged];
+                             [weakSelf unloadedFaviconArrived];
                            }];
   }
   tab.favicon = favicon;
@@ -849,7 +979,7 @@ class XNTabStripObserver : public TabStripModelObserver {
   }
   tab.favicon = favicon;
   if (favicon && !ntp && gurl.is_valid()) {
-    _faviconCache[base::SysUTF8ToNSString(gurl.spec())] = favicon;
+    [_faviconCache setObject:favicon forKey:FaviconCacheKey(gurl)];
   }
   // One history entry per finished navigation.
   if (!ntp && !tab.loading &&
@@ -865,6 +995,22 @@ class XNTabStripObserver : public TabStripModelObserver {
 // (unless it is a favorite's page). Favorite pages are in the strip but in
 // no space; their tiles come from the profile's favorites.
 - (void)rebuild {
+  _fullDirty = YES;
+  [self rebuildIncrementally];
+}
+
+// Rebuilds the model. A tab's page state (updateItem / updateTab) is re-read
+// only for the contents in |_dirtyContents|, or for all of them when
+// |_fullDirty| (or the tab is new to the model). Structure, order and the
+// item / space bookkeeping are always recomputed: that is cheap and keeps the
+// result identical to a full rebuild.
+- (void)rebuildIncrementally {
+  const BOOL full = _fullDirty;
+  std::set<content::WebContents*> dirtyContents;
+  dirtyContents.swap(_dirtyContents);
+  _fullDirty = NO;
+  full ? _fullRebuildCount++ : _incrementalUpdateCount++;
+  _refreshedTabs = [NSMutableArray array];
   _tabs.clear();
   [self syncSpacesFromState];
   if (![self spaceWithID:_currentSpaceID]) {
@@ -888,8 +1034,10 @@ class XNTabStripObserver : public TabStripModelObserver {
         continue;
       }
       XenonTabData* data = TabData(contents);
+      BOOL justInitialized = NO;
       if (!data->initialized) {
         data->initialized = true;
+        justInitialized = YES;
         if (_pendingItemID) {
           data->item_id = base::SysNSStringToUTF8(_pendingItemID);
         }
@@ -898,19 +1046,25 @@ class XNTabStripObserver : public TabStripModelObserver {
       if (XNStoredItem* favorite = [_state favoriteWithID:itemID]) {
         if (![openFavorites containsObject:itemID]) {
           [openFavorites addObject:itemID];
+          const BOOL knownTab = _favoriteTabs[itemID] != nil;
           XNTab* tab = [self favoriteTabForItem:favorite];
-          [self updateTab:tab fromContents:contents];
-          if (HasNoCommit(contents)) {
-            tab.title = favorite.title;
-          }
-          if (!tab.favicon) {
-            tab.favicon = favorite.faviconImage
-                              ?: [self faviconForPageURL:favorite.url completion:nil];
-          }
-          // The tile keeps its saved page; only its icon follows the site.
-          if (!frozen && GURL(base::SysNSStringToUTF8(favorite.url)).host() ==
-                             contents->GetLastCommittedURL().host()) {
-            dirty |= [self updateFaviconOfItem:favorite fromContents:contents];
+          if (full || !knownTab || justInitialized || dirtyContents.count(contents)) {
+            [self updateTab:tab fromContents:contents];
+            _tabsRefreshedCount++;
+            [_refreshedTabs addObject:tab];
+            if (HasNoCommit(contents)) {
+              tab.title = favorite.title;
+            }
+            if (!tab.favicon) {
+              tab.favicon =
+                  favorite.faviconImage
+                      ?: [self faviconForPageURL:favorite.url completion:nil];
+            }
+            // The tile keeps its saved page; only its icon follows the site.
+            if (!frozen && GURL(base::SysNSStringToUTF8(favorite.url)).host() ==
+                               contents->GetLastCommittedURL().host()) {
+              dirty |= [self updateFaviconOfItem:favorite fromContents:contents];
+            }
           }
           _tabs[contents] = tab;
           continue;
@@ -935,7 +1089,9 @@ class XNTabStripObserver : public TabStripModelObserver {
         ownershipChanged = YES;
       }
       loaded[item.identifier] = [NSValue valueWithPointer:contents];
-      if (!frozen) {
+      if (!frozen &&
+          (full || justInitialized || !_itemTabs[item.identifier] ||
+           dirtyContents.count(contents))) {
         dirty |= [self updateItem:item fromContents:contents];
       }
     }
@@ -960,6 +1116,7 @@ class XNTabStripObserver : public TabStripModelObserver {
       dirty = YES;
     }
     XNTab* tab = _itemTabs[item.identifier];
+    const BOOL freshTab = tab == nil;
     if (!tab) {
       tab = [[XNTab alloc] init];
       tab.itemID = item.identifier;
@@ -967,16 +1124,24 @@ class XNTabStripObserver : public TabStripModelObserver {
     auto* contents = static_cast<content::WebContents*>(
         loaded[item.identifier].pointerValue);
     if (contents) {
-      [self updateTab:tab fromContents:contents];
-      if (HasNoCommit(contents) && item.title.length) {
-        tab.title = item.title;  // Opening: keep the saved title meanwhile.
-      }
-      if (!tab.favicon) {
-        tab.favicon = item.faviconImage;
+      // An unloaded row that just got its page must be read too.
+      if (full || freshTab || tab.unloaded || dirtyContents.count(contents)) {
+        [self updateTab:tab fromContents:contents];
+        _tabsRefreshedCount++;
+        [_refreshedTabs addObject:tab];
+        if (HasNoCommit(contents) && item.title.length) {
+          tab.title = item.title;  // Opening: keep the saved title meanwhile.
+        }
+        if (!tab.favicon) {
+          tab.favicon = item.faviconImage;
+        }
       }
       _tabs[contents] = tab;
     } else {
       [self fillTab:tab fromItem:item];
+      if (freshTab) {
+        [_refreshedTabs addObject:tab];
+      }
     }
     if (!frozen) {
       item.active = contents && contents == active;
@@ -1073,6 +1238,143 @@ class XNTabStripObserver : public TabStripModelObserver {
   }
 }
 
+// Everything the sidebar's structure and the toolbar's tab identity show:
+// per space the id / name / emoji / collapse state / active index and its
+// tabs (identity + pinned), the favorites, the current space and the active
+// tab. Equal before and after an update = only tab contents changed.
+- (std::vector<uintptr_t>)structureSignature {
+  std::vector<uintptr_t> sig;
+  sig.reserve(_tabs.size() + _spaces.count * 8 + 8);
+  sig.push_back((uintptr_t)_currentSpaceID);
+  sig.push_back((uintptr_t)(__bridge void*)_trackedActive);
+  for (XNSpace* space in _spaces) {
+    sig.push_back((uintptr_t)space.identifier);
+    sig.push_back((uintptr_t)(__bridge void*)space);
+    sig.push_back([space.name hash]);
+    sig.push_back([space.emoji hash]);
+    sig.push_back((uintptr_t)space.pinnedCollapsed);
+    sig.push_back((uintptr_t)space.activeIndex);
+    sig.push_back(space.tabs.count);
+    for (XNTab* tab in space.tabs) {
+      sig.push_back((uintptr_t)(__bridge void*)tab);
+      sig.push_back((uintptr_t)tab.pinned);
+    }
+  }
+  sig.push_back(0xfa);
+  for (XNTab* favorite in _favorites) {
+    sig.push_back((uintptr_t)(__bridge void*)favorite);
+  }
+  return sig;
+}
+
+// Applies a plain insert / remove / move / per-tab change: re-reads only the
+// dirty tabs, then tells the UI the narrowest thing that changed.
+- (void)incrementalUpdateAndNotify {
+  const BOOL full = _fullDirty;
+  const std::vector<uintptr_t> before = _structureSignature;
+  [self rebuildIncrementally];
+  _structureSignature = [self structureSignature];
+  [self watchActiveProgress];
+  BOOL anyFavorite = NO;
+  for (XNTab* tab in _refreshedTabs) {
+    anyFavorite |= tab.isFavorite;
+  }
+  const BOOL forceFull = _forceFullNotify;
+  _forceFullNotify = NO;
+  if (full || forceFull || anyFavorite || before != _structureSignature) {
+    [self notify];
+    return;
+  }
+  if (_refreshedTabs.count) {
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:XNBrowserModelTabsDidChangeNotification
+                      object:self
+                    userInfo:@{@"tabs" : [_refreshedTabs copy]}];
+  }
+}
+
+- (void)watchActiveProgress {
+  if (!_progressObserver) {
+    _progressObserver = std::make_unique<XNProgressObserver>(self);
+  }
+  _progressObserver->Watch(_tabStrip ? _tabStrip->GetActiveWebContents()
+                                     : nullptr);
+}
+
+- (NSUInteger)fullRebuildCount {
+  return _fullRebuildCount;
+}
+- (NSUInteger)incrementalUpdateCount {
+  return _incrementalUpdateCount;
+}
+- (NSUInteger)tabsRefreshedCount {
+  return _tabsRefreshedCount;
+}
+
+- (void)testStoreFavicon:(NSImage*)image forPageURL:(NSString*)url {
+  [_faviconCache
+      setObject:image
+         forKey:FaviconCacheKey(GURL(base::SysNSStringToUTF8(url)))];
+}
+
+- (NSImage*)testCachedFaviconForPageURL:(NSString*)url {
+  return [_faviconCache
+      objectForKey:FaviconCacheKey(GURL(base::SysNSStringToUTF8(url)))];
+}
+
+// What the sidebar / toolbar can observe of the model, as text.
+- (NSArray<NSString*>*)stateDescription {
+  NSMutableArray<NSString*>* lines = [NSMutableArray array];
+  auto describe = ^NSString*(XNTab* t) {
+    return [NSString
+        stringWithFormat:
+            @"%@|%@|%@|load=%d|bm=%d|sec=%ld|back=%d fwd=%d|pin=%d|fav=%d|"
+            @"unl=%d|icon=%d|id=%@|home=%@",
+            t.title, t.url, t.faviconColor, t.loading,
+            t.bookmarked, (long)t.securityState, t.canGoBack, t.canGoForward,
+            t.pinned, t.isFavorite, t.unloaded, t.favicon != nil, t.itemID,
+            t.homeURL];
+  };
+  [lines addObject:[NSString stringWithFormat:@"current=%ld active=%@",
+                                              (long)_currentSpaceID,
+                                              _trackedActive.itemID]];
+  for (XNSpace* space in _spaces) {
+    [lines addObject:[NSString stringWithFormat:@"space %ld %@ %@ active=%ld coll=%d",
+                                                (long)space.identifier, space.name,
+                                                space.emoji,
+                                                (long)space.activeIndex,
+                                                space.pinnedCollapsed]];
+    for (XNTab* t in space.tabs) {
+      [lines addObject:describe(t)];
+    }
+  }
+  [lines addObject:@"favorites"];
+  for (XNTab* t in _favorites) {
+    [lines addObject:describe(t)];
+  }
+  return lines;
+}
+
+- (NSString*)testIncrementalMatchesFullRebuild {
+  NSArray<NSString*>* incremental = [self stateDescription];
+  [self rebuild];
+  NSArray<NSString*>* full = [self stateDescription];
+  [self watchActiveProgress];
+  _structureSignature = [self structureSignature];
+  if ([incremental isEqualToArray:full]) {
+    return nil;
+  }
+  for (NSUInteger i = 0; i < MAX(incremental.count, full.count); ++i) {
+    NSString* a = i < incremental.count ? incremental[i] : @"<none>";
+    NSString* b = i < full.count ? full[i] : @"<none>";
+    if (![a isEqualToString:b]) {
+      return [NSString stringWithFormat:@"line %lu: incremental [%@] vs full [%@]",
+                                        (unsigned long)i, a, b];
+    }
+  }
+  return @"different";
+}
+
 // Keeps the (hidden) tab strip in sidebar order: Chromium's own tab logic
 // (next tab after a close, Cmd+Shift+T positions) then matches what the user
 // sees. Deferred: the strip cannot change inside its observer callbacks.
@@ -1095,12 +1397,28 @@ class XNTabStripObserver : public TabStripModelObserver {
   if ([self stateFrozen]) {
     return;
   }
+  std::unordered_map<void*, content::WebContents*> contentsOf;
+  contentsOf.reserve(_tabs.size());
+  for (const auto& [contents, tab] : _tabs) {
+    contentsOf[(__bridge void*)tab] = contents;
+  }
   std::vector<content::WebContents*> order;
   for (XNSpace* space in _spaces) {
     for (XNTab* tab in space.tabs) {
-      if (content::WebContents* contents = [self contentsForTab:tab]) {
-        order.push_back(contents);
+      auto it = contentsOf.find((__bridge void*)tab);
+      if (it != contentsOf.end()) {
+        order.push_back(it->second);
       }
+    }
+  }
+  // Already in order (the common case): nothing to move.
+  if (_tabStrip) {
+    bool inOrder = true;
+    for (int i = 0; inOrder && i < (int)order.size(); ++i) {
+      inOrder = i < _tabStrip->count() && _tabStrip->GetWebContentsAt(i) == order[i];
+    }
+    if (inOrder) {
+      return;
     }
   }
   for (int i = 0; i < (int)order.size() && _tabStrip; ++i) {
@@ -1144,7 +1462,7 @@ class XNTabStripObserver : public TabStripModelObserver {
     __weak XNChromiumBrowserModel* weakSelf = self;
     favicon = [self faviconForPageURL:record.url
                            completion:^(NSImage* image) {
-                             [weakSelf tabChanged];
+                             [weakSelf unloadedFaviconArrived];
                            }];
   }
   if (favicon || !tab.favicon) {
@@ -1180,11 +1498,8 @@ class XNTabStripObserver : public TabStripModelObserver {
 
 - (void)rebuildAndNotify {
   [self rebuild];
-  if (!_progressObserver) {
-    _progressObserver = std::make_unique<XNProgressObserver>(self);
-  }
-  _progressObserver->Watch(_tabStrip ? _tabStrip->GetActiveWebContents()
-                                     : nullptr);
+  _structureSignature = [self structureSignature];
+  [self watchActiveProgress];
   [self notify];
 }
 
@@ -1294,7 +1609,7 @@ class XNTabStripObserver : public TabStripModelObserver {
   XNStoredItem* item = [_state tabWithID:NS(TabData(contents)->item_id)];
   if (item && item.spaceID != spaceID && [self spaceWithID:spaceID]) {
     [self placeItem:item inSpace:spaceID pinned:NO atIndex:NSIntegerMax];
-    [self rebuildAndNotify];
+    [self incrementalUpdateAndNotify];
   }
   auto it = _tabs.find(contents);
   return it == _tabs.end() ? nil : it->second;
@@ -1333,7 +1648,7 @@ class XNTabStripObserver : public TabStripModelObserver {
                 inSpace:_currentSpaceID
                  pinned:NO
                 atIndex:NSIntegerMax];
-        [self rebuildAndNotify];
+        [self incrementalUpdateAndNotify];
       }
     }
     return;
@@ -1574,11 +1889,11 @@ class XNTabStripObserver : public TabStripModelObserver {
   if (!gurl.is_valid() || !gurl.SchemeIsHTTPOrHTTPS()) {
     return nil;
   }
-  NSString* key = base::SysUTF8ToNSString(gurl.spec());
-  if (NSImage* cached = _faviconCache[key]) {
+  NSString* key = FaviconCacheKey(gurl);
+  if (NSImage* cached = [_faviconCache objectForKey:key]) {
     return cached;
   }
-  NSDate* missed = _faviconMisses[key];
+  NSDate* missed = [_faviconMisses objectForKey:key];
   if (missed && -[missed timeIntervalSinceNow] < 10) {
     return nil;
   }
@@ -1615,10 +1930,10 @@ class XNTabStripObserver : public TabStripModelObserver {
         NSArray* blocks = strongSelf->_faviconWaiters[key];
         [strongSelf->_faviconWaiters removeObjectForKey:key];
         if (image) {
-          strongSelf->_faviconCache[key] = image;
+          [strongSelf->_faviconCache setObject:image forKey:key];
           [strongSelf->_faviconMisses removeObjectForKey:key];
         } else {
-          strongSelf->_faviconMisses[key] = [NSDate date];
+          [strongSelf->_faviconMisses setObject:[NSDate date] forKey:key];
           return;
         }
         for (void (^block)(NSImage*) in blocks) {
@@ -1718,7 +2033,9 @@ class XNTabStripObserver : public TabStripModelObserver {
     record.faviconURL = item.faviconURL;
     record.faviconPNG = item.faviconPNG;
     if (tab.favicon && !tab.isNewTabPage) {
-      _faviconCache[record.url] = tab.favicon;
+      [_faviconCache
+          setObject:tab.favicon
+             forKey:FaviconCacheKey(GURL(base::SysNSStringToUTF8(record.url)))];
     }
     [archived addObject:record];
     [_state.tabs removeObjectIdenticalTo:item];
@@ -1773,7 +2090,7 @@ class XNTabStripObserver : public TabStripModelObserver {
     // Chromium always shows a tab.
     [self openURL:GURL() inSpace:space.identifier];
   }
-  [self rebuildAndNotify];
+  [self incrementalUpdateAndNotify];
 }
 
 - (void)addSpaceNamed:(NSString*)name {
@@ -1788,7 +2105,7 @@ class XNTabStripObserver : public TabStripModelObserver {
   XNStoredSpace* space = [_state addSpaceNamed:name emoji:emoji];
   _currentSpaceID = space.identifier;
   [self openURL:GURL() inSpace:space.identifier];
-  [self rebuildAndNotify];
+  [self incrementalUpdateAndNotify];
 }
 
 #pragma mark Tabs
@@ -1853,7 +2170,7 @@ class XNTabStripObserver : public TabStripModelObserver {
       [_state.tabs removeObjectIdenticalTo:item];
       [_state setNeedsSave];
     }
-    [self rebuildAndNotify];
+    [self incrementalUpdateAndNotify];
     return;
   }
   // Stay in this space: pick a loaded neighbour here before Chromium picks
@@ -1911,7 +2228,7 @@ class XNTabStripObserver : public TabStripModelObserver {
                                         TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
     }
   }
-  [self rebuildAndNotify];
+  [self incrementalUpdateAndNotify];
 }
 
 // The copy is a new unpinned tab right after its source (the start of the
@@ -1959,7 +2276,7 @@ class XNTabStripObserver : public TabStripModelObserver {
   if (it != _tabs.end()) {
     [self activateTab:it->second];
   }
-  [self rebuildAndNotify];
+  [self incrementalUpdateAndNotify];
 }
 
 - (void)moveTabAtIndex:(NSInteger)from toIndex:(NSInteger)to {
@@ -1984,7 +2301,7 @@ class XNTabStripObserver : public TabStripModelObserver {
           inSpace:space.identifier
            pinned:tab.pinned
           atIndex:tab.pinned ? to : to - pinnedCount];
-  [self rebuildAndNotify];
+  [self incrementalUpdateAndNotify];
 }
 
 - (void)moveTab:(XNTab*)tab
@@ -2009,7 +2326,7 @@ class XNTabStripObserver : public TabStripModelObserver {
     _currentSpaceID = dst.identifier;
     [self activateTab:tab];
   }
-  [self rebuildAndNotify];
+  [self incrementalUpdateAndNotify];
 }
 
 - (void)togglePinAtIndex:(NSInteger)index {
@@ -2027,7 +2344,7 @@ class XNTabStripObserver : public TabStripModelObserver {
   NSInteger count =
       (NSInteger)[self itemsOfSpace:space.identifier pinned:pin excluding:item].count;
   [self placeItem:item inSpace:space.identifier pinned:pin atIndex:pin ? count : 0];
-  [self rebuildAndNotify];
+  [self incrementalUpdateAndNotify];
 }
 
 #pragma mark Navigation

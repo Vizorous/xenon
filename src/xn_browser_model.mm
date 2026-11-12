@@ -6,6 +6,8 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 NSString* const XNNewTabURL = @"xenon://newtab";
+NSNotificationName const XNBrowserModelTabsDidChangeNotification =
+    @"XNBrowserModelTabsDidChangeNotification";
 NSNotificationName const XNBrowserModelLoadProgressDidChangeNotification =
     @"XNBrowserModelLoadProgressDidChangeNotification";
 NSNotificationName const XNBrowserModelDidChangeNotification =

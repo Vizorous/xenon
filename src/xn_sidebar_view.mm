@@ -70,7 +70,8 @@ constexpr CGFloat kDragAutoScrollSpeed = 520;  // pt/s at the edge.
 // In the real browser a missing favicon is a neutral globe, never a swatch.
 void ShowFavicon(XNBoxView* view, XNTab* tab) {
   if (!tab.favicon && XNTheme.symbolPlaceholders) {
-    view.contentsImage = [XNTheme globePlaceholderWithSize:16];
+    view.contentsImage =
+        [XNTheme globePlaceholderWithSize:16 appearance:view.effectiveAppearance];
     view.fillColor = nil;
     return;
   }
@@ -197,6 +198,14 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   _active = active;
   [self setSelectedImmediately:active];
   [self refreshState];
+}
+
+// The globe placeholder is cached per appearance: pick the other one.
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  if (_tab && !_tab.favicon) {
+    ShowFavicon(_favicon, _tab);
+  }
 }
 
 - (void)updateFromTab {
@@ -1725,6 +1734,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   XNTabList* _neighbourList;
   BOOL _animateNextListUpdate;
   BOOL _hoverRefreshQueued;
+  BOOL _hoverReloadQueued;
   NSScrollView* _tabScroll;
   XNSpaceSwitcherView* _switcher;
   NSView* _newSpaceButton;
@@ -2261,10 +2271,27 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   _newSpaceButton.hidden = isPrivate;
   self.needsLayout = YES;
   // Rebuilt rows start unhovered; once laid out, pick up the one (if any)
-  // that ended up under the pointer.
-  dispatch_async(dispatch_get_main_queue(), ^{
-    [weakSelf tabListScrolled:nil];
-  });
+  // that ended up under the pointer. One pass for a burst of reloads.
+  if (!_hoverReloadQueued) {
+    _hoverReloadQueued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      XNSidebarView* strong = weakSelf;
+      if (!strong) return;
+      strong->_hoverReloadQueued = NO;
+      [strong tabListScrolled:nil];
+    });
+  }
+}
+
+// Only the content of |tabs| changed (the structure did not): refresh the
+// rows that are on screen; off-screen rows are configured when scrolled in.
+- (void)reloadTabs:(NSArray<XNTab*>*)tabs {
+  NSSet* changed = [NSSet setWithArray:tabs];
+  for (XNSidebarTabRow* row in [_list visibleTabRows]) {
+    if ([changed containsObject:row.tab]) {
+      [row updateFromTab];
+    }
+  }
 }
 
 // Makes |stack|'s arranged views exactly |views|, in order, touching only

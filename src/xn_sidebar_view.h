@@ -77,6 +77,8 @@ extern const CGFloat kXNSidebarWidth;  // 248
 @property(nonatomic, copy, nullable) void (^onPointerMoved)(void);
 // Rebuilds rows from the model. Cheap enough for the mock data set.
 - (void)reload;
+// Content-only update of |tabs| (no structural change): refreshes their rows.
+- (void)reloadTabs:(NSArray<XNTab*>*)tabs;
 // Called by the window controller to request a new tab (focuses omnibox).
 @property(nonatomic, copy, nullable) void (^onNewTab)(void);
 @property(nonatomic, copy, nullable) void (^onNewSpace)(void);

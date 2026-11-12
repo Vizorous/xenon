@@ -187,26 +187,40 @@ XNBoxView* XNVerticalRule(CGFloat height, NSColor* color) {
   return _onClick != nil;
 }
 
+// Setters redraw only on a real change: row updates re-set the same values
+// on every model change.
 #define XN_REDRAW_SETTER(Type, name, Name) \
   -(void)set##Name : (Type)value {         \
+    if (_##name == value) {                \
+      return;                              \
+    }                                      \
     _##name = value;                       \
     self.needsDisplay = YES;               \
   }
+#define XN_REDRAW_OBJECT_SETTER(Type, name, Name)      \
+  -(void)set##Name : (Type)value {                     \
+    if (_##name == value || [_##name isEqual:value]) { \
+      return;                                          \
+    }                                                  \
+    _##name = value;                                   \
+    self.needsDisplay = YES;                           \
+  }
 
-XN_REDRAW_SETTER(NSColor*, fillColor, FillColor)
-XN_REDRAW_SETTER(NSImage*, contentsImage, ContentsImage)
-XN_REDRAW_SETTER(NSColor*, borderColor, BorderColor)
+XN_REDRAW_OBJECT_SETTER(NSColor*, fillColor, FillColor)
+XN_REDRAW_OBJECT_SETTER(NSImage*, contentsImage, ContentsImage)
+XN_REDRAW_OBJECT_SETTER(NSColor*, borderColor, BorderColor)
 XN_REDRAW_SETTER(CGFloat, borderWidth, BorderWidth)
 XN_REDRAW_SETTER(CGFloat, cornerRadius, CornerRadius)
 XN_REDRAW_SETTER(CACornerMask, maskedCorners, MaskedCorners)
 XN_REDRAW_SETTER(BOOL, capsule, Capsule)
 XN_REDRAW_SETTER(BOOL, clipsContent, ClipsContent)
-XN_REDRAW_SETTER(NSColor*, shadowColor, ShadowColor)
+XN_REDRAW_OBJECT_SETTER(NSColor*, shadowColor, ShadowColor)
 XN_REDRAW_SETTER(CGFloat, shadowRadius, ShadowRadius)
 XN_REDRAW_SETTER(CGFloat, shadowOffsetY, ShadowOffsetY)
-XN_REDRAW_SETTER(NSColor*, hoverFillColor, HoverFillColor)
+XN_REDRAW_OBJECT_SETTER(NSColor*, hoverFillColor, HoverFillColor)
 
 #undef XN_REDRAW_SETTER
+#undef XN_REDRAW_OBJECT_SETTER
 
 - (void)setFrameSize:(NSSize)newSize {
   [super setFrameSize:newSize];
@@ -787,6 +801,10 @@ static float XNShownOpacity(CALayer* layer) {
 @implementation XNIconButton {
   NSTrackingArea* _trackingArea;
   BOOL _hovered;
+  // The symbol currently shown (name + size), so an identical -setSymbol: is
+  // a no-op instead of a new image and a redraw.
+  NSString* _shownSymbol;
+  CGFloat _shownSymbolSize;
 }
 
 + (instancetype)buttonWithSymbol:(NSString*)symbol
@@ -858,24 +876,48 @@ static float XNShownOpacity(CALayer* layer) {
 }
 
 - (void)setSymbol:(NSString*)symbol pointSize:(CGFloat)pointSize {
+  if (self.image && _shownSymbol && [_shownSymbol isEqualToString:symbol] &&
+      _shownSymbolSize == pointSize) {
+    return;
+  }
   NSImage* image = [XNTheme symbol:symbol
                          pointSize:pointSize
                             weight:NSFontWeightMedium];
   [image setTemplate:YES];
   self.image = image;
+  _shownSymbol = [symbol copy];  // After -setImage: clears it.
+  _shownSymbolSize = pointSize;
+}
+
+- (void)setImage:(NSImage*)image {
+  if (image != self.image) {
+    _shownSymbol = nil;  // Not a symbol we set (or a new one is coming).
+  }
+  [super setImage:image];
 }
 
 - (void)setEnabledTint:(NSColor*)tint {
+  if (tint == _enabledTint || [tint isEqual:_enabledTint]) {
+    return;
+  }
   _enabledTint = tint;
   [self refreshTint];
 }
 
 - (void)setDisabledTint:(NSColor*)tint {
+  if (tint == _disabledTint || [tint isEqual:_disabledTint]) {
+    return;
+  }
   _disabledTint = tint;
   [self refreshTint];
 }
 
 - (void)setEnabled:(BOOL)enabled {
+  // Redraw only when the state really changes (toolbar reloads set it on
+  // every model change).
+  if (enabled == self.enabled) {
+    return;
+  }
   [super setEnabled:enabled];
   if (!enabled) {
     _hovered = NO;
@@ -885,7 +927,10 @@ static float XNShownOpacity(CALayer* layer) {
 }
 
 - (void)refreshTint {
-  self.contentTintColor = self.enabled ? _enabledTint : _disabledTint;
+  NSColor* tint = self.enabled ? _enabledTint : _disabledTint;
+  if (tint != self.contentTintColor && ![tint isEqual:self.contentTintColor]) {
+    self.contentTintColor = tint;
+  }
 }
 
 // The frame is the pill: no NSButton alignment insets (which made a 22pt

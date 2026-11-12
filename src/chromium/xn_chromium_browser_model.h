@@ -66,6 +66,16 @@ class ChromiumServices;
 // Archives |tab| (loaded or not) now, as the inactivity timer would
 // (self-test).
 - (void)archiveTab:(XNTab*)tab;
+// Self-test hooks: the favicon cache (bounded, keyed by host) and the model
+// rebuild counters.
+- (void)testStoreFavicon:(NSImage*)image forPageURL:(NSString*)url;
+- (nullable NSImage*)testCachedFaviconForPageURL:(NSString*)url;
+// Compares the incrementally maintained model with a full rebuild; returns
+// nil when equal, else a description of the first difference.
+- (nullable NSString*)testIncrementalMatchesFullRebuild;
+@property(nonatomic, readonly) NSUInteger fullRebuildCount;
+@property(nonatomic, readonly) NSUInteger incrementalUpdateCount;
+@property(nonatomic, readonly) NSUInteger tabsRefreshedCount;
 // Stops observing the tab strip; every command becomes a no-op. Called when
 // the browser window goes away.
 - (void)shutdown;

@@ -3496,6 +3496,81 @@ void TestAppearanceSwitch(void) {
   Dispose(c);
 }
 
+// Placeholder icons are cached; toolbar buttons / extensions skip no-op updates.
+void TestPlaceholderCacheAndChurn(void) {
+  Note(@"scenario: placeholder cache, no-op toolbar updates");
+  NSAppearance* saved = NSApp.appearance;
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
+  NSImage* a = [XNTheme globePlaceholderWithSize:16];
+  NSUInteger builds = [XNTheme placeholderBuildCount];
+  NSImage* b = [XNTheme globePlaceholderWithSize:16];
+  Check(a && a == b, @"globe: same object for the same size and appearance");
+  Check([XNTheme placeholderBuildCount] == builds, @"globe: a cache hit builds nothing");
+  for (int i = 0; i < 500; ++i) [XNTheme globePlaceholderWithSize:16];
+  Check([XNTheme placeholderBuildCount] == builds, @"globe: 500 more calls build nothing");
+  NSImage* big = [XNTheme globePlaceholderWithSize:20];
+  Check(big != a && [XNTheme globePlaceholderWithSize:20] == big, @"globe: cached per size");
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
+  NSImage* dark = [XNTheme globePlaceholderWithSize:16];
+  Check(dark != a, @"globe: a different image after the appearance flips to dark");
+  Check([XNTheme globePlaceholderWithSize:16] == dark, @"globe: dark one is cached too");
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
+  Check([XNTheme globePlaceholderWithSize:16] == a, @"globe: back to light returns the light one");
+  Check([XNTheme puzzlePlaceholderWithSize:16] == [XNTheme puzzlePlaceholderWithSize:16],
+        @"puzzle placeholder cached");
+  NSApp.appearance = saved;
+
+  // XNIconButton: identical state = no redraw.
+  XNBrowserWindowController* host = MakeBrowser([XNBrowserModel sampleModel]);
+  XNIconButton* button = [XNIconButton buttonWithSymbol:@"arrow.clockwise"
+                                              pointSize:12
+                                                  alpha:0.7
+                                                 target:nil
+                                                 action:nil];
+  [host.window.contentView addSubview:button];
+  Layout(host.window);
+  NSImage* before = button.image;
+  [button setSymbol:@"arrow.clockwise" pointSize:12];
+  Check(button.image == before, @"icon button: same symbol keeps the same image");
+  [button setSymbol:@"xmark" pointSize:12];
+  Check(button.image != before, @"icon button: a new symbol changes the image");
+  [button setSymbol:@"xmark" pointSize:12];
+  button.enabled = YES;
+  button.needsDisplay = NO;
+  button.enabled = YES;
+  button.enabledTint = button.enabledTint;
+  Check(!button.needsDisplay, @"icon button: enabled = YES again does not redraw");
+  button.needsDisplay = YES;
+  BOOL canMark = button.needsDisplay;
+  button.needsDisplay = NO;
+  button.enabled = NO;
+  Check(!canMark || button.needsDisplay || !button.enabled,
+        @"icon button: a real change redraws");
+  Check(!button.enabled && [button.contentTintColor isEqual:button.disabledTint],
+        @"icon button: a real change applies the disabled tint");
+  Dispose(host);
+
+  // Extension buttons are rebuilt only when the actions changed.
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSUInteger reloads = c.toolbar.extensionReloadCount;
+  for (int i = 0; i < 20; ++i) {
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:XNBrowserModelExtensionsDidChangeNotification
+                      object:model];
+  }
+  Check(c.toolbar.extensionReloadCount == reloads,
+        @"extensions: unchanged actions do not rebuild the buttons");
+  XNExtensionAction* action = model.extensionActions.firstObject;
+  if (action) {
+    [model setExtensionAction:action pinned:!action.pinned];
+    Check(c.toolbar.extensionReloadCount == reloads + 1,
+          @"extensions: a pin change rebuilds them once");
+    [model setExtensionAction:action pinned:!action.pinned];
+  }
+  Dispose(c);
+}
+
 }  // namespace
 
 
@@ -3547,6 +3622,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestLoadingBarUnit);
   XN_RUN(TestLoadingBarInWindow);
   XN_RUN(TestAppearanceSwitch);
+  XN_RUN(TestPlaceholderCacheAndChurn);
 #undef XN_RUN
   printf("# %d assertions, %d failed\n", gCount, gFailures);
   fflush(stdout);

@@ -83,6 +83,8 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 // Extension action buttons currently in the strip (pinned, at most
 // kXNMaxToolbarExtensions), and the puzzle (extensions menu) button.
 @property(nonatomic, readonly) NSArray<NSButton*>* extensionButtons;
+// How many times the extension buttons were rebuilt (unchanged actions: none).
+- (NSUInteger)extensionReloadCount;
 @property(nonatomic, readonly) NSButton* puzzleButton;
 @property(nonatomic, readonly) NSButton* downloadsButton;
 // YES while the downloads button shows its progress ring.

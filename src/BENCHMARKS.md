@@ -105,3 +105,35 @@ window. Re-measure on a quiet machine before quoting absolute numbers.
 - (Fixed by the NSTableView list, see the section above: sidebar cost per added tab is now small; the remaining
   per-tab cost is Chromium's tab strip / WebContents work.)
 - Public-site loads not measured (no network here). `xn_bench.sh` takes `PUBLIC=url1,url2,url3`.
+
+## 200-tab profile: causes and fixes (globe cache, incremental model, toolbar churn, favicon cache)
+
+Profile of 200 added tabs showed Xenon 27 % slower than stock (19.2 s vs 15.0 s) and 132 MB more footprint
+(CG Image +107 MB in 1302 regions, Malloc Small +39 MB). Causes and fixes:
+
+- `+[XNTheme globePlaceholderWithSize:]` built a new drawing-handler NSImage on every row update; each kept its
+  own bitmap (the CG Image regions). Now cached per size and appearance (also the extension puzzle placeholder).
+- Every tab-strip change rebuilt the model for ALL tabs (security state, bookmark lookup, favicon, ...) and
+  reloaded sidebar and toolbar: O(n^2) over a 200-tab add. Insert / remove / move / per-tab changes now re-read
+  only the affected WebContents; a content-only change posts `XNBrowserModelTabsDidChangeNotification` and only
+  the visible rows of those tabs refresh. Replace, group, bookmark / security callbacks, favorites and profile
+  state changes still do a full rebuild. The self-test checks incremental == full rebuild after random ops.
+- `XNIconButton` redrew on every toolbar reload (same enabled state, same symbol); `extensionsChanged` rebuilt the
+  extension buttons per tab. Both are now no-ops when nothing changed; `XNBoxView` setters skip equal values.
+- `_faviconCache` was keyed by full page URL and never evicted. Now a strict 500-entry LRU keyed by host
+  (NSCache's countLimit kept all 4000 test entries, so it is not used).
+
+One run per mode, alternating, same machine, `chromium/xn_bench.sh` phases `load,sidebar` (single runs: noisy).
+
+| 200 tabs | Xenon before | Xenon after | Stock before | Stock after |
+|---|---|---|---|---|
+| add all tabs | 19.2 s | 9.2 s | 15.0 s | 6.7 s |
+| window relayout (median) | 22 ms | 15 ms | 25 ms | 13 ms |
+| sidebar scroll frame (median) | 7.7 ms | 4.6 ms | n/a | n/a |
+| RSS | 920 MB | 712 MB | 787 MB | 678 MB |
+| footprint | 654 MB | 556 MB | 522 MB | 503 MB |
+| footprint CG Image | 107 MB (1302 regions) | 0.5 MB (28) | n/a | n/a |
+
+"Before" runs were taken on a busier machine (stock add 15.0 vs 6.7 s), so compare Xenon to stock within a column
+pair: Xenon is still about 36 % slower than stock on the add (9.2 vs 6.7 s) and +53 MB footprint (Malloc Small
+dominates). Remaining cost is the O(n) sidebar structure diff per insert and per-tab row/state objects.

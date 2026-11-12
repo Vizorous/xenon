@@ -145,10 +145,31 @@ static BOOL gSymbolPlaceholders = NO;
   gSymbolPlaceholders = v;
 }
 
-+ (NSImage*)globePlaceholderWithSize:(CGFloat)size {
-  NSImage* glyph = [self symbol:@"globe"
-                      pointSize:size * 0.92
-                         weight:NSFontWeightRegular];
+// Placeholders are cached per (kind, size, appearance): a row update must not
+// allocate an image (each drawingHandler image keeps its own bitmap cache).
+static NSMutableDictionary<NSString*, NSImage*>* PlaceholderCache() {
+  static NSMutableDictionary* cache = [NSMutableDictionary dictionary];
+  return cache;
+}
+static NSUInteger gPlaceholderBuilds = 0;
+
++ (NSUInteger)placeholderBuildCount {
+  return gPlaceholderBuilds;
+}
+
++ (NSImage*)cachedGlyphPlaceholder:(NSString*)symbol
+                              size:(CGFloat)size
+                        appearance:(NSAppearance*)appearance
+                       glyphScale:(CGFloat)scale
+                            weight:(NSFontWeight)weight {
+  NSString* key = [NSString stringWithFormat:@"%@|%g|%d", symbol, size,
+                                             XNIsDarkAppearance(appearance)];
+  NSImage* cached = PlaceholderCache()[key];
+  if (cached) {
+    return cached;
+  }
+  gPlaceholderBuilds++;
+  NSImage* glyph = [self symbol:symbol pointSize:size * scale weight:weight];
   NSImage* image = [NSImage
        imageWithSize:NSMakeSize(size, size)
              flipped:NO
@@ -165,7 +186,29 @@ static BOOL gSymbolPlaceholders = NO;
         return YES;
       }];
   [image setTemplate:NO];
+  PlaceholderCache()[key] = image;
   return image;
+}
+
++ (NSImage*)globePlaceholderWithSize:(CGFloat)size {
+  return [self globePlaceholderWithSize:size appearance:NSApp.effectiveAppearance];
+}
+
++ (NSImage*)globePlaceholderWithSize:(CGFloat)size
+                          appearance:(NSAppearance*)appearance {
+  return [self cachedGlyphPlaceholder:@"globe"
+                                 size:size
+                           appearance:appearance
+                           glyphScale:0.92
+                               weight:NSFontWeightRegular];
+}
+
++ (NSImage*)puzzlePlaceholderWithSize:(CGFloat)size {
+  return [self cachedGlyphPlaceholder:@"puzzlepiece.extension"
+                                 size:size
+                           appearance:NSApp.effectiveAppearance
+                           glyphScale:0.85
+                               weight:NSFontWeightRegular];
 }
 
 + (NSImage*)swatchWithColor:(NSColor*)color

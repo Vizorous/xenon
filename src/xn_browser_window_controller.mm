@@ -481,6 +481,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
              object:model];
     [NSNotificationCenter.defaultCenter
         addObserver:self
+           selector:@selector(modelTabsDidChange:)
+               name:XNBrowserModelTabsDidChangeNotification
+             object:model];
+    [NSNotificationCenter.defaultCenter
+        addObserver:self
            selector:@selector(modelLoadProgressChanged:)
                name:XNBrowserModelLoadProgressDidChangeNotification
              object:model];
@@ -507,6 +512,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
         addObserver:self
            selector:@selector(modelDidChange:)
                name:XNBrowserModelDidChangeNotification
+             object:model];
+    [NSNotificationCenter.defaultCenter
+        addObserver:self
+           selector:@selector(modelTabsDidChange:)
+               name:XNBrowserModelTabsDidChangeNotification
              object:model];
     [NSNotificationCenter.defaultCenter
         addObserver:self
@@ -938,6 +948,25 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 - (void)modelDidChange:(NSNotification*)note {
   [self reload];
+}
+
+// Content-only change of some tabs: their rows, and the toolbar / loading bar /
+// title only when the active tab is one of them.
+- (void)modelTabsDidChange:(NSNotification*)note {
+  NSArray<XNTab*>* tabs = note.userInfo[@"tabs"];
+  [_sidebar reloadTabs:tabs];
+  XNTab* active = _model.activeTab;
+  if (!active || ![tabs containsObject:active]) {
+    return;
+  }
+  [_toolbar reload];
+  [self updateLoadingBar];
+  if (_attached) {
+    return;
+  }
+  _page.tab = active;
+  self.window.title = active.title ?: @"Xenon";
+  [_page.window invalidateCursorRectsForView:_page];
 }
 
 - (void)modelLoadProgressChanged:(NSNotification*)note {

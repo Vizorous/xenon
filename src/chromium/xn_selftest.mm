@@ -1407,6 +1407,8 @@ void RunAutocompleteScenarios(XenonWindow* xw) {
   }
 }
 
+void RunIncrementalScenarios();
+
 void RunSelfTest() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
   std::vector<XenonWindow*> all = XenonWindow::All();
@@ -1904,6 +1906,7 @@ void RunSelfTest() {
 
   RunIconScenarios(xw);
   RunAutocompleteScenarios(xw);
+  RunIncrementalScenarios();
 
   NSArray* crashes = NewCrashReports();
   Check(crashes.count == 0,
@@ -2151,6 +2154,183 @@ NSArray<NSString*>* JSONTitles(NSDictionary* json, NSString* key) {
 // quit (IDC_EXIT). Chromium's startup setting is "Continue where you left
 // off": its session restore must not bring anything back (Xenon owns normal
 // windows' tabs).
+// Incremental model updates must equal a full rebuild; the favicon cache is
+// bounded and keyed by host.
+void RunIncrementalScenarios() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: incremental model updates");
+  ResetXenon(e);
+  XNChromiumBrowserModel* model = e.model;
+  TabStripModel* strip = e.strip;
+  __block int verified = 0;
+  __block int mismatches = 0;
+  auto Verify = ^(NSString* label) {
+    // Let the coalesced per-tab updates land first (Chromium itself delays
+    // title / loading notifications by up to 200 ms).
+    Spin(0.5);
+    // Settle: no tab may be mid-navigation, or its title is legitimately
+    // ahead of its notification.
+    WaitFor(^{
+      for (int i = 0; i < strip->count(); ++i) {
+        if (strip->GetWebContentsAt(i)->IsLoading()) return false;
+      }
+      return true;
+    }, 5);
+    Spin(0.4);
+    NSString* diff = [model testIncrementalMatchesFullRebuild];
+    ++verified;
+    if (diff) {
+      ++mismatches;
+      Check(false, [NSString stringWithFormat:@"incremental == full rebuild after %@: %@",
+                                              label, diff]);
+    }
+  };
+
+  // Plain inserts only touch the new tab.
+  const NSUInteger full0 = model.fullRebuildCount;
+  const NSUInteger refreshed0 = model.tabsRefreshedCount;
+  const NSUInteger incr0 = model.incrementalUpdateCount;
+  for (int i = 0; i < 24; ++i) {
+    [model addNewTabWithURL:PageURL([NSString stringWithFormat:@"Inc%d", i], @"white")];
+    Spin(0.05);
+  }
+  WaitFor(^{
+    for (int i = 0; i < strip->count(); ++i) {
+      if (strip->GetWebContentsAt(i)->IsLoading()) return false;
+    }
+    return true;
+  }, 20);
+  Verify(@"24 inserts");
+  const NSUInteger refreshed = model.tabsRefreshedCount - refreshed0;
+  Check(model.incrementalUpdateCount > incr0 && model.fullRebuildCount - full0 <= 2,
+        [NSString stringWithFormat:@"24 inserts: incremental updates (%lu), few full rebuilds (%lu)",
+                                   (unsigned long)(model.incrementalUpdateCount - incr0),
+                                   (unsigned long)(model.fullRebuildCount - full0)]);
+  Check(refreshed < 24 * 12,
+        [NSString stringWithFormat:@"24 inserts: only changed tabs re-read (%lu tab refreshes; "
+                                   @"a full rebuild per insert would be ~%d)",
+                                   (unsigned long)refreshed, 24 * 25 / 2]);
+
+  // Random operations, compared with a full rebuild.
+  __block uint32_t seed = 0x1234567;
+  auto Rand = ^(uint32_t n) {
+    seed = seed * 1664525u + 1013904223u;
+    return (seed >> 8) % n;
+  };
+  int named = 100;
+  for (int step = 0; step < 90; ++step) {
+    XNSpace* space = model.currentSpace;
+    const NSInteger count = (NSInteger)space.tabs.count;
+    const uint32_t op = Rand(12);
+    NSString* label = [NSString stringWithFormat:@"op %d/%u", step, op];
+    switch (op) {
+      case 0:
+      case 1:
+        [model addNewTabWithURL:PageURL([NSString stringWithFormat:@"R%d", named++], @"white")];
+        break;
+      case 2:
+        if (count > 2) [model closeTabAtIndex:(NSInteger)Rand((uint32_t)count)];
+        break;
+      case 3:
+        if (count > 1) [model togglePinAtIndex:(NSInteger)Rand((uint32_t)count)];
+        break;
+      case 4:
+        if (count > 2) {
+          [model moveTabAtIndex:(NSInteger)Rand((uint32_t)count)
+                        toIndex:(NSInteger)Rand((uint32_t)count)];
+        }
+        break;
+      case 5:
+        [model navigateActiveTabTo:PageURL([NSString stringWithFormat:@"N%d", named++], @"pink")];
+        break;
+      case 6:
+        if (count > 0) [model selectTabAtIndex:(NSInteger)Rand((uint32_t)count)];
+        break;
+      case 7:
+        if (model.spaces.count < 3) {
+          [model addSpaceNamed:[NSString stringWithFormat:@"S%d", step]];
+        } else {
+          [model selectSpaceAtIndex:(NSInteger)Rand((uint32_t)model.spaces.count)];
+        }
+        break;
+      case 8:
+        if (count > 1) [model duplicateTabAtIndex:(NSInteger)Rand((uint32_t)count)];
+        break;
+      case 9:
+        // Straight through Chromium's tab strip, bypassing the model's
+        // commands: close one.
+        if (strip->count() > 3) {
+          strip->CloseWebContentsAt((int)Rand((uint32_t)strip->count()),
+                                    TabCloseTypes::CLOSE_NONE);
+        }
+        break;
+      case 10:
+        // Chromium-side move.
+        if (strip->count() > 3) {
+          strip->MoveWebContentsAt((int)Rand((uint32_t)strip->count()),
+                                   (int)Rand((uint32_t)strip->count()), false);
+        }
+        break;
+      case 11:
+        [model toggleBookmarkOnActiveTab];
+        break;
+    }
+    if (step % 3 == 2) {
+      Verify(label);
+    }
+  }
+  Verify(@"the random sequence");
+  Check(mismatches == 0 && verified >= 30,
+        [NSString stringWithFormat:@"incremental == full rebuild at %d checkpoints (%d mismatches)",
+                                   verified, mismatches]);
+  // Sidebar rows still agree with the model.
+  {
+    NSInteger rows = (NSInteger)TabRows(e.c).count;
+    Check(rows > 0 && rows <= (NSInteger)model.currentSpace.tabs.count,
+          [NSString stringWithFormat:@"sidebar shows rows of the current space (%ld)", (long)rows]);
+  }
+  ResetXenon(e);
+  Verify(@"reset");
+
+  // Favicon cache: bounded, keyed by host.
+  {
+    NSImage* image = [NSImage imageWithSize:NSMakeSize(16, 16)
+                                    flipped:NO
+                             drawingHandler:^BOOL(NSRect r) {
+                               return YES;
+                             }];
+    [model testStoreFavicon:image forPageURL:@"https://same.example/a"];
+    Check([model testCachedFaviconForPageURL:@"https://same.example/b/c?x=1"] == image,
+          @"favicon cache: another page of the same host hits (host key)");
+    Check([model testCachedFaviconForPageURL:@"https://other.example/a"] == nil,
+          @"favicon cache: another host misses");
+    for (int i = 0; i < 3000; ++i) {
+      [model testStoreFavicon:image
+                   forPageURL:[NSString stringWithFormat:@"https://same.example/page/%d", i]];
+    }
+    Check([model testCachedFaviconForPageURL:@"https://same.example/zzz"] == image,
+          @"favicon cache: 3000 pages of one host are one entry");
+    const int kHosts = 4000;
+    for (int i = 0; i < kHosts; ++i) {
+      [model testStoreFavicon:image
+                   forPageURL:[NSString stringWithFormat:@"https://h%d.example/", i]];
+    }
+    int hits = 0;
+    for (int i = 0; i < kHosts; ++i) {
+      hits += [model testCachedFaviconForPageURL:
+                         [NSString stringWithFormat:@"https://h%d.example/x", i]] != nil;
+    }
+    Check(hits == 500,
+          [NSString stringWithFormat:@"favicon cache: bounded (%d of %d hosts kept, limit 500)",
+                                     hits, kHosts]);
+    Check([model testCachedFaviconForPageURL:@"https://h3999.example/"] == image,
+          @"favicon cache: the newest entry is kept");
+  }
+}
+
 void RunPersist1() {
   Env e;
   if (!MakeEnv(&e)) {

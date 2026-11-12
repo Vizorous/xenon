@@ -25,6 +25,10 @@ extern NSNotificationName const XNBrowserModelDidChangeNotification;
 // Posted (often, no full reload) when a tab's |loadProgress| changed.
 // object = the model; userInfo[@"tab"] = the XNTab.
 extern NSNotificationName const XNBrowserModelLoadProgressDidChangeNotification;
+// Only the content (title, icon, loading, ...) of some tabs changed; the
+// sidebar's structure did not. userInfo[@"tabs"]: the XNTab objects. The
+// window refreshes just those rows. Anything else posts DidChange.
+extern NSNotificationName const XNBrowserModelTabsDidChangeNotification;
 
 // Posted when the extension actions change (installed / removed / pinned /
 // icon updated). object = the model.

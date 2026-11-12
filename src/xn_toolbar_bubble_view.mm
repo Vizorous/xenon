@@ -152,21 +152,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     return action.icon;
   }
   if (XNTheme.symbolPlaceholders) {
-    NSImage* glyph = [XNTheme symbol:@"puzzlepiece.extension"
-                           pointSize:size * 0.85
-                              weight:NSFontWeightRegular];
-    return [NSImage imageWithSize:NSMakeSize(size, size)
-                          flipped:NO
-                   drawingHandler:^BOOL(NSRect rect) {
-                     NSSize gs = glyph.size;
-                     NSRect r = NSMakeRect(NSMidX(rect) - gs.width / 2,
-                                           NSMidY(rect) - gs.height / 2,
-                                           gs.width, gs.height);
-                     [glyph drawInRect:r];
-                     [NSColor.secondaryLabelColor set];
-                     NSRectFillUsingOperation(r, NSCompositingOperationSourceIn);
-                     return YES;
-                   }];
+    return [XNTheme puzzlePlaceholderWithSize:size];
   }
   return [XNTheme swatchWithColor:action.color ?: XNHex(0x8e8e93, 1)
                              size:size
@@ -670,12 +656,25 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     }
     rest = tail;
   }
-  _host.stringValue = ntp ? @"Search or enter address" : host;
-  _host.font = [XNTheme fontOfSize:13
-                            weight:ntp ? NSFontWeightRegular
-                                       : NSFontWeightMedium];
-  _host.textColor = ntp ? [XNTheme textWithAlpha:0.45] : XNTheme.primaryText;
-  _path.stringValue = rest;
+  // Reloads come with every model change: touch a field only when it differs.
+  NSString* hostText = ntp ? @"Search or enter address" : host;
+  if (![_host.stringValue isEqualToString:hostText]) {
+    _host.stringValue = hostText;
+  }
+  NSFont* hostFont = [XNTheme fontOfSize:13
+                                  weight:ntp ? NSFontWeightRegular
+                                             : NSFontWeightMedium];
+  if (![_host.font isEqual:hostFont]) {
+    _host.font = hostFont;
+  }
+  NSColor* hostColor =
+      ntp ? [XNTheme textWithAlpha:0.45] : XNTheme.primaryText;
+  if (![_host.textColor isEqual:hostColor]) {
+    _host.textColor = hostColor;
+  }
+  if (![_path.stringValue isEqualToString:rest]) {
+    _path.stringValue = rest;
+  }
 
   XNSecurityState security = ntp ? XNSecurityStateNone : tab.securityState;
   switch (security) {
@@ -895,6 +894,8 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   NSStackView* _extensionStack;
   NSArray<NSButton*>* _extensionButtons;
   NSArray<NSString*>* _shownExtensionIDs;
+  NSArray* _extensionSignature;
+  NSUInteger _reloadExtensionsCount;
   NSPopover* _popover;
   XNPopoverContent* _popoverContent;
   // Downloads already reported as finished (badge cleared on open).
@@ -1164,7 +1165,31 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   return shown;
 }
 
+// Everything about the actions that the toolbar or the menu shows. The icon
+// compares by identity (Chromium hands out the same image until it changes).
+- (NSUInteger)extensionReloadCount {
+  return _reloadExtensionsCount;
+}
+
+- (NSArray*)extensionSignature {
+  NSMutableArray* sig = [NSMutableArray array];
+  for (XNExtensionAction* a in _model.extensionActions) {
+    [sig addObject:@[
+      a.identifier ?: @"", a.name ?: @"", @(a.pinned), @(a.disabled),
+      a.badgeText ?: NSNull.null, a.badgeTextColor ?: NSNull.null,
+      a.badgeBackgroundColor ?: NSNull.null, a.color ?: NSNull.null,
+      a.icon ?: NSNull.null
+    ]];
+  }
+  return sig;
+}
+
 - (void)extensionsDidChange:(NSNotification*)note {
+  // Posted per tab change too: nothing to do when the actions are the same.
+  if (_extensionSignature &&
+      [_extensionSignature isEqualToArray:[self extensionSignature]]) {
+    return;
+  }
   [self reloadExtensions];
   if (_popoverKind == XNToolbarPopoverExtensionsMenu) {
     [self replacePopoverView:[self extensionsMenuView]];
@@ -1172,6 +1197,8 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 }
 
 - (void)reloadExtensions {
+  _extensionSignature = [self extensionSignature];
+  _reloadExtensionsCount++;
   NSArray<XNExtensionAction*>* actions = [self toolbarExtensions];
   NSMutableArray* buttons = [NSMutableArray array];
   for (NSView* v in [_extensionStack.arrangedSubviews copy]) {

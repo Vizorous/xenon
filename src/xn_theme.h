@@ -82,7 +82,16 @@ BOOL XNIsDarkAppearance(NSAppearance* _Nullable appearance);
 @property(class, nonatomic) BOOL symbolPlaceholders;
 // Non-template globe in secondary label colour (re-tints per appearance),
 // the "no favicon" placeholder.
+// Cached per size and appearance: the same object comes back for the same
+// size / appearance.
 + (NSImage*)globePlaceholderWithSize:(CGFloat)size;
+// For the appearance a view is shown in (the app's may differ).
++ (NSImage*)globePlaceholderWithSize:(CGFloat)size
+                          appearance:(NSAppearance*)appearance;
+// Same idea for an extension without an icon (puzzle piece).
++ (NSImage*)puzzlePlaceholderWithSize:(CGFloat)size;
+// How many placeholder images were built (tests: cache hits build none).
++ (NSUInteger)placeholderBuildCount;
 
 @end
 
