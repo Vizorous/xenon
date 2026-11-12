@@ -61,6 +61,11 @@ NSBezierPath* TopRoundedRect(NSRect r, CGFloat radius) {
 
 @implementation XNMockPageView {
   NSRect _downloadButtonRect;
+  // What the page was last drawn for: a model change that re-assigns the
+  // same tab with the same content does not redraw it.
+  NSString* _shownURL;
+  NSString* _shownTitle;
+  NSColor* _shownColor;
 }
 
 - (BOOL)isFlipped {
@@ -72,7 +77,18 @@ NSBezierPath* TopRoundedRect(NSRect r, CGFloat radius) {
 }
 
 - (void)setTab:(XNTab*)tab {
+  NSString* url = tab.url;
+  NSString* title = tab.title;
+  NSColor* color = tab.faviconColor;
+  auto same = [](id a, id b) { return a == b || [a isEqual:b]; };
+  if (tab == _tab && same(url, _shownURL) && same(title, _shownTitle) &&
+      same(color, _shownColor)) {
+    return;
+  }
   _tab = tab;
+  _shownURL = [url copy];
+  _shownTitle = [title copy];
+  _shownColor = color;
   self.needsDisplay = YES;
 }
 

@@ -36,87 +36,219 @@ static NSColor* Ink(CGFloat a) {
 @implementation XNTheme
 
 + (NSColor*)primaryText {
-  return XNDynamicColor(XNHex(0x1d1d1f, 1), NSColor.whiteColor);
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNHex(0x1d1d1f, 1), NSColor.whiteColor);
+  });
+  return color;
 }
 + (NSColor*)secondaryText {
-  return XNDynamicColor(XNHex(0x6e6e73, 1), XNHex(0x98989d, 1));
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNHex(0x6e6e73, 1), XNHex(0x98989d, 1));
+  });
+  return color;
 }
+// Interned per alpha: callers compare colors with -isEqual: (dynamic colors
+// are only equal to themselves) to skip redundant AppKit updates.
 + (NSColor*)textWithAlpha:(CGFloat)alpha {
-  return Ink(alpha);
+  static NSMutableDictionary<NSNumber*, NSColor*>* cache;
+  if (!cache) {
+    cache = [NSMutableDictionary dictionary];
+  }
+  NSNumber* key = @(alpha);
+  NSColor* color = cache[key];
+  if (!color) {
+    color = Ink(alpha);
+    cache[key] = color;
+  }
+  return color;
 }
 
 + (NSColor*)windowTint {
-  return XNDynamicColor(XNRGBA(242, 242, 247, 0.5), XNRGBA(28, 28, 30, 0.55));
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNRGBA(242, 242, 247, 0.5), XNRGBA(28, 28, 30, 0.55));
+  });
+  return color;
 }
 + (NSColor*)sidebarHairline {
-  return Ink(0.1);
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = Ink(0.1);
+  });
+  return color;
 }
 + (NSColor*)toolbarSeparator {
-  return XNDynamicColor(XNRGBA(0, 0, 0, 0.12), XNRGBA(255, 255, 255, 0.12));
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNRGBA(0, 0, 0, 0.12), XNRGBA(255, 255, 255, 0.12));
+  });
+  return color;
 }
 + (NSColor*)tabActiveFill {
-  return XNDynamicColor(XNRGBA(255, 255, 255, 0.85),
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.85),
                         XNRGBA(255, 255, 255, 0.16));
+  });
+  return color;
 }
 + (NSColor*)tabActiveShadow {
-  return XNDynamicColor(XNRGBA(0, 0, 0, 0.08), XNRGBA(0, 0, 0, 0.3));
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNRGBA(0, 0, 0, 0.08), XNRGBA(0, 0, 0, 0.3));
+  });
+  return color;
 }
 + (NSColor*)selectionGlassTint {
-  return XNDynamicColor(XNRGBA(255, 255, 255, 0.35),
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.35),
                         XNRGBA(255, 255, 255, 0.10));
+  });
+  return color;
 }
 + (NSColor*)tabHoverFill {
-  return XNDynamicColor(XNRGBA(255, 255, 255, 0.45),
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.45),
                         XNRGBA(255, 255, 255, 0.08));
+  });
+  return color;
 }
 + (NSColor*)pinnedTileFill {
-  return XNDynamicColor(XNRGBA(255, 255, 255, 0.6),
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.6),
                         XNRGBA(255, 255, 255, 0.08));
+  });
+  return color;
 }
 + (NSColor*)pinnedTileHoverFill {
-  return XNDynamicColor(XNRGBA(255, 255, 255, 0.85),
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.85),
                         XNRGBA(255, 255, 255, 0.14));
+  });
+  return color;
 }
 + (NSColor*)omniboxFill {
-  return XNDynamicColor(XNRGBA(255, 255, 255, 0.18),
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.18),
                         XNRGBA(255, 255, 255, 0.05));
+  });
+  return color;
 }
 + (NSColor*)iconHoverFill {
-  return XNDynamicColor(XNRGBA(0, 0, 0, 0.06), XNRGBA(255, 255, 255, 0.1));
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNRGBA(0, 0, 0, 0.06), XNRGBA(255, 255, 255, 0.1));
+  });
+  return color;
 }
 + (NSColor*)webContentsShadow {
-  return XNDynamicColor(XNRGBA(0, 0, 0, 0.1), XNRGBA(0, 0, 0, 0.5));
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNRGBA(0, 0, 0, 0.1), XNRGBA(0, 0, 0, 0.5));
+  });
+  return color;
 }
 + (NSColor*)spaceDotActive {
-  return Ink(1);
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = Ink(1);
+  });
+  return color;
 }
 + (NSColor*)spaceDotInactive {
-  return Ink(0.35);
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = Ink(0.35);
+  });
+  return color;
 }
 + (NSColor*)privateWindowTint {
-  return XNRGBA(30, 22, 48, 0.82);
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNRGBA(30, 22, 48, 0.82);
+  });
+  return color;
 }
 + (NSColor*)privateGlassTint {
-  return XNRGBA(96, 70, 170, 0.22);
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNRGBA(96, 70, 170, 0.22);
+  });
+  return color;
 }
 
 + (NSColor*)accent {
-  return XNHex(0x0a84ff, 1);
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNHex(0x0a84ff, 1);
+  });
+  return color;
 }
 + (NSColor*)destructive {
-  return XNHex(0xff3b30, 1);
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNHex(0xff3b30, 1);
+  });
+  return color;
 }
 + (NSColor*)fieldFill {
-  return XNDynamicColor(NSColor.whiteColor, XNRGBA(255, 255, 255, 0.08));
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(NSColor.whiteColor, XNRGBA(255, 255, 255, 0.08));
+  });
+  return color;
 }
 + (NSColor*)fieldBorder {
-  return XNDynamicColor(XNRGBA(0, 0, 0, 0.12), XNRGBA(255, 255, 255, 0.16));
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNRGBA(0, 0, 0, 0.12), XNRGBA(255, 255, 255, 0.16));
+  });
+  return color;
 }
 + (NSColor*)fieldPlaceholder {
-  return XNDynamicColor(XNHex(0x8e8e93, 1), XNRGBA(255, 255, 255, 0.4));
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNHex(0x8e8e93, 1), XNRGBA(255, 255, 255, 0.4));
+  });
+  return color;
 }
 + (NSColor*)galleryBackground {
-  return XNDynamicColor(XNHex(0xf5f5f7, 1), XNHex(0x1c1c1e, 1));
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNHex(0xf5f5f7, 1), XNHex(0x1c1c1e, 1));
+  });
+  return color;
 }
 
 + (NSFont*)fontOfSize:(CGFloat)size weight:(NSFontWeight)weight {

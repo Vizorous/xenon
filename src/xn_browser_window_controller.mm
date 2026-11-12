@@ -399,6 +399,13 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSLayoutConstraint* _webBottom;
   XNPeekHotZoneView* _topHotZone;
   XNBoxView* _tint;
+  // Model notifications are merged into one reload per run-loop pass (see
+  // -scheduleReload).
+  BOOL _reloadPending;
+  BOOL _fullReloadPending;
+  NSMutableOrderedSet<XNTab*>* _pendingTabs;
+  CFRunLoopObserverRef _reloadObserver;
+  NSUInteger _reloadFlushCount;
 }
 
 static Class gWindowClass;
@@ -659,6 +666,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   }
   [_windowObservers removeAllObjects];
   [NSNotificationCenter.defaultCenter removeObserver:self];
+  _fullReloadPending = NO;  // The views are going away: drop, don't run.
+  [_pendingTabs removeAllObjects];
+  [self flushPendingReload];
   NSWindow* window = self.window;
   if (window.nextResponder == self) {
     window.nextResponder = _savedNextResponder;
@@ -690,6 +700,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 }
 
 - (void)dealloc {
+  if (_reloadObserver) {
+    CFRunLoopObserverInvalidate(_reloadObserver);
+    CFRelease(_reloadObserver);
+    _reloadObserver = nullptr;
+  }
   [self detach];
   [self stopFullscreenTracking];
   [NSNotificationCenter.defaultCenter removeObserver:self];
@@ -806,6 +821,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [_toolbar addSubview:_loadingBar];
   _sidebar.onPointerMoved = ^{
     [weakSelf updatePeekFromPointer];
+  };
+  _sidebar.flushModelChanges = ^{
+    [weakSelf flushPendingReload];
   };
 
   _hotZone = [[XNPeekHotZoneView alloc] init];
@@ -946,14 +964,99 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 #pragma mark Model
 
-- (void)modelDidChange:(NSNotification*)note {
-  [self reload];
+// Controllers with a reload scheduled (tests flush them all).
+static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
+  static NSHashTable* table;
+  if (!table) {
+    table = [NSHashTable weakObjectsHashTable];
+  }
+  return table;
 }
 
-// Content-only change of some tabs: their rows, and the toolbar / loading bar /
-// title only when the active tab is one of them.
+// The first model notification of a run-loop pass schedules ONE reload (window
+// + sidebar + toolbar); later ones in the same pass merge into it. A one-shot
+// run-loop observer fires it at the first loop activity after the current
+// handler (before sources, timers, waiting or exit), with an order below Core
+// Animation's commit observer (2000000), so the UI is updated before this
+// pass's CA flush and display: never a frame late. Code that needs the new UI
+// state sooner calls -flushPendingReload.
+- (void)scheduleReload {
+  if (_reloadPending) {
+    return;
+  }
+  _reloadPending = YES;
+  [PendingControllers() addObject:self];
+  __weak XNBrowserWindowController* weakSelf = self;
+  _reloadObserver = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault,
+      kCFRunLoopEntry | kCFRunLoopBeforeTimers | kCFRunLoopBeforeSources |
+          kCFRunLoopBeforeWaiting | kCFRunLoopExit,
+      /*repeats=*/false, /*order=*/0,
+      ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
+        [weakSelf flushPendingReload];
+      });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), _reloadObserver,
+                       kCFRunLoopCommonModes);
+}
+
+- (BOOL)reloadPending {
+  return _reloadPending;
+}
+
+- (NSUInteger)reloadFlushCount {
+  return _reloadFlushCount;
+}
+
+- (void)flushPendingReload {
+  if (!_reloadPending) {
+    return;
+  }
+  _reloadPending = NO;
+  [PendingControllers() removeObject:self];
+  if (_reloadObserver) {
+    CFRunLoopObserverInvalidate(_reloadObserver);
+    CFRelease(_reloadObserver);
+    _reloadObserver = nullptr;
+  }
+  const BOOL full = _fullReloadPending;
+  NSArray<XNTab*>* tabs = [_pendingTabs.array copy];  // .array is a live proxy.
+  _fullReloadPending = NO;
+  [_pendingTabs removeAllObjects];
+  ++_reloadFlushCount;
+  if (full) {
+    [self reload];
+  } else if (tabs.count) {
+    [self applyTabsChange:tabs];
+  }
+}
+
++ (void)flushAllPendingReloads {
+  for (XNBrowserWindowController* c in PendingControllers().allObjects) {
+    [c flushPendingReload];
+  }
+}
+
+- (void)modelDidChange:(NSNotification*)note {
+  _fullReloadPending = YES;
+  [self scheduleReload];
+}
+
+// Content-only change of some tabs: merged (unioned) into the pending reload.
 - (void)modelTabsDidChange:(NSNotification*)note {
   NSArray<XNTab*>* tabs = note.userInfo[@"tabs"];
+  if (!tabs.count) {
+    return;
+  }
+  if (!_pendingTabs) {
+    _pendingTabs = [NSMutableOrderedSet orderedSet];
+  }
+  [_pendingTabs addObjectsFromArray:tabs];
+  [self scheduleReload];
+}
+
+// Their rows, and the toolbar / loading bar / title only when the active tab
+// is one of them.
+- (void)applyTabsChange:(NSArray<XNTab*>*)tabs {
   [_sidebar reloadTabs:tabs];
   XNTab* active = _model.activeTab;
   if (!active || ![tabs containsObject:active]) {
@@ -964,9 +1067,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   if (_attached) {
     return;
   }
-  _page.tab = active;
-  self.window.title = active.title ?: @"Xenon";
-  [_page.window invalidateCursorRectsForView:_page];
+  [self syncStandalonePageToTab:active];
 }
 
 - (void)modelLoadProgressChanged:(NSNotification*)note {
@@ -986,6 +1087,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 }
 
 - (void)reload {
+  // A full reload covers whatever was merged so far.
+  _fullReloadPending = NO;
+  [_pendingTabs removeAllObjects];
   [_sidebar reload];
   [_toolbar reload];
   [self updateLoadingBar];
@@ -993,9 +1097,21 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   if (_attached) {
     return;  // Chromium owns the page and the window title.
   }
+  [self syncStandalonePageToTab:tab];
+}
+
+// Standalone only. Skips the page redraw, title and cursor-rect work when the
+// tab is unchanged (a reload re-applies it on every model change).
+- (void)syncStandalonePageToTab:(XNTab*)tab {
+  XNTab* before = _page.tab;
   _page.tab = tab;
-  self.window.title = tab.title ?: @"Xenon";
-  [_page.window invalidateCursorRectsForView:_page];
+  NSString* title = tab.title ?: @"Xenon";
+  if (![self.window.title isEqualToString:title]) {
+    self.window.title = title;
+  }
+  if (before != tab) {
+    [_page.window invalidateCursorRectsForView:_page];
+  }
 }
 
 #pragma mark Commands

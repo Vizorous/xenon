@@ -81,6 +81,10 @@ extern const CGFloat kXNSidebarWidth;  // 248
 - (void)reloadTabs:(NSArray<XNTab*>*)tabs;
 // Called by the window controller to request a new tab (focuses omnibox).
 @property(nonatomic, copy, nullable) void (^onNewTab)(void);
+// Runs the window's pending (coalesced) reload now. The sidebar calls it right
+// after it mutates the model itself and then needs the reloaded rows (drag
+// landing, space swipe commit, pinned collapse).
+@property(nonatomic, copy, nullable) void (^flushModelChanges)(void);
 @property(nonatomic, copy, nullable) void (^onNewSpace)(void);
 // The gear menu, retargeted at the window controller. Not shown; used by
 // -showSettingsMenu: and by tests.
@@ -134,6 +138,7 @@ extern const CGFloat kXNSidebarWidth;  // 248
 @property(nonatomic, readonly) NSUInteger tabListRowViewsCreated;
 @property(nonatomic, readonly) NSUInteger tabListViewForRowCalls;
 @property(nonatomic, readonly) NSUInteger tabListReloadCount;
+@property(nonatomic, readonly) NSUInteger tabListOffscreenAppendCount;
 // The visible row view of |tab| in the current space (nil = scrolled out).
 - (nullable XNSidebarTabRow*)visibleRowForTab:(XNTab*)tab;
 // Right-click menus (tests): a favorite tile / a tab row of the current space.

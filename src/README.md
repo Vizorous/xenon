@@ -88,6 +88,28 @@ Run `pkill -x Xenon` before running anything.
   auto-scrolls the clip view; it does not use the table's own drag and drop.
   Tests: `TestTabListTable` (standalone) checks view counts, in-place
   selection, diffs, reuse and drag in a scrolled table.
+- Coalesced reloads: `XNBrowserWindowController` does not reload on each
+  model notification. The first `XNBrowserModelDidChangeNotification` /
+  `...TabsDidChangeNotification` of a run-loop pass schedules one reload
+  (window + sidebar + toolbar + loading bar) through a one-shot `CFRunLoopObserver`
+  (common modes, order 0, so it runs before Core Animation's commit observer at
+  2000000: same frame, never a frame late). Later notifications in the pass merge
+  into it (content-only ones union their tabs for `-reloadTabs:`; a structural one
+  makes it a full reload). Code that needs the new UI at once calls
+  `-flushPendingReload` (the sidebar does after it mutates the model itself:
+  drag landing, space swipe commit, pinned collapse, via
+  `XNSidebarView.flushModelChanges`); tests call `+flushAllPendingReloads`
+  (standalone `Layout()`, `--xenon-selftest` `Spin()`) instead of sleeping.
+  Extension buttons are rebuilt only when `extensionSignature` changes.
+- Redraw rules: a refresh that changes nothing must touch nothing. Setters
+  compare first (`XNSetToolTipIfChanged`, `XNSetHiddenIfChanged`,
+  `XNSetConstantIfChanged`, `XNBoxView` setters, `XNFadingLabel`, `XNIconButton`,
+  `XNMockPageView.tab`, `XNSidebarTabRow.active`). `XNTheme` colours are cached
+  (dynamic `NSColor`s are only `-isEqual:` to themselves, so every fresh one
+  looked like a change). `XNListRowView` draws nothing and ignores invalidation.
+  Tests: `TestCoalescedReloads`, `TestNoNeedlessRedrawOrLayout` (method-wrapper
+  counters for `setNeedsDisplay`, `drawRect:`, `updateLayer`, `layout`, forced
+  layout, constraint constants and the reload entry points).
 - Auto-archive: unpinned, non-active tabs idle for longer than the archive
   interval (Settings: 12 hours default, 24 hours, 7 days, 30 days, Never;
   `--archive-after=<seconds>` overrides it for testing) are closed by a

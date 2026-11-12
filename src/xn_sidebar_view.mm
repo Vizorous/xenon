@@ -79,6 +79,14 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   view.fillColor = tab.favicon ? nil : tab.faviconColor;
 }
 
+// Row updates re-apply the same text on every model change.
+void SetTextIfChanged(NSTextField* field, NSString* text) {
+  NSString* value = text ?: @"";
+  if (![field.stringValue isEqualToString:value]) {
+    field.stringValue = value;
+  }
+}
+
 }  // namespace
 
 #pragma mark - XNSidebarTabRow
@@ -92,6 +100,7 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   NSLayoutConstraint* _heightConstraint;
   NSPoint _dragStart;
   BOOL _dragArmed;
+  BOOL _spinning;
 }
 
 - (instancetype)initWithTab:(XNTab*)tab active:(BOOL)active {
@@ -184,15 +193,27 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
   _active = NO;
   self.alphaValue = 1;
   [self setSelectedImmediately:NO];
-  _close.hidden = YES;
-  [_spinner stopAnimation:nil];
+  XNSetHiddenIfChanged(_close, YES);
+  [self xn_setSpinning:NO];
+}
+
+- (void)xn_setSpinning:(BOOL)spinning {
+  if (_spinning == spinning) {
+    return;
+  }
+  _spinning = spinning;
+  if (spinning) {
+    [_spinner startAnimation:nil];
+  } else {
+    [_spinner stopAnimation:nil];
+  }
 }
 
 // Re-targets a recycled row at |tab|, with no fade (it is a different tab).
 - (void)configureWithTab:(XNTab*)tab active:(BOOL)active {
   [self prepareForReuse];
   _tab = tab;
-  self.toolTip = tab.url;
+  XNSetToolTipIfChanged(self, tab.url);
   _title.stringValue = tab.title;
   ShowFavicon(_favicon, tab);
   _active = active;
@@ -209,13 +230,16 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 }
 
 - (void)updateFromTab {
-  self.toolTip = _tab.url;
+  XNSetToolTipIfChanged(self, _tab.url);
   _title.stringValue = _tab.title;
   ShowFavicon(_favicon, _tab);
   [self refreshState];
 }
 
 - (void)setActive:(BOOL)active {
+  if (_active == active) {
+    return;  // Model changes re-apply the same state to every visible row.
+  }
   _active = active;
   [self refreshState];
 }
@@ -260,7 +284,7 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
     self.selected = NO;
     self.fillColor = [XNTheme textWithAlpha:0.12];
     self.shadowColor = nil;
-    _close.hidden = YES;
+    XNSetHiddenIfChanged(_close, YES);
     return;
   }
   self.selected = _active;
@@ -278,16 +302,12 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
     _title.textColor = [XNTheme textWithAlpha:0.85];
   }
   BOOL closeVisible = hovered || _active;
-  _close.hidden = !closeVisible;
-  _titleTrailing.constant =
-      -(closeVisible ? kTitleInsetWithClose : kTitleInsetNoClose);
+  XNSetHiddenIfChanged(_close, !closeVisible);
+  XNSetConstantIfChanged(_titleTrailing, -(closeVisible ? kTitleInsetWithClose
+                                                        : kTitleInsetNoClose));
   BOOL loading = _tab.loading;
-  _favicon.hidden = loading;
-  if (loading) {
-    [_spinner startAnimation:nil];
-  } else {
-    [_spinner stopAnimation:nil];
-  }
+  XNSetHiddenIfChanged(_favicon, loading);
+  [self xn_setSpinning:loading];
 }
 
 - (void)viewDidMoveToWindow {
@@ -377,7 +397,7 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 
 - (void)updateFromTab:(XNTab*)tab {
   _tab = tab;
-  self.toolTip = tab.title;
+  XNSetToolTipIfChanged(self, tab.title);
   ShowFavicon(_icon, tab);
 }
 
@@ -454,29 +474,41 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 }
 
 - (void)setDotMode:(BOOL)dotMode {
+  if (_dotMode == dotMode) {
+    return;  // Every layout pass re-applies the mode.
+  }
   _dotMode = dotMode;
   [self refresh];
 }
 
 - (void)setCurrent:(BOOL)current {
+  CGFloat emphasis = current ? 1 : 0;
+  if (_current == current && _emphasis == emphasis) {
+    return;
+  }
   _current = current;
-  _emphasis = current ? 1 : 0;
+  _emphasis = emphasis;
   [self refresh];
 }
 
 - (void)setEmphasis:(CGFloat)emphasis {
+  if (_emphasis == emphasis) {
+    return;
+  }
   _emphasis = emphasis;
   [self refresh];
 }
 
 - (void)refresh {
-  _emoji.hidden = _dotMode;
-  _dot.hidden = !_dotMode;
+  XNSetHiddenIfChanged(_emoji, _dotMode);
+  XNSetHiddenIfChanged(_dot, !_dotMode);
   _dot.fillColor =
       _emphasis >= 0.5 ? XNTheme.spaceDotActive : XNTheme.spaceDotInactive;
   // Selection is opacity only: the current emoji is opaque, others dimmed.
-  _emoji.alphaValue =
-      kUnselectedEmojiAlpha + (1 - kUnselectedEmojiAlpha) * _emphasis;
+  CGFloat alpha = kUnselectedEmojiAlpha + (1 - kUnselectedEmojiAlpha) * _emphasis;
+  if (_emoji.alphaValue != alpha) {
+    _emoji.alphaValue = alpha;
+  }
 }
 
 @end
@@ -504,6 +536,7 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 }
 
 - (void)setSpaces:(NSArray<XNSpace*>*)spaces selectedIndex:(NSInteger)selected {
+  BOOL selectionChanged = _selected != selected;
   _selected = selected;
   NSMutableString* signature = [NSMutableString string];
   for (XNSpace* space in spaces) {
@@ -529,11 +562,14 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
       [items addObject:item];
     }
     _items = items;
+    selectionChanged = YES;
   }
   for (NSUInteger i = 0; i < _items.count; ++i) {
     _items[i].current = (NSInteger)i == selected;
   }
-  self.needsLayout = YES;
+  if (selectionChanged) {
+    self.needsLayout = YES;
+  }
 }
 
 - (void)setSwipeFrom:(NSInteger)from to:(NSInteger)to fraction:(CGFloat)f {
@@ -936,8 +972,8 @@ void ShowFavicon(XNBoxView* view, XNTab* tab) {
 }
 
 - (void)configureForSpace:(XNSpace*)space {
-  _emojiLabel.stringValue = space.emoji ?: @"";
-  _nameLabel.stringValue = space.name ?: @"";
+  SetTextIfChanged(_emojiLabel, space.emoji);
+  SetTextIfChanged(_nameLabel, space.name);
   [_chevronView setExpanded:!space.pinnedCollapsed animated:NO];
   self.canExpand = space.pinnedCount > 0;
   [self updateHoverSwapAnimated:NO];
@@ -1247,6 +1283,17 @@ enum XNListKind {
 - (BOOL)isOpaque {
   return NO;
 }
+// Nothing to draw, so never allocate a backing store or redraw: NSTableView
+// invalidates every row view when rows are updated.
+- (BOOL)wantsUpdateLayer {
+  return YES;
+}
+- (void)updateLayer {
+}
+- (void)setNeedsDisplay:(BOOL)needsDisplay {
+}
+- (void)setNeedsDisplayInRect:(NSRect)invalidRect {
+}
 // Gaps between rows drag the window, like the old stack's gaps did.
 - (BOOL)mouseDownCanMoveWindow {
   return YES;
@@ -1329,6 +1376,8 @@ enum XNListKind {
 @property(nonatomic, readonly) NSUInteger rowViewsCreated;
 @property(nonatomic, readonly) NSUInteger viewForRowCalls;
 @property(nonatomic, readonly) NSUInteger reloadCount;
+// Appends that skipped begin / endUpdates because no visible row was involved.
+@property(nonatomic, readonly) NSUInteger offscreenAppendCount;
 // Brings the table to |space|'s rows with the fewest row changes.
 - (void)updateWithSpace:(XNSpace*)space
         selectedFavorite:(nullable XNTab*)favorite
@@ -1347,6 +1396,7 @@ enum XNListKind {
   XNTab* _activeTab;
   BOOL _populated;
   BOOL _sepFirst;
+  NSUInteger _offscreenAppendCount;
 }
 
 - (instancetype)initWithSidebar:(XNSidebarView*)sidebar interactive:(BOOL)interactive {
@@ -1595,7 +1645,20 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   _items = items;
   BOOL sepFirstChanged = newSepFirst != _sepFirst;
   _sepFirst = newSepFirst;
-  if (removes.count || inserts.count || !moves.empty()) {
+  // Rows appended below everything that is on screen: no view exists for
+  // them and no existing row moves, so skip begin / endUpdates (AppKit
+  // re-attaches and invalidates every visible row view for it).
+  BOOL appendedOffscreen = NO;
+  if (!removes.count && inserts.count && moves.empty() && !sepFirstChanged &&
+      _table.window && old.count > 0 && inserts.firstIndex >= old.count) {
+    NSRange visible = [_table rowsInRect:_table.visibleRect];
+    appendedOffscreen = visible.length > 0 &&
+                        inserts.firstIndex > NSMaxRange(visible) + 1;
+  }
+  if (appendedOffscreen) {
+    _offscreenAppendCount++;
+    [_table noteNumberOfRowsChanged];
+  } else if (removes.count || inserts.count || !moves.empty()) {
     NSTableViewAnimationOptions outOpt =
         animated ? (NSTableViewAnimationEffectFade | NSTableViewAnimationSlideUp)
                  : NSTableViewAnimationEffectNone;
@@ -1950,6 +2013,12 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   // The header joins the tab list in the swipeable page (see buildTabList).
 }
 
+- (void)xn_flushModelChanges {
+  if (_flushModelChanges) {
+    _flushModelChanges();
+  }
+}
+
 - (void)togglePinnedCollapsed {
   XNSpace* space = _model.currentSpace;
   if (space.pinnedCount == 0) {
@@ -1959,6 +2028,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   // pinned row stays. A model reload inside the call consumes the flag.
   _animateNextListUpdate = YES;
   [_model setPinnedCollapsed:!space.pinnedCollapsed forSpace:space];
+  [self xn_flushModelChanges];
   [(XNSpaceHeaderView*)_spaceHeader setChevronExpanded:!space.pinnedCollapsed];
   if (_animateNextListUpdate) {
     _animateNextListUpdate = NO;
@@ -2092,6 +2162,10 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 
 - (NSUInteger)tabListReloadCount {
   return _list.reloadCount;
+}
+
+- (NSUInteger)tabListOffscreenAppendCount {
+  return _list.offscreenAppendCount;
 }
 
 - (XNSidebarTabRow*)visibleRowForTab:(XNTab*)tab {
@@ -2737,7 +2811,8 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   [self xn_setDisplayOffset:0 neighbour:-1];
   _pageHost.blocksHits = NO;
   if (commit >= 0) {
-    [_model selectSpaceAtIndex:commit];  // Reloads this sidebar.
+    [_model selectSpaceAtIndex:commit];
+    [self xn_flushModelChanges];  // Reloads this sidebar.
   }
   [_switcher setSpaces:_model.spaces selectedIndex:_model.currentSpaceIndex];
   [self layoutSubtreeIfNeeded];
@@ -2756,6 +2831,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   }
   if (!self.window || [self xn_pageWidth] < 20 || _gestureActive) {
     [_model selectSpaceAtIndex:index];
+    [self xn_flushModelChanges];
     return;
   }
   [self xn_stopTimer];
@@ -3365,6 +3441,7 @@ struct XNDropGap {
   if (toFavorites) {
     NSInteger index = _favDropIndex;
     if ([_model addTabToFavorites:tab atIndex:index]) {
+      [self xn_flushModelChanges];
       [self layoutSubtreeIfNeeded];
       NSArray<XNTab*>* favorites = _model.favorites;
       NSInteger at = MIN(MAX(index, (NSInteger)0), (NSInteger)favorites.count - 1);
@@ -3393,6 +3470,7 @@ struct XNDropGap {
             toSpace:_model.currentSpaceIndex
               index:index
              pinned:_dropPinned];
+    [self xn_flushModelChanges];
     [self layoutSubtreeIfNeeded];
     XNSidebarTabRow* row = [_list visibleRowForTab:tab];
     if (row && row.window && !row.hidden) {
@@ -3552,6 +3630,7 @@ struct XNDropGap {
   if (drop && _favDropInside && from != NSNotFound &&
       (NSInteger)from != _favDropIndex) {
     [_model moveFavoriteAtIndex:from toIndex:_favDropIndex];
+    [self xn_flushModelChanges];
   }
 }
 

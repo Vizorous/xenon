@@ -12,6 +12,9 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
 
+#include <objc/message.h>
+#include <objc/runtime.h>
+
 #include <cmath>
 #include <initializer_list>
 #include <vector>
@@ -75,6 +78,8 @@ void Spin(NSTimeInterval seconds) {
 }
 
 void Layout(NSWindow* window) {
+  // Model changes reload the UI once per run-loop pass; run any pending one.
+  [XNBrowserWindowController flushAllPendingReloads];
   [window.contentView layoutSubtreeIfNeeded];
   [window displayIfNeeded];
   Spin(0.05);
@@ -3571,6 +3576,460 @@ void TestPlaceholderCacheAndChurn(void) {
   Dispose(c);
 }
 
+
+#pragma mark Redraw / layout / reload counters (test only)
+
+// Counts, per view class, setNeedsDisplay / draw / updateLayer / layout calls
+// and reload entry points. Installed once (method wrappers stay; counting only
+// runs while |gCounting| is set).
+BOOL gCounting = NO;
+// When set, only views inside it are counted.
+__weak NSView* gCountScope;
+NSMutableDictionary<NSString*, NSNumber*>* gCounters;
+BOOL gCountersInstalled = NO;
+
+void Bump(NSString* kind, id obj) {
+  if (!gCounting) {
+    return;
+  }
+  if (gCountScope && !([obj isKindOfClass:NSView.class] &&
+                       [(NSView*)obj isDescendantOf:gCountScope])) {
+    return;
+  }
+  NSString* key = [NSString stringWithFormat:@"%@ %@", kind,
+                                             NSStringFromClass([obj class])];
+  gCounters[key] = @(gCounters[key].integerValue + 1);
+  gCounters[kind] = @(gCounters[kind].integerValue + 1);
+}
+
+NSInteger Counter(NSString* key) {
+  return gCounters[key].integerValue;
+}
+
+void ResetCounters(void) {
+  gCounters = [NSMutableDictionary dictionary];
+}
+
+// Wraps |sel| on |cls| (void return, up to one scalar / rect argument handled
+// by the typed helpers below).
+void WrapVoid(Class cls, SEL sel, NSString* kind) {
+  Method m = class_getInstanceMethod(cls, sel);
+  if (!m) {
+    return;
+  }
+  IMP orig = method_getImplementation(m);
+  IMP wrapped = imp_implementationWithBlock(^(id self) {
+    Bump(kind, self);
+    ((void (*)(id, SEL))orig)(self, sel);
+  });
+  class_replaceMethod(cls, sel, wrapped, method_getTypeEncoding(m));
+}
+
+void WrapObj(Class cls, SEL sel, NSString* kind) {
+  Method m = class_getInstanceMethod(cls, sel);
+  if (!m) {
+    return;
+  }
+  IMP orig = method_getImplementation(m);
+  IMP wrapped = imp_implementationWithBlock(^(id self, id arg) {
+    Bump(kind, self);
+    ((void (*)(id, SEL, id))orig)(self, sel, arg);
+  });
+  class_replaceMethod(cls, sel, wrapped, method_getTypeEncoding(m));
+}
+
+void WrapBool(Class cls, SEL sel, NSString* kind, BOOL onlyTrue) {
+  Method m = class_getInstanceMethod(cls, sel);
+  if (!m) {
+    return;
+  }
+  IMP orig = method_getImplementation(m);
+  IMP wrapped = imp_implementationWithBlock(^(id self, BOOL flag) {
+    if (flag || !onlyTrue) {
+      Bump(kind, self);
+    }
+    ((void (*)(id, SEL, BOOL))orig)(self, sel, flag);
+  });
+  class_replaceMethod(cls, sel, wrapped, method_getTypeEncoding(m));
+}
+
+void WrapRect(Class cls, SEL sel, NSString* kind) {
+  Method m = class_getInstanceMethod(cls, sel);
+  if (!m) {
+    return;
+  }
+  IMP orig = method_getImplementation(m);
+  IMP wrapped = imp_implementationWithBlock(^(id self, NSRect r) {
+    Bump(kind, self);
+    ((void (*)(id, SEL, NSRect))orig)(self, sel, r);
+  });
+  class_replaceMethod(cls, sel, wrapped, method_getTypeEncoding(m));
+}
+
+// Only the class that itself implements |sel| (not inherited ones).
+BOOL ImplementsOwn(Class cls, SEL sel) {
+  unsigned n = 0;
+  Method* list = class_copyMethodList(cls, &n);
+  BOOL found = NO;
+  for (unsigned i = 0; i < n; ++i) {
+    found |= method_getName(list[i]) == sel;
+  }
+  free(list);
+  return found;
+}
+
+void InstallCounters(void) {
+  if (gCountersInstalled) {
+    return;
+  }
+  gCountersInstalled = YES;
+  ResetCounters();
+  WrapBool(NSView.class, @selector(setNeedsDisplay:), @"needsDisplay", YES);
+  WrapRect(NSView.class, @selector(setNeedsDisplayInRect:), @"needsDisplayRect");
+  WrapVoid(NSView.class, @selector(layout), @"layout");
+  WrapVoid(NSView.class, @selector(layoutSubtreeIfNeeded), @"forcedLayout");
+  WrapBool(NSView.class, @selector(setNeedsLayout:), @"needsLayout", YES);
+  WrapVoid(NSView.class, @selector(invalidateIntrinsicContentSize), @"intrinsic");
+  // Drawing: every XN class (and the AppKit text field / button used inside)
+  // that implements it.
+  unsigned n = 0;
+  Class* classes = objc_copyClassList(&n);
+  for (unsigned i = 0; i < n; ++i) {
+    Class cls = classes[i];
+    const char* name = class_getName(cls);
+    BOOL xn = strncmp(name, "XN", 2) == 0;
+    if (!xn && cls != NSTextField.class && cls != NSButton.class &&
+        cls != NSImageView.class) {
+      continue;
+    }
+    if (!class_getSuperclass(cls) ||
+        ![cls isSubclassOfClass:NSView.class]) {
+      continue;
+    }
+    if (ImplementsOwn(cls, @selector(drawRect:))) {
+      WrapRect(cls, @selector(drawRect:), @"draw");
+    }
+    if (ImplementsOwn(cls, @selector(updateLayer))) {
+      WrapVoid(cls, @selector(updateLayer), @"updateLayer");
+    }
+  }
+  free(classes);
+  // Reload entry points.
+  for (NSString* pair in @[
+         @"XNSidebarView reload", @"XNSidebarView reloadTabs:",
+         @"XNToolbarBubbleView reload", @"XNToolbarBubbleView reloadExtensions",
+         @"XNBrowserWindowController reload"
+       ]) {
+    NSArray* parts = [pair componentsSeparatedByString:@" "];
+    Class cls = NSClassFromString(parts[0]);
+    SEL sel = NSSelectorFromString(parts[1]);
+    if (!cls || !class_getInstanceMethod(cls, sel)) {
+      continue;
+    }
+    if ([parts[1] hasSuffix:@":"]) {
+      WrapObj(cls, sel, [@"reload " stringByAppendingString:parts[1]]);
+    } else {
+      WrapVoid(cls, sel, [@"reload " stringByAppendingString:parts[1]]);
+    }
+  }
+  // Constraint constants.
+  Method m = class_getInstanceMethod(NSLayoutConstraint.class, @selector(setConstant:));
+  if (m) {
+    IMP orig = method_getImplementation(m);
+    IMP wrapped = imp_implementationWithBlock(^(NSLayoutConstraint* self, CGFloat v) {
+      if (gCounting) {
+        gCounters[@"constantSet"] = @(Counter(@"constantSet") + 1);
+        if (self.constant == v) {
+          gCounters[@"constantSetSame"] = @(Counter(@"constantSetSame") + 1);
+        }
+      }
+      ((void (*)(id, SEL, CGFloat))orig)(self, @selector(setConstant:), v);
+    });
+    class_replaceMethod(NSLayoutConstraint.class, @selector(setConstant:), wrapped,
+                        method_getTypeEncoding(m));
+  }
+}
+
+void BeginCounting(void) {
+  InstallCounters();
+  ResetCounters();
+  gCounting = YES;
+}
+
+void EndCounting(void) {
+  gCounting = NO;
+}
+
+void DumpCounters(NSString* label) {
+  NSMutableArray* lines = [NSMutableArray array];
+  for (NSString* k in [gCounters.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+    [lines addObject:[NSString stringWithFormat:@"%@=%@", k, gCounters[k]]];
+  }
+  Note([NSString stringWithFormat:@"counters[%@]: %@", label,
+                                  [lines componentsJoinedByString:@"; "]]);
+}
+
+void BeginCountingIn(NSView* scope) {
+  BeginCounting();
+  gCountScope = scope;
+}
+
+NSInteger CountOf(NSString* kind, NSString* cls) {
+  return Counter([NSString stringWithFormat:@"%@ %@", kind, cls]);
+}
+
+// One run-loop pass (what the observer-driven reload and CA both hang off).
+void RunLoopPass(void) {
+  CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.001, true);
+}
+
+XNBrowserModel* ModelWithTabs(int n) {
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  for (int i = 0; i < n; ++i) {
+    [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/m%d", i]];
+  }
+  return model;
+}
+
+void TestCoalescedReloads(void) {
+  Note(@"scenario: model changes coalesce into one reload per run-loop pass");
+  XNBrowserModel* model = ModelWithTabs(30);
+  XNBrowserWindowController* c = MakeBrowser(model);
+  InstallCounters();
+  Spin(0.1);
+
+  // 20 tab adds in one pass: one window / sidebar / toolbar reload.
+  NSUInteger flushes = c.reloadFlushCount;
+  BeginCounting();
+  for (int i = 0; i < 20; ++i) {
+    [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/b%d", i]];
+  }
+  Check(c.reloadPending && c.reloadFlushCount == flushes,
+        @"coalesce: nothing reloaded synchronously during the 20 adds, one is pending");
+  Check(Counter(@"reload reload") == 0, @"coalesce: no reload ran inside the loop");
+  RunLoopPass();
+  EndCounting();
+  Check(!c.reloadPending && c.reloadFlushCount == flushes + 1,
+        [NSString stringWithFormat:@"coalesce: 20 adds in one pass = 1 reload (%lu)",
+                                   (unsigned long)(c.reloadFlushCount - flushes)]);
+  Check(CountOf(@"reload reload", @"XNBrowserWindowController") == 1 &&
+            CountOf(@"reload reload", @"XNSidebarView") == 1 &&
+            CountOf(@"reload reload", @"XNToolbarBubbleView") == 1,
+        [NSString stringWithFormat:@"coalesce: window, sidebar and toolbar each reloaded once (%ld/%ld/%ld)",
+                                   (long)CountOf(@"reload reload", @"XNBrowserWindowController"),
+                                   (long)CountOf(@"reload reload", @"XNSidebarView"),
+                                   (long)CountOf(@"reload reload", @"XNToolbarBubbleView")]);
+  Layout(c.window);
+  Check(c.sidebar.tabListTable.numberOfRows >= 50 + 2,
+        @"coalesce: the merged reload shows every added tab");
+
+  // The reload runs before the pass's Core Animation commit: an observer
+  // ordered before CA's (2000000) already sees the new state, whichever
+  // activity comes first.
+  {
+    [model addNewTabWithURL:@"https://example.com/order"];
+    __block BOOL pendingAtCA = YES;
+    CFRunLoopObserverRef probe = CFRunLoopObserverCreateWithHandler(
+        kCFAllocatorDefault,
+        kCFRunLoopBeforeWaiting | kCFRunLoopExit | kCFRunLoopBeforeSources,
+        false, 1000000, ^(CFRunLoopObserverRef o, CFRunLoopActivity a) {
+          pendingAtCA = c.reloadPending;
+        });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), probe, kCFRunLoopCommonModes);
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+    CFRunLoopObserverInvalidate(probe);
+    CFRelease(probe);
+    Check(!pendingAtCA, @"coalesce: reload has run before the CA-ordered observers (no frame lag)");
+  }
+
+  // -flushPendingReload runs it now.
+  {
+    NSInteger rows = c.sidebar.tabListTable.numberOfRows;
+    [model addNewTabWithURL:@"https://example.com/flush"];
+    Check(c.reloadPending && c.sidebar.tabListTable.numberOfRows == rows,
+          @"flush: pending, rows not updated yet");
+    [c flushPendingReload];
+    Check(!c.reloadPending && c.sidebar.tabListTable.numberOfRows == rows + 1,
+          @"flush: -flushPendingReload applies the change at once");
+    NSUInteger n = c.reloadFlushCount;
+    [c flushPendingReload];
+    Check(c.reloadFlushCount == n, @"flush: with nothing pending it is a no-op");
+  }
+
+  // Content-only changes of several tabs in one pass: unioned into one
+  // reloadTabs: with both tabs.
+  {
+    NSArray<XNTab*>* tabs = model.currentSpace.tabs;
+    XNTab* a = tabs[1];
+    XNTab* b = tabs[2];
+    a.title = @"Coalesced A";
+    b.title = @"Coalesced B";
+    BeginCounting();
+    NSUInteger n = c.reloadFlushCount;
+    for (XNTab* t in @[ a, b, a ]) {
+      [NSNotificationCenter.defaultCenter
+          postNotificationName:XNBrowserModelTabsDidChangeNotification
+                        object:model
+                      userInfo:@{@"tabs" : @[ t ]}];
+    }
+    RunLoopPass();
+    EndCounting();
+    Check(c.reloadFlushCount == n + 1 && Counter(@"reload reloadTabs:") == 1 &&
+              Counter(@"reload reload") == 0,
+          [NSString stringWithFormat:@"tabs: 3 content notifications = 1 reloadTabs: (%ld) and no full reload (%ld)",
+                                     (long)Counter(@"reload reloadTabs:"),
+                                     (long)Counter(@"reload reload")]);
+    Layout(c.window);
+    XNSidebarTabRow* ra = RowForTab(c, a);
+    XNSidebarTabRow* rb = RowForTab(c, b);
+    Check(ra && rb && [[ra valueForKeyPath:@"title.stringValue"] isEqual:@"Coalesced A"] &&
+              [[rb valueForKeyPath:@"title.stringValue"] isEqual:@"Coalesced B"],
+          @"tabs: both changed tabs' rows were refreshed (union of the merged notifications)");
+  }
+
+  // A structural change in the same pass wins over the content-only ones.
+  {
+    XNTab* a = model.currentSpace.tabs[1];
+    a.title = @"Coalesced A2";
+    BeginCounting();
+    NSUInteger n = c.reloadFlushCount;
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:XNBrowserModelTabsDidChangeNotification
+                      object:model
+                    userInfo:@{@"tabs" : @[ a ]}];
+    [model addNewTabWithURL:@"https://example.com/mixed"];
+    RunLoopPass();
+    EndCounting();
+    Check(c.reloadFlushCount == n + 1 && Counter(@"reload reload") >= 1 &&
+              Counter(@"reload reloadTabs:") == 0,
+          @"mixed: content + structural change in one pass = one full reload");
+    Layout(c.window);
+    Check([[RowForTab(c, a) valueForKeyPath:@"title.stringValue"] isEqual:@"Coalesced A2"],
+          @"mixed: the content change is still shown");
+  }
+
+  // User actions update in the same pass: a click's reload has run by the
+  // time the run loop next looks at anything.
+  {
+    NSArray<XNSidebarTabRow*>* rows = TabRows(c);
+    XNSidebarTabRow* target = rows[3];
+    XNTab* tab = target.tab;
+    ClickAt(c.window, CenterInWindow(target));
+    Check(!c.reloadPending && model.activeTab == tab && RowForTab(c, tab).active,
+          @"click: selecting a tab is applied (no reload left pending)");
+    KeyPress(c.window, @"2", 0);
+    Check(!c.reloadPending, @"keyboard: nothing left pending after a key event");
+  }
+
+  // The toolbar's extension buttons are not rebuilt by tab churn.
+  {
+    NSUInteger ext = c.toolbar.extensionReloadCount;
+    for (int i = 0; i < 20; ++i) {
+      [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/x%d", i]];
+    }
+    [c flushPendingReload];
+    Check(c.toolbar.extensionReloadCount == ext,
+          @"extensions: 20 tab adds do not rebuild the extension buttons");
+  }
+  Dispose(c);
+}
+
+// Redraw / layout counts for the unaffected views while tabs are added.
+void TestNoNeedlessRedrawOrLayout(void) {
+  Note(@"scenario: adding tabs redraws and lays out only what changed");
+  XNBrowserModel* model = ModelWithTabs(40);
+  XNBrowserWindowController* c = MakeBrowser(model);
+  InstallCounters();
+  Layout(c.window);
+  Spin(0.3);
+  Layout(c.window);
+  const int kAdds = 20;
+
+  // Sidebar rows: the visible (top) rows are not affected by a tab added at
+  // the end, so none of them may be invalidated or drawn.
+  NSView* table = c.sidebar.tabListTable;
+  BeginCountingIn(table);
+  for (int i = 0; i < kAdds; ++i) {
+    [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/n%d", i]];
+    Layout(c.window);
+  }
+  EndCounting();
+  DumpCounters(@"sidebar table, 20 adds");
+  NSInteger rowRedraws = 0;
+  for (NSString* cls in @[ @"XNSidebarTabRow", @"XNListRowView", @"XNFadingLabel",
+                           @"XNIconButton", @"XNBoxView", @"NSTextField" ]) {
+    rowRedraws += CountOf(@"needsDisplay", cls) + CountOf(@"draw", cls) +
+                  CountOf(@"updateLayer", cls);
+  }
+  Check(rowRedraws == 0,
+        [NSString stringWithFormat:@"rows: adding 20 tabs redraws no visible row view (%ld redraws)",
+                                   (long)rowRedraws]);
+  Check(CountOf(@"layout", @"NSTextField") == 0 && CountOf(@"layout", @"XNSidebarTabRow") == 0,
+        [NSString stringWithFormat:@"rows: ...and re-lays out no row title (%ld text field layouts)",
+                                   (long)CountOf(@"layout", @"NSTextField")]);
+
+  // Toolbar: the buttons' state does not change when a tab like the old
+  // active one is added.
+  BeginCountingIn(c.toolbar);
+  for (int i = 0; i < kAdds; ++i) {
+    [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/t%d", i]];
+    Layout(c.window);
+  }
+  EndCounting();
+  DumpCounters(@"toolbar, 20 adds");
+  NSInteger buttonRedraws = 0;
+  for (NSString* cls in @[ @"XNIconButton", @"XNToggleSymbolButton", @"XNPassthroughImageView",
+                           @"XNDownloadsButton" ]) {
+    buttonRedraws += CountOf(@"needsDisplay", cls) + CountOf(@"draw", cls);
+  }
+  Check(buttonRedraws == 0,
+        [NSString stringWithFormat:@"toolbar: unchanged buttons are not redrawn over 20 adds (%ld)",
+                                   (long)buttonRedraws]);
+
+  // A reload with nothing changed touches no display state at all.
+  BeginCountingIn(c.window.contentView);
+  [c.sidebar reload];
+  [c.toolbar reload];
+  ((void (*)(id, SEL))objc_msgSend)(c, NSSelectorFromString(@"reload"));
+  Layout(c.window);
+  EndCounting();
+  DumpCounters(@"3 no-op reloads");
+  NSInteger redraws = Counter(@"needsDisplay") + Counter(@"draw") + Counter(@"updateLayer");
+  Check(redraws <= 4,
+        [NSString stringWithFormat:@"no-op reload: nothing invalidated or drawn (%ld)", (long)redraws]);
+
+  // Layout passes per add. The add path itself forces no layout; one AppKit
+  // pass (forced here once per add) lays out the sidebar and the table once.
+  BeginCounting();
+  for (int i = 0; i < kAdds; ++i) {
+    [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/l%d", i]];
+    [c flushPendingReload];
+  }
+  NSInteger forcedDuringAdds = Counter(@"forcedLayout");
+  EndCounting();
+  Check(forcedDuringAdds == 0,
+        [NSString stringWithFormat:@"layout: the tab add / reload path forces no layout (%ld)",
+                                   (long)forcedDuringAdds]);
+  BeginCounting();
+  for (int i = 0; i < kAdds; ++i) {
+    [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/p%d", i]];
+    [c flushPendingReload];
+    [c.window.contentView layoutSubtreeIfNeeded];
+  }
+  EndCounting();
+  DumpCounters(@"layout, 20 adds");
+  NSInteger sidebarLayouts = CountOf(@"layout", @"XNSidebarView");
+  NSInteger tableLayouts = CountOf(@"layout", @"XNTabTable");
+  Check(sidebarLayouts <= kAdds && tableLayouts <= kAdds,
+        [NSString stringWithFormat:@"layout: <= 1 sidebar and 1 table layout pass per add (%ld / %ld for %d adds)",
+                                   (long)sidebarLayouts, (long)tableLayouts, kAdds]);
+  NSInteger same = Counter(@"constantSetSame");
+  Check(same <= 8 * kAdds,
+        [NSString stringWithFormat:@"layout: Xenon sets no constraint constant to its current value (%ld left, AppKit-internal)",
+                                   (long)same]);
+  Dispose(c);
+}
+
 }  // namespace
 
 
@@ -3623,6 +4082,8 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestLoadingBarInWindow);
   XN_RUN(TestAppearanceSwitch);
   XN_RUN(TestPlaceholderCacheAndChurn);
+  XN_RUN(TestCoalescedReloads);
+  XN_RUN(TestNoNeedlessRedrawOrLayout);
 #undef XN_RUN
   printf("# %d assertions, %d failed\n", gCount, gFailures);
   fflush(stdout);

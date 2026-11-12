@@ -137,3 +137,31 @@ One run per mode, alternating, same machine, `chromium/xn_bench.sh` phases `load
 "Before" runs were taken on a busier machine (stock add 15.0 vs 6.7 s), so compare Xenon to stock within a column
 pair: Xenon is still about 36 % slower than stock on the add (9.2 vs 6.7 s) and +53 MB footprint (Malloc Small
 dominates). Remaining cost is the O(n) sidebar structure diff per insert and per-tab row/state objects.
+
+## No-op skips and coalesced reloads: profiled run (one run per mode)
+
+Changes: no-op redraw / constraint-constant / toolbar updates are skipped, and model notifications are merged
+into one window + sidebar + toolbar reload per run-loop pass (`-flushPendingReload` for tests). One profiled run
+per mode, `xn_bench.sh` phases `load,sidebar`, `sample <pid> 3` early in the add loop, `footprint` and
+`vmmap --summary` at 200 tabs. The machine was very noisy (1-min load 35-68 with idle CPU; the gate of load < 8
+timed out), so the first Xenon run (28.8 s, 997 MB RSS, 937 MB footprint) is an outlier; it is listed, and a
+second Xenon run (same build) is the one compared.
+
+| 200 tabs | Xenon run 1 (noisy) | Xenon run 2 | Stock | prof3 medians (Xenon / stock) |
+|---|---|---|---|---|
+| add all tabs | 28.8 s | 8.5 s | 8.1 s | 24.1 s / 17.9 s |
+| window relayout (first / settled) | 58 / ~45 ms | 30 / 16 ms | 25 / 17-18 ms | n/a |
+| RSS at 200 tabs | 998 MB | 786 MB | 764 MB | n/a |
+| footprint | 937 MB | 518 MB | 488 MB | n/a |
+
+Early sample buckets (main thread, share of samples; prof3 early medians in brackets):
+
+- Stock: Chromium tab/nav 69 % (70), AppKit layout 18 %, CA flush/display 0.7 % (0.6), idle 12 %.
+- Xenon run 1: only 6 main-thread samples (sampler starved by the load), all Chromium nav: not usable.
+- Xenon run 2: 99.6 % idle (the sample window fell in a wait between add batches), so it says nothing about
+  Xenon's cost; no Xenon model / sidebar / toolbar frame was on the main thread. prof3 for comparison: Chromium
+  nav 54 %, CA flush 22 %, layout 32 % (leaf), model + sidebar + toolbar about 3 %.
+
+Conclusion: with the coalesced reload the add time is within noise of stock (8.5 vs 8.1 s) in the clean run and
+footprint is +30 MB; the earlier gap (24.1 vs 17.9 s) was measured under load. The bucket comparison is
+inconclusive and should be repeated on a quiet machine.

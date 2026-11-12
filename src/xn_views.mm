@@ -78,6 +78,26 @@ void XNSetPressed(NSView* view, BOOL pressed, XNPressStyle style) {
   [layer addAnimation:anim forKey:@"xn.press"];
 }
 
+void XNSetToolTipIfChanged(NSView* view, NSString* tip) {
+  NSString* current = view.toolTip;
+  if (current == tip || [current isEqualToString:tip]) {
+    return;
+  }
+  view.toolTip = tip;
+}
+
+void XNSetHiddenIfChanged(NSView* view, BOOL hidden) {
+  if (view.hidden != hidden) {
+    view.hidden = hidden;
+  }
+}
+
+void XNSetConstantIfChanged(NSLayoutConstraint* constraint, CGFloat constant) {
+  if (constraint.constant != constant) {
+    constraint.constant = constant;
+  }
+}
+
 void XNSetSize(NSView* view, CGFloat width, CGFloat height) {
   view.translatesAutoresizingMaskIntoConstraints = NO;
   NSMutableArray* c = [NSMutableArray array];
@@ -890,6 +910,9 @@ static float XNShownOpacity(CALayer* layer) {
 }
 
 - (void)setImage:(NSImage*)image {
+  if (image == self.image) {
+    return;
+  }
   if (image != self.image) {
     _shownSymbol = nil;  // Not a symbol we set (or a new one is coming).
   }

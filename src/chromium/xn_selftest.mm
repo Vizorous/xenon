@@ -134,12 +134,16 @@ void Note(NSString* text) {
 }
 
 void Spin(NSTimeInterval seconds) {
+  // Model changes reload the UI once per run-loop pass; apply a pending one.
+  [XNBrowserWindowController flushAllPendingReloads];
   [NSRunLoop.currentRunLoop
       runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
 }
 
 bool WaitFor(bool (^condition)(void), NSTimeInterval timeout) {
   NSDate* end = [NSDate dateWithTimeIntervalSinceNow:timeout];
+  // The condition may read UI state that a pending coalesced reload updates.
+  [XNBrowserWindowController flushAllPendingReloads];
   while (!condition()) {
     if ([end timeIntervalSinceNow] < 0) {
       return false;
@@ -2295,6 +2299,38 @@ void RunIncrementalScenarios() {
   ResetXenon(e);
   Verify(@"reset");
 
+  // Coalesced reloads: tab adds in one run-loop pass reload the window,
+  // sidebar and toolbar once (not once per add).
+  {
+    [XNBrowserWindowController flushAllPendingReloads];
+    Spin(0.3);
+    const NSUInteger flushes0 = e.c.reloadFlushCount;
+    const NSUInteger extReloads0 = e.c.toolbar.extensionReloadCount;
+    const NSInteger rows0 = (NSInteger)e.c.sidebar.tabListTable.numberOfRows;
+    for (int i = 0; i < 20; ++i) {
+      [model addNewTabWithURL:PageURL([NSString stringWithFormat:@"Co%d", i], @"white")];
+    }
+    Check(e.c.reloadPending,
+          @"coalesce: 20 Chromium tab adds leave one reload pending");
+    [e.c flushPendingReload];
+    Check(e.c.reloadFlushCount - flushes0 == 1 && !e.c.reloadPending,
+          [NSString stringWithFormat:@"coalesce: 20 tab adds in one pass = 1 reload (%lu)",
+                                     (unsigned long)(e.c.reloadFlushCount - flushes0)]);
+    Check((NSInteger)e.c.sidebar.tabListTable.numberOfRows >= rows0 + 20,
+          @"coalesce: the one reload shows all 20 new tabs");
+    Check(e.c.toolbar.extensionReloadCount == extReloads0,
+          @"coalesce: extension buttons are not rebuilt by tab adds");
+    WaitFor(^{
+      for (int i = 0; i < strip->count(); ++i) {
+        if (strip->GetWebContentsAt(i)->IsLoading()) return false;
+      }
+      return true;
+    }, 20);
+    Verify(@"20 coalesced adds");
+    ResetXenon(e);
+    Verify(@"reset after coalesced adds");
+  }
+
   // Favicon cache: bounded, keyed by host.
   {
     NSImage* image = [NSImage imageWithSize:NSMakeSize(16, 16)
@@ -3659,7 +3695,9 @@ void RunLoading() {
   XNLoadingBarView* bar = c.loadingBar;
   const std::string base = PageBase();
   Check(!base.empty(), @"page base given");
-  WaitFor(^{ return !bar.active; }, 5);
+  // The startup tab's own (real) page load can take a while on a busy
+  // machine; the bar follows it, so wait for it to finish.
+  WaitFor(^{ return !bar.active; }, 30);
   Check(bar && bar.hidden && !bar.active, @"loading bar hidden when idle");
   NSString* url = [base::SysUTF8ToNSString(base) stringByAppendingString:@"slow.html"];
   TabStripModel* strip = e.strip;

@@ -311,7 +311,9 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 - (void)setSymbol:(NSString*)symbol
         pointSize:(CGFloat)pointSize
          animated:(BOOL)animated {
-  self.image = nil;  // Drawn by |_glyph|.
+  if (self.image) {
+    self.image = nil;  // Drawn by |_glyph|.
+  }
   if ([symbol isEqualToString:_symbolName]) {
     return;
   }
@@ -337,8 +339,13 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 }
 
 - (void)setContentTintColor:(NSColor*)color {
-  [super setContentTintColor:color];
-  _glyph.contentTintColor = color;
+  // Toolbar reloads re-apply the same tint.
+  if (!(color == self.contentTintColor || [color isEqual:self.contentTintColor])) {
+    [super setContentTintColor:color];
+  }
+  if (!(color == _glyph.contentTintColor || [color isEqual:_glyph.contentTintColor])) {
+    _glyph.contentTintColor = color;
+  }
 }
 
 - (void)bounce {
@@ -528,7 +535,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
                                         target:self
                                         action:@selector(securityClicked:)];
     _security.diameter = 22;
-    _security.toolTip = @"View site information";
+    XNSetToolTipIfChanged(_security, @"View site information");
     [_pill addSubview:_security];
 
     _host = XNLabel(@"", [XNTheme fontOfSize:13 weight:NSFontWeightMedium],
@@ -680,25 +687,25 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   switch (security) {
     case XNSecurityStateNone:
       [self setSecuritySymbol:@"magnifyingglass" tint:[XNTheme textWithAlpha:0.6]];
-      _security.toolTip = nil;
+      XNSetToolTipIfChanged(_security, nil);
       break;
     case XNSecurityStateSecure:
       [self setSecuritySymbol:@"lock.fill" tint:[XNTheme textWithAlpha:0.6]];
-      _security.toolTip = @"Connection is secure";
+      XNSetToolTipIfChanged(_security, @"Connection is secure");
       break;
     case XNSecurityStateNeutral:
       [self setSecuritySymbol:@"info.circle" tint:[XNTheme textWithAlpha:0.6]];
-      _security.toolTip = @"View site information";
+      XNSetToolTipIfChanged(_security, @"View site information");
       break;
     case XNSecurityStateWarning:
       [self setSecuritySymbol:@"exclamationmark.triangle"
                          tint:[XNTheme textWithAlpha:0.7]];
-      _security.toolTip = @"Not secure";
+      XNSetToolTipIfChanged(_security, @"Not secure");
       break;
     case XNSecurityStateDangerous:
       [self setSecuritySymbol:@"exclamationmark.triangle.fill"
                          tint:XNTheme.destructive];
-      _security.toolTip = @"Dangerous site";
+      XNSetToolTipIfChanged(_security, @"Dangerous site");
       break;
   }
   _security.enabled = !ntp;
@@ -713,14 +720,14 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
          pointSize:12
           animated:animateStar];
   _star.enabledTint = starred ? XNTheme.primaryText : [XNTheme textWithAlpha:0.6];
-  _star.toolTip = starred ? @"Remove bookmark" : @"Bookmark this tab";
+  XNSetToolTipIfChanged(_star, starred ? @"Remove bookmark" : @"Bookmark this tab");
 
   _pin.enabled = tab != nil && !tab.isFavorite;  // Favorites can't be pinned.
   BOOL pinned = tab.pinned;
   BOOL animatePin = sameTab && pinned != _shownPinned;
   [_pin setSymbol:pinned ? @"pin.fill" : @"pin" pointSize:12 animated:animatePin];
   _pin.enabledTint = pinned ? XNTheme.primaryText : [XNTheme textWithAlpha:0.6];
-  _pin.toolTip = pinned ? @"Unpin tab" : @"Pin tab";
+  XNSetToolTipIfChanged(_pin, pinned ? @"Unpin tab" : @"Pin tab");
 
   if (animateStar) {
     [_star bounce];
@@ -1063,7 +1070,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   _forward.enabled = tab.canGoForward;
   BOOL loading = tab.loading;
   [_reload setSymbol:loading ? @"xmark" : @"arrow.clockwise" pointSize:12];
-  _reload.toolTip = loading ? @"Stop loading this page" : @"Reload";
+  XNSetToolTipIfChanged(_reload, loading ? @"Stop loading this page" : @"Reload");
   _reload.enabled = tab && !tab.isNewTabPage;
   _share.enabled = tab && !tab.isNewTabPage;
   if (!_omnibox.editing) {

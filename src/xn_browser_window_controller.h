@@ -118,6 +118,18 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // Tests: behaves as browser fullscreen without a real fullscreen Space.
 - (void)setTreatAsWindowFullscreenForTesting:(BOOL)fullscreen;
 
+#pragma mark Coalesced reloads
+// Model change notifications are merged into one window / sidebar / toolbar
+// reload per run-loop pass, run before that pass's Core Animation commit. This
+// runs the pending one now (no-op when none is pending). Call it before
+// inspecting the UI right after a model change; tests use it instead of
+// spinning the run loop.
+- (void)flushPendingReload;
++ (void)flushAllPendingReloads;
+@property(nonatomic, readonly) BOOL reloadPending;
+// Number of coalesced reloads that have run (test counter).
+@property(nonatomic, readonly) NSUInteger reloadFlushCount;
+
 #pragma mark Fullscreen
 @property(nonatomic, readonly) XNChromeMode chromeMode;
 // Attached: YES while the page (not the browser) is fullscreen. Asked on

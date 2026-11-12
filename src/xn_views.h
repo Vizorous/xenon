@@ -196,6 +196,12 @@ void XNActivate(NSArray<NSLayoutConstraint*>* constraints);
 void XNPinEdges(NSView* view, NSView* container, NSEdgeInsets insets);
 // Fixed-size constraint helpers.
 void XNSetSize(NSView* view, CGFloat width, CGFloat height);
+// Setters that touch AppKit only when the value differs. A model change
+// re-applies the same tooltip / visibility / constant on every refresh and each
+// call would invalidate display or layout.
+void XNSetToolTipIfChanged(NSView* view, NSString* _Nullable tip);
+void XNSetHiddenIfChanged(NSView* view, BOOL hidden);
+void XNSetConstantIfChanged(NSLayoutConstraint* constraint, CGFloat constant);
 // A flexible spacer for stack views.
 NSView* XNFlexibleSpacer(void);
 // 1pt wide / tall rule using XNTheme.toolbarSeparator.
