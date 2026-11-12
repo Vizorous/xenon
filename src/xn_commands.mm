@@ -71,7 +71,55 @@ NSMenuItem* RecentlyArchivedItem(void) {
   return Submenu(@"Recently Archived", menu);
 }
 
+NSString* ArrowKey(unichar key) {
+  return [NSString stringWithFormat:@"%C", key];
+}
+
+const NSEventModifierFlags kSpaceModifiers =
+    NSEventModifierFlagCommand | NSEventModifierFlagControl;
+
+NSMenu* SpacesMenu(void) {
+  NSMenu* space = [[NSMenu alloc] initWithTitle:@"Spaces"];
+  // ⌘⇧N is Chromium's incognito window and ⌘⌥N a split tab: ⌃⌘N.
+  [space addItem:Item(@"New Space…", @selector(newSpace:), @"n",
+                      kSpaceModifiers)];
+  [space addItem:Item(@"Rename Space…", @selector(renameSpace:), @"")];
+  [space addItem:NSMenuItem.separatorItem];
+  // ⌘⌥← / ⌘⌥→ are Chromium's previous / next tab.
+  [space addItem:Item(@"Next Space", @selector(selectNextSpace:),
+                      ArrowKey(NSRightArrowFunctionKey), kSpaceModifiers)];
+  [space addItem:Item(@"Previous Space", @selector(selectPreviousSpace:),
+                      ArrowKey(NSLeftArrowFunctionKey), kSpaceModifiers)];
+  [space addItem:NSMenuItem.separatorItem];
+  for (int i = 1; i <= 9; ++i) {
+    NSMenuItem* item =
+        Item([NSString stringWithFormat:@"Select Space %d", i],
+             @selector(selectSpaceByNumber:),
+             [NSString stringWithFormat:@"%d", i], NSEventModifierFlagControl);
+    item.tag = i;
+    [space addItem:item];
+  }
+  return space;
+}
+
 }  // namespace
+
+NSMenuItem* XNCreateSpacesMenuItem(void) {
+  return Submenu(@"Spaces", SpacesMenu());
+}
+
+NSMenuItem* XNCreateToggleSidebarMenuItem(void) {
+  return Item(@"Toggle Sidebar", @selector(toggleSidebar:), @"s",
+              kSpaceModifiers);
+}
+
+NSMenuItem* XNCreateRecentlyArchivedMenuItem(void) {
+  return RecentlyArchivedItem();
+}
+
+NSMenuItem* XNCreateArchiveTabMenuItem(void) {
+  return Item(@"Archive Tab", @selector(archiveTab:), @"");
+}
 
 NSMenu* XNCreateAppMenu(void) {
   NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Xenon"];
@@ -80,14 +128,13 @@ NSMenu* XNCreateAppMenu(void) {
   [menu addItem:Item(@"New Tab", @selector(newTab:), @"t")];
   [menu addItem:Item(@"New Window", @selector(newWindow:), @"n")];
   [menu addItem:Item(@"New Space", @selector(newSpace:), @"n",
-                     NSEventModifierFlagCommand | NSEventModifierFlagShift)];
+                     kSpaceModifiers)];
   [menu addItem:NSMenuItem.separatorItem];
   [menu addItem:Item(@"Bookmark This Tab…", @selector(bookmarkPage:), @"d")];
   [menu addItem:Item(@"Save Password…", @selector(showSavePasswordBubble:),
                      @"")];
   [menu addItem:NSMenuItem.separatorItem];
-  [menu addItem:Item(@"Toggle Sidebar", @selector(toggleSidebar:), @"s",
-                     NSEventModifierFlagCommand | NSEventModifierFlagControl)];
+  [menu addItem:XNCreateToggleSidebarMenuItem()];
   [menu addItem:RecentlyArchivedItem()];
   [menu addItem:Submenu(@"Appearance", AppearanceMenu())];
   [menu addItem:Item(@"Native Controls Gallery",
@@ -120,8 +167,6 @@ NSMenu* XNCreateMainMenu(NSString* appName) {
   NSMenu* file = [[NSMenu alloc] init];
   [file addItem:Item(@"New Tab", @selector(newTab:), @"t")];
   [file addItem:Item(@"New Window", @selector(newWindow:), @"n")];
-  [file addItem:Item(@"New Space", @selector(newSpace:), @"n",
-                     NSEventModifierFlagCommand | NSEventModifierFlagShift)];
   [file addItem:Item(@"Open Location…", @selector(focusLocation:), @"l")];
   [file addItem:NSMenuItem.separatorItem];
   [file addItem:Item(@"Close Tab", @selector(closeTab:), @"w")];
@@ -141,8 +186,7 @@ NSMenu* XNCreateMainMenu(NSString* appName) {
   [bar addItem:Submenu(@"Edit", edit)];
 
   NSMenu* view = [[NSMenu alloc] init];
-  [view addItem:Item(@"Toggle Sidebar", @selector(toggleSidebar:), @"s",
-                     NSEventModifierFlagCommand | NSEventModifierFlagControl)];
+  [view addItem:XNCreateToggleSidebarMenuItem()];
   [view addItem:Submenu(@"Appearance", AppearanceMenu())];
   [view addItem:NSMenuItem.separatorItem];
   [view addItem:Item(@"Reload Page", @selector(reloadPage:), @"r")];
@@ -155,7 +199,7 @@ NSMenu* XNCreateMainMenu(NSString* appName) {
   [history addItem:Item(@"Back", @selector(goBack:), @"[")];
   [history addItem:Item(@"Forward", @selector(goForward:), @"]")];
   [history addItem:NSMenuItem.separatorItem];
-  [history addItem:RecentlyArchivedItem()];
+  [history addItem:XNCreateRecentlyArchivedMenuItem()];
   [bar addItem:Submenu(@"History", history)];
 
   NSMenu* bookmarks = [[NSMenu alloc] init];
@@ -175,25 +219,11 @@ NSMenu* XNCreateMainMenu(NSString* appName) {
     item.tag = i;
     [tab addItem:item];
   }
+  [tab addItem:NSMenuItem.separatorItem];
+  [tab addItem:XNCreateArchiveTabMenuItem()];
   [bar addItem:Submenu(@"Tab", tab)];
 
-  NSMenu* space = [[NSMenu alloc] init];
-  [space addItem:Item(@"Next Space", @selector(selectNextSpace:),
-                      [NSString stringWithFormat:@"%C", (unichar)NSRightArrowFunctionKey],
-                      NSEventModifierFlagCommand | NSEventModifierFlagOption)];
-  [space addItem:Item(@"Previous Space", @selector(selectPreviousSpace:),
-                      [NSString stringWithFormat:@"%C", (unichar)NSLeftArrowFunctionKey],
-                      NSEventModifierFlagCommand | NSEventModifierFlagOption)];
-  [space addItem:NSMenuItem.separatorItem];
-  for (int i = 1; i <= 9; ++i) {
-    NSMenuItem* item =
-        Item([NSString stringWithFormat:@"Select Space %d", i],
-             @selector(selectSpaceByNumber:),
-             [NSString stringWithFormat:@"%d", i], NSEventModifierFlagControl);
-    item.tag = i;
-    [space addItem:item];
-  }
-  [bar addItem:Submenu(@"Space", space)];
+  [bar addItem:XNCreateSpacesMenuItem()];
 
   NSMenu* window = [[NSMenu alloc] init];
   [window addItem:Item(@"Minimize", @selector(performMiniaturize:), @"m")];

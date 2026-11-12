@@ -9,12 +9,15 @@
 
 #import <AppKit/AppKit.h>
 
+#include <string>
 #include <vector>
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h"
 #include "ui/gfx/geometry/insets.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_observer.h"
 
@@ -62,6 +65,11 @@ class XenonWindow : public views::WidgetObserver {
 
   // See xenon::HandleBrowserCommand().
   bool HandleCommand(int command_id);
+
+  // Screen rect (DIPs) of the Xenon toolbar control |kind| anchors at, or the
+  // button of extension action |action_id| (when not empty).
+  gfx::Rect AnchorScreenRect(BubbleAnchorKind kind,
+                             const std::string& action_id) const;
 
   // views::WidgetObserver:
   void OnWidgetDestroying(views::Widget* widget) override;

@@ -32,6 +32,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h"
 #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
 #include "components/bookmarks/browser/base_bookmark_model_observer.h"
 #include "components/bookmarks/browser/bookmark_model.h"
@@ -66,6 +67,13 @@ class ChromiumServices : public ToolbarActionsModel::Observer,
     // Coalesced (at most every 200ms).
     base::RepeatingClosure downloads_changed;
   };
+
+  // Screen rect (DIPs) of the Xenon control a hook-anchored bubble belongs
+  // to: |kind| for page info / permission / zoom (the lock) and app menu
+  // bubbles, or, when |action_id| is not empty, an extension action's button.
+  using AnchorRectProvider =
+      base::RepeatingCallback<gfx::Rect(BubbleAnchorKind kind,
+                                        const std::string& action_id)>;
 
   ChromiumServices(BrowserWindowInterface* browser,
                    views::View* browser_view,
@@ -105,6 +113,13 @@ class ChromiumServices : public ToolbarActionsModel::Observer,
 
   views::View* anchor_view();
 
+  // Anchors for bubbles Chromium opens itself (xenon_anchor_hooks.h): their
+  // bounds are asked from |provider| whenever the bubble positions itself, so
+  // they follow the window. nullptr until a provider is set.
+  void SetAnchorRectProvider(AnchorRectProvider provider);
+  views::View* BubbleAnchorViewFor(BubbleAnchorKind kind);
+  views::View* ExtensionPopupAnchorViewFor(const std::string& action_id);
+
  private:
   // ToolbarActionsModel::Observer:
   void OnToolbarActionAdded(const ToolbarActionsModel::ActionId& id) override;
@@ -136,7 +151,13 @@ class ChromiumServices : public ToolbarActionsModel::Observer,
 
   raw_ptr<BrowserWindowInterface> browser_;
   Callbacks callbacks_;
+  raw_ptr<views::View> browser_view_ = nullptr;
   raw_ptr<AnchorView> anchor_ = nullptr;
+  AnchorRectProvider anchor_rect_provider_;
+  raw_ptr<AnchorView> location_anchor_ = nullptr;
+  raw_ptr<AnchorView> app_menu_anchor_ = nullptr;
+  raw_ptr<AnchorView> extension_anchor_ = nullptr;
+  std::string extension_anchor_action_id_;
 
   raw_ptr<ToolbarActionsModel> actions_model_ = nullptr;
   std::map<std::string, std::unique_ptr<ExtensionActionViewModel>>

@@ -68,10 +68,17 @@ class AnchorView : public views::View {
     SetBounds(0, 0, 0, 0);
   }
   void set_screen_rect(const gfx::Rect& rect) { screen_rect_ = rect; }
-  gfx::Rect GetAnchorBoundsInScreen() const override { return screen_rect_; }
+  // Bounds asked on demand (follows the Xenon control as the window moves).
+  void set_rect_provider(base::RepeatingCallback<gfx::Rect()> provider) {
+    provider_ = std::move(provider);
+  }
+  gfx::Rect GetAnchorBoundsInScreen() const override {
+    return provider_ ? provider_.Run() : screen_rect_;
+  }
 
  private:
   gfx::Rect screen_rect_;
+  base::RepeatingCallback<gfx::Rect()> provider_;
 };
 
 BEGIN_METADATA(AnchorView)
@@ -190,7 +197,9 @@ class XenonExtensionActionDelegate : public ExtensionActionDelegate,
 ChromiumServices::ChromiumServices(BrowserWindowInterface* browser,
                                    views::View* browser_view,
                                    Callbacks callbacks)
-    : browser_(browser), callbacks_(std::move(callbacks)) {
+    : browser_(browser),
+      callbacks_(std::move(callbacks)),
+      browser_view_(browser_view) {
   anchor_ = browser_view->AddChildView(std::make_unique<AnchorView>());
   Profile* profile = browser->GetProfile();
 
@@ -215,11 +224,65 @@ ChromiumServices::~ChromiumServices() {
   if (anchor_ && anchor_->parent()) {
     anchor_->parent()->RemoveChildViewT(anchor_.get());
   }
+  for (AnchorView* extra :
+       {location_anchor_.get(), app_menu_anchor_.get(),
+        extension_anchor_.get()}) {
+    if (extra && extra->parent()) {
+      extra->parent()->RemoveChildViewT(extra);
+    }
+  }
+  location_anchor_ = nullptr;
+  app_menu_anchor_ = nullptr;
+  extension_anchor_ = nullptr;
   anchor_ = nullptr;
 }
 
 views::View* ChromiumServices::anchor_view() {
   return anchor_;
+}
+
+void ChromiumServices::SetAnchorRectProvider(AnchorRectProvider provider) {
+  anchor_rect_provider_ = std::move(provider);
+}
+
+views::View* ChromiumServices::BubbleAnchorViewFor(BubbleAnchorKind kind) {
+  if (!anchor_rect_provider_ || !browser_view_) {
+    return nullptr;
+  }
+  raw_ptr<AnchorView>& slot = kind == BubbleAnchorKind::kAppMenu
+                                  ? app_menu_anchor_
+                                  : location_anchor_;
+  if (!slot) {
+    slot = browser_view_->AddChildView(std::make_unique<AnchorView>());
+    slot->set_rect_provider(base::BindRepeating(
+        [](base::WeakPtr<ChromiumServices> self, BubbleAnchorKind kind) {
+          return self ? self->anchor_rect_provider_.Run(kind, std::string())
+                      : gfx::Rect();
+        },
+        weak_factory_.GetWeakPtr(), kind));
+  }
+  return slot;
+}
+
+views::View* ChromiumServices::ExtensionPopupAnchorViewFor(
+    const std::string& action_id) {
+  if (!anchor_rect_provider_ || !browser_view_) {
+    return nullptr;
+  }
+  extension_anchor_action_id_ = action_id;
+  if (!extension_anchor_) {
+    extension_anchor_ =
+        browser_view_->AddChildView(std::make_unique<AnchorView>());
+    extension_anchor_->set_rect_provider(base::BindRepeating(
+        [](base::WeakPtr<ChromiumServices> self) {
+          return self ? self->anchor_rect_provider_.Run(
+                            BubbleAnchorKind::kAppMenu,
+                            self->extension_anchor_action_id_)
+                      : gfx::Rect();
+        },
+        weak_factory_.GetWeakPtr()));
+  }
+  return extension_anchor_;
 }
 
 void ChromiumServices::SetActiveWebContents(content::WebContents* contents) {

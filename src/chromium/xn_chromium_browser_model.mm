@@ -2108,6 +2108,17 @@ class XNTabStripObserver : public TabStripModelObserver {
   [self incrementalUpdateAndNotify];
 }
 
+- (void)renameSpace:(XNSpace*)space to:(NSString*)name {
+  NSString* trimmed =
+      [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  XNStoredSpace* stored = [_state spaceWithID:space.identifier];
+  if (!stored || trimmed.length == 0 || _privateWindow) {
+    return;
+  }
+  stored.name = trimmed;
+  [_state changed];  // Rebuilds every window of the profile.
+}
+
 #pragma mark Tabs
 
 - (void)selectTab:(XNTab*)tab {

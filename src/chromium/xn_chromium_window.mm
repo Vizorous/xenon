@@ -5,15 +5,19 @@
 
 #include <objc/message.h>
 
+#include <algorithm>
 #include <cmath>
 #include <map>
+#include <string>
 
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/fullscreen_util_mac.h"
@@ -24,6 +28,8 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
+#include "ui/gfx/mac/coordinate_conversion.h"
 #include "ui/views/view.h"
 
 namespace xenon {
@@ -129,6 +135,62 @@ void SyncAppearanceFromProfile(Profile* profile) {
   }
 }
 
+// Xenon's menu items in Chromium's menu bar (once): "Spaces" after the Tab
+// menu, Toggle Sidebar in View, Recently Archived in History, Archive Tab in
+// Tab. Items Chromium already has (Pin Tab, Copy URL, Open Location, New Tab,
+// Search Tabs) are not duplicated: their commands are hooked instead.
+NSMenuItem* TopLevelItemWithTag(NSMenu* bar, int tag) {
+  for (NSMenuItem* item in bar.itemArray) {
+    if (item.tag == tag && item.submenu) {
+      return item;
+    }
+  }
+  return nil;
+}
+
+bool HasItemWithAction(NSMenu* menu, SEL action) {
+  for (NSMenuItem* item in menu.itemArray) {
+    if (item.action == action) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void InstallMainMenuItems() {
+  NSMenu* bar = NSApp.mainMenu;
+  if (!bar) {
+    return;
+  }
+  NSMenuItem* tab = TopLevelItemWithTag(bar, IDC_TAB_MENU);
+  if (!tab || HasItemWithAction(tab.submenu, @selector(archiveTab:)) ||
+      [bar indexOfItemWithTitle:@"Spaces"] >= 0) {
+    return;  // Already installed (or a menu without a Tab menu: PWA).
+  }
+  NSInteger index = [bar indexOfItem:tab];
+  [bar insertItem:XNCreateSpacesMenuItem() atIndex:index + 1];
+
+  [tab.submenu addItem:NSMenuItem.separatorItem];
+  [tab.submenu addItem:XNCreateArchiveTabMenuItem()];
+
+  if (NSMenuItem* view = TopLevelItemWithTag(bar, IDC_VIEW_MENU)) {
+    // First group of the View menu, before the bookmark bar toggle.
+    [view.submenu insertItem:XNCreateToggleSidebarMenuItem() atIndex:0];
+    [view.submenu insertItem:NSMenuItem.separatorItem atIndex:1];
+  }
+  if (NSMenuItem* history = TopLevelItemWithTag(bar, IDC_HISTORY_MENU)) {
+    NSMenu* menu = history.submenu;
+    // Right after Forward, before Chromium's Recently Closed section (which
+    // HistoryMenuBridge fills by tag).
+    NSInteger forward = [menu indexOfItemWithTag:IDC_FORWARD];
+    NSMenuItem* archived = XNCreateRecentlyArchivedMenuItem();
+    // HistoryMenuBridge::ShouldMenuItemBeVisible() NOTREACHEDs on any tag it
+    // does not know; Back / Forward are its "common" always-visible items.
+    archived.tag = IDC_FORWARD;
+    [menu insertItem:archived atIndex:forward >= 0 ? forward + 1 : 0];
+  }
+}
+
 gfx::Insets ToInsets(NSEdgeInsets insets) {
   return gfx::Insets::TLBR(std::lround(insets.top), std::lround(insets.left),
                            std::lround(insets.bottom),
@@ -144,12 +206,17 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
   Registry()[browser] = this;
   KeepStartupWindowInBackground(window);
   InstallAppearanceHandler();
+  InstallMainMenuItems();
   SyncAppearanceFromProfile(browser->GetProfile());
   model_ = [[XNChromiumBrowserModel alloc] initWithBrowser:browser
                                              browserView:browser_view];
   controller_ = [[XNBrowserWindowController alloc] initWithModel:model_
                                                 attachedToWindow:window];
   views::View* view = browser_view;
+  if (ChromiumServices* services = model_.services) {
+    services->SetAnchorRectProvider(base::BindRepeating(
+        &XenonWindow::AnchorScreenRect, base::Unretained(this)));
+  }
   controller_.onWebContentsInsetsChanged = ^{
     // Relayout puts the contents into the new Xenon web rect.
     view->InvalidateLayout();
@@ -230,6 +297,38 @@ gfx::Insets XenonWindow::DefaultContentsInsets() {
                                    kXNChromeInset, kXNChromeInset));
 }
 
+gfx::Rect XenonWindow::AnchorScreenRect(BubbleAnchorKind kind,
+                                        const std::string& action_id) const {
+  XNBrowserWindowController* controller = controller_;
+  if (!controller) {
+    return gfx::Rect();
+  }
+  NSRect rect;
+  if (!action_id.empty()) {
+    rect = [controller extensionButtonScreenRectForIdentifier:
+                           base::SysUTF8ToNSString(action_id)];
+  } else if (kind == BubbleAnchorKind::kAppMenu) {
+    rect = controller.trailingToolbarScreenRect;
+  } else {
+    rect = controller.lockScreenRect;
+  }
+  return gfx::ScreenRectFromNSRect(rect);
+}
+
+views::View* BubbleAnchorView(BrowserWindowInterface* browser,
+                              BubbleAnchorKind kind) {
+  XenonWindow* window = XenonWindow::FromBrowser(browser);
+  ChromiumServices* services = window ? window->model().services : nullptr;
+  return services ? services->BubbleAnchorViewFor(kind) : nullptr;
+}
+
+views::View* ExtensionPopupAnchorView(BrowserWindowInterface* browser,
+                                      const std::string& action_id) {
+  XenonWindow* window = XenonWindow::FromBrowser(browser);
+  ChromiumServices* services = window ? window->model().services : nullptr;
+  return services ? services->ExtensionPopupAnchorViewFor(action_id) : nullptr;
+}
+
 bool XenonWindow::HandleCommand(int command_id) {
   XNBrowserWindowController* controller = controller_;
   if (!controller) {
@@ -249,10 +348,51 @@ bool XenonWindow::HandleCommand(int command_id) {
       [controller closeTab:nil];
       return true;
     case IDC_SELECT_NEXT_TAB:
+    case IDC_CYCLE_TO_NEXT_TAB:  // Ctrl+Tab, Tab > Select Next Tab
       [controller selectNextTab:nil];
       return true;
     case IDC_SELECT_PREVIOUS_TAB:
+    case IDC_CYCLE_TO_PREV_TAB:  // Ctrl+Shift+Tab
       [controller selectPreviousTab:nil];
+      return true;
+    case IDC_MOVE_TAB_NEXT:  // Ctrl+Shift+PgDn: within the sidebar section
+      [controller moveActiveTabBy:1];
+      return true;
+    case IDC_MOVE_TAB_PREVIOUS:
+      [controller moveActiveTabBy:-1];
+      return true;
+    case IDC_NEW_TAB_TO_RIGHT:
+      [controller newTab:nil];
+      return true;
+    case IDC_BOOKMARK_THIS_TAB:  // Cmd+D: the star (no bubble anchored to
+                                 // the hidden toolbar)
+      [controller bookmarkPage:nil];
+      return true;
+    case IDC_WINDOW_PIN_TAB:  // Pins in the sidebar, not the hidden strip
+      [controller togglePinTab:nil];
+      return true;
+    case IDC_TAB_SEARCH:  // Cmd+Shift+A: the command bar lists open tabs
+      [controller searchTabs:nil];
+      return true;
+    case IDC_WINDOW_CLOSE_OTHER_TABS:
+      [controller closeOtherTabsInSpace];
+      return true;
+    case IDC_WINDOW_CLOSE_TABS_TO_RIGHT:
+      [controller closeTabsToTheRightOfActive];
+      return true;
+    case IDC_SHOW_DOWNLOADS:  // Cmd+Opt+L: Xenon's downloads popover
+      [controller.toolbar showDownloads:nil];
+      return true;
+    case IDC_WINDOW_GROUP_TAB:
+    case IDC_ADD_NEW_TAB_TO_GROUP:
+    case IDC_CREATE_NEW_TAB_GROUP:
+    case IDC_CLOSE_TAB_GROUP:
+    case IDC_FOCUS_NEXT_TAB_GROUP:
+    case IDC_FOCUS_PREV_TAB_GROUP:
+    case IDC_TOGGLE_ZEN_MODE_TOP_CHROME_PIN:
+    case IDC_SHOW_AVATAR_MENU:
+      // Tab groups / zen mode / the avatar bubble live in the hidden Chromium
+      // chrome: nothing to show.
       return true;
     case IDC_SELECT_TAB_0:
     case IDC_SELECT_TAB_1:

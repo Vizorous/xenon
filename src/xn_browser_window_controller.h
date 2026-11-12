@@ -151,6 +151,24 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // Cmd+1...8: the n-th tab of the current space in sidebar order (pinned,
 // then unpinned; favorites never count); 9 = the last one.
 - (void)selectTabWithNumber:(NSInteger)number;
+// Screen rects (AppKit screen coordinates) of the toolbar controls Chromium
+// bubbles anchor at when Chromium itself opens them (page info, permission
+// prompts, zoom, keyboard-triggered extension popups). NSZeroRect when the
+// toolbar is not on screen.
+// The lock icon (the URL field, then the strip, when there is no lock).
+@property(nonatomic, readonly) NSRect lockScreenRect;
+// The rightmost toolbar control (downloads): app-menu style bubbles.
+@property(nonatomic, readonly) NSRect trailingToolbarScreenRect;
+// The button of extension action |identifier| (the puzzle button when the
+// action is not pinned to the strip).
+- (NSRect)extensionButtonScreenRectForIdentifier:(NSString*)identifier;
+// Moves the active tab by |delta| places within its pinned / unpinned
+// section of the current space (Chromium's Move Tab Next / Previous).
+- (void)moveActiveTabBy:(NSInteger)delta;
+// Closes the current space's tabs after / except the active one (Chromium's
+// Close Tabs to the Right / Close Other Tabs; never other spaces' tabs).
+- (void)closeTabsToTheRightOfActive;
+- (void)closeOtherTabsInSpace;
 // A private window (incognito / guest model): dark, violet-tinted glass.
 @property(nonatomic, readonly, getter=isPrivateWindow) BOOL privateWindow;
 @end

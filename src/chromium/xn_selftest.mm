@@ -35,6 +35,18 @@
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "base/functional/callback_helpers.h"
+#include "chrome/browser/ui/page_info/page_info_dialog.h"
+#include "chrome/browser/ui/views/bookmarks/bookmark_bubble_view.h"
+#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "components/web_modal/web_contents_modal_dialog_host.h"
+#include "chrome/browser/ui/views/location_bar/zoom_bubble_coordinator.h"
+#include "chrome/browser/ui/views/location_bar/zoom_bubble_view.h"
+#include "extensions/browser/extension_registry.h"
+#include "extensions/browser/load_error_reporter.h"
+#include "extensions/browser/unpacked_installer.h"
+#include "chrome/browser/ui/views/extensions/extension_popup.h"
 #include "chrome/browser/ui/views/extensions/extension_popup.h"
 #include "chrome/browser/ui/views/page_info/page_info_bubble_view_base.h"
 #include "chrome/common/pref_names.h"
@@ -303,6 +315,31 @@ void Snapshot(NSWindow* w, NSString* name) {
   CGImageRef image = CGWindowListCreateImage(
       CGRectNull, kCGWindowListOptionIncludingWindow,
       (CGWindowID)w.windowNumber, kCGWindowImageBoundsIgnoreFraming);
+  if (!image) {
+    Note([NSString stringWithFormat:@"snapshot %@: no image", name]);
+    return;
+  }
+  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
+  CGImageRelease(image);
+  NSData* png = [rep representationUsingType:NSBitmapImageFileTypePNG
+                                  properties:@{}];
+  NSString* path = [g_out_dir
+      stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
+  [png writeToFile:path atomically:YES];
+  Note([NSString stringWithFormat:@"snapshot %@", path]);
+}
+
+// The windows of |windows| composed (a bubble with the window it hangs from).
+void SnapshotWindows(NSArray<NSWindow*>* windows, NSString* name) {
+  Spin(0.5);
+  std::vector<const void*> ids;
+  for (NSWindow* w in windows) {
+    ids.push_back((const void*)(uintptr_t)w.windowNumber);
+  }
+  CFArrayRef array = CFArrayCreate(nullptr, ids.data(), (CFIndex)ids.size(), nullptr);
+  CGImageRef image = CGWindowListCreateImageFromArray(
+      CGRectNull, array, kCGWindowImageBoundsIgnoreFraming);
+  CFRelease(array);
   if (!image) {
     Note([NSString stringWithFormat:@"snapshot %@: no image", name]);
     return;
@@ -1412,6 +1449,7 @@ void RunAutocompleteScenarios(XenonWindow* xw) {
 }
 
 void RunIncrementalScenarios();
+void RunShortcutScenarios();
 
 void RunSelfTest() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
@@ -1911,6 +1949,7 @@ void RunSelfTest() {
   RunIconScenarios(xw);
   RunAutocompleteScenarios(xw);
   RunIncrementalScenarios();
+  RunShortcutScenarios();
 
   NSArray* crashes = NewCrashReports();
   Check(crashes.count == 0,
@@ -2988,6 +3027,601 @@ void RunTabNumberScenario(Env& e) {
   ResetXenon(e);
 }
 
+// A key press through the window's real key-equivalent path (Chromium's
+// CommandDispatcher: views accelerators for extension commands, the main menu
+// and the hidden shortcuts, then Browser commands). Never through the window
+// server.
+bool PressKey(NSWindow* w, NSString* chars, unsigned short code,
+              NSEventModifierFlags flags) {
+  NSEvent* e = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                location:NSZeroPoint
+                           modifierFlags:flags
+                               timestamp:NSProcessInfo.processInfo.systemUptime
+                            windowNumber:w.windowNumber
+                                 context:nil
+                              characters:chars
+             charactersIgnoringModifiers:chars.lowercaseString
+                               isARepeat:NO
+                                 keyCode:code];
+  bool handled = [w performKeyEquivalent:e];
+  Spin(0.3);
+  return handled;
+}
+
+int ContentsOnTitle(TabStripModel* strip, const char* title) {
+  int n = 0;
+  for (int i = 0; i < strip->count(); ++i) {
+    n += base::UTF16ToUTF8(strip->GetWebContentsAt(i)->GetTitle()) == title;
+  }
+  return n;
+}
+
+NSString* SidebarTitles(XNSpace* space) {
+  NSMutableArray* parts = [NSMutableArray array];
+  for (XNTab* tab in space.tabs) {
+    [parts addObject:PageName(tab)];
+  }
+  return [parts componentsJoinedByString:@","];
+}
+
+NSMenuItem* MenuItemTitled(NSMenu* menu, NSString* title) {
+  NSInteger i = [menu indexOfItemWithTitle:title];
+  return i >= 0 ? [menu itemAtIndex:i] : nil;
+}
+
+gfx::Rect ScreenRectOfNSView(NSView* view) {
+  return gfx::ScreenRectFromNSRect(
+      [view.window convertRectToScreen:RectInWindow(view)]);
+}
+
+// The Xenon toolbar's screen rect.
+gfx::Rect ToolbarScreenRect(XNBrowserWindowController* c) {
+  return ScreenRectOfNSView(c.toolbar);
+}
+
+constexpr NSEventModifierFlags kCmd = NSEventModifierFlagCommand;
+constexpr NSEventModifierFlags kShift = NSEventModifierFlagShift;
+constexpr NSEventModifierFlags kCtrl = NSEventModifierFlagControl;
+constexpr NSEventModifierFlags kOpt = NSEventModifierFlagOption;
+
+NSString* FnKey(unichar key) {
+  return [NSString stringWithFormat:@"%C", key];
+}
+
+// Extension with an `_execute_action` command (popup) and a named command
+// (sets the badge), written to a temp dir and loaded unpacked.
+NSString* WriteCommandExtension() {
+  NSString* dir = [NSTemporaryDirectory()
+      stringByAppendingPathComponent:@"xenon-test-ext-commands"];
+  [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
+  [NSFileManager.defaultManager createDirectoryAtPath:dir
+                          withIntermediateDirectories:YES
+                                           attributes:nil
+                                                error:nil];
+  NSDictionary* manifest = @{
+    @"manifest_version" : @3,
+    @"name" : @"Xenon Command Extension",
+    @"version" : @"1.0",
+    @"action" : @{
+      @"default_title" : @"Xenon Command Extension",
+      @"default_popup" : @"popup.html"
+    },
+    @"background" : @{@"service_worker" : @"bg.js"},
+    @"commands" : @{
+      @"_execute_action" : @{
+        @"suggested_key" : @{@"mac" : @"Command+Shift+K"},
+        @"description" : @"Open the popup"
+      },
+      @"mark" : @{
+        @"suggested_key" : @{@"mac" : @"MacCtrl+Shift+U"},
+        @"description" : @"Set the badge"
+      }
+    }
+  };
+  [[NSJSONSerialization dataWithJSONObject:manifest options:0 error:nil]
+      writeToFile:[dir stringByAppendingPathComponent:@"manifest.json"]
+       atomically:YES];
+  [@"<html><body style='width:120px;height:60px'>cmd popup</body></html>"
+      writeToFile:[dir stringByAppendingPathComponent:@"popup.html"]
+       atomically:YES
+         encoding:NSUTF8StringEncoding
+            error:nil];
+  [@"chrome.commands.getAll(cs => chrome.action.setBadgeText({text:"
+   @" cs.map(c => c.shortcut || '-').join('|')}));"
+   @"chrome.commands.onCommand.addListener(c => { if (c === 'mark')"
+   @" chrome.action.setBadgeText({text: 'MK'}); });"
+      writeToFile:[dir stringByAppendingPathComponent:@"bg.js"]
+       atomically:YES
+         encoding:NSUTF8StringEncoding
+            error:nil];
+  return dir;
+}
+
+// Keyboard shortcuts through the real accelerator path, Xenon's menu items in
+// Chromium's menu bar, extension commands and the bubble anchors.
+void RunShortcutScenarios() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: keyboard shortcuts (key equivalents)");
+  ResetXenon(e);
+  NSWindow* w = e.c.window;
+  id<XNBrowserModelProtocol> model = e.model;
+  TabStripModel* strip = e.strip;
+  BrowserWindowInterface* b = e.b;
+  ChromiumServices* services = e.model.services;
+  [model navigateActiveTabTo:PageURL(@"S0", @"white")];
+  WaitFor(^{ return ActiveTitle(strip) == "S0" && ActiveDoneLoading(strip); }, 10);
+  XNTab* fav = OpenPage(e, @"SF", @"lightyellow");
+  OpenPage(e, @"SA", @"thistle");
+  OpenPage(e, @"SB", @"honeydew");
+  [model addTabToFavorites:fav atIndex:-1];
+  Spin(0.4);
+  Check(model.favorites.count == 1 && strip->count() == 4 &&
+            [SidebarTitles(model.currentSpace) isEqualToString:@"S0,SA,SB"],
+        [NSString stringWithFormat:@"setup: sidebar S0,SA,SB, favorite hidden in the "
+                                   @"strip (%@ / %@)", SidebarTitles(model.currentSpace),
+                                   StripTitles(strip)]);
+  auto active = ^{ return base::SysUTF8ToNSString(ActiveTitle(strip)); };
+  auto expect = ^(NSString* want, NSString* label) {
+    WaitFor(^{ return [active() isEqualToString:want]; }, 2);
+    Check([active() isEqualToString:want] && !model.selectedFavorite,
+          [NSString stringWithFormat:@"%@ -> %@ (got %@)", label, want, active()]);
+  };
+  [model selectTabAtIndex:0];
+  Spin(0.3);
+  Check(PressKey(w, @"\t", 48, kCtrl), @"Ctrl+Tab is handled");
+  expect(@"SA", @"Ctrl+Tab skips the hidden favorite");
+  PressKey(w, @"\t", 48, kCtrl);
+  expect(@"SB", @"Ctrl+Tab");
+  PressKey(w, @"\t", 48, kCtrl);
+  expect(@"S0", @"Ctrl+Tab wraps within the space");
+  PressKey(w, @"\x19", 48, kCtrl | kShift);
+  expect(@"SB", @"Ctrl+Shift+Tab wraps back");
+  PressKey(w, FnKey(NSRightArrowFunctionKey), 124, kCmd | kOpt);
+  expect(@"S0", @"Cmd+Opt+Right = next tab");
+  PressKey(w, FnKey(NSLeftArrowFunctionKey), 123, kCmd | kOpt);
+  expect(@"SB", @"Cmd+Opt+Left = previous tab");
+  PressKey(w, @"}", 30, kCmd | kShift);
+  expect(@"S0", @"Cmd+Shift+] = next tab");
+  PressKey(w, @"{", 33, kCmd | kShift);
+  expect(@"SB", @"Cmd+Shift+[ = previous tab");
+  PressKey(w, @"2", 19, kCmd);
+  expect(@"SA", @"Cmd+2 = second sidebar tab (the favorite does not count)");
+  PressKey(w, @"9", 25, kCmd);
+  expect(@"SB", @"Cmd+9 = last sidebar tab");
+
+  // Move Tab Next / Previous (Ctrl+Shift+PgDn / PgUp) move in the sidebar.
+  // (The synthesized key resolves to Ctrl+PgDn = next tab in Chromium's key
+  // matching here, so the move runs through its command, as the menu would.)
+  [model selectTabAtIndex:1];
+  expect(@"SA", @"select the second tab");
+  chrome::ExecuteCommand(b, IDC_MOVE_TAB_NEXT);
+  Spin(0.4);
+  Check([SidebarTitles(model.currentSpace) isEqualToString:@"S0,SB,SA"] &&
+            [active() isEqualToString:@"SA"],
+        [NSString stringWithFormat:@"Move Tab Next moves the tab down the sidebar "
+                                   @"(%@)", SidebarTitles(model.currentSpace)]);
+  chrome::ExecuteCommand(b, IDC_MOVE_TAB_PREVIOUS);
+  Spin(0.4);
+  Check([SidebarTitles(model.currentSpace) isEqualToString:@"S0,SA,SB"] &&
+            [active() isEqualToString:@"SA"],
+        [NSString stringWithFormat:@"Move Tab Previous moves it back (%@)",
+                                   SidebarTitles(model.currentSpace)]);
+
+  // Pin / unpin (Tab > Pin Tab) acts on the sidebar item.
+  chrome::ExecuteCommand(b, IDC_WINDOW_PIN_TAB);
+  Spin(0.3);
+  Check(model.activeTab.pinned && model.currentSpace.pinnedCount == 1,
+        @"Pin Tab pins the sidebar tab");
+  chrome::ExecuteCommand(b, IDC_WINDOW_PIN_TAB);
+  Spin(0.3);
+  Check(!model.activeTab.pinned, @"Pin Tab again unpins it");
+
+  // Close Other Tabs only closes this space's tabs: the favorite's page and
+  // other spaces keep theirs.
+  [model addSpaceNamed:@"SpaceTwo" emoji:@"2"];
+  Spin(0.4);
+  OpenPage(e, @"T2", @"azure");
+  [model selectSpaceAtIndex:0];
+  Spin(0.4);
+  if (XNTab* sa = TabTitled(model.currentSpace, @"SA")) {
+    [model selectTab:sa];
+  }
+  Spin(0.2);
+  chrome::ExecuteCommand(b, IDC_WINDOW_CLOSE_OTHER_TABS);
+  Spin(0.5);
+  XNSpace* two = SpaceNamed(model, @"SpaceTwo");
+  Check([SidebarTitles(model.currentSpace) isEqualToString:@"SA"] &&
+            model.favorites.count == 1 && two.tabs.count >= 1 &&
+            ContentsOnTitle(strip, "SF") == 1,
+        [NSString stringWithFormat:@"Close Other Tabs: this space only (%@, other "
+                                   @"space %lu tabs, favorite page kept)",
+                                   SidebarTitles(model.currentSpace),
+                                   (unsigned long)two.tabs.count]);
+  [model selectSpaceAtIndex:1];
+  Spin(0.3);
+
+  // Cmd+D toggles the bookmark star (Chromium's bubble would anchor at the
+  // hidden toolbar); Cmd+Shift+A opens the command bar.
+  [model selectSpaceAtIndex:0];
+  Spin(0.4);
+  GURL url = strip->GetActiveWebContents()->GetLastCommittedURL();
+  if (services->IsBookmarked(url)) {
+    [model toggleBookmarkOnActiveTab];
+    Spin(0.2);
+  }
+  PressKey(w, @"d", 2, kCmd);
+  Check(services->IsBookmarked(url) && !BookmarkBubbleView::bookmark_bubble(),
+        @"Cmd+D bookmarks the page through the star (no Chromium bubble)");
+  PressKey(w, @"d", 2, kCmd);
+  Check(!services->IsBookmarked(url), @"Cmd+D again removes it");
+  PressKey(w, @"A", 0, kCmd | kShift);
+  Check(e.c.commandBar != nil, @"Cmd+Shift+A opens the command bar (tab search)");
+  [e.c dismissCommandBar];
+  Spin(0.3);
+  PressKey(w, @"t", 17, kCmd);
+  Check(e.c.commandBar != nil && e.c.commandBar.mode == XNCommandBarModeNewTab,
+        @"Cmd+T opens the command bar");
+  [e.c dismissCommandBar];
+  Spin(0.3);
+
+  Note(@"scenario: Xenon menu items in Chromium's menu bar");
+  {
+    NSMenu* bar = NSApp.mainMenu;
+    NSInteger tabIndex = -1, spacesIndex = -1;
+    for (NSInteger i = 0; i < bar.numberOfItems; ++i) {
+      NSMenuItem* top = [bar itemAtIndex:i];
+      if (top.tag == IDC_TAB_MENU) tabIndex = i;
+      if ([top.title isEqualToString:@"Spaces"]) spacesIndex = i;
+    }
+    Check(tabIndex >= 0 && spacesIndex == tabIndex + 1,
+          [NSString stringWithFormat:@"\"Spaces\" menu follows the Tab menu (%ld, %ld)",
+                                     (long)spacesIndex, (long)tabIndex]);
+    int spacesMenus = 0;
+    for (NSMenuItem* top in bar.itemArray) {
+      spacesMenus += [top.title isEqualToString:@"Spaces"];
+    }
+    Check(spacesMenus == 1, @"Xenon's menu items are installed once");
+    NSMenu* spaces = spacesIndex >= 0 ? [bar itemAtIndex:spacesIndex].submenu : nil;
+    struct Expect {
+      NSString* title;
+      SEL action;
+      NSString* key;
+      NSEventModifierFlags mask;
+    };
+    const Expect items[] = {
+        {@"New Space…", @selector(newSpace:), @"n", kCmd | kCtrl},
+        {@"Rename Space…", @selector(renameSpace:), @"", kCmd},
+        {@"Next Space", @selector(selectNextSpace:),
+         FnKey(NSRightArrowFunctionKey), kCmd | kCtrl},
+        {@"Previous Space", @selector(selectPreviousSpace:),
+         FnKey(NSLeftArrowFunctionKey), kCmd | kCtrl},
+        {@"Select Space 1", @selector(selectSpaceByNumber:), @"1", kCtrl},
+        {@"Select Space 9", @selector(selectSpaceByNumber:), @"9", kCtrl},
+    };
+    for (const Expect& x : items) {
+      NSMenuItem* item = MenuItemTitled(spaces, x.title);
+      Check(item && item.action == x.action && item.target == nil &&
+                [item.keyEquivalent isEqualToString:x.key] &&
+                (item.keyEquivalentModifierMask &
+                 NSEventModifierFlagDeviceIndependentFlagsMask) == x.mask,
+            [NSString stringWithFormat:@"Spaces > %@: action, key equivalent", x.title]);
+    }
+    // No clash with Chromium's own key equivalents.
+    int clashes = 0;
+    for (NSMenuItem* item in spaces.itemArray) {
+      if (!item.keyEquivalent.length) continue;
+      for (NSMenuItem* top in bar.itemArray) {
+        if (top == [bar itemAtIndex:spacesIndex]) continue;
+        for (NSMenuItem* other in top.submenu.itemArray) {
+          clashes += other.keyEquivalent.length &&
+                     [other.keyEquivalent isEqualToString:item.keyEquivalent] &&
+                     other.keyEquivalentModifierMask == item.keyEquivalentModifierMask;
+        }
+      }
+    }
+    Check(clashes == 0, @"no Spaces key equivalent clashes with another menu item");
+
+    NSMenuItem* viewTop = nil;
+    NSMenuItem* historyTop = nil;
+    NSMenuItem* tabTop = [bar itemAtIndex:tabIndex];
+    for (NSMenuItem* top in bar.itemArray) {
+      if (top.tag == IDC_VIEW_MENU) viewTop = top;
+      if (top.tag == IDC_HISTORY_MENU) historyTop = top;
+    }
+    NSMenuItem* sidebarItem = MenuItemTitled(viewTop.submenu, @"Hide Sidebar") ?:
+                              MenuItemTitled(viewTop.submenu, @"Toggle Sidebar");
+    Check(sidebarItem && sidebarItem.action == @selector(toggleSidebar:) &&
+              [sidebarItem.keyEquivalent isEqualToString:@"s"] &&
+              (sidebarItem.keyEquivalentModifierMask &
+               NSEventModifierFlagDeviceIndependentFlagsMask) == (kCmd | kCtrl),
+          @"View > Toggle Sidebar (Ctrl+Cmd+S)");
+    NSMenuItem* archived = MenuItemTitled(historyTop.submenu, @"Recently Archived");
+    Check(archived && archived.submenu && archived.submenu.delegate,
+          @"History > Recently Archived submenu");
+    NSMenuItem* archiveTab = MenuItemTitled(tabTop.submenu, @"Archive Tab");
+    Check(archiveTab && archiveTab.action == @selector(archiveTab:),
+          @"Tab > Archive Tab");
+    // Chromium's own items are not duplicated.
+    int pin = 0, copyUrl = 0, openLocation = 0;
+    for (NSMenuItem* top in bar.itemArray) {
+      for (NSMenuItem* item in top.submenu.itemArray) {
+        pin += item.tag == IDC_WINDOW_PIN_TAB;
+        copyUrl += item.tag == IDC_COPY_URL;
+        openLocation += item.tag == IDC_FOCUS_LOCATION;
+      }
+    }
+    Check(pin == 1 && copyUrl <= 1 && openLocation <= 1,
+          @"Pin Tab / Copy URL / Open Location stay Chromium's single items");
+
+    // Validate and trigger through the responder-chain actions.
+    XNBrowserWindowController* c = e.c;
+    NSMenuItem* select2 = nil;
+    NSMenuItem* select1 = nil;
+    for (NSMenuItem* item in spaces.itemArray) {
+      if ([item.title isEqualToString:@"Select Space 2"]) select2 = item;
+      if ([item.title isEqualToString:@"Select Space 1"]) select1 = item;
+    }
+    Check([c validateMenuItem:select1] && [c validateMenuItem:select2] &&
+              model.spaces.count == 2,
+          @"Select Space n enabled for the existing spaces");
+    NSMenuItem* select5 = nil;
+    for (NSMenuItem* item in spaces.itemArray) {
+      if ([item.title isEqualToString:@"Select Space 5"]) select5 = item;
+    }
+    Check(![c validateMenuItem:select5] && select5.hidden,
+          @"Select Space 5 is disabled and hidden with two spaces");
+    Check(![c validateMenuItem:MenuItemTitled(spaces, @"Previous Space")] == (model.currentSpaceIndex == 0),
+          @"Previous Space validates against the current space");
+    [NSApp sendAction:select2.action to:c from:select2];
+    WaitFor(^{ return model.currentSpaceIndex == 1; }, 3);
+    Check(model.currentSpaceIndex == 1, @"Select Space 2 switches to space 2");
+    Check([c validateMenuItem:MenuItemTitled(spaces, @"Previous Space")] &&
+              ![c validateMenuItem:MenuItemTitled(spaces, @"Next Space")],
+          @"Next / Previous Space validate (last space)");
+    [NSApp sendAction:MenuItemTitled(spaces, @"Previous Space").action
+                   to:c
+                 from:MenuItemTitled(spaces, @"Previous Space")];
+    WaitFor(^{ return model.currentSpaceIndex == 0; }, 3);
+    Check(model.currentSpaceIndex == 0, @"Previous Space switches back");
+    [NSApp sendAction:MenuItemTitled(spaces, @"Next Space").action
+                   to:c
+                 from:MenuItemTitled(spaces, @"Next Space")];
+    WaitFor(^{ return model.currentSpaceIndex == 1; }, 3);
+    Check(model.currentSpaceIndex == 1, @"Next Space switches forward");
+    [model selectSpaceAtIndex:0];
+    Spin(0.3);
+
+    // Rename (the model call the sheet makes).
+    XNSpace* current = model.currentSpace;
+    [model renameSpace:current to:@"  Renamed  "];
+    WaitFor(^{ return [model.currentSpace.name isEqualToString:@"Renamed"]; }, 3);
+    Check([model.currentSpace.name isEqualToString:@"Renamed"],
+          @"Rename Space renames (trimmed)");
+    [model renameSpace:model.currentSpace to:@"   "];
+    Spin(0.2);
+    Check([model.currentSpace.name isEqualToString:@"Renamed"],
+          @"a blank name is ignored");
+    Check([c validateMenuItem:MenuItemTitled(spaces, @"Rename Space…")] &&
+              [c validateMenuItem:MenuItemTitled(spaces, @"New Space…")],
+          @"New / Rename Space validate in a normal window");
+
+    // Toggle Sidebar.
+    BOOL visible = c.sidebarVisible;
+    [c validateMenuItem:sidebarItem];
+    Check([sidebarItem.title isEqualToString:visible ? @"Hide Sidebar" : @"Show Sidebar"],
+          @"Toggle Sidebar title follows the state");
+    [NSApp sendAction:sidebarItem.action to:c from:sidebarItem];
+    Spin(0.6);
+    Check(c.sidebarVisible != visible, @"Toggle Sidebar toggles");
+    [NSApp sendAction:sidebarItem.action to:c from:sidebarItem];
+    Spin(0.6);
+    Check(c.sidebarVisible == visible, @"and toggles back");
+
+    // Archive Tab (not for pinned tabs) and Recently Archived.
+    XNTab* victim = model.activeTab;
+    NSUInteger archivedBefore = model.archivedTabs.count;
+    Check([c validateMenuItem:archiveTab], @"Archive Tab enabled for a normal tab");
+    [NSApp sendAction:archiveTab.action to:c from:archiveTab];
+    Spin(0.5);
+    Check(model.archivedTabs.count == archivedBefore + 1 &&
+              [model.archivedTabs.firstObject.url isEqualToString:victim.url],
+          @"Archive Tab archives the active tab");
+    NSMenu* archivedMenu = [[NSMenu alloc] init];
+    [c populateArchivedTabsMenu:archivedMenu];
+    Check(archivedMenu.numberOfItems >= 1 &&
+              [archivedMenu itemAtIndex:0].action == @selector(reopenArchivedTab:),
+          @"Recently Archived lists the archived tab");
+    [model selectTabAtIndex:0];
+    Spin(0.2);
+    [model togglePinOnActiveTab];
+    Spin(0.3);
+    Check(![c validateMenuItem:archiveTab], @"Archive Tab disabled for a pinned tab");
+  }
+
+  Note(@"scenario: bubbles Chromium opens anchor at Xenon's toolbar");
+  {
+    XNBrowserWindowController* c = e.c;
+    gfx::Rect toolbar = ToolbarScreenRect(c);
+    gfx::Rect lock = ScreenRectOfNSView(c.toolbar.omnibox.securityButton);
+    Check(!toolbar.IsEmpty() && !lock.IsEmpty() && toolbar.Contains(lock),
+          [NSString stringWithFormat:@"the lock %s is inside the toolbar %s",
+                                     lock.ToString().c_str(),
+                                     toolbar.ToString().c_str()]);
+    auto bubbleRect = [](bubble_anchor_util::AnchorConfiguration config) {
+      views::View* view = config.anchor.GetIfView();
+      return view ? view->GetAnchorBoundsInScreen() : gfx::Rect();
+    };
+    gfx::Rect pageInfo = bubbleRect(bubble_anchor_util::GetPageInfoAnchorConfiguration(b));
+    Check(pageInfo == lock && toolbar.Contains(pageInfo),
+          [NSString stringWithFormat:@"page info anchor %s is the lock, inside the "
+                                     @"toolbar", pageInfo.ToString().c_str()]);
+    gfx::Rect permission = bubbleRect(
+        bubble_anchor_util::GetPermissionPromptBubbleAnchorConfiguration(
+            strip->GetActiveWebContents()));
+    Check(permission == lock && toolbar.Contains(permission),
+          [NSString stringWithFormat:@"permission prompt anchor %s is the lock, "
+                                     @"inside the toolbar",
+                                     permission.ToString().c_str()]);
+    gfx::Rect appMenu = bubbleRect(bubble_anchor_util::GetAppMenuAnchorConfiguration(b));
+    Check(!appMenu.IsEmpty() && toolbar.Contains(appMenu),
+          [NSString stringWithFormat:@"app menu style anchor %s is inside the "
+                                     @"toolbar", appMenu.ToString().c_str()]);
+    // The anchor follows the control, not a stale rect.
+    views::View* live = bubble_anchor_util::GetPageInfoAnchorConfiguration(b)
+                            .anchor.GetIfView();
+    NSRect frame = w.frame;
+    [w setFrameOrigin:NSMakePoint(frame.origin.x + 40, frame.origin.y)];
+    Spin(0.2);
+    Check(live && live->GetAnchorBoundsInScreen().x() == lock.x() + 40,
+          @"the anchor follows the window when it moves");
+    [w setFrameOrigin:frame.origin];
+    Spin(0.2);
+
+    // Chromium's own page info dialog path (what permission "site settings"
+    // links and the like use): a real bubble hangs under the lock icon, not
+    // at the window's top-left corner.
+    OpenPage(e, @"PageInfoPage", @"azure");
+    ShowPageInfoDialog(strip->GetActiveWebContents(), base::DoNothing(),
+                       bubble_anchor_util::Anchor::kLocationBar);
+    WaitFor(^{ return PageInfoBubbleViewBase::GetPageInfoBubbleForTesting() != nullptr; }, 5);
+    if (views::BubbleDialogDelegateView* bubbleView =
+            PageInfoBubbleViewBase::GetPageInfoBubbleForTesting()) {
+      gfx::Rect anchor = bubbleView->GetAnchorRect();
+      lock = ScreenRectOfNSView(c.toolbar.omnibox.securityButton);  // Layout moved.
+      Check(anchor == lock && toolbar.Contains(anchor),
+            [NSString stringWithFormat:@"Chromium's page info bubble anchors at the "
+                                       @"lock %s (inside the toolbar)",
+                                       anchor.ToString().c_str()]);
+      NSWindow* bubbleWindow =
+          bubbleView->GetWidget()->GetNativeWindow().GetNativeNSWindow();
+      NSRect lockNS = [w convertRectToScreen:RectInWindow(c.toolbar.omnibox.securityButton)];
+      NSRect bf = bubbleWindow.frame;
+      Check(NSMaxY(bf) <= NSMinY(lockNS) + 12 && NSMaxY(bf) >= NSMinY(lockNS) - 60 &&
+                NSMinX(bf) < NSMaxX(lockNS) + 4 && NSMaxX(bf) > NSMinX(lockNS),
+            [NSString stringWithFormat:@"the bubble window %@ hangs just under the "
+                                       @"lock %@", NSStringFromRect(bf),
+                                       NSStringFromRect(lockNS)]);
+      SnapshotWindows(@[ w, bubbleWindow ], @"10-page-info-anchor");
+      bubbleView->GetWidget()->CloseNow();
+      Spin(0.3);
+    } else {
+      Check(false, @"Chromium's page info dialog opened");
+    }
+    // Zoom bubble (best effort: it needs an active window to stay open).
+    ZoomBubbleCoordinator* zoom = ZoomBubbleCoordinator::From(b);
+    if (zoom) {
+      zoom->Show(strip->GetActiveWebContents(),
+                 LocationBarBubbleDelegateView::USER_GESTURE);
+      Spin(0.3);
+      if (ZoomBubbleView* bubbleView = zoom->bubble()) {
+        gfx::Rect anchor = bubbleView->GetAnchorRect();
+        Check(anchor == lock, [NSString stringWithFormat:@"zoom bubble anchors at the "
+                                                         @"lock (%s)",
+                                                         anchor.ToString().c_str()]);
+        zoom->Hide();
+      } else {
+        Note(@"zoom bubble did not stay open without an active window: not checked");
+      }
+    }
+    chrome::ExecuteCommand(b, IDC_ZOOM_NORMAL);
+    Spin(0.3);
+
+    // Native sheets / constrained dialogs hang below Xenon's strip.
+    if (BrowserView* bv = BrowserView::GetBrowserViewForBrowser(b)) {
+      int top = bv->GetWebContentsModalDialogHost()->GetDialogPosition(gfx::Size()).y();
+      const int stripBottom = (int)std::lround(c.webContentsInsets.top);
+      Check(top >= stripBottom - 4 && top <= stripBottom,
+            [NSString stringWithFormat:@"dialog top %d is just under the strip (%d)",
+                                       top, stripBottom]);
+    }
+  }
+
+  Note(@"scenario: extension commands (_execute_action, named command)");
+  {
+    XNBrowserWindowController* c = e.c;
+    // Routing alone: any action id anchors at the toolbar's puzzle button.
+    views::View* anchor = ExtensionPopupAnchorView(b, "no-such-extension");
+    gfx::Rect puzzle = ScreenRectOfNSView(c.toolbar.puzzleButton);
+    Check(anchor && anchor->GetAnchorBoundsInScreen() == puzzle &&
+              ToolbarScreenRect(c).Contains(puzzle),
+          @"unpinned action popups anchor at Xenon's puzzle button");
+    NSString* dir = WriteCommandExtension();
+    // Unpacked extensions need developer mode (test profile only).
+    b->GetProfile()->GetPrefs()->SetBoolean(prefs::kExtensionsUIDeveloperMode, true);
+    extensions::UnpackedInstaller::Create(b->GetProfile())
+        ->Load(base::FilePath(base::SysNSStringToUTF8(dir)));
+    NSString* const name = @"Xenon Command Extension";
+    bool loaded = WaitFor(^{ return ExtensionNamed(model, name) != nil; }, 10);
+    if (!loaded) {
+      auto* registry = extensions::ExtensionRegistry::Get(b->GetProfile());
+      for (const auto& ext : registry->GenerateInstalledExtensionsSet()) {
+        Note([NSString stringWithFormat:@"installed: %s (%s) enabled=%d",
+                                        ext->name().c_str(), ext->id().c_str(),
+                                        registry->enabled_extensions().Contains(ext->id())]);
+      }
+      for (XNExtensionAction* a in model.extensionActions) {
+        Note([NSString stringWithFormat:@"action: %@", a.name]);
+      }
+      if (const auto* errors = extensions::LoadErrorReporter::GetInstance()->GetErrors()) {
+        for (const auto& err : *errors) {
+          Note([NSString stringWithFormat:@"extension load error: %s",
+                                          base::UTF16ToUTF8(err).c_str()]);
+        }
+      }
+    }
+    Check(loaded, @"command test extension loaded (unpacked)");
+    if (loaded) {
+      XNExtensionAction* ext = ExtensionNamed(model, name);
+      std::string id = base::SysNSStringToUTF8(ext.identifier);
+      Spin(1.5);  // Service worker + command registration.
+      // Named command: sets the badge.
+      WaitFor(^{ return ExtensionNamed(model, name).badgeText.length > 0; }, 5);
+      Note([NSString stringWithFormat:@"assigned shortcuts (chrome.commands.getAll): %@",
+                                      ExtensionNamed(model, name).badgeText]);
+      PressKey(w, @"U", 32, kCtrl | kShift);
+      bool badge = WaitFor(^{
+        return [ExtensionNamed(model, name).badgeText isEqualToString:@"MK"];
+      }, 8);
+      Check(badge, @"Ctrl+Shift+U runs the named command (chrome.commands.onCommand)");
+      // _execute_action: popup anchored at Xenon's toolbar.
+      PressKey(w, @"K", 40, kCmd | kShift);
+      bool shown = WaitFor(^{ return ExtensionPopup::last_popup_for_testing() != nullptr; }, 8);
+      Check(shown, @"Cmd+Shift+K opens the extension popup (_execute_action)");
+      if (ExtensionPopup* popup = ExtensionPopup::last_popup_for_testing()) {
+        gfx::Rect popupAnchor = popup->GetAnchorRect();
+        gfx::Rect toolbarRect = ToolbarScreenRect(c);
+        NSButton* button = nil;
+        for (NSButton* bb in c.toolbar.extensionButtons) {
+          if ([bb.identifier isEqualToString:ext.identifier]) button = bb;
+        }
+        gfx::Rect expected = button ? ScreenRectOfNSView(button)
+                                    : ScreenRectOfNSView(c.toolbar.puzzleButton);
+        Check(popupAnchor == expected && toolbarRect.Contains(popupAnchor),
+              [NSString stringWithFormat:@"popup anchor %s is Xenon's %@ button, "
+                                         @"inside the toolbar %s",
+                                         popupAnchor.ToString().c_str(),
+                                         button ? @"extension" : @"puzzle",
+                                         toolbarRect.ToString().c_str()]);
+        Spin(0.8);
+        SnapshotWindows(@[ w, popup->GetWidget()->GetNativeWindow().GetNativeNSWindow() ],
+                        @"11-extension-command-popup");
+        // The same key again closes it (Chromium's toggle).
+        PressKey(w, @"K", 40, kCmd | kShift);
+        Spin(0.5);
+        Check(ExtensionPopup::last_popup_for_testing() == nullptr ||
+                  !ExtensionPopup::last_popup_for_testing()->GetWidget()->IsVisible(),
+              @"the shortcut again closes the popup");
+      }
+      services->HideExtensionPopups();
+    }
+  }
+  [model selectSpaceAtIndex:0];
+  ResetXenon(e);
+}
+
 // Incognito / guest: a full Xenon window with the private look, one fixed
 // space, no favorites, nothing persisted.
 void CheckPrivateWindow(XenonWindow* xw, NSString* name, NSString* label) {
@@ -3534,6 +4168,7 @@ void RunWindows() {
   }
   Note(@"scenario: windows");
   RunTabNumberScenario(e);
+  RunShortcutScenarios();
   RunPrivateScenarios(e);
   RunPopupScenario(e);
   RunDevToolsAndPipScenario(e);

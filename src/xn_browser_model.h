@@ -230,6 +230,8 @@ NSColor* XNFaviconColorForURL(NSString* url);
 - (void)setPinnedCollapsed:(BOOL)collapsed forSpace:(XNSpace*)space;
 - (void)addSpaceNamed:(NSString*)name;
 - (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji;
+// Renames |space| (blank names are ignored).
+- (void)renameSpace:(XNSpace*)space to:(NSString*)name;
 - (void)selectTabAtIndex:(NSInteger)index;
 - (void)selectNextTab;
 - (void)selectPreviousTab;
@@ -281,6 +283,8 @@ NSColor* XNFaviconColorForURL(NSString* url);
 - (void)openExtensionsPage;
 
 @optional
+// Archives |tab| now (as the inactivity timer would). Not for pinned tabs.
+- (void)archiveTab:(XNTab*)tab;
 // Real autocomplete for the command bar (Chromium's omnibox engine). A new
 // session per command bar; the mock does not implement it (the bar then
 // computes its own suggestions).

@@ -160,11 +160,22 @@ XenonBrowserViewLayout::CalculateProposedLayout(
 
   // No Chromium chrome: the top container (tab strip, toolbar, omnibox,
   // bookmarks bar) is hidden, so nothing in it can be seen or focused.
-  if (IsParentedTo(views().top_container, browser_view)) {
-    layout.AddChild(views().top_container, gfx::Rect(), /*visibility_=*/false);
-  }
-
   gfx::Rect contents = GetContentsBounds();
+  if (IsParentedTo(views().top_container, browser_view)) {
+    ProposedLayout& top_container = layout.AddChild(
+        views().top_container, gfx::Rect(), /*visibility_=*/false);
+    // Native sheets and constrained dialogs hang from the "toolbar" bottom
+    // (BrowserViewLayoutImpl::GetDialogTop(), also BrowserNativeWidgetMac::
+    // SheetOffsetY()). Chromium's toolbar is hidden, so give it Xenon's strip
+    // as its (invisible) bounds: dialogs open below the strip, not over the
+    // sidebar's top and Xenon's toolbar.
+    if (views().toolbar && views().toolbar->parent() == views().top_container) {
+      top_container.AddChild(
+          views().toolbar,
+          gfx::Rect(contents.x(), 0, contents.width(), std::max(contents.y(), 0)),
+          /*visibility_=*/false);
+    }
+  }
 
   // Infobars sit along the bottom of the web contents rect.
   if (IsParentedTo(views().infobar_container, browser_view)) {

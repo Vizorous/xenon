@@ -35,6 +35,10 @@ typedef NS_ENUM(NSInteger, XNAppearanceChoice) {
 - (void)selectPreviousSpace:(nullable id)sender;  // ⌘⌥←
 - (void)selectSpaceByNumber:(nullable id)sender;  // ⌃1...⌃9 (tag = 1...9)
 - (void)toggleSidebar:(nullable id)sender;
+- (void)renameSpace:(nullable id)sender;          // Spaces > Rename Space…
+- (void)togglePinTab:(nullable id)sender;         // IDC_WINDOW_PIN_TAB
+- (void)archiveTab:(nullable id)sender;           // Tab > Archive Tab
+- (void)searchTabs:(nullable id)sender;           // IDC_TAB_SEARCH (command bar)
 - (void)bookmarkPage:(nullable id)sender;        // IDC_BOOKMARK_THIS_TAB
 - (void)showSavePasswordBubble:(nullable id)sender;
 - (void)showControlsGallery:(nullable id)sender;
@@ -51,6 +55,19 @@ NSMenu* XNCreateAppMenu(void);
 
 // The full main menu bar for the standalone harness / future app shim.
 NSMenu* XNCreateMainMenu(NSString* appName);
+
+// The menu items Xenon adds to a host's own menu bar (Chromium's), all
+// nil-targeted (responder chain) and validated by the window controller:
+//  - "Spaces" (top-level): New Space (⌃⌘N), Rename Space…, Next / Previous
+//    Space (⌃⌘→ / ⌃⌘←), Select Space 1...9 (⌃1...⌃9, tag = n);
+//  - "Toggle Sidebar" (⌃⌘S) for the View menu;
+//  - "Recently Archived" (submenu filled on open) for the History menu;
+//  - "Archive Tab" for the Tab menu.
+// ⌘⌥→ / ⌘⌥← stay Chromium's next / previous tab and ⌘⇧N stays incognito.
+NSMenuItem* XNCreateSpacesMenuItem(void);
+NSMenuItem* XNCreateToggleSidebarMenuItem(void);
+NSMenuItem* XNCreateRecentlyArchivedMenuItem(void);
+NSMenuItem* XNCreateArchiveTabMenuItem(void);
 
 // Applies |choice| to NSApp.appearance (and every window's appearance),
 // remembers it and calls the handler below. The Settings window and the gear

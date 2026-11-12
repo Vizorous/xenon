@@ -1280,6 +1280,108 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   [_model toggleBookmarkOnActiveTab];
 }
 
+- (void)togglePinTab:(id)sender {
+  [_model togglePinOnActiveTab];
+}
+
+- (void)archiveTab:(id)sender {
+  XNTab* tab = _model.activeTab;
+  if (tab && [_model respondsToSelector:@selector(archiveTab:)]) {
+    [(id)_model archiveTab:tab];
+  }
+}
+
+- (void)searchTabs:(id)sender {
+  // The command bar's suggestions include the open tabs; picking one switches.
+  [self showCommandBarWithMode:XNCommandBarModeNewTab text:@""];
+}
+
+- (void)renameSpace:(id)sender {
+  XNSpace* space = _model.currentSpace;
+  if (!space || self.privateWindow) {
+    return;
+  }
+  NSAlert* alert = [[NSAlert alloc] init];
+  alert.messageText = @"Rename Space";
+  [alert addButtonWithTitle:@"Rename"];
+  [alert addButtonWithTitle:@"Cancel"];
+  NSTextField* field = [NSTextField textFieldWithString:space.name];
+  field.frame = NSMakeRect(0, 0, 260, 24);
+  alert.accessoryView = field;
+  alert.window.initialFirstResponder = field;
+  __weak XNBrowserWindowController* weakSelf = self;
+  [alert beginSheetModalForWindow:self.window
+                completionHandler:^(NSModalResponse response) {
+                  if (response == NSAlertFirstButtonReturn) {
+                    [weakSelf.model renameSpace:space
+                                             to:field.stringValue];
+                  }
+                }];
+}
+
+#pragma mark Bubble anchors and tab moves
+
+static NSRect ScreenRectOf(NSView* view) {
+  if (!view.window || view.hiddenOrHasHiddenAncestor) {
+    return NSZeroRect;
+  }
+  return [view.window convertRectToScreen:[view convertRect:view.bounds
+                                                     toView:nil]];
+}
+
+- (NSRect)lockScreenRect {
+  NSRect rect = ScreenRectOf(_toolbar.omnibox.securityButton);
+  if (NSIsEmptyRect(rect)) {
+    rect = ScreenRectOf(_toolbar.omnibox);
+  }
+  return NSIsEmptyRect(rect) ? ScreenRectOf(_toolbar) : rect;
+}
+
+- (NSRect)trailingToolbarScreenRect {
+  NSRect rect = ScreenRectOf(_toolbar.downloadsButton);
+  return NSIsEmptyRect(rect) ? ScreenRectOf(_toolbar) : rect;
+}
+
+- (NSRect)extensionButtonScreenRectForIdentifier:(NSString*)identifier {
+  for (NSButton* button in _toolbar.extensionButtons) {
+    if ([button.identifier isEqualToString:identifier]) {
+      NSRect rect = ScreenRectOf(button);
+      if (!NSIsEmptyRect(rect)) {
+        return rect;
+      }
+    }
+  }
+  NSRect rect = ScreenRectOf(_toolbar.puzzleButton);
+  return NSIsEmptyRect(rect) ? ScreenRectOf(_toolbar) : rect;
+}
+
+- (void)moveActiveTabBy:(NSInteger)delta {
+  XNSpace* space = _model.currentSpace;
+  if (_model.selectedFavorite || space.activeIndex < 0) {
+    return;
+  }
+  [_model moveTabAtIndex:space.activeIndex toIndex:space.activeIndex + delta];
+}
+
+- (void)closeTabsToTheRightOfActive {
+  XNSpace* space = _model.currentSpace;
+  if (_model.selectedFavorite || space.activeIndex < 0) {
+    return;
+  }
+  for (NSInteger i = (NSInteger)space.tabs.count - 1; i > space.activeIndex;
+       --i) {
+    [_model closeTabAtIndex:i];
+  }
+}
+
+- (void)closeOtherTabsInSpace {
+  XNSpace* space = _model.currentSpace;
+  if (_model.selectedFavorite || space.activeIndex < 0) {
+    return;
+  }
+  [_model closeOtherTabsExceptIndex:space.activeIndex];
+}
+
 - (BOOL)isSidebarPeeking {
   return _peeking;
 }
@@ -1646,8 +1748,23 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   if (action == @selector(selectTabByNumber:)) {
     return _model.currentSpace.tabs.count > 0;
   }
+  if (action == @selector(togglePinTab:)) {
+    item.title = tab.pinned ? @"Unpin Tab" : @"Pin Tab";
+    return tab && !tab.isFavorite;
+  }
+  if (action == @selector(archiveTab:)) {
+    return tab && !tab.isFavorite && !tab.pinned && !tab.isNewTabPage &&
+           [_model respondsToSelector:@selector(archiveTab:)];
+  }
+  if (action == @selector(newSpace:) || action == @selector(renameSpace:)) {
+    return !self.privateWindow;
+  }
   if (action == @selector(selectSpaceByNumber:)) {
-    return item.tag == 9 || item.tag <= (NSInteger)_model.spaces.count;
+    BOOL valid = !self.privateWindow && (item.tag == 9 ||
+                                         item.tag <= (NSInteger)_model.spaces.count);
+    // Only as many "Select Space n" items as there are spaces.
+    item.hidden = item.tag != 9 && item.tag > (NSInteger)_model.spaces.count;
+    return valid;
   }
   if (action == @selector(selectNextSpace:)) {
     return _model.currentSpaceIndex + 1 < (NSInteger)_model.spaces.count;

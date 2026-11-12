@@ -854,6 +854,149 @@ void TestGearMenu(void) {
   Dispose(c);
 }
 
+// The menu items Xenon adds to a host's menu bar (Spaces, Toggle Sidebar,
+// Recently Archived, Archive Tab) and the main menu of the standalone app:
+// present, right key equivalents, validated by the window controller, and
+// they trigger the responder-chain actions.
+void TestSpacesMenu(void) {
+  Note(@"scenario: spaces menu items");
+  NSEventModifierFlags const kMask = NSEventModifierFlagDeviceIndependentFlagsMask;
+  NSEventModifierFlags const kCmd = NSEventModifierFlagCommand;
+  NSEventModifierFlags const kCtrl = NSEventModifierFlagControl;
+  NSMenuItem* spacesItem = XNCreateSpacesMenuItem();
+  NSMenu* spaces = spacesItem.submenu;
+  Check([spacesItem.title isEqualToString:@"Spaces"] && spaces.numberOfItems >= 11,
+        @"Spaces menu: new, rename, next / previous, select 1...9");
+  struct {
+    NSString* title;
+    SEL action;
+    NSString* key;
+    NSEventModifierFlags mask;
+  } const kItems[] = {
+      {@"New Space…", @selector(newSpace:), @"n", kCmd | kCtrl},
+      {@"Rename Space…", @selector(renameSpace:), @"", kCmd},
+      {@"Next Space", @selector(selectNextSpace:),
+       [NSString stringWithFormat:@"%C", (unichar)NSRightArrowFunctionKey], kCmd | kCtrl},
+      {@"Previous Space", @selector(selectPreviousSpace:),
+       [NSString stringWithFormat:@"%C", (unichar)NSLeftArrowFunctionKey], kCmd | kCtrl},
+      {@"Select Space 1", @selector(selectSpaceByNumber:), @"1", kCtrl},
+      {@"Select Space 9", @selector(selectSpaceByNumber:), @"9", kCtrl},
+  };
+  for (const auto& x : kItems) {
+    NSInteger i = [spaces indexOfItemWithTitle:x.title];
+    NSMenuItem* item = i >= 0 ? [spaces itemAtIndex:i] : nil;
+    Check(item && item.action == x.action && !item.target &&
+              [item.keyEquivalent isEqualToString:x.key] &&
+              (item.keyEquivalentModifierMask & kMask) == x.mask,
+          [NSString stringWithFormat:@"Spaces > %@: action and key equivalent", x.title]);
+  }
+  NSMenuItem* sidebarItem = XNCreateToggleSidebarMenuItem();
+  Check(sidebarItem.action == @selector(toggleSidebar:) &&
+            [sidebarItem.keyEquivalent isEqualToString:@"s"] &&
+            (sidebarItem.keyEquivalentModifierMask & kMask) == (kCmd | kCtrl),
+        @"Toggle Sidebar: Ctrl+Cmd+S");
+  NSMenuItem* archivedItem = XNCreateRecentlyArchivedMenuItem();
+  Check(archivedItem.submenu && archivedItem.submenu.delegate,
+        @"Recently Archived: lazily filled submenu");
+  NSMenuItem* archiveTab = XNCreateArchiveTabMenuItem();
+  Check(archiveTab.action == @selector(archiveTab:), @"Archive Tab item");
+
+  // The standalone main menu uses the same items.
+  NSMenu* bar = XNCreateMainMenu(@"Xenon");
+  NSArray<NSString*>* titles = [bar.itemArray valueForKey:@"title"];
+  Check([titles containsObject:@"Spaces"] && [titles containsObject:@"View"] &&
+            [titles containsObject:@"History"] && [titles containsObject:@"Tab"],
+        @"main menu: Spaces, View, History, Tab");
+  // No clashes between key equivalents within the bar.
+  NSMutableSet<NSString*>* seen = [NSMutableSet set];
+  NSString* clash = nil;
+  for (NSMenuItem* top in bar.itemArray) {
+    for (NSMenuItem* item in top.submenu.itemArray) {
+      if (!item.keyEquivalent.length || item.isAlternate) continue;
+      NSString* sig = [NSString stringWithFormat:@"%@/%lu", item.keyEquivalent,
+                                                 (unsigned long)(item.keyEquivalentModifierMask & kMask)];
+      if ([seen containsObject:sig]) clash = item.title;
+      [seen addObject:sig];
+    }
+  }
+  Check(clash == nil, [NSString stringWithFormat:@"no duplicate key equivalents (%@)", clash]);
+
+  // Validation and actions on a real controller.
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSMenuItem* (^item)(NSString*) = ^NSMenuItem*(NSString* title) {
+    NSInteger i = [spaces indexOfItemWithTitle:title];
+    return i >= 0 ? [spaces itemAtIndex:i] : nil;
+  };
+  NSUInteger count = model.spaces.count;
+  NSMenuItem* last = item([NSString stringWithFormat:@"Select Space %lu", (unsigned long)count]);
+  NSMenuItem* beyond = item([NSString stringWithFormat:@"Select Space %lu", (unsigned long)count + 1]);
+  Check([(id<NSMenuItemValidation>)c validateMenuItem:last] && ![(id<NSMenuItemValidation>)c validateMenuItem:beyond] && beyond.hidden,
+        @"Select Space n: enabled for existing spaces, hidden / disabled beyond");
+  [model selectSpaceAtIndex:0];
+  Spin(0.3);
+  Check(![(id<NSMenuItemValidation>)c validateMenuItem:item(@"Previous Space")] &&
+            [(id<NSMenuItemValidation>)c validateMenuItem:item(@"Next Space")],
+        @"Previous Space disabled on the first space, Next enabled");
+  NSMenuItem* next = item(@"Next Space");
+  [NSApp sendAction:next.action to:c from:next];
+  Spin(0.9);
+  Check(model.currentSpaceIndex == 1, @"Next Space switches to space 2");
+  NSMenuItem* select1 = item(@"Select Space 1");
+  [NSApp sendAction:select1.action to:c from:select1];
+  Spin(0.9);
+  Check(model.currentSpaceIndex == 0, @"Select Space 1 switches back");
+  Check([(id<NSMenuItemValidation>)c validateMenuItem:item(@"New Space…")] &&
+            [(id<NSMenuItemValidation>)c validateMenuItem:item(@"Rename Space…")],
+        @"New / Rename Space enabled");
+  [model renameSpace:model.currentSpace to:@"  Focus  "];
+  Check([model.currentSpace.name isEqualToString:@"Focus"], @"rename trims the name");
+  [model renameSpace:model.currentSpace to:@"  "];
+  Check([model.currentSpace.name isEqualToString:@"Focus"], @"a blank name is ignored");
+
+  // Archive Tab: enabled for a normal tab, not for a pinned one.
+  XNTab* tab = nil;
+  for (XNTab* t in model.currentSpace.tabs) {
+    if (!t.pinned && !t.isNewTabPage) {
+      tab = t;
+      break;
+    }
+  }
+  if (tab) {
+    [model selectTab:tab];
+    Spin(0.2);
+    NSUInteger archivedBefore = model.archivedTabs.count;
+    Check([(id<NSMenuItemValidation>)c validateMenuItem:archiveTab], @"Archive Tab enabled for a normal tab");
+    [NSApp sendAction:archiveTab.action to:c from:archiveTab];
+    Spin(0.2);
+    Check(model.archivedTabs.count == archivedBefore + 1 &&
+              ![model.currentSpace.tabs containsObject:tab],
+          @"Archive Tab moves the tab to Recently Archived");
+    NSMenu* archivedMenu = [[NSMenu alloc] init];
+    [c populateArchivedTabsMenu:archivedMenu];
+    Check(archivedMenu.numberOfItems >= 1 &&
+              [archivedMenu itemAtIndex:0].action == @selector(reopenArchivedTab:),
+          @"Recently Archived lists it");
+  }
+  for (XNTab* t in model.currentSpace.tabs) {
+    if (t.pinned) {
+      [model selectTab:t];
+      Spin(0.2);
+      Check(![(id<NSMenuItemValidation>)c validateMenuItem:archiveTab], @"Archive Tab disabled for a pinned tab");
+      NSMenuItem* pin = [[NSMenuItem alloc] initWithTitle:@"Pin Tab"
+                                                   action:@selector(togglePinTab:)
+                                            keyEquivalent:@""];
+      Check([(id<NSMenuItemValidation>)c validateMenuItem:pin] && [pin.title isEqualToString:@"Unpin Tab"],
+            @"Pin / Unpin Tab follows the tab");
+      [NSApp sendAction:pin.action to:c from:pin];
+      Spin(0.2);
+      Check(!t.pinned, @"Unpin Tab unpins");
+      break;
+    }
+  }
+  Dispose(c);
+}
+
 void TestHoverAfterScroll(void) {
   Note(@"scenario: hover after scroll");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
@@ -4058,6 +4201,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestCommandBar);
   XN_RUN(TestNewSpaceForm);
   XN_RUN(TestGearMenu);
+  XN_RUN(TestSpacesMenu);
   XN_RUN(TestHoverAfterScroll);
   XN_RUN(TestFadingAndSwitcher);
   XN_RUN(TestArchive);

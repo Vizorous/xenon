@@ -16,6 +16,7 @@ assert(is_mac && enable_xenon_ui)
 # The XenonUI feature alone (//base only): the session service hook uses it.
 source_set("feature") {
   sources = [
+    "xenon_anchor_hooks.h",
     "xenon_feature.cc",
     "xenon_feature.h",
   ]

@@ -1,7 +1,7 @@
 Index: src/chrome/browser/ui/BUILD.gn
 ===================================================================
---- src.orig/chrome/browser/ui/BUILD.gn	2026-11-11 02:30:35.283752000 -0500
-+++ src/chrome/browser/ui/BUILD.gn	2026-11-11 02:30:52.290768100 -0500
+--- src.orig/chrome/browser/ui/BUILD.gn	2026-11-12 01:46:32.916665000 -0500
++++ src/chrome/browser/ui/BUILD.gn	2026-11-12 01:46:33.906639307 -0500
 @@ -678,6 +678,7 @@
      sources = [ "browser_command_controller.cc" ]
      public_deps = [ ":browser_command_controller" ]
@@ -12,8 +12,8 @@ Index: src/chrome/browser/ui/BUILD.gn
        ":browser_commands",
 Index: src/chrome/browser/ui/browser_command_controller.cc
 ===================================================================
---- src.orig/chrome/browser/ui/browser_command_controller.cc	2026-11-11 02:30:35.283869000 -0500
-+++ src/chrome/browser/ui/browser_command_controller.cc	2026-11-11 02:30:52.292231944 -0500
+--- src.orig/chrome/browser/ui/browser_command_controller.cc	2026-11-12 01:46:32.916754000 -0500
++++ src/chrome/browser/ui/browser_command_controller.cc	2026-11-12 01:46:33.907785898 -0500
 @@ -205,6 +205,12 @@
  #include "chrome/browser/ui/signin/signin_view_controller.h"
  #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
@@ -44,8 +44,8 @@ Index: src/chrome/browser/ui/browser_command_controller.cc
    switch (id) {
 Index: src/chrome/browser/ui/views/frame/BUILD.gn
 ===================================================================
---- src.orig/chrome/browser/ui/views/frame/BUILD.gn	2026-11-11 02:30:35.283941000 -0500
-+++ src/chrome/browser/ui/views/frame/BUILD.gn	2026-11-11 02:30:52.293348369 -0500
+--- src.orig/chrome/browser/ui/views/frame/BUILD.gn	2026-11-12 01:46:32.916811000 -0500
++++ src/chrome/browser/ui/views/frame/BUILD.gn	2026-11-12 01:46:33.908677655 -0500
 @@ -2993,6 +2993,7 @@
      ":browser_view_tabbed_layout_impl",
      ":multi_contents_view",
@@ -64,8 +64,8 @@ Index: src/chrome/browser/ui/views/frame/BUILD.gn
      ":contents_separator",
 Index: src/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
 ===================================================================
---- src.orig/chrome/browser/ui/views/frame/layout/browser_view_layout.cc	2026-11-11 02:30:35.284077000 -0500
-+++ src/chrome/browser/ui/views/frame/layout/browser_view_layout.cc	2026-11-11 02:30:52.294071082 -0500
+--- src.orig/chrome/browser/ui/views/frame/layout/browser_view_layout.cc	2026-11-12 01:46:32.916956000 -0500
++++ src/chrome/browser/ui/views/frame/layout/browser_view_layout.cc	2026-11-12 01:46:33.909260326 -0500
 @@ -24,6 +24,12 @@
  #include "ui/views/widget/widget.h"
  #include "ui/views/widget/widget_observer.h"
@@ -95,8 +95,8 @@ Index: src/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
        case BrowserWindowInterface::Type::TYPE_APP:
 Index: src/chrome/browser/ui/views/frame/multi_contents_view.cc
 ===================================================================
---- src.orig/chrome/browser/ui/views/frame/multi_contents_view.cc	2026-11-11 02:30:35.284011000 -0500
-+++ src/chrome/browser/ui/views/frame/multi_contents_view.cc	2026-11-11 02:30:52.294886797 -0500
+--- src.orig/chrome/browser/ui/views/frame/multi_contents_view.cc	2026-11-12 01:46:32.916884000 -0500
++++ src/chrome/browser/ui/views/frame/multi_contents_view.cc	2026-11-12 01:46:33.909941497 -0500
 @@ -56,6 +56,12 @@
  #include "chrome/browser/ui/fullscreen_util_mac.h"
  #endif
@@ -126,8 +126,8 @@ Index: src/chrome/browser/ui/views/frame/multi_contents_view.cc
        fullscreen_utils::IsInContentFullscreen(browser_view_->browser());
 Index: src/chrome/browser/sessions/BUILD.gn
 ===================================================================
---- src.orig/chrome/browser/sessions/BUILD.gn	2026-11-11 02:30:35.284141000 -0500
-+++ src/chrome/browser/sessions/BUILD.gn	2026-11-11 02:30:52.295494634 -0500
+--- src.orig/chrome/browser/sessions/BUILD.gn	2026-11-12 01:46:32.917025000 -0500
++++ src/chrome/browser/sessions/BUILD.gn	2026-11-12 01:46:33.910422126 -0500
 @@ -138,6 +138,7 @@
      ]
  
@@ -138,8 +138,8 @@ Index: src/chrome/browser/sessions/BUILD.gn
        "//chrome/browser/devtools",
 Index: src/chrome/browser/sessions/session_service.cc
 ===================================================================
---- src.orig/chrome/browser/sessions/session_service.cc	2026-11-11 02:30:35.284199000 -0500
-+++ src/chrome/browser/sessions/session_service.cc	2026-11-11 02:30:52.296347641 -0500
+--- src.orig/chrome/browser/sessions/session_service.cc	2026-11-12 01:46:32.917087000 -0500
++++ src/chrome/browser/sessions/session_service.cc	2026-11-12 01:46:33.911035630 -0500
 @@ -43,6 +43,10 @@
  #include "chrome/browser/ui/browser_window.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -165,3 +165,138 @@ Index: src/chrome/browser/sessions/session_service.cc
    // TYPE_APP and TYPE_APP_POPUP are handled by app_session_service.
    return IsRelevantWindowType(window_type);
  }
+Index: src/chrome/browser/ui/views/BUILD.gn
+===================================================================
+--- src.orig/chrome/browser/ui/views/BUILD.gn	2026-11-12 02:20:28.792892212 -0500
++++ src/chrome/browser/ui/views/BUILD.gn	2026-11-12 02:20:28.892798815 -0500
+@@ -100,6 +100,7 @@
+     "//chrome/browser:browser_public_dependencies",
+   ]
+   deps = [
++    "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+     "//base",
+     "//build:buildflag_header_h",
+     "//chrome/browser/ui:browser_element_identifiers",
+Index: src/chrome/browser/ui/views/bubble_anchor_util_views.cc
+===================================================================
+--- src.orig/chrome/browser/ui/views/bubble_anchor_util_views.cc	2026-11-02 18:22:33.000000000 -0500
++++ src/chrome/browser/ui/views/bubble_anchor_util_views.cc	2026-11-12 01:51:11.357617450 -0500
+@@ -28,6 +28,12 @@
+ #include "ui/views/bubble/bubble_border.h"
+ #include "ui/views/interaction/element_tracker_views.h"
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h"
++#endif
++
+ // This file contains the bubble_anchor_util implementation for a Views
+ // browser window (BrowserView).
+ 
+@@ -36,6 +42,18 @@
+ AnchorConfiguration GetPageInfoAnchorConfiguration(
+     BrowserWindowInterface* browser,
+     Anchor anchor) {
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: Chromium's location bar and toolbar are hidden; page info,
++  // permission, zoom... bubbles anchor at Xenon's lock / toolbar strip.
++  if (views::View* xenon_anchor = xenon::BubbleAnchorView(
++          browser, anchor == Anchor::kAppMenuButton
++                       ? xenon::BubbleAnchorKind::kAppMenu
++                       : xenon::BubbleAnchorKind::kLocation)) {
++    return {views::BubbleAnchor(xenon_anchor), std::nullopt,
++            anchor == Anchor::kAppMenuButton ? views::BubbleBorder::TOP_RIGHT
++                                             : views::BubbleBorder::TOP_LEFT};
++  }
++#endif
+   BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
+   auto* location_bar_view =
+       browser_view ? browser_view->GetLocationBarView() : nullptr;
+Index: src/chrome/browser/ui/views/extensions/BUILD.gn
+===================================================================
+--- src.orig/chrome/browser/ui/views/extensions/BUILD.gn	2026-11-12 02:20:29.044276232 -0500
++++ src/chrome/browser/ui/views/extensions/BUILD.gn	2026-11-12 02:20:29.127108745 -0500
+@@ -910,6 +910,7 @@
+   public = [ "extensions_toolbar_desktop.h" ]
+   sources = [ "extensions_toolbar_desktop.cc" ]
+   public_deps = [
++    "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+     ":extensions_container_views",
+     ":extensions_request_access_button",
+     "//base",
+Index: src/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
+===================================================================
+--- src.orig/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc	2026-11-08 06:52:46.007252793 -0500
++++ src/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc	2026-11-12 01:51:11.358381206 -0500
+@@ -71,6 +71,12 @@
+ #include "ui/views/widget/widget.h"
+ #include "ui/views/widget/widget_observer.h"
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h"
++#endif
++
+ namespace {
+ 
+ class IphWidgetActivationObserver : public views::WidgetObserver {
+@@ -1281,6 +1287,14 @@
+ 
+ views::BubbleAnchor ExtensionsToolbarDesktop::GetReferenceButtonForPopup(
+     const extensions::ExtensionId& action_id) {
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: this toolbar is hidden; a shortcut-triggered popup anchors at the
++  // action's button in Xenon's toolbar strip.
++  if (views::View* xenon_anchor =
++          xenon::ExtensionPopupAnchorView(browser_, action_id)) {
++    return views::BubbleAnchor(xenon_anchor);
++  }
++#endif
+   ToolbarActionView* view = GetViewForId(action_id);
+   return view ? view->GetReferenceButtonForPopup()
+               : GetExtensionsButtonAnchor();
+Index: src/chrome/browser/ui/views/location_bar/BUILD.gn
+===================================================================
+--- src.orig/chrome/browser/ui/views/location_bar/BUILD.gn	2026-11-12 02:20:28.927747125 -0500
++++ src/chrome/browser/ui/views/location_bar/BUILD.gn	2026-11-12 02:20:29.008055744 -0500
+@@ -71,6 +71,7 @@
+   sources = []
+   public = []
+   deps = [
++    "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+     ":icon_label_bubble",
+     ":location_bar",
+     "//chrome/browser:defaults",
+Index: src/chrome/browser/ui/views/location_bar/zoom_bubble_manager_views.cc
+===================================================================
+--- src.orig/chrome/browser/ui/views/location_bar/zoom_bubble_manager_views.cc	2026-11-02 18:22:33.000000000 -0500
++++ src/chrome/browser/ui/views/location_bar/zoom_bubble_manager_views.cc	2026-11-12 01:51:11.357961369 -0500
+@@ -18,6 +18,12 @@
+ #include "chrome/browser/ui/fullscreen_util_mac.h"
+ #endif
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h"
++#endif
++
+ ZoomBubbleManagerViews::ZoomBubbleManagerViews(BrowserView* browser_view)
+     : browser_view_(browser_view) {}
+ 
+@@ -31,6 +37,13 @@
+     return views::BubbleAnchor();
+   }
+ #endif
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: the zoom page action is hidden; anchor at Xenon's lock.
++  if (views::View* xenon_anchor = xenon::BubbleAnchorView(
++          browser_view_->browser(), xenon::BubbleAnchorKind::kLocation)) {
++    return views::BubbleAnchor(xenon_anchor);
++  }
++#endif
+   auto* immersive_mode_controller =
+       ImmersiveModeController::From(browser_view_->browser());
+ 

@@ -459,6 +459,29 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   [self notify];
 }
 
+- (void)archiveTab:(XNTab*)tab {
+  if (tab.pinned || tab.isFavorite) {
+    return;
+  }
+  for (XNSpace* space in _spaces) {
+    NSUInteger index = [space.tabs indexOfObjectIdenticalTo:tab];
+    if (index == NSNotFound) {
+      continue;
+    }
+    [space.tabs removeObjectAtIndex:index];
+    NSInteger count = space.tabs.count;
+    if (count == 0) {
+      space.activeIndex = -1;
+    } else if (space.activeIndex > (NSInteger)index ||
+               space.activeIndex >= count) {
+      space.activeIndex = MIN(MAX(space.activeIndex - 1, 0), count - 1);
+    }
+    [_archivedTabs insertObject:tab atIndex:0];
+    [self notify];
+    return;
+  }
+}
+
 - (void)restoreArchivedTabAtIndex:(NSInteger)index {
   if (index < 0 || index >= (NSInteger)_archivedTabs.count) {
     return;
@@ -546,6 +569,16 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   [_spaces addObject:space];
   _currentSpaceIndex = _spaces.count - 1;
   [self addNewTabWithURL:nil];
+}
+
+- (void)renameSpace:(XNSpace*)space to:(NSString*)name {
+  NSString* trimmed =
+      [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  if (trimmed.length == 0 || ![_spaces containsObject:space]) {
+    return;
+  }
+  space.name = trimmed;
+  [self notify];
 }
 
 #pragma mark Tabs

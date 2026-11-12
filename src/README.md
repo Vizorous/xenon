@@ -131,7 +131,7 @@ Run `pkill -x Xenon` before running anything.
   direction (no spring-back, except at the first/last space) with a critically
   damped spring; horizontal mouse scrolls switch one space per burst (150ms
   debounce after the animation); the footer
-  emojis cross-fade live. Emoji clicks, next/previous space (⌘⌥←/→) and
+  emojis cross-fade live. Emoji clicks, next/previous space (⌃⌘←/→) and
   ⌃1…⌃9 animate the same way. Scroll events are offered to the sidebar by
   `XNBrowserWindow.sendEvent:` (axis locks on the first ~3pt; momentum is
   ignored; the vertical wheel still scrolls the list).
@@ -385,7 +385,12 @@ Self-test scenarios (fixtures `xn-popup.html` / `xn-app.html` served from
     $S --xenon-selftest=fullscreen --disable-features=...same...
     $S --xenon-selftest=app --app=http://127.0.0.1:8765/xn-app.html
 
-`windows`: Cmd+1...9 / Ctrl+Tab with a hidden favorite page; incognito and
+`windows`: Cmd+1...9 / Ctrl+Tab with a hidden favorite page; keyboard shortcuts
+through `-[NSWindow performKeyEquivalent:]` (Ctrl+Tab, Cmd+Opt+arrows,
+Cmd+Shift+[ ], Cmd+D, Cmd+Shift+A, ...), Xenon's menu items in Chromium's
+menu bar, bubble anchors (page info, permission, zoom bubble, dialog top) and
+extension commands with an unpacked test extension (`_execute_action` popup
+anchored in Xenon's toolbar, named command; also in the default run); incognito and
 guest (private look, one space, no favorites, `Xenon State` byte-identical
 before / after); `window.open` popup (no Xenon, renders, a link from it lands
 in the current space, closes cleanly); undocked DevTools and document PiP (no
@@ -563,6 +568,70 @@ Tab, tile drag reorder, Remove from Favorites. The standalone suite covers
 the same UI against the mock (`TestFavoritesEditing`: wrap, drop index,
 empty drop zone, full at 12).
 
+### Keyboard shortcuts and menu bar
+
+Chromium's key equivalents arrive at the (still Chromium-owned) window,
+`ChromeCommandDispatcherDelegate` maps them to `IDC_*` commands and
+`BrowserCommandController::HandleCommandWithDisposition` forwards to
+`XenonWindow::HandleCommand` first (hook above), so a command that would act
+on the hidden tab strip is redirected to the sidebar. Standard Chromium
+meaning is kept unless Xenon needs the key.
+
+| Keys | Chromium command | Under Xenon |
+|---|---|---|
+| ⌘T | `IDC_NEW_TAB` | command bar (new tab) |
+| ⌘L, Open Location | `IDC_FOCUS_LOCATION`, `IDC_FOCUS_SEARCH` | command bar (current tab) |
+| ⌘W | `IDC_CLOSE_TAB` | closes the sidebar tab (or dismisses the bar) |
+| ⌃Tab / ⌃⇧Tab, Tab > Select Next / Previous Tab | `IDC_CYCLE_TO_NEXT_TAB` / `PREV` | next / previous tab of the **current space** (sidebar order, wraps; hidden favorite pages never count). MRU cycling is not offered |
+| ⌘⇧] / ⌘⇧[, ⌃PgDn / ⌃PgUp, ⌘⌥→ / ⌘⌥← | `IDC_SELECT_NEXT_TAB` / `PREVIOUS` | same (⌘⌥← / → stay Chromium's tab keys, so spaces use ⌃⌘←/→) |
+| ⌘1...8, ⌘9 | `IDC_SELECT_TAB_n`, `IDC_SELECT_LAST_TAB` | n-th / last tab of the current space in sidebar order |
+| ⌃⇧PgDn / ⌃⇧PgUp, Tab > Move... | `IDC_MOVE_TAB_NEXT` / `PREVIOUS` | moves the tab one place in the sidebar (within its pinned / unpinned section) |
+| ⌘D, Bookmarks > Bookmark This Tab | `IDC_BOOKMARK_THIS_TAB` | toggles the toolbar star (no Chromium bubble) |
+| ⌘⇧A, Tab > Search Tabs | `IDC_TAB_SEARCH` | command bar (it lists the open tabs) |
+| Tab > Pin Tab | `IDC_WINDOW_PIN_TAB` | pins / unpins the sidebar tab |
+| Tab > New Tab to the Right | `IDC_NEW_TAB_TO_RIGHT` | command bar |
+| Tab > Close Other Tabs / Close Tabs to the Right | `IDC_WINDOW_CLOSE_OTHER_TABS` / `..._TO_RIGHT` | this space's tabs only (never other spaces or favorites) |
+| ⌘⌥L (and Downloads) | `IDC_SHOW_DOWNLOADS` | Xenon's downloads popover |
+| tab group keys, ⌘⇧L (zen), ⌘⇧M (avatar) | `IDC_*GROUP*`, `IDC_TOGGLE_ZEN_MODE_TOP_CHROME_PIN`, `IDC_SHOW_AVATAR_MENU` | swallowed (their UI is the hidden Chromium chrome) |
+| ⌘N, ⌘⇧N, ⌘⌥N | new window, incognito, split tab | Chromium's |
+| ⌘, | `IDC_OPTIONS` | `chrome://settings` (Xenon's Settings window: gear menu) |
+| ⌃⌘S | Xenon | toggle sidebar (also View menu) |
+| ⌃1...⌃9 | Xenon | select space n |
+| ⌃⌘→ / ⌃⌘← | Xenon | next / previous space |
+| ⌃⌘N | Xenon | new space (⌘⇧N is incognito) |
+
+Menu bar: `XenonWindow` installs Xenon's items into Chromium's main menu once
+(`InstallMainMenuItems`, first window): a **Spaces** menu after Tab (New
+Space, Rename Space, Next / Previous Space, Select Space 1...9; items past the
+number of spaces hide), **Toggle Sidebar** at the top of View, **Recently
+Archived** (lazily filled submenu) after Forward in History and **Archive
+Tab** at the end of Tab. Pin Tab, Copy URL, Open Location, New Tab and Search
+Tabs are Chromium's items and are not duplicated (their commands are hooked
+instead). All Xenon items are nil-targeted: the window controller sits in the
+responder chain of the Chromium window, answers the actions and
+`validateMenuItem:` (disabled when no Xenon window is key, in private windows
+for spaces, `Archive Tab` for pinned / favorite / new-tab pages). The Recently
+Archived item carries the tag of Forward because `HistoryMenuBridge`
+asserts on unknown History item tags. The standalone app's main menu uses the
+same builders (`XNCreateSpacesMenuItem()` etc., `xn_commands.h`).
+
+Extension commands: named `chrome.commands` register on the BrowserView's
+FocusManager (`ExtensionKeybindingRegistryViews`, no UI) and work unchanged.
+`_execute_action` stays registered by Chromium's hidden extensions toolbar,
+whose popup anchor is redirected (hook above) to the action's button in
+Xenon's strip (the puzzle button when unpinned). Xenon's own view-model
+delegates keep `RegisterCommand()` empty: a second registration of the same
+accelerator would race with the hidden one (only one high-priority handler
+per accelerator).
+
+Bubble anchors: Chromium bubbles anchored to the hidden location bar /
+toolbar use a zero-size views anchor whose bounds are asked from the Xenon
+toolbar whenever the bubble positions itself (so they follow the window):
+the lock icon for page info, permission prompts and zoom, the downloads button
+for app-menu style bubbles. Native sheets and constrained dialogs hang from
+the strip's bottom: `XenonBrowserViewLayout` reports the strip as the hidden
+toolbar's bounds (`GetDialogTop`).
+
 ### Hooks (patches/xenon/xenon-chromium-hooks.patch)
 
 Everything else is new files in xenon-ui.patch. Each hook is guarded by
@@ -576,6 +645,12 @@ Everything else is new files in xenon-ui.patch. Each hook is guarded by
 | `chrome/browser/ui/views/frame/multi_contents_view.cc` (`ShouldUseRoundedFrame`) + include, `BUILD.gn` (`multi_contents_view_impl`) dep | returns false when `xenon::OwnsContentsFrame()` | Helium's rounded frame rounds the page's top corners and adds a margin / ring; Xenon frames the page itself (square top under the strip) | low: top of a function |
 | `chrome/browser/ui/BUILD.gn:681` (`browser_command_controller_impl`) | same dep | same | low |
 | `chrome/browser/sessions/session_service.cc` (`SessionService::ShouldRestoreWindowOfType`) + include, `chrome/browser/sessions/BUILD.gn` (`impl`) dep on `:feature_hooks` | returns false for `TYPE_NORMAL` when `xenon::OwnsNormalWindowSessions()` | Xenon State is the only source of normal windows' tabs: Chromium neither records nor restores them (no double restore); popups / apps untouched | low: top of a one-line function; `:feature_hooks` is buildflag + a //base-only target, so no GN cycle |
+| `chrome/browser/ui/views/bubble_anchor_util_views.cc` (`GetPageInfoAnchorConfiguration`) + include, `views/BUILD.gn` (`bubble_anchor_util_views_impl`) dep on `:feature_hooks` | returns `xenon::BubbleAnchorView()` when non-null | page info, permission prompts, file-system / chooser / safety-tip bubbles anchor at the hidden location bar (window top-left corner); now at Xenon's lock icon (app-menu style bubbles: Xenon's downloads button) | low: top of a function |
+| `chrome/browser/ui/views/location_bar/zoom_bubble_manager_views.cc` (`GetZoomBubbleAnchor`) + include, `location_bar/BUILD.gn` (`impl`) dep | same | the zoom bubble anchors at the (hidden) zoom page action | low |
+| `chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc` (`GetReferenceButtonForPopup`) + include, `extensions/BUILD.gn` (`extensions_toolbar_desktop`) dep | returns `xenon::ExtensionPopupAnchorView()` when non-null | a popup opened by a keyboard shortcut (`_execute_action`) goes through Chromium's hidden toolbar delegate (the shortcut stays registered there); it anchors at the action's Xenon button (the puzzle button if unpinned) | low |
+
+`xenon_anchor_hooks.h` (declarations only, in the light `:feature` target) holds the two anchor hooks so these low-level targets depend on
+`:feature_hooks` only.
 
 `:hooks` is a group: the buildflag header, plus the bridge when enabled. The
 bridge only depends on targets the hooked targets already depend on, so the
