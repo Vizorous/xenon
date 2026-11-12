@@ -4827,6 +4827,84 @@ void TestCustomizeButton(void) {
   }
 }
 
+void TestCustomizeSpaceColor(void) {
+  Note(@"scenario: customize space colour");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Layout(w);
+  XNSpace* space = model.currentSpace;
+  Check(space.colorIndex == 0, @"space starts with no colour");
+  [(NSButton*)c.sidebar.customizeButton performClick:nil];
+  Spin(0.3);
+  NSMutableArray* forms = [NSMutableArray array];
+  Check(w.attachedSheet != nil, @"customize sheet open");
+  Collect(w.attachedSheet.contentView, XNCustomizeSpaceForm.class, forms);
+  XNCustomizeSpaceForm* form = forms.firstObject;
+  Check(form != nil && form.swatches.count == (NSUInteger)XNSpaceColorCount() + 1,
+        @"sheet has name/emoji/swatches form");
+  if (form) {
+    Check([form.nameField.stringValue isEqualToString:space.name],
+          @"name field prefilled");
+    [form.swatches[3] performClick:nil];
+    Spin(0.3);
+    Check(space.colorIndex == 3 && form.selectedColorIndex == 3,
+          @"picking a swatch changes the model colour live");
+    NSMutableArray* items = [NSMutableArray array];
+    Collect(c.sidebar, NSClassFromString(@"XNSpaceItemView"), items);
+    BOOL tinted = NO;
+    for (NSView* item in items) {
+      NSColor* col = [item valueForKey:@"dotColor"];
+      NSColor* want = XNSpaceColorForIndex(3);
+      NSColor* a = [col colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      NSColor* b = [want colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      if (a && fabs(a.redComponent - b.redComponent) < 0.01 &&
+          fabs(a.greenComponent - b.greenComponent) < 0.01) {
+        tinted = YES;
+      }
+    }
+    Check(tinted, @"sidebar space dot uses the picked colour");
+    NSMutableArray* labels = [NSMutableArray array];
+    Collect(c.sidebar.spaceHeader, NSTextField.class, labels);
+    BOOL headerTinted = NO;
+    for (NSTextField* l in labels) {
+      if ([l.stringValue isEqualToString:space.name] &&
+          [l.textColor isEqual:XNSpaceColorForIndex(3)]) {
+        headerTinted = YES;
+      }
+    }
+    Check(headerTinted, @"space header name tinted");
+    form.nameField.stringValue = @"Custom";
+    form.emojiField.stringValue = @"🎯";
+    [w endSheet:w.attachedSheet returnCode:NSAlertFirstButtonReturn];
+    Spin(0.3);
+    Check([space.name isEqualToString:@"Custom"] &&
+              [space.emoji isEqualToString:@"🎯"] && space.colorIndex == 3,
+          @"Save applies name, emoji and colour");
+  }
+  [(NSButton*)c.sidebar.customizeButton performClick:nil];
+  Spin(0.3);
+  forms = [NSMutableArray array];
+  Collect(w.attachedSheet.contentView, XNCustomizeSpaceForm.class, forms);
+  form = forms.firstObject;
+  if (form) {
+    [form.swatches[5] performClick:nil];
+    Check(space.colorIndex == 5, @"second pick applies live");
+    [w endSheet:w.attachedSheet returnCode:NSAlertSecondButtonReturn];
+    Spin(0.3);
+    Check(space.colorIndex == 3, @"Cancel reverts the colour");
+  }
+  [model customizeSpace:space name:@"x" emoji:@"" colorIndex:99];
+  Check(space.colorIndex == 0, @"out-of-range colour clamps to none");
+
+  XNBrowserWindowController* pc = MakeBrowser([XNBrowserModel privateModel]);
+  Layout(pc.window);
+  Check(pc.sidebar.customizeButton.hidden,
+        @"private window hides the Customize button");
+  Dispose(pc);
+  Dispose(c);
+}
+
 void TestPermissionPrompt(void) {
   Note(@"scenario: permission prompt");
   XNBrowserWindowController* c = MakeBrowser([XNBrowserModel sampleModel]);
@@ -4975,6 +5053,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestNoNeedlessRedrawOrLayout);
   XN_RUN(TestFindBar);
   XN_RUN(TestCustomizeButton);
+  XN_RUN(TestCustomizeSpaceColor);
   XN_RUN(TestPermissionPrompt);
 #undef XN_RUN
   printf("# %d assertions, %d failed\n", gCount, gFailures);

@@ -456,11 +456,15 @@ BOOL gTestIgnoresOtherApps = NO;
 @implementation XNSpaceItemView {
   NSTextField* _emoji;
   XNBoxView* _dot;
+  NSInteger _colorIndex;
 }
+
+- (NSColor*)dotColor { return _dot.fillColor; }
 
 - (instancetype)initWithSpace:(XNSpace*)space {
   if ((self = [super initWithFrame:NSZeroRect])) {
     self.toolTip = space.name;
+    _colorIndex = space.colorIndex;
     self.pressEffect = YES;
     _emoji = XNLabel(space.emoji, [NSFont systemFontOfSize:kEmojiPointSize],
                      XNTheme.primaryText);
@@ -510,8 +514,13 @@ BOOL gTestIgnoresOtherApps = NO;
 - (void)refresh {
   XNSetHiddenIfChanged(_emoji, _dotMode);
   XNSetHiddenIfChanged(_dot, !_dotMode);
-  _dot.fillColor =
-      _emphasis >= 0.5 ? XNTheme.spaceDotActive : XNTheme.spaceDotInactive;
+  NSColor* accent = XNSpaceColorForIndex(_colorIndex);
+  if (accent) {
+    _dot.fillColor = [accent colorWithAlphaComponent:_emphasis >= 0.5 ? 1 : 0.45];
+  } else {
+    _dot.fillColor =
+        _emphasis >= 0.5 ? XNTheme.spaceDotActive : XNTheme.spaceDotInactive;
+  }
   // Selection is opacity only: the current emoji is opaque, others dimmed.
   CGFloat alpha = kUnselectedEmojiAlpha + (1 - kUnselectedEmojiAlpha) * _emphasis;
   if (_emoji.alphaValue != alpha) {
@@ -548,7 +557,8 @@ BOOL gTestIgnoresOtherApps = NO;
   _selected = selected;
   NSMutableString* signature = [NSMutableString string];
   for (XNSpace* space in spaces) {
-    [signature appendFormat:@"%@\t%@\n", space.emoji, space.name];
+    [signature appendFormat:@"%@\t%@\t%ld\n", space.emoji, space.name,
+                                      (long)space.colorIndex];
   }
   if (![signature isEqualToString:_signature]) {
     _signature = signature;
@@ -982,6 +992,8 @@ BOOL gTestIgnoresOtherApps = NO;
 - (void)configureForSpace:(XNSpace*)space {
   SetTextIfChanged(_emojiLabel, space.emoji);
   SetTextIfChanged(_nameLabel, space.name);
+  NSColor* accent = XNSpaceColorForIndex(space.colorIndex);
+  _nameLabel.textColor = accent ? accent : [XNTheme textWithAlpha:0.58];
   [_chevronView setExpanded:!space.pinnedCollapsed animated:NO];
   self.canExpand = space.pinnedCount > 0;
   [self updateHoverSwapAnimated:NO];

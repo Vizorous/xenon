@@ -151,6 +151,8 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 @property(nonatomic, copy) NSString* name;
 // Single emoji shown in the sidebar space switcher and header.
 @property(nonatomic, copy) NSString* emoji;
+// Accent colour: 0 = none, 1...XNSpaceColorCount() = XNSpaceColorForIndex().
+@property(nonatomic) NSInteger colorIndex;
 @property(nonatomic, readonly) NSMutableArray<XNTab*>* tabs;
 // Number of leading tabs that are pinned.
 @property(nonatomic, readonly) NSInteger pinnedCount;
@@ -158,6 +160,11 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 // Whether the pinned section under the space header is collapsed.
 @property(nonatomic) BOOL pinnedCollapsed;
 @end
+
+// Space accent palette. Index 0 (and any out-of-range index) is "none" (nil).
+NSInteger XNSpaceColorCount(void);
+NSColor* _Nullable XNSpaceColorForIndex(NSInteger index);
+NSString* XNSpaceColorNameForIndex(NSInteger index);
 
 // A visited page, recorded on navigation.
 @interface XNHistoryEntry : NSObject
@@ -238,6 +245,12 @@ NSColor* XNFaviconColorForURL(NSString* url);
 - (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji;
 // Renames |space| (blank names are ignored).
 - (void)renameSpace:(XNSpace*)space to:(NSString*)name;
+// Sets name (blank ignored), emoji (blank ignored) and accent colour index
+// (clamped to 0 = none); persisted by Chromium.
+- (void)customizeSpace:(XNSpace*)space
+                  name:(NSString*)name
+                 emoji:(NSString*)emoji
+            colorIndex:(NSInteger)colorIndex;
 - (void)selectTabAtIndex:(NSInteger)index;
 - (void)selectNextTab;
 - (void)selectPreviousTab;

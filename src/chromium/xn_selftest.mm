@@ -2464,6 +2464,11 @@ void RunPersist1() {
 
   [model addSpaceNamed:@"Work" emoji:@"💼"];
   Spin(0.5);
+  [model customizeSpace:model.currentSpace
+                   name:@"Work"
+                  emoji:@"💼"
+             colorIndex:6];
+  Check(model.currentSpace.colorIndex == 6, @"Work space colour set to 6");
   [model navigateActiveTabTo:PageURL(@"W1", @"mistyrose")];
   WaitFor(^{ return ActiveTitle(strip) == "W1"; }, 10);
   Spin(0.2);
@@ -2537,6 +2542,9 @@ void RunPersist2() {
                                    (unsigned long)model.spaces.count]);
   Check([model.currentSpace.name isEqualToString:@"Work"],
         [NSString stringWithFormat:@"current space Work (%@)", model.currentSpace.name]);
+  Check(work.colorIndex == 6 && home.colorIndex == 0,
+        [NSString stringWithFormat:@"space colours persisted (Home %ld, Work %ld)",
+                                   (long)home.colorIndex, (long)work.colorIndex]);
   std::string fav = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
       kFaviconSwitch);
   NSString* homeSaved = SavedSummary(home);

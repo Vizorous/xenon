@@ -415,6 +415,9 @@ const char kStateUserDataKey[] = "XenonProfileState";
     d.Set("id", static_cast<int>(space.identifier));
     d.Set("name", Str(space.name));
     d.Set("emoji", Str(space.emoji));
+    if (space.colorIndex > 0) {
+      d.Set("color", static_cast<int>(space.colorIndex));
+    }
     d.Set("pinned_collapsed", static_cast<bool>(space.pinnedCollapsed));
     spaces.Append(std::move(d));
   }
@@ -541,6 +544,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
         space.identifier = *sid;
         space.name = NS(d->FindString("name")) ?: @"Space";
         space.emoji = NS(d->FindString("emoji")) ?: @"✨";
+        space.colorIndex = d->FindInt("color").value_or(0);
         space.pinnedCollapsed = d->FindBool("pinned_collapsed").value_or(false);
         [spaces addObject:space];
         maxID = std::max(maxID, space.identifier);

@@ -302,6 +302,93 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
 
 @end
 
+@implementation XNCustomizeSpaceForm {
+  NSString* _defaultEmoji;
+  NSArray<NSButton*>* _swatches;
+}
+
+- (instancetype)initWithSpace:(XNSpace*)space {
+  constexpr CGFloat kNameWidth = 220, kEmojiWidth = 48, kGap = 8, kHeight = 24,
+                    kSwatch = 20, kSwatchGap = 8, kRowGap = 14;
+  self = [super initWithFrame:NSMakeRect(0, 0, kNameWidth + kGap + kEmojiWidth,
+                                         kHeight * 2 + kRowGap)];
+  if (self) {
+    _defaultEmoji = [space.emoji copy];
+    _selectedColorIndex = space.colorIndex;
+    CGFloat top = kHeight + kRowGap;
+    _nameField = [NSTextField textFieldWithString:space.name];
+    _nameField.frame = NSMakeRect(0, top, kNameWidth, kHeight);
+    _emojiField = [NSTextField textFieldWithString:space.emoji];
+    _emojiField.alignment = NSTextAlignmentCenter;
+    _emojiField.font = [NSFont systemFontOfSize:16];
+    _emojiField.toolTip = @"Emoji";
+    _emojiField.frame = NSMakeRect(kNameWidth + kGap, top, kEmojiWidth, kHeight);
+    [self addSubview:_nameField];
+    [self addSubview:_emojiField];
+    NSMutableArray<NSButton*>* swatches = [NSMutableArray array];
+    for (NSInteger i = 0; i <= XNSpaceColorCount(); ++i) {
+      NSButton* b = [[NSButton alloc]
+          initWithFrame:NSMakeRect(i * (kSwatch + kSwatchGap), 2, kSwatch,
+                                   kSwatch)];
+      b.title = @"";
+      b.bordered = NO;
+      b.tag = i;
+      b.toolTip = XNSpaceColorNameForIndex(i);
+      b.accessibilityLabel = [NSString
+          stringWithFormat:@"%@ colour", XNSpaceColorNameForIndex(i)];
+      b.target = self;
+      b.action = @selector(swatchClicked:);
+      b.wantsLayer = YES;
+      b.layer.cornerRadius = kSwatch / 2;
+      NSColor* color = XNSpaceColorForIndex(i);
+      b.layer.backgroundColor = (color ?: NSColor.clearColor).CGColor;
+      if (!color) {
+        b.layer.borderColor = NSColor.tertiaryLabelColor.CGColor;
+      }
+      [self addSubview:b];
+      [swatches addObject:b];
+    }
+    _swatches = swatches;
+    [self updateSelection];
+  }
+  return self;
+}
+
+- (void)updateSelection {
+  for (NSButton* b in _swatches) {
+    BOOL on = b.tag == _selectedColorIndex;
+    if (on) {
+      b.layer.borderWidth = 2.5;
+      b.layer.borderColor = NSColor.labelColor.CGColor;
+    } else {
+      b.layer.borderWidth = b.tag == 0 ? 1 : 0;
+      b.layer.borderColor = NSColor.tertiaryLabelColor.CGColor;
+    }
+  }
+}
+
+- (void)swatchClicked:(NSButton*)sender {
+  self.selectedColorIndex = sender.tag;
+  if (_onColorChanged) {
+    _onColorChanged(sender.tag);
+  }
+}
+
+- (void)setSelectedColorIndex:(NSInteger)index {
+  _selectedColorIndex = index;
+  [self updateSelection];
+}
+
+- (NSString*)resolvedEmoji {
+  NSString* s = _emojiField.stringValue;
+  if (!s.length) {
+    return _defaultEmoji;
+  }
+  return [s substringWithRange:[s rangeOfComposedCharacterSequenceAtIndex:0]];
+}
+
+@end
+
 @implementation XNControlsGalleryWindowController
 
 + (instancetype)sharedController {

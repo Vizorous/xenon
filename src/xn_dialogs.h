@@ -10,6 +10,8 @@
 
 #import <AppKit/AppKit.h>
 
+#import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
+
 NS_ASSUME_NONNULL_BEGIN
 
 // Generic glass dialog bubble: 340pt wide, r=20, 20pt padding, 14pt gap.
@@ -53,6 +55,19 @@ NS_ASSUME_NONNULL_BEGIN
 // Typed name, or the placeholder when empty.
 @property(nonatomic, readonly) NSString* resolvedName;
 // First grapheme cluster of the emoji field, or the default when empty.
+@property(nonatomic, readonly) NSString* resolvedEmoji;
+@end
+
+// Accessory view of the "Customize Space" sheet: name, emoji and a row of
+// accent colour swatches (tag = colour index, 0 = none). Clicking a swatch
+// selects it and calls |onColorChanged| so the window can apply it live.
+@interface XNCustomizeSpaceForm : NSView
+- (instancetype)initWithSpace:(XNSpace*)space;
+@property(nonatomic, readonly) NSTextField* nameField;
+@property(nonatomic, readonly) NSTextField* emojiField;
+@property(nonatomic, readonly) NSArray<NSButton*>* swatches;
+@property(nonatomic) NSInteger selectedColorIndex;
+@property(nonatomic, copy, nullable) void (^onColorChanged)(NSInteger index);
 @property(nonatomic, readonly) NSString* resolvedEmoji;
 @end
 

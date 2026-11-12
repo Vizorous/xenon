@@ -782,7 +782,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     [weakSelf newSpace:nil];
   };
   _sidebar.onCustomizeSpace = ^{
-    [weakSelf renameSpace:nil];
+    [weakSelf customizeCurrentSpace];
   };
   _sidebar.onToggleSidebar = ^{
     [weakSelf toggleSidebar:nil];
@@ -1322,6 +1322,44 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 - (void)searchTabs:(id)sender {
   // The command bar's suggestions include the open tabs; picking one switches.
   [self showCommandBarWithMode:XNCommandBarModeNewTab text:@""];
+}
+
+- (void)customizeCurrentSpace {
+  XNSpace* space = _model.currentSpace;
+  if (!space || self.privateWindow) {
+    return;
+  }
+  NSInteger originalColor = space.colorIndex;
+  NSAlert* alert = [[NSAlert alloc] init];
+  alert.messageText = @"Customize Space";
+  alert.informativeText = @"Change the name, emoji and colour of this space.";
+  [alert addButtonWithTitle:@"Save"];
+  [alert addButtonWithTitle:@"Cancel"];
+  XNCustomizeSpaceForm* form = [[XNCustomizeSpaceForm alloc] initWithSpace:space];
+  alert.accessoryView = form;
+  alert.window.initialFirstResponder = form.nameField;
+  __weak XNBrowserWindowController* weakSelf = self;
+  // The colour applies live; Cancel puts the original back.
+  form.onColorChanged = ^(NSInteger index) {
+    [weakSelf.model customizeSpace:space
+                              name:space.name
+                             emoji:space.emoji
+                        colorIndex:index];
+  };
+  [alert beginSheetModalForWindow:self.window
+                completionHandler:^(NSModalResponse response) {
+                  if (response == NSAlertFirstButtonReturn) {
+                    [weakSelf.model customizeSpace:space
+                                              name:form.nameField.stringValue
+                                             emoji:form.resolvedEmoji
+                                        colorIndex:form.selectedColorIndex];
+                  } else {
+                    [weakSelf.model customizeSpace:space
+                                              name:space.name
+                                             emoji:space.emoji
+                                        colorIndex:originalColor];
+                  }
+                }];
 }
 
 - (void)renameSpace:(id)sender {

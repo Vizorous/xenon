@@ -116,6 +116,35 @@ NSString* XNURLForInput(NSString* input) {
   return NormalizeInput(input);
 }
 
+static const struct {
+  const char* name;
+  CGFloat r, g, b;
+} kSpaceColors[] = {
+    {"Red", 0.96, 0.36, 0.36},    {"Orange", 0.98, 0.60, 0.25},
+    {"Yellow", 0.96, 0.80, 0.28}, {"Green", 0.35, 0.78, 0.48},
+    {"Teal", 0.30, 0.76, 0.76},   {"Blue", 0.33, 0.55, 0.96},
+    {"Purple", 0.62, 0.46, 0.95}, {"Pink", 0.95, 0.46, 0.72},
+};
+
+NSInteger XNSpaceColorCount(void) {
+  return (NSInteger)(sizeof(kSpaceColors) / sizeof(kSpaceColors[0]));
+}
+
+NSColor* XNSpaceColorForIndex(NSInteger index) {
+  if (index < 1 || index > XNSpaceColorCount()) {
+    return nil;
+  }
+  const auto& c = kSpaceColors[index - 1];
+  return [NSColor colorWithSRGBRed:c.r green:c.g blue:c.b alpha:1];
+}
+
+NSString* XNSpaceColorNameForIndex(NSInteger index) {
+  if (index < 1 || index > XNSpaceColorCount()) {
+    return @"None";
+  }
+  return @(kSpaceColors[index - 1].name);
+}
+
 NSColor* XNFaviconColorForURL(NSString* url) {
   return ColorForHost([NSURL URLWithString:url].host ?: url);
 }
@@ -581,6 +610,27 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   [_spaces addObject:space];
   _currentSpaceIndex = _spaces.count - 1;
   [self addNewTabWithURL:nil];
+}
+
+- (void)customizeSpace:(XNSpace*)space
+                  name:(NSString*)name
+                 emoji:(NSString*)emoji
+            colorIndex:(NSInteger)colorIndex {
+  if (![_spaces containsObject:space]) {
+    return;
+  }
+  NSString* trimmed =
+      [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  if (trimmed.length) {
+    space.name = trimmed;
+  }
+  if (emoji.length) {
+    space.emoji = emoji;
+  }
+  space.colorIndex = (colorIndex >= 0 && colorIndex <= XNSpaceColorCount())
+                         ? colorIndex
+                         : 0;
+  [self notify];
 }
 
 - (void)renameSpace:(XNSpace*)space to:(NSString*)name {

@@ -746,6 +746,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     }
     space.name = stored.name;
     space.emoji = stored.emoji;
+    space.colorIndex = stored.colorIndex;
     space.pinnedCollapsed = stored.pinnedCollapsed;
     [list addObject:space];
   }
@@ -1349,6 +1350,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     sig.push_back((uintptr_t)(__bridge void*)space);
     sig.push_back([space.name hash]);
     sig.push_back([space.emoji hash]);
+    sig.push_back((uintptr_t)space.colorIndex);
     sig.push_back((uintptr_t)space.pinnedCollapsed);
     sig.push_back((uintptr_t)space.activeIndex);
     sig.push_back(space.tabs.count);
@@ -1436,9 +1438,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
                                               (long)_currentSpaceID,
                                               _trackedActive.itemID]];
   for (XNSpace* space in _spaces) {
-    [lines addObject:[NSString stringWithFormat:@"space %ld %@ %@ active=%ld coll=%d",
+    [lines addObject:[NSString stringWithFormat:@"space %ld %@ %@ color=%ld active=%ld coll=%d",
                                                 (long)space.identifier, space.name,
                                                 space.emoji,
+                                                (long)space.colorIndex,
                                                 (long)space.activeIndex,
                                                 space.pinnedCollapsed]];
     for (XNTab* t in space.tabs) {
@@ -2207,6 +2210,28 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   _currentSpaceID = space.identifier;
   [self openURL:GURL() inSpace:space.identifier];
   [self incrementalUpdateAndNotify];
+}
+
+- (void)customizeSpace:(XNSpace*)space
+                  name:(NSString*)name
+                 emoji:(NSString*)emoji
+            colorIndex:(NSInteger)colorIndex {
+  XNStoredSpace* stored = [_state spaceWithID:space.identifier];
+  if (!stored || _privateWindow) {
+    return;
+  }
+  NSString* trimmed =
+      [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  if (trimmed.length) {
+    stored.name = trimmed;
+  }
+  if (emoji.length) {
+    stored.emoji = emoji;
+  }
+  stored.colorIndex = (colorIndex >= 0 && colorIndex <= XNSpaceColorCount())
+                          ? colorIndex
+                          : 0;
+  [_state changed];  // Rebuilds every window of the profile.
 }
 
 - (void)renameSpace:(XNSpace*)space to:(NSString*)name {

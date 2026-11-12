@@ -51,6 +51,7 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic) NSInteger identifier;
 @property(nonatomic, copy) NSString* name;
 @property(nonatomic, copy) NSString* emoji;
+@property(nonatomic) NSInteger colorIndex;  // 0 = none.
 @property(nonatomic) BOOL pinnedCollapsed;
 @end
 
