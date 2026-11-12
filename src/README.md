@@ -147,6 +147,27 @@ Run `pkill -x Xenon` before running anything.
   and the copy flies into the slot; Esc or a drop outside the sidebar flies
   it back. `XNBrowserWindow.eventInterceptor` routes the drag's mouse events
   and Esc to the sidebar; peek stays open during a drag.
+- Drag to another window: the source window keeps getting the drag's events
+  (AppKit mouse capture), so the source sidebar hit-tests the pointer in
+  screen coordinates: its own window wins anywhere inside its frame; elsewhere
+  the front-most of the app's windows (`+[NSWindow windowNumbersWithOptions:]`)
+  decides, and another app's window on top refuses. A sidebar there (every
+  `XNSidebarView` registers in a weak table) that is visible under the pointer
+  and whose model accepts (`-canMoveTab:toModel:`: same profile, both normal
+  windows) becomes the target: it shows the lifted copy, the insertion line
+  and its own edge dwell / auto-scroll (pointer fed by the source); the source
+  hides its copy and keeps the ghost. Drop = `-moveTab:toModel:space:index:
+  pinned:` into the target's current space at the gap (never its favorites),
+  the moved tab is active there and the copy lands in its row; refused, Esc
+  or leaving the target = the target's copy fades, the source flies back.
+  Chromium: the item changes owner, a loaded page is
+  `DetachTabAtForInsertion` + `InsertDetachedTabAt(ADD_ACTIVE)` (same
+  WebContents, no window activated; split tabs refused); the source shows a
+  loaded neighbour (or a New Tab page) as on close, and a window whose only
+  tab leaves closes. Private / incognito / guest and cross-profile targets
+  are ignored (no copy, fly back). No tear-off: a drop outside every sidebar
+  flies back (Move Tab to New Window stays in the menu). Tests:
+  `TestTabDragAcrossWindows` (standalone), `--xenon-selftest=crosswindow`.
 
 - Layout: 4pt from the window edge to the sidebar and web contents, 4pt
   between them. Corner radii are concentric: window radius (read at runtime
@@ -386,6 +407,13 @@ Self-test scenarios (fixtures `xn-popup.html` / `xn-app.html` served from
     $S --xenon-selftest=fullscreen --disable-features=...same...
     $S --xenon-selftest=app --app=http://127.0.0.1:8765/xn-app.html
 
+`crosswindow` (`$S --xenon-selftest=crosswindow`, no fixtures): two (then
+three) real windows side by side, never activated; rows dragged between
+their sidebars move the same WebContents and item (gap, active tab, strip
+order), a drop on a page or an incognito sidebar flies back, a window whose
+only tab is dragged out closes, same-window reorder still works. Also run
+by `windows`.
+
 `windows`: Cmd+1...9 / Ctrl+Tab with a hidden favorite page; keyboard shortcuts
 through `-[NSWindow performKeyEquivalent:]` (Ctrl+Tab, Cmd+Opt+arrows,
 Cmd+Shift+[ ], Cmd+D, Cmd+Shift+A, ...), Xenon's menu items in Chromium's
@@ -509,8 +537,9 @@ new tab in the current space. Xenon never changes the startup setting.
 and show in every window; each window has its own current space and its own
 tabs. Each tab item has a runtime owner (never saved). At launch all saved
 tabs are unowned and the first window adopts them all; Cmd+N windows start
-empty. A tab dragged / moved to another window takes its item along (same
-id, same space). Closing a window closes its tabs (items removed), unless it
+empty. A tab moved to another window takes its item along (same id; Move
+Tab to New Window keeps its space, a drop on another window's sidebar puts it
+in that window's current space at the gap). Closing a window closes its tabs (items removed), unless it
 is the profile's last window: then they stay unowned and the next window
 adopts them. Quitting keeps everything (every window's tabs come back in the
 first window). A favorite can be open in several windows at once.

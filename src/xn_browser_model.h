@@ -332,6 +332,25 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // is persisted. The UI drops space switching and favorites and uses the
 // private look (dark, violet-tinted glass). Not implemented = NO.
 @property(nonatomic, readonly, getter=isPrivateWindow) BOOL privateWindow;
+
+#pragma mark Moving tabs between windows
+// Whether |tab| (a space tab of this window, loaded or not) can move to
+// |target|'s window: another normal window of the same profile. Never for a
+// private (incognito / guest) window, across profiles, or for a favorite.
+// Not implemented = NO.
+- (BOOL)canMoveTab:(XNTab*)tab toModel:(id<XNBrowserModelProtocol>)target;
+// Moves |tab| into |target|'s window (sidebar drag onto another window):
+// space |spaceIndex| of |target| at |index| of that space's tabs, pinned or
+// not (clamped to the section, as -moveTab:toSpace:index:pinned:). Its page
+// goes along (Chromium: the same WebContents and item) and becomes
+// |target|'s active tab; this window keeps a tab of the space showing, as
+// when it is closed. Returns the tab's object in |target|; nil = refused,
+// nothing changed.
+- (nullable XNTab*)moveTab:(XNTab*)tab
+                   toModel:(id<XNBrowserModelProtocol>)target
+                     space:(NSInteger)spaceIndex
+                     index:(NSInteger)index
+                    pinned:(BOOL)pinned;
 @required
 
 // Recent downloads, newest first.

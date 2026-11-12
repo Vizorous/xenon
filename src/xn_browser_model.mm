@@ -767,6 +767,68 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   [self notify];
 }
 
+// The mock has no profiles: any two normal (non-private) windows match.
+- (BOOL)canMoveTab:(XNTab*)tab toModel:(id<XNBrowserModelProtocol>)target {
+  if (!tab || tab.isFavorite || target == self ||
+      ![(id)target isKindOfClass:XNBrowserModel.class] || _privateWindow ||
+      XNIsPrivateModel(target)) {
+    return NO;
+  }
+  for (XNSpace* space in _spaces) {
+    if ([space.tabs indexOfObjectIdenticalTo:tab] != NSNotFound) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+- (XNTab*)moveTab:(XNTab*)tab
+          toModel:(id<XNBrowserModelProtocol>)target
+            space:(NSInteger)spaceIndex
+            index:(NSInteger)index
+           pinned:(BOOL)pinned {
+  if (![self canMoveTab:tab toModel:target]) {
+    return nil;
+  }
+  XNBrowserModel* other = (XNBrowserModel*)target;
+  if (spaceIndex < 0 || spaceIndex >= (NSInteger)other->_spaces.count) {
+    return nil;
+  }
+  XNSpace* src = nil;
+  NSUInteger from = NSNotFound;
+  for (XNSpace* s in _spaces) {
+    from = [s.tabs indexOfObjectIdenticalTo:tab];
+    if (from != NSNotFound) {
+      src = s;
+      break;
+    }
+  }
+  // Leaves like a closed tab: the space's active tab, or its neighbour.
+  XNTab* srcActive = src.activeIndex >= 0 && src.activeIndex < (NSInteger)src.tabs.count
+                         ? src.tabs[src.activeIndex]
+                         : nil;
+  [src.tabs removeObjectAtIndex:from];
+  NSInteger left = src.tabs.count;
+  if (srcActive == tab || !srcActive) {
+    src.activeIndex = left ? MIN((NSInteger)from, left - 1) : -1;
+  } else {
+    src.activeIndex = [src.tabs indexOfObjectIdenticalTo:srcActive];
+  }
+
+  XNSpace* dst = other->_spaces[spaceIndex];
+  tab.pinned = pinned;
+  NSInteger pinnedCount = dst.pinnedCount;
+  NSInteger n = dst.tabs.count;
+  index = pinned ? MIN(MAX(index, 0), pinnedCount) : MIN(MAX(index, pinnedCount), n);
+  [dst.tabs insertObject:tab atIndex:index];
+  dst.activeIndex = index;
+  other->_currentSpaceIndex = spaceIndex;
+  other->_selectedFavorite = nil;
+  [self notify];
+  [other notify];
+  return tab;
+}
+
 - (void)selectFavorite:(XNTab*)favorite {
   if (![_favorites containsObject:favorite] || favorite == _selectedFavorite) {
     return;

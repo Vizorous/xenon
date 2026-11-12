@@ -139,8 +139,8 @@ int g_count = 0;
 int g_failures = 0;
 NSString* g_out_dir = @"/tmp/xenon-selftest";
 // `--xenon-selftest=<scenario>`: persist-1 / persist-2 / favorites /
-// windows / app / ubo / archive / fullscreen run only that scenario (empty: the full
-// self-test).
+// windows / app / ubo / archive / fullscreen / crosswindow run only that
+// scenario (empty: the full self-test).
 std::string g_scenario;
 NSDate* g_start = nil;
 NSArray<NSString*>* NewCrashReports();
@@ -3948,6 +3948,8 @@ void RunPermissionScenarios() {
   Check(chip && c.permissionPromptView == nil,
         @"permission: a quiet request shows only the chip in the toolbar");
   if (chip) {
+    Spin(0.2);
+    [c.window.contentView.superview layoutSubtreeIfNeeded];
     NSButton* chipButton = c.toolbar.omnibox.permissionChip;
     NSRect cr = RectInWindow(chipButton);
     Check(NSContainsRect(RectInWindow(c.toolbar.omnibox), cr) && chipButton.accessibilityLabel.length > 0,
@@ -4570,6 +4572,247 @@ void RunMoveTabScenario(Env& e) {
   ResetXenon(e);
 }
 
+#pragma mark Cross-window tab drag
+
+// |p| (window coordinates of |of|) in |in|'s coordinates: the window where a
+// drag started gets all of its events.
+NSPoint PointIn(NSWindow* in, NSWindow* of, NSPoint p) {
+  return [in convertPointFromScreen:[of convertPointToScreen:p]];
+}
+
+NSPoint GapBelowRow(XNSidebarTabRow* row) {
+  NSRect r = RectInWindow(row);
+  return NSMakePoint(NSMidX(r), NSMinY(r) - 2);
+}
+
+// Presses |row| in |c|'s window and drags to |to| (|c|'s window coordinates,
+// anywhere on screen); |whileDragging| is checked before the release.
+void DragRowTo(XNBrowserWindowController* c, XNSidebarTabRow* row, NSPoint to,
+               bool (^whileDragging)(void), NSString* name) {
+  if (!row) {
+    Check(false, [NSString stringWithFormat:@"%@ (no row)", name]);
+    return;
+  }
+  Drag(c, CenterInWindow(row), to, whileDragging, name);
+}
+
+// A new Cmd+N window's Xenon (nil after 10s).
+XenonWindow* OpenSecondWindow(Env& e, const std::vector<XenonWindow*>& existing) {
+  const size_t want = existing.size() + 1;
+  chrome::ExecuteCommand(e.b, IDC_NEW_WINDOW);
+  WaitFor(^{ return XenonWindow::All().size() == want; }, 10);
+  for (XenonWindow* x : XenonWindow::All()) {
+    if (std::find(existing.begin(), existing.end(), x) == existing.end()) {
+      Spin(1);
+      return x;
+    }
+  }
+  return nullptr;
+}
+
+// `--xenon-selftest=crosswindow`: tab rows dragged from one real window's
+// sidebar onto another's move the page (same WebContents, same item) there;
+// a private window and a drop elsewhere refuse (fly back); a window's last
+// tab dragged out closes it. Windows are laid side by side on the screen
+// but never activated (events only through -[NSWindow sendEvent:]). Also
+// part of `windows`.
+void RunCrossWindowScenario(Env& e) {
+  Note(@"scenario: cross-window tab drag");
+  ResetXenon(e);
+  XNSidebarView.testIgnoresOtherAppWindows = YES;
+  id<XNBrowserModelProtocol> ma = e.model;
+  TabStripModel* sa = e.strip;
+  XNBrowserWindowController* ca = e.c;
+  NSWindow* wa = ca.window;
+  [ma navigateActiveTabTo:PageURL(@"Alpha", @"white")];
+  WaitFor(^{ return ActiveTitle(sa) == "Alpha" && ActiveDoneLoading(sa); }, 10);
+  OpenPage(e, @"Bravo", @"lightblue");
+  OpenPage(e, @"Charlie", @"mistyrose");
+
+  XenonWindow* xb = OpenSecondWindow(e, {e.xw});
+  Check(xb != nullptr, @"crosswindow: a second Xenon window");
+  if (!xb) {
+    XNSidebarView.testIgnoresOtherAppWindows = NO;
+    return;
+  }
+  XNBrowserWindowController* cb = xb->controller();
+  id<XNBrowserModelProtocol> mb = cb.model;
+  TabStripModel* sb = xb->browser()->GetTabStripModel();
+  NSWindow* wb = cb.window;
+  [mb navigateActiveTabTo:PageURL(@"Delta", @"lightgreen")];
+  WaitFor(^{ return ActiveTitle(sb) == "Delta" && ActiveDoneLoading(sb); }, 10);
+  [mb addNewTabWithURL:PageURL(@"Echo", @"khaki")];
+  WaitFor(^{ return ActiveTitle(sb) == "Echo" && ActiveDoneLoading(sb); }, 10);
+
+  // Side by side, not overlapping (A's frame is always A's own).
+  const NSRect frameA = wa.frame;
+  const NSRect vf = wa.screen.visibleFrame;
+  const CGFloat ww = std::min<CGFloat>(720, NSWidth(vf) / 2 - 12);
+  const CGFloat wh = std::min<CGFloat>(640, NSHeight(vf) - 20);
+  [wa setFrame:NSMakeRect(NSMinX(vf) + 4, NSMaxY(vf) - wh - 4, ww, wh) display:YES];
+  [wb setFrame:NSMakeRect(NSMinX(vf) + ww + 16, NSMaxY(vf) - wh - 4, ww, wh) display:YES];
+  Spin(0.8);
+  Check(!NSIntersectsRect(wa.frame, wb.frame) && TabRows(ca).count == 3 &&
+            TabRows(cb).count == 2,
+        [NSString stringWithFormat:@"crosswindow: A %@ | B %@", RowTitles(ca),
+                                   RowTitles(cb)]);
+
+  XNSidebarView* sideA = ca.sidebar;
+  XNSidebarView* sideB = cb.sidebar;
+  const NSUInteger items = e.state.tabs.count;
+
+  // 1. Bravo (not active) between Delta and Echo.
+  content::WebContents* bravo = nullptr;
+  for (int i = 0; i < sa->count(); ++i) {
+    if (base::UTF16ToUTF8(sa->GetWebContentsAt(i)->GetTitle()) == "Bravo") {
+      bravo = sa->GetWebContentsAt(i);
+    }
+  }
+  NSString* bravoItem = TabTitled(ma.currentSpace, @"Bravo").itemID;
+  XNTab* echoB = TabTitled(mb.currentSpace, @"Echo");
+  NSPoint gapB = GapBelowRow(RowTitled(cb, @"Delta"));
+  DragRowTo(ca, RowTitled(ca, @"Bravo"), PointIn(wa, wb, gapB), ^bool {
+    return sideA.tabDragActive && sideA.tabDragRemoteTarget == sideB &&
+           sideB.tabDragExternalHover && sideB.tabDragTargetBeforeTab == echoB &&
+           sideB.tabDragFloatingView != nil && sideA.tabDragFloatingView.hidden &&
+           sideA.tabDragGhostRow != nil;
+  }, @"crosswindow: over B's sidebar, B shows the copy and the gap before Echo, A the ghost");
+  WaitFor(^{ return [StripTitles(sb) isEqualToString:@"Delta,Bravo,Echo"]; }, 5);
+  Check(bravo && sa->GetIndexOfWebContents(bravo) == TabStripModel::kNoTab &&
+            sb->GetIndexOfWebContents(bravo) != TabStripModel::kNoTab &&
+            sb->GetActiveWebContents() == bravo,
+        [NSString stringWithFormat:@"crosswindow: the same WebContents moved to B, active "
+                                   @"there (A %@ | B %@)",
+                                   StripTitles(sa), StripTitles(sb)]);
+  Check([RowTitles(cb) isEqualToString:@"Delta,Bravo,Echo"] &&
+            [RowTitles(ca) isEqualToString:@"Alpha,Charlie"] &&
+            [StripTitles(sb) isEqualToString:@"Delta,Bravo,Echo"],
+        [NSString stringWithFormat:@"crosswindow: rows follow (A %@ | B %@ strip %@)",
+                                   RowTitles(ca), RowTitles(cb), StripTitles(sb)]);
+  Check([TabTitled(mb.currentSpace, @"Bravo").itemID isEqualToString:bravoItem] &&
+            e.state.tabs.count == items && ActiveTitle(sa) == "Charlie",
+        @"crosswindow: same item (no copy), A's active tab unchanged");
+  Check(!sideA.tabDragActive && !sideB.tabDragExternalHover && sideA.tabDragOverlay == nil &&
+            sideB.tabDragOverlay == nil && RowTitled(cb, @"Bravo").alphaValue == 1,
+        @"crosswindow: drag state cleared in both windows");
+  Snapshot(wb, @"crosswindow-01-dropped");
+
+  // 2. A's active tab to the end of B: A shows its loaded neighbour.
+  NSPoint endB = GapBelowRow(TabRows(cb).lastObject);
+  DragRowTo(ca, RowTitled(ca, @"Charlie"), PointIn(wa, wb, endB), nil, nil);
+  WaitFor(^{ return [StripTitles(sb) isEqualToString:@"Delta,Bravo,Echo,Charlie"]; }, 5);
+  Check([StripTitles(sb) isEqualToString:@"Delta,Bravo,Echo,Charlie"] &&
+            ActiveTitle(sb) == "Charlie" && ActiveTitle(sa) == "Alpha" && sa->count() == 1 &&
+            [RowTitles(ca) isEqualToString:@"Alpha"],
+        [NSString stringWithFormat:@"crosswindow: active tab moved, A shows Alpha (A %@ | B %@)",
+                                   StripTitles(sa), StripTitles(sb)]);
+
+  // 3. Dropped on B's page: flies back.
+  NSRect sbr = RectInWindow(sideB);
+  NSPoint page = NSMakePoint(NSMaxX(sbr) + 120, NSMidY(sbr));
+  DragRowTo(ca, RowTitled(ca, @"Alpha"), PointIn(wa, wb, page), ^bool {
+    return sideA.tabDragActive && sideA.tabDragRemoteTarget == nil &&
+           !sideB.tabDragExternalHover;
+  }, @"crosswindow: over B's page, no target");
+  Check(sa->count() == 1 && sb->count() == 4 && sideA.tabDragOverlay == nil &&
+            RowTitled(ca, @"Alpha").alphaValue == 1,
+        @"crosswindow: drop on B's page flies back, nothing moves");
+
+  // 4. An incognito window never takes a tab.
+  chrome::ExecuteCommand(e.b, IDC_NEW_INCOGNITO_WINDOW);
+  WaitFor(^{
+    return XenonWindowWhere(^bool(XenonWindow* x) {
+             return x->browser()->GetProfile()->IsOffTheRecord();
+           }) != nullptr;
+  }, 10);
+  XenonWindow* xi = XenonWindowWhere(^bool(XenonWindow* x) {
+    return x->browser()->GetProfile()->IsOffTheRecord();
+  });
+  Check(xi != nullptr, @"crosswindow: an incognito window");
+  if (xi) {
+    Spin(1);
+    XNBrowserWindowController* ci = xi->controller();
+    NSWindow* wi = ci.window;
+    [wi setFrame:wb.frame display:YES];
+    [wb setFrameOrigin:NSMakePoint(NSMinX(wb.frame), NSMinY(wb.frame) - 2000)];
+    Spin(0.8);
+    TabStripModel* si = xi->browser()->GetTabStripModel();
+    NSPoint gapI = GapBelowRow(TabRows(ci).lastObject);
+    DragRowTo(ca, RowTitled(ca, @"Alpha"), PointIn(wa, wi, gapI), ^bool {
+      return sideA.tabDragActive && sideA.tabDragRemoteTarget == nil &&
+             !ci.sidebar.tabDragExternalHover && ci.sidebar.tabDragOverlay == nil;
+    }, @"crosswindow: incognito sidebar is no target");
+    Check(sa->count() == 1 && si->count() == 1 && ActiveTitle(sa) == "Alpha",
+          @"crosswindow: dropped on incognito, nothing moves");
+    chrome::ExecuteCommand(xi->browser(), IDC_CLOSE_WINDOW);
+    WaitFor(^{ return XenonWindow::All().size() == 2; }, 10);
+    [wb setFrameOrigin:NSMakePoint(NSMinX(wb.frame), NSMinY(wb.frame) + 2000)];
+    Spin(0.5);
+  }
+
+  // 5. A window's only tab dragged out: the tab moves, the window closes.
+  XenonWindow* xc = OpenSecondWindow(e, XenonWindow::All());
+  Check(xc != nullptr, @"crosswindow: a third window");
+  if (xc) {
+    XNBrowserWindowController* cc = xc->controller();
+    TabStripModel* sc = xc->browser()->GetTabStripModel();
+    [cc.model navigateActiveTabTo:PageURL(@"Foxtrot", @"lavender")];
+    WaitFor(^{ return ActiveTitle(sc) == "Foxtrot" && ActiveDoneLoading(sc); }, 10);
+    NSWindow* wc = cc.window;
+    [wc setFrame:wb.frame display:YES];
+    [wb setFrameOrigin:NSMakePoint(NSMinX(wb.frame), NSMinY(wb.frame) - 2000)];
+    Spin(0.8);
+    content::WebContents* foxtrot = sc->GetActiveWebContents();
+    NSPoint endA = GapBelowRow(TabRows(ca).lastObject);
+    DragRowTo(cc, RowTitled(cc, @"Foxtrot"), PointIn(wc, wa, endA), ^bool {
+      return cc.sidebar.tabDragRemoteTarget == sideA && sideA.tabDragExternalHover;
+    }, @"crosswindow: the third window's tab over A");
+    WaitFor(^{ return XenonWindow::All().size() == 2; }, 10);
+    Spin(0.5);
+    Check(XenonWindow::All().size() == 2 && sa->GetIndexOfWebContents(foxtrot) !=
+                                                TabStripModel::kNoTab &&
+              ActiveTitle(sa) == "Foxtrot" && [RowTitles(ca) isEqualToString:@"Alpha,Foxtrot"],
+          [NSString stringWithFormat:@"crosswindow: its only tab moved to A, the window "
+                                     @"closed (A %@)",
+                                     RowTitles(ca)]);
+    [wb setFrameOrigin:NSMakePoint(NSMinX(wb.frame), NSMinY(wb.frame) + 2000)];
+    Spin(0.5);
+  }
+
+  // 6. Back from B to A, then a plain reorder in A still works.
+  DragRowTo(cb, RowTitled(cb, @"Bravo"), PointIn(wb, wa, GapBelowRow(RowTitled(ca, @"Alpha"))),
+            nil, nil);
+  WaitFor(^{ return [StripTitles(sa) isEqualToString:@"Alpha,Bravo,Foxtrot"]; }, 5);
+  Check([StripTitles(sa) isEqualToString:@"Alpha,Bravo,Foxtrot"] &&
+            [StripTitles(sb) isEqualToString:@"Delta,Echo,Charlie"] &&
+            sa->GetActiveWebContents() == bravo,
+        [NSString stringWithFormat:@"crosswindow: B to A at the gap (A %@ | B %@)",
+                                   StripTitles(sa), StripTitles(sb)]);
+  DragRowTo(ca, RowTitled(ca, @"Foxtrot"), GapBelowRow(RowTitled(ca, @"Alpha")), nil, nil);
+  WaitFor(^{ return [StripTitles(sa) isEqualToString:@"Alpha,Foxtrot,Bravo"]; }, 5);
+  Check([RowTitles(ca) isEqualToString:@"Alpha,Foxtrot,Bravo"] &&
+            [StripTitles(sa) isEqualToString:@"Alpha,Foxtrot,Bravo"],
+        [NSString stringWithFormat:@"crosswindow: same-window reorder after (%@)",
+                                   RowTitles(ca)]);
+  Check(e.state.tabs.count == items + 1 && !sideA.tabDragActive && !sideB.tabDragActive,
+        @"crosswindow: one item per tab, no drag left");
+
+  chrome::ExecuteCommand(xb->browser(), IDC_CLOSE_WINDOW);
+  WaitFor(^{ return XenonWindow::All().size() == 1; }, 10);
+  Spin(0.5);
+  XNSidebarView.testIgnoresOtherAppWindows = NO;
+  [wa setFrame:frameA display:YES];
+  Spin(0.5);
+  ResetXenon(e);
+}
+
+void RunCrossWindowDrag() {
+  Env e;
+  if (MakeEnv(&e)) {
+    RunCrossWindowScenario(e);
+  }
+}
+
 // A page whose title tracks document.fullscreenElement.
 NSString* FullscreenPageURL() {
   return @"data:text/html,<title>fs-off</title><body%20style='margin:0;"
@@ -4824,6 +5067,7 @@ void RunWindows() {
   RunPopupScenario(e);
   RunDevToolsAndPipScenario(e);
   RunMoveTabScenario(e);
+  RunCrossWindowScenario(e);
   // Fullscreen moves the window to its own Space on the user's screen: only
   // with --xenon-selftest-fullscreen.
   if (base::CommandLine::ForCurrentProcess()->HasSwitch(kFullscreenSwitch)) {
@@ -5777,6 +6021,8 @@ void RunScenario() {
     RunLoading();
   } else if (g_scenario == "appearance") {
     RunAppearance();
+  } else if (g_scenario == "crosswindow") {
+    RunCrossWindowDrag();
   } else if (g_scenario == "fullscreen") {
     Env e;
     if (MakeEnv(&e)) {
@@ -5843,7 +6089,7 @@ void MaybeStartSelfTest() {
       out == "fullscreen" || out == "ubo" || out == "archive" ||
       out == "loading" || out == "appearance" || out == "bench" ||
       out == "find" || out == "permissions" || out == "prompts" ||
-      out == "settings") {
+      out == "settings" || out == "crosswindow") {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();

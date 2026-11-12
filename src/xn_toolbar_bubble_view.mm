@@ -607,7 +607,9 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     _chip.layer.cornerCurve = kCACornerCurveContinuous;
     _chip.hidden = YES;
     _chip.accessibilityLabel = @"Permission request";
-    [_chip setContentCompressionResistancePriority:NSLayoutPriorityDefaultHigh
+    // Above the host / path labels (DefaultHigh): a long host truncates, the
+    // chip never collapses to zero width.
+    [_chip setContentCompressionResistancePriority:NSLayoutPriorityDefaultHigh + 1
                                     forOrientation:
                                         NSLayoutConstraintOrientationHorizontal];
     [_pill addSubview:_chip];

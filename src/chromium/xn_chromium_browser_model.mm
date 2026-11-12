@@ -2441,6 +2441,93 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   [self incrementalUpdateAndNotify];
 }
 
+// Same profile (one Xenon State), both normal windows, a tab item this
+// window owns; a loaded page must be a plain strip tab (not in a split).
+- (BOOL)canMoveTab:(XNTab*)tab toModel:(id<XNBrowserModelProtocol>)target {
+  if (target == self || ![(id)target isKindOfClass:XNChromiumBrowserModel.class]) {
+    return NO;
+  }
+  XNChromiumBrowserModel* other = (XNChromiumBrowserModel*)target;
+  if (_privateWindow || other->_privateWindow || !_browser || !other->_browser ||
+      !_tabStrip || !other->_tabStrip || other->_state != _state ||
+      _browser->GetProfile() != other->_browser->GetProfile() ||
+      [self stateFrozen] || [other stateFrozen]) {
+    return NO;
+  }
+  XNStoredItem* item = [self itemForTab:tab];
+  if (!item || item.owner != self) {
+    return NO;
+  }
+  if (content::WebContents* contents = [self contentsForTab:tab]) {
+    int index = _tabStrip->GetIndexOfWebContents(contents);
+    if (index == TabStripModel::kNoTab || _tabStrip->GetTabAtIndex(index)->IsSplit()) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
+// The item changes owner (same id, profile wide); a loaded page's tab is
+// detached from this strip and inserted, active, into the target's (the
+// target's strip sync puts it in sidebar order). No window is activated.
+- (XNTab*)moveTab:(XNTab*)tab
+          toModel:(id<XNBrowserModelProtocol>)target
+            space:(NSInteger)spaceIndex
+            index:(NSInteger)index
+           pinned:(BOOL)pinned {
+  if (![self canMoveTab:tab toModel:target]) {
+    return nil;
+  }
+  XNChromiumBrowserModel* other = (XNChromiumBrowserModel*)target;
+  if (spaceIndex < 0 || spaceIndex >= (NSInteger)other->_spaces.count) {
+    return nil;
+  }
+  XNStoredItem* item = [self itemForTab:tab];
+  const NSInteger dstID = other->_spaces[spaceIndex].identifier;
+  content::WebContents* contents = [self contentsForTab:tab];
+  if (contents && contents == _tabStrip->GetActiveWebContents()) {
+    // Keep this window on the tab's space, as closing the tab would.
+    XNSpace* space = [self spaceWithID:item.spaceID];
+    NSUInteger at = [space.tabs indexOfObjectIdenticalTo:tab];
+    if (at != NSNotFound) {
+      if (XNTab* next = [self loadedNeighbourOf:(NSInteger)at inSpace:space]) {
+        [self activateTab:next];
+      } else if (space.tabs.count > 1 ||
+                 (_tabStrip->count() == 1 && [self ownedItemCountExcluding:item] > 0)) {
+        [self openURL:GURL() inSpace:space.identifier];
+      }
+    }
+    // Those rebuilt the model; the page must still be ours.
+    if (!_tabStrip || [self contentsForTab:tab] != contents ||
+        [self itemForTab:tab] != item || item.owner != self) {
+      return nil;
+    }
+  }
+  const NSInteger pinnedCount =
+      (NSInteger)[other itemsOfSpace:dstID pinned:YES excluding:item].count;
+  // Sets the new owner: from here this window's rebuilds no longer list it.
+  [other placeItem:item
+           inSpace:dstID
+            pinned:pinned
+           atIndex:pinned ? index : index - pinnedCount];
+  if (contents) {
+    int from = _tabStrip->GetIndexOfWebContents(contents);
+    if (from != TabStripModel::kNoTab) {
+      std::unique_ptr<tabs::TabModel> detached = _tabStrip->DetachTabAtForInsertion(from);
+      other->_currentSpaceID = dstID;
+      // The window's only tab (no other rows) leaves the strip empty:
+      // Chromium closes the window, as when a tab strip's last tab is
+      // dragged out.
+      other->_tabStrip->InsertDetachedTabAt(other->_tabStrip->count(), std::move(detached),
+                                            AddTabTypes::ADD_ACTIVE);
+    }
+  }
+  [self incrementalUpdateAndNotify];
+  [other incrementalUpdateAndNotify];
+  [_state setNeedsSave];
+  return other->_itemTabs[item.identifier];
+}
+
 - (void)togglePinAtIndex:(NSInteger)index {
   XNSpace* space = self.currentSpace;
   if (index < 0 || index >= (NSInteger)space.tabs.count) {

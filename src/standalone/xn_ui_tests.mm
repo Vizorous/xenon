@@ -2762,6 +2762,167 @@ void TestTabDragAutoScrollAndPeek(void) {
   Dispose(c2);
 }
 
+// |p| (window coordinates of |of|) in |in|'s window coordinates: the source
+// window gets every event of a drag, wherever the pointer is.
+NSPoint PointIn(NSWindow* in, NSWindow* of, NSPoint p) {
+  return [in convertPointFromScreen:[of convertPointToScreen:p]];
+}
+
+void TestTabDragAcrossWindows(void) {
+  Note(@"scenario: tab drag to another window's sidebar");
+  XNBrowserModel* ma = [XNBrowserModel sampleModel];
+  XNBrowserModel* mb = [XNBrowserModel emptyModel];
+  XNTab* bNew = mb.currentSpace.tabs[0];
+  XNTab* bravo = [mb addNewTabWithURL:@"https://bravo.example.com"];
+  XNTab* delta = [mb addNewTabWithURL:@"https://delta.example.com"];
+  [mb togglePinAtIndex:1];  // Bravo pinned: *bravo, New Tab, delta.
+  XNBrowserWindowController* ca = MakeBrowser(ma);
+  XNBrowserWindowController* cb = MakeBrowser(mb);
+  // Side by side far off-screen, never overlapping (A's frame stays A's).
+  [cb.window setFrameOrigin:NSMakePoint(-10000, -14000)];
+  Layout(cb.window);
+  NSWindow* wa = ca.window;
+  NSWindow* wb = cb.window;
+  XNSidebarView* sa = ca.sidebar;
+  XNSidebarView* sbB = cb.sidebar;
+  XNSpace* work = ma.currentSpace;
+  XNSpace* bWork = mb.currentSpace;
+  XNTab* github = TabTitled(work, @"imputnet");
+  XNTab* liquid = TabTitled(work, @"Liquid");
+  XNTab* hn = TabTitled(work, @"Hacker");
+  Note([NSString stringWithFormat:@"A: %@ | B: %@", Titles(work), Titles(bWork)]);
+
+  // 1. Over B's sidebar: B shows the copy and the gap, A keeps the ghost.
+  NSPoint gapB = GapBelow(RowForTab(cb, bNew));  // Between New Tab and delta.
+  StartDrag(ca, liquid, PointIn(wa, wb, gapB));
+  Spin(0.25);
+  Layout(wa);
+  Layout(wb);
+  Check(sa.tabDragActive && sa.tabDragRemoteTarget == sbB && sbB.tabDragExternalHover,
+        @"cross-window drag: B's sidebar is the target while the pointer is over it");
+  NSView* floatB = sbB.tabDragFloatingView;
+  Check(floatB && [sbB.tabDragFloatingGlass isDescendantOf:sbB.tabDragOverlay] &&
+            NSPointInRect(gapB, NSInsetRect(RectInWindow(floatB), -1, -1)),
+        @"cross-window drag: B shows the lifted copy under the pointer");
+  NSView* indB = sbB.tabDragIndicator;
+  Check(indB && fabs(indB.alphaValue - 0.8) < 0.02 &&
+            fabs(NSMidY(RectInWindow(indB)) - gapB.y) < 1.5 &&
+            sbB.tabDragTargetBeforeTab == delta && !sbB.tabDragTargetPinned,
+        @"cross-window drag: B's insertion line marks the gap before delta");
+  Check(sa.tabDragFloatingView.hidden && sa.tabDragIndicator.alphaValue < 0.01,
+        @"cross-window drag: A hides its copy and line");
+  XNSidebarTabRow* ghostA = sa.tabDragGhostRow;
+  Check(ghostA.tab == liquid && ghostA.ghost, @"cross-window drag: A keeps the ghost row");
+  SnapshotSettle(wb, @"tab-drag-cross-window", sbB, 0.1);
+
+  // 2. Back over A: A takes the copy back, B lets go.
+  MouseTo(wa, NSEventTypeLeftMouseDragged, GapBelow(RowForTab(ca, hn)));
+  Spin(0.4);
+  Layout(wb);
+  Check(sa.tabDragActive && sa.tabDragRemoteTarget == nil && !sbB.tabDragExternalHover &&
+            !sa.tabDragFloatingView.hidden && sbB.tabDragOverlay == nil,
+        @"cross-window drag: back over A, B's copy fades away and A's returns");
+
+  // 3. Drop on B: the tab moves to B at the gap and becomes B's active tab.
+  MouseTo(wa, NSEventTypeLeftMouseDragged, PointIn(wa, wb, gapB));
+  Spin(0.2);
+  MouseTo(wa, NSEventTypeLeftMouseUp, PointIn(wa, wb, gapB));
+  Check(!sa.tabDragActive && sbB.tabDragLanding, @"cross-window drag: drop lands in B");
+  Spin(0.4);
+  Layout(wa);
+  Layout(wb);
+  Check(![work.tabs containsObject:liquid] && bWork.tabs.count == 4 &&
+            bWork.tabs[2] == liquid && !liquid.pinned,
+        [NSString stringWithFormat:@"cross-window drag: moved to B before delta (A %@ | B %@)",
+                                   Titles(work), Titles(bWork)]);
+  Check(mb.activeTab == liquid && ma.activeTab == github,
+        @"cross-window drag: active in B, A's active tab unchanged");
+  Check(RowForTab(cb, liquid).alphaValue == 1 && !RowForTab(ca, liquid) &&
+            sa.tabDragOverlay == nil && sbB.tabDragOverlay == nil && !sbB.tabDragLanding,
+        @"cross-window drag: B shows the row, A's row is gone, overlays gone");
+
+  // 4. A's active pinned tab into B's pinned section: pinned there, A picks a
+  // neighbour.
+  NSPoint pinGap = GapBelow(RowForTab(cb, bravo));
+  DragDrop(ca, github, PointIn(wa, wb, pinGap));
+  Layout(wb);
+  Check(bWork.pinnedCount == 2 && bWork.tabs[1] == github && github.pinned &&
+            mb.activeTab == github,
+        [NSString stringWithFormat:@"cross-window drag: into B's pinned section (%@)",
+                                   Titles(bWork)]);
+  Check(ma.activeTab && ma.activeTab != github && [work.tabs containsObject:ma.activeTab],
+        [NSString stringWithFormat:@"cross-window drag: A shows another tab of the space (%@)",
+                                   ma.activeTab.title]);
+
+  // 5. Esc over B cancels everywhere.
+  NSString* beforeA = Titles(work);
+  NSString* beforeB = Titles(bWork);
+  StartDrag(ca, hn, PointIn(wa, wb, gapB));
+  Spin(0.15);
+  KeyPress(wa, @"\x1b", 53);
+  Check(!sa.tabDragActive && sa.tabDragLanding && !sbB.tabDragExternalHover,
+        @"cross-window drag: Esc cancels (B lets go, A flies back)");
+  Spin(0.4);
+  MouseTo(wa, NSEventTypeLeftMouseUp, PointIn(wa, wb, gapB));
+  Spin(0.1);
+  Check([Titles(work) isEqualToString:beforeA] && [Titles(bWork) isEqualToString:beforeB] &&
+            sbB.tabDragOverlay == nil && sa.tabDragOverlay == nil,
+        @"cross-window drag: Esc changes nothing");
+
+  // 6. Dropped on B's page or between the windows: flies back.
+  NSRect sbr = RectInWindow(sbB);
+  for (NSValue* v in @[ [NSValue valueWithPoint:PointIn(wa, wb, NSMakePoint(NSMaxX(sbr) + 150,
+                                                                            NSMidY(sbr)))],
+                        [NSValue valueWithPoint:NSMakePoint(NSMidX(RectInWindow(sa)),
+                                                            -1500)] ]) {
+    NSPoint p = v.pointValue;
+    StartDrag(ca, hn, p);
+    Spin(0.1);
+    BOOL noTarget = sa.tabDragRemoteTarget == nil && !sbB.tabDragExternalHover;
+    MouseTo(wa, NSEventTypeLeftMouseUp, p);
+    Spin(0.45);
+    Check(noTarget && [Titles(work) isEqualToString:beforeA] &&
+              [Titles(bWork) isEqualToString:beforeB] && sa.tabDragOverlay == nil &&
+              RowForTab(ca, hn).alphaValue == 1,
+          [NSString stringWithFormat:@"cross-window drag: drop at %@ flies back",
+                                     NSStringFromPoint(p)]);
+  }
+
+  // 7. A private window never takes a tab (and never shows the copy).
+  XNBrowserModel* mp = [XNBrowserModel privateModel];
+  XNBrowserWindowController* cp = MakeBrowser(mp);
+  [cp.window setFrameOrigin:NSMakePoint(-10000, -18000)];
+  Layout(cp.window);
+  NSPoint privateGap = GapBelow(TabRows(cp).lastObject);
+  StartDrag(ca, hn, PointIn(wa, cp.window, privateGap));
+  Spin(0.15);
+  Check(sa.tabDragActive && sa.tabDragRemoteTarget == nil &&
+            !cp.sidebar.tabDragExternalHover && cp.sidebar.tabDragOverlay == nil,
+        @"cross-window drag: a private window is no target");
+  MouseTo(wa, NSEventTypeLeftMouseUp, PointIn(wa, cp.window, privateGap));
+  Spin(0.45);
+  Check([Titles(work) isEqualToString:beforeA] && mp.currentSpace.tabs.count == 1,
+        @"cross-window drag: dropped on a private window, nothing moves");
+  Dispose(cp);
+
+  // 8. And back from B to A's list end; A's own reorder still works after.
+  DragDrop(cb, liquid, PointIn(wb, wa, GapBelow(TabRows(ca).lastObject)));
+  Layout(wa);
+  Check(work.tabs.lastObject == liquid && ![bWork.tabs containsObject:liquid] &&
+            ma.activeTab == liquid && RowForTab(ca, liquid).alphaValue == 1,
+        [NSString stringWithFormat:@"cross-window drag: B to A works too (A %@ | B %@)",
+                                   Titles(work), Titles(bWork)]);
+  XNTab* yt = TabTitled(work, @"YouTube");
+  DragDrop(ca, yt, GapAbove(RowForTab(ca, hn)));
+  NSUInteger ytAt = [work.tabs indexOfObjectIdenticalTo:yt];
+  NSUInteger hnAt = [work.tabs indexOfObjectIdenticalTo:hn];
+  Check(ytAt != NSNotFound && ytAt + 1 == hnAt,
+        [NSString stringWithFormat:@"cross-window drag: same-sidebar reorder after (%@)",
+                                   Titles(work)]);
+  Dispose(cb);
+  Dispose(ca);
+}
+
 
 #pragma mark Virtualised tab list
 
@@ -4800,6 +4961,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragSpaces);
   XN_RUN(TestTabDragAutoScrollAndPeek);
+  XN_RUN(TestTabDragAcrossWindows);
   XN_RUN(TestTabListTable);
   XN_RUN(TestAttachedMode);
   XN_RUN(TestFavoritesEditing);

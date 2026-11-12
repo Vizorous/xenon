@@ -133,6 +133,18 @@ extern const CGFloat kXNSidebarWidth;  // 248
 @property(nonatomic, readonly) NSInteger tabDragFavoriteIndex;
 // A favorite tile is being dragged (reorder within the favorites).
 @property(nonatomic, readonly) BOOL favoriteDragActive;
+// Cross-window drag. A tab row dragged over another Xenon window's sidebar
+// moves there on drop (same profile, normal windows; the model decides with
+// -canMoveTab:toModel:). That sidebar shows the copy and the drop gap (and
+// its edge dwell switches its spaces); the source keeps the ghost. A drop
+// anywhere else flies back.
+// Target side: another window's tab is held over this sidebar.
+@property(nonatomic, readonly) BOOL tabDragExternalHover;
+// Source side: the other window's sidebar under the pointer, or nil.
+@property(nonatomic, readonly, nullable) XNSidebarView* tabDragRemoteTarget;
+// Tests: do not refuse a target covered by another app's window (the
+// self-test's windows are on screen, maybe under the user's windows).
+@property(class, nonatomic) BOOL testIgnoresOtherAppWindows;
 // The tab list is one virtualised NSTableView (pinned rows, separator,
 // "+ New Tab" and tabs scroll together). Only visible rows have views.
 @property(nonatomic, readonly) NSTableView* tabListTable;

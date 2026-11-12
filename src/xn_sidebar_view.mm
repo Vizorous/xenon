@@ -87,6 +87,14 @@ void SetTextIfChanged(NSTextField* field, NSString* text) {
   }
 }
 
+// Every live sidebar (drop targets of a tab dragged out of another window).
+NSHashTable* AllSidebars() {
+  static NSHashTable* sidebars = [NSHashTable weakObjectsHashTable];
+  return sidebars;
+}
+
+BOOL gTestIgnoresOtherApps = NO;
+
 }  // namespace
 
 #pragma mark - XNSidebarTabRow
@@ -1863,10 +1871,26 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   NSView* _favDragFloat;
   NSPoint _favDragGrab;
   BOOL _favDropInside;  // Pointer over the favorites: a drop reorders.
+  // Cross-window drag. Source side: the other window's sidebar under the
+  // pointer (it shows the copy and the gap; ours hides the copy).
+  __weak XNSidebarView* _remote;
+  // Target side: |_dragTab| belongs to |_dragSource|'s window; the source
+  // feeds the pointer (it gets the mouse events) and asks for the drop.
+  BOOL _dragExternal;
+  __weak XNSidebarView* _dragSource;
+}
+
++ (BOOL)testIgnoresOtherAppWindows {
+  return gTestIgnoresOtherApps;
+}
+
++ (void)setTestIgnoresOtherAppWindows:(BOOL)ignore {
+  gTestIgnoresOtherApps = ignore;
 }
 
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model {
   if ((self = [super initWithFrame:NSMakeRect(0, 0, kXNSidebarWidth, 884)])) {
+    [AllSidebars() addObject:self];
     _model = model;
     _neighbourIndex = -1;
     _swipeTarget = -1;
@@ -2919,6 +2943,14 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   return _favDragging;
 }
 
+- (BOOL)tabDragExternalHover {
+  return _dragging && _dragExternal;
+}
+
+- (XNSidebarView*)tabDragRemoteTarget {
+  return _dragging ? _remote : nil;
+}
+
 // Rows of the dragged tab are its ghost while dragging (and while a cancelled
 // copy flies back); after a drop the row waits invisible for the copy to land.
 - (void)xn_applyDragStateToRow:(XNSidebarTabRow*)row {
@@ -3065,6 +3097,12 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   _dropBefore = nil;
   _dragLiftStart = _dragLast = CACurrentMediaTime();
   _dragPointer = event.locationInWindow;
+  [self xn_startDragTimer];
+  [self xn_updateDrag];
+  [self xn_layoutDragDecorations];
+}
+
+- (void)xn_startDragTimer {
   [_dragTimer invalidate];
   __weak XNSidebarView* weakSelf = self;
   _dragTimer = [NSTimer timerWithTimeInterval:1.0 / 60
@@ -3073,8 +3111,227 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
                                           [weakSelf xn_dragTick];
                                         }];
   [NSRunLoop.mainRunLoop addTimer:_dragTimer forMode:NSRunLoopCommonModes];
+}
+
+#pragma mark Cross-window tab drag
+
+// Source side: the sidebar of another window under |screenPoint| that takes
+// the dragged tab. Our own window wins wherever it is (it is the front one:
+// the press brought it there). Elsewhere the front-most of our windows at
+// the point decides; nil when it has no sidebar there or another app's
+// window covers the point.
+- (XNSidebarView*)xn_remoteSidebarAtScreenPoint:(NSPoint)screenPoint {
+  NSWindow* own = self.window;
+  if (!own || !_dragTab || NSPointInRect(screenPoint, own.frame)) {
+    return nil;
+  }
+  for (NSNumber* number in [NSWindow windowNumbersWithOptions:0]) {
+    NSWindow* w = [NSApp windowWithWindowNumber:number.integerValue];
+    if (!w || w == own || !w.visible || w.miniaturized || w.ignoresMouseEvents ||
+        w.alphaValue <= 0 || !NSPointInRect(screenPoint, w.frame)) {
+      continue;
+    }
+    if (!gTestIgnoresOtherApps) {
+      NSInteger top = [NSWindow windowNumberAtPoint:screenPoint belowWindowWithWindowNumber:0];
+      if (top != 0 && ![NSApp windowWithWindowNumber:top]) {
+        return nil;  // Another app's window is on top there.
+      }
+    }
+    for (XNSidebarView* sidebar in AllSidebars()) {
+      if (sidebar != self && sidebar.window == w) {
+        return [sidebar xn_takesTab:_dragTab fromModel:_model atScreenPoint:screenPoint]
+                   ? sidebar
+                   : nil;
+      }
+    }
+    return nil;
+  }
+  return nil;
+}
+
+// Target side: whether a tab of |model|'s window dropped at |screenPoint|
+// would land here (visible sidebar under the point, idle, compatible model).
+- (BOOL)xn_takesTab:(XNTab*)tab
+           fromModel:(id<XNBrowserModelProtocol>)model
+       atScreenPoint:(NSPoint)screenPoint {
+  NSWindow* w = self.window;
+  if (!w || !tab || self.hiddenOrHasHiddenAncestor || self.alphaValue <= 0 ||
+      (_dragging && !_dragExternal) || _favDragging || _gestureActive) {
+    return NO;
+  }
+  NSPoint p = [self convertPoint:[w convertPointFromScreen:screenPoint] fromView:nil];
+  if (!NSPointInRect(p, self.bounds)) {
+    return NO;
+  }
+  return [(id)model respondsToSelector:@selector(canMoveTab:toModel:)] &&
+         [model canMoveTab:tab toModel:_model];
+}
+
+// Source side: follows the pointer across windows. Entering another
+// window's sidebar hands it the copy; leaving it takes the copy back.
+- (void)xn_updateRemoteTarget {
+  if (!_dragging || _dragExternal) {
+    return;
+  }
+  NSPoint screen = [self.window convertPointToScreen:_dragPointer];
+  XNSidebarView* target = [self xn_remoteSidebarAtScreenPoint:screen];
+  XNSidebarView* old = _remote;
+  if (target != old) {
+    [old xn_externalDragExit];
+    _remote = target;
+    [target xn_externalDragEnter:_dragTab
+                          source:self
+                            size:_dragRowFrame.size
+                            grab:_dragGrab];
+  }
+  [target xn_externalDragMoveToScreenPoint:screen];
+  _dragFloat.hidden = target != nil;
+}
+
+- (void)xn_externalDragEnter:(XNTab*)tab
+                      source:(XNSidebarView*)source
+                        size:(NSSize)size
+                        grab:(NSPoint)grab {
+  if (_landing) {
+    [self xn_endLanding];
+  }
+  if (_dragging) {
+    return;
+  }
+  [self xn_ensureDragOverlay];
+  [_content layoutSubtreeIfNeeded];
+  _dragExternal = YES;
+  _dragSource = source;
+  _dragTab = tab;
+  _dragGhost = nil;
+  _dragging = YES;
+  _landDrop = NO;
+  // Our row column; the source's row height and grab point.
+  NSTableView* table = _list.table;
+  CGFloat x = [_dragOverlay convertPoint:NSMakePoint(kPadSide, 0) fromView:table].x;
+  CGFloat width = NSWidth(table.bounds) > 2 * kPadSide ? NSWidth(table.bounds) - 2 * kPadSide
+                                                       : size.width;
+  _dragRowFrame = NSMakeRect(x, 0, width, size.height);
+  _dragGrab = NSMakePoint(MIN(grab.x, width), grab.y);
+  [self xn_buildFloatForTab:tab size:_dragRowFrame.size];
+  _dragFloat.frame = _dragRowFrame;
+  [self xn_applyLift:1];  // Arrives lifted.
+  _edgeSide = 0;
+  _edgeProgress = _glowLA = _glowRA = 0;
+  _indShown = NO;
+  _dropValid = NO;
+  _dropBefore = nil;
+  _dragLast = CACurrentMediaTime();
+  _dragLiftStart = _dragLast - kDragLiftDuration;
+  [self xn_startDragTimer];
+}
+
+- (void)xn_externalDragMoveToScreenPoint:(NSPoint)screenPoint {
+  if (!_dragging || !_dragExternal || !self.window) {
+    return;
+  }
+  _dragPointer = [self.window convertPointFromScreen:screenPoint];
   [self xn_updateDrag];
   [self xn_layoutDragDecorations];
+}
+
+// The pointer left (or the drag was cancelled): the copy fades out here.
+- (void)xn_externalDragExit {
+  if (!_dragExternal) {
+    return;
+  }
+  _dragExternal = NO;
+  _dragSource = nil;
+  if (!_dragging) {
+    return;
+  }
+  _dragging = NO;
+  _edgeSide = 0;
+  _edgeProgress = 0;
+  _landing = YES;
+  _landDrop = NO;
+  _landRow = nil;
+  _landFade = YES;
+  _landFrom = _landTo = _dragFloat.frame.origin;
+  _landFromLift = _lift;
+  _landStart = _dragLast = CACurrentMediaTime();
+  [self xn_layoutDragDecorations];
+}
+
+// Index in |space|'s tabs (counted without |tab|) of the current drop gap.
+- (NSInteger)xn_dropIndexInSpace:(XNSpace*)space excluding:(XNTab*)tab {
+  NSMutableArray<XNTab*>* tabs = [space.tabs mutableCopy];
+  if (tab) {
+    [tabs removeObjectIdenticalTo:tab];
+  }
+  NSUInteger before = _dropBefore ? [tabs indexOfObjectIdenticalTo:_dropBefore] : NSNotFound;
+  if (before != NSNotFound) {
+    return (NSInteger)before;
+  }
+  if (_dropPinned) {
+    NSInteger index = 0;
+    while (index < (NSInteger)tabs.count && tabs[index].pinned) ++index;
+    return index;
+  }
+  return (NSInteger)tabs.count;
+}
+
+// Target side, on the source's mouse-up: moves the tab into this window at
+// the gap, then flies the copy into its new row. NO = refused (no gap, or
+// the model said no); the copy fades out and the source flies back.
+- (BOOL)xn_externalDragDrop {
+  if (!_dragging || !_dragExternal) {
+    return NO;
+  }
+  id<XNBrowserModelProtocol> sourceModel = _dragSource.model;
+  if (_animTimer) {
+    if (_animCommit >= 0) {
+      [self xn_finishAnimation];
+    } else {
+      [self xn_cancelSwipeImmediately];
+    }
+  }
+  [self layoutSubtreeIfNeeded];
+  [self xn_updateDrag];
+  XNTab* moved = nil;
+  if (_dropValid && _indShown && sourceModel &&
+      [(id)sourceModel respondsToSelector:@selector(moveTab:toModel:space:index:pinned:)]) {
+    NSInteger index = [self xn_dropIndexInSpace:_model.currentSpace excluding:nil];
+    moved = [sourceModel moveTab:_dragTab
+                         toModel:_model
+                           space:_model.currentSpaceIndex
+                           index:index
+                          pinned:_dropPinned];
+  }
+  if (!moved) {
+    [self xn_externalDragExit];
+    return NO;
+  }
+  _dragExternal = NO;
+  _dragSource = nil;
+  _dragging = NO;
+  _edgeSide = 0;
+  _edgeProgress = 0;
+  _landing = YES;
+  _landDrop = YES;
+  _landRow = nil;
+  _dragTab = moved;  // Its new row waits hidden for the copy.
+  [self xn_flushModelChanges];
+  [self layoutSubtreeIfNeeded];
+  XNSidebarTabRow* row = [_list visibleRowForTab:moved];
+  if (row && row.window && !row.hidden) {
+    row.ghost = NO;
+    row.alphaValue = 0;
+    _landRow = row;
+  }
+  _landFrom = _dragFloat.frame.origin;
+  _landFade = _landRow == nil;
+  _landTo = _landFade ? _landFrom
+                      : [_dragOverlay convertRect:_landRow.bounds fromView:_landRow].origin;
+  _landFromLift = _lift;
+  _landStart = _dragLast = CACurrentMediaTime();
+  [self xn_layoutDragDecorations];
+  return YES;
 }
 
 - (BOOL)handleTabDragEvent:(NSEvent*)event {
@@ -3105,25 +3362,27 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
       }
       return NO;
     case NSEventTypeLeftMouseDragged:
-      if (!_dragging) return NO;
+      if (!_dragging || _dragExternal) return NO;
       _dragPointer = event.locationInWindow;
+      [self xn_updateRemoteTarget];
       [self xn_updateDrag];
       [self xn_layoutDragDecorations];
       return YES;
     case NSEventTypeLeftMouseUp:
-      if (!_dragging) return NO;
+      if (!_dragging || _dragExternal) return NO;
       _dragPointer = event.locationInWindow;
+      [self xn_updateRemoteTarget];
       [self xn_updateDrag];
       [self xn_finishTabDrag:YES];
       return YES;
     case NSEventTypeKeyDown:
-      if (!_dragging) return NO;
+      if (!_dragging || _dragExternal) return NO;
       if (event.keyCode == 53) {  // Esc.
         [self xn_finishTabDrag:NO];
       }
       return YES;
     case NSEventTypeKeyUp:
-      return _dragging;
+      return _dragging && !_dragExternal;
     default:
       return NO;
   }
@@ -3137,6 +3396,15 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
 // Follows the pointer: moves the copy, finds the edge zone and the drop gap.
 - (void)xn_updateDrag {
   if (!_dragging) {
+    return;
+  }
+  if (_remote) {
+    // Over another window's sidebar: it shows the copy and the gap.
+    _dropValid = NO;
+    _dropFavorite = NO;
+    _indShown = NO;
+    _edgeSide = 0;
+    _edgeProgress = 0;
     return;
   }
   NSRect ob = _dragOverlay.bounds;
@@ -3199,7 +3467,8 @@ struct XNDropGap {
 // A dragged tab above the space header targets the favorites (if it can be
 // one): sets |_dropFavorite| and the insertion index among the tiles.
 - (BOOL)xn_updateFavoriteDropTarget {
-  if (!_dragTab || ![_model canAddTabToFavorites:_dragTab]) {
+  // Another window's tab only lands in the tab list.
+  if (!_dragTab || _dragExternal || ![_model canAddTabToFavorites:_dragTab]) {
     return NO;
   }
   NSPoint p = [_dragOverlay convertPoint:_dragPointer fromView:nil];
@@ -3373,6 +3642,13 @@ struct XNDropGap {
 }
 
 - (void)xn_dragTick {
+  if (_dragExternal && _dragging) {
+    // The source went away or stopped without telling us: let go.
+    XNSidebarView* source = _dragSource;
+    if (!source || !source->_dragging || source->_remote != self) {
+      [self xn_externalDragExit];
+    }
+  }
   CFTimeInterval now = CACurrentMediaTime();
   CGFloat dt = MIN(now - _dragLast, 0.05);
   _dragLast = now;
@@ -3431,7 +3707,7 @@ struct XNDropGap {
 
 // Drop (or cancel): commit the move, then fly the copy into its slot.
 - (void)xn_finishTabDrag:(BOOL)drop {
-  if (!_dragging) {
+  if (!_dragging || _dragExternal) {
     return;
   }
   if (_animTimer) {
@@ -3440,6 +3716,20 @@ struct XNDropGap {
     } else {
       [self xn_cancelSwipeImmediately];
     }
+  }
+  if (XNSidebarView* remote = _remote) {
+    // Over another window's sidebar: it decides and lands the copy there.
+    _remote = nil;
+    BOOL moved = drop && [remote xn_externalDragDrop];
+    if (!drop) {
+      [remote xn_externalDragExit];
+    }
+    if (moved) {
+      [self xn_endLanding];  // Our copy is hidden; the row leaves with the tab.
+      [self xn_flushModelChanges];
+      return;
+    }
+    _dragFloat.hidden = NO;  // Refused: fly back from the edge.
   }
   [self layoutSubtreeIfNeeded];
   [self xn_updateDrag];
@@ -3466,20 +3756,7 @@ struct XNDropGap {
       }
     }
   } else if (commit) {
-    XNSpace* dst = _model.currentSpace;
-    NSMutableArray<XNTab*>* tabs = [dst.tabs mutableCopy];
-    [tabs removeObjectIdenticalTo:tab];
-    NSInteger index;
-    NSUInteger before =
-        _dropBefore ? [tabs indexOfObjectIdenticalTo:_dropBefore] : NSNotFound;
-    if (before != NSNotFound) {
-      index = before;
-    } else if (_dropPinned) {
-      index = 0;
-      while (index < (NSInteger)tabs.count && tabs[index].pinned) ++index;
-    } else {
-      index = tabs.count;
-    }
+    NSInteger index = [self xn_dropIndexInSpace:_model.currentSpace excluding:tab];
     // Reloads; the tab's row (reused, or new in another space) waits hidden.
     [_model moveTab:tab
             toSpace:_model.currentSpaceIndex
@@ -3515,6 +3792,12 @@ struct XNDropGap {
 }
 
 - (void)xn_endLanding {
+  if (XNSidebarView* remote = _remote) {
+    _remote = nil;
+    [remote xn_externalDragExit];
+  }
+  _dragExternal = NO;
+  _dragSource = nil;
   [_dragTimer invalidate];
   _dragTimer = nil;
   BOOL wasActive = _dragging || _landing;
