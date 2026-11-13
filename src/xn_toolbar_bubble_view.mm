@@ -1148,6 +1148,14 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   return _glass;
 }
 
+- (void)setShowsSpaceBackground:(BOOL)shows {
+  if (_showsSpaceBackground == shows) {
+    return;
+  }
+  _showsSpaceBackground = shows;
+  _glass.flatFillColor = shows ? XNTheme.spaceSurfaceFill : nil;
+}
+
 - (NSArray<NSButton*>*)extensionButtons {
   return _extensionButtons ?: @[];
 }

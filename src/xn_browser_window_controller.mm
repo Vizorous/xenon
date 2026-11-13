@@ -416,6 +416,9 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNBoxView* _tint;
   XNSpaceBackgroundView* _spaceBackground;
   NSString* _spaceBackgroundSpace;  // Space the background was last shown for.
+  // A peeking sidebar being pinned still overlaps the page until the web
+  // contents finish making room: it keeps its glass until then.
+  BOOL _pinSettling;
   // Model notifications are merged into one reload per run-loop pass (see
   // -scheduleReload).
   BOOL _reloadPending;
@@ -969,6 +972,26 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   if (!self.privateWindow) {
     _tint.hidden = _spaceBackground.hasBackground;
   }
+  [self updateSpaceSurfaces];
+}
+
+// Arc: a space background tints the whole chrome. Where the docked sidebar
+// and the strip sit on it, they swap their glass for a translucent scrim so
+// the colours and the pattern show through. Floating over the page (peek,
+// fullscreen) they keep their glass, tinted with the background's average
+// colour. No background: the plain glass, untouched.
+- (void)updateSpaceSurfaces {
+  if (self.privateWindow || !_sidebar) {
+    return;
+  }
+  const BOOL has = _spaceBackground.hasBackground;
+  const BOOL normal = _mode == XNChromeModeNormal;
+  _sidebar.showsSpaceBackground =
+      has && normal && _sidebarVisible && !_peeking && !_pinSettling;
+  _toolbar.showsSpaceBackground = has && normal;
+  NSColor* tint = has ? _spaceBackground.glassTintColor : nil;
+  _sidebar.glassView.tintColor = tint;
+  _toolbar.glassView.tintColor = tint;
 }
 
 - (BOOL)isPrivateWindow {
@@ -1535,6 +1558,7 @@ static NSRect ScreenRectOf(NSView* view) {
   _floatToggle.hidden = YES;
   _hotZone.hidden = _sidebarVisible || _peeking ||
                    _mode == XNChromeModeContentFullscreen;
+  [self updateSpaceSurfaces];
 }
 
 // Lines the floating toggle up with the standard traffic lights.
@@ -1593,11 +1617,22 @@ static NSRect ScreenRectOf(NSView* view) {
     _peeking = NO;
     [self updatePointerWatch];
     _sidebarVisible = YES;
+    _pinSettling = YES;
     [self setSidebarShadowShown:NO];
     [self updateChromeForSidebarState];
     [self setSidebarLeading:kInset
                  webLeading:kInset * 2 + kXNSidebarWidth
                    duration:kSidebarToggleDuration];
+    __weak XNBrowserWindowController* weakSelf = self;
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kSidebarToggleDuration * NSEC_PER_SEC)),
+        dispatch_get_main_queue(), ^{
+          XNBrowserWindowController* strongSelf = weakSelf;
+          if (strongSelf) {
+            strongSelf->_pinSettling = NO;
+            [strongSelf updateSpaceSurfaces];
+          }
+        });
     return;
   }
   _peeking = NO;

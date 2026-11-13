@@ -1946,6 +1946,14 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   return _glass;
 }
 
+- (void)setShowsSpaceBackground:(BOOL)shows {
+  if (_showsSpaceBackground == shows) {
+    return;
+  }
+  _showsSpaceBackground = shows;
+  _glass.flatFillColor = shows ? XNTheme.spaceSurfaceFill : nil;
+}
+
 - (void)updateTrackingAreas {
   [super updateTrackingAreas];
   if (_pointerArea) {

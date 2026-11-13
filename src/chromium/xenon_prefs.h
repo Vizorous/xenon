@@ -1,0 +1,34 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+//
+// Xenon's settings: Chromium profile prefs, shown in chrome://settings
+// (Appearance, "Xenon" card) and observed live by every Xenon window. The
+// "Xenon State" JSON keeps only state (spaces, tabs, favorites, archive), not
+// settings. This target depends on //base and the pref libraries only, so
+// low-level Chromium targets (prefs registration, settings_private) can use it.
+
+#ifndef CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XENON_PREFS_H_
+#define CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XENON_PREFS_H_
+
+namespace user_prefs {
+class PrefRegistrySyncable;
+}
+
+namespace xenon::xprefs {
+
+// Seconds an unpinned tab may sit idle before it is archived; 0 = never.
+inline constexpr char kArchiveAfterSeconds[] = "xenon.archive_after_seconds";
+inline constexpr int kArchiveAfterSecondsDefault = 12 * 60 * 60;
+// Whether the sidebar is docked. Written by the sidebar toggle and by the
+// settings page; every window of the profile follows it.
+inline constexpr char kSidebarVisible[] = "xenon.sidebar_visible";
+// Hover the left edge of a hidden sidebar to slide it in.
+inline constexpr char kSidebarPeek[] = "xenon.sidebar_peek";
+// One-shot marker: the old NSUserDefaults values were copied into the prefs.
+inline constexpr char kDefaultsMigrated[] = "xenon.defaults_migrated";
+
+void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
+
+}  // namespace xenon::xprefs
+
+#endif  // CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XENON_PREFS_H_

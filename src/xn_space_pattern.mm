@@ -1,0 +1,697 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+
+#import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
+
+#include <cmath>
+#include <algorithm>
+#include <cstdint>
+
+#import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+
+NSString* const XNPatternNone = @"none";
+NSString* const XNPatternGrain = @"grain";
+NSString* const XNPatternDots = @"dots";
+NSString* const XNPatternGrid = @"grid";
+NSString* const XNPatternLines = @"lines";
+NSString* const XNPatternWaves = @"waves";
+NSString* const XNPatternTopography = @"topography";
+NSString* const XNPatternHexagons = @"hexagons";
+NSString* const XNPatternChecker = @"checker";
+NSString* const XNPatternZigzag = @"zigzag";
+NSString* const XNPatternPlus = @"plus";
+NSString* const XNPatternStars = @"stars";
+
+namespace {
+
+// Pattern strength 1.0 maps to this layer opacity: subtle even at full.
+constexpr CGFloat kMaxPatternAlpha = 0.34;
+constexpr CGFloat kMixLight = 0.52;  // Toward white in light appearance.
+constexpr CGFloat kMixDark = 0.55;   // Toward black in dark appearance.
+
+struct PatternInfo {
+  NSString* const* id;
+  const char* name;
+  CGFloat tile;
+  CGFloat tileHeight;  // 0 = square.
+};
+
+const PatternInfo kPatterns[] = {
+    {&XNPatternNone, "None", 0, 0},
+    {&XNPatternGrain, "Grain", 128, 0},
+    {&XNPatternDots, "Dots", 20, 0},
+    {&XNPatternGrid, "Grid", 32, 0},
+    {&XNPatternLines, "Lines", 16, 0},
+    {&XNPatternWaves, "Waves", 48, 0},
+    {&XNPatternTopography, "Topography", 160, 0},
+    {&XNPatternHexagons, "Hexagons", 40, 70},
+    {&XNPatternChecker, "Checker", 40, 0},
+    {&XNPatternZigzag, "Zigzag", 32, 0},
+    {&XNPatternPlus, "Plus", 28, 0},
+    {&XNPatternStars, "Stars", 120, 0},
+};
+
+const PatternInfo* InfoFor(NSString* pid) {
+  for (const auto& p : kPatterns) {
+    if ([*p.id isEqualToString:pid]) {
+      return &p;
+    }
+  }
+  return nullptr;
+}
+
+// Small deterministic generator, so tiles look the same on every run.
+struct Rng {
+  uint64_t s;
+  uint32_t next() {
+    s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+    return static_cast<uint32_t>(s >> 33);
+  }
+  CGFloat unit() { return next() / 2147483648.0; }
+};
+
+CGColorRef Ink(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
+  CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGFloat c[] = {r, g, b, a};
+  CGColorRef color = CGColorCreate(cs, c);
+  CGColorSpaceRelease(cs);
+  return (CGColorRef)CFAutorelease(color);
+}
+
+// Draws |fn| at the 9 neighbouring offsets so shapes crossing a tile edge
+// wrap and the tile is seamless.
+template <typename F>
+void Wrapped(CGContextRef ctx, CGFloat t, F fn) {
+  for (int dx = -1; dx <= 1; ++dx) {
+    for (int dy = -1; dy <= 1; ++dy) {
+      CGContextSaveGState(ctx);
+      CGContextTranslateCTM(ctx, dx * t, dy * t);
+      fn();
+      CGContextRestoreGState(ctx);
+    }
+  }
+}
+
+void DrawStar(CGContextRef ctx, CGPoint c, CGFloat r, int points, CGFloat inner) {
+  CGContextBeginPath(ctx);
+  for (int i = 0; i < points * 2; ++i) {
+    CGFloat rad = (i % 2 == 0) ? r : r * inner;
+    CGFloat a = -M_PI_2 + i * M_PI / points;
+    CGPoint p = CGPointMake(c.x + rad * cos(a), c.y + rad * sin(a));
+    if (i == 0) {
+      CGContextMoveToPoint(ctx, p.x, p.y);
+    } else {
+      CGContextAddLineToPoint(ctx, p.x, p.y);
+    }
+  }
+  CGContextClosePath(ctx);
+  CGContextFillPath(ctx);
+}
+
+CGFloat Field(CGFloat u, CGFloat v) {
+  const CGFloat tp = 2 * M_PI;
+  return sin(tp * u) + sin(tp * v) + 0.7 * sin(tp * (u + v)) +
+         0.45 * sin(tp * (2 * u - v));
+}
+
+void DrawContours(CGContextRef ctx, CGFloat t) {
+  constexpr int N = 64;
+  const CGFloat step = t / N;
+  static const CGFloat levels[] = {-1.8, -1.1, -0.4, 0.3, 1.0, 1.7, 2.4};
+  CGContextSetLineWidth(ctx, 1.1);
+  CGContextSetLineCap(ctx, kCGLineCapRound);
+  for (CGFloat level : levels) {
+    CGContextBeginPath(ctx);
+    for (int i = 0; i < N; ++i) {
+      for (int j = 0; j < N; ++j) {
+        CGFloat u0 = (CGFloat)i / N, u1 = (CGFloat)(i + 1) / N;
+        CGFloat v0 = (CGFloat)j / N, v1 = (CGFloat)(j + 1) / N;
+        CGFloat f00 = Field(u0, v0) - level, f10 = Field(u1, v0) - level;
+        CGFloat f11 = Field(u1, v1) - level, f01 = Field(u0, v1) - level;
+        int idx = (f00 > 0) | ((f10 > 0) << 1) | ((f11 > 0) << 2) | ((f01 > 0) << 3);
+        if (idx == 0 || idx == 15) {
+          continue;
+        }
+        auto lerp = [](CGFloat a, CGFloat b) { return a / (a - b); };
+        CGFloat x = i * step, y = j * step;
+        CGPoint bottom = CGPointMake(x + step * lerp(f00, f10), y);
+        CGPoint right = CGPointMake(x + step, y + step * lerp(f10, f11));
+        CGPoint top = CGPointMake(x + step * lerp(f01, f11), y + step);
+        CGPoint left = CGPointMake(x, y + step * lerp(f00, f01));
+        auto seg = [&](CGPoint a, CGPoint b) {
+          CGContextMoveToPoint(ctx, a.x, a.y);
+          CGContextAddLineToPoint(ctx, b.x, b.y);
+        };
+        switch (idx) {
+          case 1: case 14: seg(left, bottom); break;
+          case 2: case 13: seg(bottom, right); break;
+          case 3: case 12: seg(left, right); break;
+          case 4: case 11: seg(right, top); break;
+          case 5: seg(left, top); seg(bottom, right); break;
+          case 10: seg(left, bottom); seg(right, top); break;
+          case 6: case 9: seg(bottom, top); break;
+          case 7: case 8: seg(left, top); break;
+        }
+      }
+    }
+    CGContextStrokePath(ctx);
+  }
+}
+
+// Draws one tile of |pid| in a |t|-point square, y up, in the current ink.
+void DrawTile(CGContextRef ctx, NSString* pid, CGFloat t, CGFloat th) {
+  if ([pid isEqualToString:XNPatternDots]) {
+    CGContextFillEllipseInRect(ctx, CGRectMake(t / 2 - 1.3, t / 2 - 1.3, 2.6, 2.6));
+  } else if ([pid isEqualToString:XNPatternGrid]) {
+    CGContextFillRect(ctx, CGRectMake(0, 0, t, 1));
+    CGContextFillRect(ctx, CGRectMake(0, 0, 1, t));
+  } else if ([pid isEqualToString:XNPatternLines]) {
+    CGContextSetLineWidth(ctx, 1);
+    Wrapped(ctx, t, [&] {
+      CGContextMoveToPoint(ctx, 0, 0);
+      CGContextAddLineToPoint(ctx, t, t);
+      CGContextStrokePath(ctx);
+    });
+  } else if ([pid isEqualToString:XNPatternWaves]) {
+    CGContextSetLineWidth(ctx, 1.2);
+    for (int row = 0; row < 2; ++row) {
+      CGFloat base = t * (0.25 + 0.5 * row);
+      CGContextBeginPath(ctx);
+      for (int i = 0; i <= 48; ++i) {
+        CGFloat x = t * i / 48;
+        CGFloat y = base + 5 * sin(2 * M_PI * x / t);
+        if (i == 0) CGContextMoveToPoint(ctx, x, y);
+        else CGContextAddLineToPoint(ctx, x, y);
+      }
+      CGContextStrokePath(ctx);
+    }
+  } else if ([pid isEqualToString:XNPatternTopography]) {
+    DrawContours(ctx, t);
+  } else if ([pid isEqualToString:XNPatternHexagons]) {
+    // Pointy-top hexagon lattice, seamless in a 40 x 70 tile (two rows).
+    const CGFloat w = t, side = w / 1.7320508, rowH = th / 2;
+    const CGFloat sy = rowH / (1.5 * side);
+    CGContextSetLineWidth(ctx, 1);
+    for (int iy = -1; iy <= 3; ++iy) {
+      for (int ix = -1; ix <= 2; ++ix) {
+        CGFloat cx = ix * w + ((iy & 1) ? w / 2 : 0);
+        CGFloat cy = iy * rowH;
+        CGContextBeginPath(ctx);
+        for (int i = 0; i < 6; ++i) {
+          CGFloat ang = M_PI / 6 + i * M_PI / 3;
+          CGFloat px = cx + side * cos(ang), py = cy + side * sy * sin(ang);
+          if (i == 0) CGContextMoveToPoint(ctx, px, py);
+          else CGContextAddLineToPoint(ctx, px, py);
+        }
+        CGContextClosePath(ctx);
+        CGContextStrokePath(ctx);
+      }
+    }
+  } else if ([pid isEqualToString:XNPatternChecker]) {
+    CGFloat h = t / 2;
+    CGContextFillRect(ctx, CGRectMake(0, 0, h, h));
+    CGContextFillRect(ctx, CGRectMake(h, h, h, h));
+  } else if ([pid isEqualToString:XNPatternZigzag]) {
+    CGContextSetLineWidth(ctx, 1.2);
+    CGContextSetLineJoin(ctx, kCGLineJoinMiter);
+    for (int row = 0; row < 2; ++row) {
+      CGFloat base = t * (0.25 + 0.5 * row);
+      CGContextBeginPath(ctx);
+      for (int i = 0; i <= 4; ++i) {
+        CGFloat x = t * i / 4;
+        CGFloat y = base + ((i & 1) ? 5 : -5);
+        if (i == 0) CGContextMoveToPoint(ctx, x, y);
+        else CGContextAddLineToPoint(ctx, x, y);
+      }
+      CGContextStrokePath(ctx);
+    }
+  } else if ([pid isEqualToString:XNPatternPlus]) {
+    CGFloat c = t / 2, a = 3.5;
+    CGContextFillRect(ctx, CGRectMake(c - a, c - 0.5, 2 * a, 1));
+    CGContextFillRect(ctx, CGRectMake(c - 0.5, c - a, 1, 2 * a));
+  } else if ([pid isEqualToString:XNPatternStars]) {
+    // Confetti: stars, dots and short dashes at seeded positions.
+    Rng rng{0x5eed1234abcdULL};
+    for (int i = 0; i < 9; ++i) {
+      CGPoint c = CGPointMake(rng.unit() * t, rng.unit() * t);
+      CGFloat r = 2 + rng.unit() * 3;
+      int kind = i % 3;
+      Wrapped(ctx, t, [&] {
+        if (kind == 0) {
+          DrawStar(ctx, c, r + 1, 4, 0.38);
+        } else if (kind == 1) {
+          CGContextFillEllipseInRect(ctx, CGRectMake(c.x - r / 2, c.y - r / 2, r, r));
+        } else {
+          CGContextSetLineWidth(ctx, 1.2);
+          CGContextSetLineCap(ctx, kCGLineCapRound);
+          CGContextMoveToPoint(ctx, c.x - r, c.y - r / 2);
+          CGContextAddLineToPoint(ctx, c.x + r, c.y + r / 2);
+          CGContextStrokePath(ctx);
+        }
+      });
+    }
+  }
+}
+
+// 128x128 white noise, wrap-around by construction, cached.
+CGImageRef GrainImage(CGFloat scale, bool darkInk) {
+  static NSMutableDictionary<NSString*, id>* cache;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    cache = [NSMutableDictionary dictionary];
+  });
+  NSString* key = [NSString stringWithFormat:@"%g-%d", scale, darkInk];
+  id existing = cache[key];
+  if (existing) {
+    return (__bridge CGImageRef)existing;
+  }
+  const size_t n = (size_t)(128 * scale);
+  CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate(nullptr, n, n, 8, 0, cs,
+                                           kCGImageAlphaPremultipliedLast);
+  CGColorSpaceRelease(cs);
+  uint8_t* data = (uint8_t*)CGBitmapContextGetData(ctx);
+  size_t stride = CGBitmapContextGetBytesPerRow(ctx);
+  Rng rng{0x6a09e667f3bcc908ULL};
+  uint8_t v = darkInk ? 0 : 255;
+  for (size_t y = 0; y < n; ++y) {
+    for (size_t x = 0; x < n; ++x) {
+      uint8_t a = (uint8_t)(rng.next() & 0xff);
+      uint8_t* p = data + y * stride + x * 4;
+      p[0] = p[1] = p[2] = (uint8_t)((v * a) / 255);
+      p[3] = a;
+    }
+  }
+  CGImageRef image = CGBitmapContextCreateImage(ctx);
+  CGContextRelease(ctx);
+  cache[key] = (__bridge_transfer id)image;
+  return image;
+}
+
+void RGBOf(NSColor* c, CGFloat* r, CGFloat* g, CGFloat* b) {
+  NSColor* s = [c colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  *r = s ? s.redComponent : 0;
+  *g = s ? s.greenComponent : 0;
+  *b = s ? s.blueComponent : 0;
+}
+
+bool IsLight(NSColor* c) {
+  CGFloat r, g, b;
+  RGBOf(c, &r, &g, &b);
+  return 0.299 * r + 0.587 * g + 0.114 * b > 0.5;
+}
+
+}  // namespace
+
+@implementation XNSpacePattern
+
++ (NSArray<NSString*>*)allPatternIDs {
+  NSMutableArray* ids = [NSMutableArray array];
+  for (const auto& p : kPatterns) {
+    [ids addObject:*p.id];
+  }
+  return ids;
+}
+
++ (BOOL)isValidPatternID:(NSString*)patternID {
+  return InfoFor(patternID) != nullptr;
+}
+
++ (NSString*)displayNameForPattern:(NSString*)patternID {
+  const PatternInfo* info = InfoFor(patternID);
+  return info ? @(info->name) : @"None";
+}
+
++ (CGSize)tileSizeForPattern:(NSString*)patternID {
+  const PatternInfo* info = InfoFor(patternID);
+  return CGSizeMake(info ? info->tile : 0,
+                    info ? (info->tileHeight ?: info->tile) : 0);
+}
+
++ (CGImageRef)tileImageForPattern:(NSString*)patternID
+                              ink:(NSColor*)ink
+                            scale:(CGFloat)scale {
+  const PatternInfo* info = InfoFor(patternID);
+  if (!info || info->tile <= 0) {
+    return nil;
+  }
+  if ([patternID isEqualToString:XNPatternGrain]) {
+    return GrainImage(scale, !IsLight(ink));
+  }
+  static NSMutableDictionary<NSString*, id>* cache;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    cache = [NSMutableDictionary dictionary];
+  });
+  CGFloat r, g, b;
+  RGBOf(ink, &r, &g, &b);
+  NSString* key = [NSString stringWithFormat:@"%@-%g-%.2f-%.2f-%.2f", patternID,
+                                             scale, r, g, b];
+  id existing = cache[key];
+  if (existing) {
+    return (__bridge CGImageRef)existing;
+  }
+  const CGFloat t = info->tile;
+  const CGFloat th = info->tileHeight ?: t;
+  const size_t n = (size_t)lround(t * scale), nh = (size_t)lround(th * scale);
+  CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate(nullptr, n, nh, 8, 0, cs,
+                                           kCGImageAlphaPremultipliedLast);
+  CGColorSpaceRelease(cs);
+  CGContextScaleCTM(ctx, scale, scale);
+  CGContextSetAllowsAntialiasing(ctx, true);
+  CGContextSetShouldAntialias(ctx, true);
+  CGColorRef color = Ink(r, g, b, 1);
+  CGContextSetFillColorWithColor(ctx, color);
+  CGContextSetStrokeColorWithColor(ctx, color);
+  DrawTile(ctx, patternID, t, info->tileHeight ?: t);
+  CGImageRef image = CGBitmapContextCreateImage(ctx);
+  CGContextRelease(ctx);
+  cache[key] = (__bridge_transfer id)image;
+  return (__bridge CGImageRef)cache[key];
+}
+
++ (NSImage*)thumbnailForPattern:(NSString*)patternID size:(NSSize)size {
+  NSColor* ink = NSColor.blackColor;
+  return [NSImage
+       imageWithSize:size
+             flipped:NO
+      drawingHandler:^BOOL(NSRect rect) {
+        [[NSColor colorWithSRGBRed:0.93 green:0.94 blue:0.97 alpha:1] setFill];
+        NSRectFill(rect);
+        CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+        CGFloat scale = 2;
+        CGImageRef tile = [XNSpacePattern tileImageForPattern:patternID
+                                                          ink:ink
+                                                        scale:scale];
+        if (tile) {
+          CGSize ts = [XNSpacePattern tileSizeForPattern:patternID];
+          CGContextSaveGState(ctx);
+          CGContextClipToRect(ctx, rect);
+          CGContextSetAlpha(ctx, 0.5);
+          CGContextDrawTiledImage(ctx, CGRectMake(0, 0, ts.width, ts.height), tile);
+          CGContextRestoreGState(ctx);
+        }
+        return YES;
+      }];
+}
+
+@end
+
+NSString* XNHexStringForColor(NSColor* color) {
+  CGFloat r, g, b;
+  RGBOf(color, &r, &g, &b);
+  return [NSString stringWithFormat:@"#%02X%02X%02X", (int)lround(r * 255),
+                                    (int)lround(g * 255), (int)lround(b * 255)];
+}
+
+NSColor* XNColorFromHexString(NSString* hex) {
+  NSString* s = [hex hasPrefix:@"#"] ? [hex substringFromIndex:1] : hex;
+  if (s.length != 6) {
+    return nil;
+  }
+  unsigned value = 0;
+  if (![[NSScanner scannerWithString:s] scanHexInt:&value]) {
+    return nil;
+  }
+  return [NSColor colorWithSRGBRed:((value >> 16) & 0xff) / 255.0
+                             green:((value >> 8) & 0xff) / 255.0
+                              blue:(value & 0xff) / 255.0
+                             alpha:1];
+}
+
+// Tiled drawing layer: draws the cached tile image over its whole bounds.
+@interface XNTiledPatternLayer : CALayer
+@property(nonatomic, copy) NSString* patternID;
+@property(nonatomic, strong) NSColor* ink;
+@end
+
+@implementation XNTiledPatternLayer
+- (instancetype)init {
+  if ((self = [super init])) {
+    self.needsDisplayOnBoundsChange = YES;
+    self.anchorPoint = CGPointZero;
+    _patternID = XNPatternNone;
+  }
+  return self;
+}
+
+- (void)drawInContext:(CGContextRef)ctx {
+  if ([_patternID isEqualToString:XNPatternNone] || !_ink) {
+    return;
+  }
+  CGFloat scale = self.contentsScale > 0 ? self.contentsScale : 2;
+  CGImageRef tile = [XNSpacePattern tileImageForPattern:_patternID
+                                                    ink:_ink
+                                                  scale:scale];
+  if (!tile) {
+    return;
+  }
+  CGSize ts = [XNSpacePattern tileSizeForPattern:_patternID];
+  // Anchor tiles at the top-left like a CSS background.
+  CGContextTranslateCTM(ctx, 0, fmod(self.bounds.size.height, ts.height));
+  CGContextDrawTiledImage(ctx, CGRectMake(0, 0, ts.width, ts.height), tile);
+}
+@end
+
+@implementation XNSpaceBackgroundView {
+  CALayer* _root;
+  CALayer* _colorLayer;
+  XNTiledPatternLayer* _patternLayer;
+  NSArray<NSColor*>* _points;
+  NSString* _patternID;
+  CGFloat _patternOpacity;
+  NSString* _appliedKey;
+  NSColor* _glassTint;
+  NSString* _glassTintKey;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    _points = @[];
+    _patternID = XNPatternNone;
+    _patternOpacity = 0.5;
+    self.wantsLayer = YES;
+    self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
+    _colorLayer = [CALayer layer];
+    _patternLayer = [[XNTiledPatternLayer alloc] init];
+    [self.layer addSublayer:_colorLayer];
+    [self.layer addSublayer:_patternLayer];
+    self.hidden = YES;
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+  }
+  return self;
+}
+
+- (BOOL)isFlipped {
+  return NO;
+}
+
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+
+- (CALayer*)colorLayer {
+  return _colorLayer;
+}
+
+- (CALayer*)patternLayer {
+  return _patternLayer;
+}
+
+- (BOOL)hasBackground {
+  return _points.count > 0;
+}
+
+- (NSColor*)glassTintColor {
+  if (!_points.count) {
+    return nil;
+  }
+  NSString* key = [self keyOfPoints];
+  if (![key isEqualToString:_glassTintKey]) {
+    NSColor* (^average)(BOOL) = ^NSColor*(BOOL dark) {
+      CGFloat r = 0, g = 0, b = 0;
+      for (NSColor* p in self->_points) {
+        CGFloat pr, pg, pb;
+        RGBOf([self adapted:p dark:dark], &pr, &pg, &pb);
+        r += pr;
+        g += pg;
+        b += pb;
+      }
+      const CGFloat n = self->_points.count;
+      return [NSColor colorWithSRGBRed:r / n green:g / n blue:b / n alpha:0.45];
+    };
+    _glassTint = XNDynamicColor(average(NO), average(YES));
+    _glassTintKey = key;
+  }
+  return _glassTint;
+}
+
+- (NSArray<NSColor*>*)points {
+  return _points;
+}
+
+- (NSString*)patternID {
+  return _patternID;
+}
+
+- (CGFloat)patternOpacity {
+  return _patternOpacity;
+}
+
+- (void)setPoints:(NSArray<NSColor*>*)points {
+  [self setPoints:points patternID:_patternID patternOpacity:_patternOpacity animated:NO];
+}
+
+- (void)setPatternID:(NSString*)patternID {
+  [self setPoints:_points patternID:patternID patternOpacity:_patternOpacity animated:NO];
+}
+
+- (void)setPatternOpacity:(CGFloat)opacity {
+  [self setPoints:_points patternID:_patternID patternOpacity:opacity animated:NO];
+}
+
+- (void)setPoints:(NSArray<NSColor*>*)points
+        patternID:(NSString*)patternID
+   patternOpacity:(CGFloat)opacity
+         animated:(BOOL)animated {
+  NSArray* pts = points.count > 3 ? [points subarrayWithRange:NSMakeRange(0, 3)]
+                                  : (points ?: @[]);
+  NSString* pid = [XNSpacePattern isValidPatternID:patternID ?: @""] ? patternID
+                                                                      : XNPatternNone;
+  CGFloat op = std::min<CGFloat>(1, std::max<CGFloat>(0, opacity));
+  _points = [pts copy];
+  _patternID = [pid copy];
+  _patternOpacity = op;
+  [self applyAnimated:animated];
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self applyAnimated:NO];
+}
+
+- (void)viewDidChangeBackingProperties {
+  [super viewDidChangeBackingProperties];
+  CGFloat s = self.window.backingScaleFactor ?: 2;
+  _patternLayer.contentsScale = s;
+  _colorLayer.contentsScale = s;
+  [_patternLayer setNeedsDisplay];
+}
+
+- (void)layout {
+  [super layout];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  CGRect b = self.layer.bounds;
+  _colorLayer.frame = b;
+  _patternLayer.frame = b;
+  for (CALayer* l in _colorLayer.sublayers) {
+    l.frame = _colorLayer.bounds;
+  }
+  [CATransaction commit];
+}
+
+// Light appearance washes the colour toward white, dark toward black, so the
+// regular text and glass tokens stay readable on every colour.
+- (NSColor*)adapted:(NSColor*)c dark:(BOOL)dark {
+  CGFloat r, g, b;
+  RGBOf(c, &r, &g, &b);
+  CGFloat t = dark ? kMixDark : kMixLight;
+  CGFloat target = dark ? 0 : 1;
+  return [NSColor colorWithSRGBRed:r + (target - r) * t
+                             green:g + (target - g) * t
+                              blue:b + (target - b) * t
+                             alpha:0.94];
+}
+
+- (void)rebuildColorLayers {
+  for (CALayer* l in [_colorLayer.sublayers copy]) {
+    [l removeFromSuperlayer];
+  }
+  _colorLayer.backgroundColor = nil;
+  BOOL dark = XNIsDarkAppearance(self.effectiveAppearance);
+  NSMutableArray<NSColor*>* c = [NSMutableArray array];
+  for (NSColor* p in _points) {
+    [c addObject:[self adapted:p dark:dark]];
+  }
+  if (c.count == 0) {
+    return;
+  }
+  CGRect b = _colorLayer.bounds;
+  if (c.count == 1) {
+    _colorLayer.backgroundColor = c[0].CGColor;
+  } else if (c.count == 2) {
+    CAGradientLayer* g = [CAGradientLayer layer];
+    g.frame = b;
+    g.colors = @[ (id)c[0].CGColor, (id)c[1].CGColor ];
+    g.startPoint = CGPointMake(0, 1);  // Top-left (y up).
+    g.endPoint = CGPointMake(1, 0);
+    [_colorLayer addSublayer:g];
+  } else {
+    CGFloat r = 0, gg = 0, bb = 0;
+    for (NSColor* p in c) {
+      CGFloat pr, pg, pb;
+      RGBOf(p, &pr, &pg, &pb);
+      r += pr / 3; gg += pg / 3; bb += pb / 3;
+    }
+    _colorLayer.backgroundColor =
+        [NSColor colorWithSRGBRed:r green:gg blue:bb alpha:0.94].CGColor;
+    const CGPoint centers[3] = {{0.12, 0.88}, {0.95, 0.65}, {0.45, 0.02}};
+    for (int i = 0; i < 3; ++i) {
+      CAGradientLayer* g = [CAGradientLayer layer];
+      g.frame = b;
+      g.type = kCAGradientLayerRadial;
+      g.colors = @[
+        (id)[c[i] colorWithAlphaComponent:1].CGColor,
+        (id)[c[i] colorWithAlphaComponent:0.55].CGColor,
+        (id)[c[i] colorWithAlphaComponent:0].CGColor
+      ];
+      g.locations = @[ @0, @0.45, @1 ];
+      g.startPoint = centers[i];
+      g.endPoint = CGPointMake(centers[i].x + 1.0, centers[i].y + 1.0);
+      [_colorLayer addSublayer:g];
+    }
+  }
+}
+
+- (void)applyAnimated:(BOOL)animated {
+  BOOL has = _points.count > 0;
+  NSString* key = [NSString stringWithFormat:@"%@|%@|%.3f|%d|%d", [self keyOfPoints],
+                                             _patternID, _patternOpacity,
+                                             XNIsDarkAppearance(self.effectiveAppearance),
+                                             (int)self.hidden];
+  if ([key isEqualToString:_appliedKey]) {
+    return;
+  }
+  _appliedKey = key;
+  if (animated && has && !self.hidden && self.window) {
+    CATransition* fade = [CATransition animation];
+    fade.type = kCATransitionFade;
+    fade.duration = 0.25;
+    [self.layer addAnimation:fade forKey:@"xn-space-swap"];
+  }
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  self.hidden = !has;
+  [self rebuildColorLayers];
+  BOOL dark = XNIsDarkAppearance(self.effectiveAppearance);
+  _patternLayer.patternID = _patternID;
+  _patternLayer.ink = dark ? NSColor.whiteColor : NSColor.blackColor;
+  _patternLayer.opacity = has ? _patternOpacity * kMaxPatternAlpha : 0;
+  _patternLayer.hidden = !has || [_patternID isEqualToString:XNPatternNone];
+  _patternLayer.contentsScale = self.window.backingScaleFactor ?: 2;
+  [_patternLayer setNeedsDisplay];
+  [CATransaction commit];
+  [self setNeedsLayout:YES];
+}
+
+- (NSString*)keyOfPoints {
+  NSMutableArray* hex = [NSMutableArray array];
+  for (NSColor* p in _points) {
+    [hex addObject:XNHexStringForColor(p)];
+  }
+  return [hex componentsJoinedByString:@","];
+}
+
+@end

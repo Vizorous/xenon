@@ -777,3 +777,22 @@ actions (`XNAppMenuHandler`), never pop it up (`menuPresenter` hook).
   `--xenon-selftest-page-base=http://127.0.0.1:8799/` served by
   `python3 chromium/xn_slow_server.py 8799`.
 - Benchmarks (Xenon vs `--disable-features=XenonUI`): `BENCHMARKS.md`; `chromium/xn_bench.sh` + `--xenon-selftest=bench`.
+
+## Space background surfaces
+
+A space with a background (Customize: colour / gradient points / pattern)
+tints the whole chrome, Arc style. `XNSpaceBackgroundView` sits behind
+everything; where the docked sidebar and the toolbar strip lie on it they
+swap their glass for `XNTheme.spaceSurfaceFill` (white 30% light, black 18%
+dark): `XNGlassView.flatFillColor` hides the glass and moves its content onto
+a plain fill with `-addSubview:` only (no `-removeFromSuperview`), so focus
+and the Customize popover anchored in the sidebar survive; the glass's
+content constraints are restored on the way back. The window controller
+drives it (`-updateSpaceSurfaces`, on model changes, sidebar toggle / peek
+and fullscreen mode): floating over the page (peeking or hidden sidebar,
+fullscreen strip) stays glass, tinted with
+`XNSpaceBackgroundView.glassTintColor` (washed average colour). No
+background or a private window: the plain glass, untouched. The page card
+stays opaque. Tests: standalone `TestCustomizeSpaceColor`, Helium
+`--xenon-selftest=customize` (also writes
+`/tmp/xenon-live/helium-window-render-{light,dark}.png`).

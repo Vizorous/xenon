@@ -408,8 +408,22 @@ static NSPoint gTestPointer = {NAN, NAN};
 
 #pragma mark - XNGlassView
 
+// The plain fill of a flat XNGlassView; clicks go to whatever is below.
+@interface XNGlassFlatFillView : XNBoxView
+@end
+
+@implementation XNGlassFlatFillView
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+@end
+
 @implementation XNGlassView {
   NSView* _effect;  // NSGlassEffectView or NSVisualEffectView.
+  XNGlassFlatFillView* _flat;
+  __weak NSView* _glassContentHost;
+  NSArray<NSLayoutConstraint*>* _glassPins;  // While flat: the glass's.
+  NSArray<NSLayoutConstraint*>* _flatPins;   // While flat: ours.
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -456,13 +470,110 @@ static NSPoint gTestPointer = {NAN, NAN};
   } else {
     _effect.layer.cornerRadius = cornerRadius;
   }
+  _flat.cornerRadius = cornerRadius;
 }
 
 - (void)setTintColor:(NSColor*)tintColor {
+  if (_tintColor == tintColor || [_tintColor isEqual:tintColor]) {
+    return;
+  }
   _tintColor = tintColor;
   if (@available(macOS 26.0, *)) {
     ((NSGlassEffectView*)_effect).tintColor = tintColor;
   }
+}
+
+- (NSView*)flatFillView {
+  return _flatFillColor ? _flat : nil;
+}
+
+- (void)setFlatFillColor:(NSColor*)color {
+  const BOOL wasFlat = _flatFillColor != nil;
+  _flatFillColor = color;
+  if (color && !_flat) {
+    _flat = [[XNGlassFlatFillView alloc] initWithFrame:self.bounds];
+    _flat.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _flat.cornerRadius = _cornerRadius;
+    [self addSubview:_flat positioned:NSWindowAbove relativeTo:_effect];
+  }
+  _flat.fillColor = color;
+  if (wasFlat == (color != nil)) {
+    return;
+  }
+  // Never hide the view that still holds the content (that would end
+  // editing in it): show the new surface, move the content, then take the
+  // old one away. The glass leaves the hierarchy while flat (in-process
+  // renders draw even a hidden glass as an opaque fill).
+  if (color) {
+    _flat.hidden = NO;
+    [self placeContentView];
+    _effect.hidden = YES;
+    [_effect removeFromSuperview];
+  } else {
+    _effect.frame = self.bounds;
+    [self addSubview:_effect positioned:NSWindowBelow relativeTo:_flat];
+    _effect.hidden = NO;
+    [self placeContentView];
+    _flat.hidden = YES;
+  }
+}
+
+// Glass: the content is the glass's own content. Flat: it sits on the
+// plain fill, a direct subview. The move is a plain -addSubview: (never
+// -removeFromSuperview): the content stays in the window, so keyboard focus
+// in it and popovers anchored in it (Customize) survive. The glass pins its
+// content with constraints, which the move drops: they are kept and
+// restored on the way back, and the flat surface pins it the same way.
+- (void)placeContentView {
+  NSView* cv = _contentView;
+  if (!cv) {
+    return;
+  }
+  if (_flatFillColor) {
+    if (cv.superview != self) {
+      NSMutableArray<NSLayoutConstraint*>* pins = [NSMutableArray array];
+      for (NSView* v = cv.superview; v && v != self; v = v.superview) {
+        for (NSLayoutConstraint* k in v.constraints) {
+          if (k.firstItem == cv || k.secondItem == cv) {
+            [pins addObject:k];
+          }
+        }
+      }
+      _glassPins = pins;
+      if (cv.superview) {
+        _glassContentHost = cv.superview;
+      }
+      [self addSubview:cv positioned:NSWindowAbove relativeTo:_flat];
+      if (!cv.translatesAutoresizingMaskIntoConstraints) {
+        _flatPins = @[
+          [cv.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+          [cv.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+          [cv.topAnchor constraintEqualToAnchor:self.topAnchor],
+          [cv.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        ];
+        [NSLayoutConstraint activateConstraints:_flatPins];
+      }
+    }
+  } else {
+    if (_flatPins) {
+      [NSLayoutConstraint deactivateConstraints:_flatPins];
+      _flatPins = nil;
+    }
+    if (!cv.superview || cv.superview == self) {
+      if (_glassContentHost) {
+        [_glassContentHost addSubview:cv];
+      } else if (@available(macOS 26.0, *)) {
+        ((NSGlassEffectView*)_effect).contentView = cv;
+      } else {
+        [_effect addSubview:cv];
+      }
+    }
+    if (_glassPins.count && [cv isDescendantOf:_effect]) {
+      [NSLayoutConstraint activateConstraints:_glassPins];
+    }
+    _glassPins = nil;
+  }
+  cv.frame = cv.superview.bounds;
 }
 
 - (void)setContentView:(NSView*)contentView {
@@ -477,7 +588,9 @@ static NSPoint gTestPointer = {NAN, NAN};
   contentView.translatesAutoresizingMaskIntoConstraints = YES;
   contentView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   contentView.frame = self.bounds;
-  if (@available(macOS 26.0, *)) {
+  if (_flatFillColor) {
+    [self placeContentView];
+  } else if (@available(macOS 26.0, *)) {
     ((NSGlassEffectView*)_effect).contentView = contentView;
   } else {
     [_effect addSubview:contentView];
@@ -487,6 +600,7 @@ static NSPoint gTestPointer = {NAN, NAN};
 - (void)layout {
   [super layout];
   _effect.frame = self.bounds;
+  _flat.frame = self.bounds;
   _contentView.frame = _contentView.superview.bounds;
 }
 

@@ -201,6 +201,14 @@ static NSColor* Ink(CGFloat a) {
   });
   return color;
 }
++ (NSColor*)spaceSurfaceFill {
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.3), XNRGBA(0, 0, 0, 0.18));
+  });
+  return color;
+}
 
 + (NSColor*)accent {
   static NSColor* color;

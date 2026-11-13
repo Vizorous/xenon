@@ -53,6 +53,10 @@ BOOL XNIsDarkAppearance(NSAppearance* _Nullable appearance);
 // the window backdrop and the glass surfaces.
 @property(class, readonly) NSColor* privateWindowTint;
 @property(class, readonly) NSColor* privateGlassTint;
+// A space with a background (colour / gradient / pattern): the docked
+// sidebar and the toolbar strip drop their glass for this translucent scrim,
+// so the background shows through them (Arc). Never opaque.
+@property(class, readonly) NSColor* spaceSurfaceFill;
 
 // Controls.
 @property(class, readonly) NSColor* accent;       // #0a84ff

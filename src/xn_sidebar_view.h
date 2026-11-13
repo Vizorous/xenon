@@ -65,12 +65,15 @@ extern const CGFloat kXNSidebarWidth;  // 248
 @property(nonatomic, copy, nullable) void (^onToggleSidebar)(void);
 // Corner radius of the sidebar glass. The window controller sets it to the
 // window's corner radius minus the chrome inset, so the corners are
-// concentric. Docked and peeking use the same view and the same look; the
-// sidebar has no mode-specific styling (the peek shadow is a sibling view
-// owned by the window controller).
+// concentric. Docked and peeking use the same view (the peek shadow is a
+// sibling view owned by the window controller).
 @property(nonatomic) CGFloat cornerRadius;
 // The glass surface behind the sidebar content (tests).
 @property(nonatomic, readonly) XNGlassView* glassView;
+// YES: the space background shows through: the glass is swapped for the
+// translucent XNTheme.spaceSurfaceFill (the window controller sets it while
+// docked over a space with a background). NO: glass.
+@property(nonatomic) BOOL showsSpaceBackground;
 // Fired when the pointer enters or leaves the sidebar (tracking area).
 @property(nonatomic, copy, nullable) void (^onPointerMoved)(void);
 // Rebuilds rows from the model. Cheap enough for the mock data set.

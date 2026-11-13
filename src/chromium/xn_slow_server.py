@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+# Fixture server for the Xenon self-test (`--xenon-selftest=loading|appearance`):
+#   /slow.html   a page with 6 parser-blocking scripts, fetched in parallel but
+#                answered 0.8s, 1.6s ... 4.8s late, so the load progress
+#                rises gradually over ~5s
+#   /auth        401 with Basic auth (HTTP auth dialog, `--xenon-selftest=prompts`)
+#   /scheme.html sets its title to scheme-dark / scheme-light from
+#                matchMedia('(prefers-color-scheme: dark)') and keeps it updated
+# Usage: xn_slow_server.py [port]   (default 8799)
+import sys, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+SCHEME = b"""<!doctype html><title>init</title><body>scheme<script>
+const m = matchMedia('(prefers-color-scheme: dark)');
+function u() { document.title = m.matches ? 'scheme-dark' : 'scheme-light'; }
+u(); m.addEventListener('change', u);</script>"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _send(self, body, ctype):
+        self.send_response(200)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path, _, query = self.path.partition('?')
+        if path == '/slow.html':
+            scripts = ''.join('<script src="/slow.js?n=%d&q=%s"></script>' % (i, query)
+                              for i in range(6))
+            self._send(('<!doctype html><title>slow</title><body style="margin:0;'
+                        'background:#fff"><h1>slow</h1>%s' % scripts).encode(), 'text/html')
+        elif path == '/slow.js':
+            n = int(query.split('&')[0].split('=')[1]) if query else 0
+            time.sleep(0.8 * (n + 1))  # preloaded in parallel: stagger them
+            self._send(b'/* slow */', 'application/javascript')
+        elif path == '/auth':
+            if 'Authorization' in self.headers:
+                self._send(b'<!doctype html><title>authed</title>', 'text/html')
+            else:
+                self.send_response(401)
+                self.send_header('WWW-Authenticate', 'Basic realm="xenon"')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+        elif path == '/scheme.html':
+            self._send(SCHEME, 'text/html')
+        else:
+            self.send_error(404)
+
+
+if __name__ == '__main__':
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8799
+    ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()

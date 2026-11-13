@@ -82,6 +82,12 @@ typedef NS_ENUM(NSInteger, XNPressStyle) {
 @property(nonatomic) BOOL passthrough;
 // The NSGlassEffectView (macOS 26+) or fallback NSVisualEffectView.
 @property(nonatomic, readonly) NSView* effectView;
+// Non-nil: the glass is hidden and this plain fill (same rounded shape) is
+// drawn instead, with the content on top of it, so what lies behind shows
+// through unblurred (a space background). Nil (default): glass.
+@property(nonatomic, strong, nullable) NSColor* flatFillColor;
+// The plain fill view while flat, else nil (tests).
+@property(nonatomic, readonly, nullable) NSView* flatFillView;
 @end
 
 // YES when real Liquid Glass (NSGlassEffectView) is available (macOS 26+).
