@@ -11,6 +11,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
@@ -314,7 +315,16 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
                                          kHeight * 2 + kRowGap)];
   if (self) {
     _defaultEmoji = [space.emoji copy];
-    _selectedColorIndex = space.colorIndex;
+    // The swatch row sets a flat colour: preselect the one the space has.
+    _selectedColorIndex = 0;
+    if (space.backgroundPoints.count == 1) {
+      NSString* hex = XNHexStringForColor(space.backgroundPoints[0]);
+      for (NSInteger i = 1; i <= XNSpaceColorCount(); ++i) {
+        if ([XNHexStringForColor(XNSpaceColorForIndex(i)) isEqualToString:hex]) {
+          _selectedColorIndex = i;
+        }
+      }
+    }
     CGFloat top = kHeight + kRowGap;
     _nameField = [NSTextField textFieldWithString:space.name];
     _nameField.frame = NSMakeRect(0, top, kNameWidth, kHeight);

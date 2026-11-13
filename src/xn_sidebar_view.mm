@@ -456,15 +456,11 @@ BOOL gTestIgnoresOtherApps = NO;
 @implementation XNSpaceItemView {
   NSTextField* _emoji;
   XNBoxView* _dot;
-  NSInteger _colorIndex;
 }
-
-- (NSColor*)dotColor { return _dot.fillColor; }
 
 - (instancetype)initWithSpace:(XNSpace*)space {
   if ((self = [super initWithFrame:NSZeroRect])) {
     self.toolTip = space.name;
-    _colorIndex = space.colorIndex;
     self.pressEffect = YES;
     _emoji = XNLabel(space.emoji, [NSFont systemFontOfSize:kEmojiPointSize],
                      XNTheme.primaryText);
@@ -514,13 +510,8 @@ BOOL gTestIgnoresOtherApps = NO;
 - (void)refresh {
   XNSetHiddenIfChanged(_emoji, _dotMode);
   XNSetHiddenIfChanged(_dot, !_dotMode);
-  NSColor* accent = XNSpaceColorForIndex(_colorIndex);
-  if (accent) {
-    _dot.fillColor = [accent colorWithAlphaComponent:_emphasis >= 0.5 ? 1 : 0.45];
-  } else {
-    _dot.fillColor =
-        _emphasis >= 0.5 ? XNTheme.spaceDotActive : XNTheme.spaceDotInactive;
-  }
+  _dot.fillColor =
+      _emphasis >= 0.5 ? XNTheme.spaceDotActive : XNTheme.spaceDotInactive;
   // Selection is opacity only: the current emoji is opaque, others dimmed.
   CGFloat alpha = kUnselectedEmojiAlpha + (1 - kUnselectedEmojiAlpha) * _emphasis;
   if (_emoji.alphaValue != alpha) {
@@ -557,8 +548,7 @@ BOOL gTestIgnoresOtherApps = NO;
   _selected = selected;
   NSMutableString* signature = [NSMutableString string];
   for (XNSpace* space in spaces) {
-    [signature appendFormat:@"%@\t%@\t%ld\n", space.emoji, space.name,
-                                      (long)space.colorIndex];
+    [signature appendFormat:@"%@\t%@\n", space.emoji, space.name];
   }
   if (![signature isEqualToString:_signature]) {
     _signature = signature;
@@ -992,8 +982,7 @@ BOOL gTestIgnoresOtherApps = NO;
 - (void)configureForSpace:(XNSpace*)space {
   SetTextIfChanged(_emojiLabel, space.emoji);
   SetTextIfChanged(_nameLabel, space.name);
-  NSColor* accent = XNSpaceColorForIndex(space.colorIndex);
-  _nameLabel.textColor = accent ? accent : [XNTheme textWithAlpha:0.58];
+  _nameLabel.textColor = [XNTheme textWithAlpha:0.58];
   [_chevronView setExpanded:!space.pinnedCollapsed animated:NO];
   self.canExpand = space.pinnedCount > 0;
   [self updateHoverSwapAnimated:NO];
@@ -2239,7 +2228,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 }
 
 - (void)buildFooter {
-  // Settings (gear) on the left, space switcher centred, "+" (new space) on
+  // Customize on the left, space switcher centred, "+" (new space) on
   // the right. The switcher fills the gap between the buttons, so it is
   // centred when the buttons are the same width, and gets the room to decide
   // between emojis and dots.
@@ -2256,17 +2245,6 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   customize.accessibilityLabel = @"Customize Space";
   [footer addSubview:customize];
   _customizeButton = customize;
-
-  XNIconButton* settings = [XNIconButton buttonWithSymbol:@"gearshape"
-                                                pointSize:13
-                                                    alpha:0.6
-                                                   target:self
-                                                   action:@selector(showSettingsMenu:)];
-  settings.diameter = kFooterHeight;
-  settings.toolTip = @"Settings";
-  settings.accessibilityLabel = @"Settings";
-  [footer addSubview:settings];
-  _settingsButton = settings;
 
   _switcher = [[XNSpaceSwitcherView alloc] init];
   _switcher.translatesAutoresizingMaskIntoConstraints = NO;
@@ -2289,11 +2267,9 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
     [footer.heightAnchor constraintEqualToConstant:kFooterHeight],
     [customize.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor],
     [customize.centerYAnchor constraintEqualToAnchor:footer.centerYAnchor],
-    [settings.leadingAnchor constraintEqualToAnchor:customize.trailingAnchor],
-    [settings.centerYAnchor constraintEqualToAnchor:footer.centerYAnchor],
     [add.trailingAnchor constraintEqualToAnchor:footer.trailingAnchor],
     [add.centerYAnchor constraintEqualToAnchor:footer.centerYAnchor],
-    [_switcher.leadingAnchor constraintEqualToAnchor:settings.trailingAnchor
+    [_switcher.leadingAnchor constraintEqualToAnchor:customize.trailingAnchor
                                             constant:kFooterGap],
     [_switcher.trailingAnchor constraintEqualToAnchor:add.leadingAnchor
                                              constant:-kFooterGap],
@@ -4043,15 +4019,6 @@ struct XNDropGap {
   // window's controller explicitly for every command it handles.
   [self xn_retargetMenu:menu to:[self xn_commandTarget]];
   return menu;
-}
-
-- (void)showSettingsMenu:(id)sender {
-  NSView* anchor = _settingsButton;
-  NSMenu* menu = [self settingsMenu];
-  [self.window makeKeyAndOrderFront:nil];
-  [menu popUpMenuPositioningItem:nil
-                                   atLocation:NSMakePoint(0, 0)
-                                       inView:anchor];
 }
 
 // The window's Xenon controller: its windowController standalone; attached to

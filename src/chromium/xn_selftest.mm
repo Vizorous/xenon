@@ -83,6 +83,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
@@ -2464,11 +2465,15 @@ void RunPersist1() {
 
   [model addSpaceNamed:@"Work" emoji:@"💼"];
   Spin(0.5);
-  [model customizeSpace:model.currentSpace
-                   name:@"Work"
-                  emoji:@"💼"
-             colorIndex:6];
-  Check(model.currentSpace.colorIndex == 6, @"Work space colour set to 6");
+  [model setBackgroundPoints:@[ XNColorFromHexString(@"#E85D75"),
+                                XNColorFromHexString(@"#4F8CF2"),
+                                XNColorFromHexString(@"#4DCB80") ]
+                   patternID:@"waves"
+              patternOpacity:0.6
+                    forSpace:model.currentSpace];
+  Check(model.currentSpace.backgroundPoints.count == 3 &&
+            [model.currentSpace.patternID isEqualToString:@"waves"],
+        @"Work space background set (3 points + waves)");
   [model navigateActiveTabTo:PageURL(@"W1", @"mistyrose")];
   WaitFor(^{ return ActiveTitle(strip) == "W1"; }, 10);
   Spin(0.2);
@@ -2542,9 +2547,15 @@ void RunPersist2() {
                                    (unsigned long)model.spaces.count]);
   Check([model.currentSpace.name isEqualToString:@"Work"],
         [NSString stringWithFormat:@"current space Work (%@)", model.currentSpace.name]);
-  Check(work.colorIndex == 6 && home.colorIndex == 0,
-        [NSString stringWithFormat:@"space colours persisted (Home %ld, Work %ld)",
-                                   (long)home.colorIndex, (long)work.colorIndex]);
+  Check(work.backgroundPoints.count == 3 &&
+            [XNHexStringForColor(work.backgroundPoints[1]) isEqualToString:@"#4F8CF2"] &&
+            [work.patternID isEqualToString:@"waves"] &&
+            fabs(work.patternOpacity - 0.6) < 0.001 &&
+            home.backgroundPoints.count == 0 && [home.patternID isEqualToString:@"none"],
+        [NSString stringWithFormat:@"space backgrounds persisted (Home %lu, Work %lu %@)",
+                                   (unsigned long)home.backgroundPoints.count,
+                                   (unsigned long)work.backgroundPoints.count,
+                                   work.patternID]);
   std::string fav = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
       kFaviconSwitch);
   NSString* homeSaved = SavedSummary(home);

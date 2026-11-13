@@ -48,8 +48,6 @@ extern const CGFloat kXNSidebarWidth;  // 248
 @interface XNSidebarView : NSView
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
 @property(nonatomic, readonly) id<XNBrowserModelProtocol> model;
-// The footer gear button; the app menu pops up from it.
-@property(nonatomic, readonly) NSView* settingsButton;
 // The space-name header below the favorites; click collapses the pinned tabs.
 @property(nonatomic, readonly) NSView* spaceHeader;
 // Where the favorites go, directly below the traffic-lights row: the tile
@@ -90,8 +88,8 @@ extern const CGFloat kXNSidebarWidth;  // 248
 // window edits the current space).
 @property(nonatomic, readonly) NSView* customizeButton;
 @property(nonatomic, copy, nullable) void (^onCustomizeSpace)(void);
-// The gear menu, retargeted at the window controller. Not shown; used by
-// -showSettingsMenu: and by tests.
+// The app / settings menu, retargeted at the window controller. Not shown
+// in the footer any more (settings live in the toolbar); used by tests.
 - (NSMenu*)settingsMenu;
 // Switches space with the Arc-style slide (direction by index); the model
 // changes when the animation finishes. Falls back to an instant switch when

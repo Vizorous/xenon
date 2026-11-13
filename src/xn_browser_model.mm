@@ -3,7 +3,10 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 
+#import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+
+#include <algorithm>
 
 NSString* const XNNewTabURL = @"xenon://newtab";
 NSNotificationName const XNBrowserModelTabsDidChangeNotification =
@@ -138,6 +141,27 @@ NSColor* XNSpaceColorForIndex(NSInteger index) {
   return [NSColor colorWithSRGBRed:c.r green:c.g blue:c.b alpha:1];
 }
 
+NSArray<NSColor*>* XNCleanBackgroundPoints(NSArray<NSColor*>* points) {
+  NSMutableArray* clean = [NSMutableArray array];
+  for (NSColor* c in points) {
+    NSColor* s = [c colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (s && clean.count < 3) {
+      [clean addObject:s];
+    }
+  }
+  return clean;
+}
+
+NSString* XNCleanPatternID(NSString* patternID) {
+  return patternID.length && [XNSpacePattern isValidPatternID:patternID]
+             ? patternID
+             : @"none";
+}
+
+CGFloat XNCleanPatternOpacity(CGFloat opacity) {
+  return std::min<CGFloat>(1, std::max<CGFloat>(0, opacity));
+}
+
 NSString* XNSpaceColorNameForIndex(NSInteger index) {
   if (index < 1 || index > XNSpaceColorCount()) {
     return @"None";
@@ -251,6 +275,9 @@ NSColor* XNFaviconColorForURL(NSString* url) {
     _tabs = [NSMutableArray array];
     _activeIndex = -1;
     _emoji = @"✨";
+    _backgroundPoints = @[];
+    _patternID = @"none";
+    _patternOpacity = 0.5;
   }
   return self;
 }
@@ -614,8 +641,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 
 - (void)customizeSpace:(XNSpace*)space
                   name:(NSString*)name
-                 emoji:(NSString*)emoji
-            colorIndex:(NSInteger)colorIndex {
+                 emoji:(NSString*)emoji {
   if (![_spaces containsObject:space]) {
     return;
   }
@@ -627,9 +653,19 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   if (emoji.length) {
     space.emoji = emoji;
   }
-  space.colorIndex = (colorIndex >= 0 && colorIndex <= XNSpaceColorCount())
-                         ? colorIndex
-                         : 0;
+  [self notify];
+}
+
+- (void)setBackgroundPoints:(NSArray<NSColor*>*)points
+                  patternID:(NSString*)patternID
+             patternOpacity:(CGFloat)opacity
+                   forSpace:(XNSpace*)space {
+  if (![_spaces containsObject:space] || _privateWindow) {
+    return;
+  }
+  space.backgroundPoints = XNCleanBackgroundPoints(points);
+  space.patternID = XNCleanPatternID(patternID);
+  space.patternOpacity = XNCleanPatternOpacity(opacity);
   [self notify];
 }
 

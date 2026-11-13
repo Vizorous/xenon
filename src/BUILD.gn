@@ -61,6 +61,8 @@ if (is_mac) {
       "xn_permission_prompt_view.mm",
       "xn_sidebar_view.h",
       "xn_sidebar_view.mm",
+      "xn_space_pattern.h",
+      "xn_space_pattern.mm",
       "xn_theme.h",
       "xn_theme.mm",
       "xn_toolbar_bubble_view.h",

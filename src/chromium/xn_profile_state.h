@@ -51,7 +51,10 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic) NSInteger identifier;
 @property(nonatomic, copy) NSString* name;
 @property(nonatomic, copy) NSString* emoji;
-@property(nonatomic) NSInteger colorIndex;  // 0 = none.
+// Window background: 0...3 "#RRGGBB" strings, XNSpacePattern id, strength.
+@property(nonatomic, copy) NSArray<NSString*>* backgroundHexes;
+@property(nonatomic, copy) NSString* patternID;
+@property(nonatomic) CGFloat patternOpacity;
 @property(nonatomic) BOOL pinnedCollapsed;
 @end
 

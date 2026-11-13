@@ -151,8 +151,12 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 @property(nonatomic, copy) NSString* name;
 // Single emoji shown in the sidebar space switcher and header.
 @property(nonatomic, copy) NSString* emoji;
-// Accent colour: 0 = none, 1...XNSpaceColorCount() = XNSpaceColorForIndex().
-@property(nonatomic) NSInteger colorIndex;
+// Window background: 0 (none), 1 (flat), 2 (diagonal gradient) or 3 (mesh
+// blend) sRGB colours, an XNSpacePattern id ("none" default) and the pattern
+// strength 0...1. Set through -setBackgroundPoints:... so views refresh.
+@property(nonatomic, copy) NSArray<NSColor*>* backgroundPoints;
+@property(nonatomic, copy) NSString* patternID;
+@property(nonatomic) CGFloat patternOpacity;
 @property(nonatomic, readonly) NSMutableArray<XNTab*>* tabs;
 // Number of leading tabs that are pinned.
 @property(nonatomic, readonly) NSInteger pinnedCount;
@@ -161,10 +165,16 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 @property(nonatomic) BOOL pinnedCollapsed;
 @end
 
-// Space accent palette. Index 0 (and any out-of-range index) is "none" (nil).
+// Starter palette (the Customize sheet's swatches). Index 0 (and any
+// out-of-range index) is "none" (nil).
 NSInteger XNSpaceColorCount(void);
 NSColor* _Nullable XNSpaceColorForIndex(NSInteger index);
 NSString* XNSpaceColorNameForIndex(NSInteger index);
+// Sanitisers for background values: sRGB colours (max 3), a known pattern id
+// ("none" otherwise), strength clamped to 0...1.
+NSArray<NSColor*>* XNCleanBackgroundPoints(NSArray<NSColor*>* points);
+NSString* XNCleanPatternID(NSString* _Nullable patternID);
+CGFloat XNCleanPatternOpacity(CGFloat opacity);
 
 // A visited page, recorded on navigation.
 @interface XNHistoryEntry : NSObject
@@ -245,12 +255,17 @@ NSColor* XNFaviconColorForURL(NSString* url);
 - (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji;
 // Renames |space| (blank names are ignored).
 - (void)renameSpace:(XNSpace*)space to:(NSString*)name;
-// Sets name (blank ignored), emoji (blank ignored) and accent colour index
-// (clamped to 0 = none); persisted by Chromium.
+// Sets name (blank ignored) and emoji (blank ignored); persisted by Chromium.
 - (void)customizeSpace:(XNSpace*)space
                   name:(NSString*)name
-                 emoji:(NSString*)emoji
-            colorIndex:(NSInteger)colorIndex;
+                 emoji:(NSString*)emoji;
+// Sets |space|'s background: up to 3 colours (extra ignored), a pattern id
+// (unknown ids become "none") and the pattern strength (clamped to 0...1).
+// Persisted by Chromium; posts XNBrowserModelDidChangeNotification.
+- (void)setBackgroundPoints:(NSArray<NSColor*>*)points
+                  patternID:(NSString*)patternID
+             patternOpacity:(CGFloat)opacity
+                   forSpace:(XNSpace*)space;
 - (void)selectTabAtIndex:(NSInteger)index;
 - (void)selectNextTab;
 - (void)selectPreviousTab;

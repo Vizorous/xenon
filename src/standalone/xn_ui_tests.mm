@@ -26,6 +26,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_find_bar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
@@ -4805,14 +4806,19 @@ void TestCustomizeButton(void) {
             [btn.accessibilityLabel isEqualToString:@"Customize Space"],
         @"Customize button has tooltip and VoiceOver label");
   NSRect br = [btn convertRect:btn.bounds toView:nil];
-  NSRect gr = [c.sidebar.settingsButton convertRect:c.sidebar.settingsButton.bounds
-                                             toView:nil];
   NSRect sr = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
-  Check(NSMinX(br) < NSMinX(gr) && NSMinX(br) - NSMinX(sr) < 40 &&
-            NSMinY(br) - NSMinY(sr) < 60,
-        @"Customize button at the footer's bottom-left, left of the gear");
-  Check(c.sidebar.settingsButton && !c.sidebar.settingsButton.hidden,
-        @"gear still in the footer");
+  Check(NSMinX(br) - NSMinX(sr) < 40 && NSMinY(br) - NSMinY(sr) < 60,
+        @"Customize button at the footer's bottom-left");
+  BOOL gear = NO;
+  NSMutableArray* footerButtons = [NSMutableArray array];
+  Collect(c.sidebar, XNIconButton.class, footerButtons);
+  for (XNIconButton* ib in footerButtons) {
+    if ([ib.toolTip isEqualToString:@"Settings"]) gear = YES;
+  }
+  Check(!gear, @"no Settings gear in the sidebar footer");
+  Check(![c.sidebar respondsToSelector:@selector(showSettingsMenu:)] &&
+            c.toolbar.settingsButton != nil,
+        @"settings stay in the top bar");
   __block int fired = 0;
   void (^orig)(void) = c.sidebar.onCustomizeSpace;
   Check(orig != nil, @"window wires the Customize action");
@@ -4827,14 +4833,25 @@ void TestCustomizeButton(void) {
   }
 }
 
+static NSColor* RGB(CGFloat r, CGFloat g, CGFloat b) {
+  return [NSColor colorWithSRGBRed:r green:g blue:b alpha:1];
+}
+
+static BOOL SameColor(NSColor* a, NSColor* b) {
+  return [XNHexStringForColor(a) isEqualToString:XNHexStringForColor(b)];
+}
+
 void TestCustomizeSpaceColor(void) {
-  Note(@"scenario: customize space colour");
+  Note(@"scenario: customize space + space background");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
   XNSpace* space = model.currentSpace;
-  Check(space.colorIndex == 0, @"space starts with no colour");
+  XNSpaceBackgroundView* bg = c.spaceBackgroundView;
+  Check(space.backgroundPoints.count == 0 && [space.patternID isEqualToString:@"none"],
+        @"space starts without a background");
+  Check(bg && bg.hidden && !bg.hasBackground, @"background view hidden when none");
   [(NSButton*)c.sidebar.customizeButton performClick:nil];
   Spin(0.3);
   NSMutableArray* forms = [NSMutableArray array];
@@ -4848,39 +4865,18 @@ void TestCustomizeSpaceColor(void) {
           @"name field prefilled");
     [form.swatches[3] performClick:nil];
     Spin(0.3);
-    Check(space.colorIndex == 3 && form.selectedColorIndex == 3,
-          @"picking a swatch changes the model colour live");
-    NSMutableArray* items = [NSMutableArray array];
-    Collect(c.sidebar, NSClassFromString(@"XNSpaceItemView"), items);
-    BOOL tinted = NO;
-    for (NSView* item in items) {
-      NSColor* col = [item valueForKey:@"dotColor"];
-      NSColor* want = XNSpaceColorForIndex(3);
-      NSColor* a = [col colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-      NSColor* b = [want colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-      if (a && fabs(a.redComponent - b.redComponent) < 0.01 &&
-          fabs(a.greenComponent - b.greenComponent) < 0.01) {
-        tinted = YES;
-      }
-    }
-    Check(tinted, @"sidebar space dot uses the picked colour");
-    NSMutableArray* labels = [NSMutableArray array];
-    Collect(c.sidebar.spaceHeader, NSTextField.class, labels);
-    BOOL headerTinted = NO;
-    for (NSTextField* l in labels) {
-      if ([l.stringValue isEqualToString:space.name] &&
-          [l.textColor isEqual:XNSpaceColorForIndex(3)]) {
-        headerTinted = YES;
-      }
-    }
-    Check(headerTinted, @"space header name tinted");
+    Check(space.backgroundPoints.count == 1 &&
+              SameColor(space.backgroundPoints[0], XNSpaceColorForIndex(3)),
+          @"picking a swatch sets a one-point background live");
+    Check(bg.hasBackground && !bg.hidden && bg.colorLayer.backgroundColor != nil,
+          @"flat background drawn");
     form.nameField.stringValue = @"Custom";
     form.emojiField.stringValue = @"🎯";
     [w endSheet:w.attachedSheet returnCode:NSAlertFirstButtonReturn];
     Spin(0.3);
     Check([space.name isEqualToString:@"Custom"] &&
-              [space.emoji isEqualToString:@"🎯"] && space.colorIndex == 3,
-          @"Save applies name, emoji and colour");
+              [space.emoji isEqualToString:@"🎯"] && space.backgroundPoints.count == 1,
+          @"Save applies name, emoji and background");
   }
   [(NSButton*)c.sidebar.customizeButton performClick:nil];
   Spin(0.3);
@@ -4889,13 +4885,82 @@ void TestCustomizeSpaceColor(void) {
   form = forms.firstObject;
   if (form) {
     [form.swatches[5] performClick:nil];
-    Check(space.colorIndex == 5, @"second pick applies live");
+    Check(SameColor(space.backgroundPoints[0], XNSpaceColorForIndex(5)),
+          @"second pick applies live");
     [w endSheet:w.attachedSheet returnCode:NSAlertSecondButtonReturn];
     Spin(0.3);
-    Check(space.colorIndex == 3, @"Cancel reverts the colour");
+    Check(SameColor(space.backgroundPoints[0], XNSpaceColorForIndex(3)),
+          @"Cancel reverts the background");
   }
-  [model customizeSpace:space name:@"x" emoji:@"" colorIndex:99];
-  Check(space.colorIndex == 0, @"out-of-range colour clamps to none");
+
+  // Model: three points + pattern, sanitised.
+  [model setBackgroundPoints:@[ RGB(0.9, 0.3, 0.4), RGB(0.3, 0.5, 0.95),
+                                RGB(0.3, 0.8, 0.5), RGB(0, 0, 0) ]
+                   patternID:@"dots"
+              patternOpacity:2
+                    forSpace:space];
+  Spin(0.3);
+  Check(space.backgroundPoints.count == 3 && [space.patternID isEqualToString:@"dots"] &&
+            space.patternOpacity == 1,
+        @"3 points kept (4th dropped), pattern id set, opacity clamped");
+  Check(bg.points.count == 3 && [bg.patternID isEqualToString:@"dots"] &&
+            SameColor(bg.points[1], RGB(0.3, 0.5, 0.95)),
+        @"background view shows the 3 points and the pattern");
+  Check(bg.colorLayer.sublayers.count == 3 && !bg.patternLayer.hidden &&
+            bg.patternLayer.opacity > 0,
+        @"3-point mesh: three blobs + visible pattern layer");
+  [model setBackgroundPoints:@[ RGB(0.9, 0.3, 0.4), RGB(0.3, 0.5, 0.95) ]
+                   patternID:@"nonsense"
+              patternOpacity:0.4
+                    forSpace:space];
+  Check([space.patternID isEqualToString:@"none"] && bg.patternLayer.hidden &&
+            bg.colorLayer.sublayers.count == 1 &&
+            [bg.colorLayer.sublayers.firstObject isKindOfClass:CAGradientLayer.class],
+        @"2 points: linear gradient; unknown pattern becomes none");
+  Check([XNSpacePattern allPatternIDs].count == 12 &&
+            [[XNSpacePattern allPatternIDs].firstObject isEqualToString:@"none"],
+        @"12 pattern ids, none first");
+  for (NSString* pid in [XNSpacePattern allPatternIDs]) {
+    NSImage* thumb = [XNSpacePattern thumbnailForPattern:pid size:NSMakeSize(48, 32)];
+    CGImageRef tile = [XNSpacePattern tileImageForPattern:pid
+                                                      ink:NSColor.blackColor
+                                                    scale:2];
+    Check(thumb && [XNSpacePattern displayNameForPattern:pid].length &&
+              ([pid isEqualToString:@"none"] ? tile == NULL : tile != NULL),
+          [NSString stringWithFormat:@"pattern %@: name, thumbnail and tile", pid]);
+  }
+
+  // Switching spaces switches the background.
+  [model addSpaceNamed:@"Second" emoji:@"🌊"];
+  Spin(0.3);
+  Check(!bg.hasBackground && bg.hidden, @"new space has no background");
+  XNSpace* second = model.currentSpace;
+  [model setBackgroundPoints:@[ RGB(0.2, 0.7, 0.8) ]
+                   patternID:@"grid"
+              patternOpacity:0.6
+                    forSpace:second];
+  Spin(0.3);
+  Check(bg.points.count == 1 && [bg.patternID isEqualToString:@"grid"],
+        @"second space's background shown");
+  [model selectSpaceAtIndex:0];
+  Spin(0.3);
+  Check(bg.points.count == 2 && SameColor(bg.points[0], RGB(0.9, 0.3, 0.4)) &&
+            [bg.patternID isEqualToString:@"none"],
+        @"switching spaces switches the background");
+  [model setBackgroundPoints:@[ RGB(0.9, 0.3, 0.4), RGB(0.3, 0.5, 0.95),
+                                RGB(0.3, 0.8, 0.5) ]
+                   patternID:@"topography"
+              patternOpacity:0.7
+                    forSpace:space];
+  Spin(0.3);
+  NSAppearance* saved = NSApp.appearance;
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
+  Spin(0.3);
+  Snapshot(w, @"space-background-mesh-topography-light", nil);
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
+  Spin(0.3);
+  Snapshot(w, @"space-background-mesh-topography-dark", nil);
+  [NSApp setAppearance:saved];
 
   XNBrowserWindowController* pc = MakeBrowser([XNBrowserModel privateModel]);
   Layout(pc.window);

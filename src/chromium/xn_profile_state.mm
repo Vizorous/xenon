@@ -3,6 +3,7 @@
 
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 
 #include <algorithm>
 #include <memory>
@@ -88,6 +89,14 @@ NSDate* GetDate(const base::DictValue& d, const char* key) {
 }  // namespace
 
 @implementation XNStoredSpace
+- (instancetype)init {
+  if ((self = [super init])) {
+    _backgroundHexes = @[];
+    _patternID = @"none";
+    _patternOpacity = 0.5;
+  }
+  return self;
+}
 @end
 
 @implementation XNStoredFolder
@@ -415,8 +424,14 @@ const char kStateUserDataKey[] = "XenonProfileState";
     d.Set("id", static_cast<int>(space.identifier));
     d.Set("name", Str(space.name));
     d.Set("emoji", Str(space.emoji));
-    if (space.colorIndex > 0) {
-      d.Set("color", static_cast<int>(space.colorIndex));
+    if (space.backgroundHexes.count) {
+      base::ListValue points;
+      for (NSString* hex in space.backgroundHexes) {
+        points.Append(Str(hex));
+      }
+      d.Set("bg_points", std::move(points));
+      d.Set("bg_pattern", Str(space.patternID));
+      d.Set("bg_pattern_opacity", static_cast<double>(space.patternOpacity));
     }
     d.Set("pinned_collapsed", static_cast<bool>(space.pinnedCollapsed));
     spaces.Append(std::move(d));
@@ -544,7 +559,25 @@ const char kStateUserDataKey[] = "XenonProfileState";
         space.identifier = *sid;
         space.name = NS(d->FindString("name")) ?: @"Space";
         space.emoji = NS(d->FindString("emoji")) ?: @"✨";
-        space.colorIndex = d->FindInt("color").value_or(0);
+        NSMutableArray<NSString*>* hexes = [NSMutableArray array];
+        if (const base::ListValue* points = d->FindList("bg_points")) {
+          for (const base::Value& pv : *points) {
+            NSString* hex = NS(pv.GetIfString());
+            if (hex.length && hexes.count < 3) {
+              [hexes addObject:hex];
+            }
+          }
+        } else if (int legacy = d->FindInt("color").value_or(0); legacy > 0) {
+          // Pre-background saves: the accent colour becomes a flat background.
+          NSColor* c = XNSpaceColorForIndex(legacy);
+          if (c) {
+            [hexes addObject:XNHexStringForColor(c)];
+          }
+        }
+        space.backgroundHexes = hexes;
+        space.patternID = XNCleanPatternID(NS(d->FindString("bg_pattern")));
+        space.patternOpacity = XNCleanPatternOpacity(
+            d->FindDouble("bg_pattern_opacity").value_or(0.5));
         space.pinnedCollapsed = d->FindBool("pinned_collapsed").value_or(false);
         [spaces addObject:space];
         maxID = std::max(maxID, space.identifier);

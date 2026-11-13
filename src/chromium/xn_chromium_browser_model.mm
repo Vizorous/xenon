@@ -69,6 +69,7 @@
 #include "url/gurl.h"
 #include "url/url_constants.h"
 
+#import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 namespace {
@@ -746,7 +747,16 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     }
     space.name = stored.name;
     space.emoji = stored.emoji;
-    space.colorIndex = stored.colorIndex;
+    NSMutableArray* points = [NSMutableArray array];
+    for (NSString* hex in stored.backgroundHexes) {
+      NSColor* c = XNColorFromHexString(hex);
+      if (c) {
+        [points addObject:c];
+      }
+    }
+    space.backgroundPoints = XNCleanBackgroundPoints(points);
+    space.patternID = XNCleanPatternID(stored.patternID);
+    space.patternOpacity = XNCleanPatternOpacity(stored.patternOpacity);
     space.pinnedCollapsed = stored.pinnedCollapsed;
     [list addObject:space];
   }
@@ -1350,7 +1360,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     sig.push_back((uintptr_t)(__bridge void*)space);
     sig.push_back([space.name hash]);
     sig.push_back([space.emoji hash]);
-    sig.push_back((uintptr_t)space.colorIndex);
+    sig.push_back([[[space.backgroundPoints valueForKey:@"description"]
+        componentsJoinedByString:@","] hash]);
+    sig.push_back([space.patternID hash]);
+    sig.push_back((uintptr_t)(space.patternOpacity * 1000));
     sig.push_back((uintptr_t)space.pinnedCollapsed);
     sig.push_back((uintptr_t)space.activeIndex);
     sig.push_back(space.tabs.count);
@@ -1424,6 +1437,13 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // What the sidebar / toolbar can observe of the model, as text.
 - (NSArray<NSString*>*)stateDescription {
   NSMutableArray<NSString*>* lines = [NSMutableArray array];
+  auto bgHexes = ^NSArray<NSString*>*(XNSpace* s) {
+    NSMutableArray* hexes = [NSMutableArray array];
+    for (NSColor* c in s.backgroundPoints) {
+      [hexes addObject:XNHexStringForColor(c)];
+    }
+    return hexes;
+  };
   auto describe = ^NSString*(XNTab* t) {
     return [NSString
         stringWithFormat:
@@ -1438,10 +1458,12 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
                                               (long)_currentSpaceID,
                                               _trackedActive.itemID]];
   for (XNSpace* space in _spaces) {
-    [lines addObject:[NSString stringWithFormat:@"space %ld %@ %@ color=%ld active=%ld coll=%d",
+    [lines addObject:[NSString stringWithFormat:@"space %ld %@ %@ bg=%@ pat=%@/%.2f active=%ld coll=%d",
                                                 (long)space.identifier, space.name,
                                                 space.emoji,
-                                                (long)space.colorIndex,
+                                                [bgHexes(space) componentsJoinedByString:@","],
+                                                space.patternID,
+                                                space.patternOpacity,
                                                 (long)space.activeIndex,
                                                 space.pinnedCollapsed]];
     for (XNTab* t in space.tabs) {
@@ -2214,8 +2236,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 - (void)customizeSpace:(XNSpace*)space
                   name:(NSString*)name
-                 emoji:(NSString*)emoji
-            colorIndex:(NSInteger)colorIndex {
+                 emoji:(NSString*)emoji {
   XNStoredSpace* stored = [_state spaceWithID:space.identifier];
   if (!stored || _privateWindow) {
     return;
@@ -2228,9 +2249,24 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if (emoji.length) {
     stored.emoji = emoji;
   }
-  stored.colorIndex = (colorIndex >= 0 && colorIndex <= XNSpaceColorCount())
-                          ? colorIndex
-                          : 0;
+  [_state changed];  // Rebuilds every window of the profile.
+}
+
+- (void)setBackgroundPoints:(NSArray<NSColor*>*)points
+                  patternID:(NSString*)patternID
+             patternOpacity:(CGFloat)opacity
+                   forSpace:(XNSpace*)space {
+  XNStoredSpace* stored = [_state spaceWithID:space.identifier];
+  if (!stored || _privateWindow) {
+    return;
+  }
+  NSMutableArray* hexes = [NSMutableArray array];
+  for (NSColor* c in XNCleanBackgroundPoints(points)) {
+    [hexes addObject:XNHexStringForColor(c)];
+  }
+  stored.backgroundHexes = hexes;
+  stored.patternID = XNCleanPatternID(patternID);
+  stored.patternOpacity = XNCleanPatternOpacity(opacity);
   [_state changed];  // Rebuilds every window of the profile.
 }
 

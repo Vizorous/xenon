@@ -25,6 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
 @protocol XNBrowserModelProtocol;
 @class XNCommandBar;
 @class XNSidebarView;
+@class XNSpaceBackgroundView;
 @class XNToolbarBubbleView;
 @class XNLoadingBarView;
 @class XNFindBarView;
@@ -97,6 +98,9 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // contents (window radius - kXNChromeInset, min 4).
 @property(nonatomic, readonly) CGFloat windowCornerRadius;
 @property(nonatomic, readonly) CGFloat chromeCornerRadius;
+// The current space's background view (behind the sidebar and the page
+// hole; hidden while the space has none). Tests.
+@property(nonatomic, readonly) XNSpaceBackgroundView* spaceBackgroundView;
 // Shadow under the sidebar, visible only while peeking (tests).
 @property(nonatomic, readonly) NSView* sidebarShadowView;
 // The titlebar's own traffic lights (always hidden; the sidebar hosts its

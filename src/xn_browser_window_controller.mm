@@ -18,6 +18,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_mock_page_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
@@ -411,6 +412,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSLayoutConstraint* _webBottom;
   XNPeekHotZoneView* _topHotZone;
   XNBoxView* _tint;
+  XNSpaceBackgroundView* _spaceBackground;
+  NSString* _spaceBackgroundSpace;  // Space the background was last shown for.
   // Model notifications are merged into one reload per run-loop pass (see
   // -scheduleReload).
   BOOL _reloadPending;
@@ -763,6 +766,12 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [backdropParent addSubview:backdrop];
   XNPinEdges(backdrop, backdropParent, NSEdgeInsetsZero);
 
+  // The current space's background (colour / gradient / pattern), under the
+  // tint; the tint is hidden while a space has one.
+  _spaceBackground = [[XNSpaceBackgroundView alloc] init];
+  [backdropParent addSubview:_spaceBackground];
+  XNPinEdges(_spaceBackground, backdropParent, NSEdgeInsetsZero);
+
   XNBoxView* tint = [[XNBoxView alloc] init];
   tint.fillColor = XNTheme.windowTint;
   tint.draggable = YES;
@@ -936,6 +945,28 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   if (self.privateWindow) {
     [self applyPrivateStyle];
   }
+  [self applySpaceBackground];
+}
+
+- (XNSpaceBackgroundView*)spaceBackgroundView {
+  return _spaceBackground;
+}
+
+// Shows the current space's background behind the sidebar and the chrome;
+// cross-fades when the space changes.
+- (void)applySpaceBackground {
+  XNSpace* space = _model.currentSpace;
+  BOOL show = space && !self.privateWindow;
+  NSString* spaceKey = [NSString stringWithFormat:@"%p", space];
+  BOOL spaceChanged = ![spaceKey isEqualToString:_spaceBackgroundSpace];
+  _spaceBackgroundSpace = spaceKey;
+  [_spaceBackground setPoints:show ? space.backgroundPoints : @[]
+                    patternID:show ? space.patternID : @"none"
+               patternOpacity:show ? space.patternOpacity : 0
+                     animated:spaceChanged];
+  if (!self.privateWindow) {
+    _tint.hidden = _spaceBackground.hasBackground;
+  }
 }
 
 - (BOOL)isPrivateWindow {
@@ -1059,6 +1090,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 }
 
 - (void)modelDidChange:(NSNotification*)note {
+  [self applySpaceBackground];
   _fullReloadPending = YES;
   [self scheduleReload];
 }
@@ -1329,7 +1361,9 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   if (!space || self.privateWindow) {
     return;
   }
-  NSInteger originalColor = space.colorIndex;
+  NSArray<NSColor*>* originalPoints = space.backgroundPoints;
+  NSString* originalPattern = space.patternID;
+  CGFloat originalOpacity = space.patternOpacity;
   NSAlert* alert = [[NSAlert alloc] init];
   alert.messageText = @"Customize Space";
   alert.informativeText = @"Change the name, emoji and colour of this space.";
@@ -1341,23 +1375,23 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   __weak XNBrowserWindowController* weakSelf = self;
   // The colour applies live; Cancel puts the original back.
   form.onColorChanged = ^(NSInteger index) {
-    [weakSelf.model customizeSpace:space
-                              name:space.name
-                             emoji:space.emoji
-                        colorIndex:index];
+    NSColor* color = XNSpaceColorForIndex(index);
+    [weakSelf.model setBackgroundPoints:color ? @[ color ] : @[]
+                              patternID:space.patternID
+                         patternOpacity:space.patternOpacity
+                               forSpace:space];
   };
   [alert beginSheetModalForWindow:self.window
                 completionHandler:^(NSModalResponse response) {
                   if (response == NSAlertFirstButtonReturn) {
                     [weakSelf.model customizeSpace:space
                                               name:form.nameField.stringValue
-                                             emoji:form.resolvedEmoji
-                                        colorIndex:form.selectedColorIndex];
+                                             emoji:form.resolvedEmoji];
                   } else {
-                    [weakSelf.model customizeSpace:space
-                                              name:space.name
-                                             emoji:space.emoji
-                                        colorIndex:originalColor];
+                    [weakSelf.model setBackgroundPoints:originalPoints
+                                              patternID:originalPattern
+                                         patternOpacity:originalOpacity
+                                               forSpace:space];
                   }
                 }];
 }
