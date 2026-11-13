@@ -5393,6 +5393,70 @@ void RunLoading() {
 
 // `--xenon-selftest=appearance --xenon-selftest-page-base=http://127.0.0.1:8799/`:
 // the colour mode switch drives Xenon, Chromium and prefers-color-scheme.
+// In-process render: the Xenon windows can be occluded (they run in the
+// background), where `screencapture -l` has nothing to grab. Layer-only
+// content (glass buttons, popover chrome) is not drawn by cacheDisplay.
+void SavePNGOfView(NSView* v, NSString* path) {
+  NSBitmapImageRep* rep =
+      [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+  [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
+  [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+      writeToFile:path
+       atomically:YES];
+}
+
+void RunCustomize() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: customize");
+  ResetXenon(e);
+  NSArray<NSColor*>* pts = @[
+    [NSColor colorWithSRGBRed:0.95 green:0.35 blue:0.45 alpha:1],
+    [NSColor colorWithSRGBRed:0.98 green:0.80 blue:0.30 alpha:1],
+    [NSColor colorWithSRGBRed:0.25 green:0.45 blue:0.95 alpha:1]
+  ];
+  NSString* pat = XNPatternTopography;
+  [e.model setBackgroundPoints:pts
+                     patternID:pat
+                patternOpacity:0.6
+                      forSpace:e.model.currentSpace];
+  Spin(0.5);
+  e.c.sidebar.onCustomizeSpace();
+  Spin(1.5);
+  XNCustomizeSpacePanel* panel = e.c.customizePanel;
+  Check(panel != nil && panel.window != nil, @"customize popover open");
+  Check(panel.points.count == 3, @"popover shows 3 gradient points");
+  system("mkdir -p /tmp/xenon-live");
+  NSString* a = [NSString stringWithFormat:
+      @"screencapture -x -o -l %ld /tmp/xenon-live/helium-window.png",
+      (long)e.c.window.windowNumber];
+  int rc = system(a.UTF8String);
+  Note([NSString stringWithFormat:@"capture rc %d win %ld frame %@ vis %d occl %d",
+                                  rc, (long)e.c.window.windowNumber,
+                                  NSStringFromRect(e.c.window.frame),
+                                  e.c.window.visible,
+                                  (int)(e.c.window.occlusionState &
+                                        NSWindowOcclusionStateVisible)]);
+  if (panel.window) {
+    NSString* b = [NSString stringWithFormat:
+        @"screencapture -x -o -l %ld /tmp/xenon-live/helium-popover.png",
+        (long)panel.window.windowNumber];
+    system(b.UTF8String);
+  }
+  SavePNGOfView(e.c.window.contentView.superview,
+                @"/tmp/xenon-live/helium-window-render.png");
+  if (panel.window) {
+    SavePNGOfView(panel.window.contentView.superview,
+                  @"/tmp/xenon-live/helium-popover-render.png");
+  }
+  if (panel.onDone) {
+    panel.onDone();
+  }
+  ResetXenon(e);
+}
+
 void RunAppearance() {
   Env e;
   if (!MakeEnv(&e)) {
@@ -6038,6 +6102,8 @@ void RunScenario() {
     RunBench();
   } else if (g_scenario == "loading") {
     RunLoading();
+  } else if (g_scenario == "customize") {
+    RunCustomize();
   } else if (g_scenario == "appearance") {
     RunAppearance();
   } else if (g_scenario == "crosswindow") {
@@ -6108,7 +6174,8 @@ void MaybeStartSelfTest() {
       out == "fullscreen" || out == "ubo" || out == "archive" ||
       out == "loading" || out == "appearance" || out == "bench" ||
       out == "find" || out == "permissions" || out == "prompts" ||
-      out == "settings" || out == "crosswindow") {
+      out == "settings" || out == "crosswindow" ||
+      out == "customize") {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();
