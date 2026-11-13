@@ -25,6 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
 @protocol XNBrowserModelProtocol;
 @class XNCommandBar;
 @class XNSidebarView;
+@class XNCustomizeSpacePanel;
 @class XNSpaceBackgroundView;
 @class XNToolbarBubbleView;
 @class XNLoadingBarView;
@@ -101,6 +102,8 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // The current space's background view (behind the sidebar and the page
 // hole; hidden while the space has none). Tests.
 @property(nonatomic, readonly) XNSpaceBackgroundView* spaceBackgroundView;
+// The open Customize Space popover's content, nil when closed. Tests.
+@property(nonatomic, readonly, nullable) XNCustomizeSpacePanel* customizePanel;
 // Shadow under the sidebar, visible only while peeking (tests).
 @property(nonatomic, readonly) NSView* sidebarShadowView;
 // The titlebar's own traffic lights (always hidden; the sidebar hosts its

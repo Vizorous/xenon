@@ -358,6 +358,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   // The view every Xenon view lives in: the window's contentView standalone,
   // an XNChromeHostView above Chromium's contentView when attached.
   NSView* _root;
+  NSPopover* _customizePopover;
+  XNCustomizeSpacePanel* _customizePanel;
   BOOL _attached;
   __weak NSWindow* _hostWindow;
   XNBackdropView* _backdropHole;  // Attached only.
@@ -1361,39 +1363,66 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   if (!space || self.privateWindow) {
     return;
   }
+  if (_customizePopover.shown) {
+    [self closeCustomizePanel];
+    return;
+  }
   NSArray<NSColor*>* originalPoints = space.backgroundPoints;
   NSString* originalPattern = space.patternID;
   CGFloat originalOpacity = space.patternOpacity;
-  NSAlert* alert = [[NSAlert alloc] init];
-  alert.messageText = @"Customize Space";
-  alert.informativeText = @"Change the name, emoji and colour of this space.";
-  [alert addButtonWithTitle:@"Save"];
-  [alert addButtonWithTitle:@"Cancel"];
-  XNCustomizeSpaceForm* form = [[XNCustomizeSpaceForm alloc] initWithSpace:space];
-  alert.accessoryView = form;
-  alert.window.initialFirstResponder = form.nameField;
+  XNCustomizeSpacePanel* panel =
+      [[XNCustomizeSpacePanel alloc] initWithSpace:space];
   __weak XNBrowserWindowController* weakSelf = self;
-  // The colour applies live; Cancel puts the original back.
-  form.onColorChanged = ^(NSInteger index) {
-    NSColor* color = XNSpaceColorForIndex(index);
-    [weakSelf.model setBackgroundPoints:color ? @[ color ] : @[]
-                              patternID:space.patternID
-                         patternOpacity:space.patternOpacity
+  // Everything but the name and emoji applies live; Cancel puts it back.
+  panel.onBackgroundChanged = ^(NSArray<NSColor*>* points, NSString* patternID,
+                                CGFloat opacity) {
+    [weakSelf.model setBackgroundPoints:points
+                              patternID:patternID
+                         patternOpacity:opacity
                                forSpace:space];
   };
-  [alert beginSheetModalForWindow:self.window
-                completionHandler:^(NSModalResponse response) {
-                  if (response == NSAlertFirstButtonReturn) {
-                    [weakSelf.model customizeSpace:space
-                                              name:form.nameField.stringValue
-                                             emoji:form.resolvedEmoji];
-                  } else {
-                    [weakSelf.model setBackgroundPoints:originalPoints
-                                              patternID:originalPattern
-                                         patternOpacity:originalOpacity
-                                               forSpace:space];
-                  }
-                }];
+  __weak XNCustomizeSpacePanel* weakPanel = panel;
+  panel.onDone = ^{
+    XNCustomizeSpacePanel* p = weakPanel;
+    if (p) {
+      [weakSelf.model customizeSpace:space
+                                name:p.nameField.stringValue
+                               emoji:p.resolvedEmoji];
+    }
+    [weakSelf closeCustomizePanel];
+  };
+  panel.onCancel = ^{
+    [weakSelf.model setBackgroundPoints:originalPoints
+                              patternID:originalPattern
+                         patternOpacity:originalOpacity
+                               forSpace:space];
+    [weakSelf closeCustomizePanel];
+  };
+  NSViewController* vc = [[NSViewController alloc] init];
+  vc.view = panel;
+  NSPopover* popover = [[NSPopover alloc] init];
+  popover.behavior = NSPopoverBehaviorApplicationDefined;
+  popover.contentViewController = vc;
+  popover.contentSize = panel.frame.size;
+  popover.appearance = self.window.effectiveAppearance;
+  _customizePopover = popover;
+  _customizePanel = panel;
+  NSView* anchor = _sidebar.customizeButton;
+  [popover showRelativeToRect:anchor.bounds
+                       ofView:anchor
+                preferredEdge:NSRectEdgeMaxX];
+  [panel.window makeFirstResponder:panel.nameField];
+}
+
+- (void)closeCustomizePanel {
+  NSPopover* popover = _customizePopover;
+  _customizePopover = nil;
+  _customizePanel = nil;
+  [popover close];
+}
+
+- (XNCustomizeSpacePanel*)customizePanel {
+  return _customizePanel;
 }
 
 - (void)renameSpace:(id)sender {

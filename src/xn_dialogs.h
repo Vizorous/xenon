@@ -58,17 +58,51 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSString* resolvedEmoji;
 @end
 
-// Accessory view of the "Customize Space" sheet: name, emoji and a row of
-// accent colour swatches (tag = colour index, 0 = none). Clicking a swatch
-// selects it and calls |onColorChanged| so the window can apply it live.
-@interface XNCustomizeSpaceForm : NSView
+// Colour disc: white in the centre, saturated hues around it (angle = hue),
+// darker toward the rim. Up to 3 draggable pucks, one active.
+@interface XNColorDiscView : NSView
+// Maps a point of the unit disc (-1...1 each axis, +y up) to a colour, and back.
++ (NSColor*)colorForUnitPoint:(NSPoint)p;
++ (NSPoint)unitPointForColor:(NSColor*)color;
+@property(nonatomic, copy) NSArray<NSColor*>* points;  // 1...3
+@property(nonatomic) NSInteger activeIndex;
+// Called on every change from the user (drag or programmatic hook).
+@property(nonatomic, copy, nullable) void (^onChange)(void);
+// Moves the active puck to |p| on the unit disc (clamped) and notifies.
+- (void)moveActivePuckToUnitPoint:(NSPoint)p;
+// Colour of the cached bitmap at |p| on the unit disc, for tests.
+- (NSColor*)renderedColorAtUnitPoint:(NSPoint)p;
+// Centre of puck |index| in the view's coordinates.
+- (NSPoint)centerOfPuckAtIndex:(NSInteger)index;
+@end
+
+// Content of the Customize Space popover: name, emoji, colour disc with up to
+// 3 gradient points, pattern grid and intensity. Background edits are
+// reported live through |onBackgroundChanged|.
+@interface XNCustomizeSpacePanel : NSView
 - (instancetype)initWithSpace:(XNSpace*)space;
 @property(nonatomic, readonly) NSTextField* nameField;
 @property(nonatomic, readonly) NSTextField* emojiField;
-@property(nonatomic, readonly) NSArray<NSButton*>* swatches;
-@property(nonatomic) NSInteger selectedColorIndex;
-@property(nonatomic, copy, nullable) void (^onColorChanged)(NSInteger index);
+@property(nonatomic, readonly) XNColorDiscView* disc;
+@property(nonatomic, readonly) NSArray<NSButton*>* pointButtons;  // Per point.
+@property(nonatomic, readonly) NSButton* addPointButton;
+@property(nonatomic, readonly) NSButton* removePointButton;
+@property(nonatomic, readonly) NSArray<NSButton*>* patternButtons;  // 12.
+@property(nonatomic, readonly) NSSlider* intensitySlider;
+@property(nonatomic, readonly) NSButton* doneButton;
+@property(nonatomic, readonly) NSButton* cancelButton;
 @property(nonatomic, readonly) NSString* resolvedEmoji;
+// Current background choice. Empty points until a colour is first touched.
+@property(nonatomic, readonly) NSArray<NSColor*>* points;
+@property(nonatomic, readonly) NSString* patternID;
+@property(nonatomic, readonly) CGFloat patternOpacity;
+@property(nonatomic, copy, nullable) void (^onBackgroundChanged)(
+    NSArray<NSColor*>* points, NSString* patternID, CGFloat opacity);
+@property(nonatomic, copy, nullable) void (^onDone)(void);
+@property(nonatomic, copy, nullable) void (^onCancel)(void);
+- (void)selectPatternAtIndex:(NSInteger)index;
+- (void)addPoint;
+- (void)removeActivePoint;
 @end
 
 @interface XNControlsGalleryWindowController : NSWindowController

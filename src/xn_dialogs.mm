@@ -303,90 +303,484 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
 
 @end
 
-@implementation XNCustomizeSpaceForm {
-  NSString* _defaultEmoji;
-  NSArray<NSButton*>* _swatches;
+#pragma mark Colour disc
+
+namespace {
+
+constexpr CGFloat kDiscMinBrightness = 0.08;
+constexpr CGFloat kDiscPuckRadius = 11;
+constexpr CGFloat kDiscInset = 14;
+
+NSColor* SRGBFromHSB(CGFloat h, CGFloat s, CGFloat v) {
+  h = h - floor(h);
+  CGFloat r = v, g = v, b = v;
+  if (s > 0) {
+    CGFloat sector = h * 6;
+    int i = (int)floor(sector);
+    CGFloat f = sector - i;
+    CGFloat p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f));
+    switch (i % 6) {
+      case 0: r = v; g = t; b = p; break;
+      case 1: r = q; g = v; b = p; break;
+      case 2: r = p; g = v; b = t; break;
+      case 3: r = p; g = q; b = v; break;
+      case 4: r = t; g = p; b = v; break;
+      default: r = v; g = p; b = q; break;
+    }
+  }
+  return [NSColor colorWithSRGBRed:r green:g blue:b alpha:1];
 }
 
-- (instancetype)initWithSpace:(XNSpace*)space {
-  constexpr CGFloat kNameWidth = 220, kEmojiWidth = 48, kGap = 8, kHeight = 24,
-                    kSwatch = 20, kSwatchGap = 8, kRowGap = 14;
-  self = [super initWithFrame:NSMakeRect(0, 0, kNameWidth + kGap + kEmojiWidth,
-                                         kHeight * 2 + kRowGap)];
-  if (self) {
-    _defaultEmoji = [space.emoji copy];
-    // The swatch row sets a flat colour: preselect the one the space has.
-    _selectedColorIndex = 0;
-    if (space.backgroundPoints.count == 1) {
-      NSString* hex = XNHexStringForColor(space.backgroundPoints[0]);
-      for (NSInteger i = 1; i <= XNSpaceColorCount(); ++i) {
-        if ([XNHexStringForColor(XNSpaceColorForIndex(i)) isEqualToString:hex]) {
-          _selectedColorIndex = i;
-        }
-      }
-    }
-    CGFloat top = kHeight + kRowGap;
-    _nameField = [NSTextField textFieldWithString:space.name];
-    _nameField.frame = NSMakeRect(0, top, kNameWidth, kHeight);
-    _emojiField = [NSTextField textFieldWithString:space.emoji];
-    _emojiField.alignment = NSTextAlignmentCenter;
-    _emojiField.font = [NSFont systemFontOfSize:16];
-    _emojiField.toolTip = @"Emoji";
-    _emojiField.frame = NSMakeRect(kNameWidth + kGap, top, kEmojiWidth, kHeight);
-    [self addSubview:_nameField];
-    [self addSubview:_emojiField];
-    NSMutableArray<NSButton*>* swatches = [NSMutableArray array];
-    for (NSInteger i = 0; i <= XNSpaceColorCount(); ++i) {
-      NSButton* b = [[NSButton alloc]
-          initWithFrame:NSMakeRect(i * (kSwatch + kSwatchGap), 2, kSwatch,
-                                   kSwatch)];
-      b.title = @"";
-      b.bordered = NO;
-      b.tag = i;
-      b.toolTip = XNSpaceColorNameForIndex(i);
-      b.accessibilityLabel = [NSString
-          stringWithFormat:@"%@ colour", XNSpaceColorNameForIndex(i)];
-      b.target = self;
-      b.action = @selector(swatchClicked:);
-      b.wantsLayer = YES;
-      b.layer.cornerRadius = kSwatch / 2;
-      NSColor* color = XNSpaceColorForIndex(i);
-      b.layer.backgroundColor = (color ?: NSColor.clearColor).CGColor;
-      if (!color) {
-        b.layer.borderColor = NSColor.tertiaryLabelColor.CGColor;
-      }
-      [self addSubview:b];
-      [swatches addObject:b];
-    }
-    _swatches = swatches;
-    [self updateSelection];
+}  // namespace
+
+@implementation XNColorDiscView {
+  NSArray<NSColor*>* _points;
+  NSBitmapImageRep* _bitmap;
+  CGFloat _bitmapDiameter;
+  BOOL _dragging;
+}
+
+// Radius 0...0.5: white -> fully saturated. 0.5...1: saturated -> dark.
++ (NSColor*)colorForUnitPoint:(NSPoint)p {
+  CGFloat r = MIN(1.0, hypot(p.x, p.y));
+  CGFloat hue = r < 1e-6 ? 0 : atan2(p.y, p.x) / (2 * M_PI);
+  if (r <= 0.5) {
+    return SRGBFromHSB(hue, r / 0.5, 1);
+  }
+  CGFloat t = (r - 0.5) / 0.5;
+  return SRGBFromHSB(hue, 1, 1 - t * (1 - kDiscMinBrightness));
+}
+
++ (NSPoint)unitPointForColor:(NSColor*)color {
+  NSColor* c = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  CGFloat h = 0, s = 0, b = 1, a = 1;
+  [c getHue:&h saturation:&s brightness:&b alpha:&a];
+  CGFloat r;
+  if (s < 0.999) {
+    r = s * 0.5;
+  } else {
+    r = 0.5 + MIN(1.0, (1 - b) / (1 - kDiscMinBrightness)) * 0.5;
+  }
+  CGFloat angle = h * 2 * M_PI;
+  return NSMakePoint(r * cos(angle), r * sin(angle));
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    _points = @[ [NSColor colorWithSRGBRed:0.35 green:0.55 blue:1 alpha:1] ];
+    self.accessibilityRole = NSAccessibilityGroupRole;
+    self.accessibilityLabel = @"Colour picker";
+    self.accessibilityHelp =
+        @"Drag the markers to choose colours. White is in the centre, dark "
+        @"colours are toward the edge.";
   }
   return self;
 }
 
-- (void)updateSelection {
-  for (NSButton* b in _swatches) {
-    BOOL on = b.tag == _selectedColorIndex;
-    if (on) {
-      b.layer.borderWidth = 2.5;
-      b.layer.borderColor = NSColor.labelColor.CGColor;
-    } else {
-      b.layer.borderWidth = b.tag == 0 ? 1 : 0;
-      b.layer.borderColor = NSColor.tertiaryLabelColor.CGColor;
+- (NSArray<NSColor*>*)points {
+  return _points;
+}
+
+- (void)setPoints:(NSArray<NSColor*>*)points {
+  _points = points.count ? [points copy] : @[ NSColor.whiteColor ];
+  if (_points.count > 3) {
+    _points = [_points subarrayWithRange:NSMakeRange(0, 3)];
+  }
+  _activeIndex = MIN(_activeIndex, (NSInteger)_points.count - 1);
+  self.needsDisplay = YES;
+}
+
+- (void)setActiveIndex:(NSInteger)index {
+  _activeIndex = MAX(0, MIN(index, (NSInteger)_points.count - 1));
+  self.needsDisplay = YES;
+}
+
+- (BOOL)isFlipped {
+  return NO;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  return YES;
+}
+
+- (NSPoint)discCenter {
+  return NSMakePoint(NSMidX(self.bounds), NSMidY(self.bounds));
+}
+
+- (CGFloat)discRadius {
+  return MIN(NSWidth(self.bounds), NSHeight(self.bounds)) / 2 - kDiscInset;
+}
+
+- (NSPoint)viewPointForUnit:(NSPoint)u {
+  NSPoint c = [self discCenter];
+  CGFloat R = [self discRadius];
+  return NSMakePoint(c.x + u.x * R, c.y + u.y * R);
+}
+
+- (NSPoint)unitForViewPoint:(NSPoint)p {
+  NSPoint c = [self discCenter];
+  CGFloat R = [self discRadius];
+  NSPoint u = NSMakePoint((p.x - c.x) / R, (p.y - c.y) / R);
+  CGFloat len = hypot(u.x, u.y);
+  if (len > 1) {
+    u.x /= len;
+    u.y /= len;
+  }
+  return u;
+}
+
+- (NSPoint)centerOfPuckAtIndex:(NSInteger)index {
+  return [self viewPointForUnit:[XNColorDiscView
+                                    unitPointForColor:_points[index]]];
+}
+
+- (void)moveActivePuckToUnitPoint:(NSPoint)p {
+  CGFloat len = hypot(p.x, p.y);
+  if (len > 1) {
+    p = NSMakePoint(p.x / len, p.y / len);
+  }
+  NSMutableArray* next = [_points mutableCopy];
+  next[_activeIndex] = [XNColorDiscView colorForUnitPoint:p];
+  _points = next;
+  self.needsDisplay = YES;
+  if (_onChange) {
+    _onChange();
+  }
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+  NSInteger hit = -1;
+  CGFloat best = kDiscPuckRadius + 3;
+  for (NSInteger i = 0; i < (NSInteger)_points.count; ++i) {
+    NSPoint c = [self centerOfPuckAtIndex:i];
+    CGFloat d = hypot(c.x - p.x, c.y - p.y);
+    if (d <= best) {
+      best = d;
+      hit = i;
     }
   }
-}
-
-- (void)swatchClicked:(NSButton*)sender {
-  self.selectedColorIndex = sender.tag;
-  if (_onColorChanged) {
-    _onColorChanged(sender.tag);
+  if (hit >= 0) {
+    self.activeIndex = hit;
+    _dragging = YES;
+    if (_onChange) {
+      _onChange();
+    }
+    return;
+  }
+  NSPoint c = [self discCenter];
+  if (hypot(p.x - c.x, p.y - c.y) <= [self discRadius] + 2) {
+    _dragging = YES;
+    [self moveActivePuckToUnitPoint:[self unitForViewPoint:p]];
   }
 }
 
-- (void)setSelectedColorIndex:(NSInteger)index {
-  _selectedColorIndex = index;
-  [self updateSelection];
+- (void)mouseDragged:(NSEvent*)event {
+  if (_dragging) {
+    [self moveActivePuckToUnitPoint:
+              [self unitForViewPoint:[self convertPoint:event.locationInWindow
+                                               fromView:nil]]];
+  }
+}
+
+- (void)mouseUp:(NSEvent*)event {
+  _dragging = NO;
+}
+
+- (NSBitmapImageRep*)bitmapForDiameter:(CGFloat)diameter scale:(CGFloat)scale {
+  NSInteger px = MAX(1, (NSInteger)ceil(diameter * scale));
+  if (_bitmap && _bitmap.pixelsWide == px) {
+    return _bitmap;
+  }
+  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc]
+      initWithBitmapDataPlanes:NULL
+                    pixelsWide:px
+                    pixelsHigh:px
+                 bitsPerSample:8
+               samplesPerPixel:4
+                      hasAlpha:YES
+                      isPlanar:NO
+                colorSpaceName:NSCalibratedRGBColorSpace
+                   bytesPerRow:px * 4
+                  bitsPerPixel:32];
+  uint8_t* data = rep.bitmapData;
+  CGFloat half = px / 2.0;
+  for (NSInteger y = 0; y < px; ++y) {
+    for (NSInteger x = 0; x < px; ++x) {
+      CGFloat ux = (x + 0.5 - half) / half;
+      CGFloat uy = (half - (y + 0.5)) / half;
+      CGFloat len = hypot(ux, uy);
+      uint8_t* o = data + y * rep.bytesPerRow + x * 4;
+      if (len > 1) {
+        o[0] = o[1] = o[2] = o[3] = 0;
+        continue;
+      }
+      NSColor* c = [XNColorDiscView colorForUnitPoint:NSMakePoint(ux, uy)];
+      CGFloat r, g, b, a;
+      [c getRed:&r green:&g blue:&b alpha:&a];
+      o[0] = (uint8_t)lround(r * 255);
+      o[1] = (uint8_t)lround(g * 255);
+      o[2] = (uint8_t)lround(b * 255);
+      o[3] = 255;
+    }
+  }
+  rep.size = NSMakeSize(diameter, diameter);
+  _bitmap = rep;
+  return rep;
+}
+
+- (NSColor*)renderedColorAtUnitPoint:(NSPoint)p {
+  NSBitmapImageRep* rep = [self bitmapForDiameter:[self discRadius] * 2 scale:2];
+  CGFloat half = rep.pixelsWide / 2.0;
+  NSInteger x = MAX(0, MIN(rep.pixelsWide - 1, (NSInteger)(half + p.x * half)));
+  NSInteger y = MAX(0, MIN(rep.pixelsHigh - 1, (NSInteger)(half - p.y * half)));
+  return [rep colorAtX:x y:y];
+}
+
+- (void)drawRect:(NSRect)dirty {
+  NSPoint c = [self discCenter];
+  CGFloat R = [self discRadius];
+  CGFloat scale = self.window.backingScaleFactor ?: 2;
+  NSBitmapImageRep* rep = [self bitmapForDiameter:R * 2 scale:scale];
+  NSRect discRect = NSMakeRect(c.x - R, c.y - R, R * 2, R * 2);
+  [NSGraphicsContext saveGraphicsState];
+  [[NSBezierPath bezierPathWithOvalInRect:discRect] addClip];
+  [rep drawInRect:discRect
+          fromRect:NSZeroRect
+         operation:NSCompositingOperationSourceOver
+          fraction:1
+    respectFlipped:YES
+             hints:@{NSImageHintInterpolation : @(NSImageInterpolationHigh)}];
+  [NSGraphicsContext restoreGraphicsState];
+  NSBezierPath* rim = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(discRect, 0.5, 0.5)];
+  [[NSColor colorWithWhite:0.5 alpha:0.35] setStroke];
+  rim.lineWidth = 1;
+  [rim stroke];
+
+  for (NSInteger i = 0; i < (NSInteger)_points.count; ++i) {
+    BOOL active = i == _activeIndex;
+    if (i == _activeIndex) {
+      continue;
+    }
+    [self drawPuck:i active:active];
+  }
+  [self drawPuck:_activeIndex active:YES];
+}
+
+- (void)drawPuck:(NSInteger)i active:(BOOL)active {
+  NSPoint p = [self centerOfPuckAtIndex:i];
+  CGFloat r = active ? kDiscPuckRadius : kDiscPuckRadius - 2;
+  NSRect rect = NSMakeRect(p.x - r, p.y - r, r * 2, r * 2);
+  NSShadow* shadow = [[NSShadow alloc] init];
+  shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.4];
+  shadow.shadowBlurRadius = 3;
+  shadow.shadowOffset = NSMakeSize(0, -1);
+  [NSGraphicsContext saveGraphicsState];
+  [shadow set];
+  [NSColor.whiteColor setFill];
+  [[NSBezierPath bezierPathWithOvalInRect:rect] fill];
+  [NSGraphicsContext restoreGraphicsState];
+  NSRect inner = NSInsetRect(rect, 2.5, 2.5);
+  [_points[i] setFill];
+  [[NSBezierPath bezierPathWithOvalInRect:inner] fill];
+  if (active) {
+    [[NSColor colorWithWhite:0 alpha:0.55] setStroke];
+    NSBezierPath* ring = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(rect, -1.5, -1.5)];
+    ring.lineWidth = 1.5;
+    [ring stroke];
+  }
+  if (_points.count > 1) {
+    NSString* n = [NSString stringWithFormat:@"%ld", (long)i + 1];
+    NSColor* ink = [_points[i] brightnessComponent] > 0.6 ? NSColor.blackColor
+                                                           : NSColor.whiteColor;
+    NSDictionary* attrs = @{
+      NSFontAttributeName : [NSFont systemFontOfSize:10 weight:NSFontWeightBold],
+      NSForegroundColorAttributeName : ink
+    };
+    NSSize sz = [n sizeWithAttributes:attrs];
+    [n drawAtPoint:NSMakePoint(p.x - sz.width / 2, p.y - sz.height / 2)
+        withAttributes:attrs];
+  }
+}
+
+@end
+
+#pragma mark Customize Space panel
+
+namespace {
+constexpr CGFloat kPanelWidth = 300;
+constexpr CGFloat kPanelPad = 16;
+constexpr NSInteger kMaxPoints = 3;
+}  // namespace
+
+@implementation XNCustomizeSpacePanel {
+  NSString* _defaultEmoji;
+  NSTextField* _nameField;
+  NSTextField* _emojiField;
+  XNColorDiscView* _disc;
+  NSMutableArray<NSButton*>* _pointButtons;
+  NSButton* _addButton;
+  NSButton* _removeButton;
+  NSArray<NSButton*>* _patternButtons;
+  NSSlider* _slider;
+  NSButton* _done;
+  NSButton* _cancel;
+  NSString* _patternID;
+  BOOL _colorTouched;
+}
+
+- (instancetype)initWithSpace:(XNSpace*)space {
+  self = [super initWithFrame:NSMakeRect(0, 0, kPanelWidth, 580)];
+  if (!self) {
+    return nil;
+  }
+  _defaultEmoji = [space.emoji copy];
+  _patternID = [XNSpacePattern isValidPatternID:space.patternID]
+                   ? [space.patternID copy]
+                   : @"none";
+  _colorTouched = space.backgroundPoints.count > 0;
+  CGFloat contentWidth = kPanelWidth - 2 * kPanelPad;
+  CGFloat y = kPanelPad;
+
+  _nameField = [NSTextField textFieldWithString:space.name];
+  _nameField.frame = NSMakeRect(kPanelPad, y, contentWidth - 56, 24);
+  _nameField.accessibilityLabel = @"Space name";
+  _emojiField = [NSTextField textFieldWithString:space.emoji];
+  _emojiField.alignment = NSTextAlignmentCenter;
+  _emojiField.font = [NSFont systemFontOfSize:16];
+  _emojiField.toolTip = @"Emoji";
+  _emojiField.accessibilityLabel = @"Space emoji";
+  _emojiField.frame = NSMakeRect(kPanelPad + contentWidth - 48, y, 48, 24);
+  [self addSubview:_nameField];
+  [self addSubview:_emojiField];
+  y += 24 + 12;
+
+  _disc = [[XNColorDiscView alloc]
+      initWithFrame:NSMakeRect(kPanelPad, y, contentWidth, contentWidth)];
+  _disc.autoresizingMask = NSViewNotSizable;
+  if (space.backgroundPoints.count) {
+    _disc.points = space.backgroundPoints;
+  }
+  __weak XNCustomizeSpacePanel* weakSelf = self;
+  _disc.onChange = ^{
+    [weakSelf discChanged];
+  };
+  [self addSubview:_disc];
+  y += contentWidth + 8;
+
+  _pointButtons = [NSMutableArray array];
+  for (NSInteger i = 0; i < kMaxPoints; ++i) {
+    NSButton* b = [[NSButton alloc] initWithFrame:NSMakeRect(kPanelPad + i * 34, y, 28, 28)];
+    b.title = @"";
+    b.bordered = NO;
+    b.tag = i;
+    b.target = self;
+    b.action = @selector(pointButtonClicked:);
+    b.wantsLayer = YES;
+    b.layer.cornerRadius = 14;
+    [self addSubview:b];
+    [_pointButtons addObject:b];
+  }
+  _removeButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"minus"
+                                                    accessibilityDescription:@"Remove colour"]
+                                     target:self
+                                     action:@selector(removeActivePoint)];
+  _removeButton.frame = NSMakeRect(kPanelPad + contentWidth - 64, y, 28, 28);
+  _removeButton.toolTip = @"Remove colour point";
+  _removeButton.accessibilityLabel = @"Remove colour point";
+  _addButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"plus"
+                                                   accessibilityDescription:@"Add colour"]
+                                  target:self
+                                  action:@selector(addPoint)];
+  _addButton.frame = NSMakeRect(kPanelPad + contentWidth - 28, y, 28, 28);
+  _addButton.toolTip = @"Add colour point (up to 3)";
+  _addButton.accessibilityLabel = @"Add colour point";
+  [self addSubview:_removeButton];
+  [self addSubview:_addButton];
+  y += 28 + 14;
+
+  NSTextField* patternLabel = XNLabel(
+      @"Pattern", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
+      XNTheme.secondaryText);
+  patternLabel.frame = NSMakeRect(kPanelPad, y, contentWidth, 16);
+  [self addSubview:patternLabel];
+  y += 20;
+
+  NSArray<NSString*>* ids = [XNSpacePattern allPatternIDs];
+  NSMutableArray<NSButton*>* patternButtons = [NSMutableArray array];
+  constexpr CGFloat kCellW = 60, kCellH = 40, kCellGap = 9.33;
+  for (NSUInteger i = 0; i < ids.count; ++i) {
+    NSUInteger col = i % 4, row = i / 4;
+    NSButton* b = [[NSButton alloc]
+        initWithFrame:NSMakeRect(kPanelPad + col * (kCellW + kCellGap),
+                                 y + row * (kCellH + 8), kCellW, kCellH)];
+    b.title = @"";
+    b.bordered = NO;
+    b.imageScaling = NSImageScaleAxesIndependently;
+    b.image = [XNSpacePattern thumbnailForPattern:ids[i]
+                                             size:NSMakeSize(kCellW, kCellH)];
+    b.tag = (NSInteger)i;
+    b.target = self;
+    b.action = @selector(patternClicked:);
+    NSString* name = [XNSpacePattern displayNameForPattern:ids[i]];
+    b.toolTip = name;
+    b.accessibilityLabel = [NSString stringWithFormat:@"Pattern: %@", name];
+    b.wantsLayer = YES;
+    b.layer.cornerRadius = 8;
+    b.layer.masksToBounds = YES;
+    [self addSubview:b];
+    [patternButtons addObject:b];
+  }
+  _patternButtons = patternButtons;
+  y += 3 * (kCellH + 8) + 4;
+
+  NSTextField* intensityLabel = XNLabel(
+      @"Intensity", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
+      XNTheme.secondaryText);
+  intensityLabel.frame = NSMakeRect(kPanelPad, y + 2, 64, 16);
+  [self addSubview:intensityLabel];
+  _slider = XNCreateSlider(space.patternOpacity);
+  _slider.frame = NSMakeRect(kPanelPad + 70, y, contentWidth - 70, 20);
+  _slider.target = self;
+  _slider.action = @selector(intensityChanged:);
+  _slider.accessibilityLabel = @"Pattern intensity";
+  [self addSubview:_slider];
+  y += 20 + 16;
+
+  _done = XNCreatePrimaryButton(@"Done", self, @selector(doneClicked:));
+  _done.keyEquivalent = @"\r";
+  _done.accessibilityLabel = @"Done";
+  _done.frame = NSMakeRect(kPanelPad + contentWidth - 80, y, 80, 28);
+  _cancel = XNCreateSecondaryButton(@"Cancel", self, @selector(cancelClicked:));
+  _cancel.accessibilityLabel = @"Cancel";
+  _cancel.frame = NSMakeRect(kPanelPad + contentWidth - 80 - 88, y, 80, 28);
+  [self addSubview:_cancel];
+  [self addSubview:_done];
+  y += 28 + kPanelPad;
+  [self setFrameSize:NSMakeSize(kPanelWidth, y)];
+  [self refreshControls];
+  return self;
+}
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (NSTextField*)nameField { return _nameField; }
+- (NSTextField*)emojiField { return _emojiField; }
+- (XNColorDiscView*)disc { return _disc; }
+- (NSArray<NSButton*>*)pointButtons { return _pointButtons; }
+- (NSButton*)addPointButton { return _addButton; }
+- (NSButton*)removePointButton { return _removeButton; }
+- (NSArray<NSButton*>*)patternButtons { return _patternButtons; }
+- (NSSlider*)intensitySlider { return _slider; }
+- (NSButton*)doneButton { return _done; }
+- (NSButton*)cancelButton { return _cancel; }
+- (NSString*)patternID { return _patternID; }
+- (CGFloat)patternOpacity { return _slider.doubleValue; }
+
+- (NSArray<NSColor*>*)points {
+  return _colorTouched ? _disc.points : @[];
 }
 
 - (NSString*)resolvedEmoji {
@@ -395,6 +789,120 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
     return _defaultEmoji;
   }
   return [s substringWithRange:[s rangeOfComposedCharacterSequenceAtIndex:0]];
+}
+
+- (void)refreshControls {
+  NSInteger count = _disc.points.count;
+  for (NSInteger i = 0; i < kMaxPoints; ++i) {
+    NSButton* b = _pointButtons[i];
+    b.hidden = i >= count;
+    if (i < count) {
+      b.layer.backgroundColor = _disc.points[i].CGColor;
+      b.layer.borderWidth = i == _disc.activeIndex ? 2.5 : 1;
+      b.layer.borderColor = (i == _disc.activeIndex ? NSColor.labelColor
+                                                    : NSColor.tertiaryLabelColor)
+                                .CGColor;
+      NSString* label = [NSString stringWithFormat:@"Colour point %ld", (long)i + 1];
+      b.toolTip = label;
+      b.accessibilityLabel = label;
+      b.accessibilityValue = i == _disc.activeIndex ? @"selected" : @"";
+    }
+  }
+  _addButton.enabled = count < kMaxPoints;
+  _removeButton.enabled = count > 1;
+  NSArray<NSString*>* ids = [XNSpacePattern allPatternIDs];
+  for (NSUInteger i = 0; i < _patternButtons.count; ++i) {
+    BOOL on = [ids[i] isEqualToString:_patternID];
+    NSButton* b = _patternButtons[i];
+    b.layer.borderWidth = on ? 2.5 : 1;
+    b.layer.borderColor =
+        (on ? NSColor.controlAccentColor : NSColor.separatorColor).CGColor;
+    b.accessibilityValue = on ? @"selected" : @"";
+  }
+  _slider.enabled = ![_patternID isEqualToString:@"none"];
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self refreshControls];
+}
+
+- (void)notify {
+  if (_onBackgroundChanged) {
+    _onBackgroundChanged(self.points, _patternID, _slider.doubleValue);
+  }
+}
+
+- (void)discChanged {
+  _colorTouched = YES;
+  [self refreshControls];
+  [self notify];
+}
+
+- (void)pointButtonClicked:(NSButton*)sender {
+  _disc.activeIndex = sender.tag;
+  [self refreshControls];
+}
+
+- (void)addPoint {
+  if ((NSInteger)_disc.points.count >= kMaxPoints) {
+    return;
+  }
+  NSPoint u = [XNColorDiscView unitPointForColor:_disc.points[_disc.activeIndex]];
+  CGFloat hue = atan2(u.y, u.x) / (2 * M_PI) + 1.0 / 3;
+  NSMutableArray* next = [_disc.points mutableCopy];
+  [next addObject:SRGBFromHSB(hue, 0.7, 1)];
+  _disc.points = next;
+  _disc.activeIndex = next.count - 1;
+  [self discChanged];
+}
+
+- (void)removeActivePoint {
+  if (_disc.points.count <= 1) {
+    return;
+  }
+  NSMutableArray* next = [_disc.points mutableCopy];
+  [next removeObjectAtIndex:_disc.activeIndex];
+  _disc.points = next;
+  _disc.activeIndex = MIN(_disc.activeIndex, (NSInteger)next.count - 1);
+  [self discChanged];
+}
+
+- (void)selectPatternAtIndex:(NSInteger)index {
+  NSArray<NSString*>* ids = [XNSpacePattern allPatternIDs];
+  if (index < 0 || index >= (NSInteger)ids.count) {
+    return;
+  }
+  _patternID = ids[index];
+  if (![_patternID isEqualToString:@"none"] && _slider.doubleValue < 0.05) {
+    _slider.doubleValue = 0.5;
+  }
+  [self refreshControls];
+  [self notify];
+}
+
+- (void)patternClicked:(NSButton*)sender {
+  [self selectPatternAtIndex:sender.tag];
+}
+
+- (void)intensityChanged:(id)sender {
+  [self notify];
+}
+
+- (void)doneClicked:(id)sender {
+  if (_onDone) {
+    _onDone();
+  }
+}
+
+- (void)cancelClicked:(id)sender {
+  if (_onCancel) {
+    _onCancel();
+  }
+}
+
+- (void)cancelOperation:(id)sender {
+  [self cancelClicked:sender];
 }
 
 @end

@@ -4827,10 +4827,12 @@ void TestCustomizeButton(void) {
   Check(fired == 1, @"clicking Customize fires its action");
   c.sidebar.onCustomizeSpace = orig;
   [(NSButton*)btn performClick:nil];
-  Check(w.attachedSheet != nil, @"default Customize action opens the space sheet");
-  if (w.attachedSheet) {
-    [w endSheet:w.attachedSheet];
-  }
+  Check(c.customizePanel != nil && w.attachedSheet == nil,
+        @"default Customize action opens the popover, not a sheet");
+  Check(c.customizePanel.window != nil && c.customizePanel.window != w,
+        @"popover lives in its own window anchored at the button");
+  [c.customizePanel.cancelButton performClick:nil];
+  Check(c.customizePanel == nil, @"Cancel closes the popover");
 }
 
 static NSColor* RGB(CGFloat r, CGFloat g, CGFloat b) {
@@ -4854,43 +4856,180 @@ void TestCustomizeSpaceColor(void) {
   Check(bg && bg.hidden && !bg.hasBackground, @"background view hidden when none");
   [(NSButton*)c.sidebar.customizeButton performClick:nil];
   Spin(0.3);
-  NSMutableArray* forms = [NSMutableArray array];
-  Check(w.attachedSheet != nil, @"customize sheet open");
-  Collect(w.attachedSheet.contentView, XNCustomizeSpaceForm.class, forms);
-  XNCustomizeSpaceForm* form = forms.firstObject;
-  Check(form != nil && form.swatches.count == (NSUInteger)XNSpaceColorCount() + 1,
-        @"sheet has name/emoji/swatches form");
-  if (form) {
-    Check([form.nameField.stringValue isEqualToString:space.name],
-          @"name field prefilled");
-    [form.swatches[3] performClick:nil];
-    Spin(0.3);
+  XNCustomizeSpacePanel* panel = c.customizePanel;
+  Check(panel != nil, @"customize popover open");
+  if (panel) {
+    Check([panel.nameField.stringValue isEqualToString:space.name] &&
+              panel.patternButtons.count == 12 &&
+              panel.nameField.accessibilityLabel.length &&
+              panel.disc.accessibilityLabel.length &&
+              panel.addPointButton.accessibilityLabel.length &&
+              panel.intensitySlider.accessibilityLabel.length &&
+              [panel.patternButtons[3].accessibilityLabel hasPrefix:@"Pattern: "],
+          @"popover has name, disc, 12 patterns, slider, with VoiceOver labels");
+    Check(panel.disc.points.count == 1 && panel.points.count == 0,
+          @"one default puck; no background until a colour is touched");
+
+    // Disc mapping: centre white, rim dark, mid saturated.
+    NSColor* centre = [XNColorDiscView colorForUnitPoint:NSMakePoint(0, 0)];
+    NSColor* mid = [XNColorDiscView colorForUnitPoint:NSMakePoint(0.5, 0)];
+    NSColor* rim = [XNColorDiscView colorForUnitPoint:NSMakePoint(0.97, 0)];
+    Check(centre.brightnessComponent > 0.99 && centre.saturationComponent < 0.01,
+          @"disc centre is white");
+    Check(mid.saturationComponent > 0.99 && mid.brightnessComponent > 0.99,
+          @"disc mid radius is fully saturated");
+    Check(rim.brightnessComponent < 0.2, @"disc outer edge is dark");
+    CGFloat h1 = [XNColorDiscView colorForUnitPoint:NSMakePoint(0.5, 0)].hueComponent;
+    CGFloat h2 = [XNColorDiscView colorForUnitPoint:NSMakePoint(0, 0.5)].hueComponent;
+    Check(fabs(h1 - h2) > 0.2, @"angle changes hue");
+    Check(panel.disc.window && [panel.disc renderedColorAtUnitPoint:NSMakePoint(0, 0)]
+                                       .brightnessComponent > 0.97 &&
+              [panel.disc renderedColorAtUnitPoint:NSMakePoint(0.95, 0)]
+                      .brightnessComponent < 0.3,
+          @"cached disc bitmap: white centre, dark rim");
+    NSPoint u = [XNColorDiscView unitPointForColor:rim];
+    Check(fabs(u.x - 0.97) < 0.02 && fabs(u.y) < 0.02, @"colour <-> disc point round trips");
+
+    [panel.disc moveActivePuckToUnitPoint:NSMakePoint(0.9, 0.1)];
+    Spin(0.2);
     Check(space.backgroundPoints.count == 1 &&
-              SameColor(space.backgroundPoints[0], XNSpaceColorForIndex(3)),
-          @"picking a swatch sets a one-point background live");
-    Check(bg.hasBackground && !bg.hidden && bg.colorLayer.backgroundColor != nil,
-          @"flat background drawn");
-    form.nameField.stringValue = @"Custom";
-    form.emojiField.stringValue = @"🎯";
-    [w endSheet:w.attachedSheet returnCode:NSAlertFirstButtonReturn];
+              space.backgroundPoints[0].brightnessComponent < 0.4 &&
+              bg.hasBackground && !bg.hidden,
+          @"moving the puck to the outer disc sets a dark one-point background live");
+    [panel.disc moveActivePuckToUnitPoint:NSMakePoint(0, 0)];
+    Check(space.backgroundPoints[0].saturationComponent < 0.02 &&
+              space.backgroundPoints[0].brightnessComponent > 0.98,
+          @"puck at the centre gives white");
+    // Real drag through synthesized events.
+    NSPoint start = [panel.disc centerOfPuckAtIndex:0];
+    NSPoint target = NSMakePoint(start.x + 40, start.y);
+    NSPoint (^toWin)(NSPoint) = ^NSPoint(NSPoint p) {
+      return [panel.disc convertPoint:p toView:nil];
+    };
+    NSEvent* down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                       location:toWin(start)
+                                  modifierFlags:0
+                                      timestamp:0
+                                   windowNumber:panel.window.windowNumber
+                                        context:nil
+                                    eventNumber:1
+                                     clickCount:1
+                                       pressure:1];
+    NSEvent* drag = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+                                       location:toWin(target)
+                                  modifierFlags:0
+                                      timestamp:0
+                                   windowNumber:panel.window.windowNumber
+                                        context:nil
+                                    eventNumber:2
+                                     clickCount:1
+                                       pressure:1];
+    [panel.disc mouseDown:down];
+    [panel.disc mouseDragged:drag];
+    [panel.disc mouseUp:drag];
+    NSPoint after = [panel.disc centerOfPuckAtIndex:0];
+    Check(fabs(after.x - target.x) < 3 && fabs(after.y - target.y) < 3 &&
+              space.backgroundPoints[0].saturationComponent > 0.1,
+          @"dragging the puck moves it and updates the model");
+
+    // Gradient points.
+    [panel.addPointButton performClick:nil];
+    Check(panel.disc.points.count == 2 && space.backgroundPoints.count == 2 &&
+              panel.disc.activeIndex == 1,
+          @"+ adds a 2nd point, active, model has 2 points");
+    [panel.addPointButton performClick:nil];
+    Check(panel.disc.points.count == 3 && space.backgroundPoints.count == 3 &&
+              !panel.addPointButton.enabled,
+          @"+ adds a 3rd point; add disabled at 3");
+    [panel.disc moveActivePuckToUnitPoint:NSMakePoint(-0.5, 0)];
+    Check(SameColor(space.backgroundPoints[2], [XNColorDiscView colorForUnitPoint:NSMakePoint(-0.5, 0)]) &&
+              bg.points.count == 3,
+          @"moving puck 3 changes only point 3; background shows 3 points");
+    [panel.pointButtons[0] performClick:nil];
+    Check(panel.disc.activeIndex == 0, @"point chip selects the active puck");
+    [panel.removePointButton performClick:nil];
+    Check(panel.disc.points.count == 2 && space.backgroundPoints.count == 2,
+          @"- removes the active point");
+    [panel.removePointButton performClick:nil];
+    [panel.removePointButton performClick:nil];
+    Check(panel.disc.points.count == 1 && !panel.removePointButton.enabled &&
+              space.backgroundPoints.count == 1,
+          @"cannot go below one point");
+
+    // Patterns + intensity.
+    [panel selectPatternAtIndex:2];
+    Check([space.patternID isEqualToString:[XNSpacePattern allPatternIDs][2]] &&
+              panel.intensitySlider.enabled,
+          @"selecting a pattern updates the model live");
+    panel.intensitySlider.doubleValue = 0.8;
+    [panel.intensitySlider performClick:nil];
+    Check(fabs(space.patternOpacity - 0.8) < 0.01,
+          @"intensity slider updates patternOpacity live");
+    Check(!bg.patternLayer.hidden, @"pattern layer visible");
+    [panel selectPatternAtIndex:0];
+    Check([space.patternID isEqualToString:@"none"] && !panel.intensitySlider.enabled,
+          @"None clears the pattern");
+
+    // Capture the picker for review.
+    [panel.disc setPoints:@[ RGB(0.9, 0.3, 0.4), RGB(0.3, 0.5, 0.95), RGB(0.3, 0.8, 0.5) ]];
+    [panel selectPatternAtIndex:6];
+    panel.intensitySlider.doubleValue = 0.6;
+    [panel.intensitySlider performClick:nil];
     Spin(0.3);
-    Check([space.name isEqualToString:@"Custom"] &&
-              [space.emoji isEqualToString:@"🎯"] && space.backgroundPoints.count == 1,
-          @"Save applies name, emoji and background");
+    NSBitmapImageRep* rep = [panel bitmapImageRepForCachingDisplayInRect:panel.bounds];
+    rep.size = panel.bounds.size;
+    [panel cacheDisplayInRect:panel.bounds toBitmapImageRep:rep];
+    NSString* ppath = [gOutDir stringByAppendingPathComponent:@"customize-picker.png"];
+    BOOL wrote = [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+        writeToFile:ppath atomically:YES];
+    Note([NSString stringWithFormat:@"picker snapshot -> %@", ppath]);
+    Check(wrote, @"picker snapshot written");
+    CGImageRef full = CaptureWindow(panel.window);
+    if (full) {
+      WritePNG(full, [gOutDir stringByAppendingPathComponent:@"customize-popover-window.png"]);
+    }
+    CGImageRef appWin = CaptureWindow(w);
+    if (appWin) {
+      WritePNG(appWin, [gOutDir stringByAppendingPathComponent:@"customize-app-window.png"]);
+    }
+
+    // Done: name + emoji saved, background kept.
+    panel.nameField.stringValue = @"Custom";
+    panel.emojiField.stringValue = @"🎯";
+    [panel.doneButton performClick:nil];
+    Spin(0.3);
+    Check(c.customizePanel == nil && [space.name isEqualToString:@"Custom"] &&
+              [space.emoji isEqualToString:@"🎯"] && space.backgroundPoints.count == 3 &&
+              [space.patternID isEqualToString:[XNSpacePattern allPatternIDs][6]],
+          @"Done applies name, emoji and keeps the live background");
   }
   [(NSButton*)c.sidebar.customizeButton performClick:nil];
   Spin(0.3);
-  forms = [NSMutableArray array];
-  Collect(w.attachedSheet.contentView, XNCustomizeSpaceForm.class, forms);
-  form = forms.firstObject;
-  if (form) {
-    [form.swatches[5] performClick:nil];
-    Check(SameColor(space.backgroundPoints[0], XNSpaceColorForIndex(5)),
-          @"second pick applies live");
-    [w endSheet:w.attachedSheet returnCode:NSAlertSecondButtonReturn];
+  panel = c.customizePanel;
+  if (panel) {
+    NSString* origName = space.name;
+    panel.nameField.stringValue = @"Nope";
+    [panel.disc moveActivePuckToUnitPoint:NSMakePoint(0.5, 0.5)];
+    [panel selectPatternAtIndex:4];
+    [panel.window sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown
+                                             location:NSZeroPoint
+                                        modifierFlags:0
+                                            timestamp:0
+                                         windowNumber:panel.window.windowNumber
+                                              context:nil
+                                           characters:@"\x1b"
+                          charactersIgnoringModifiers:@"\x1b"
+                                            isARepeat:NO
+                                              keyCode:53]];
     Spin(0.3);
-    Check(SameColor(space.backgroundPoints[0], XNSpaceColorForIndex(3)),
-          @"Cancel reverts the background");
+    if (c.customizePanel) {
+      [c.customizePanel.cancelButton performClick:nil];
+    }
+    Check(c.customizePanel == nil && [space.name isEqualToString:origName] &&
+              space.backgroundPoints.count == 3 &&
+              [space.patternID isEqualToString:[XNSpacePattern allPatternIDs][6]] &&
+              fabs(space.patternOpacity - 0.6) < 0.01,
+          @"Cancel reverts points, pattern, intensity and name");
   }
 
   // Model: three points + pattern, sanitised.
