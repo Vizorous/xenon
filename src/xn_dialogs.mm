@@ -131,7 +131,7 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
       XNLabel(@"Save password?", [XNTheme fontOfSize:15 weight:NSFontWeightSemibold],
               XNTheme.primaryText);
   NSTextField* subtitle =
-      XNLabel(@"Xenon will store this in the macOS Keychain.",
+      XNLabel(@"Xenon will remember this password.",
               [XNTheme fontOfSize:12 weight:NSFontWeightRegular],
               XNTheme.secondaryText);
   XNTextFieldView* user = XNCreateTextfield(@"Username", NO);
