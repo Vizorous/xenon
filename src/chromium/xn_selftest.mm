@@ -5406,30 +5406,22 @@ void SavePNGOfView(NSView* v, NSString* path) {
 }
 
 namespace {
-// Glass structure: the effect view is a direct subview. Content is either inside
-// the effect view (plain) or, in strength mode (Clear glass below, Regular above),
-// a direct sibling on top of everything. The backdrop blur view, when present,
-// is a direct subview below all the glass views. Anything else is a stray view.
+// Glass structure: the effect view is a direct subview, and the content is
+// always a direct sibling on top of everything (never inside the glass, so
+// the glass cannot dim or tint it). The backdrop blur view, when present, is
+// a direct subview below all the glass views. Strength mode adds one Clear
+// glass view. Anything else is a stray view.
 BOOL GlassStructureOk(XNGlassView* g) {
   NSArray<NSView*>* subs = g.subviews;
   NSUInteger fx = [subs indexOfObject:g.effectView];
-  if (fx == NSNotFound || !g.contentView || ![g.contentView isDescendantOf:g]) {
+  if (fx == NSNotFound || !g.contentView || g.contentView.superview != g) {
     return NO;
   }
-  BOOL sibling = g.contentView.superview == g;
-  NSUInteger expected = 1 + (g.blurView ? 1 : 0) + (sibling ? 1 : 0);
-  // Strength mode adds one extra (Clear) glass view.
-  BOOL strengthMode = sibling;
-  if (strengthMode) {
-    expected += 1;
-  }
-  if (subs.count != expected) {
+  NSUInteger base = 2 + (g.blurView ? 1 : 0);  // Effect, content, blur.
+  if (subs.count != base && subs.count != base + 1) {
     return NO;
   }
-  if (sibling && subs.lastObject != g.contentView) {
-    return NO;
-  }
-  if (!sibling && ![g.contentView isDescendantOf:g.effectView]) {
+  if (subs.lastObject != g.contentView) {
     return NO;
   }
   if (g.blurView && [subs indexOfObject:g.blurView] != 0) {
@@ -5596,6 +5588,41 @@ void RunCustomize() {
                       forSpace:e.model.currentSpace];
   Spin(0.3);
   Check(surfaces(false), @"background removed: untinted glass over the wash again");
+
+  // Content above the glass (Clear and Regular, blur on): the content is a
+  // sibling over every glass view, fully opaque.
+  {
+    bool ok = true;
+    for (XNGlassView* g in @[ c.sidebar.glassView, c.toolbar.glassView ]) {
+      for (CGFloat level : {0.0, 1.0}) {
+        [e.model setGlassLevel:level panelBlur:0.75 forSpace:e.model.currentSpace];
+        Spin(0.3);
+        ok &= GlassStructureOk(g) && g.contentView.alphaValue == 1 &&
+              ![g.contentView isDescendantOf:g.effectView];
+      }
+    }
+    Check(ok, @"content above the glass in Clear / Regular with blur on");
+    [e.model setGlassLevel:0.75 panelBlur:0.75 forSpace:e.model.currentSpace];
+    Spin(0.3);
+  }
+  // Hidden sidebar: clicks over its old region reach what is below it.
+  {
+    NSView* frameView = c.window.contentView.superview;
+    NSRect old = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
+    NSPoint at = NSMakePoint(NSMidX(old), NSMidY(old));
+    Check([[frameView hitTest:at] isDescendantOf:c.sidebar] && !c.sidebar.clickThrough,
+          @"docked sidebar takes clicks");
+    [c toggleSidebar:nil];
+    Spin(0.5);
+    NSView* hit = [frameView hitTest:at];
+    Check(c.sidebar.clickThrough && ![hit isDescendantOf:c.sidebar] &&
+              ![hit isDescendantOf:c.toolbar],
+          @"hidden sidebar: click on its old region passes through the glass");
+    [c toggleSidebar:nil];
+    Spin(0.5);
+    Check(!c.sidebar.clickThrough && [[frameView hitTest:at] isDescendantOf:c.sidebar],
+          @"shown again: the sidebar takes clicks");
+  }
   ResetXenon(e);
 }
 

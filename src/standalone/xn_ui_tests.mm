@@ -3500,6 +3500,21 @@ void TestFavoritesEditing(void) {
     Check(sb.tabDragActive && sb.tabDragTargetFavorites && sb.tabDragFavoriteIndex == 0,
           @"favorites: a tab dragged over the tiles targets the favorites (index 0)");
     Snapshot(w, @"favorites-drop-target", sb);
+    {
+      // The drop box is padded: it extends past the tiles on every side
+      // without leaving the sidebar, and it is shown only now.
+      NSView* dropBox = sb.favoritesDropBoxView;
+      NSRect tr = RectInWindow(sb.favoritesBoxView);
+      NSRect dr = RectInWindow(dropBox);
+      NSRect sbr = RectInWindow(sb);
+      Check(dropBox.alphaValue > 0.99 && NSMinX(tr) - NSMinX(dr) >= 5.5 &&
+                NSMaxX(dr) - NSMaxX(tr) >= 5.5 && fabs(NSHeight(dr) - NSHeight(tr) - 12) < 1 &&
+                NSMinX(dr) >= NSMinX(sbr) + 2 && NSMaxX(dr) <= NSMaxX(sbr) - 2,
+            [NSString stringWithFormat:@"favorites drag: padded drop box around the tiles (%@ vs %@)",
+                                       NSStringFromRect(dr), NSStringFromRect(tr)]);
+      BOOL clear = [dropBox hitTest:NSMakePoint(NSMidX(dropBox.bounds), NSMidY(dropBox.bounds))] == nil;
+      Check(clear, @"favorites drag: the drop box never takes clicks");
+    }
     MouseTo(w, NSEventTypeLeftMouseUp, to);
     Spin(0.5);
     Layout(w);
@@ -3507,6 +3522,7 @@ void TestFavoritesEditing(void) {
               ![work.tabs containsObject:yt] && !sb.tabDragActive,
           [NSString stringWithFormat:@"favorites: drop inserts YouTube first (%@)",
                                      FavoriteTitles(model)]);
+    Check(sb.favoritesDropBoxView.alphaValue < 0.01, @"favorites drag: drop box hidden after the drop");
   }
 
   // A drag in the tab list never targets the favorites.
@@ -4942,30 +4958,22 @@ static CGFloat OpaqueCoverFraction(NSView* glass) {
   return covered / MAX(1, NSWidth(g) * NSHeight(g));
 }
 
-// Glass structure: the effect view is a direct subview. Content is either inside
-// the effect view (plain) or, in strength mode (Clear glass below, Regular above),
-// a direct sibling on top of everything. The backdrop blur view, when present,
-// is a direct subview below all the glass views. Anything else is a stray view.
+// Glass structure: the effect view is a direct subview, and the content is
+// always a direct sibling on top of everything (never inside the glass, so
+// the glass cannot dim or tint it). The backdrop blur view, when present, is
+// a direct subview below all the glass views. Strength mode adds one Clear
+// glass view. Anything else is a stray view.
 static BOOL GlassStructureOk(XNGlassView* g) {
   NSArray<NSView*>* subs = g.subviews;
   NSUInteger fx = [subs indexOfObject:g.effectView];
-  if (fx == NSNotFound || !g.contentView || ![g.contentView isDescendantOf:g]) {
+  if (fx == NSNotFound || !g.contentView || g.contentView.superview != g) {
     return NO;
   }
-  BOOL sibling = g.contentView.superview == g;
-  NSUInteger expected = 1 + (g.blurView ? 1 : 0) + (sibling ? 1 : 0);
-  // Strength mode adds one extra (Clear) glass view.
-  BOOL strengthMode = sibling;
-  if (strengthMode) {
-    expected += 1;
-  }
-  if (subs.count != expected) {
+  NSUInteger base = 2 + (g.blurView ? 1 : 0);  // Effect, content, blur.
+  if (subs.count != base && subs.count != base + 1) {
     return NO;
   }
-  if (sibling && subs.lastObject != g.contentView) {
-    return NO;
-  }
-  if (!sibling && ![g.contentView isDescendantOf:g.effectView]) {
+  if (subs.lastObject != g.contentView) {
     return NO;
   }
   if (g.blurView && [subs indexOfObject:g.blurView] != 0) {
@@ -5292,11 +5300,47 @@ void TestCustomizeSpaceColor(void) {
         @"a background change keeps keyboard focus in the strip");
   [w makeFirstResponder:nil];
   [probe removeFromSuperview];
+  BOOL reduceMotion = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  Check([bg.layer animationForKey:kXNSpaceCrossfadeKey] == nil,
+        @"background crossfade: nothing running before a switch");
   [model selectSpaceAtIndex:0];
+  Spin(0.03);
+  CATransition* fade = (CATransition*)[bg.layer animationForKey:kXNSpaceCrossfadeKey];
+  Check(reduceMotion ? fade == nil
+                     : ([fade isKindOfClass:CATransition.class] &&
+                        [fade.type isEqualToString:kCATransitionFade] &&
+                        fabs(fade.duration - 0.25) < 0.001),
+        @"space switch: background cross-fades 0.25s (none under Reduce Motion)");
   Spin(0.3);
   Check(bg.points.count == 2 && SameColor(bg.points[0], RGB(0.9, 0.3, 0.4)) &&
             [bg.patternID isEqualToString:@"none"],
         @"switching spaces switches the background");
+  {
+    // First set and a hidden -> shown change never animate.
+    XNSpaceBackgroundView* fresh = [[XNSpaceBackgroundView alloc] init];
+    NSView* host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    [host addSubview:fresh];
+    fresh.frame = host.bounds;
+    [fresh setPoints:@[ RGB(0.2, 0.7, 0.8) ]
+           patternID:@"none"
+      patternOpacity:0.5
+            animated:YES];
+    Check([fresh.layer animationForKey:kXNSpaceCrossfadeKey] == nil,
+          @"background crossfade: the first set does not animate");
+    [fresh setPoints:@[ RGB(0.9, 0.2, 0.2), RGB(0.1, 0.2, 0.9) ]
+           patternID:@"dots"
+      patternOpacity:0.5
+            animated:NO];
+    Check([fresh.layer animationForKey:kXNSpaceCrossfadeKey] == nil,
+          @"background crossfade: animated:NO never animates");
+    [fresh setPoints:@[]
+           patternID:@"none"
+      patternOpacity:0
+            animated:YES];
+    Check([fresh.layer animationForKey:kXNSpaceCrossfadeKey] == nil && fresh.hidden,
+          @"background crossfade: clearing the background does not animate");
+    [fresh removeFromSuperview];
+  }
   [model setBackgroundPoints:@[ RGB(0.9, 0.3, 0.4), RGB(0.3, 0.5, 0.95),
                                 RGB(0.3, 0.8, 0.5) ]
                    patternID:@"topography"
@@ -5428,6 +5472,156 @@ void TestPermissionPrompt(void) {
   Dispose(c);
 }
 
+// Alpha of |color| resolved in |appearance|.
+static CGFloat ResolvedAlpha(NSColor* color, NSAppearanceName appearance) {
+  __block CGFloat a = 0;
+  [[NSAppearance appearanceNamed:appearance] performAsCurrentDrawingAppearance:^{
+    a = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace].alphaComponent;
+  }];
+  return a;
+}
+
+void TestGlassBatch(void) {
+  Note(@"scenario: content above glass, click-through when hidden, subtle favorites");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Layout(w);
+
+  // 1. Content is a sibling above the glass in every glass mode: never inside
+  // the glass view's own content (which tints / dims it).
+  for (XNGlassView* g in @[ c.sidebar.glassView, c.toolbar.glassView ]) {
+    BOOL ok = YES;
+    struct {
+      CGFloat strength, blur;
+    } modes[] = {{0.5, 0}, {0, 0}, {1, 0}, {0, 0.75}, {1, 0.75}};
+    for (auto m : modes) {
+      g.strength = m.strength;
+      g.blur = m.blur;
+      Layout(w);
+      NSView* content = g.contentView;
+      NSUInteger ci = [g.subviews indexOfObject:content];
+      ok &= content.superview == g && ci == g.subviews.count - 1 &&
+            ci > [g.subviews indexOfObject:g.effectView] &&
+            ![content isDescendantOf:g.effectView] && content.alphaValue == 1 &&
+            !content.hidden && GlassStructureOk(g);
+      if (g.blurView) {
+        ok &= ci > [g.subviews indexOfObject:g.blurView];
+      }
+      // Nothing opaque above the content, and the glass views have no
+      // subviews of their own (nothing hosted inside them).
+      ok &= g.effectView.subviews.count == 0 || XNLiquidGlassAvailable();
+    }
+    Check(ok, @"glass content sits above the glass (Clear / Regular, blur on)");
+    g.strength = 0.5;
+    g.blur = 0;
+  }
+  {
+    // A label in the sidebar renders at full strength over the glass: the
+    // text field is not under the glass and keeps its colour.
+    NSTextField* label = nil;
+    for (NSView* v in ViewsOfClass(c.sidebar.glassView.contentView, NSTextField.class)) {
+      if (((NSTextField*)v).stringValue.length) {
+        label = (NSTextField*)v;
+        break;
+      }
+    }
+    Check(label && ![label isDescendantOf:c.sidebar.glassView.effectView] &&
+              label.alphaValue == 1 && !label.hiddenOrHasHiddenAncestor,
+          @"sidebar label: above the glass, opaque");
+  }
+
+  // 3. Unselected favorite tiles rest far fainter than selected / hover.
+  {
+    [model selectFavorite:model.favorites[1]];
+    Layout(w);
+    Spin(0.4);
+    NSArray<XNSelectableBoxView*>* tiles = FavoriteTiles(c);
+    XNSelectableBoxView* sel = nil;
+    XNSelectableBoxView* rest = nil;
+    for (XNSelectableBoxView* t in tiles) {
+      (t.selected ? sel : rest) = t;
+    }
+    Check(sel && rest, @"favorites: one selected, others unselected");
+    if (XNLiquidGlassAvailable()) {
+      Check(rest.restingGlassView && rest.restingGlassView.alphaValue <= 0.35 &&
+                rest.restingGlassView.alphaValue > 0 &&
+                sel.selectionView && !sel.selectionView.hidden &&
+                fabs(sel.selectionView.layer.presentationLayer.opacity - 1) < 0.001,
+            @"favorites: resting glass is faint (<= 0.35), selected glass stays full");
+    } else {
+      CGFloat restL = ResolvedAlpha(rest.fillColor, NSAppearanceNameAqua);
+      CGFloat selL = ResolvedAlpha(sel.fillColor, NSAppearanceNameAqua);
+      CGFloat restD = ResolvedAlpha(rest.fillColor, NSAppearanceNameDarkAqua);
+      CGFloat selD = ResolvedAlpha(sel.fillColor, NSAppearanceNameDarkAqua);
+      Check(restL < selL * 0.5 && restD < selD * 0.5,
+            @"favorites: resting fill much subtler than selected");
+    }
+    CGFloat hoverL = ResolvedAlpha(rest.hoverFillColor, NSAppearanceNameAqua);
+    Check(hoverL >= 0.85 - 0.001, @"favorites: hover fill unchanged");
+  }
+
+  // 2. Hidden sidebar: clicks pass through the glass UI to the page.
+  {
+    NSView* frameView = w.contentView.superview;
+    NSRect old = RectInWindow(c.sidebar);
+    NSPoint inOld = NSMakePoint(NSMidX(old), NSMidY(old));
+    NSView* hit = [frameView hitTest:inOld];
+    Check([hit isDescendantOf:c.sidebar] && !c.sidebar.clickThrough,
+          @"docked sidebar takes clicks");
+    [c toggleSidebar:nil];
+    Spin(0.45);
+    Layout(w);
+    hit = [frameView hitTest:inOld];
+    Check(c.sidebar.clickThrough && ![hit isDescendantOf:c.sidebar] &&
+              [hit isDescendantOf:c.webContentsContainer],
+          [NSString stringWithFormat:@"hidden sidebar: click on its old region reaches the page (%@)",
+                                     hit.className]);
+    // The sidebar (and its glass) never claims a hit, even at its own frame.
+    NSPoint inSelf = [c.sidebar.superview convertPoint:NSMakePoint(NSMidX(c.sidebar.frame),
+                                                                   NSMidY(c.sidebar.frame))
+                                                toView:nil];
+    NSPoint local = [c.sidebar.superview convertPoint:inSelf fromView:nil];
+    Check([c.sidebar hitTest:local] == nil,
+          @"hidden sidebar: hitTest is nil over its own frame (glass and content included)");
+    NSPoint leftEdge = NSMakePoint(old.origin.x + 4, NSMidY(old));
+    hit = [frameView hitTest:leftEdge];
+    Check(![hit isDescendantOf:c.sidebar] && !hit.isHidden, @"hidden sidebar: left edge is not the sidebar");
+    [c toggleSidebar:nil];
+    Spin(0.45);
+    Layout(w);
+    Check(!c.sidebar.clickThrough &&
+              [[frameView hitTest:inOld] isDescendantOf:c.sidebar],
+          @"shown again: the sidebar takes clicks");
+
+    // Fullscreen: the concealed strip is click-through, the peeking sidebar
+    // is not, and neither is the strip once revealed.
+    [c setTreatAsWindowFullscreenForTesting:YES];
+    Spin(0.3);
+    Layout(w);
+    Check(c.toolbar.clickThrough && c.sidebar.clickThrough,
+          @"fullscreen: concealed strip and hidden sidebar are click-through");
+    XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);  // Left edge.
+    [c updatePeekFromPointer];
+    Spin(0.3);
+    Layout(w);
+    Check(c.sidebarPeeking && !c.sidebar.clickThrough,
+          @"fullscreen: a peeking sidebar takes clicks");
+    XNBoxView.testPointerLocationInWindow =
+        NSMakePoint(NSWidth(w.contentView.bounds) / 2, 400);
+    [c tickPointerWatch];
+    Spin(0.3);
+    Check(!c.sidebarPeeking && c.sidebar.clickThrough,
+          @"fullscreen: peek ended, click-through again");
+    [c setTreatAsWindowFullscreenForTesting:NO];
+    Spin(0.3);
+    Layout(w);
+    Check(!c.toolbar.clickThrough && !c.sidebar.clickThrough,
+          @"leaving fullscreen: sidebar and strip take clicks again");
+  }
+  Dispose(c);
+}
+
 }  // namespace
 
 
@@ -5490,6 +5684,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestCustomizeButton);
   XN_RUN(TestCustomizeSpaceColor);
   XN_RUN(TestPermissionPrompt);
+  XN_RUN(TestGlassBatch);
 #undef XN_RUN
   printf("# %d assertions, %d failed\n", gCount, gFailures);
   fflush(stdout);

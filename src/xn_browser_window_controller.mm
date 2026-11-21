@@ -1643,6 +1643,15 @@ static NSRect ScreenRectOf(NSView* view) {
   _floatToggle.hidden = YES;
   _hotZone.hidden = _sidebarVisible || _peeking ||
                    _mode == XNChromeModeContentFullscreen;
+  [self updateClickThrough];
+}
+
+// Hidden glass UI never swallows a click: a sidebar that is slid out (and not
+// peeking) and a concealed strip pass hits through to the page below.
+- (void)updateClickThrough {
+  _sidebar.clickThrough = !_sidebarVisible && !_peeking;
+  _toolbar.clickThrough =
+      _mode != XNChromeModeNormal && !_toolbarRevealed;
 }
 
 // Lines the floating toggle up with the standard traffic lights.
@@ -2526,6 +2535,7 @@ static NSRect ScreenRectOf(NSView* view) {
     return;
   }
   _toolbarRevealed = revealed;
+  [self updateClickThrough];
   [self updatePointerWatch];
   [self cancelConceal];
   [self animateToolbarTop:revealed ? [self revealedToolbarTop]

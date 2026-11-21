@@ -11,6 +11,8 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
+// A CATransition is always stored under this key, whatever key it is added with.
+NSString* const kXNSpaceCrossfadeKey = kCATransition;
 NSString* const XNPatternNone = @"none";
 NSString* const XNPatternGrain = @"grain";
 NSString* const XNPatternDots = @"dots";
@@ -467,6 +469,7 @@ NSColor* XNColorFromHexString(NSString* hex) {
   NSColor* _glassTint;
   NSString* _glassTintKey;
   CGFloat _glassLevel;
+  BOOL _shownBackground;  // The last applied state had a background.
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -688,12 +691,24 @@ NSColor* XNColorFromHexString(NSString* hex) {
   if ([key isEqualToString:_appliedKey]) {
     return;
   }
+  const BOOL hadBackground = _appliedKey != nil && _shownBackground;
   _appliedKey = key;
-  if (animated && has && !self.hidden && self.window) {
+  _shownBackground = has;
+  // Cross-fade old -> new (colour layers and pattern together: a transition
+  // on the root layer blends the whole old render into the new one, so
+  // nothing flashes). Not on the first set, not when there was nothing to
+  // fade from or to (private windows never have a background), and not
+  // under Reduce Motion.
+  if (animated && has && hadBackground && !self.hidden && self.window &&
+      !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
     CATransition* fade = [CATransition animation];
     fade.type = kCATransitionFade;
-    fade.duration = 0.25;
-    [self.layer addAnimation:fade forKey:@"xn-space-swap"];
+    fade.duration = kXNSpaceCrossfadeDuration;
+    fade.timingFunction =
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [self.layer addAnimation:fade forKey:kXNSpaceCrossfadeKey];
+  } else {
+    [self.layer removeAnimationForKey:kXNSpaceCrossfadeKey];
   }
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
@@ -706,6 +721,9 @@ NSColor* XNColorFromHexString(NSString* hex) {
   _patternLayer.hidden = !has || [_patternID isEqualToString:XNPatternNone];
   _patternLayer.contentsScale = self.window.backingScaleFactor ?: 2;
   [_patternLayer setNeedsDisplay];
+  // Draw the new pattern now, in this transaction: the fade must start from
+  // a complete frame (a late async draw shows as a flash).
+  [_patternLayer displayIfNeeded];
   [CATransaction commit];
   [self setNeedsLayout:YES];
 }

@@ -43,6 +43,8 @@ BOOL XNIsDarkAppearance(NSAppearance* _Nullable appearance);
 @property(class, readonly) NSColor* selectionGlassTint;
 @property(class, readonly) NSColor* tabHoverFill;
 @property(class, readonly) NSColor* pinnedTileFill;
+// Unselected favorite tile at rest (no-glass fallback): far subtler.
+@property(class, readonly) NSColor* pinnedTileRestFill;
 @property(class, readonly) NSColor* pinnedTileHoverFill;
 @property(class, readonly) NSColor* omniboxFill;
 @property(class, readonly) NSColor* iconHoverFill;

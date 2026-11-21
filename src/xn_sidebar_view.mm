@@ -22,6 +22,10 @@ namespace {
 // Figma 1:62: pt 14, px 10, pb 12, gap 12.
 constexpr CGFloat kPadTop = 14;
 constexpr CGFloat kPadSide = 10;
+// A tab dragged over the favorites: the drop box extends this far beyond the
+// tiles on every side, so the tiles never touch its edge (and it stays
+// inside the sidebar padding).
+constexpr CGFloat kFavDropPad = 6;
 constexpr CGFloat kPadBottom = 12;
 constexpr CGFloat kSectionGap = 12;
 constexpr CGFloat kTabRowHeight = 34;
@@ -399,8 +403,10 @@ BOOL gTestIgnoresOtherApps = NO;
 
 - (void)setSelected:(BOOL)selected {
   [super setSelected:selected];
-  self.fillColor =
-      XNSelectableBoxView.usesGlassSelection ? nil : XNTheme.pinnedTileFill;
+  self.fillColor = XNSelectableBoxView.usesGlassSelection
+                       ? nil
+                       : (selected ? XNTheme.pinnedTileFill
+                                   : XNTheme.pinnedTileRestFill);
 }
 
 - (void)updateFromTab:(XNTab*)tab {
@@ -423,8 +429,10 @@ BOOL gTestIgnoresOtherApps = NO;
     // Tiles rest on Clear Liquid Glass; selection / press blooms more glass
     // above it. The flat fill is the macOS < 26 fallback.
     self.selected = selected;
-    self.fillColor =
-        XNSelectableBoxView.usesGlassSelection ? nil : XNTheme.pinnedTileFill;
+    self.fillColor = XNSelectableBoxView.usesGlassSelection
+                         ? nil
+                         : (selected ? XNTheme.pinnedTileFill
+                                     : XNTheme.pinnedTileRestFill);
     XNSetSize(self, 50, 40);
     XNBoxView* icon = [[XNBoxView alloc] init];
     _icon = icon;
@@ -1147,6 +1155,16 @@ BOOL gTestIgnoresOtherApps = NO;
 
 // Placeholder shown where the favorite tiles go while there are none: a dashed
 // squircle with a hint. Highlighted while a tab drag is over it.
+// Never takes a click: the favorites drop highlight sits under the tiles.
+@interface XNNoHitBoxView : XNBoxView
+@end
+
+@implementation XNNoHitBoxView
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+@end
+
 @interface XNFavoritesEmptyView : NSView
 @property(nonatomic) BOOL highlighted;
 @end
@@ -1800,6 +1818,8 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   NSTrackingArea* _pointerArea;
   // Favorites: a box (drop highlight) around rows of up to 4 tiles.
   XNBoxView* _favoritesBox;
+  XNBoxView* _favDropBox;  // Padded drop highlight around the tiles.
+  BOOL _favDropShown;
   NSStackView* _favoritesRow;  // Vertical: one horizontal stack per row.
   NSMutableArray<NSStackView*>* _favoriteRowStacks;
   XNFavoritesEmptyView* _favoritesEmpty;  // Placeholder when there are none.
@@ -1933,6 +1953,10 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
     [self reload];
   }
   return self;
+}
+
+- (NSView*)hitTest:(NSPoint)point {
+  return _clickThrough ? nil : [super hitTest:point];
 }
 
 - (CGFloat)cornerRadius {
@@ -2077,6 +2101,26 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   [_favoritesBox addSubview:_favoritesRow];
   XNPinEdges(_favoritesRow, _favoritesBox, NSEdgeInsetsZero);
   [self addFullWidth:_favoritesBox];
+  // The drop highlight lives under the stack (it never affects layout) and
+  // extends |kFavDropPad| past the tiles.
+  _favDropBox = [[XNNoHitBoxView alloc] init];
+  _favDropBox.translatesAutoresizingMaskIntoConstraints = NO;
+  _favDropBox.cornerRadius = 12 + kFavDropPad;
+  _favDropBox.fillColor = [XNTheme.accent colorWithAlphaComponent:0.18];
+  _favDropBox.borderColor = [XNTheme.accent colorWithAlphaComponent:0.6];
+  _favDropBox.borderWidth = 1;
+  _favDropBox.alphaValue = 0;
+  [_content addSubview:_favDropBox positioned:NSWindowBelow relativeTo:_stack];
+  XNActivate(@[
+    [_favDropBox.leadingAnchor constraintEqualToAnchor:_favoritesBox.leadingAnchor
+                                              constant:-kFavDropPad],
+    [_favDropBox.trailingAnchor constraintEqualToAnchor:_favoritesBox.trailingAnchor
+                                               constant:kFavDropPad],
+    [_favDropBox.topAnchor constraintEqualToAnchor:_favoritesBox.topAnchor
+                                          constant:-kFavDropPad],
+    [_favDropBox.bottomAnchor constraintEqualToAnchor:_favoritesBox.bottomAnchor
+                                             constant:kFavDropPad],
+  ]);
   _favoritesEmpty = [[XNFavoritesEmptyView alloc] init];
   _favoritesEmpty.translatesAutoresizingMaskIntoConstraints = NO;
   [self addFullWidth:_favoritesEmpty];
@@ -2089,6 +2133,10 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 
 - (NSView*)favoritesBoxView {
   return _favoritesBox;
+}
+
+- (NSView*)favoritesDropBoxView {
+  return _favDropBox;
 }
 
 - (NSStackView*)xn_favoriteRowStackAtIndex:(NSUInteger)i {
@@ -3448,7 +3496,7 @@ struct XNDropGap {
   if (_model.favorites.count) {
     return NSInsetRect([_dragOverlay convertRect:_favoritesBox.bounds
                                         fromView:_favoritesBox],
-                       -4, -4);
+                       -(kFavDropPad + 2), -(kFavDropPad + 2));
   }
   return [_dragOverlay convertRect:_favoritesEmpty.bounds fromView:_favoritesEmpty];
 }
@@ -3585,9 +3633,14 @@ struct XNDropGap {
   // Favorites drop target: tint the tiles' box, or show the "drop" zone.
   BOOL favoriteTarget = _dragging && _dropFavorite;
   BOOL emptyFavorites = _model.favorites.count == 0;
-  _favoritesBox.fillColor = (favoriteTarget && !emptyFavorites)
-                                ? [XNTheme.accent colorWithAlphaComponent:0.18]
-                                : nil;
+  BOOL dropShown = favoriteTarget && !emptyFavorites;
+  if (dropShown != _favDropShown) {
+    _favDropShown = dropShown;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+      ctx.duration = 0.12;
+      self->_favDropBox.animator.alphaValue = dropShown ? 1 : 0;
+    }];
+  }
   if (_dragging) {
     // See-through over the favorites, so the tint / drop zone shows.
     _dragFloat.alphaValue = favoriteTarget ? 0.55 : 1;

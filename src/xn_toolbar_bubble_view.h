@@ -84,6 +84,9 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 @property(nonatomic, readonly) XNOmniboxView* omnibox;
 // Radius of the top corners (the web contents' radius).
 @property(nonatomic) CGFloat cornerRadius;
+// YES while the strip is concealed (fullscreen, not revealed): it takes no
+// clicks, they reach what is below it. The window controller sets it.
+@property(nonatomic) BOOL clickThrough;
 // The strip's glass surface (private windows tint it).
 @property(nonatomic, readonly) XNGlassView* glassView;
 - (void)reload;

@@ -582,13 +582,11 @@ static NSPoint gTestPointer = {NAN, NAN};
   contentView.translatesAutoresizingMaskIntoConstraints = YES;
   contentView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   contentView.frame = self.bounds;
-  if (_clearEffect) {
-    [self addSubview:contentView];
-  } else if (@available(macOS 26.0, *)) {
-    ((NSGlassEffectView*)_effect).contentView = contentView;
-  } else {
-    [_effect addSubview:contentView];
-  }
+  // Always a sibling above every glass / blur view, never the glass's own
+  // contentView: content hosted inside NSGlassEffectView is composited with
+  // the glass (tinted, dimmed, vibrancy-adapted). Above it, text and icons
+  // render as plain opaque views over the glass background.
+  [self addSubview:contentView];
 }
 
 - (void)layout {
@@ -632,6 +630,10 @@ BOOL XNLiquidGlassAvailable(void) {
   return _restingGlass;
 }
 
+- (NSView*)restingGlassView {
+  return _restGlass;
+}
+
 - (void)setRestingGlass:(BOOL)resting {
   _restingGlass = resting;
   if (!resting || _restGlass || !XNSelectableBoxView.usesGlassSelection) {
@@ -643,6 +645,9 @@ BOOL XNLiquidGlassAvailable(void) {
   _restGlass.passthrough = YES;
   _restGlass.glassStyleClear = YES;
   _restGlass.cornerRadius = self.cornerRadius;
+  // Faint at rest: the unselected tile is only a hint of glass; hover,
+  // press and selection bloom the full glass above it.
+  _restGlass.alphaValue = kXNRestGlassAlpha;
   [self addSubview:_restGlass positioned:NSWindowBelow relativeTo:nil];
 }
 

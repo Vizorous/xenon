@@ -135,6 +135,17 @@ static NSColor* Ink(CGFloat a) {
   });
   return color;
 }
+// Unselected favorite tile at rest (macOS < 26 fallback): much subtler than
+// the selected fill.
++ (NSColor*)pinnedTileRestFill {
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.22),
+                        XNRGBA(255, 255, 255, 0.035));
+  });
+  return color;
+}
 + (NSColor*)pinnedTileHoverFill {
   static NSColor* color;
   static dispatch_once_t once;

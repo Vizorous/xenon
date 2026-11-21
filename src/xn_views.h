@@ -11,6 +11,9 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// Opacity of the resting (unselected) glass behind favorite tiles.
+static const CGFloat kXNRestGlassAlpha = 0.3;
+
 // Flipped, layer-backed rectangle. Colors may be dynamic; they are resolved
 // in -updateLayer, which AppKit re-runs on every appearance change.
 typedef NS_ENUM(NSInteger, XNPressStyle) {
@@ -76,7 +79,9 @@ typedef NS_ENUM(NSInteger, XNPressStyle) {
 @interface XNGlassView : NSView
 @property(nonatomic) CGFloat cornerRadius;
 @property(nonatomic, strong, nullable) NSColor* tintColor;
-// Content hosted on the glass. Sized to fill the glass.
+// Content hosted on the glass. Sized to fill the glass. Always a sibling
+// above every glass / blur view (never inside the glass), so the glass never
+// dims, tints or blurs the text and icons: glass is background only.
 @property(nonatomic, strong, nullable) NSView* contentView;
 // When YES the glass never receives mouse events (decorative highlight).
 @property(nonatomic) BOOL passthrough;
@@ -115,6 +120,9 @@ BOOL XNLiquidGlassAvailable(void);
 // YES: a dimmer Clear glass is always shown behind the content as the
 // resting background (tiles); selection / press glass blooms above it.
 @property(nonatomic) BOOL restingGlass;
+// The resting glass view (nil before |restingGlass| is set, or below macOS
+// 26). Drawn at |kXNRestGlassAlpha|, far fainter than selected / hover.
+@property(nonatomic, readonly, nullable) NSView* restingGlassView;
 // The glass highlight behind the content; nil until first needed, hidden
 // when not selected (or pressed). Always nil below macOS 26.
 @property(nonatomic, readonly, nullable) NSView* selectionView;

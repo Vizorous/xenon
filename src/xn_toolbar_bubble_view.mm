@@ -1144,6 +1144,10 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   _rowBottom.constant = -radius;
 }
 
+- (NSView*)hitTest:(NSPoint)point {
+  return _clickThrough ? nil : [super hitTest:point];
+}
+
 - (XNGlassView*)glassView {
   return _glass;
 }

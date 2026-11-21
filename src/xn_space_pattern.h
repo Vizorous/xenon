@@ -48,6 +48,10 @@ NSColor* _Nullable XNColorFromHexString(NSString* hex);
 
 // Fills its bounds with the space background and keeps it in sync with the
 // appearance. Wide-open: put it behind the chrome.
+// The cross-fade: layer animation key and duration (tests).
+extern NSString* const kXNSpaceCrossfadeKey;
+static const NSTimeInterval kXNSpaceCrossfadeDuration = 0.25;
+
 @interface XNSpaceBackgroundView : NSView
 // 0 points: hidden. 1: flat. 2: linear diagonal gradient. 3: three radial
 // blobs blended. More than 3 are ignored.
@@ -57,7 +61,9 @@ NSColor* _Nullable XNColorFromHexString(NSString* hex);
 @property(nonatomic) CGFloat patternOpacity;
 // 0...1: Liquid Glass strength, shapes -glassTintColor. Default 0.5.
 @property(nonatomic) CGFloat glassLevel;
-// Re-applies everything; the swap cross-fades when |animated|.
+// Re-applies everything; the swap cross-fades (0.25s) when |animated|, there
+// was a background before, and Reduce Motion is off. The first set never
+// animates.
 - (void)setPoints:(NSArray<NSColor*>*)points
         patternID:(NSString*)patternID
    patternOpacity:(CGFloat)opacity

@@ -54,6 +54,10 @@ extern const CGFloat kXNSidebarWidth;  // 248
 // box when there are favorites, else the empty-state drop box (one of them is
 // visible). Private windows show neither.
 @property(nonatomic, readonly) NSView* favoritesBoxView;
+// The drop highlight behind the favorite tiles: extends past them by a few
+// points on every side and is visible only while a tab is dragged over the
+// favorites (alpha 0 otherwise). Never takes clicks.
+@property(nonatomic, readonly) NSView* favoritesDropBoxView;
 @property(nonatomic, readonly) NSView* favoritesEmptyView;
 // The "sidebar.left" button in the traffic-lights row.
 @property(nonatomic, readonly) NSView* toggleButton;
@@ -68,6 +72,9 @@ extern const CGFloat kXNSidebarWidth;  // 248
 // concentric. Docked and peeking use the same view (the peek shadow is a
 // sibling view owned by the window controller).
 @property(nonatomic) CGFloat cornerRadius;
+// YES while the sidebar is hidden (slid out, not peeking): it takes no
+// clicks, they reach what is below it (the page). The window controller sets it.
+@property(nonatomic) BOOL clickThrough;
 // The glass surface behind the sidebar content (tests).
 @property(nonatomic, readonly) XNGlassView* glassView;
 // Fired when the pointer enters or leaves the sidebar (tracking area).

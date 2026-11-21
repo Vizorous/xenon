@@ -810,8 +810,19 @@ a docked background is mostly a softer, slightly darker panel. Private
 windows: always 0. Both set via `-setGlassLevel:panelBlur:forSpace:`; Cancel
 reverts both. Selected tab rows and
 favorite tiles use Clear glass (`XNSelectableBoxView.glassStyleClear`);
-favorite tiles also keep a dimmer Clear glass as their resting background
-(`restingGlass`). Tests:
+favorite tiles also keep a much fainter Clear glass as their resting
+background (`restingGlass`, alpha `kXNRestGlassAlpha` 0.3; fallback fill
+`pinnedTileRestFill`); selected / hover / press are unchanged.
+`XNGlassView.contentView` is always a sibling above all glass and blur views
+(never inside `NSGlassEffectView`), so text and icons are not tinted or dimmed
+by the glass. A hidden sidebar (slid out, not peeking) and a concealed
+fullscreen strip set `clickThrough` and return nil from `-hitTest:`: clicks
+reach the page (`-updateClickThrough`). While a tab is dragged over the
+favorites, `favoritesDropBoxView` (under the tiles, never takes clicks)
+fades in 6pt past the tiles on every side. Switching spaces cross-fades the
+background 0.25s (`CATransition`, key `kCATransition`; none on the first set,
+without a previous background, in private windows, or under Reduce Motion).
+Tests (also `TestGlassBatch`):
 standalone `TestCustomizeSpaceColor` (asserts the glass is present, shown and
 uncovered; window captures through the window server include the glass),
 Helium `--xenon-selftest=customize` (same asserts; writes
