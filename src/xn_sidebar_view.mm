@@ -3162,7 +3162,10 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   if (!own || !_dragTab || NSPointInRect(screenPoint, own.frame)) {
     return nil;
   }
-  for (NSNumber* number in [NSWindow windowNumbersWithOptions:0]) {
+  // Windows on other Spaces are not listed (nor reachable by the pointer);
+  // tests list them all (their windows may sit on a Space the user left).
+  for (NSNumber* number in [NSWindow
+           windowNumbersWithOptions:gTestIgnoresOtherApps ? NSWindowNumberListAllSpaces : 0]) {
     NSWindow* w = [NSApp windowWithWindowNumber:number.integerValue];
     if (!w || w == own || !w.visible || w.miniaturized || w.ignoresMouseEvents ||
         w.alphaValue <= 0 || !NSPointInRect(screenPoint, w.frame)) {

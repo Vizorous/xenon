@@ -507,12 +507,20 @@ void CommandBarOpen(XNBrowserWindowController* c,
 // where Chromium's layout put the web contents.
 NSRect PageRect(NSWindow* w) {
   NSView* rwhv = nil;
+  NSView* any = nil;
   for (NSView* v in ViewsOfClass(w.contentView,
                                  NSClassFromString(@"RenderWidgetHostViewCocoa"))) {
     if (!v.hiddenOrHasHiddenAncestor) {
       rwhv = v;
     }
+    any = v;
   }
+  // A window on another Space / fully occluded hides its page views; their
+  // frames are still laid out.
+  if (!rwhv && w.occlusionState & NSWindowOcclusionStateVisible) {
+    any = nil;
+  }
+  rwhv = rwhv ?: any;
   return rwhv ? RectInWindow(rwhv) : NSZeroRect;
 }
 
@@ -1490,6 +1498,18 @@ void RunPermissionScenarios();
 void RunPromptsScenarios();
 void RunSettingsScenarios();
 
+// Diagnostic: where the window lives (Space, occlusion, screen).
+NSString* WindowEnv(NSWindow* w) {
+  return [NSString stringWithFormat:@"win %ld activeSpace=%d occluded=%d visible=%d screen=%@ "
+                                    @"frame=%@ listed(active spaces)=%d",
+                                    (long)w.windowNumber, w.onActiveSpace,
+                                    !(w.occlusionState & NSWindowOcclusionStateVisible),
+                                    w.visible, NSStringFromRect(w.screen.frame),
+                                    NSStringFromRect(w.frame),
+                                    [[NSWindow windowNumbersWithOptions:0]
+                                        containsObject:@(w.windowNumber)]];
+}
+
 void RunSelfTest() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
   std::vector<XenonWindow*> all = XenonWindow::All();
@@ -1846,6 +1866,7 @@ void RunSelfTest() {
                                     @"target %@ (key %d)",
                                     [w.windowController className],
                                     [oldTarget className], w.isKeyWindow]);
+    Note(WindowEnv(w));
     NSView* toggle = c.sidebar.toggleButton;
     const NSRect docked = PageRect(w);
     const NSRect dockedHole = RectInWindow(c.webContentsContainer.superview);
@@ -4288,6 +4309,13 @@ void RunPromptsScenarios() {
     [e.model navigateActiveTabTo:PageURL(@"PrintPage", @"white")];
     WaitFor(^{ return ActiveTitle(strip) == "PrintPage" && ActiveDoneLoading(strip); }, 10);
     Spin(0.5);
+    // The preview needs a visible tab: n/a for a window on another Space or
+    // fully covered (the user is using the Mac).
+    if (!(e.c.window.occlusionState & NSWindowOcclusionStateVisible)) {
+      PromptLine(@"print", false, NSZeroRect, @"-",
+                 @"n/a: window not visible (other Space / covered)");
+      Check(true, @"prompts: the print preview dialog is shown (n/a: window not visible)");
+    } else {
     NSSet* before = [NSSet setWithArray:NSApp.windows];
     chrome::ExecuteCommand(b, IDC_PRINT);
     Spin(3);
@@ -4305,6 +4333,7 @@ void RunPromptsScenarios() {
       // The preview goes away with the initiator's navigation.
       [e.model navigateActiveTabTo:@"about:blank"];
       Spin(1.5);
+    }
     }
   }
 
@@ -4618,6 +4647,7 @@ void RunMoveTabScenario(Env& e) {
 
 // |p| (window coordinates of |of|) in |in|'s coordinates: the window where a
 // drag started gets all of its events.
+
 NSPoint PointIn(NSWindow* in, NSWindow* of, NSPoint p) {
   return [in convertPointFromScreen:[of convertPointToScreen:p]];
 }
@@ -4699,6 +4729,8 @@ void RunCrossWindowScenario(Env& e) {
         [NSString stringWithFormat:@"crosswindow: A %@ | B %@", RowTitles(ca),
                                    RowTitles(cb)]);
 
+  Note(WindowEnv(wa));
+  Note(WindowEnv(wb));
   XNSidebarView* sideA = ca.sidebar;
   XNSidebarView* sideB = cb.sidebar;
   const NSUInteger items = e.state.tabs.count;
