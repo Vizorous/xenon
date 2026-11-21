@@ -32,6 +32,12 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
+// Mouse-downs a test window refused because they would land on the window
+// frame (title / resize area): AppKit answers those with a modal tracking
+// loop that waits for real pointer events, i.e. hangs the suite when the
+// display is asleep or locked and window geometry degenerates.
+static int gStrayClicks = 0;
+
 // Test-only window: always "key" (the app is never active) and never moved
 // back on-screen by AppKit.
 @interface XNTestWindow : XNBrowserWindow
@@ -53,6 +59,21 @@
 }
 - (NSRect)constrainFrameRect:(NSRect)frameRect toScreen:(NSScreen*)screen {
   return frameRect;
+}
+// Synthetic clicks stay in-process and must never reach the frame view's
+// resize / move tracking loop: drop (and count) any press that lands on the bare window frame.
+- (void)sendEvent:(NSEvent*)event {
+  if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown ||
+      event.type == NSEventTypeOtherMouseDown) {
+    NSView* hit = [self.contentView.superview hitTest:event.locationInWindow];
+    if (hit && hit == self.contentView.superview) {  // Bare frame, no real view.
+      ++gStrayClicks;
+      fprintf(stderr, "dropped click outside the content at %s\n",
+              NSStringFromPoint(event.locationInWindow).UTF8String);
+      return;
+    }
+  }
+  [super sendEvent:event];
 }
 @end
 
@@ -3326,6 +3347,21 @@ void TestTabListTable(void) {
 - (NSRect)constrainFrameRect:(NSRect)frameRect toScreen:(NSScreen*)screen {
   return frameRect;
 }
+// Synthetic clicks stay in-process and must never reach the frame view's
+// resize / move tracking loop: drop (and count) any press that lands on the bare window frame.
+- (void)sendEvent:(NSEvent*)event {
+  if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown ||
+      event.type == NSEventTypeOtherMouseDown) {
+    NSView* hit = [self.contentView.superview hitTest:event.locationInWindow];
+    if (hit && hit == self.contentView.superview) {  // Bare frame, no real view.
+      ++gStrayClicks;
+      fprintf(stderr, "dropped click outside the content at %s\n",
+              NSStringFromPoint(event.locationInWindow).UTF8String);
+      return;
+    }
+  }
+  [super sendEvent:event];
+}
 @end
 
 namespace {
@@ -5481,6 +5517,228 @@ static CGFloat ResolvedAlpha(NSColor* color, NSAppearanceName appearance) {
   return a;
 }
 
+// ---- Visual verification: PNGs to $XN_VERIFY_DIR (default <out>/verify) for a
+// human / reviewer to look at. Structural asserts guard the same properties.
+
+static NSString* VerifyDir(void) {
+  const char* env = getenv("XN_VERIFY_DIR");
+  NSString* dir = env ? @(env) : [gOutDir stringByAppendingPathComponent:@"verify"];
+  [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                            withIntermediateDirectories:YES
+                                             attributes:nil
+                                                  error:nil];
+  return dir;
+}
+
+// Renders |view| (any view, attached to a window or not) into a PNG,
+// composited over |ap|'s window background (an off-screen render has no
+// window material behind it, so transparent areas would be blank).
+static void RenderView(NSView* view, NSString* name, NSAppearanceName ap) {
+  NSBitmapImageRep* rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+  [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+  NSBitmapImageRep* out =
+      [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                              pixelsWide:rep.pixelsWide
+                                              pixelsHigh:rep.pixelsHigh
+                                           bitsPerSample:8
+                                         samplesPerPixel:4
+                                                hasAlpha:YES
+                                                isPlanar:NO
+                                          colorSpaceName:NSCalibratedRGBColorSpace
+                                             bytesPerRow:0
+                                            bitsPerPixel:0];
+  [NSGraphicsContext saveGraphicsState];
+  [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:out]];
+  // Close to the windowBackgroundColor of each appearance.
+  [([ap isEqualToString:NSAppearanceNameDarkAqua] ? [NSColor colorWithWhite:0.17 alpha:1]
+                                                  : [NSColor colorWithWhite:0.93 alpha:1]) setFill];
+  NSRectFill(NSMakeRect(0, 0, out.pixelsWide, out.pixelsHigh));
+  [rep drawInRect:NSMakeRect(0, 0, out.pixelsWide, out.pixelsHigh)];
+  [NSGraphicsContext restoreGraphicsState];
+  NSData* png = [out representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+  NSString* path = [VerifyDir() stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
+  Check([png writeToFile:path atomically:YES], [NSString stringWithFormat:@"verify: wrote %@", name]);
+}
+
+static void SetAppearanceNamed(NSAppearanceName name) {
+  [NSApp setAppearance:[NSAppearance appearanceNamed:name]];
+}
+
+// Fraction of pixels in |view|'s rendering darker than 0.12 luminance AND
+// fully opaque (an opaque black input background would show up as one).
+static double OpaqueDarkFraction(NSView* view) {
+  NSBitmapImageRep* rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+  [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+  NSInteger dark = 0, total = rep.pixelsWide * rep.pixelsHigh;
+  for (NSInteger y = 0; y < rep.pixelsHigh; ++y) {
+    for (NSInteger x = 0; x < rep.pixelsWide; ++x) {
+      NSColor* c = [rep colorAtX:x y:y];
+      CGFloat lum = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent;
+      if (c.alphaComponent > 0.98 && lum < 0.12) ++dark;
+    }
+  }
+  return total ? (double)dark / total : 0;
+}
+
+void TestVisualVerify(void) {
+  Note(@"scenario: visual verification PNGs");
+  for (int dark = 0; dark < 2; ++dark) {
+    NSAppearanceName ap = dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+    NSString* mode = dark ? @"dark" : @"light";
+    SetAppearanceNamed(ap);
+
+    // New Space dialog contents (the real NSAlert accessory + buttons).
+    {
+      XNNewSpaceForm* form = [[XNNewSpaceForm alloc] initWithDefaultEmoji:@"🚀"
+                                                          placeholderName:@"Space 2"];
+      NSAlert* alert = [[NSAlert alloc] init];
+      alert.messageText = @"New Space";
+      alert.informativeText = @"Name your space and pick an icon.";
+      [alert addButtonWithTitle:@"Create"];
+      [alert addButtonWithTitle:@"Cancel"];
+      [form installInAlert:alert];
+      alert.window.appearance = [NSAppearance appearanceNamed:ap];
+      [alert layout];
+      [alert.window.contentView layoutSubtreeIfNeeded];
+      form.nameField.stringValue = @"Research";
+      // Measured with an empty field (glyphs are dark opaque pixels too).
+      {
+        NSString* typed = form.nameField.stringValue;
+        form.nameField.stringValue = @"";
+        Check(OpaqueDarkFraction(form.nameField) < 0.02,
+              [NSString stringWithFormat:@"verify: name field has no dark opaque fill (%@)", mode]);
+        form.nameField.stringValue = typed;
+      }
+      // The real window (own appearance and background), parked off-screen.
+      [alert.window setFrameOrigin:NSMakePoint(-11000, -11000)];
+      [alert.window orderBack:nil];
+      Spin(0.4);
+      if (CGImageRef img = CaptureWindow(alert.window)) {
+        WritePNG(img, [VerifyDir() stringByAppendingPathComponent:
+                                       [NSString stringWithFormat:@"newspace-dialog-%@.png", mode]]);
+        CGImageRelease(img);
+      } else {
+        Check(NO, @"verify: new space dialog captured");
+      }
+      RenderView(alert.window.contentView, [@"newspace-dialog-view-" stringByAppendingString:mode], ap);
+      [alert.window orderOut:nil];
+    }
+
+    // Customize popover.
+    {
+      XNBrowserModel* model = [XNBrowserModel sampleModel];
+      XNBrowserWindowController* c = MakeBrowser(model);
+      NSWindow* w = c.window;
+      w.appearance = [NSAppearance appearanceNamed:ap];
+      Layout(w);
+      [(NSButton*)c.sidebar.customizeButton performClick:nil];
+      Spin(0.4);
+      XNCustomizeSpacePanel* panel = c.customizePanel;
+      Check(panel != nil, @"verify: customize popover open");
+      if (panel) {
+        panel.window.appearance = [NSAppearance appearanceNamed:ap];
+        panel.nameField.stringValue = @"Research";
+        [panel layoutSubtreeIfNeeded];
+        Spin(0.3);
+        RenderView(panel, [@"customize-popover-" stringByAppendingString:mode], ap);
+        CGImageRef full = CaptureWindow(panel.window);
+        if (full) {
+          WritePNG(full, [VerifyDir() stringByAppendingPathComponent:
+                                          [NSString stringWithFormat:@"customize-popover-window-%@.png",
+                                                                     mode]]);
+          CGImageRelease(full);
+        }
+        [panel.cancelButton performClick:nil];
+      }
+      Dispose(c);
+    }
+  }
+
+  // Sidebar / strip text over a colourful background, glass strength x blur.
+  SetAppearanceNamed(NSAppearanceNameAqua);
+  struct {
+    CGFloat glass, blur;
+  } const combos[] = {{0, 0}, {0.75, 0}, {0, 0.75}, {0.75, 0.75}};
+  for (auto combo : combos) {
+    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNBrowserWindowController* c = MakeBrowser(model);
+    NSWindow* w = c.window;
+    XNSpace* space = model.currentSpace;
+    [model setBackgroundPoints:@[ RGB(0.95, 0.35, 0.45), RGB(0.3, 0.45, 0.95), RGB(0.3, 0.8, 0.5) ]
+                     patternID:[XNSpacePattern allPatternIDs][6]
+                patternOpacity:0.75
+                      forSpace:space];
+    [model setGlassLevel:combo.glass panelBlur:combo.blur forSpace:space];
+    Spin(0.5);
+    Layout(w);
+    NSString* tag = [NSString stringWithFormat:@"glass%.2f-blur%.2f", combo.glass, combo.blur];
+    SnapshotSettle(w, [@"verify-window-" stringByAppendingString:tag], c.sidebar, 0.5);
+    // Copy window + sidebar PNGs into the verify dir.
+    for (NSString* suffix in @[ @"", @"-sidebar" ]) {
+      NSString* src = [gOutDir stringByAppendingPathComponent:
+                                   [NSString stringWithFormat:@"verify-window-%@%@.png", tag, suffix]];
+      NSString* dst = [VerifyDir() stringByAppendingPathComponent:
+                                       [NSString stringWithFormat:@"window-%@%@.png", tag, suffix]];
+      [[NSFileManager defaultManager] removeItemAtPath:dst error:nil];
+      [[NSFileManager defaultManager] copyItemAtPath:src toPath:dst error:nil];
+    }
+    // Text is drawn as ordinary views above the glass, never inside it, and
+    // the primary labels (tab titles) are fully opaque.
+    BOOL textFull = YES;
+    for (XNSidebarTabRow* row in TabRows(c)) {
+      for (NSView* v = row; v && v != c.sidebar; v = v.superview) {
+        textFull &= v.alphaValue > 0.99;
+      }
+    }
+    Check(textFull, [NSString stringWithFormat:@"verify: tab rows not dimmed (%@)", tag]);
+    Check([c.sidebar.glassView.subviews.lastObject isEqual:c.sidebar.glassView.contentView],
+          [NSString stringWithFormat:@"verify: content above glass (%@)", tag]);
+    Dispose(c);
+  }
+
+  // Favorites: unselected vs selected, and the drag-into-favorites drop box.
+  {
+    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNBrowserWindowController* c = MakeBrowser(model);
+    NSWindow* w = c.window;
+    XNSpace* space = model.currentSpace;
+    [model setBackgroundPoints:@[ RGB(0.95, 0.35, 0.45), RGB(0.3, 0.45, 0.95) ]
+                     patternID:@"none"
+                patternOpacity:0.75
+                      forSpace:space];
+    [model selectTab:model.favorites[1]];  // One selected tile, three resting.
+    Spin(0.4);
+    Layout(w);
+    SnapshotSettle(w, @"verify-favorites-unselected-selected", c.sidebar, 0.5);
+    XNTab* yt = TabTitled(space, @"YouTube");
+    NSArray<XNSelectableBoxView*>* tiles = FavoriteTilesInGrid(c);
+    NSRect t0 = RectInWindow(tiles[0]);
+    StartDrag(c, yt, NSMakePoint(NSMinX(t0) + 6, NSMidY(t0)));
+    Spin(0.3);
+    Layout(w);
+    SnapshotSettle(w, @"verify-favorites-drop-box", c.sidebar, 0.5);
+    NSRect dr = RectInWindow(c.sidebar.favoritesDropBoxView);
+    NSRect tr = RectInWindow(c.sidebar.favoritesBoxView);
+    Check(NSMinX(tr) - NSMinX(dr) >= 4 && NSMaxX(dr) - NSMaxX(tr) >= 4 &&
+              NSMinY(tr) - NSMinY(dr) >= 4 && NSMaxY(dr) - NSMaxY(tr) >= 4,
+          [NSString stringWithFormat:@"verify: drop box %@ pads the tiles %@ by >= 4pt on every side",
+                                     NSStringFromRect(dr), NSStringFromRect(tr)]);
+    MouseTo(w, NSEventTypeLeftMouseUp, NSMakePoint(NSMinX(t0) + 6, NSMidY(t0)));
+    Spin(0.3);
+    for (NSString* n in @[ @"verify-favorites-unselected-selected", @"verify-favorites-unselected-selected-sidebar",
+                           @"verify-favorites-drop-box", @"verify-favorites-drop-box-sidebar" ]) {
+      NSString* dst = [VerifyDir() stringByAppendingPathComponent:
+                                       [[n substringFromIndex:7] stringByAppendingString:@".png"]];
+      [[NSFileManager defaultManager] removeItemAtPath:dst error:nil];
+      [[NSFileManager defaultManager]
+          copyItemAtPath:[gOutDir stringByAppendingPathComponent:[n stringByAppendingString:@".png"]]
+                  toPath:dst error:nil];
+    }
+    Dispose(c);
+  }
+  SetAppearanceNamed(NSAppearanceNameAqua);
+}
+
 void TestGlassBatch(void) {
   Note(@"scenario: content above glass, click-through when hidden, subtle favorites");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
@@ -5685,7 +5943,10 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestCustomizeSpaceColor);
   XN_RUN(TestPermissionPrompt);
   XN_RUN(TestGlassBatch);
+  XN_RUN(TestVisualVerify);
 #undef XN_RUN
+  Check(gStrayClicks == 0, [NSString stringWithFormat:@"no synthetic click landed on a window "
+                                                      @"frame (%d dropped)", gStrayClicks]);
   printf("# %d assertions, %d failed\n", gCount, gFailures);
   fflush(stdout);
   exit(gFailures == 0 ? 0 : 1);

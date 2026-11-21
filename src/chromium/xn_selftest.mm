@@ -136,6 +136,13 @@ constexpr char kPageBaseSwitch[] = "xenon-selftest-page-base";
 // this switch (they switch macOS Spaces on the screen).
 constexpr char kFullscreenSwitch[] = "xenon-selftest-fullscreen";
 
+// Whether this process was already frontmost when the test started (launched
+// directly, not with `open -g`: the OS activates a freshly exec'd app before
+// any Xenon code runs). Then "never became frontmost" cannot be judged.
+bool g_started_frontmost = false;
+
+void CheckNeverFrontmost();
+
 int g_count = 0;
 int g_failures = 0;
 NSString* g_out_dir = @"/tmp/xenon-selftest";
@@ -183,6 +190,17 @@ bool WaitFor(bool (^condition)(void), NSTimeInterval timeout) {
 }
 
 IMP g_activate_with_options = nullptr;
+
+void CheckNeverFrontmost() {
+  const bool front =
+      NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == getpid();
+  if (g_started_frontmost) {
+    Check(true, @"never became the frontmost app (n/a: launched frontmost, "
+                @"use `open -g` for this check)");
+  } else {
+    Check(!front, @"never became the frontmost app");
+  }
+}
 
 // Gives the user's app back the focus after a fullscreen test (AppKit
 // activates the app whose window enters / leaves fullscreen).
@@ -1979,9 +1997,7 @@ void RunSelfTest() {
   Check(crashes.count == 0,
         [NSString stringWithFormat:@"no new crash reports (%@)",
                                    [crashes componentsJoinedByString:@", "]]);
-  Check(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier !=
-            getpid(),
-        @"never became the frontmost app");
+  CheckNeverFrontmost();
   fprintf(stderr, "XENON-SELFTEST # %d assertions, %d failed\n", g_count,
           g_failures);
   fflush(stderr);
@@ -3759,9 +3775,16 @@ void RunFindBarScenarios() {
   TypeString(w, @"zzz");
   Check(WaitCount(c, @"No results") && !bar.nextButton.enabled,
         [NSString stringWithFormat:@"find: 'foozzz' = No results, arrows off (%@)", FindCount(c)]);
-  for (int i = 0; i < 6; ++i) {
-    [FieldEditor(w) deleteBackward:nil];
-  }
+  // Robust against focus moving during the (slow) 'No results' search: make
+  // sure the field editor owns the keyboard, clear it wholesale (not by
+  // counting characters: a lost keystroke or a late focus change left
+  // 'foozzzfoo' once), wait for the empty text to settle, then type.
+  [bar focusField];
+  WaitFor(^{ return FieldEditor(w) != nil; }, 3);
+  [FieldEditor(w) selectAll:nil];
+  [FieldEditor(w) deleteBackward:nil];
+  WaitFor(^{ return c.findBarView.text.length == 0; }, 3);
+  Spin(0.2);
   TypeString(w, @"foo");
   Check(WaitCount(c, @"1 of 4"),
         [NSString stringWithFormat:@"find: deleting back to 'foo' finds 4 again (text '%@', count '%@', editor %d)",
@@ -6288,9 +6311,7 @@ void RunScenario() {
   Check(crashes.count == 0,
         [NSString stringWithFormat:@"no new crash reports (%@)",
                                    [crashes componentsJoinedByString:@", "]]);
-  Check(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier !=
-            getpid(),
-        @"never became the frontmost app");
+  CheckNeverFrontmost();
   fprintf(stderr, "XENON-SELFTEST # %d assertions, %d failed\n", g_count,
           g_failures);
   fflush(stderr);
@@ -6337,6 +6358,8 @@ void MaybeStartSelfTest() {
   }
   g_started = true;
   g_start = [NSDate date];
+  g_started_frontmost =
+      NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == getpid();
   std::string out = cl->GetSwitchValueASCII(kSwitch);
   if (out == "persist-1" || out == "persist-2" ||
       out == "favorites" || out == "windows" || out == "app" ||

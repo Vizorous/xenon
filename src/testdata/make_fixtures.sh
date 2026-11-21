@@ -1,0 +1,74 @@
+#!/bin/bash
+# Regenerates every fixture the Xenon Chromium self-test (`--xenon-selftest`)
+# needs. Usage: make_fixtures.sh [dir]   (default /tmp/xenon-fixtures)
+# Layout:
+#   <dir>/www/            served by xn_slow_server.py (port 8799): pages,
+#                         xenon-test.bin, ac-*.html, fav.html, xn-popup.html, xn-app.html
+#   <dir>/ext/{test,badge,spin,noicon,disabled}/   unpacked MV3 extensions
+set -euo pipefail
+ROOT="${1:-/tmp/xenon-fixtures}"
+mkdir -p "$ROOT/www" "$ROOT/ext"
+
+python3 - "$ROOT" <<'PY'
+import json, os, struct, sys, zlib
+
+root = sys.argv[1]
+
+def png(path, size=48, rgb=(66, 133, 244)):
+    row = b'\x00' + bytes(rgb) * size
+    raw = row * size
+    def chunk(t, d):
+        c = struct.pack('>I', len(d)) + t + d
+        return c + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+    data = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+    open(path, 'wb').write(data)
+
+def ext(name, title, bg_js, icon=True, popup=False):
+    d = os.path.join(root, 'ext', name)
+    os.makedirs(d, exist_ok=True)
+    action = {'default_title': title}
+    if icon:
+        action['default_icon'] = {'48': 'icon.png'}
+        png(os.path.join(d, 'icon.png'))
+    if popup:
+        action['default_popup'] = 'popup.html'
+        open(os.path.join(d, 'popup.html'), 'w').write(
+            '<!doctype html><title>popup</title><body style="width:200px;height:80px">'
+            'Xenon test popup</body>')
+    manifest = {'manifest_version': 3, 'name': title, 'version': '1.0', 'action': action,
+                'background': {'service_worker': 'bg.js'}}
+    json.dump(manifest, open(os.path.join(d, 'manifest.json'), 'w'), indent=1)
+    open(os.path.join(d, 'bg.js'), 'w').write(bg_js)
+
+# kTestExtensionName: badge "88", red bg (0xd93025), yellow text (0xffff00), popup.
+ext('test', 'Xenon Test Extension',
+    "chrome.action.setBadgeText({text:'88'});"
+    "chrome.action.setBadgeBackgroundColor({color:'#d93025'});"
+    "chrome.action.setBadgeTextColor({color:'#ffff00'});", popup=True)
+# kBadgeExtensionName: "999+" green, white text.
+ext('badge', 'Xenon Badge Extension',
+    "chrome.action.setBadgeText({text:'999+'});"
+    "chrome.action.setBadgeBackgroundColor({color:'#188038'});"
+    "chrome.action.setBadgeTextColor({color:'#ffffff'});")
+# Robustness: badge text changes every 40 ms (keepalive ping keeps the worker up).
+ext('spin', 'Xenon Robust Spin Extension',
+    "let n=0;setInterval(()=>{chrome.action.setBadgeText({text:String(++n%100)});"
+    "chrome.action.setBadgeBackgroundColor({color:n%2?'#d93025':'#1a73e8'});},40);")
+ext('noicon', 'Xenon Robust NoIcon Extension', "/* no icon, no badge */", icon=False)
+ext('disabled', 'Xenon Robust Disabled Extension', "chrome.action.disable();")
+
+www = os.path.join(root, 'www')
+def page(name, body):
+    open(os.path.join(www, name), 'w').write(body)
+page('fav.html', '<link rel=icon href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 '
+     'width=%2716%27 height=%2716%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%23e91e63%27/%3E'
+     '%3C/svg%3E"><title>fav</title><body>fav</body>')
+page('xn-popup.html', '<!doctype html><title>XNPopup</title><body style="background:#fff">popup</body>')
+page('xn-app.html', '<!doctype html><title>XNPopup</title><body style="background:#fff">app</body>')
+for n in ('quokka', 'narwhal', 'pangolin', 'wombat'):
+    page('ac-%s.html' % n, '<!doctype html><title>ac-%s</title><body>%s</body>' % (n, n))
+open(os.path.join(www, 'xenon-test.bin'), 'wb').write(bytes(range(256)) * 64)
+PY
+echo "fixtures in $ROOT"
+echo "serve:  python3 $(dirname "$0")/../chromium/xn_slow_server.py 8799 $ROOT/www"

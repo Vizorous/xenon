@@ -1,0 +1,68 @@
+#!/bin/bash
+# Runs every Helium `--xenon-selftest` phase against out/Default/Helium.app,
+# each in a throw-away profile, launched with `open -g -n -W` (background,
+# never activated). Needs `he build` done. Usage:
+#   run_selftests.sh [phase ...]    (default: all phases)
+# Fixtures: regenerated into $FIX (default /tmp/xenon-fixtures) every run, and
+# served on 127.0.0.1:8799 by xn_slow_server.py for the duration of the run.
+# Results: $FIX/logs/<phase>.log, summary on stdout.
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SRC="${SRC:-$(cd "$HERE/../../../../../.." && pwd)}"   # build/src
+APP="$SRC/out/Default/Helium.app"
+FIX="${FIX:-/tmp/xenon-fixtures}"
+PORT=8799
+BASE="http://127.0.0.1:$PORT/"
+bash "$HERE/make_fixtures.sh" "$FIX" >/dev/null
+mkdir -p "$FIX/logs"
+if lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
+  echo "port $PORT busy (stale fixture server?); kill it and rerun" >&2; exit 2
+fi
+python3 "$HERE/../chromium/xn_slow_server.py" $PORT "$FIX/www" &
+SERVER=$!
+trap 'kill $SERVER 2>/dev/null' EXIT
+sleep 1
+
+FS_FEATURES=RWHVMacHasFocusReturnsFalseForNonKeyWindow,SuppressFullscreenFromUnfocusedView
+EXTS="$FIX/ext/test,$FIX/ext/badge,$FIX/ext/spin,$FIX/ext/noicon,$FIX/ext/disabled"
+
+run() { # phase, extra args...
+  local ph=$1; shift
+  local pn=$ph; [ "$ph" = persist-2 ] && pn=persist-1   # persist-2 reuses persist-1's profile
+  local prof="/tmp/xenon-prof-$pn" log="$FIX/logs/$ph.log"
+  [ "$ph" = persist-2 ] || rm -rf "$prof"
+  rm -rf /tmp/xenon-selftest
+  : > "$log"
+  local sel=--xenon-selftest=$ph
+  [ "$ph" = full ] && sel=--xenon-selftest=/tmp/xenon-selftest
+  timeout 600 open -g -n -W "$APP" --stderr "$log" --args --user-data-dir="$prof" \
+    --use-mock-keychain --no-first-run --no-default-browser-check \
+    --disable-backgrounding-occluded-windows "$sel" "$@" about:blank
+  printf '%-12s PASS=%s FAIL=%s\n' "$ph" \
+    "$(grep -c 'XENON-SELFTEST.*PASS' "$log")" \
+    "$(grep 'XENON-SELFTEST' "$log" | grep -c 'FAIL')"
+  grep 'XENON-SELFTEST' "$log" | grep 'FAIL' | head -10
+}
+
+PHASES=("$@")
+[ ${#PHASES[@]} -eq 0 ] && PHASES=(full windows fullscreen app appearance loading prompts find \
+  settings crosswindow customize persist-1 persist-2 favorites archive permissions)
+for ph in "${PHASES[@]}"; do
+  case $ph in
+    full) run full --load-extension="$EXTS" \
+            --disable-features=DisableLoadExtensionCommandLineSwitch \
+            --xenon-selftest-download-url=${BASE}xenon-test.bin \
+            --xenon-selftest-favicon-url=${BASE}fav.html \
+            --xenon-selftest-autocomplete-base=$BASE --xenon-selftest-page-base=$BASE ;;
+    windows) run windows --xenon-selftest-page-base=$BASE --xenon-selftest-fullscreen \
+               --load-extension="$EXTS" \
+               --disable-features=DisableLoadExtensionCommandLineSwitch,$FS_FEATURES ;;
+    fullscreen) run fullscreen --xenon-selftest-page-base=$BASE --disable-features=$FS_FEATURES ;;
+    app) run app --app=${BASE}xn-app.html ;;
+    appearance|loading|prompts) run $ph --xenon-selftest-page-base=$BASE ;;
+    persist-2) run persist-2 --restore-last-session --xenon-selftest-favicon-url=${BASE}fav.html ;;
+    persist-1|favorites) run $ph --xenon-selftest-favicon-url=${BASE}fav.html ;;
+    archive) run archive --archive-after=5 ;;
+    *) run $ph ;;
+  esac
+done

@@ -325,6 +325,18 @@ Bridge sources (only in the GN target `chromium/`, never in standalone):
 
 ### Chromium self-test
 
+One command runs every phase (regenerates fixtures, serves them on
+127.0.0.1:8799, `open -g -n -W` per phase, throw-away profiles):
+
+    build/src/chrome/browser/ui/cocoa/xenon/testdata/run_selftests.sh [phase ...]
+
+Fixtures (extensions, pages, download file) come from
+`testdata/make_fixtures.sh [dir]` (default `/tmp/xenon-fixtures`); the server is
+`chromium/xn_slow_server.py <port> <root>`. The paths in the manual commands
+below (`/tmp/xenon-dl`, `/tmp/xenon-test-ext`, port 8765) are the old layout:
+use the generated `$FIX/www` and `$FIX/ext/*` instead. Standalone visual PNGs:
+`XN_VERIFY_DIR=/tmp/xenon-verify standalone/run_ui_tests.sh`.
+
     # Optional: a test extension (MV3, action + popup) and a file to download.
     python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/xenon-dl &
     open -g -n out/Default/Helium.app --stderr /tmp/xenon-selftest.log --args \

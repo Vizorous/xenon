@@ -6,14 +6,18 @@
 #   /auth        401 with Basic auth (HTTP auth dialog, `--xenon-selftest=prompts`)
 #   /scheme.html sets its title to scheme-dark / scheme-light from
 #                matchMedia('(prefers-color-scheme: dark)') and keeps it updated
-# Usage: xn_slow_server.py [port]   (default 8799)
-import sys, time
+#   anything else: a static file from <root> when a root dir is given
+# Usage: xn_slow_server.py [port [root]]   (default 8799, no root)
+import mimetypes, os, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SCHEME = b"""<!doctype html><title>init</title><body>scheme<script>
 const m = matchMedia('(prefers-color-scheme: dark)');
 function u() { document.title = m.matches ? 'scheme-dark' : 'scheme-light'; }
 u(); m.addEventListener('change', u);</script>"""
+
+
+ROOT = sys.argv[2] if len(sys.argv) > 2 else None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -49,6 +53,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
         elif path == '/scheme.html':
             self._send(SCHEME, 'text/html')
+        elif ROOT and os.path.isfile(os.path.join(ROOT, os.path.basename(path))):
+            f = os.path.join(ROOT, os.path.basename(path))
+            self._send(open(f, 'rb').read(),
+                       mimetypes.guess_type(f)[0] or 'application/octet-stream')
         else:
             self.send_error(404)
 
