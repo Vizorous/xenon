@@ -2857,6 +2857,10 @@ NSPoint PointIn(NSWindow* in, NSWindow* of, NSPoint p) {
 
 void TestTabDragAcrossWindows(void) {
   Note(@"scenario: tab drag to another window's sidebar");
+  // The windows are parked far off-screen: ask the window server about other
+  // apps' windows there would answer with whatever it likes (display asleep, other
+  // spaces), which made this scenario depend on the machine's state.
+  XNSidebarView.testIgnoresOtherAppWindows = YES;
   XNBrowserModel* ma = [XNBrowserModel sampleModel];
   XNBrowserModel* mb = [XNBrowserModel emptyModel];
   XNTab* bNew = mb.currentSpace.tabs[0];
@@ -3008,6 +3012,7 @@ void TestTabDragAcrossWindows(void) {
                                    Titles(work)]);
   Dispose(cb);
   Dispose(ca);
+  XNSidebarView.testIgnoresOtherAppWindows = NO;
 }
 
 
