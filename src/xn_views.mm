@@ -250,6 +250,16 @@ XN_REDRAW_OBJECT_SETTER(NSColor*, hoverFillColor, HoverFillColor)
   }
 }
 
+// Glyph placeholders are per-appearance bitmaps: swap on an appearance change.
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  NSImage* fresh = [XNTheme placeholderRefreshed:_contentsImage
+                                      appearance:self.effectiveAppearance];
+  if (fresh != _contentsImage) {
+    self.contentsImage = fresh;
+  }
+}
+
 - (void)updateLayer {
   CALayer* layer = self.layer;
   NSColor* fill = (_hovered && _hoverFillColor) ? _hoverFillColor : _fillColor;

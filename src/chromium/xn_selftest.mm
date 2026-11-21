@@ -5649,6 +5649,483 @@ void RunCustomize() {
   ResetXenon(e);
 }
 
+
+// ---- `--xenon-selftest=onscreen` -----------------------------------------
+// Real on-screen verification (testdata/run_onscreen.sh): the window is moved
+// to the main screen, activated and raised, and the pixels are taken with
+// /usr/sbin/screencapture (what the window server really composites, glass
+// and popovers included). Never part of the regular run: it activates the app.
+namespace {
+NSString* const kOnscreenDir = @"/tmp/xenon-onscreen";
+
+// The MacBook's built-in display (the external one is left untouched).
+NSScreen* BuiltInScreen() {
+  for (NSScreen* s in NSScreen.screens) {
+    NSNumber* n = s.deviceDescription[@"NSScreenNumber"];
+    if (n && CGDisplayIsBuiltin((CGDirectDisplayID)n.unsignedIntValue)) {
+      return s;
+    }
+  }
+  return NSScreen.screens.firstObject;
+}
+
+// One window as the window server composites it, by CGWindowID
+// (`screencapture -x -o -l`: works while the window is occluded and never
+// touches the user's other windows). Nil when the capture failed.
+NSBitmapImageRep* CaptureWindowByID(NSWindow* win) {
+  NSString* tmp = [NSString stringWithFormat:@"/tmp/xenon-onscreen-tmp-%ld.png", (long)win.windowNumber];
+  NSString* cmd = [NSString
+      stringWithFormat:@"/usr/sbin/screencapture -x -o -l%ld %@", (long)win.windowNumber, tmp];
+  int rc = system(cmd.UTF8String);
+  NSData* data = [NSData dataWithContentsOfFile:tmp];
+  [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
+  if (rc || !data) {
+    return nil;
+  }
+  return [NSBitmapImageRep imageRepWithData:data];
+}
+
+void WritePNGRep(NSBitmapImageRep* rep, NSString* name) {
+  [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+      writeToFile:[NSString stringWithFormat:@"%@/%@.png", kOnscreenDir, name]
+       atomically:YES];
+}
+
+// The window alone.
+void ShotWin(NSWindow* win, NSString* name) {
+  Spin(0.7);
+  NSBitmapImageRep* rep = CaptureWindowByID(win);
+  Note([NSString stringWithFormat:@"shot %@ win=%ld %@ onBuiltIn=%d", name,
+                                  (long)win.windowNumber, rep ? @"ok" : @"FAILED",
+                                  (int)(win.screen != nil)]);
+  if (rep) {
+    WritePNGRep(rep, name);
+  }
+}
+
+// |view| (cropped from its window's capture).
+void ShotView(NSView* view, NSString* name) {
+  Spin(0.7);
+  NSWindow* win = view.window;
+  NSBitmapImageRep* rep = CaptureWindowByID(win);
+  if (!rep) {
+    Note([NSString stringWithFormat:@"shot %@ FAILED", name]);
+    return;
+  }
+  CGFloat scale = rep.pixelsWide / win.frame.size.width;
+  NSRect r = [view convertRect:view.bounds toView:nil];
+  NSRect px = NSMakeRect(r.origin.x * scale,
+                         (win.frame.size.height - NSMaxY(r)) * scale, r.size.width * scale,
+                         r.size.height * scale);
+  px = NSIntersectionRect(px, NSMakeRect(0, 0, rep.pixelsWide, rep.pixelsHigh));
+  CGImageRef cg = CGImageCreateWithImageInRect(rep.CGImage, NSRectToCGRect(px));
+  NSBitmapImageRep* out = [[NSBitmapImageRep alloc] initWithCGImage:cg];
+  CGImageRelease(cg);
+  Note([NSString stringWithFormat:@"shot %@ win=%ld ok", name, (long)win.windowNumber]);
+  WritePNGRep(out, name);
+}
+
+// |main| plus every other visible window of the app (popovers, alerts),
+// each captured by id and composed at its screen position.
+void ShotAll(NSWindow* main, NSString* name) {
+  Spin(0.7);
+  NSMutableArray<NSWindow*>* wins = [NSMutableArray arrayWithObject:main];
+  for (NSWindow* aw in NSApp.windows.reverseObjectEnumerator) {
+    if (aw != main && aw.visible && aw.frame.size.width > 20) {
+      [wins addObject:aw];
+    }
+  }
+  NSRect all = NSZeroRect;
+  for (NSWindow* aw in wins) {
+    all = NSIsEmptyRect(all) ? aw.frame : NSUnionRect(all, aw.frame);
+  }
+  CGFloat scale = main.backingScaleFactor;
+  NSBitmapImageRep* canvas = [[NSBitmapImageRep alloc]
+      initWithBitmapDataPlanes:nullptr
+                    pixelsWide:(NSInteger)(all.size.width * scale)
+                    pixelsHigh:(NSInteger)(all.size.height * scale)
+                 bitsPerSample:8
+               samplesPerPixel:4
+                      hasAlpha:YES
+                      isPlanar:NO
+                colorSpaceName:NSCalibratedRGBColorSpace
+                   bytesPerRow:0
+                  bitsPerPixel:0];
+  NSGraphicsContext* ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:canvas];
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = ctx;
+  [[NSColor colorWithWhite:0.5 alpha:1] set];
+  NSRectFill(NSMakeRect(0, 0, canvas.pixelsWide, canvas.pixelsHigh));
+  int drawn = 0;
+  for (NSWindow* aw in wins) {
+    NSBitmapImageRep* rep = CaptureWindowByID(aw);
+    if (!rep) {
+      continue;
+    }
+    NSRect f = aw.frame;
+    [rep drawInRect:NSMakeRect((f.origin.x - all.origin.x) * scale,
+                               (f.origin.y - all.origin.y) * scale, f.size.width * scale,
+                               f.size.height * scale)
+           fromRect:NSZeroRect
+          operation:NSCompositingOperationSourceOver
+           fraction:1
+     respectFlipped:NO
+              hints:nil];
+    ++drawn;
+  }
+  [NSGraphicsContext restoreGraphicsState];
+  Note([NSString stringWithFormat:@"shot %@ composed %d/%lu windows", name, drawn,
+                                  (unsigned long)wins.count]);
+  WritePNGRep(canvas, name);
+}
+
+NSRect Padded(NSRect r, CGFloat pad) {
+  return NSInsetRect(r, -pad, -pad);
+}
+
+NSRect ScreenRectOf(NSView* v) {
+  return [v.window convertRectToScreen:[v convertRect:v.bounds toView:nil]];
+}
+
+// Average sRGB colour of |px| (top-left origin, in image pixels) of |rep|.
+void AverageColor(NSBitmapImageRep* rep, NSRect px, double out[3]) {
+  double sum[3] = {0, 0, 0};
+  int n = 0;
+  for (NSInteger y = (NSInteger)px.origin.y; y < (NSInteger)NSMaxY(px); y += 2) {
+    for (NSInteger x = (NSInteger)px.origin.x; x < (NSInteger)NSMaxX(px); x += 2) {
+      NSColor* c = [[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      sum[0] += c.redComponent;
+      sum[1] += c.greenComponent;
+      sum[2] += c.blueComponent;
+      ++n;
+    }
+  }
+  for (int i = 0; i < 3; ++i) {
+    out[i] = n ? sum[i] / n * 255 : 0;
+  }
+}
+}  // namespace
+
+// A click delivered straight to the view under |p| (the window is neither
+// key nor active, so window-level routing would swallow it): what AppKit would
+// do for an active window, minus the activation.
+void DirectClick(XNBrowserWindowController* c, NSPoint p) {
+  NSWindow* w = c.window;
+  NSView* hit = [FrameView(w) hitTest:p];
+  Note([NSString stringWithFormat:@"direct click %@ -> %@", NSStringFromPoint(p),
+                                  hit.className]);
+  if (!hit) {
+    return;
+  }
+  [NSApp postEvent:MouseEvent(w, NSEventTypeLeftMouseUp, p) atStart:NO];
+  [hit mouseDown:MouseEvent(w, NSEventTypeLeftMouseDown, p)];
+  NSEvent* leftover = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp
+                                         untilDate:nil
+                                            inMode:NSDefaultRunLoopMode
+                                           dequeue:YES];
+  if (leftover) {
+    [hit mouseUp:leftover];
+  }
+  Spin(0.1);
+}
+
+void RunOnscreen() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: onscreen");
+  system([NSString stringWithFormat:@"rm -rf %@; mkdir -p %@", kOnscreenDir, kOnscreenDir]
+             .UTF8String);
+  ResetXenon(e);
+  XNBrowserWindowController* c = e.c;
+  NSWindow* w = c.window;
+  id<XNBrowserModelProtocol> model = e.model;
+  NSScreen* builtIn = BuiltInScreen();
+  NSRect vis = builtIn.visibleFrame;
+  Note([NSString stringWithFormat:@"built-in screen frame=%@ (screens=%lu, primary=%@)",
+                                  NSStringFromRect(builtIn.frame),
+                                  (unsigned long)NSScreen.screens.count,
+                                  NSStringFromRect(NSScreen.screens.firstObject.frame)]);
+  [w setFrame:NSMakeRect(vis.origin.x + 80, vis.origin.y + 40, 1180,
+                         std::min<CGFloat>(780, vis.size.height - 80))
+      display:YES];
+  // Never activated or raised: the user is working in other windows.
+  [w orderBack:nil];
+  Spin(1.0);
+  Check(w.screen == builtIn, @"test window is on the built-in display");
+  Note([NSString stringWithFormat:@"app active=%d key=%d frame=%@ appearance=%@",
+                                  (int)NSApp.active, (int)w.isKeyWindow,
+                                  NSStringFromRect(w.frame),
+                                  NSApp.effectiveAppearance.name]);
+
+  // Tabs, favorites, gradient background.
+  XNTab* a = OpenPage(e, @"Alpha", @"lightyellow");
+  OpenPage(e, @"Beta", @"thistle");
+  XNTab* g = OpenPage(e, @"Gamma", @"honeydew");
+  OpenPage(e, @"Delta", @"lightcyan");
+  (void)g;
+  for (NSString* n in @[ @"Alpha", @"Beta" ]) {
+    XNTab* t = TabTitled(model.currentSpace, n);
+    NSUInteger i = [model.currentSpace.tabs indexOfObjectIdenticalTo:t];
+    PerformMenuItem([c.sidebar contextMenuForTabAtIndex:(NSInteger)i], @"Add to Favorites");
+  }
+  (void)a;
+  NSArray<NSColor*>* pts = @[
+    [NSColor colorWithSRGBRed:0.95 green:0.35 blue:0.45 alpha:1],
+    [NSColor colorWithSRGBRed:0.98 green:0.80 blue:0.30 alpha:1],
+    [NSColor colorWithSRGBRed:0.25 green:0.45 blue:0.95 alpha:1]
+  ];
+  XNSpace* space = model.currentSpace;
+  [model setBackgroundPoints:pts patternID:XNPatternTopography patternOpacity:0.6
+                    forSpace:space];
+  Spin(0.5);
+  Check(model.favorites.count == 2, @"two favorites for the favorites shots");
+
+  // 1. Glass x blur, dark (system) appearance.
+  struct {
+    CGFloat glass, blur;
+  } const combos[] = {{0, 0}, {0.75, 0}, {0, 0.75}, {0.75, 0.75}};
+  for (auto k : combos) {
+    [model setGlassLevel:k.glass panelBlur:k.blur forSpace:space];
+    NSString* tag = [NSString stringWithFormat:@"glass%.2f-blur%.2f", k.glass, k.blur];
+    ShotWin(w, [@"dark-window-" stringByAppendingString:tag]);
+    ShotView(c.sidebar, [@"dark-sidebar-" stringByAppendingString:tag]);
+  }
+  // Light.
+  w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+  for (auto k : {combos[0], combos[3]}) {
+    [model setGlassLevel:k.glass panelBlur:k.blur forSpace:space];
+    NSString* tag = [NSString stringWithFormat:@"glass%.2f-blur%.2f", k.glass, k.blur];
+    ShotWin(w, [@"light-window-" stringByAppendingString:tag]);
+    ShotView(c.sidebar, [@"light-sidebar-" stringByAppendingString:tag]);
+  }
+  w.appearance = nil;
+  [model setGlassLevel:0.75 panelBlur:0.75 forSpace:space];
+
+  // 2. Favorites: unselected vs selected.
+  Spin(0.3);
+  ShotView(c.sidebar, @"dark-favorites-unselected");
+  [model selectFavorite:model.favorites[1]];
+  Spin(0.4);
+  ShotView(c.sidebar, @"dark-favorites-selected");
+  w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+  Spin(0.5);
+  ShotView(c.sidebar, @"light-favorites-selected");
+  [model selectTab:TabTitled(model.currentSpace, @"Delta")];
+  Spin(0.4);
+  ShotView(c.sidebar, @"light-row-selected");
+  w.appearance = nil;
+  Spin(0.4);
+
+  // 3. Customize popover and its emoji grid, dark then light.
+  for (int light = 0; light < 2; ++light) {
+    NSString* mode = light ? @"light" : @"dark";
+    w.appearance = light ? [NSAppearance appearanceNamed:NSAppearanceNameAqua] : nil;
+    Spin(0.4);
+    c.sidebar.onCustomizeSpace();
+    Spin(1.2);
+    XNCustomizeSpacePanel* panel = c.customizePanel;
+    Check(panel && panel.window, [NSString stringWithFormat:@"customize popover open (%@)", mode]);
+    if (!panel) {
+      continue;
+    }
+    panel.nameField.stringValue = @"Research";
+    NSRect pr = panel.window.frame;
+    ShotWin(w, [@"popover-" stringByAppendingString:mode]);
+    [panel.emojiButton performClick:nil];
+    Spin(1.0);
+    NSRect all = NSUnionRect(pr, w.frame);
+    for (NSWindow* child in w.childWindows) {
+      all = NSUnionRect(all, child.frame);
+    }
+    for (NSWindow* aw in NSApp.windows) {
+      if (aw.visible && aw != w && aw != panel.window) {
+        all = NSUnionRect(all, aw.frame);
+      }
+    }
+    ShotWin(w, [@"popover-emoji-" stringByAppendingString:mode]);
+    [panel.emojiButton selectEmoji:panel.emojiButton.emoji];
+    Spin(0.4);
+    if (panel.onDone) {
+      panel.onDone();
+    }
+    Spin(0.5);
+  }
+  w.appearance = nil;
+
+  // 4. New Space dialog (the real alert window, shown non-modally).
+  for (int light = 0; light < 2; ++light) {
+    NSString* mode = light ? @"light" : @"dark";
+    XNNewSpaceForm* form = [[XNNewSpaceForm alloc] initWithDefaultEmoji:@"\U0001F680"
+                                                        placeholderName:@"Space 2"];
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.messageText = @"New Space";
+    alert.informativeText = @"Name your space and pick an icon.";
+    [alert addButtonWithTitle:@"Create"];
+    [alert addButtonWithTitle:@"Cancel"];
+    [form installInAlert:alert];
+    alert.window.appearance = [NSAppearance appearanceNamed:light ? NSAppearanceNameAqua
+                                                                  : NSAppearanceNameDarkAqua];
+    [alert layout];
+    form.nameField.stringValue = @"Research";
+    NSRect fr = alert.window.frame;
+    [alert.window setFrameOrigin:NSMakePoint(vis.origin.x + 20, vis.origin.y + 20)];
+    [alert.window orderBack:nil];
+    Spin(0.5);
+    ShotWin(alert.window, [@"newspace-dialog-" stringByAppendingString:mode]);
+    [alert.window orderOut:nil];
+  }
+  [w orderBack:nil];
+  Spin(0.4);
+
+  // 5. Drag a tab into the favorites: the drop box pads the tiles.
+  {
+    XNSidebarTabRow* row = nil;
+    for (XNSidebarTabRow* r in TabRows(c)) {
+      if ([r.tab.title isEqualToString:@"Gamma"]) {
+        row = r;
+      }
+    }
+    NSArray* tiles = FavoriteTiles(c);
+    Check(row && tiles.count, @"drag: Gamma row and favorite tiles found");
+    if (row && tiles.count) {
+      NSRect tile = RectInWindow(tiles.lastObject);
+      NSPoint to = NSMakePoint(NSMaxX(tile) + 20, NSMidY(tile));
+      XNSidebarView* sidebar = c.sidebar;
+      Drag(c, CenterInWindow(row), to, ^bool {
+        ShotView(c.sidebar, @"dark-drag-into-favorites");
+        NSRect dr = RectInWindow(sidebar.favoritesDropBoxView);
+        NSRect tr = RectInWindow(sidebar.favoritesBoxView);
+        Note([NSString stringWithFormat:@"drop box %@ tiles %@", NSStringFromRect(dr),
+                                        NSStringFromRect(tr)]);
+        return NSMinX(tr) - NSMinX(dr) >= 4 && NSMaxX(dr) - NSMaxX(tr) >= 4 &&
+               NSMinY(tr) - NSMinY(dr) >= 4 && NSMaxY(dr) - NSMaxY(tr) >= 4 &&
+               sidebar.tabDragTargetFavorites;
+      }, @"drag into favorites: drop box pads the tiles by >= 4pt, target is favorites");
+    }
+    Check(model.favorites.count == 3, @"drop added a third favorite");
+  }
+
+  // 6. Click-through (in-process NSEvents into the real window: this tool has
+  // no Accessibility trust, so real CGEvents cannot be posted).
+  {
+    [model selectTab:TabTitled(model.currentSpace, @"Delta")];
+    Spin(0.4);
+    [model navigateActiveTabTo:@"data:text/html,<title>t0</title><body%20style='margin:0'>"
+                               @"<button%20style='position:fixed;left:0;top:0;width:100vw;"
+                               @"height:100vh;font-size:40px'%20onclick=\"document.title="
+                               @"'clicked'\">hit</button>"];
+    TabStripModel* strip = e.strip;
+    WaitFor(^{ return ActiveTitle(strip) == "t0" && ActiveDoneLoading(strip); }, 10);
+    Spin(0.5);
+    NSRect old = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
+    NSPoint rowAt = NSMakePoint(NSMidX(old), NSMidY(old));
+    XNSidebarTabRow* active = nil;
+    for (XNSidebarTabRow* r in TabRows(c)) {
+      if (r.tab == model.activeTab) {
+        active = r;
+      }
+    }
+    NSPoint atRow = active ? CenterInWindow(active) : rowAt;
+    ShotWin(w, @"click-visible-before");
+    DirectClick(c, atRow);
+    Spin(0.6);
+    Check(ActiveTitle(strip) == "t0", @"visible sidebar: click on its row did not reach the page");
+    DirectClick(c, NSMakePoint(NSMidX(old), NSMinY(old) + 60));
+    Spin(0.6);
+    Check(ActiveTitle(strip) == "t0",
+          @"visible sidebar: click on its empty area did not reach the page");
+    [c toggleSidebar:nil];
+    Spin(0.8);
+    Check(!c.sidebarVisible && c.sidebar.clickThrough, @"sidebar hidden, click-through set");
+    ShotWin(w, @"click-hidden-before");
+    DirectClick(c, rowAt);
+    bool got = WaitFor(^{ return ActiveTitle(strip) == "clicked"; }, 3);
+    Check(got, @"hidden sidebar: click on its old region reached the page (title -> clicked)");
+    ShotWin(w, @"click-hidden-after");
+    [c toggleSidebar:nil];
+    Spin(0.8);
+  }
+
+  // 7. Space switch crossfade: frames from the window server while switching.
+  {
+    [model addSpaceNamed:@"Second" emoji:@"\U0001F33F"];
+    Spin(0.5);
+    XNSpace* two = model.currentSpace;
+    NSArray<NSColor*>* green = @[
+      [NSColor colorWithSRGBRed:0.10 green:0.75 blue:0.35 alpha:1],
+      [NSColor colorWithSRGBRed:0.05 green:0.55 blue:0.60 alpha:1]
+    ];
+    [model setBackgroundPoints:green patternID:XNPatternNone patternOpacity:0
+                      forSpace:two];
+    Spin(0.6);
+    [model selectSpaceAtIndex:0];
+    Spin(0.8);
+    CGFloat scale = w.backingScaleFactor;
+    NSRect side = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
+    // Sidebar interior box, image coords (top-left origin).
+    NSRect box = NSMakeRect((side.origin.x + 10) * scale,
+                            (w.frame.size.height - NSMaxY(side) + 120) * scale,
+                            (side.size.width - 20) * scale, 60 * scale);
+    NSBitmapImageRep* r0 = WindowImage(w);
+    double start[3], end[3];
+    AverageColor(r0, box, start);
+    Note([NSString stringWithFormat:@"crossfade start (space 1) avg %.0f,%.0f,%.0f", start[0],
+                                    start[1], start[2]]);
+    [model selectSpaceAtIndex:1];
+    NSMutableArray<NSBitmapImageRep*>* frames = [NSMutableArray array];
+    NSMutableArray<NSNumber*>* times = [NSMutableArray array];
+    NSDate* t0 = [NSDate date];
+    for (int i = 0; i < 14; ++i) {
+      NSBitmapImageRep* f = WindowImage(w);
+      if (f) {
+        [frames addObject:f];
+        [times addObject:@(-[t0 timeIntervalSinceNow])];
+      }
+      Spin(0.02);
+    }
+    Spin(0.8);
+    AverageColor(WindowImage(w), box, end);
+    Note([NSString stringWithFormat:@"crossfade end (space 2) avg %.0f,%.0f,%.0f", end[0],
+                                    end[1], end[2]]);
+    int inbetween = 0;
+    bool flash = false;
+    double lo[3], hi[3];
+    for (int i = 0; i < 3; ++i) {
+      lo[i] = std::min(start[i], end[i]) - 12;
+      hi[i] = std::max(start[i], end[i]) + 12;
+    }
+    NSInteger idx = 0;
+    for (NSBitmapImageRep* f in frames) {
+      double avg[3];
+      AverageColor(f, box, avg);
+      bool within = true, nearStart = true, nearEnd = true;
+      for (int i = 0; i < 3; ++i) {
+        within &= avg[i] >= lo[i] && avg[i] <= hi[i];
+        nearStart &= std::fabs(avg[i] - start[i]) < 6;
+        nearEnd &= std::fabs(avg[i] - end[i]) < 6;
+      }
+      inbetween += !nearStart && !nearEnd;
+      flash |= !within;
+      Note([NSString stringWithFormat:@"crossfade frame %ld t=%.3f avg %.0f,%.0f,%.0f", (long)idx,
+                                      times[idx].doubleValue, avg[0], avg[1], avg[2]]);
+      if (idx == 2 || idx == 4 || idx == 6) {
+        [[f representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+            writeToFile:[NSString stringWithFormat:@"%@/crossfade-frame%ld.png", kOnscreenDir,
+                                                   (long)idx]
+             atomically:YES];
+      }
+      ++idx;
+    }
+    Check(inbetween >= 2, [NSString stringWithFormat:@"crossfade: %d frames blended between the "
+                                                      @"two backgrounds",
+                                                     inbetween]);
+    Check(!flash, @"crossfade: no frame outside the two backgrounds (no flash)");
+  }
+  ResetXenon(e);
+}
+
 void RunAppearance() {
   Env e;
   if (!MakeEnv(&e)) {
@@ -6296,6 +6773,8 @@ void RunScenario() {
     RunLoading();
   } else if (g_scenario == "customize") {
     RunCustomize();
+  } else if (g_scenario == "onscreen") {
+    RunOnscreen();
   } else if (g_scenario == "appearance") {
     RunAppearance();
   } else if (g_scenario == "crosswindow") {
@@ -6367,7 +6846,7 @@ void MaybeStartSelfTest() {
       out == "loading" || out == "appearance" || out == "bench" ||
       out == "find" || out == "permissions" || out == "prompts" ||
       out == "settings" || out == "crosswindow" ||
-      out == "customize") {
+      out == "customize" || out == "onscreen") {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();

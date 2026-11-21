@@ -87,6 +87,8 @@ BOOL XNIsDarkAppearance(NSAppearance* _Nullable appearance);
 // Cached per size and appearance: the same object comes back for the same
 // size / appearance.
 + (NSImage*)globePlaceholderWithSize:(CGFloat)size;
+// |image| (a glyph placeholder) rebuilt for |appearance|; other images unchanged.
++ (NSImage*)placeholderRefreshed:(NSImage*)image appearance:(NSAppearance*)appearance;
 // For the appearance a view is shown in (the app's may differ).
 + (NSImage*)globePlaceholderWithSize:(CGFloat)size
                           appearance:(NSAppearance*)appearance;

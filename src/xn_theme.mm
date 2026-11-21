@@ -1,6 +1,7 @@
 // Copyright 2026 The Lithium Authors
 // Use of this source code is governed by a BSD-style license.
 
+#import <objc/runtime.h>
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 NSColor* XNRGBA(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
@@ -295,6 +296,7 @@ static NSMutableDictionary<NSString*, NSImage*>* PlaceholderCache() {
   return cache;
 }
 static NSUInteger gPlaceholderBuilds = 0;
+static char kPlaceholderInfoKey;
 
 + (NSUInteger)placeholderBuildCount {
   return gPlaceholderBuilds;
@@ -313,6 +315,15 @@ static NSUInteger gPlaceholderBuilds = 0;
   }
   gPlaceholderBuilds++;
   NSImage* glyph = [self symbol:symbol pointSize:size * scale weight:weight];
+  // Resolved now, under the appearance this cache entry is for: the drawing
+  // handler runs later and may run under another appearance, which made the
+  // globe white on pale light-mode rows when the app appearance was
+  // overridden.
+  __block NSColor* tint = NSColor.secondaryLabelColor;
+  [(appearance ?: NSApp.effectiveAppearance) performAsCurrentDrawingAppearance:^{
+    tint = [NSColor.secondaryLabelColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace]
+               ?: NSColor.secondaryLabelColor;
+  }];
   NSImage* image = [NSImage
        imageWithSize:NSMakeSize(size, size)
              flipped:NO
@@ -324,13 +335,29 @@ static NSUInteger gPlaceholderBuilds = 0;
         NSRect r = NSMakeRect(NSMidX(rect) - gs.width / 2,
                               NSMidY(rect) - gs.height / 2, gs.width, gs.height);
         [glyph drawInRect:r];
-        [NSColor.secondaryLabelColor set];
+        [tint set];
         NSRectFillUsingOperation(r, NSCompositingOperationSourceIn);
         return YES;
       }];
   [image setTemplate:NO];
+  objc_setAssociatedObject(image, &kPlaceholderInfoKey,
+                           @{@"symbol" : symbol, @"size" : @(size), @"scale" : @(scale),
+                             @"weight" : @(weight)},
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   PlaceholderCache()[key] = image;
   return image;
+}
+
++ (NSImage*)placeholderRefreshed:(NSImage*)image appearance:(NSAppearance*)appearance {
+  NSDictionary* info = image ? objc_getAssociatedObject(image, &kPlaceholderInfoKey) : nil;
+  if (!info) {
+    return image;
+  }
+  return [self cachedGlyphPlaceholder:info[@"symbol"]
+                                 size:[info[@"size"] doubleValue]
+                           appearance:appearance
+                           glyphScale:[info[@"scale"] doubleValue]
+                               weight:[info[@"weight"] doubleValue]];
 }
 
 + (NSImage*)globePlaceholderWithSize:(CGFloat)size {
