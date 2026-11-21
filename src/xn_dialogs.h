@@ -98,6 +98,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) CGFloat patternOpacity;
 @property(nonatomic, copy, nullable) void (^onBackgroundChanged)(
     NSArray<NSColor*>* points, NSString* patternID, CGFloat opacity);
+// "Glass" slider (0...1, Clear to Regular) and "Blur" slider (0...1, panel
+// backdrop blur); both reported live through |onLookChanged|.
+@property(nonatomic, readonly) NSSlider* glassSlider;
+@property(nonatomic, readonly) CGFloat glassLevel;
+@property(nonatomic, readonly) NSSlider* blurSlider;
+@property(nonatomic, readonly) CGFloat panelBlur;
+@property(nonatomic, copy, nullable) void (^onLookChanged)(CGFloat glassLevel,
+                                                           CGFloat panelBlur);
 @property(nonatomic, copy, nullable) void (^onDone)(void);
 @property(nonatomic, copy, nullable) void (^onCancel)(void);
 - (void)selectPatternAtIndex:(NSInteger)index;

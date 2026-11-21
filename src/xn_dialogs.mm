@@ -623,6 +623,8 @@ constexpr NSInteger kMaxPoints = 3;
   NSButton* _removeButton;
   NSArray<NSButton*>* _patternButtons;
   NSSlider* _slider;
+  NSSlider* _glassSlider;
+  NSSlider* _blurSlider;
   NSButton* _done;
   NSButton* _cancel;
   NSString* _patternID;
@@ -745,6 +747,32 @@ constexpr NSInteger kMaxPoints = 3;
   _slider.action = @selector(intensityChanged:);
   _slider.accessibilityLabel = @"Pattern intensity";
   [self addSubview:_slider];
+  y += 20 + 10;
+
+  NSTextField* glassLabel = XNLabel(
+      @"Glass", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
+      XNTheme.secondaryText);
+  glassLabel.frame = NSMakeRect(kPanelPad, y + 2, 64, 16);
+  [self addSubview:glassLabel];
+  _glassSlider = XNCreateSlider(space.glassLevel);
+  _glassSlider.frame = NSMakeRect(kPanelPad + 70, y, contentWidth - 70, 20);
+  _glassSlider.target = self;
+  _glassSlider.action = @selector(lookChanged:);
+  _glassSlider.accessibilityLabel = @"Glass level";
+  [self addSubview:_glassSlider];
+  y += 20 + 10;
+
+  NSTextField* blurLabel = XNLabel(
+      @"Blur", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
+      XNTheme.secondaryText);
+  blurLabel.frame = NSMakeRect(kPanelPad, y + 2, 64, 16);
+  [self addSubview:blurLabel];
+  _blurSlider = XNCreateSlider(space.panelBlur);
+  _blurSlider.frame = NSMakeRect(kPanelPad + 70, y, contentWidth - 70, 20);
+  _blurSlider.target = self;
+  _blurSlider.action = @selector(lookChanged:);
+  _blurSlider.accessibilityLabel = @"Panel blur";
+  [self addSubview:_blurSlider];
   y += 20 + 16;
 
   _done = XNCreatePrimaryButton(@"Done", self, @selector(doneClicked:));
@@ -774,6 +802,10 @@ constexpr NSInteger kMaxPoints = 3;
 - (NSButton*)removePointButton { return _removeButton; }
 - (NSArray<NSButton*>*)patternButtons { return _patternButtons; }
 - (NSSlider*)intensitySlider { return _slider; }
+- (NSSlider*)glassSlider { return _glassSlider; }
+- (CGFloat)glassLevel { return _glassSlider.doubleValue; }
+- (NSSlider*)blurSlider { return _blurSlider; }
+- (CGFloat)panelBlur { return _blurSlider.doubleValue; }
 - (NSButton*)doneButton { return _done; }
 - (NSButton*)cancelButton { return _cancel; }
 - (NSString*)patternID { return _patternID; }
@@ -887,6 +919,12 @@ constexpr NSInteger kMaxPoints = 3;
 
 - (void)intensityChanged:(id)sender {
   [self notify];
+}
+
+- (void)lookChanged:(id)sender {
+  if (_onLookChanged) {
+    _onLookChanged(_glassSlider.doubleValue, _blurSlider.doubleValue);
+  }
 }
 
 - (void)doneClicked:(id)sender {

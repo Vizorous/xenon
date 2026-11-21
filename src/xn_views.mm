@@ -5,6 +5,7 @@
 
 #import <QuartzCore/QuartzCore.h>
 
+#include <algorithm>
 #include <cmath>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
@@ -408,27 +409,19 @@ static NSPoint gTestPointer = {NAN, NAN};
 
 #pragma mark - XNGlassView
 
-// The plain fill of a flat XNGlassView; clicks go to whatever is below.
-@interface XNGlassFlatFillView : XNBoxView
-@end
-
-@implementation XNGlassFlatFillView
-- (NSView*)hitTest:(NSPoint)point {
-  return nil;
-}
-@end
-
 @implementation XNGlassView {
   NSView* _effect;  // NSGlassEffectView or NSVisualEffectView.
-  XNGlassFlatFillView* _flat;
-  __weak NSView* _glassContentHost;
-  NSArray<NSLayoutConstraint*>* _glassPins;  // While flat: the glass's.
-  NSArray<NSLayoutConstraint*>* _flatPins;   // While flat: ours.
+  NSView* _clearEffect;  // Strength mode only: Clear glass under |_effect|.
+  NSView* _blurView;  // While |_blur| > 0: backdrop blur under the glass.
+  BOOL _glassStyleClear;
+  CGFloat _strength;
+  CGFloat _blur;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
     self.wantsLayer = YES;
+    _strength = 0.5;
     if (@available(macOS 26.0, *)) {
       NSGlassEffectView* glass =
           [[NSGlassEffectView alloc] initWithFrame:self.bounds];
@@ -463,14 +456,107 @@ static NSPoint gTestPointer = {NAN, NAN};
   return _passthrough ? nil : [super hitTest:point];
 }
 
+- (BOOL)glassStyleClear {
+  return _glassStyleClear;
+}
+
+- (void)setGlassStyleClear:(BOOL)clear {
+  _glassStyleClear = clear;
+  if (@available(macOS 26.0, *)) {
+    if (!_clearEffect) {
+      ((NSGlassEffectView*)_effect).style =
+          clear ? NSGlassEffectViewStyleClear : NSGlassEffectViewStyleRegular;
+    }
+  }
+}
+
+- (CGFloat)strength {
+  return _strength;
+}
+
+- (void)setStrength:(CGFloat)strength {
+  _strength = std::min<CGFloat>(1, std::max<CGFloat>(0, strength));
+  if (@available(macOS 26.0, *)) {
+    if (!_clearEffect) {
+      NSGlassEffectView* clear =
+          [[NSGlassEffectView alloc] initWithFrame:self.bounds];
+      clear.style = NSGlassEffectViewStyleClear;
+      clear.cornerRadius = _cornerRadius;
+      clear.tintColor = _tintColor;
+      clear.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      _clearEffect = clear;
+      NSGlassEffectView* regular = (NSGlassEffectView*)_effect;
+      regular.style = NSGlassEffectViewStyleRegular;
+      // Move the content out of the regular glass, above both.
+      regular.contentView = nil;
+      [self addSubview:clear positioned:NSWindowBelow relativeTo:_effect];
+      if (_contentView) {
+        [_contentView removeFromSuperview];
+        [self addSubview:_contentView];
+        // The glass pinned it with constraints (and turned off its
+        // autoresizing mask); those are gone, so size it by frame again or it
+        // collapses to its fitting size.
+        _contentView.translatesAutoresizingMaskIntoConstraints = YES;
+        _contentView.autoresizingMask =
+            NSViewWidthSizable | NSViewHeightSizable;
+        _contentView.frame = self.bounds;
+      }
+    }
+    _effect.alphaValue = _strength;
+  }
+}
+
+- (CGFloat)blur {
+  return _blur;
+}
+
+- (NSView*)blurView {
+  return _blurView;
+}
+
+- (void)setBlur:(CGFloat)blur {
+  blur = std::min<CGFloat>(1, std::max<CGFloat>(0, blur));
+  if (blur == _blur) {
+    return;
+  }
+  _blur = blur;
+  if (blur <= 0) {
+    [_blurView removeFromSuperview];
+    _blurView = nil;
+    return;
+  }
+  if (!_blurView) {
+    // A within-window blur of what the window composites behind the glass
+    // (CALayer backgroundFilters do not render in a real window). Below the
+    // glass, so the glass refracts the blurred backdrop and the content
+    // (above the glass) stays sharp.
+    NSVisualEffectView* v = [[NSVisualEffectView alloc] initWithFrame:self.bounds];
+    v.material = NSVisualEffectMaterialHUDWindow;
+    v.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+    v.state = NSVisualEffectStateActive;
+    v.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    v.wantsLayer = YES;
+    v.layer.masksToBounds = YES;
+    v.layer.cornerCurve = kCACornerCurveContinuous;
+    v.layer.cornerRadius = _cornerRadius;
+    [self addSubview:v
+          positioned:NSWindowBelow
+          relativeTo:_clearEffect ? _clearEffect : _effect];
+    _blurView = v;
+  }
+  // The blur radius is fixed; the slider fades it in.
+  _blurView.alphaValue = blur;
+}
+
 - (void)setCornerRadius:(CGFloat)cornerRadius {
   _cornerRadius = cornerRadius;
+  _blurView.layer.cornerRadius = cornerRadius;
   if (@available(macOS 26.0, *)) {
     ((NSGlassEffectView*)_effect).cornerRadius = cornerRadius;
+    ((NSGlassEffectView*)_clearEffect).cornerRadius = cornerRadius;
   } else {
     _effect.layer.cornerRadius = cornerRadius;
   }
-  _flat.cornerRadius = cornerRadius;
 }
 
 - (void)setTintColor:(NSColor*)tintColor {
@@ -480,100 +566,8 @@ static NSPoint gTestPointer = {NAN, NAN};
   _tintColor = tintColor;
   if (@available(macOS 26.0, *)) {
     ((NSGlassEffectView*)_effect).tintColor = tintColor;
+    ((NSGlassEffectView*)_clearEffect).tintColor = tintColor;
   }
-}
-
-- (NSView*)flatFillView {
-  return _flatFillColor ? _flat : nil;
-}
-
-- (void)setFlatFillColor:(NSColor*)color {
-  const BOOL wasFlat = _flatFillColor != nil;
-  _flatFillColor = color;
-  if (color && !_flat) {
-    _flat = [[XNGlassFlatFillView alloc] initWithFrame:self.bounds];
-    _flat.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    _flat.cornerRadius = _cornerRadius;
-    [self addSubview:_flat positioned:NSWindowAbove relativeTo:_effect];
-  }
-  _flat.fillColor = color;
-  if (wasFlat == (color != nil)) {
-    return;
-  }
-  // Never hide the view that still holds the content (that would end
-  // editing in it): show the new surface, move the content, then take the
-  // old one away. The glass leaves the hierarchy while flat (in-process
-  // renders draw even a hidden glass as an opaque fill).
-  if (color) {
-    _flat.hidden = NO;
-    [self placeContentView];
-    _effect.hidden = YES;
-    [_effect removeFromSuperview];
-  } else {
-    _effect.frame = self.bounds;
-    [self addSubview:_effect positioned:NSWindowBelow relativeTo:_flat];
-    _effect.hidden = NO;
-    [self placeContentView];
-    _flat.hidden = YES;
-  }
-}
-
-// Glass: the content is the glass's own content. Flat: it sits on the
-// plain fill, a direct subview. The move is a plain -addSubview: (never
-// -removeFromSuperview): the content stays in the window, so keyboard focus
-// in it and popovers anchored in it (Customize) survive. The glass pins its
-// content with constraints, which the move drops: they are kept and
-// restored on the way back, and the flat surface pins it the same way.
-- (void)placeContentView {
-  NSView* cv = _contentView;
-  if (!cv) {
-    return;
-  }
-  if (_flatFillColor) {
-    if (cv.superview != self) {
-      NSMutableArray<NSLayoutConstraint*>* pins = [NSMutableArray array];
-      for (NSView* v = cv.superview; v && v != self; v = v.superview) {
-        for (NSLayoutConstraint* k in v.constraints) {
-          if (k.firstItem == cv || k.secondItem == cv) {
-            [pins addObject:k];
-          }
-        }
-      }
-      _glassPins = pins;
-      if (cv.superview) {
-        _glassContentHost = cv.superview;
-      }
-      [self addSubview:cv positioned:NSWindowAbove relativeTo:_flat];
-      if (!cv.translatesAutoresizingMaskIntoConstraints) {
-        _flatPins = @[
-          [cv.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
-          [cv.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
-          [cv.topAnchor constraintEqualToAnchor:self.topAnchor],
-          [cv.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
-        ];
-        [NSLayoutConstraint activateConstraints:_flatPins];
-      }
-    }
-  } else {
-    if (_flatPins) {
-      [NSLayoutConstraint deactivateConstraints:_flatPins];
-      _flatPins = nil;
-    }
-    if (!cv.superview || cv.superview == self) {
-      if (_glassContentHost) {
-        [_glassContentHost addSubview:cv];
-      } else if (@available(macOS 26.0, *)) {
-        ((NSGlassEffectView*)_effect).contentView = cv;
-      } else {
-        [_effect addSubview:cv];
-      }
-    }
-    if (_glassPins.count && [cv isDescendantOf:_effect]) {
-      [NSLayoutConstraint activateConstraints:_glassPins];
-    }
-    _glassPins = nil;
-  }
-  cv.frame = cv.superview.bounds;
 }
 
 - (void)setContentView:(NSView*)contentView {
@@ -588,8 +582,8 @@ static NSPoint gTestPointer = {NAN, NAN};
   contentView.translatesAutoresizingMaskIntoConstraints = YES;
   contentView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   contentView.frame = self.bounds;
-  if (_flatFillColor) {
-    [self placeContentView];
+  if (_clearEffect) {
+    [self addSubview:contentView];
   } else if (@available(macOS 26.0, *)) {
     ((NSGlassEffectView*)_effect).contentView = contentView;
   } else {
@@ -600,7 +594,8 @@ static NSPoint gTestPointer = {NAN, NAN};
 - (void)layout {
   [super layout];
   _effect.frame = self.bounds;
-  _flat.frame = self.bounds;
+  _clearEffect.frame = self.bounds;
+  _blurView.frame = self.bounds;
   _contentView.frame = _contentView.superview.bounds;
 }
 
@@ -617,7 +612,38 @@ BOOL XNLiquidGlassAvailable(void) {
 
 @implementation XNSelectableBoxView {
   XNGlassView* _glass;
+  XNGlassView* _restGlass;
   BOOL _glassPressed;
+  BOOL _glassStyleClear;
+  BOOL _restingGlass;
+}
+
+- (BOOL)glassStyleClear {
+  return _glassStyleClear;
+}
+
+- (void)setGlassStyleClear:(BOOL)clear {
+  _glassStyleClear = clear;
+  _glass.glassStyleClear = clear;
+  _restGlass.glassStyleClear = clear;
+}
+
+- (BOOL)restingGlass {
+  return _restingGlass;
+}
+
+- (void)setRestingGlass:(BOOL)resting {
+  _restingGlass = resting;
+  if (!resting || _restGlass || !XNSelectableBoxView.usesGlassSelection) {
+    _restGlass.hidden = !resting;
+    return;
+  }
+  _restGlass = [[XNGlassView alloc] initWithFrame:self.bounds];
+  _restGlass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  _restGlass.passthrough = YES;
+  _restGlass.glassStyleClear = YES;
+  _restGlass.cornerRadius = self.cornerRadius;
+  [self addSubview:_restGlass positioned:NSWindowBelow relativeTo:nil];
 }
 
 + (BOOL)usesGlassSelection {
@@ -629,10 +655,15 @@ BOOL XNLiquidGlassAvailable(void) {
     _glass = [[XNGlassView alloc] initWithFrame:self.bounds];
     _glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _glass.passthrough = YES;
+    _glass.glassStyleClear = _glassStyleClear;
     _glass.cornerRadius = self.cornerRadius;
     _glass.tintColor = _selectedTint;
     _glass.hidden = YES;
-    [self addSubview:_glass positioned:NSWindowBelow relativeTo:nil];
+    if (_restGlass) {
+      [self addSubview:_glass positioned:NSWindowAbove relativeTo:_restGlass];
+    } else {
+      [self addSubview:_glass positioned:NSWindowBelow relativeTo:nil];
+    }
   }
   return _glass;
 }
@@ -788,6 +819,7 @@ static float XNShownOpacity(CALayer* layer) {
 - (void)setCornerRadius:(CGFloat)cornerRadius {
   [super setCornerRadius:cornerRadius];
   _glass.cornerRadius = cornerRadius;
+  _restGlass.cornerRadius = cornerRadius;
 }
 
 - (void)setSelectedTint:(NSColor*)tint {

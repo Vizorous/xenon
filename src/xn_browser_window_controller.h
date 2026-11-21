@@ -102,6 +102,9 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // The current space's background view (behind the sidebar and the page
 // hole; hidden while the space has none). Tests.
 @property(nonatomic, readonly) XNSpaceBackgroundView* spaceBackgroundView;
+// Soft colour pools on the backdrop behind the glass, shown only without a
+// space background (and never in private windows). Tests.
+@property(nonatomic, readonly) NSView* backdropWashView;
 // The open Customize Space popover's content, nil when closed. Tests.
 @property(nonatomic, readonly, nullable) XNCustomizeSpacePanel* customizePanel;
 // Shadow under the sidebar, visible only while peeking (tests).

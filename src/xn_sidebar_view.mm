@@ -119,6 +119,7 @@ BOOL gTestIgnoresOtherApps = NO;
     self.pressEffect = YES;
     self.pressStyle = XNPressStyleShrink;
     self.glassOnPress = YES;
+    self.glassStyleClear = YES;
     self.shadowRadius = 1.5;
     self.shadowOffsetY = 1;
     self.selectedTint = XNTheme.selectionGlassTint;
@@ -398,9 +399,8 @@ BOOL gTestIgnoresOtherApps = NO;
 
 - (void)setSelected:(BOOL)selected {
   [super setSelected:selected];
-  self.fillColor = (selected && XNSelectableBoxView.usesGlassSelection)
-                       ? nil
-                       : XNTheme.pinnedTileFill;
+  self.fillColor =
+      XNSelectableBoxView.usesGlassSelection ? nil : XNTheme.pinnedTileFill;
 }
 
 - (void)updateFromTab:(XNTab*)tab {
@@ -415,15 +415,16 @@ BOOL gTestIgnoresOtherApps = NO;
     self.cornerRadius = 10;
     self.pressEffect = YES;
     self.glassOnPress = YES;
+    self.glassStyleClear = YES;
+    self.restingGlass = YES;
     self.hoverFillColor = XNTheme.pinnedTileHoverFill;
     self.selectedTint = XNTheme.selectionGlassTint;
     self.toolTip = tab.title;
-    // Selected tiles are Liquid Glass; the flat fill is the macOS < 26
-    // fallback and the resting look of unselected tiles.
+    // Tiles rest on Clear Liquid Glass; selection / press blooms more glass
+    // above it. The flat fill is the macOS < 26 fallback.
     self.selected = selected;
-    self.fillColor = (selected && XNSelectableBoxView.usesGlassSelection)
-                         ? nil
-                         : XNTheme.pinnedTileFill;
+    self.fillColor =
+        XNSelectableBoxView.usesGlassSelection ? nil : XNTheme.pinnedTileFill;
     XNSetSize(self, 50, 40);
     XNBoxView* icon = [[XNBoxView alloc] init];
     _icon = icon;
@@ -1944,14 +1945,6 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 
 - (XNGlassView*)glassView {
   return _glass;
-}
-
-- (void)setShowsSpaceBackground:(BOOL)shows {
-  if (_showsSpaceBackground == shows) {
-    return;
-  }
-  _showsSpaceBackground = shows;
-  _glass.flatFillColor = shows ? XNTheme.spaceSurfaceFill : nil;
 }
 
 - (void)updateTrackingAreas {

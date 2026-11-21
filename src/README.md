@@ -782,17 +782,38 @@ actions (`XNAppMenuHandler`), never pop it up (`menuPresenter` hook).
 
 A space with a background (Customize: colour / gradient points / pattern)
 tints the whole chrome, Arc style. `XNSpaceBackgroundView` sits behind
-everything; where the docked sidebar and the toolbar strip lie on it they
-swap their glass for `XNTheme.spaceSurfaceFill` (white 30% light, black 18%
-dark): `XNGlassView.flatFillColor` hides the glass and moves its content onto
-a plain fill with `-addSubview:` only (no `-removeFromSuperview`), so focus
-and the Customize popover anchored in the sidebar survive; the glass's
-content constraints are restored on the way back. The window controller
-drives it (`-updateSpaceSurfaces`, on model changes, sidebar toggle / peek
-and fullscreen mode): floating over the page (peeking or hidden sidebar,
-fullscreen strip) stays glass, tinted with
-`XNSpaceBackgroundView.glassTintColor` (washed average colour). No
-background or a private window: the plain glass, untouched. The page card
-stays opaque. Tests: standalone `TestCustomizeSpaceColor`, Helium
-`--xenon-selftest=customize` (also writes
-`/tmp/xenon-live/helium-window-render-{light,dark}.png`).
+everything, directly under the docked sidebar and the toolbar strip, which
+stay real Liquid Glass (`NSGlassEffectView`, style Regular) over it: the glass
+blurs and refracts the colours and the pattern, with its specular rim and
+rounded corners, lightly tinted with
+`XNSpaceBackgroundView.glassTintColor` (washed average colour, alpha 0.16).
+Nothing opaque sits between the background and the glass or on the glass;
+the page card stays opaque. No background: `XNBackdropWashView` lays soft
+colour pools (light pastels / deep tones) over the backdrop tint where the
+sidebar and the strip sit, so the glass has something to refract. Private
+windows: violet tint, no wash. Below macOS 26 `XNGlassView` falls back to an
+`NSVisualEffectView`. The window controller applies it on model changes
+(`-applySpaceBackground`), so the Customize popover previews live. One more
+per-space slider (`XNSpace.glassLevel`, default 0.5; persisted as
+`glass_level`; a stored `bg_blur` is ignored): Glass crossfades the sidebar /
+strip glass from Clear (0) to Regular (1) through `XNGlassView.strength` (a
+Clear `NSGlassEffectView` under a Regular one at alpha = strength, content
+hosted above both), and maps the glass tint alpha 0.04...0.16...0.5. Blur
+(`XNSpace.panelBlur`, default 0; persisted as `panel_blur`) sets
+`XNGlassView.blur`: a within-window `NSVisualEffectView` (HUD material,
+alpha = blur) under the glass views blurs whatever is behind the panel (page,
+background), clipped to the glass corners; the content above stays sharp; at
+0 the view is removed. (CALayer `backgroundFilters` with `CIGaussianBlur` do
+not render in a real window, so the radius is fixed and the slider fades the
+blur in.) Liquid Glass already blurs the backdrop, so the visible change over
+a docked background is mostly a softer, slightly darker panel. Private
+windows: always 0. Both set via `-setGlassLevel:panelBlur:forSpace:`; Cancel
+reverts both. Selected tab rows and
+favorite tiles use Clear glass (`XNSelectableBoxView.glassStyleClear`);
+favorite tiles also keep a dimmer Clear glass as their resting background
+(`restingGlass`). Tests:
+standalone `TestCustomizeSpaceColor` (asserts the glass is present, shown and
+uncovered; window captures through the window server include the glass),
+Helium `--xenon-selftest=customize` (same asserts; writes
+`/tmp/xenon-live/helium-window-glass*.png` captured through the window
+server, plus in-process renders, which cannot draw glass).

@@ -82,12 +82,20 @@ typedef NS_ENUM(NSInteger, XNPressStyle) {
 @property(nonatomic) BOOL passthrough;
 // The NSGlassEffectView (macOS 26+) or fallback NSVisualEffectView.
 @property(nonatomic, readonly) NSView* effectView;
-// Non-nil: the glass is hidden and this plain fill (same rounded shape) is
-// drawn instead, with the content on top of it, so what lies behind shows
-// through unblurred (a space background). Nil (default): glass.
-@property(nonatomic, strong, nullable) NSColor* flatFillColor;
-// The plain fill view while flat, else nil (tests).
-@property(nonatomic, readonly, nullable) NSView* flatFillView;
+// YES: Clear glass style instead of Regular (ignored once |strength| is set).
+@property(nonatomic) BOOL glassStyleClear;
+// 0...1, Clear (0) to Regular (1) glass (default 0.5). The first assignment
+// switches to two stacked glass views (Clear below, Regular above with
+// alpha = strength) and hosts |contentView| as a sibling above both, so the
+// content stays opaque. No effect below macOS 26.
+@property(nonatomic) CGFloat strength;
+// 0...1 backdrop blur (default 0): a within-window NSVisualEffectView at
+// alpha = blur blurs whatever is behind the glass (page, space background),
+// clipped to |cornerRadius|. It sits under the glass views; |contentView|
+// stays sharp above. At 0 the blur view is removed.
+@property(nonatomic) CGFloat blur;
+// The backdrop blur view while |blur| > 0, else nil (tests).
+@property(nonatomic, readonly, nullable) NSView* blurView;
 @end
 
 // YES when real Liquid Glass (NSGlassEffectView) is available (macOS 26+).
@@ -101,6 +109,12 @@ BOOL XNLiquidGlassAvailable(void);
 // Glass tint while selected. Dynamic colors are fine.
 @property(nonatomic, strong, nullable) NSColor* selectedTint;
 @property(class, readonly) BOOL usesGlassSelection;
+// YES: the selection / press glass uses the Clear style (set before first
+// use).
+@property(nonatomic) BOOL glassStyleClear;
+// YES: a dimmer Clear glass is always shown behind the content as the
+// resting background (tiles); selection / press glass blooms above it.
+@property(nonatomic) BOOL restingGlass;
 // The glass highlight behind the content; nil until first needed, hidden
 // when not selected (or pressed). Always nil below macOS 26.
 @property(nonatomic, readonly, nullable) NSView* selectionView;

@@ -757,6 +757,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     space.backgroundPoints = XNCleanBackgroundPoints(points);
     space.patternID = XNCleanPatternID(stored.patternID);
     space.patternOpacity = XNCleanPatternOpacity(stored.patternOpacity);
+    space.glassLevel = XNCleanGlassLevel(stored.glassLevel);
+    space.panelBlur = XNCleanPanelBlur(stored.panelBlur);
     space.pinnedCollapsed = stored.pinnedCollapsed;
     [list addObject:space];
   }
@@ -1364,6 +1366,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
         componentsJoinedByString:@","] hash]);
     sig.push_back([space.patternID hash]);
     sig.push_back((uintptr_t)(space.patternOpacity * 1000));
+    sig.push_back((uintptr_t)(space.glassLevel * 1000));
+    sig.push_back((uintptr_t)(space.panelBlur * 1000));
     sig.push_back((uintptr_t)space.pinnedCollapsed);
     sig.push_back((uintptr_t)space.activeIndex);
     sig.push_back(space.tabs.count);
@@ -2267,6 +2271,18 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   stored.backgroundHexes = hexes;
   stored.patternID = XNCleanPatternID(patternID);
   stored.patternOpacity = XNCleanPatternOpacity(opacity);
+  [_state changed];  // Rebuilds every window of the profile.
+}
+
+- (void)setGlassLevel:(CGFloat)glassLevel
+            panelBlur:(CGFloat)panelBlur
+             forSpace:(XNSpace*)space {
+  XNStoredSpace* stored = [_state spaceWithID:space.identifier];
+  if (!stored || _privateWindow) {
+    return;
+  }
+  stored.glassLevel = XNCleanGlassLevel(glassLevel);
+  stored.panelBlur = XNCleanPanelBlur(panelBlur);
   [_state changed];  // Rebuilds every window of the profile.
 }
 

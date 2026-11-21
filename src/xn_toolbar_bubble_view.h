@@ -86,9 +86,6 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 @property(nonatomic) CGFloat cornerRadius;
 // The strip's glass surface (private windows tint it).
 @property(nonatomic, readonly) XNGlassView* glassView;
-// YES: the space background shows through the strip (translucent
-// XNTheme.spaceSurfaceFill instead of glass); see XNSidebarView.
-@property(nonatomic) BOOL showsSpaceBackground;
 - (void)reload;
 
 // Extension action buttons currently in the strip (pinned, at most

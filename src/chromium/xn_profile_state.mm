@@ -94,6 +94,7 @@ NSDate* GetDate(const base::DictValue& d, const char* key) {
     _backgroundHexes = @[];
     _patternID = @"none";
     _patternOpacity = 0.5;
+    _glassLevel = 0.5;
   }
   return self;
 }
@@ -433,6 +434,8 @@ const char kStateUserDataKey[] = "XenonProfileState";
       d.Set("bg_pattern", Str(space.patternID));
       d.Set("bg_pattern_opacity", static_cast<double>(space.patternOpacity));
     }
+    d.Set("glass_level", static_cast<double>(space.glassLevel));
+    d.Set("panel_blur", static_cast<double>(space.panelBlur));
     d.Set("pinned_collapsed", static_cast<bool>(space.pinnedCollapsed));
     spaces.Append(std::move(d));
   }
@@ -578,6 +581,12 @@ const char kStateUserDataKey[] = "XenonProfileState";
         space.patternID = XNCleanPatternID(NS(d->FindString("bg_pattern")));
         space.patternOpacity = XNCleanPatternOpacity(
             d->FindDouble("bg_pattern_opacity").value_or(0.5));
+        space.glassLevel =
+            XNCleanGlassLevel(d->FindDouble("glass_level").value_or(0.5));
+        // "panel_blur", not the retired "bg_blur" (which blurred the
+        // background itself and stays ignored).
+        space.panelBlur =
+            XNCleanPanelBlur(d->FindDouble("panel_blur").value_or(0));
         space.pinnedCollapsed = d->FindBool("pinned_collapsed").value_or(false);
         [spaces addObject:space];
         maxID = std::max(maxID, space.identifier);

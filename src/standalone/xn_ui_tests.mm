@@ -4852,30 +4852,102 @@ static CGFloat AlphaIn(NSColor* color, NSAppearanceName name) {
   return a;
 }
 
-// The sidebar and the strip show the space background through a translucent
-// scrim (YES) or keep today's untinted glass (NO).
-static BOOL SurfacesShowBackground(XNBrowserWindowController* c, BOOL shows) {
-  BOOL ok = YES;
-  [c.window.contentView layoutSubtreeIfNeeded];
-  for (XNGlassView* g in @[ c.sidebar.glassView, c.toolbar.glassView ]) {
-    // The content still fills the surface (its layout survived the move).
-    NSRect r = [g.contentView convertRect:g.contentView.bounds toView:g];
-    ok &= NSWidth(g.bounds) > 100 && fabs(NSWidth(r) - NSWidth(g.bounds)) < 0.5 &&
-          fabs(NSHeight(r) - NSHeight(g.bounds)) < 0.5 && fabs(NSMinX(r)) < 0.5 &&
-          fabs(NSMinY(r)) < 0.5;
-    if (shows) {
-      ok &= g.flatFillColor != nil && g.flatFillView != nil && g.effectView.hidden &&
-            !g.effectView.superview && !g.flatFillView.hidden && g.contentView.superview == g &&
-            AlphaIn(g.flatFillColor, NSAppearanceNameAqua) < 0.5 &&
-            AlphaIn(g.flatFillColor, NSAppearanceNameDarkAqua) < 0.5;
-    } else {
-      ok &= g.flatFillColor == nil && g.flatFillView == nil && !g.effectView.hidden &&
-            g.effectView.superview == g && [g.contentView isDescendantOf:g.effectView] &&
-            g.tintColor == nil;
+// Area of |glass| covered by views drawn above it outside its own subtree
+// (siblings of it and of its ancestors) with a mostly opaque fill.
+static CGFloat OpaqueCoverFraction(NSView* glass) {
+  NSRect g = [glass convertRect:glass.bounds toView:nil];
+  CGFloat covered = 0;
+  for (NSView* v = glass; v.superview; v = v.superview) {
+    NSArray<NSView*>* sibs = v.superview.subviews;
+    for (NSUInteger i = [sibs indexOfObject:v] + 1; i < sibs.count; ++i) {
+      for (NSView* d in [@[ sibs[i] ] arrayByAddingObjectsFromArray:ViewsOfClass(sibs[i], XNBoxView.class)]) {
+        if (![d isKindOfClass:XNBoxView.class] || d.hiddenOrHasHiddenAncestor ||
+            d.alphaValue < 0.5) {
+          continue;
+        }
+        NSColor* f = [((XNBoxView*)d).fillColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        if (f.alphaComponent < 0.5) {
+          continue;
+        }
+        NSRect r = NSIntersectionRect(g, [d convertRect:d.bounds toView:nil]);
+        covered += NSWidth(r) * NSHeight(r);
+      }
     }
   }
-  return ok && c.sidebar.showsSpaceBackground == shows &&
-         c.toolbar.showsSpaceBackground == shows;
+  return covered / MAX(1, NSWidth(g) * NSHeight(g));
+}
+
+// Glass structure: the effect view is a direct subview. Content is either inside
+// the effect view (plain) or, in strength mode (Clear glass below, Regular above),
+// a direct sibling on top of everything. The backdrop blur view, when present,
+// is a direct subview below all the glass views. Anything else is a stray view.
+static BOOL GlassStructureOk(XNGlassView* g) {
+  NSArray<NSView*>* subs = g.subviews;
+  NSUInteger fx = [subs indexOfObject:g.effectView];
+  if (fx == NSNotFound || !g.contentView || ![g.contentView isDescendantOf:g]) {
+    return NO;
+  }
+  BOOL sibling = g.contentView.superview == g;
+  NSUInteger expected = 1 + (g.blurView ? 1 : 0) + (sibling ? 1 : 0);
+  // Strength mode adds one extra (Clear) glass view.
+  BOOL strengthMode = sibling;
+  if (strengthMode) {
+    expected += 1;
+  }
+  if (subs.count != expected) {
+    return NO;
+  }
+  if (sibling && subs.lastObject != g.contentView) {
+    return NO;
+  }
+  if (!sibling && ![g.contentView isDescendantOf:g.effectView]) {
+    return NO;
+  }
+  if (g.blurView && [subs indexOfObject:g.blurView] != 0) {
+    return NO;
+  }
+  return YES;
+}
+
+// The sidebar and the strip are real, shown, uncovered Liquid Glass with
+// their content on the glass; tinted lightly with the space background's
+// average colour (|tinted|) or untinted.
+static BOOL SurfacesAreGlass(XNBrowserWindowController* c, BOOL tinted) {
+  BOOL ok = YES;
+  [c.window.contentView layoutSubtreeIfNeeded];
+  Class glassClass = NSClassFromString(@"NSGlassEffectView") ?: NSVisualEffectView.class;
+  NSColor* bgTint = c.spaceBackgroundView.glassTintColor;
+  for (XNGlassView* g in @[ c.sidebar.glassView, c.toolbar.glassView ]) {
+    NSRect r = [g.contentView convertRect:g.contentView.bounds toView:g];
+    ok &= NSWidth(g.bounds) > 100 && fabs(NSWidth(r) - NSWidth(g.bounds)) < 0.5 &&
+          fabs(NSHeight(r) - NSHeight(g.bounds)) < 0.5;
+    ok &= [g.effectView isKindOfClass:glassClass] && !g.effectView.hiddenOrHasHiddenAncestor &&
+          g.effectView.superview == g && g.alphaValue > 0.99 &&
+          GlassStructureOk(g) && g.window == c.window;
+    NSColor* fill = [((XNBoxView*)g.contentView).fillColor
+        colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    ok &= (!fill || fill.alphaComponent < 0.01) && OpaqueCoverFraction(g) < 0.05;
+    if (tinted) {
+      ok &= bgTint && g.tintColor == bgTint && AlphaIn(g.tintColor, NSAppearanceNameAqua) <= 0.2 &&
+            AlphaIn(g.tintColor, NSAppearanceNameDarkAqua) <= 0.2;
+    } else {
+      ok &= g.tintColor == nil;
+    }
+  }
+  return ok;
+}
+
+// What lies right behind the glass: the space background (with one: shown,
+// pinned under the sidebar, wash hidden) or the backdrop wash (without).
+static BOOL BackdropBehindGlass(XNBrowserWindowController* c, BOOL hasBackground) {
+  NSView* bg = c.spaceBackgroundView;
+  NSView* wash = c.backdropWashView;
+  NSView* shown = hasBackground ? bg : wash;
+  NSView* other = hasBackground ? wash : bg;
+  NSRect sb = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
+  NSRect sh = [shown convertRect:shown.bounds toView:nil];
+  return shown.window == c.window && !shown.hiddenOrHasHiddenAncestor &&
+         NSContainsRect(sh, sb) && other.hidden && ![c.sidebar isDescendantOf:shown];
 }
 
 void TestCustomizeSpaceColor(void) {
@@ -4889,8 +4961,9 @@ void TestCustomizeSpaceColor(void) {
   Check(space.backgroundPoints.count == 0 && [space.patternID isEqualToString:@"none"],
         @"space starts without a background");
   Check(bg && bg.hidden && !bg.hasBackground, @"background view hidden when none");
-  Check(SurfacesShowBackground(c, NO) && bg.glassTintColor == nil,
-        @"no background: sidebar and strip keep their plain, untinted glass");
+  Check(SurfacesAreGlass(c, NO) && bg.glassTintColor == nil,
+        @"no background: sidebar and strip are plain, untinted, uncovered glass");
+  Check(BackdropBehindGlass(c, NO), @"no background: the backdrop wash lies behind the glass");
   [(NSButton*)c.sidebar.customizeButton performClick:nil];
   Spin(0.3);
   XNCustomizeSpacePanel* panel = c.customizePanel;
@@ -4933,10 +5006,10 @@ void TestCustomizeSpaceColor(void) {
               space.backgroundPoints[0].brightnessComponent < 0.4 &&
               bg.hasBackground && !bg.hidden,
           @"moving the puck to the outer disc sets a dark one-point background live");
-    Check(SurfacesShowBackground(c, YES),
-          @"live preview: the background shows through the sidebar and the strip");
+    Check(SurfacesAreGlass(c, YES) && BackdropBehindGlass(c, YES),
+          @"live preview: the background lies behind the sidebar / strip glass, lightly tinted");
     Check(c.customizePanel == panel && panel.window.visible,
-          @"popover stays open while the sidebar switches surface");
+          @"popover stays open while the background changes");
     [panel.disc moveActivePuckToUnitPoint:NSMakePoint(0, 0)];
     Check(space.backgroundPoints[0].saturationComponent < 0.02 &&
               space.backgroundPoints[0].brightnessComponent > 0.98,
@@ -5114,7 +5187,8 @@ void TestCustomizeSpaceColor(void) {
   [model addSpaceNamed:@"Second" emoji:@"🌊"];
   Spin(0.3);
   Check(!bg.hasBackground && bg.hidden, @"new space has no background");
-  Check(SurfacesShowBackground(c, NO), @"new space: sidebar and strip back to plain glass");
+  Check(SurfacesAreGlass(c, NO) && BackdropBehindGlass(c, NO),
+        @"new space: sidebar and strip back to untinted glass over the wash");
   XNSpace* second = model.currentSpace;
   NSTextField* probe = [NSTextField textFieldWithString:@"probe"];
   probe.frame = NSMakeRect(0, 0, 40, 20);
@@ -5129,9 +5203,9 @@ void TestCustomizeSpaceColor(void) {
   Check(bg.points.count == 1 && [bg.patternID isEqualToString:@"grid"],
         @"second space's background shown");
   NSResponder* now = w.firstResponder;
-  Check(focused && SurfacesShowBackground(c, YES) && [now isKindOfClass:NSTextView.class] &&
+  Check(focused && SurfacesAreGlass(c, YES) && [now isKindOfClass:NSTextView.class] &&
             ((NSTextView*)now).delegate == (id)probe && [focus isKindOfClass:NSTextView.class],
-        @"the strip switches surface without losing keyboard focus");
+        @"a background change keeps keyboard focus in the strip");
   [w makeFirstResponder:nil];
   [probe removeFromSuperview];
   [model selectSpaceAtIndex:0];
@@ -5153,32 +5227,31 @@ void TestCustomizeSpaceColor(void) {
   Spin(0.3);
   Snapshot(w, @"space-background-mesh-topography-dark", nil);
   [NSApp setAppearance:saved];
-  Check(SurfacesShowBackground(c, YES), @"3-point mesh: sidebar and strip show it through");
+  Check(SurfacesAreGlass(c, YES) && BackdropBehindGlass(c, YES),
+        @"3-point mesh: sidebar and strip are glass over it");
 
-  // Over the page (hidden / peeking sidebar, fullscreen strip): glass,
-  // tinted with the background's colour.
+  // Hidden sidebar / fullscreen strip: the same lightly tinted glass.
   [c toggleSidebar:nil];
   Spin(0.4);
-  Check(!c.sidebar.showsSpaceBackground && !c.sidebar.glassView.effectView.hidden &&
-            c.sidebar.glassView.tintColor == bg.glassTintColor && bg.glassTintColor &&
-            c.toolbar.showsSpaceBackground,
-        @"hidden sidebar: tinted glass; strip still shows the background");
+  Check(SurfacesAreGlass(c, YES), @"hidden sidebar: still tinted glass");
   [c toggleSidebar:nil];
   Spin(0.4);
-  Check(SurfacesShowBackground(c, YES), @"docked again: background shows through");
+  Check(SurfacesAreGlass(c, YES) && BackdropBehindGlass(c, YES),
+        @"docked again: glass over the background");
   [c setTreatAsWindowFullscreenForTesting:YES];
   Spin(0.3);
-  Check(!c.toolbar.showsSpaceBackground && !c.toolbar.glassView.effectView.hidden &&
-            c.toolbar.glassView.tintColor == bg.glassTintColor,
-        @"fullscreen: the strip over the page is tinted glass");
+  Check(SurfacesAreGlass(c, YES), @"fullscreen: the strip is tinted glass");
   [c setTreatAsWindowFullscreenForTesting:NO];
   Spin(0.3);
-  Check(SurfacesShowBackground(c, YES), @"fullscreen exit: background shows through again");
+  Check(SurfacesAreGlass(c, YES), @"fullscreen exit: still glass");
 
   XNBrowserWindowController* pc = MakeBrowser([XNBrowserModel privateModel]);
   Layout(pc.window);
   Check(pc.sidebar.customizeButton.hidden,
         @"private window hides the Customize button");
+  Check(pc.backdropWashView.hidden && pc.sidebar.glassView.tintColor &&
+            [pc.sidebar.glassView.effectView isKindOfClass:NSClassFromString(@"NSGlassEffectView") ?: NSVisualEffectView.class],
+        @"private window: violet glass, no backdrop wash");
   Dispose(pc);
   Dispose(c);
 }

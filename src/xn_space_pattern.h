@@ -55,6 +55,8 @@ NSColor* _Nullable XNColorFromHexString(NSString* hex);
 @property(nonatomic, copy) NSString* patternID;
 // 0...1: pattern strength.
 @property(nonatomic) CGFloat patternOpacity;
+// 0...1: Liquid Glass strength, shapes -glassTintColor. Default 0.5.
+@property(nonatomic) CGFloat glassLevel;
 // Re-applies everything; the swap cross-fades when |animated|.
 - (void)setPoints:(NSArray<NSColor*>*)points
         patternID:(NSString*)patternID
@@ -65,8 +67,9 @@ NSColor* _Nullable XNColorFromHexString(NSString* hex);
 @property(nonatomic, readonly) CALayer* patternLayer;  // Nil-contents when none.
 @property(nonatomic, readonly) BOOL hasBackground;
 // The background's average colour (washed like the background, per
-// appearance), translucent: tints glass that floats over the page while the
-// space has a background. Nil without one. Same object until points change.
+// appearance), faint: lightly tints the sidebar / strip Liquid Glass while
+// the space has a background. Nil without one. Same object until points
+// change.
 @property(nonatomic, readonly, nullable) NSColor* glassTintColor;
 @end
 

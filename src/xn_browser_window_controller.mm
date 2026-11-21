@@ -133,6 +133,77 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 }
 @end
 
+// Soft colour pools over the plain backdrop (no space background), where the
+// sidebar and the strip sit: something for their Liquid Glass to blur and
+// refract, like a wallpaper behind a Finder sidebar. Light pastels or deep
+// tones per appearance; never takes clicks.
+@interface XNBackdropWashView : NSView
+@end
+
+@implementation XNBackdropWashView {
+  NSArray<CAGradientLayer*>* _pools;
+}
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.wantsLayer = YES;
+    self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
+    NSMutableArray* pools = [NSMutableArray array];
+    // Top-left (under the sidebar's top), top-right (the strip), bottom-left.
+    const CGPoint centers[3] = {{0.06, 0.96}, {0.82, 1.0}, {0.04, 0.08}};
+    for (int i = 0; i < 3; ++i) {
+      CAGradientLayer* g = [CAGradientLayer layer];
+      g.type = kCAGradientLayerRadial;
+      g.locations = @[ @0, @0.5, @1 ];
+      g.startPoint = centers[i];
+      g.endPoint = CGPointMake(centers[i].x + 0.75, centers[i].y + 0.75);
+      [self.layer addSublayer:g];
+      [pools addObject:g];
+    }
+    _pools = pools;
+    [self applyColors];
+  }
+  return self;
+}
+- (BOOL)isFlipped {
+  return NO;
+}
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+- (void)applyColors {
+  const BOOL dark = XNIsDarkAppearance(self.effectiveAppearance);
+  NSArray<NSColor*>* colors =
+      dark ? @[ XNRGBA(72, 92, 160, 0.42), XNRGBA(122, 74, 128, 0.34),
+                XNRGBA(46, 112, 112, 0.30) ]
+           : @[ XNRGBA(170, 192, 240, 0.55), XNRGBA(232, 186, 216, 0.45),
+                XNRGBA(178, 224, 212, 0.45) ];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  for (NSUInteger i = 0; i < _pools.count; ++i) {
+    NSColor* c = colors[i];
+    _pools[i].colors = @[
+      (id)c.CGColor,
+      (id)[c colorWithAlphaComponent:c.alphaComponent * 0.45].CGColor,
+      (id)[c colorWithAlphaComponent:0].CGColor
+    ];
+  }
+  [CATransaction commit];
+}
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self applyColors];
+}
+- (void)layout {
+  [super layout];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  for (CALayer* l in _pools) {
+    l.frame = self.layer.bounds;
+  }
+  [CATransaction commit];
+}
+@end
+
 // Invisible full-height strip at the window's left edge. Tracking area only;
 // never takes clicks.
 @interface XNPeekHotZoneView : NSView
@@ -416,9 +487,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNBoxView* _tint;
   XNSpaceBackgroundView* _spaceBackground;
   NSString* _spaceBackgroundSpace;  // Space the background was last shown for.
-  // A peeking sidebar being pinned still overlaps the page until the web
-  // contents finish making room: it keeps its glass until then.
-  BOOL _pinSettling;
+  XNBackdropWashView* _wash;
   // Model notifications are merged into one reload per run-loop pass (see
   // -scheduleReload).
   BOOL _reloadPending;
@@ -784,6 +853,12 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   XNPinEdges(tint, backdropParent, NSEdgeInsetsZero);
   _tint = tint;
 
+  // No background: soft colour pools on the tint for the glass to refract.
+  _wash = [[XNBackdropWashView alloc] init];
+  _wash.translatesAutoresizingMaskIntoConstraints = NO;
+  [backdropParent addSubview:_wash];
+  XNPinEdges(_wash, backdropParent, NSEdgeInsetsZero);
+
   const CGFloat radius = self.chromeCornerRadius;
 
   // Sidebar.
@@ -957,6 +1032,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   return _spaceBackground;
 }
 
+- (NSView*)backdropWashView {
+  return _wash;
+}
+
 // Shows the current space's background behind the sidebar and the chrome;
 // cross-fades when the space changes.
 - (void)applySpaceBackground {
@@ -969,29 +1048,24 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                     patternID:show ? space.patternID : @"none"
                patternOpacity:show ? space.patternOpacity : 0
                      animated:spaceChanged];
+  _spaceBackground.glassLevel = show ? space.glassLevel : 0.5;
   if (!self.privateWindow) {
     _tint.hidden = _spaceBackground.hasBackground;
+    _wash.hidden = _spaceBackground.hasBackground;
+    // Arc: the background tints the whole chrome. The sidebar and the strip
+    // stay Liquid Glass over it (blurring and refracting its colours and
+    // pattern), lightly tinted with its average colour. No background: the
+    // plain glass over the wash.
+    _sidebar.glassView.tintColor = _spaceBackground.glassTintColor;
+    _toolbar.glassView.tintColor = _spaceBackground.glassTintColor;
+    // Glass slider: crossfade from Clear (0) to Regular (1) glass.
+    _sidebar.glassView.strength = _spaceBackground.glassLevel;
+    _toolbar.glassView.strength = _spaceBackground.glassLevel;
+    // Blur slider: backdrop blur under the glass (page and background).
+    CGFloat blur = show ? space.panelBlur : 0;
+    _sidebar.glassView.blur = blur;
+    _toolbar.glassView.blur = blur;
   }
-  [self updateSpaceSurfaces];
-}
-
-// Arc: a space background tints the whole chrome. Where the docked sidebar
-// and the strip sit on it, they swap their glass for a translucent scrim so
-// the colours and the pattern show through. Floating over the page (peek,
-// fullscreen) they keep their glass, tinted with the background's average
-// colour. No background: the plain glass, untouched.
-- (void)updateSpaceSurfaces {
-  if (self.privateWindow || !_sidebar) {
-    return;
-  }
-  const BOOL has = _spaceBackground.hasBackground;
-  const BOOL normal = _mode == XNChromeModeNormal;
-  _sidebar.showsSpaceBackground =
-      has && normal && _sidebarVisible && !_peeking && !_pinSettling;
-  _toolbar.showsSpaceBackground = has && normal;
-  NSColor* tint = has ? _spaceBackground.glassTintColor : nil;
-  _sidebar.glassView.tintColor = tint;
-  _toolbar.glassView.tintColor = tint;
 }
 
 - (BOOL)isPrivateWindow {
@@ -1003,6 +1077,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 - (void)applyPrivateStyle {
   _root.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
   _tint.fillColor = XNTheme.privateWindowTint;
+  _wash.hidden = YES;
   _sidebar.glassView.tintColor = XNTheme.privateGlassTint;
   _toolbar.glassView.tintColor = XNTheme.privateGlassTint;
 }
@@ -1393,6 +1468,8 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   NSArray<NSColor*>* originalPoints = space.backgroundPoints;
   NSString* originalPattern = space.patternID;
   CGFloat originalOpacity = space.patternOpacity;
+  CGFloat originalGlass = space.glassLevel;
+  CGFloat originalBlur = space.panelBlur;
   XNCustomizeSpacePanel* panel =
       [[XNCustomizeSpacePanel alloc] initWithSpace:space];
   __weak XNBrowserWindowController* weakSelf = self;
@@ -1403,6 +1480,11 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
                               patternID:patternID
                          patternOpacity:opacity
                                forSpace:space];
+  };
+  panel.onLookChanged = ^(CGFloat glassLevel, CGFloat panelBlur) {
+    [weakSelf.model setGlassLevel:glassLevel
+                        panelBlur:panelBlur
+                         forSpace:space];
   };
   __weak XNCustomizeSpacePanel* weakPanel = panel;
   panel.onDone = ^{
@@ -1419,6 +1501,9 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
                               patternID:originalPattern
                          patternOpacity:originalOpacity
                                forSpace:space];
+    [weakSelf.model setGlassLevel:originalGlass
+                        panelBlur:originalBlur
+                         forSpace:space];
     [weakSelf closeCustomizePanel];
   };
   NSViewController* vc = [[NSViewController alloc] init];
@@ -1558,7 +1643,6 @@ static NSRect ScreenRectOf(NSView* view) {
   _floatToggle.hidden = YES;
   _hotZone.hidden = _sidebarVisible || _peeking ||
                    _mode == XNChromeModeContentFullscreen;
-  [self updateSpaceSurfaces];
 }
 
 // Lines the floating toggle up with the standard traffic lights.
@@ -1617,22 +1701,11 @@ static NSRect ScreenRectOf(NSView* view) {
     _peeking = NO;
     [self updatePointerWatch];
     _sidebarVisible = YES;
-    _pinSettling = YES;
     [self setSidebarShadowShown:NO];
     [self updateChromeForSidebarState];
     [self setSidebarLeading:kInset
                  webLeading:kInset * 2 + kXNSidebarWidth
                    duration:kSidebarToggleDuration];
-    __weak XNBrowserWindowController* weakSelf = self;
-    dispatch_after(
-        dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kSidebarToggleDuration * NSEC_PER_SEC)),
-        dispatch_get_main_queue(), ^{
-          XNBrowserWindowController* strongSelf = weakSelf;
-          if (strongSelf) {
-            strongSelf->_pinSettling = NO;
-            [strongSelf updateSpaceSurfaces];
-          }
-        });
     return;
   }
   _peeking = NO;

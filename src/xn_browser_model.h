@@ -157,6 +157,12 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 @property(nonatomic, copy) NSArray<NSColor*>* backgroundPoints;
 @property(nonatomic, copy) NSString* patternID;
 @property(nonatomic) CGFloat patternOpacity;
+// 0...1: Liquid Glass strength on the sidebar / strip, Clear (0) to Regular
+// (1), default 0.5. Set through -setGlassLevel:panelBlur:forSpace:.
+@property(nonatomic) CGFloat glassLevel;
+// 0...1: backdrop blur under the sidebar / strip glass (blurs the page and
+// the background behind them), default 0 (off). Set with |glassLevel|.
+@property(nonatomic) CGFloat panelBlur;
 @property(nonatomic, readonly) NSMutableArray<XNTab*>* tabs;
 // Number of leading tabs that are pinned.
 @property(nonatomic, readonly) NSInteger pinnedCount;
@@ -175,6 +181,8 @@ NSString* XNSpaceColorNameForIndex(NSInteger index);
 NSArray<NSColor*>* XNCleanBackgroundPoints(NSArray<NSColor*>* points);
 NSString* XNCleanPatternID(NSString* _Nullable patternID);
 CGFloat XNCleanPatternOpacity(CGFloat opacity);
+CGFloat XNCleanGlassLevel(CGFloat level);     // Clamped to 0...1.
+CGFloat XNCleanPanelBlur(CGFloat blur);       // Clamped to 0...1.
 
 // A visited page, recorded on navigation.
 @interface XNHistoryEntry : NSObject
@@ -266,6 +274,11 @@ NSColor* XNFaviconColorForURL(NSString* url);
                   patternID:(NSString*)patternID
              patternOpacity:(CGFloat)opacity
                    forSpace:(XNSpace*)space;
+// Sets |space|'s Liquid Glass strength and panel backdrop blur (each clamped
+// to 0...1). Persisted by Chromium; posts XNBrowserModelDidChangeNotification.
+- (void)setGlassLevel:(CGFloat)glassLevel
+            panelBlur:(CGFloat)panelBlur
+             forSpace:(XNSpace*)space;
 - (void)selectTabAtIndex:(NSInteger)index;
 - (void)selectNextTab;
 - (void)selectPreviousTab;

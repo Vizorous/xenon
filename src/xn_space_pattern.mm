@@ -3,6 +3,8 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 
+#import <QuartzCore/QuartzCore.h>
+
 #include <cmath>
 #include <algorithm>
 #include <cstdint>
@@ -464,6 +466,7 @@ NSColor* XNColorFromHexString(NSString* hex) {
   NSString* _appliedKey;
   NSColor* _glassTint;
   NSString* _glassTintKey;
+  CGFloat _glassLevel;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -471,8 +474,10 @@ NSColor* XNColorFromHexString(NSString* hex) {
     _points = @[];
     _patternID = XNPatternNone;
     _patternOpacity = 0.5;
+    _glassLevel = 0.5;
     self.wantsLayer = YES;
     self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
+    self.layer.masksToBounds = YES;
     _colorLayer = [CALayer layer];
     _patternLayer = [[XNTiledPatternLayer alloc] init];
     [self.layer addSublayer:_colorLayer];
@@ -503,11 +508,27 @@ NSColor* XNColorFromHexString(NSString* hex) {
   return _points.count > 0;
 }
 
+- (CGFloat)glassLevel {
+  return _glassLevel;
+}
+
+- (void)setGlassLevel:(CGFloat)level {
+  _glassLevel = std::min<CGFloat>(1, std::max<CGFloat>(0, level));
+  _glassTintKey = nil;
+}
+
+// Tint alpha: 0.04 (clear) ... 0.16 (default, level 0.5) ... 0.5 (frosted).
+- (CGFloat)glassTintAlpha {
+  return _glassLevel <= 0.5 ? 0.04 + 0.12 * (_glassLevel / 0.5)
+                            : 0.16 + 0.34 * ((_glassLevel - 0.5) / 0.5);
+}
+
 - (NSColor*)glassTintColor {
   if (!_points.count) {
     return nil;
   }
-  NSString* key = [self keyOfPoints];
+  NSString* key =
+      [NSString stringWithFormat:@"%@|%.3f", [self keyOfPoints], _glassLevel];
   if (![key isEqualToString:_glassTintKey]) {
     NSColor* (^average)(BOOL) = ^NSColor*(BOOL dark) {
       CGFloat r = 0, g = 0, b = 0;
@@ -519,7 +540,10 @@ NSColor* XNColorFromHexString(NSString* hex) {
         b += pb;
       }
       const CGFloat n = self->_points.count;
-      return [NSColor colorWithSRGBRed:r / n green:g / n blue:b / n alpha:0.45];
+      return [NSColor colorWithSRGBRed:r / n
+                                 green:g / n
+                                  blue:b / n
+                                 alpha:[self glassTintAlpha]];
     };
     _glassTint = XNDynamicColor(average(NO), average(YES));
     _glassTintKey = key;

@@ -70,10 +70,6 @@ extern const CGFloat kXNSidebarWidth;  // 248
 @property(nonatomic) CGFloat cornerRadius;
 // The glass surface behind the sidebar content (tests).
 @property(nonatomic, readonly) XNGlassView* glassView;
-// YES: the space background shows through: the glass is swapped for the
-// translucent XNTheme.spaceSurfaceFill (the window controller sets it while
-// docked over a space with a background). NO: glass.
-@property(nonatomic) BOOL showsSpaceBackground;
 // Fired when the pointer enters or leaves the sidebar (tracking area).
 @property(nonatomic, copy, nullable) void (^onPointerMoved)(void);
 // Rebuilds rows from the model. Cheap enough for the mock data set.

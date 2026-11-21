@@ -55,6 +55,8 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic, copy) NSArray<NSString*>* backgroundHexes;
 @property(nonatomic, copy) NSString* patternID;
 @property(nonatomic) CGFloat patternOpacity;
+@property(nonatomic) CGFloat glassLevel;      // 0...1, default 0.5.
+@property(nonatomic) CGFloat panelBlur;       // 0...1, default 0.
 @property(nonatomic) BOOL pinnedCollapsed;
 @end
 

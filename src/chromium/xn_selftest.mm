@@ -5405,6 +5405,41 @@ void SavePNGOfView(NSView* v, NSString* path) {
        atomically:YES];
 }
 
+namespace {
+// Glass structure: the effect view is a direct subview. Content is either inside
+// the effect view (plain) or, in strength mode (Clear glass below, Regular above),
+// a direct sibling on top of everything. The backdrop blur view, when present,
+// is a direct subview below all the glass views. Anything else is a stray view.
+BOOL GlassStructureOk(XNGlassView* g) {
+  NSArray<NSView*>* subs = g.subviews;
+  NSUInteger fx = [subs indexOfObject:g.effectView];
+  if (fx == NSNotFound || !g.contentView || ![g.contentView isDescendantOf:g]) {
+    return NO;
+  }
+  BOOL sibling = g.contentView.superview == g;
+  NSUInteger expected = 1 + (g.blurView ? 1 : 0) + (sibling ? 1 : 0);
+  // Strength mode adds one extra (Clear) glass view.
+  BOOL strengthMode = sibling;
+  if (strengthMode) {
+    expected += 1;
+  }
+  if (subs.count != expected) {
+    return NO;
+  }
+  if (sibling && subs.lastObject != g.contentView) {
+    return NO;
+  }
+  if (!sibling && ![g.contentView isDescendantOf:g.effectView]) {
+    return NO;
+  }
+  if (g.blurView && [subs indexOfObject:g.blurView] != 0) {
+    return NO;
+  }
+  return YES;
+}
+
+}  // namespace
+
 void RunCustomize() {
   Env e;
   if (!MakeEnv(&e)) {
@@ -5413,34 +5448,60 @@ void RunCustomize() {
   Note(@"scenario: customize");
   ResetXenon(e);
   XNBrowserWindowController* c = e.c;
-  // The docked sidebar and the strip: a translucent scrim over the space
-  // background (|shows|), or today's untinted glass.
-  auto surfaces = ^bool(bool shows) {
-    bool ok = c.sidebar.showsSpaceBackground == shows &&
-              c.toolbar.showsSpaceBackground == shows;
+  // The sidebar and the strip: real Liquid Glass, shown, with nothing opaque
+  // on or over it, lightly tinted with the space background's average colour
+  // (|tinted|) or untinted; right behind it the space background (with one)
+  // or the backdrop wash (without).
+  auto surfaces = ^bool(bool tinted) {
+    [c.window.contentView.superview layoutSubtreeIfNeeded];
+    Class glassClass = NSClassFromString(@"NSGlassEffectView") ?: NSVisualEffectView.class;
+    NSColor* bgTint = c.spaceBackgroundView.glassTintColor;
+    bool ok = true;
     for (XNGlassView* g in @[ c.sidebar.glassView, c.toolbar.glassView ]) {
-      if (shows) {
+      NSColor* fill = [((XNBoxView*)g.contentView).fillColor
+          colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      ok &= [g.effectView isKindOfClass:glassClass] && !g.effectView.hiddenOrHasHiddenAncestor &&
+            g.effectView.superview == g && g.alphaValue > 0.99 &&
+            GlassStructureOk(g) && (!fill || fill.alphaComponent < 0.01);
+      if (tinted) {
         __block CGFloat light = 1, dark = 1;
         [[NSAppearance appearanceNamed:NSAppearanceNameAqua] performAsCurrentDrawingAppearance:^{
-          light = [g.flatFillColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].alphaComponent;
+          light = [g.tintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].alphaComponent;
         }];
         [[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]
             performAsCurrentDrawingAppearance:^{
-              dark = [g.flatFillColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace]
-                         .alphaComponent;
+              dark = [g.tintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].alphaComponent;
             }];
-        ok &= g.flatFillColor && g.flatFillView && !g.effectView.superview &&
-              g.contentView.superview == g && light < 1 && dark < 1;
+        ok &= bgTint && g.tintColor == bgTint && light <= 0.2 && dark <= 0.2;
       } else {
-        ok &= !g.flatFillColor && !g.flatFillView && !g.effectView.hidden &&
-              g.effectView.superview == g && [g.contentView isDescendantOf:g.effectView] &&
-              !g.tintColor;
+        ok &= !g.tintColor;
       }
     }
+    NSView* shown = tinted ? (NSView*)c.spaceBackgroundView : c.backdropWashView;
+    NSView* other = tinted ? c.backdropWashView : (NSView*)c.spaceBackgroundView;
+    NSRect sb = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
+    ok &= shown.window == c.window && !shown.hiddenOrHasHiddenAncestor && other.hidden &&
+          NSContainsRect([shown convertRect:shown.bounds toView:nil], sb);
     return ok;
   };
+  // The window as the window server composites it (glass included; the
+  // in-process cacheDisplay renders cannot draw glass).
+  auto capture = ^(NSString* path) {
+    NSBitmapImageRep* rep = WindowImage(c.window);
+    BOOL wrote = [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+        writeToFile:path
+         atomically:YES];
+    Note([NSString stringWithFormat:@"glass capture %@: %@ (%ldx%ld, win %ld, occl %d)", path,
+                                    wrote ? @"ok" : @"FAILED", (long)rep.pixelsWide,
+                                    (long)rep.pixelsHigh, (long)c.window.windowNumber,
+                                    (int)(c.window.occlusionState &
+                                          NSWindowOcclusionStateVisible)]);
+  };
+  system("mkdir -p /tmp/xenon-live");
   Check(c.sidebarVisible && !c.spaceBackgroundView.hasBackground && surfaces(false),
-        @"no background: sidebar and strip are the plain glass");
+        @"no background: sidebar and strip are untinted glass over the backdrop wash");
+  Spin(0.5);
+  capture(@"/tmp/xenon-live/helium-window-glass-nobg.png");
   NSArray<NSColor*>* pts = @[
     [NSColor colorWithSRGBRed:0.95 green:0.35 blue:0.45 alpha:1],
     [NSColor colorWithSRGBRed:0.98 green:0.80 blue:0.30 alpha:1],
@@ -5452,44 +5513,28 @@ void RunCustomize() {
                 patternOpacity:0.6
                       forSpace:e.model.currentSpace];
   Spin(0.5);
-  Check(surfaces(true), @"3-point background: sidebar and strip show it through (alpha < 1)");
+  Check(surfaces(true), @"3-point background: right behind the sidebar / strip glass, lightly tinted");
   e.c.sidebar.onCustomizeSpace();
   Spin(1.5);
   XNCustomizeSpacePanel* panel = e.c.customizePanel;
   Check(panel != nil && panel.window != nil, @"customize popover open");
   Check(panel.points.count == 3, @"popover shows 3 gradient points");
-  // Live preview from no background: the popover (anchored in the sidebar)
-  // stays up while the sidebar switches surface.
+  // Live preview: the popover (anchored in the sidebar) stays up while the
+  // background is cleared and set again.
   [e.model setBackgroundPoints:@[]
                      patternID:XNPatternNone
                 patternOpacity:0
                       forSpace:e.model.currentSpace];
   Spin(0.3);
-  Check(surfaces(false), @"background cleared live: plain glass again");
+  Check(surfaces(false), @"background cleared live: untinted glass over the wash");
   [e.model setBackgroundPoints:pts
                      patternID:pat
                 patternOpacity:0.6
                       forSpace:e.model.currentSpace];
   Spin(0.3);
   Check(surfaces(true) && panel.window.visible && e.c.customizePanel == panel,
-        @"background set live: surfaces switch, popover stays open");
-  system("mkdir -p /tmp/xenon-live");
-  NSString* a = [NSString stringWithFormat:
-      @"screencapture -x -o -l %ld /tmp/xenon-live/helium-window.png",
-      (long)e.c.window.windowNumber];
-  int rc = system(a.UTF8String);
-  Note([NSString stringWithFormat:@"capture rc %d win %ld frame %@ vis %d occl %d",
-                                  rc, (long)e.c.window.windowNumber,
-                                  NSStringFromRect(e.c.window.frame),
-                                  e.c.window.visible,
-                                  (int)(e.c.window.occlusionState &
-                                        NSWindowOcclusionStateVisible)]);
-  if (panel.window) {
-    NSString* b = [NSString stringWithFormat:
-        @"screencapture -x -o -l %ld /tmp/xenon-live/helium-popover.png",
-        (long)panel.window.windowNumber];
-    system(b.UTF8String);
-  }
+        @"background set live: glass over it, popover stays open");
+  capture(@"/tmp/xenon-live/helium-window-glass.png");
   SavePNGOfView(e.c.window.contentView.superview,
                 @"/tmp/xenon-live/helium-window-render.png");
   if (panel.window) {
@@ -5500,16 +5545,48 @@ void RunCustomize() {
     panel.onDone();
   }
   Spin(0.3);
-  // Light + dark renders (the scrim is a plain layer, so cacheDisplay shows
-  // it; glass would not be drawn).
+  // Blur slider: a backdrop blur (within-window NSVisualEffectView faded in
+  // to alpha = blur) under the sidebar / strip glass; removed again at 0.
+  // Captured over Clear glass (level 0), where the background shows most.
+  XNSpace* space = e.model.currentSpace;
+  CGFloat glass = space.glassLevel;
+  Check(!c.sidebar.glassView.blurView && !c.toolbar.glassView.blurView,
+        @"panel blur 0 (default): no backdrop blur view");
+  [e.model setGlassLevel:0 panelBlur:0 forSpace:space];
+  Spin(0.8);
+  capture(@"/tmp/xenon-live/helium-window-blur0.png");
+  [e.model setGlassLevel:0 panelBlur:1 forSpace:space];
+  Spin(0.8);
+  NSView* sideBlur = c.sidebar.glassView.blurView;
+  NSArray<NSView*>* stack = c.sidebar.glassView.subviews;
+  Check(space.panelBlur > 0.99 && sideBlur && c.toolbar.glassView.blurView &&
+            [sideBlur isKindOfClass:NSVisualEffectView.class] &&
+            sideBlur.alphaValue > 0.99 && stack.firstObject == sideBlur &&
+            stack.lastObject == c.sidebar.glassView.contentView,
+        @"panel blur 1: backdrop blur under the sidebar / strip glass, content above");
+  capture(@"/tmp/xenon-live/helium-window-blur1.png");
+  [e.model setGlassLevel:0 panelBlur:0.5 forSpace:space];
+  Spin(0.3);
+  CGFloat half = c.sidebar.glassView.blurView.alphaValue;
+  Check(half > 0.49 && half < 0.51, @"panel blur 0.5: blur half faded in");
   XNApplyAppearance(XNAppearanceChoiceLight);
-  Spin(0.5);
-  SavePNGOfView(e.c.window.contentView.superview,
-                @"/tmp/xenon-live/helium-window-render-light.png");
+  [e.model setGlassLevel:0 panelBlur:1 forSpace:space];
+  Spin(0.8);
+  capture(@"/tmp/xenon-live/helium-window-blur1-light.png");
+  [e.model setGlassLevel:0 panelBlur:0 forSpace:space];
+  Spin(0.8);
+  capture(@"/tmp/xenon-live/helium-window-blur0-light.png");
+  [e.model setGlassLevel:glass panelBlur:0 forSpace:space];
+  Spin(0.3);
+  Check(!c.sidebar.glassView.blurView && !c.toolbar.glassView.blurView,
+        @"panel blur back to 0: blur view removed");
+  XNApplyAppearance(XNAppearanceChoiceLight);
+  Spin(0.8);
+  capture(@"/tmp/xenon-live/helium-window-glass-light.png");
   XNApplyAppearance(XNAppearanceChoiceDark);
-  Spin(0.5);
-  SavePNGOfView(e.c.window.contentView.superview,
-                @"/tmp/xenon-live/helium-window-render-dark.png");
+  Spin(0.8);
+  capture(@"/tmp/xenon-live/helium-window-glass-dark.png");
+  Check(surfaces(true), @"dark: still lightly tinted glass over the background");
   XNApplyAppearance(XNAppearanceChoiceSystem);
   Spin(0.3);
   [e.model setBackgroundPoints:@[]
@@ -5517,7 +5594,7 @@ void RunCustomize() {
                 patternOpacity:0
                       forSpace:e.model.currentSpace];
   Spin(0.3);
-  Check(surfaces(false), @"background removed: original glass look back");
+  Check(surfaces(false), @"background removed: untinted glass over the wash again");
   ResetXenon(e);
 }
 

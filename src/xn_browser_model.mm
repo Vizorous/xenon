@@ -162,6 +162,14 @@ CGFloat XNCleanPatternOpacity(CGFloat opacity) {
   return std::min<CGFloat>(1, std::max<CGFloat>(0, opacity));
 }
 
+CGFloat XNCleanGlassLevel(CGFloat level) {
+  return std::min<CGFloat>(1, std::max<CGFloat>(0, level));
+}
+
+CGFloat XNCleanPanelBlur(CGFloat blur) {
+  return std::min<CGFloat>(1, std::max<CGFloat>(0, blur));
+}
+
 NSString* XNSpaceColorNameForIndex(NSInteger index) {
   if (index < 1 || index > XNSpaceColorCount()) {
     return @"None";
@@ -278,6 +286,7 @@ NSColor* XNFaviconColorForURL(NSString* url) {
     _backgroundPoints = @[];
     _patternID = @"none";
     _patternOpacity = 0.5;
+    _glassLevel = 0.5;
   }
   return self;
 }
@@ -666,6 +675,17 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   space.backgroundPoints = XNCleanBackgroundPoints(points);
   space.patternID = XNCleanPatternID(patternID);
   space.patternOpacity = XNCleanPatternOpacity(opacity);
+  [self notify];
+}
+
+- (void)setGlassLevel:(CGFloat)glassLevel
+            panelBlur:(CGFloat)panelBlur
+             forSpace:(XNSpace*)space {
+  if (![_spaces containsObject:space] || _privateWindow) {
+    return;
+  }
+  space.glassLevel = XNCleanGlassLevel(glassLevel);
+  space.panelBlur = XNCleanPanelBlur(panelBlur);
   [self notify];
 }
 
