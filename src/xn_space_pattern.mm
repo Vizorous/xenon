@@ -473,8 +473,8 @@ NSColor* XNColorFromHexString(NSString* hex) {
   if ((self = [super initWithFrame:frame])) {
     _points = @[];
     _patternID = XNPatternNone;
-    _patternOpacity = 0.5;
-    _glassLevel = 0.5;
+    _patternOpacity = 0.75;
+    _glassLevel = 0.75;
     self.wantsLayer = YES;
     self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
     self.layer.masksToBounds = YES;
@@ -517,10 +517,10 @@ NSColor* XNColorFromHexString(NSString* hex) {
   _glassTintKey = nil;
 }
 
-// Tint alpha: 0.04 (clear) ... 0.16 (default, level 0.5) ... 0.5 (frosted).
+// Tint alpha: 0.04 (clear) ... 0.16 (default, level 0.75) ... 0.5 (frosted).
 - (CGFloat)glassTintAlpha {
-  return _glassLevel <= 0.5 ? 0.04 + 0.12 * (_glassLevel / 0.5)
-                            : 0.16 + 0.34 * ((_glassLevel - 0.5) / 0.5);
+  return _glassLevel <= 0.75 ? 0.04 + 0.12 * (_glassLevel / 0.75)
+                             : 0.16 + 0.34 * ((_glassLevel - 0.75) / 0.25);
 }
 
 - (NSColor*)glassTintColor {

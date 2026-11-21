@@ -5550,8 +5550,9 @@ void RunCustomize() {
   // Captured over Clear glass (level 0), where the background shows most.
   XNSpace* space = e.model.currentSpace;
   CGFloat glass = space.glassLevel;
-  Check(!c.sidebar.glassView.blurView && !c.toolbar.glassView.blurView,
-        @"panel blur 0 (default): no backdrop blur view");
+  Check(std::fabs(space.panelBlur - 0.75) < 1e-6 &&
+            std::fabs(space.glassLevel - 0.75) < 1e-6,
+        @"customize defaults: glass and blur 0.75");
   [e.model setGlassLevel:0 panelBlur:0 forSpace:space];
   Spin(0.8);
   capture(@"/tmp/xenon-live/helium-window-blur0.png");

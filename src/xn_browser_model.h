@@ -153,15 +153,15 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 @property(nonatomic, copy) NSString* emoji;
 // Window background: 0 (none), 1 (flat), 2 (diagonal gradient) or 3 (mesh
 // blend) sRGB colours, an XNSpacePattern id ("none" default) and the pattern
-// strength 0...1. Set through -setBackgroundPoints:... so views refresh.
+// strength 0...1 (default 0.75). Set through -setBackgroundPoints:... so views refresh.
 @property(nonatomic, copy) NSArray<NSColor*>* backgroundPoints;
 @property(nonatomic, copy) NSString* patternID;
 @property(nonatomic) CGFloat patternOpacity;
 // 0...1: Liquid Glass strength on the sidebar / strip, Clear (0) to Regular
-// (1), default 0.5. Set through -setGlassLevel:panelBlur:forSpace:.
+// (1), default 0.75. Set through -setGlassLevel:panelBlur:forSpace:.
 @property(nonatomic) CGFloat glassLevel;
 // 0...1: backdrop blur under the sidebar / strip glass (blurs the page and
-// the background behind them), default 0 (off). Set with |glassLevel|.
+// the background behind them), default 0.75. Set with |glassLevel|.
 @property(nonatomic) CGFloat panelBlur;
 @property(nonatomic, readonly) NSMutableArray<XNTab*>* tabs;
 // Number of leading tabs that are pinned.

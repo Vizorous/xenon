@@ -43,6 +43,27 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)anchorBelowRect:(NSRect)anchorRect;
 @end
 
+// Rounded, translucent single-line field (no opaque dark fill): a faint
+// label-colour wash with a hairline border that turns accent when editing.
+@interface XNGlassTextField : NSTextField
+@property(nonatomic, readonly) BOOL focused;
+@end
+
+// Emoji choice button: shows the current emoji; a click opens an NSPopover
+// grid of emoji. There is no free-text entry.
+@interface XNEmojiPickerButton : NSButton
++ (NSArray<NSString*>*)emojiChoices;
+@property(nonatomic, copy) NSString* emoji;
+// Called after the user picks an emoji.
+@property(nonatomic, copy, nullable) void (^onChange)(NSString* emoji);
+@property(nonatomic, readonly, nullable) NSPopover* pickerPopover;
+// One button per choice, in |emojiChoices| order (builds the grid lazily).
+@property(nonatomic, readonly) NSArray<NSButton*>* pickerButtons;
+- (void)showPicker;
+// What a click on a grid button does: set |emoji|, close, notify.
+- (void)selectEmoji:(NSString*)emoji;
+@end
+
 // Accessory view of the "New Space" alert: a 220pt name field and a compact
 // emoji field, laid out with plain frames (a stack view without a width
 // constraint collapsed the name field to ~20pt). Factored out of the modal so
@@ -51,11 +72,14 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithDefaultEmoji:(NSString*)defaultEmoji
                    placeholderName:(NSString*)placeholder;
 @property(nonatomic, readonly) NSTextField* nameField;
-@property(nonatomic, readonly) NSTextField* emojiField;
+@property(nonatomic, readonly) XNEmojiPickerButton* emojiButton;
 // Typed name, or the placeholder when empty.
 @property(nonatomic, readonly) NSString* resolvedName;
-// First grapheme cluster of the emoji field, or the default when empty.
+// The emoji chosen in the picker (the default until one is picked).
 @property(nonatomic, readonly) NSString* resolvedEmoji;
+// Installs the form as |alert|'s accessory view, makes the name field the
+// initial first responder and lays the alert out.
+- (void)installInAlert:(NSAlert*)alert;
 @end
 
 // Colour disc: white in the centre, saturated hues around it (angle = hue),
@@ -82,7 +106,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface XNCustomizeSpacePanel : NSView
 - (instancetype)initWithSpace:(XNSpace*)space;
 @property(nonatomic, readonly) NSTextField* nameField;
-@property(nonatomic, readonly) NSTextField* emojiField;
+@property(nonatomic, readonly) XNEmojiPickerButton* emojiButton;
 @property(nonatomic, readonly) XNColorDiscView* disc;
 @property(nonatomic, readonly) NSArray<NSButton*>* pointButtons;  // Per point.
 @property(nonatomic, readonly) NSButton* addPointButton;

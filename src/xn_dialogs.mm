@@ -262,28 +262,271 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
 
 #pragma mark - XNControlsGalleryWindowController
 
-@implementation XNNewSpaceForm {
-  NSString* _defaultEmoji;
+#pragma mark Glass field + emoji picker
+
+namespace {
+
+// Translucent field chrome shared by the name field and the emoji button.
+void ApplyFieldChrome(NSView* v, BOOL focused) {
+  [v.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    v.layer.backgroundColor =
+        [NSColor.labelColor colorWithAlphaComponent:0.07].CGColor;
+    v.layer.borderColor =
+        (focused ? NSColor.controlAccentColor
+                 : [NSColor.labelColor colorWithAlphaComponent:0.16])
+            .CGColor;
+    v.layer.borderWidth = focused ? 1.5 : 0.5;
+  }];
+  v.layer.cornerRadius = 9;
 }
+
+}  // namespace
+
+// Text cell with horizontal padding and vertical centring, since the field
+// has no bezel to provide either.
+@interface XNGlassTextFieldCell : NSTextFieldCell
+@end
+
+@implementation XNGlassTextFieldCell
+- (NSRect)paddedRect:(NSRect)r {
+  NSRect inset = NSInsetRect(r, 9, 0);
+  CGFloat h = [self cellSizeForBounds:r].height;
+  if (h < inset.size.height) {
+    inset.origin.y += floor((inset.size.height - h) / 2);
+    inset.size.height = h;
+  }
+  return inset;
+}
+- (NSRect)drawingRectForBounds:(NSRect)r {
+  return [self paddedRect:[super drawingRectForBounds:r]];
+}
+- (void)editWithFrame:(NSRect)r inView:(NSView*)v editor:(NSText*)t
+             delegate:(id)d event:(NSEvent*)e {
+  [super editWithFrame:[self paddedRect:r] inView:v editor:t delegate:d event:e];
+}
+- (void)selectWithFrame:(NSRect)r inView:(NSView*)v editor:(NSText*)t
+               delegate:(id)d start:(NSInteger)s length:(NSInteger)l {
+  [super selectWithFrame:[self paddedRect:r] inView:v editor:t delegate:d
+                   start:s length:l];
+}
+@end
+
+@implementation XNGlassTextField {
+  BOOL _focused;
+}
+
++ (Class)cellClass {
+  return [XNGlassTextFieldCell class];
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.bezeled = NO;
+    self.bordered = NO;
+    self.drawsBackground = NO;
+    self.focusRingType = NSFocusRingTypeNone;
+    self.font = [XNTheme fontOfSize:13 weight:NSFontWeightRegular];
+    self.wantsLayer = YES;
+    ApplyFieldChrome(self, NO);
+  }
+  return self;
+}
+
+- (BOOL)focused {
+  return _focused;
+}
+
+- (BOOL)becomeFirstResponder {
+  BOOL ok = [super becomeFirstResponder];
+  if (ok) {
+    _focused = YES;
+    ApplyFieldChrome(self, YES);
+  }
+  return ok;
+}
+
+- (void)textDidEndEditing:(NSNotification*)n {
+  [super textDidEndEditing:n];
+  _focused = NO;
+  ApplyFieldChrome(self, NO);
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  ApplyFieldChrome(self, _focused);
+}
+
+@end
+
+@implementation XNEmojiPickerButton {
+  NSString* _emoji;
+  NSPopover* _popover;
+  NSArray<NSButton*>* _gridButtons;
+  NSView* _grid;
+}
+
++ (NSArray<NSString*>*)emojiChoices {
+  static NSArray<NSString*>* choices;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    choices = @[
+      @"🚀", @"🎨", @"📚", @"🎧", @"🌱", @"🧪", @"🎮", @"☕️",
+      @"✈️", @"🔥", @"💼", @"🏠", @"💡", @"🎬", @"🎵", @"📷",
+      @"🛒", @"💻", @"📝", @"🧠", @"⚡️", @"🌍", @"🌙", @"☀️",
+      @"⭐️", @"❤️", @"🍕", @"🍎", @"🐱", @"🐶", @"🦊", @"🐼",
+      @"🏀", @"⚽️", @"🎯", @"🧩", @"🔧", @"🧭", @"📈", @"💰",
+      @"🎓", @"🏔️", @"🌊", @"🌸", @"🎁", @"🔒", @"🧳", @"🛠️",
+    ];
+  });
+  return choices;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.bordered = NO;
+    self.bezelStyle = NSBezelStyleRegularSquare;
+    self.title = @"";
+    self.wantsLayer = YES;
+    self.focusRingType = NSFocusRingTypeNone;
+    self.toolTip = @"Choose emoji";
+    self.accessibilityLabel = @"Space emoji";
+    self.target = self;
+    self.action = @selector(showPicker);
+    _emoji = @"🚀";
+    [self updateTitle];
+    ApplyFieldChrome(self, NO);
+  }
+  return self;
+}
+
+- (NSString*)emoji {
+  return _emoji;
+}
+
+- (void)setEmoji:(NSString*)emoji {
+  if (!emoji.length) {
+    return;
+  }
+  _emoji = [[emoji substringWithRange:[emoji rangeOfComposedCharacterSequenceAtIndex:0]]
+      copy];
+  [self updateTitle];
+}
+
+- (void)updateTitle {
+  NSMutableParagraphStyle* para = [[NSMutableParagraphStyle alloc] init];
+  para.alignment = NSTextAlignmentCenter;
+  self.attributedTitle = [[NSAttributedString alloc]
+      initWithString:_emoji
+          attributes:@{
+            NSFontAttributeName : [NSFont systemFontOfSize:18],
+            NSParagraphStyleAttributeName : para,
+          }];
+  self.accessibilityValue = _emoji;
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  ApplyFieldChrome(self, _popover.shown);
+}
+
+- (NSPopover*)pickerPopover {
+  return _popover;
+}
+
+- (void)buildGrid {
+  if (_grid) {
+    return;
+  }
+  NSArray<NSString*>* choices = [XNEmojiPickerButton emojiChoices];
+  constexpr NSInteger kCols = 8;
+  constexpr CGFloat kCell = 34, kPad = 10;
+  NSInteger rows = ((NSInteger)choices.count + kCols - 1) / kCols;
+  _grid = [[NSView alloc]
+      initWithFrame:NSMakeRect(0, 0, kCols * kCell + 2 * kPad,
+                               rows * kCell + 2 * kPad)];
+  NSMutableArray<NSButton*>* buttons = [NSMutableArray array];
+  for (NSInteger i = 0; i < (NSInteger)choices.count; ++i) {
+    NSInteger col = i % kCols, row = i / kCols;
+    NSButton* b = [[NSButton alloc]
+        initWithFrame:NSMakeRect(kPad + col * kCell,
+                                 _grid.frame.size.height - kPad - (row + 1) * kCell,
+                                 kCell, kCell)];
+    b.bordered = NO;
+    b.title = choices[i];
+    b.font = [NSFont systemFontOfSize:22];
+    b.tag = i;
+    b.target = self;
+    b.action = @selector(gridButtonClicked:);
+    b.accessibilityLabel = choices[i];
+    b.wantsLayer = YES;
+    b.layer.cornerRadius = 8;
+    [_grid addSubview:b];
+    [buttons addObject:b];
+  }
+  _gridButtons = buttons;
+}
+
+- (NSArray<NSButton*>*)pickerButtons {
+  [self buildGrid];
+  return _gridButtons;
+}
+
+- (void)gridButtonClicked:(NSButton*)sender {
+  [self selectEmoji:[XNEmojiPickerButton emojiChoices][sender.tag]];
+}
+
+- (void)showPicker {
+  if (_popover.shown) {
+    [_popover close];
+    return;
+  }
+  [self buildGrid];
+  NSViewController* vc = [[NSViewController alloc] init];
+  vc.view = _grid;
+  _popover = [[NSPopover alloc] init];
+  _popover.behavior = NSPopoverBehaviorTransient;
+  _popover.contentViewController = vc;
+  _popover.contentSize = _grid.frame.size;
+  _popover.appearance = self.effectiveAppearance;
+  [_popover showRelativeToRect:self.bounds
+                        ofView:self
+                 preferredEdge:NSRectEdgeMaxY];
+  ApplyFieldChrome(self, YES);
+}
+
+- (void)selectEmoji:(NSString*)emoji {
+  self.emoji = emoji;
+  [_popover close];
+  ApplyFieldChrome(self, NO);
+  if (_onChange) {
+    _onChange(_emoji);
+  }
+}
+
+@end
+
+#pragma mark - XNNewSpaceForm
+
+@implementation XNNewSpaceForm
 
 - (instancetype)initWithDefaultEmoji:(NSString*)defaultEmoji
                    placeholderName:(NSString*)placeholder {
-  constexpr CGFloat kNameWidth = 220, kEmojiWidth = 48, kGap = 8, kHeight = 24;
+  constexpr CGFloat kNameWidth = 220, kEmojiWidth = 44, kGap = 8, kHeight = 28;
   self = [super initWithFrame:NSMakeRect(0, 0, kNameWidth + kGap + kEmojiWidth,
                                          kHeight)];
   if (self) {
-    _defaultEmoji = [defaultEmoji copy];
-    _nameField = [NSTextField textFieldWithString:@""];
+    _nameField = [[XNGlassTextField alloc]
+        initWithFrame:NSMakeRect(0, 0, kNameWidth, kHeight)];
     _nameField.placeholderString = placeholder;
-    _nameField.frame = NSMakeRect(0, 0, kNameWidth, kHeight);
-    _emojiField = [NSTextField textFieldWithString:defaultEmoji];
-    _emojiField.alignment = NSTextAlignmentCenter;
-    _emojiField.font = [NSFont systemFontOfSize:16];
-    _emojiField.toolTip = @"Emoji";
-    _emojiField.frame =
-        NSMakeRect(kNameWidth + kGap, 0, kEmojiWidth, kHeight);
+    _nameField.accessibilityLabel = @"Space name";
+    _emojiButton = [[XNEmojiPickerButton alloc]
+        initWithFrame:NSMakeRect(kNameWidth + kGap, 0, kEmojiWidth, kHeight)];
+    _emojiButton.emoji = defaultEmoji;
+    _nameField.nextKeyView = _emojiButton;
     [self addSubview:_nameField];
-    [self addSubview:_emojiField];
+    [self addSubview:_emojiButton];
   }
   return self;
 }
@@ -294,11 +537,14 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
 }
 
 - (NSString*)resolvedEmoji {
-  NSString* s = _emojiField.stringValue;
-  if (!s.length) {
-    return _defaultEmoji;
-  }
-  return [s substringWithRange:[s rangeOfComposedCharacterSequenceAtIndex:0]];
+  return _emojiButton.emoji;
+}
+
+- (void)installInAlert:(NSAlert*)alert {
+  alert.accessoryView = self;
+  alert.window.initialFirstResponder = _nameField;
+  [alert layout];
+  [self layoutSubtreeIfNeeded];
 }
 
 @end
@@ -614,9 +860,8 @@ constexpr NSInteger kMaxPoints = 3;
 }  // namespace
 
 @implementation XNCustomizeSpacePanel {
-  NSString* _defaultEmoji;
   NSTextField* _nameField;
-  NSTextField* _emojiField;
+  XNEmojiPickerButton* _emojiButton;
   XNColorDiscView* _disc;
   NSMutableArray<NSButton*>* _pointButtons;
   NSButton* _addButton;
@@ -636,7 +881,6 @@ constexpr NSInteger kMaxPoints = 3;
   if (!self) {
     return nil;
   }
-  _defaultEmoji = [space.emoji copy];
   _patternID = [XNSpacePattern isValidPatternID:space.patternID]
                    ? [space.patternID copy]
                    : @"none";
@@ -644,18 +888,16 @@ constexpr NSInteger kMaxPoints = 3;
   CGFloat contentWidth = kPanelWidth - 2 * kPanelPad;
   CGFloat y = kPanelPad;
 
-  _nameField = [NSTextField textFieldWithString:space.name];
-  _nameField.frame = NSMakeRect(kPanelPad, y, contentWidth - 56, 24);
+  _nameField = [[XNGlassTextField alloc]
+      initWithFrame:NSMakeRect(kPanelPad, y, contentWidth - 52, 28)];
+  _nameField.stringValue = space.name;
   _nameField.accessibilityLabel = @"Space name";
-  _emojiField = [NSTextField textFieldWithString:space.emoji];
-  _emojiField.alignment = NSTextAlignmentCenter;
-  _emojiField.font = [NSFont systemFontOfSize:16];
-  _emojiField.toolTip = @"Emoji";
-  _emojiField.accessibilityLabel = @"Space emoji";
-  _emojiField.frame = NSMakeRect(kPanelPad + contentWidth - 48, y, 48, 24);
+  _emojiButton = [[XNEmojiPickerButton alloc]
+      initWithFrame:NSMakeRect(kPanelPad + contentWidth - 44, y, 44, 28)];
+  _emojiButton.emoji = space.emoji;
   [self addSubview:_nameField];
-  [self addSubview:_emojiField];
-  y += 24 + 12;
+  [self addSubview:_emojiButton];
+  y += 28 + 12;
 
   _disc = [[XNColorDiscView alloc]
       initWithFrame:NSMakeRect(kPanelPad, y, contentWidth, contentWidth)];
@@ -795,7 +1037,7 @@ constexpr NSInteger kMaxPoints = 3;
 }
 
 - (NSTextField*)nameField { return _nameField; }
-- (NSTextField*)emojiField { return _emojiField; }
+- (XNEmojiPickerButton*)emojiButton { return _emojiButton; }
 - (XNColorDiscView*)disc { return _disc; }
 - (NSArray<NSButton*>*)pointButtons { return _pointButtons; }
 - (NSButton*)addPointButton { return _addButton; }
@@ -816,11 +1058,7 @@ constexpr NSInteger kMaxPoints = 3;
 }
 
 - (NSString*)resolvedEmoji {
-  NSString* s = _emojiField.stringValue;
-  if (!s.length) {
-    return _defaultEmoji;
-  }
-  return [s substringWithRange:[s rangeOfComposedCharacterSequenceAtIndex:0]];
+  return _emojiButton.emoji;
 }
 
 - (void)refreshControls {
@@ -907,7 +1145,7 @@ constexpr NSInteger kMaxPoints = 3;
   }
   _patternID = ids[index];
   if (![_patternID isEqualToString:@"none"] && _slider.doubleValue < 0.05) {
-    _slider.doubleValue = 0.5;
+    _slider.doubleValue = XNSliderDefaultValue;
   }
   [self refreshControls];
   [self notify];
@@ -1010,7 +1248,7 @@ constexpr NSInteger kMaxPoints = 3;
     field, invalid, XNCreateCombobox(@[ @"English", @"Deutsch", @"日本語" ], 0)
   ], 20);
 
-  NSSlider* slider = XNCreateSlider(0.5);
+  NSSlider* slider = XNCreateSlider(0.75);
   [slider.widthAnchor constraintEqualToConstant:178].active = YES;
   NSProgressIndicator* bar = XNCreateProgressBar(0.6);
   [bar.widthAnchor constraintEqualToConstant:200].active = YES;

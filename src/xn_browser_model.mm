@@ -285,8 +285,9 @@ NSColor* XNFaviconColorForURL(NSString* url) {
     _emoji = @"✨";
     _backgroundPoints = @[];
     _patternID = @"none";
-    _patternOpacity = 0.5;
-    _glassLevel = 0.5;
+    _patternOpacity = 0.75;
+    _glassLevel = 0.75;
+    _panelBlur = 0.75;
   }
   return self;
 }

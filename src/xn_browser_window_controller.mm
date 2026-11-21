@@ -1048,7 +1048,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                     patternID:show ? space.patternID : @"none"
                patternOpacity:show ? space.patternOpacity : 0
                      animated:spaceChanged];
-  _spaceBackground.glassLevel = show ? space.glassLevel : 0.5;
+  _spaceBackground.glassLevel = show ? space.glassLevel : 0.75;
   if (!self.privateWindow) {
     _tint.hidden = _spaceBackground.hasBackground;
     _wash.hidden = _spaceBackground.hasBackground;
@@ -1345,8 +1345,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
       initWithDefaultEmoji:defaultEmoji
            placeholderName:[NSString stringWithFormat:@"Space %lu",
                                                       _model.spaces.count + 1]];
-  alert.accessoryView = form;
-  alert.window.initialFirstResponder = form.nameField;
+  [form installInAlert:alert];
   __weak XNBrowserWindowController* weakSelf = self;
   [alert beginSheetModalForWindow:self.window
                 completionHandler:^(NSModalResponse response) {
@@ -1357,6 +1356,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
                                 emoji:form.resolvedEmoji];
                   [weakSelf.toolbar.omnibox beginEditing];
                 }];
+  [alert.window makeFirstResponder:form.nameField];
 }
 
 - (void)closeTab:(id)sender {

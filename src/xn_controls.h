@@ -50,7 +50,13 @@ NSButton* XNCreateRadioButton(NSString* title,
 NSSwitch* XNCreateToggle(BOOL on, id _Nullable target, SEL _Nullable action);
 NSPopUpButton* XNCreateCombobox(NSArray<NSString*>* items,
                                 NSInteger selectedIndex);
-NSSlider* XNCreateSlider(double value);  // 0...1
+// Every 0...1 slider defaults to, and has a tick-marked detent at, 0.75:
+// dragging within XNSliderSnapRange of it snaps to it.
+constexpr double XNSliderDefaultValue = 0.75;
+constexpr double XNSliderSnapRange = 0.03;
+// |value| snapped to the detent when within XNSliderSnapRange of it.
+double XNSliderSnappedValue(double value);
+NSSlider* XNCreateSlider(double value);  // 0...1, detent at 0.75
 NSProgressIndicator* XNCreateProgressBar(double fraction);  // 0...1
 NSProgressIndicator* XNCreateThrobber(void);
 NSBox* XNCreateSeparator(void);

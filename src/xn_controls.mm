@@ -98,8 +98,55 @@ NSPopUpButton* XNCreateCombobox(NSArray<NSString*>* items,
   return popup;
 }
 
+double XNSliderSnappedValue(double value) {
+  return fabs(value - XNSliderDefaultValue) <= XNSliderSnapRange
+             ? XNSliderDefaultValue
+             : value;
+}
+
+// Slider cell with one tick mark, at 0.75, that the knob snaps to.
+@interface XNDetentSliderCell : NSSliderCell
+@end
+
+@implementation XNDetentSliderCell
+- (NSInteger)numberOfTickMarks {
+  return 1;
+}
+- (double)tickMarkValueAtIndex:(NSInteger)index {
+  return XNSliderDefaultValue;
+}
+- (NSRect)rectOfTickMarkAtIndex:(NSInteger)index {
+  NSRect track = [self trackRect];
+  CGFloat knob = [self knobThickness];
+  CGFloat x = NSMinX(track) + knob / 2 +
+              XNSliderDefaultValue * (NSWidth(track) - knob);
+  return NSMakeRect(x - 1, NSMinY(track), 2, NSHeight(track));
+}
+- (BOOL)continueTracking:(NSPoint)lastPoint
+                      at:(NSPoint)currentPoint
+                  inView:(NSView*)controlView {
+  BOOL more = [super continueTracking:lastPoint
+                                   at:currentPoint
+                               inView:controlView];
+  double snapped = XNSliderSnappedValue(self.doubleValue);
+  if (snapped != self.doubleValue) {
+    self.doubleValue = snapped;
+  }
+  return more;
+}
+@end
+
+@interface XNDetentSlider : NSSlider
+@end
+
+@implementation XNDetentSlider
++ (Class)cellClass {
+  return [XNDetentSliderCell class];
+}
+@end
+
 NSSlider* XNCreateSlider(double value) {
-  NSSlider* slider = [NSSlider sliderWithValue:value
+  NSSlider* slider = [XNDetentSlider sliderWithValue:value
                                       minValue:0
                                       maxValue:1
                                         target:nil

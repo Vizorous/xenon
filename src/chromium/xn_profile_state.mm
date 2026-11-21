@@ -93,8 +93,9 @@ NSDate* GetDate(const base::DictValue& d, const char* key) {
   if ((self = [super init])) {
     _backgroundHexes = @[];
     _patternID = @"none";
-    _patternOpacity = 0.5;
-    _glassLevel = 0.5;
+    _patternOpacity = 0.75;
+    _glassLevel = 0.75;
+    _panelBlur = 0.75;
   }
   return self;
 }
@@ -580,13 +581,13 @@ const char kStateUserDataKey[] = "XenonProfileState";
         space.backgroundHexes = hexes;
         space.patternID = XNCleanPatternID(NS(d->FindString("bg_pattern")));
         space.patternOpacity = XNCleanPatternOpacity(
-            d->FindDouble("bg_pattern_opacity").value_or(0.5));
+            d->FindDouble("bg_pattern_opacity").value_or(0.75));
         space.glassLevel =
-            XNCleanGlassLevel(d->FindDouble("glass_level").value_or(0.5));
+            XNCleanGlassLevel(d->FindDouble("glass_level").value_or(0.75));
         // "panel_blur", not the retired "bg_blur" (which blurred the
         // background itself and stays ignored).
         space.panelBlur =
-            XNCleanPanelBlur(d->FindDouble("panel_blur").value_or(0));
+            XNCleanPanelBlur(d->FindDouble("panel_blur").value_or(0.75));
         space.pinnedCollapsed = d->FindBool("pinned_collapsed").value_or(false);
         [spaces addObject:space];
         maxID = std::max(maxID, space.identifier);

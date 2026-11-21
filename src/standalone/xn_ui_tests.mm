@@ -22,6 +22,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_find_bar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
@@ -780,6 +781,7 @@ void TestCommandBar(void) {
 }
 
 void TestNewSpaceForm(void) {
+  Note(@"scenario: new space form");
   XNNewSpaceForm* form = [[XNNewSpaceForm alloc] initWithDefaultEmoji:@"🚀"
                                                       placeholderName:@"Space 2"];
   // Lay it out inside a real NSAlert, as newSpace: does.
@@ -787,29 +789,92 @@ void TestNewSpaceForm(void) {
   alert.messageText = @"New Space";
   [alert addButtonWithTitle:@"Create"];
   [alert addButtonWithTitle:@"Cancel"];
-  alert.accessoryView = form;
-  [alert layout];
-  [form layoutSubtreeIfNeeded];
+  [form installInAlert:alert];
   Check(NSWidth(form.nameField.frame) >= 200,
         [NSString stringWithFormat:@"new space: name field >=200pt (%.0f)",
                                    NSWidth(form.nameField.frame)]);
-  Check(NSWidth(form.emojiField.frame) >= 32 &&
-            NSWidth(form.emojiField.frame) <= 64,
-        @"new space: emoji field compact");
-  Check(NSMaxX(form.emojiField.frame) <= NSWidth(form.bounds) + 0.5 &&
-            NSMinX(form.emojiField.frame) >= NSMaxX(form.nameField.frame),
+  Check(form.nameField.window == alert.window && !form.nameField.hidden &&
+            NSHeight(form.nameField.frame) >= 24,
+        @"new space: name field is visible in the alert");
+  Check(alert.window.initialFirstResponder == form.nameField,
+        @"new space: name field is the initial first responder");
+  Check([form.nameField isKindOfClass:XNGlassTextField.class] &&
+            !form.nameField.drawsBackground && form.nameField.layer.cornerRadius >= 8,
+        @"new space: name field is rounded and drawn translucent (no opaque fill)");
+  CGColorRef bg = form.nameField.layer.backgroundColor;
+  Check(bg && CGColorGetAlpha(bg) < 0.2,
+        @"new space: name field wash is translucent");
+  Check(NSWidth(form.emojiButton.frame) >= 32 &&
+            NSWidth(form.emojiButton.frame) <= 64,
+        @"new space: emoji button compact");
+  Check(NSMaxX(form.emojiButton.frame) <= NSWidth(form.bounds) + 0.5 &&
+            NSMinX(form.emojiButton.frame) >= NSMaxX(form.nameField.frame),
         @"new space: fields do not overlap and fit the form");
+  Check(form.emojiButton.layer.cornerRadius >= 8 &&
+            CGColorGetAlpha(form.emojiButton.layer.backgroundColor) < 0.2,
+        @"new space: emoji button rounded and translucent");
   Check([form.resolvedName isEqual:@"Space 2"] &&
             [form.resolvedEmoji isEqual:@"🚀"],
         @"new space: untouched form gives placeholder and default emoji");
+
+  // Emoji picker: a grid popover; selecting sets the emoji.
+  NSArray<NSString*>* choices = [XNEmojiPickerButton emojiChoices];
+  Check(choices.count >= 24 && form.emojiButton.pickerButtons.count == choices.count,
+        @"new space: picker has a grid of emoji");
+  __block NSString* picked = nil;
+  form.emojiButton.onChange = ^(NSString* e) {
+    picked = e;
+  };
+  NSButton* cell = form.emojiButton.pickerButtons[5];
+  [cell performClick:nil];
+  Check([form.resolvedEmoji isEqual:choices[5]] && [picked isEqual:choices[5]] &&
+            [form.emojiButton.attributedTitle.string isEqual:choices[5]],
+        @"new space: clicking a grid emoji selects it and shows it");
   form.nameField.stringValue = @"XN Test";
-  form.emojiField.stringValue = @"🧪";
+  [form.emojiButton selectEmoji:@"🧪"];
   Check([form.resolvedName isEqual:@"XN Test"] &&
             [form.resolvedEmoji isEqual:@"🧪"],
-        @"new space: typed name and emoji map exactly");
-  form.emojiField.stringValue = @"🧪🚀x";
-  Check([form.resolvedEmoji isEqual:@"🧪"],
-        @"new space: only first emoji kept");
+        @"new space: picked name and emoji map exactly");
+  [form.emojiButton selectEmoji:@"🧪🚀x"];
+  Check([form.resolvedEmoji isEqual:@"🧪"], @"new space: only first emoji kept");
+
+  // Model: creating gives the chosen emoji and name.
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  NSUInteger before = model.spaces.count;
+  [model addSpaceNamed:form.resolvedName emoji:form.resolvedEmoji];
+  XNSpace* made = model.spaces.lastObject;
+  Check(model.spaces.count == before + 1 && [made.name isEqual:@"XN Test"] &&
+            [made.emoji isEqual:@"🧪"],
+        @"new space: created space has the chosen name and emoji");
+
+  // Popover opens attached to the button when it is in a window.
+  NSWindow* w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 100)
+                                            styleMask:NSWindowStyleMaskTitled
+                                              backing:NSBackingStoreBuffered
+                                                defer:NO];
+  XNNewSpaceForm* form2 = [[XNNewSpaceForm alloc] initWithDefaultEmoji:@"🎨"
+                                                       placeholderName:@"S"];
+  [w.contentView addSubview:form2];
+  [form2.emojiButton showPicker];
+  Check(form2.emojiButton.pickerPopover != nil &&
+            form2.emojiButton.pickerPopover.contentViewController.view.subviews.count ==
+                choices.count,
+        @"new space: picker popover built with the grid");
+  [form2.emojiButton selectEmoji:@"🔥"];
+  Spin(0.1);
+  Check(!form2.emojiButton.pickerPopover.shown &&
+            [form2.resolvedEmoji isEqual:@"🔥"],
+        @"new space: picking closes the popover");
+  [form2 removeFromSuperview];
+
+  // Detent sliders.
+  NSSlider* sl = XNCreateSlider(XNSliderDefaultValue);
+  Check(sl.numberOfTickMarks == 1 && fabs([sl tickMarkValueAtIndex:0] - 0.75) < 1e-9 &&
+            fabs(sl.doubleValue - 0.75) < 1e-9,
+        @"slider: default 0.75 with a tick marker at 0.75");
+  Check(XNSliderSnappedValue(0.77) == 0.75 && XNSliderSnappedValue(0.73) == 0.75 &&
+            XNSliderSnappedValue(0.7) == 0.7 && XNSliderSnappedValue(0.9) == 0.9,
+        @"slider: values near 0.75 snap to it, others do not");
 }
 
 void TestGearMenu(void) {
@@ -4979,6 +5044,25 @@ void TestCustomizeSpaceColor(void) {
           @"popover has name, disc, 12 patterns, slider, with VoiceOver labels");
     Check(panel.disc.points.count == 1 && panel.points.count == 0,
           @"one default puck; no background until a colour is touched");
+    Check(fabs(panel.glassSlider.doubleValue - 0.75) < 1e-6 &&
+              fabs(panel.blurSlider.doubleValue - 0.75) < 1e-6 &&
+              fabs(panel.intensitySlider.doubleValue - 0.75) < 1e-6 &&
+              panel.glassSlider.numberOfTickMarks == 1 &&
+              panel.blurSlider.numberOfTickMarks == 1 &&
+              panel.intensitySlider.numberOfTickMarks == 1 &&
+              fabs(space.glassLevel - 0.75) < 1e-6 && fabs(space.panelBlur - 0.75) < 1e-6 &&
+              fabs(space.patternOpacity - 0.75) < 1e-6,
+          @"customize: model defaults and all sliders at 0.75 with a tick at 0.75");
+    Check([panel.emojiButton isKindOfClass:XNEmojiPickerButton.class] &&
+              [panel.nameField isKindOfClass:XNGlassTextField.class] &&
+              [panel.resolvedEmoji isEqual:space.emoji],
+          @"customize: emoji is a picker button, name a glass field");
+    {
+      NSString* e = [XNEmojiPickerButton emojiChoices][7];
+      [panel.emojiButton.pickerButtons[7] performClick:nil];
+      Check([panel.resolvedEmoji isEqual:e], @"customize: picking an emoji sets the icon");
+      [panel.emojiButton selectEmoji:space.emoji];
+    }
 
     // Disc mapping: centre white, rim dark, mid saturated.
     NSColor* centre = [XNColorDiscView colorForUnitPoint:NSMakePoint(0, 0)];
@@ -5109,7 +5193,7 @@ void TestCustomizeSpaceColor(void) {
 
     // Done: name + emoji saved, background kept.
     panel.nameField.stringValue = @"Custom";
-    panel.emojiField.stringValue = @"🎯";
+    [panel.emojiButton selectEmoji:@"🎯"];
     [panel.doneButton performClick:nil];
     Spin(0.3);
     Check(c.customizePanel == nil && [space.name isEqualToString:@"Custom"] &&
