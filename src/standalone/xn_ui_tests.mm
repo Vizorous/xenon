@@ -5856,15 +5856,28 @@ void TestEmptyStateGlass(void) {
   Check(fabs(eg.strength - 0.75) < 0.001 && eg.blur == 0 &&
             ColorDistance(eg.tintColor, sg.tintColor) < 0.001,
         @"empty state: strength, blur and tint follow the space like the sidebar");
-  // Space background behind the glass.
-  XNSpaceBackgroundView* bgView = nil;
-  for (NSView* v in c.emptyStateView.subviews) {
-    if ([v isKindOfClass:XNSpaceBackgroundView.class]) bgView = (XNSpaceBackgroundView*)v;
+  // The window's own space background is behind the glass (no copy of it).
+  Check(c.spaceBackgroundView.points.count == 3 &&
+            ![c.emptyStateView.subviews.firstObject isKindOfClass:XNSpaceBackgroundView.class] &&
+            c.emptyStateView.subviews.count == 1,
+        @"the window backdrop (space background) is what the empty glass refracts");
+  // Top straight and flush with the strip, bottom corners as the page container.
+  {
+    XNBoxView* clip = (XNBoxView*)c.emptyStateView.superview;
+    const CACornerMask bottom = kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+    Check(clip.maskedCorners == bottom && clip.clipsContent &&
+              clip.cornerRadius == eg.cornerRadius && eg.cornerRadius > 0,
+          @"the page container clips with rounded bottom corners only, same radius");
+    Check(fabs(NSMinY(eg.frame) + eg.cornerRadius) < 0.5 &&
+              fabs(NSMaxY(eg.frame) - NSMaxY(c.emptyStateView.bounds)) < 0.5,
+          @"the glass reaches one radius above the panel: its rounded top corners are cut off (top radius 0)");
+    NSRect panel = [c.emptyStateView convertRect:c.emptyStateView.bounds toView:nil];
+    NSRect strip = [c.toolbar convertRect:c.toolbar.bounds toView:nil];
+    Check(fabs(NSMaxY(panel) - NSMinY(strip)) < 0.5 &&
+              fabs(NSMinX(panel) - NSMinX(strip)) < 0.5 &&
+              fabs(NSMaxX(panel) - NSMaxX(strip)) < 0.5,
+          @"the panel's top edge is flush with the strip's bottom edge, same width");
   }
-  Check(bgView && bgView.points.count == 3 &&
-            [c.emptyStateView.subviews indexOfObject:bgView] <
-                [c.emptyStateView.subviews indexOfObject:eg],
-        @"the space background sits behind the empty state's glass");
   NSColor* oldTint = sg.tintColor;
   [model selectSpaceAtIndex:(NSInteger)[model.spaces indexOfObject:second]];
   Spin(0.6);
@@ -5905,6 +5918,7 @@ void TestEmptyStateGlass(void) {
                                    c2.emptyStateView.alphaValue]);
   Spin(0.5);
   Check(c2.emptyStateView.alphaValue == 1 && !c2.emptyStateView.hidden, @"fully shown after the fade");
+  Snapshot(c2.window, @"empty-glass", nil);
   [m2 addNewTabWithURL:@"https://fade.example.com"];
   Spin(0.08);
   o = c2.emptyStateView.layer.presentationLayer.opacity;

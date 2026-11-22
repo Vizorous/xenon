@@ -466,7 +466,6 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNLoadingBarView* _loadingBar;  // Inside the strip, along its bottom edge.
   XNMockPageView* _page;
   XNBoxView* _emptyState;   // No shown tab: the space background, no page.
-  XNSpaceBackgroundView* _emptyBackground;
   XNGlassView* _emptyGlass;  // Same glass as the sidebar and the strip.
   BOOL _emptyShown;          // Logical state (the fade may still run).
   NSUInteger _emptyFadeGeneration;
@@ -863,12 +862,18 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _onWebContentsInsetsChanged = nil;
 }
 
+// The backdrop hole shows the page; closed while the empty state shows (the
+// window backdrop is the empty panel's background).
+- (void)updateBackdropHole {
+  _backdropHole.holeRect = _emptyShown ? NSZeroRect : _web.frame;
+  _backdropHole.holeRadius = self.contentsCornerRadius;
+}
+
 // Attached mode: keeps the backdrop hole on the web contents and tells the
 // host when the web contents area moved.
 - (void)rootDidLayout {
   [self repositionPermissionPrompt];
-  _backdropHole.holeRect = _web.frame;
-  _backdropHole.holeRadius = self.contentsCornerRadius;
+  [self updateBackdropHole];
   // Chromium may show its titlebar buttons again (fullscreen, frame updates).
   // Page fullscreen keeps AppKit's own titlebar reveal (as Chromium does).
   [self setStandardWindowButtonsHidden:_mode != XNChromeModeContentFullscreen];
@@ -1005,22 +1010,30 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   // with nothing open, the last tab closed). The space's own background (or
   // the plain window colour), no page content; swallows clicks.
   _emptyState = [[XNBoxView alloc] init];
-  _emptyState.fillColor = NSColor.windowBackgroundColor;
   _emptyState.hidden = YES;
   _emptyState.accessibilityLabel = @"No tab open";
   [_webClip addSubview:_emptyState];
   XNPinEdges(_emptyState, _webClip, NSEdgeInsetsZero);
-  _emptyBackground = [[XNSpaceBackgroundView alloc] init];
-  [_emptyState addSubview:_emptyBackground];
-  XNPinEdges(_emptyBackground, _emptyState, NSEdgeInsetsZero);
-  // Liquid Glass over the background, like the sidebar and the strip: strength,
-  // blur and tint follow the space (-chromeGlassViews), same corner radius as
-  // the page area it sits in.
+  // Liquid Glass over the window backdrop, like the sidebar and the strip: the
+  // backdrop (space background, tint, wash, with every blend) is the window's
+  // own, which shows through here because the page hole is closed while the
+  // empty state is up (-updateBackdropHole), so the panel and the strip refract
+  // exactly the same thing. Strength, blur and tint follow the space
+  // (-chromeGlassViews). The glass reaches one corner radius ABOVE the panel:
+  // the clip (page container, rounded bottom corners only) cuts it, so the top
+  // edge is straight and flush with the strip while the bottom corners keep
+  // the page container's radius.
   _emptyGlass = [[XNGlassView alloc] init];
   _emptyGlass.cornerRadius = radius;
   _emptyGlass.contentView = [[NSView alloc] init];
+  _emptyGlass.translatesAutoresizingMaskIntoConstraints = NO;
   [_emptyState addSubview:_emptyGlass];
-  XNPinEdges(_emptyGlass, _emptyState, NSEdgeInsetsZero);
+  XNActivate(@[
+    [_emptyGlass.leadingAnchor constraintEqualToAnchor:_emptyState.leadingAnchor],
+    [_emptyGlass.trailingAnchor constraintEqualToAnchor:_emptyState.trailingAnchor],
+    [_emptyGlass.topAnchor constraintEqualToAnchor:_emptyState.topAnchor constant:-radius],
+    [_emptyGlass.bottomAnchor constraintEqualToAnchor:_emptyState.bottomAnchor],
+  ]);
 
   // Toolbar strip: attached to the top of the web contents, same width.
   _toolbar = [[XNToolbarBubbleView alloc] initWithModel:_model];
@@ -1167,10 +1180,6 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                patternOpacity:show ? space.patternOpacity : 0
                      animated:spaceChanged && !blended];
   _spaceBackground.glassLevel = show ? space.glassLevel : 0.75;
-  [_emptyBackground setPoints:show ? space.backgroundPoints : @[]
-                    patternID:show ? space.patternID : @"none"
-               patternOpacity:show ? space.patternOpacity : 0
-                     animated:NO];
   if (!self.privateWindow) {
     _tint.hidden = _spaceBackground.hasBackground;
     _wash.hidden = _spaceBackground.hasBackground;
@@ -1530,9 +1539,11 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
     return;
   }
   _emptyShown = empty;
+  [self updateBackdropHole];
   const NSUInteger generation = ++_emptyFadeGeneration;
   const BOOL animate = self.window.visible && _emptyState.superview &&
                        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  _page.hidden = empty;  // Standalone: the mock page is not under the glass.
   if (empty) {
     [self.window makeFirstResponder:nil];
     if (!animate) {
