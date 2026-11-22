@@ -281,6 +281,7 @@ NSColor* XNFaviconColorForURL(NSString* url) {
 - (instancetype)init {
   if ((self = [super init])) {
     _tabs = [NSMutableArray array];
+    _favorites = [NSMutableArray array];
     _tabHistory = [NSMutableArray array];
     _activeIndex = -1;
     _emoji = @"✨";
@@ -316,12 +317,10 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 @implementation XNBrowserModel {
   NSInteger _currentSpaceIndex;
   NSMutableArray<XNSpace*>* _spaces;
-  NSMutableArray<XNTab*>* _favorites;
   NSMutableArray<XNTab*>* _archivedTabs;
   NSMutableArray<XNHistoryEntry*>* _history;
   // The tab last seen as active, to stamp |lastActiveDate| on changes.
   XNTab* _trackedActive;
-  XNTab* _selectedFavorite;
   // Set by `--archive-after=`; wins over the persisted value.
   NSTimeInterval _archiveOverride;
   BOOL _hasArchiveOverride;
@@ -389,7 +388,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   research.activeIndex = 0;
 
   [model->_spaces addObjectsFromArray:@[ work, personal, research ]];
-  [model->_favorites addObjectsFromArray:@[
+  [work.favorites addObjectsFromArray:@[
     [XNTab tabWithTitle:@"Gmail"
                     url:@"https://mail.google.com"
            faviconColor:XNHex(0xea4335, 1)],
@@ -403,7 +402,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
                     url:@"https://discord.com/app"
            faviconColor:XNHex(0x5865f2, 1)],
   ]];
-  for (XNTab* fav in model->_favorites) {
+  for (XNTab* fav in work.favorites) {
     fav.isFavorite = YES;
     fav.homeURL = fav.url;
     fav.homeTitle = fav.title;
@@ -414,8 +413,8 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 + (instancetype)emptyModel {
   XNBrowserModel* sample = [self sampleModel];
   XNBrowserModel* model = [[XNBrowserModel alloc] init];
-  [model->_favorites addObjectsFromArray:sample->_favorites];
   XNSpace* work = [[XNSpace alloc] init];
+  [work.favorites addObjectsFromArray:sample.spaces.firstObject.favorites];
   work.name = @"Work";
   work.emoji = @"💼";
   [model->_spaces addObject:work];
@@ -443,7 +442,6 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 - (instancetype)init {
   if ((self = [super init])) {
     _spaces = [NSMutableArray array];
-    _favorites = [NSMutableArray array];
     _archivedTabs = [NSMutableArray array];
     _sidebarVisibleSetting = YES;
     _sidebarPeekEnabled = YES;
@@ -570,7 +568,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   XNSpace* space = self.currentSpace;
   [space.tabs addObject:tab];
   space.activeIndex = space.tabs.count - 1;
-  _selectedFavorite = nil;
+  self.currentSpace.selectedFavorite = nil;
   [self notify];
 }
 
@@ -582,8 +580,9 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   return _currentSpaceIndex;
 }
 
+// The current space's favorites (each space owns its own list).
 - (NSArray<XNTab*>*)favorites {
-  return _favorites;
+  return self.currentSpace.favorites;
 }
 
 - (XNSpace*)currentSpace {
@@ -591,7 +590,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 }
 
 - (XNTab*)selectedFavorite {
-  return _selectedFavorite;
+  return self.currentSpace.selectedFavorite;
 }
 
 - (XNTab*)spaceActiveTab {
@@ -603,8 +602,8 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 }
 
 - (XNTab*)activeTab {
-  if (_selectedFavorite) {
-    return _selectedFavorite;
+  if (self.currentSpace.selectedFavorite) {
+    return self.currentSpace.selectedFavorite;
   }
   return [self spaceActiveTab];
 }
@@ -738,10 +737,10 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   if (index < 0 || index >= (NSInteger)space.tabs.count) {
     return;
   }
-  if (index == space.activeIndex && !_selectedFavorite) {
+  if (index == space.activeIndex && !self.currentSpace.selectedFavorite) {
     return;
   }
-  _selectedFavorite = nil;
+  self.currentSpace.selectedFavorite = nil;
   space.tabs[index].unloaded = NO;  // A closed pinned tab reloads.
   space.activeIndex = index;
   [self notify];
@@ -779,7 +778,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   NSInteger insertAt = space.tabs.count;
   [space.tabs insertObject:tab atIndex:insertAt];
   space.activeIndex = insertAt;
-  _selectedFavorite = nil;
+  self.currentSpace.selectedFavorite = nil;
   [self notify];
   return tab;
 }
@@ -830,7 +829,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   }];
   [space.tabs setArray:[space.tabs objectsAtIndexes:kept]];
   space.activeIndex = [space.tabs indexOfObject:keep];
-  _selectedFavorite = nil;
+  self.currentSpace.selectedFavorite = nil;
   [self notify];
 }
 
@@ -846,7 +845,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   NSInteger at = source.pinned ? space.pinnedCount : index + 1;
   [space.tabs insertObject:copy atIndex:at];
   space.activeIndex = at;
-  _selectedFavorite = nil;
+  self.currentSpace.selectedFavorite = nil;
   [self notify];
 }
 
@@ -915,7 +914,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     }
     dst.activeIndex = index;
     _currentSpaceIndex = spaceIndex;
-    _selectedFavorite = nil;
+    self.currentSpace.selectedFavorite = nil;
   }
   [self notify];
 }
@@ -976,22 +975,22 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   [dst.tabs insertObject:tab atIndex:index];
   dst.activeIndex = index;
   other->_currentSpaceIndex = spaceIndex;
-  other->_selectedFavorite = nil;
+  other.currentSpace.selectedFavorite = nil;
   [self notify];
   [other notify];
   return tab;
 }
 
 - (void)selectFavorite:(XNTab*)favorite {
-  if (![_favorites containsObject:favorite] || favorite == _selectedFavorite) {
+  if (![self.currentSpace.favorites containsObject:favorite] || favorite == self.currentSpace.selectedFavorite) {
     return;
   }
-  _selectedFavorite = favorite;
+  self.currentSpace.selectedFavorite = favorite;
   [self notify];
 }
 
 - (void)closeSelectedFavorite {
-  XNTab* fav = _selectedFavorite;
+  XNTab* fav = self.currentSpace.selectedFavorite;
   if (!fav) {
     return;
   }
@@ -1001,13 +1000,13 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   fav.bookmarked = NO;
   [fav.backStack removeAllObjects];
   [fav.forwardStack removeAllObjects];
-  _selectedFavorite = nil;
+  self.currentSpace.selectedFavorite = nil;
   [self notify];
 }
 
 - (BOOL)canAddTabToFavorites:(XNTab*)tab {
   if (_privateWindow || !tab || tab.isFavorite || tab.isNewTabPage ||
-      (NSInteger)_favorites.count >= kXNMaxFavorites) {
+      (NSInteger)self.currentSpace.favorites.count >= kXNMaxFavorites) {
     return NO;
   }
   for (XNSpace* space in _spaces) {
@@ -1043,27 +1042,27 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   tab.isFavorite = YES;
   tab.homeURL = tab.url;
   tab.homeTitle = tab.title;
-  if (index < 0 || index > (NSInteger)_favorites.count) {
-    index = _favorites.count;
+  if (index < 0 || index > (NSInteger)self.currentSpace.favorites.count) {
+    index = self.currentSpace.favorites.count;
   }
-  [_favorites insertObject:tab atIndex:index];
+  [self.currentSpace.favorites insertObject:tab atIndex:index];
   if (wasActive) {
-    _selectedFavorite = tab;
+    self.currentSpace.selectedFavorite = tab;
   }
   [self notify];
   return YES;
 }
 
 - (void)removeFavorite:(XNTab*)favorite {
-  NSUInteger i = [_favorites indexOfObjectIdenticalTo:favorite];
+  NSUInteger i = [self.currentSpace.favorites indexOfObjectIdenticalTo:favorite];
   if (i == NSNotFound) {
     return;
   }
-  [_favorites removeObjectAtIndex:i];
+  [self.currentSpace.favorites removeObjectAtIndex:i];
   favorite.isFavorite = NO;
-  if (_selectedFavorite == favorite) {
+  if (self.currentSpace.selectedFavorite == favorite) {
     // The open page stays, as a normal tab of the current space.
-    _selectedFavorite = nil;
+    self.currentSpace.selectedFavorite = nil;
     XNSpace* space = self.currentSpace;
     [space.tabs addObject:favorite];
     space.activeIndex = space.tabs.count - 1;
@@ -1072,7 +1071,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 }
 
 - (void)moveFavoriteAtIndex:(NSInteger)from toIndex:(NSInteger)to {
-  NSInteger n = _favorites.count;
+  NSInteger n = self.currentSpace.favorites.count;
   if (from < 0 || from >= n) {
     return;
   }
@@ -1080,14 +1079,14 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   if (from == to) {
     return;
   }
-  XNTab* tab = _favorites[from];
-  [_favorites removeObjectAtIndex:from];
-  [_favorites insertObject:tab atIndex:to];
+  XNTab* tab = self.currentSpace.favorites[from];
+  [self.currentSpace.favorites removeObjectAtIndex:from];
+  [self.currentSpace.favorites insertObject:tab atIndex:to];
   [self notify];
 }
 
 - (XNTab*)openFavoriteInNewTab:(XNTab*)favorite {
-  if (![_favorites containsObject:favorite]) {
+  if (![self.currentSpace.favorites containsObject:favorite]) {
     return nil;
   }
   return [self addNewTabWithURL:favorite.url];
@@ -1176,7 +1175,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 }
 
 - (void)selectTab:(XNTab*)tab {
-  if ([_favorites containsObject:tab]) {
+  if ([self.currentSpace.favorites containsObject:tab]) {
     [self selectFavorite:tab];
     return;
   }
@@ -1184,7 +1183,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     NSUInteger i = [_spaces[s].tabs indexOfObject:tab];
     if (i != NSNotFound) {
       _currentSpaceIndex = s;
-      _selectedFavorite = nil;
+      self.currentSpace.selectedFavorite = nil;
       tab.unloaded = NO;
       _spaces[s].activeIndex = i;
       [self notify];
@@ -1268,7 +1267,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 }
 
 - (void)togglePinOnActiveTab {
-  if (!_selectedFavorite && self.activeTab) {
+  if (!self.currentSpace.selectedFavorite && self.activeTab) {
     [self togglePinAtIndex:self.currentSpace.activeIndex];
   }
 }

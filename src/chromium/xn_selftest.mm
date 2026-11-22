@@ -2644,6 +2644,28 @@ void RunPersist1() {
   Check([model addTabToFavorites:f1 atIndex:-1], @"F1 added to favorites");
   XNTab* f2 = OpenPage(e, @"F2", @"thistle");
   Check([model addTabToFavorites:f2 atIndex:-1], @"F2 added to favorites");
+  // Favorites are per space: Home gets its own, Work's stay Work's.
+  {
+    [model selectSpaceAtIndex:SpaceIndex(model, @"Home")];
+    Spin(0.5);
+    Check(model.favorites.count == 0, @"Home starts with no favorites");
+    XNTab* h1 = OpenPage(e, @"H1", @"pink");
+    Check([model addTabToFavorites:h1 atIndex:-1], @"H1 added to Home's favorites");
+    Spin(0.3);
+    Check([FavoriteSummary(model) isEqualToString:@"H1"] &&
+              SpaceNamed(model, @"Work").favorites.count == 2,
+          [NSString stringWithFormat:@"Home shows H1 only (%@); Work keeps two",
+                                     FavoriteSummary(model)]);
+    Check(model.selectedFavorite != nil &&
+              [model.selectedFavorite.homeTitle isEqualToString:@"H1"],
+          @"Home's selected favorite is its own (H1)");
+    [model selectSpaceAtIndex:SpaceIndex(model, @"Work")];
+    Spin(0.5);
+    Check(model.selectedFavorite != nil &&
+              [model.selectedFavorite.homeTitle isEqualToString:@"F2"] &&
+              [FavoriteSummary(model) isEqualToString:@"F1,F2"],
+          @"back in Work: its selected favorite (F2) and its own two tiles");
+  }
   [e.model archiveTab:w3];
   Spin(0.3);
   // A folder (no UI yet): F2 lives in it.
@@ -2690,8 +2712,8 @@ void RunPersist1() {
           @"closing the popover committed the emoji and the live glass level");
   }
   NSDictionary* json = StateJSON(e);
-  Check([json[@"version"] intValue] == 2 &&
-            [JSONTitles(json, @"favorites") isEqualToArray:@[ @"F1", @"F2" ]] &&
+  Check([json[@"version"] intValue] == 3 &&
+            [JSONTitles(json, @"favorites") isEqualToArray:@[ @"F1", @"F2", @"H1" ]] &&
             [json[@"folders"] count] == 1,
         [NSString stringWithFormat:@"Xenon State v2 written (tabs %@)",
                                    JSONTitles(json, @"tabs")]);
@@ -2703,8 +2725,8 @@ void RunPersist1() {
     XNProfileState* s2 = p2 ? [XNProfileState stateForProfile:p2] : nil;
     WaitFor(^{ return (bool)s2.loaded; }, 10);
     Check(s2 && s2 != e.state && s2.loaded && s2.favorites.count == 0 &&
-              e.state.favorites.count == 2,
-          @"profile 2 starts with no favorites (profile 1 keeps its two)");
+              e.state.favorites.count == 3,
+          @"profile 2 starts with no favorites (profile 1 keeps its three)");
     XNStoredItem* p2fav = [[XNStoredItem alloc] init];
     p2fav.identifier = @"p2-fav";
     p2fav.url = @"https://p2.example.com/";
@@ -2714,7 +2736,7 @@ void RunPersist1() {
     [s2 changed];
     [s2 flush];
     Check([FavoriteSummary(model) isEqualToString:@"F1,F2"] && s2.favorites.count == 1 &&
-              e.state.favorites.count == 2,
+              e.state.favorites.count == 3,
           @"a favorite added in profile 2 stays out of profile 1");
   }
   Spin(1);
@@ -2776,8 +2798,12 @@ void RunPersist2() {
   Check(home.pinnedCollapsed && !work.pinnedCollapsed,
         @"pinned-collapsed back per space");
   Check([FavoriteSummary(model) isEqualToString:@"F1,F2"] &&
-            FavoriteTiles(c).count == 2,
-        [NSString stringWithFormat:@"favorites back: %@", FavoriteSummary(model)]);
+            FavoriteTiles(c).count == 2 && home.favorites.count == 1 &&
+            [home.favorites.firstObject.homeTitle isEqualToString:@"H1"] &&
+            work.favorites.count == 2,
+        [NSString stringWithFormat:@"favorites back per space: Work %@, Home %lu",
+                                   FavoriteSummary(model),
+                                   (unsigned long)home.favorites.count]);
   Check(model.archivedTabs.count == 1 &&
             [model.archivedTabs.firstObject.title isEqualToString:@"W3"],
         @"Recently Archived back (W3)");
@@ -2840,8 +2866,8 @@ void RunPersist2() {
   NSString* raw = [[NSString alloc]
       initWithData:[NSJSONSerialization dataWithJSONObject:json ?: @{} options:0 error:nil]
           encoding:NSUTF8StringEncoding];
-  Check([json[@"version"] intValue] == 2 && ![raw containsString:@"xenon_tab_id"],
-        @"Xenon State is version 2");
+  Check([json[@"version"] intValue] == 3 && ![raw containsString:@"xenon_tab_id"],
+        @"Xenon State is version 3");
   Snapshot(c.window, @"persist-01-lazy");
 
   // A click opens exactly one tab, on the saved URL; the blank startup tab
@@ -2987,11 +3013,41 @@ void RunPersist2() {
               e.state.spaces[1].pinnedCollapsed && e.state.favorites.count == 1 &&
               [e.state.favorites[0].title isEqualToString:@"FV"] && pv.pinned &&
               pv.spaceID == 5 && ![e.state tabWithID:@"t-2"] &&
-              e.state.archive.count == 1,
-          @"version 1 state migrated (spaces, favorite, pinned tab, archive; "
-          @"unpinned record dropped)");
-    Check([[e.state serializedForTesting] containsString:@"\"version\": 2"],
-          @"migrated state saves as version 2");
+              e.state.archive.count == 1 &&
+              e.state.favorites[0].spaceID == e.state.spaces[0].identifier,
+          @"version 1 state migrated (spaces, favorite on the first space, pinned tab, "
+          @"archive; unpinned record dropped)");
+    Check([[e.state serializedForTesting] containsString:@"\"version\": 3"],
+          @"migrated state saves as version 3");
+    // Version 2: one global favorite list goes to the FIRST space; other spaces
+    // start empty.
+    NSString* v2 =
+        @"{\"version\":2,\"next_space_id\":7,\"current_space_id\":7,"
+        @"\"spaces\":[{\"id\":6,\"name\":\"One\",\"emoji\":\"1\"},"
+        @"{\"id\":7,\"name\":\"Two\",\"emoji\":\"2\"}],"
+        @"\"favorites\":[{\"id\":\"g-1\",\"url\":\"https://a.example/\",\"title\":\"GA\"},"
+        @"{\"id\":\"g-2\",\"url\":\"https://b.example/\",\"title\":\"GB\"}],"
+        @"\"tabs\":[]}";
+    [e.state loadSerializedForTesting:v2];
+    Spin(0.5);
+    Check(e.state.favorites.count == 2 && e.state.favorites[0].spaceID == 6 &&
+              e.state.favorites[1].spaceID == 6,
+          @"version 2 favorites (global) migrate to the first space only");
+    // Version 3: per space as saved; an unknown space falls back to the first.
+    NSString* v3 =
+        @"{\"version\":3,\"next_space_id\":9,\"current_space_id\":8,"
+        @"\"spaces\":[{\"id\":8,\"name\":\"Un\",\"emoji\":\"1\"},"
+        @"{\"id\":9,\"name\":\"Deux\",\"emoji\":\"2\"}],"
+        @"\"favorites\":[{\"id\":\"h-1\",\"url\":\"https://a.example/\",\"title\":\"HA\",\"space\":8},"
+        @"{\"id\":\"h-2\",\"url\":\"https://b.example/\",\"title\":\"HB\",\"space\":9},"
+        @"{\"id\":\"h-3\",\"url\":\"https://c.example/\",\"title\":\"HC\",\"space\":99}],"
+        @"\"tabs\":[]}";
+    [e.state loadSerializedForTesting:v3];
+    Spin(0.5);
+    Check(e.state.favorites.count == 3 && e.state.favorites[0].spaceID == 8 &&
+              e.state.favorites[1].spaceID == 9 && e.state.favorites[2].spaceID == 8,
+          @"version 3 favorites keep their space; a favorite of a missing space "
+          @"moves to the first");
   }
   Note(@"cleanup: reset Xenon state");
   ResetXenon(e);

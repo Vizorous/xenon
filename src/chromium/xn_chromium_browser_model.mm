@@ -1320,7 +1320,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   _itemTabs = itemTabs;
 
   // Favorite tiles: the open page's state, else the saved page.
-  NSMutableArray<XNTab*>* favorites = [NSMutableArray array];
+  // Each space owns its favorites (the record's spaceID).
+  NSMutableDictionary<NSNumber*, NSMutableArray<XNTab*>*>* favoritesBySpace =
+      [NSMutableDictionary dictionary];
   NSMutableSet<NSString*>* liveFavoriteIDs = [NSMutableSet set];
   for (XNStoredItem* record in _state.favorites) {
     XNTab* tab = [self favoriteTabForItem:record];
@@ -1328,25 +1330,29 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     if (![openFavorites containsObject:record.identifier]) {
       [self resetFavoriteTab:tab toItem:record];
     }
-    [favorites addObject:tab];
+    NSNumber* key = @(record.spaceID);
+    if (!favoritesBySpace[key]) {
+      favoritesBySpace[key] = [NSMutableArray array];
+    }
+    [favoritesBySpace[key] addObject:tab];
   }
   for (NSString* fid in [_favoriteTabs allKeys]) {
     if (![liveFavoriteIDs containsObject:fid]) {
       [_favoriteTabs removeObjectForKey:fid];
     }
   }
-  _favorites = favorites;
 
   XNTab* activeTab = nil;
   if (active) {
     auto it = _tabs.find(active);
     if (it != _tabs.end()) {
       activeTab = it->second;
-      if (!activeTab.isFavorite) {
-        XNStoredItem* item = [_state tabWithID:activeTab.itemID];
-        if (item) {
-          _currentSpaceID = item.spaceID;
-        }
+      // The window shows the space that owns the active tab or favorite.
+      XNStoredItem* item = activeTab.isFavorite
+                               ? [_state favoriteWithID:activeTab.itemID]
+                               : [_state tabWithID:activeTab.itemID];
+      if (item) {
+        _currentSpaceID = item.spaceID;
       }
     }
   }
@@ -1360,9 +1366,14 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     [list addObjectsFromArray:unpinned[key]];
     [space.tabs setArray:list];
     NSUInteger index = NSNotFound;
-    if (activeTab && !activeTab.isFavorite &&
-        space.identifier == _currentSpaceID) {
-      index = [list indexOfObjectIdenticalTo:activeTab];
+    [space.favorites setArray:favoritesBySpace[key] ?: @[]];
+    space.selectedFavorite = nil;
+    if (activeTab && space.identifier == _currentSpaceID) {
+      index = activeTab.isFavorite ? NSNotFound
+                                   : [list indexOfObjectIdenticalTo:activeTab];
+      if (activeTab.isFavorite) {
+        space.selectedFavorite = activeTab;
+      }
       [_lastActive setObject:activeTab forKey:key];
     } else if (XNTab* last = [_lastActive objectForKey:key]) {
       index = [list indexOfObjectIdenticalTo:last];
@@ -1372,6 +1383,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       index = NSNotFound;
     }
     space.activeIndex = index == NSNotFound ? -1 : (NSInteger)index;
+    if (space.identifier == _currentSpaceID) {
+      _favorites = [space.favorites copy];  // The window shows this space's.
+    }
   }
 
   // Stamp activity for auto-archiving, like the mock model.
@@ -2009,6 +2023,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // loaded one (nil: the space has no page open in this window).
 - (XNTab*)loadedTabToShowInSpace:(XNSpace*)space {
   XNTab* target = [_lastActive objectForKey:@(space.identifier)];
+  if (target.isFavorite && [space.favorites containsObject:target] &&
+      [self contentsForFavoriteID:target.itemID]) {
+    return target;  // The space was showing one of its favorites.
+  }
   if ([space.tabs containsObject:target] && [self contentsForTab:target]) {
     return target;
   }
@@ -2026,6 +2044,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   return _spaces;
 }
 
+// The current space's favorites (each space owns its own list).
 - (NSArray<XNTab*>*)favorites {
   return _favorites;
 }
@@ -2117,8 +2136,20 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   // Private windows: favorites are the profile's, hidden here (decision:
   // hidden, not read-only, so no private page ever lands in them).
   return !_privateWindow && tab && !tab.isFavorite && !tab.isNewTabPage &&
-         (NSInteger)_state.favorites.count < kXNMaxFavorites &&
+         [self favoriteRecordsOfSpace:_currentSpaceID].count <
+             (NSUInteger)kXNMaxFavorites &&
          [self itemForTab:tab] != nil;
+}
+
+// The favorite records of |spaceID| in tile order (the space's own list).
+- (NSArray<XNStoredItem*>*)favoriteRecordsOfSpace:(NSInteger)spaceID {
+  NSMutableArray<XNStoredItem*>* out = [NSMutableArray array];
+  for (XNStoredItem* record in _state.favorites) {
+    if (record.spaceID == spaceID) {
+      [out addObject:record];
+    }
+  }
+  return out;
 }
 
 // The tab's item becomes the favorite (same id): an open WebContents turns
@@ -2129,16 +2160,20 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   XNStoredItem* item = [self itemForTab:tab];
   [_state.tabs removeObjectIdenticalTo:item];
-  item.spaceID = 0;
+  item.spaceID = _currentSpaceID;  // The current space owns it.
   item.pinned = NO;
   item.folderID = nil;
   item.owner = nil;
   item.active = NO;
-  NSInteger count = _state.favorites.count;
+  // |index| counts this space's favorites; map it into the profile's list.
+  NSArray<XNStoredItem*>* mine = [self favoriteRecordsOfSpace:_currentSpaceID];
+  NSInteger count = mine.count;
   if (index < 0 || index > count) {
     index = count;
   }
-  [_state.favorites insertObject:item atIndex:index];
+  NSUInteger at = index < count ? [_state.favorites indexOfObjectIdenticalTo:mine[index]]
+                                : _state.favorites.count;
+  [_state.favorites insertObject:item atIndex:at];
   [_state changed];  // Rebuilds every window of the profile.
   return YES;
 }
@@ -2155,7 +2190,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 - (void)moveFavoriteAtIndex:(NSInteger)from toIndex:(NSInteger)to {
-  NSInteger n = _state.favorites.count;
+  NSArray<XNStoredItem*>* mine = [self favoriteRecordsOfSpace:_currentSpaceID];
+  NSInteger n = mine.count;
   if (from < 0 || from >= n) {
     return;
   }
@@ -2163,9 +2199,19 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if (from == to) {
     return;
   }
-  XNStoredItem* record = _state.favorites[from];
-  [_state.favorites removeObjectAtIndex:from];
-  [_state.favorites insertObject:record atIndex:to];
+  // Reorder inside this space's slots of the profile's list.
+  NSMutableArray<XNStoredItem*>* order = [mine mutableCopy];
+  XNStoredItem* record = order[from];
+  [order removeObjectAtIndex:from];
+  [order insertObject:record atIndex:to];
+  NSMutableIndexSet* slots = [NSMutableIndexSet indexSet];
+  for (XNStoredItem* r in mine) {
+    [slots addIndex:[_state.favorites indexOfObjectIdenticalTo:r]];
+  }
+  __block NSUInteger k = 0;
+  [slots enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL*) {
+    _state.favorites[idx] = order[k++];
+  }];
   [_state changed];
 }
 

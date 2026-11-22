@@ -80,7 +80,7 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic, copy, nullable) NSData* faviconPNG;
 // |faviconPNG| decoded (cached; not saved).
 @property(nonatomic, readonly, nullable) NSImage* faviconImage;
-@property(nonatomic) NSInteger spaceID;               // 0 for favorites.
+@property(nonatomic) NSInteger spaceID;               // A favorite's owner too.
 @property(nonatomic, copy, nullable) NSString* folderID;
 @property(nonatomic) BOOL pinned;                     // Tabs only.
 @property(nonatomic, strong) NSDate* lastActive;
@@ -116,7 +116,7 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 
 @property(nonatomic, readonly) NSMutableArray<XNStoredFolder*>* folders;
 - (nullable XNStoredFolder*)folderWithID:(nullable NSString*)identifier;
-// Favorites, in tile order.
+// Favorites of every space, in tile order; an item's spaceID is the space that owns it (its list is those, in this order).
 @property(nonatomic, readonly) NSMutableArray<XNStoredItem*>* favorites;
 - (nullable XNStoredItem*)favoriteWithID:(nullable NSString*)identifier;
 // Pinned and unpinned tabs of every space and window. A window lists the

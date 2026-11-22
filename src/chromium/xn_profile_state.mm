@@ -40,7 +40,9 @@ constexpr base::FilePath::CharType kStateFileName[] =
     FILE_PATH_LITERAL("Xenon State");
 // 1: ea34724 (tab records keyed by an id in Chromium's session data).
 // 2: items (favorites / pinned / unpinned tabs) are Xenon's own, lazy.
-constexpr int kVersion = 2;
+// 3: favorites belong to a space ("space" on each favorite). Older files'
+//    favorites (one global list) move to the first space.
+constexpr int kVersion = 3;
 constexpr NSUInteger kMaxArchived = 50;
 constexpr NSUInteger kMaxTabs = 2000;
 // Larger favicon PNGs are not kept (the encoder makes ~1-3 KB ones).
@@ -402,8 +404,8 @@ const char kStateUserDataKey[] = "XenonProfileState";
     d.Set("favicon_url", Str(item.faviconURL));
   }
   SetPNG(d, item.faviconPNG);
+  d.Set("space", static_cast<int>(item.spaceID));
   if (!favorite) {
-    d.Set("space", static_cast<int>(item.spaceID));
     d.Set("pinned", static_cast<bool>(item.pinned));
   }
   if (item.folderID.length) {
@@ -622,16 +624,25 @@ const char kStateUserDataKey[] = "XenonProfileState";
       }
     }
     // Favorites (before the ones made since startup, if any).
+    // Per space (version 3); version 2 and older had one global list: it
+    // goes to the first space, any favorite of an unknown space too.
     NSMutableArray<XNStoredItem*>* favorites = [NSMutableArray array];
+    NSMutableDictionary<NSNumber*, NSNumber*>* perSpace = [NSMutableDictionary dictionary];
     if (const base::ListValue* list = root->FindList("favorites")) {
       for (const base::Value& v : *list) {
         const base::DictValue* d = v.GetIfDict();
         XNStoredItem* item = d ? [self itemFromDict:*d] : nil;
-        if (!item || favorites.count >= (NSUInteger)kXNMaxFavorites ||
-            [self favoriteWithID:item.identifier]) {
+        if (!item || [self favoriteWithID:item.identifier]) {
           continue;
         }
-        item.spaceID = 0;
+        if (version < 3 || ![self spaceWithID:item.spaceID]) {
+          item.spaceID = _spaces.firstObject.identifier;
+        }
+        NSNumber* key = @(item.spaceID);
+        if (perSpace[key].unsignedIntegerValue >= (NSUInteger)kXNMaxFavorites) {
+          continue;
+        }
+        perSpace[key] = @(perSpace[key].unsignedIntegerValue + 1);
         item.pinned = NO;
         [favorites addObject:item];
       }
@@ -700,8 +711,8 @@ const char kStateUserDataKey[] = "XenonProfileState";
       }
     }
     [_archive addObjectsFromArray:archive];
-    if (version < 2) {
-      [self setNeedsSave];  // Rewrite as version 2.
+    if (version < 3) {
+      [self setNeedsSave];  // Rewrite as version 3.
     }
   }
   [NSNotificationCenter.defaultCenter

@@ -130,8 +130,8 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 @property(nonatomic, readonly) NSMutableArray<NSString*>* backStack;
 @property(nonatomic, readonly) NSMutableArray<NSString*>* forwardStack;
 @property(nonatomic, readonly) BOOL isNewTabPage;
-// Favorite tabs live only as tiles at the top of the sidebar, shared by all
-// spaces. They are never in a space's tab list, never pinned or archived.
+// Favorite tabs live only as tiles at the top of the sidebar; each space owns
+// its own list. They are never in a space's tab list, never pinned or archived.
 @property(nonatomic) BOOL isFavorite;
 // A favorite's original page; closing the favorite resets it to this.
 @property(nonatomic, copy, nullable) NSString* homeURL;
@@ -164,6 +164,10 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 // the background behind them), default 0.75. Set with |glassLevel|.
 @property(nonatomic) CGFloat panelBlur;
 @property(nonatomic, readonly) NSMutableArray<XNTab*>* tabs;
+// This space's favorite tiles (each space owns its own list, up to
+// kXNMaxFavorites) and the favorite it is showing (nil = its active tab).
+@property(nonatomic, readonly) NSMutableArray<XNTab*>* favorites;
+@property(nonatomic, strong, nullable) XNTab* selectedFavorite;
 // Number of leading tabs that are pinned.
 @property(nonatomic, readonly) NSInteger pinnedCount;
 @property(nonatomic) NSInteger activeIndex;  // -1 when empty.
@@ -209,16 +213,17 @@ NSColor* XNFaviconColorForURL(NSString* url);
 
 
 @property(nonatomic, readonly) NSArray<XNSpace*>* spaces;
-// Favorite tiles at the top of the sidebar (shared by every space).
+// Favorite tiles at the top of the sidebar: the CURRENT space's own list
+// (each space has its own, up to kXNMaxFavorites; switching spaces swaps it).
 @property(nonatomic, readonly) NSArray<XNTab*>* favorites;
 @property(nonatomic, readonly) NSInteger currentSpaceIndex;
 @property(nonatomic, readonly) XNSpace* currentSpace;
 // The selected favorite when one is showing, else the current space's
 // active tab.
 @property(nonatomic, readonly, nullable) XNTab* activeTab;
-// The favorite currently shown (Arc semantics), or nil. Cleared by selecting
-// a space tab or opening a new tab. Switching spaces KEEPS it, since
-// favorites are global.
+// The favorite the CURRENT space is showing (Arc semantics), or nil. Cleared
+// by selecting a space tab or opening a new tab. Per space: switching spaces
+// shows the other space's own selection (its favorite, else its active tab).
 @property(nonatomic, readonly, nullable) XNTab* selectedFavorite;
 // Shows |favorite|'s page. Touches no space's tab list.
 - (void)selectFavorite:(XNTab*)favorite;

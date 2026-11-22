@@ -1859,8 +1859,11 @@ void TestFavoriteIsOwnTab(void) {
   Check(![(NSControl*)c.toolbar.omnibox.pinButton isEnabled], @"pin disabled for favorite");
 
   [model selectSpaceAtIndex:1];
-  Check(model.selectedFavorite == fav, @"favorite stays selected across spaces");
+  Check(model.selectedFavorite == nil && model.activeTab != fav && model.favorites.count == 0,
+        @"another space shows its own tab and its own (empty) favorites");
   [model selectSpaceAtIndex:0];
+  Check(model.selectedFavorite == fav && model.activeTab == fav,
+        @"back in the space: its selected favorite is restored");
 
   [model navigateActiveTabTo:@"example.com"];
   Check([fav.url containsString:@"example.com"] && fav.backStack.count == 1,
@@ -3043,6 +3046,51 @@ void TestCustomizeDismiss(void) {
   [c customizeCurrentSpace];
   Check(c.customizePanel == nil && [space.name isEqualToString:@"Escaped"],
         @"the Customize button closes it; a blank name is ignored");
+  Dispose(c);
+}
+
+// Each SPACE owns its favorites: a different list per space, the sidebar swaps
+// tiles on a space switch, the selected favorite is per space, and add /
+// remove / reorder only touch the current space.
+void TestFavoritesPerSpace(void) {
+  Note(@"scenario: favorites are per space");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Layout(w);
+  XNSpace* work = model.spaces[0];
+  XNSpace* personal = model.spaces[1];
+  auto tiles = [&] { return ViewsOfClass(c.sidebar, NSClassFromString(@"XNFavoriteTile")).count; };
+  Check(work.favorites.count == 4 && personal.favorites.count == 0 && tiles() == 4 &&
+            model.favorites == work.favorites,
+        @"Work has its favorites, Personal starts with none");
+  // Add a favorite to Personal only.
+  [model selectSpaceAtIndex:1];
+  Layout(w);
+  Check(tiles() == 0 && model.favorites.count == 0, @"switching to Personal swaps the tiles (none)");
+  XNTab* t = personal.tabs.firstObject;
+  Check([model canAddTabToFavorites:t] && [model addTabToFavorites:t atIndex:-1],
+        @"a tab becomes a favorite of the current space");
+  Layout(w);
+  Check(personal.favorites.count == 1 && work.favorites.count == 4 && tiles() == 1 &&
+            model.selectedFavorite == t,
+        @"only Personal gained it; it is Personal's selected favorite");
+  // Per-space selection and cap.
+  [model selectSpaceAtIndex:0];
+  Layout(w);
+  Check(tiles() == 4 && model.selectedFavorite == nil && model.activeTab == work.tabs[work.activeIndex],
+        @"Work: its own tiles, no favorite selected, its own active tab");
+  [model selectFavorite:work.favorites[1]];
+  [model selectSpaceAtIndex:1];
+  Check(model.selectedFavorite == t, @"Personal still shows its own selected favorite");
+  [model selectSpaceAtIndex:0];
+  Check(model.selectedFavorite == work.favorites[1], @"Work restores its selected favorite");
+  // Reorder / remove in Work leave Personal alone.
+  [model moveFavoriteAtIndex:0 toIndex:3];
+  [model removeFavorite:work.favorites.firstObject];
+  Check(work.favorites.count == 3 && personal.favorites.count == 1 &&
+            personal.favorites.firstObject == t,
+        @"reorder and remove act on the current space only");
   Dispose(c);
 }
 
@@ -6891,6 +6939,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSidebarBackgroundFade);
   XN_RUN(TestEmptyStateHistoryAndPinnedClose);
   XN_RUN(TestFavoritesPerProfile);
+  XN_RUN(TestFavoritesPerSpace);
   XN_RUN(TestEmptyStateGlass);
   XN_RUN(TestCustomizeDismiss);
   XN_RUN(TestSidebarSwallowsPointer);
