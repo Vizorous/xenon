@@ -108,6 +108,12 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // The open Customize Space popover's content, nil when closed. Tests.
 @property(nonatomic, readonly, nullable) XNCustomizeSpacePanel* customizePanel;
 - (void)closeCustomizePanel;
+// The pointer filter over a visible sidebar (test hooks). YES = swallowed.
+- (BOOL)swallowPointerEventOverSidebar:(NSEvent*)event;
+// Chromium's page NSView (nil in standalone) and how many times it was told
+// the pointer left because it moved onto the sidebar.
+@property(nonatomic, readonly, nullable) NSView* pageContentView;
+@property(nonatomic, readonly) NSInteger pageHoverClearCount;
 // Outside-click dismiss of the Customize popover (test hooks).
 @property(nonatomic, readonly) BOOL customizeOutsideDismissArmed;
 - (void)handleCustomizeOutsideMouseDown:(NSEvent*)event;

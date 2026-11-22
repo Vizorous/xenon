@@ -1910,6 +1910,32 @@ void RunSelfTest() {
               std::fabs(NSMinX(RectInWindow(c.sidebar)) - kXNChromeInset) <= 1,
           @"peek: left-edge hover slides the sidebar in");
     Check(c.sidebar.alphaValue == 1, @"peek: sidebar faded fully in");
+    {
+      // The page's NSView must not see the pointer over the peeking sidebar.
+      // Root cause check: Chromium decides with [contentView hitTest:], which
+      // never returns a Xenon view (the chrome is a sibling above it).
+      NSRect sr = RectInWindow(c.sidebar);
+      NSPoint over = NSMakePoint(NSMidX(sr), NSMidY(sr));
+      NSView* cv = w.contentView;
+      NSView* chromiumHit = [cv hitTest:[cv.superview convertPoint:over fromView:nil]];
+      Check(chromiumHit && ![chromiumHit isDescendantOf:c.sidebar],
+            @"peek: Chromium's own hit test (contentView) does not see the sidebar");
+      Check(c.pageContentView != nil, @"peek: the page's RenderWidgetHostViewCocoa is found");
+      NSInteger cleared = c.pageHoverClearCount;
+      [NSCursor.IBeamCursor set];
+      BOOL swallowed =
+          [c swallowPointerEventOverSidebar:MouseEvent(w, NSEventTypeMouseMoved, over)];
+      Check(swallowed && NSCursor.currentCursor == NSCursor.arrowCursor,
+            @"peek: mouse move over the sidebar is swallowed, arrow cursor");
+      Check(c.pageHoverClearCount == cleared + 1,
+            @"peek: the page is told the pointer left (clears :hover and its cursor)");
+      [c swallowPointerEventOverSidebar:MouseEvent(w, NSEventTypeMouseMoved,
+                                                   NSMakePoint(NSMidX(sr) + 5, NSMidY(sr)))];
+      Check(c.pageHoverClearCount == cleared + 1, @"peek: the leave is sent once per entry");
+      NSPoint onPage = NSMakePoint(NSMaxX(sr) + 40, NSMidY(sr));
+      Check(![c swallowPointerEventOverSidebar:MouseEvent(w, NSEventTypeMouseMoved, onPage)],
+            @"peek: mouse move over the page is delivered");
+    }
     Check(NSEqualRects(PageRect(w), hidden),
           @"peek: Chromium's contents do not reflow");
     Snapshot(w, @"06-sidebar-peek");

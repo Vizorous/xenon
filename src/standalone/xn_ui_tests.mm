@@ -40,6 +40,29 @@ static int gStrayClicks = 0;
 
 // Test-only window: always "key" (the app is never active) and never moved
 // back on-screen by AppKit.
+// Window-level hit test, the way Chromium's RenderWidgetHostViewCocoa decides
+// whether a mouse event belongs to it (shouldIgnoreMouseEvent:).
+static NSView* XNTestWindowHit(NSWindow* w, NSPoint pInWindow) {
+  NSView* cv = w.contentView;
+  return [cv hitTest:[cv.superview convertPoint:pInWindow fromView:nil]];
+}
+
+// A stand-in for the page's NSView: counts mouse events it would act on.
+@interface XNPageProbe : NSView
+@property(nonatomic) NSInteger moved, ignored, scrolled;
+@end
+@implementation XNPageProbe
+- (void)mouseMoved:(NSEvent*)e {
+  NSView* v = XNTestWindowHit(self.window, e.locationInWindow);
+  while (v && v != self) v = v.superview;
+  if (v == self) ++_moved; else ++_ignored;
+}
+- (void)scrollWheel:(NSEvent*)e {
+  ++_scrolled;
+}
+@end
+
+
 @interface XNTestWindow : XNBrowserWindow
 @end
 
@@ -2640,6 +2663,189 @@ void TestSpaceSwipeBlend(void) {
             ColorDistance(glass.tintColor, newTint) < 0.001 &&
             fabs(glass.strength - 0.25) < 0.001 && fabs(glass.blur - 0.5) < 0.001,
         @"release: settles exactly on the new space's colours");
+  Dispose(c);
+}
+
+// Window-level hit test, the way Chromium's RenderWidgetHostViewCocoa decides
+// whether a mouse event belongs to it (shouldIgnoreMouseEvent:).
+static NSView* WindowHit(NSWindow* w, NSPoint pInWindow) {
+  return XNTestWindowHit(w, pInWindow);
+}
+
+// Points across |rect| (window coordinates): a grid plus the 1pt-inside border.
+static NSArray<NSValue*>* GridPoints(NSRect rect) {
+  NSMutableArray* pts = [NSMutableArray array];
+  CGFloat x0 = NSMinX(rect) + 1, x1 = NSMaxX(rect) - 1;
+  CGFloat y0 = NSMinY(rect) + 1, y1 = NSMaxY(rect) - 1;
+  for (CGFloat y = y0; y <= y1; y += 14) {
+    for (CGFloat x = x0; x <= x1; x += 14) {
+      [pts addObject:[NSValue valueWithPoint:NSMakePoint(x, y)]];
+    }
+    [pts addObject:[NSValue valueWithPoint:NSMakePoint(x1, y)]];
+  }
+  for (CGFloat x = x0; x <= x1; x += 14) {
+    [pts addObject:[NSValue valueWithPoint:NSMakePoint(x, y1)]];
+  }
+  return pts;
+}
+
+// Counts the grid points of |rect| whose window-level hit is not inside the
+// sidebar; |firstBad| describes the first one.
+static NSInteger SidebarHoles(XNBrowserWindowController* c, NSRect rectInWindow,
+                              NSString** firstBad) {
+  NSInteger bad = 0;
+  // Only the part on the window can be hit (a sliding sidebar leaves it).
+  rectInWindow = NSIntersectionRect(
+      rectInWindow, [c.window.contentView convertRect:c.window.contentView.bounds toView:nil]);
+  for (NSValue* v in GridPoints(rectInWindow)) {
+    NSView* hit = WindowHit(c.window, v.pointValue);
+    if (!hit || ![hit isDescendantOf:c.sidebar]) {
+      if (!bad && firstBad) {
+        *firstBad = [NSString stringWithFormat:@"%@ -> %@", NSStringFromPoint(v.pointValue),
+                                               hit ? NSStringFromClass(hit.class) : @"nil"];
+      }
+      ++bad;
+    }
+  }
+  return bad;
+}
+
+void TestSidebarSwallowsPointer(void) {
+  Note(@"scenario: a visible sidebar swallows pointer input over the page");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Spin(0.4);
+  Layout(w);
+  XNPageProbe* probe = [[XNPageProbe alloc] initWithFrame:c.webContentsContainer.bounds];
+  [c.webContentsContainer addSubview:probe];
+  NSRect (^sidebarRect)(void) = ^{ return [c.sidebar convertRect:c.sidebar.bounds toView:nil]; };
+  NSString* bad = nil;
+
+  // Docked.
+  Check(SidebarHoles(c, sidebarRect(), &bad) == 0,
+        [NSString stringWithFormat:@"docked: every sidebar point hits the sidebar (%@)", bad]);
+
+  // Hidden: click-through everywhere (the page gets the pointer).
+  [c toggleSidebar:nil];
+  Spin(0.5);
+  Layout(w);
+  Check(c.sidebar.clickThrough && c.sidebar.alphaValue == 0,
+        @"hidden: sidebar is click-through and transparent");
+  {
+    NSInteger sidebarHits = 0;
+    for (NSValue* v in GridPoints(NSMakeRect(60, 60, 500, 500))) {
+      NSView* hit = WindowHit(w, v.pointValue);
+      if (hit && [hit isDescendantOf:c.sidebar]) ++sidebarHits;
+    }
+    Check(sidebarHits == 0, @"hidden: no point hits the sidebar");
+  }
+
+  // Peek in: mid-transition and at rest.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Spin(0.05);
+  Layout(w);
+  bad = nil;
+  Check(!c.sidebar.clickThrough &&
+            SidebarHoles(c, [c.sidebar convertRect:c.sidebar.bounds toView:nil], &bad) == 0,
+        [NSString stringWithFormat:@"peek in (mid-fade): swallowing (%@)", bad]);
+  Spin(0.5);
+  Layout(w);
+  bad = nil;
+  Check(c.sidebarPeeking && SidebarHoles(c, sidebarRect(), &bad) == 0,
+        [NSString stringWithFormat:@"peeking: every sidebar point hits the sidebar (%@)", bad]);
+
+  // Peek out: still swallowing while it fades away, released once hidden.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(900, 400);
+  [c updatePeekFromPointer];
+  Spin(0.05);
+  bad = nil;
+  NSRect midRect = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
+  Check(!c.sidebar.clickThrough && SidebarHoles(c, midRect, &bad) == 0,
+        [NSString stringWithFormat:@"peek out (mid-fade): still swallowing (%@)", bad]);
+  Spin(0.6);
+  Check(c.sidebar.clickThrough && c.sidebar.alphaValue == 0,
+        @"peek out: click-through again once fully hidden");
+
+  // Docked <-> hidden toggle.
+  [c toggleSidebar:nil];
+  Spin(0.06);
+  Layout(w);
+  bad = nil;
+  Check(!c.sidebar.clickThrough &&
+            SidebarHoles(c, [c.sidebar convertRect:c.sidebar.bounds toView:nil], &bad) == 0,
+        [NSString stringWithFormat:@"show (mid-slide): swallowing (%@)", bad]);
+  Spin(0.5);
+  [c toggleSidebar:nil];
+  Spin(0.06);
+  bad = nil;
+  Check(!c.sidebar.clickThrough &&
+            SidebarHoles(c, [c.sidebar convertRect:c.sidebar.bounds toView:nil], &bad) == 0,
+        [NSString stringWithFormat:@"hide (mid-slide): still swallowing (%@)", bad]);
+  Spin(0.6);
+  Check(c.sidebar.clickThrough, @"hide: click-through once fully hidden");
+
+  // Pointer events over a visible (peeking) sidebar never reach the page.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Spin(0.5);
+  Layout(w);
+  probe.frame = c.webContentsContainer.bounds;
+  NSRect sr = sidebarRect();
+  NSPoint inSide = NSMakePoint(NSMidX(sr), NSMidY(sr));
+  NSEvent* mv = [NSEvent mouseEventWithType:NSEventTypeMouseMoved
+                                   location:inSide
+                              modifierFlags:0
+                                  timestamp:NSProcessInfo.processInfo.systemUptime
+                               windowNumber:w.windowNumber
+                                    context:nil
+                                eventNumber:0
+                                 clickCount:0
+                                   pressure:0];
+  auto moveAt = [&](NSPoint p) {
+    return [NSEvent mouseEventWithType:NSEventTypeMouseMoved
+                              location:p
+                         modifierFlags:0
+                             timestamp:NSProcessInfo.processInfo.systemUptime
+                          windowNumber:w.windowNumber
+                               context:nil
+                           eventNumber:0
+                            clickCount:0
+                              pressure:0];
+  };
+  // The filter the window runs on every mouse-moved: over the visible sidebar
+  // the event is swallowed (the page never sees it) and the cursor is the arrow.
+  [NSCursor.IBeamCursor set];
+  BOOL swallowed = [c swallowPointerEventOverSidebar:mv];
+  if (!swallowed) [probe mouseMoved:mv];
+  Check(swallowed && probe.moved == 0 && NSCursor.currentCursor == NSCursor.arrowCursor,
+        @"peeking: mouse move over the sidebar is swallowed, arrow cursor, page gets nothing");
+  // Edges of the sidebar rect (the glass margins) swallow too.
+  for (NSValue* v in @[ [NSValue valueWithPoint:NSMakePoint(NSMinX(sr) + 1, NSMidY(sr))],
+                        [NSValue valueWithPoint:NSMakePoint(NSMaxX(sr) - 1, NSMidY(sr))],
+                        [NSValue valueWithPoint:NSMakePoint(NSMidX(sr), NSMaxY(sr) - 1)],
+                        [NSValue valueWithPoint:NSMakePoint(NSMidX(sr), NSMinY(sr) + 1)] ]) {
+    Check([c swallowPointerEventOverSidebar:moveAt(v.pointValue)],
+          [NSString stringWithFormat:@"swallowed at sidebar edge %@", NSStringFromPoint(v.pointValue)]);
+  }
+  // Right of the sidebar (the page): delivered.
+  NSEvent* outside = moveAt(NSMakePoint(NSMaxX(sr) + 30, NSMidY(sr)));
+  swallowed = [c swallowPointerEventOverSidebar:outside];
+  if (!swallowed) [probe mouseMoved:outside];
+  Check(!swallowed, @"mouse move over the page is not swallowed");
+  // Mid-fade (peek out begins): still swallowing.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(900, 400);
+  [c updatePeekFromPointer];
+  Spin(0.05);
+  NSRect fading = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
+  Check([c swallowPointerEventOverSidebar:moveAt(NSMakePoint(NSMidX(fading), NSMidY(fading)))],
+        @"peek out (mid-fade): mouse move still swallowed");
+  Spin(0.6);
+  // Hidden: everything passes through to the page.
+  Check(![c swallowPointerEventOverSidebar:moveAt(NSMakePoint(NSMidX(sr), NSMidY(sr)))],
+        @"hidden: mouse move over the old sidebar position reaches the page");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
   Dispose(c);
 }
 
@@ -6375,6 +6581,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPeekWatchAndFullscreenLights);
   XN_RUN(TestPeekKeepOpenZone);
   XN_RUN(TestSidebarBackgroundFade);
+  XN_RUN(TestSidebarSwallowsPointer);
   XN_RUN(TestSpaceColorInterpolation);
   XN_RUN(TestSpaceSwipeBlend);
   XN_RUN(TestSpaceSwipe);

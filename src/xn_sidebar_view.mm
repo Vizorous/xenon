@@ -1994,6 +1994,21 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   return _clickThrough ? nil : [super hitTest:point];
 }
 
+// The sidebar's own cursor over its whole area (rows and fields keep theirs):
+// the page's cursor rect underneath never shows through.
+- (void)resetCursorRects {
+  if (!_clickThrough) {
+    [self addCursorRect:self.bounds cursor:NSCursor.arrowCursor];
+  }
+}
+
+- (void)setClickThrough:(BOOL)clickThrough {
+  if (_clickThrough != clickThrough) {
+    _clickThrough = clickThrough;
+    [self.window invalidateCursorRectsForView:self];
+  }
+}
+
 - (CGFloat)cornerRadius {
   return _glass.cornerRadius;
 }

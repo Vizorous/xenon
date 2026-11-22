@@ -439,6 +439,11 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   __weak NSWindow* _hostWindow;
   XNBackdropView* _backdropHole;  // Attached only.
   id _eventMonitor;               // Attached only.
+  BOOL _sidebarSliding;           // The sidebar slide / fade is running.
+  NSUInteger _slideGeneration;
+  BOOL _pageHoverCleared;         // The page was told the pointer left.
+  NSInteger _pageHoverClearCount;
+
   NSMutableArray<id>* _windowObservers;
   NSResponder* _savedNextResponder;
   NSEdgeInsets _reportedInsets;
@@ -698,7 +703,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
   NSEventMask mask = NSEventMaskScrollWheel | NSEventMaskLeftMouseDown |
                      NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp |
-                     NSEventMaskKeyDown | NSEventMaskKeyUp;
+                     NSEventMaskKeyDown | NSEventMaskKeyUp |
+                     NSEventMaskMouseMoved | NSEventMaskMouseEntered |
+                     NSEventMaskMouseExited;
   _eventMonitor = [NSEvent
       addLocalMonitorForEventsMatchingMask:mask
                                    handler:^NSEvent*(NSEvent* event) {
@@ -719,6 +726,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 // Same routing as XNBrowserWindow -sendEvent: (standalone).
 - (BOOL)interceptEvent:(NSEvent*)event {
+  if (event.type == NSEventTypeMouseMoved || event.type == NSEventTypeMouseEntered ||
+      event.type == NSEventTypeMouseExited) {
+    return [self swallowPointerEventOverSidebar:event];
+  }
   if ([_sidebar handleTabDragEvent:event]) {
     return YES;
   }
@@ -743,6 +754,77 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     }
   }
   return NO;
+}
+
+#pragma mark Pointer over the sidebar
+
+// The page's NSView (Chromium's RenderWidgetHostViewCocoa), nil in standalone.
+static NSView* FindPageView(NSView* root) {
+  if ([NSStringFromClass(root.class) isEqualToString:@"RenderWidgetHostViewCocoa"]) {
+    return root;
+  }
+  for (NSView* sub in root.subviews) {
+    if (NSView* found = FindPageView(sub)) {
+      return found;
+    }
+  }
+  return nil;
+}
+
+- (NSView*)pageContentView {
+  return FindPageView(self.window.contentView);
+}
+
+- (NSInteger)pageHoverClearCount {
+  return _pageHoverClearCount;
+}
+
+// Root cause of "the page still hovers under the sidebar": the Xenon chrome is
+// a sibling ABOVE the window's content view, but Chromium's
+// RenderWidgetHostViewCocoa decides whether a mouse-moved belongs to it with
+// [window.contentView hitTest:], which never sees the sidebar; its own
+// NSTrackingArea (activeAlways, inVisibleRect) also ignores views stacked above
+// it. So a peeking (or sliding) sidebar over the page left the page hovering,
+// setting cursors and tooltips. While the sidebar is visible, mouse-moved over
+// it never reaches the window's responders, mouse entered / exited events of
+// views outside Xenon are dropped there, the page is told once that the pointer
+// left (a synthesized mouseExited clears :hover, tooltips and its cursor) and
+// the cursor is the arrow. Clicks and scrolls already hit-test to the sidebar.
+// YES = swallowed.
+- (BOOL)swallowPointerEventOverSidebar:(NSEvent*)event {
+  if (_sidebar.clickThrough || _sidebar.hidden || !_sidebar.superview) {
+    _pageHoverCleared = NO;
+    return NO;
+  }
+  NSPoint local = [_sidebar convertPoint:event.locationInWindow fromView:nil];
+  if (!NSPointInRect(local, _sidebar.bounds)) {
+    _pageHoverCleared = NO;
+    return NO;
+  }
+  if (event.type != NSEventTypeMouseMoved) {
+    // Entered / exited: Xenon's own tracking areas keep working; others (the
+    // page's) are dropped here.
+    id owner = event.trackingArea.owner;
+    return [owner isKindOfClass:NSView.class] && ![owner isDescendantOf:_root];
+  }
+  if (!_pageHoverCleared) {
+    _pageHoverCleared = YES;
+    if (NSView* page = [self pageContentView]) {
+      NSEvent* exit = [NSEvent enterExitEventWithType:NSEventTypeMouseExited
+                                             location:event.locationInWindow
+                                        modifierFlags:event.modifierFlags
+                                            timestamp:event.timestamp
+                                         windowNumber:event.windowNumber
+                                              context:nil
+                                          eventNumber:0
+                                       trackingNumber:0
+                                             userData:NULL];
+      [page mouseExited:exit];
+      ++_pageHoverClearCount;
+    }
+  }
+  [NSCursor.arrowCursor set];
+  return YES;
 }
 
 - (void)detach {
@@ -1842,7 +1924,8 @@ static NSRect ScreenRectOf(NSView* view) {
 // Hidden glass UI never swallows a click: a sidebar that is slid out (and not
 // peeking) and a concealed strip pass hits through to the page below.
 - (void)updateClickThrough {
-  _sidebar.clickThrough = !_sidebarVisible && !_peeking;
+  // A hiding sidebar keeps swallowing until its fade has finished.
+  _sidebar.clickThrough = !_sidebarVisible && !_peeking && !_sidebarSliding;
   _toolbar.clickThrough =
       _mode != XNChromeModeNormal && !_toolbarRevealed;
 }
@@ -1867,6 +1950,9 @@ static NSRect ScreenRectOf(NSView* view) {
   // Opening decelerates hard into place (ease-out expo); closing accelerates
   // away with a quick ease-in-out so it never lingers.
   BOOL opening = leading > _sidebarLeading.constant;
+  const NSUInteger generation = ++_slideGeneration;
+  _sidebarSliding = duration > 0;
+  [self updateClickThrough];
   CAMediaTimingFunction* curve =
       opening ? [CAMediaTimingFunction functionWithControlPoints:0.16:1:0.3:1]
               : [CAMediaTimingFunction functionWithControlPoints:0.4:0:0.2:1];
@@ -1883,6 +1969,22 @@ static NSRect ScreenRectOf(NSView* view) {
         [self->_root layoutSubtreeIfNeeded];
       }
       completionHandler:nil];
+  // Release click-through only after the fade has really finished (not from
+  // the animation group's completion: it can fire early or never when the
+  // layout animates implicitly).
+  if (_sidebarSliding) {
+    __weak XNBrowserWindowController* weakSelf = self;
+    NSTimer* done = [NSTimer timerWithTimeInterval:duration + 0.05
+                                           repeats:NO
+                                             block:^(NSTimer*) {
+                                               XNBrowserWindowController* me = weakSelf;
+                                               if (me && generation == me->_slideGeneration) {
+                                                 me->_sidebarSliding = NO;
+                                                 [me updateClickThrough];
+                                               }
+                                             }];
+    [NSRunLoop.mainRunLoop addTimer:done forMode:NSRunLoopCommonModes];
+  }
 }
 
 - (void)toggleSidebar:(id)sender {
