@@ -451,6 +451,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   id _customizeMonitor;  // Local mouse-down monitor: outside click = Done.
   XNCustomizeSpacePanel* _customizePanel;
   XNSpace* _customizeSpace;  // The space the popover edits.
+  NSAlert* _deleteSpaceAlert;  // The confirmation sheet while it is up.
   BOOL _attached;
   __weak NSWindow* _hostWindow;
   XNBackdropView* _backdropHole;  // Attached only.
@@ -966,6 +967,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   };
   _sidebar.onCustomizeSpace = ^{
     [weakSelf customizeCurrentSpace];
+  };
+  _sidebar.onDeleteSpace = ^{
+    [weakSelf deleteSpace:nil];
   };
   _sidebar.onSpaceSwipeProgress = ^(NSInteger from, NSInteger to, CGFloat progress) {
     [weakSelf blendSpaceFrom:from to:to progress:progress];
@@ -1620,6 +1624,11 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   bar.onDismiss = ^{
     [weakSelf dismissCommandBar];
   };
+  bar.onCommand = ^(NSString* name) {
+    if ([name isEqualToString:@"deleteSpace"]) {
+      [weakSelf deleteSpace:nil];
+    }
+  };
   _commandBar = bar;
   NSView* root = _root;
   [root addSubview:bar];
@@ -1895,6 +1904,56 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 
 - (XNCustomizeSpacePanel*)customizePanel {
   return _customizePanel;
+}
+
+// Delete Space…: confirms (Delete is the destructive button), then slides to
+// the neighbour space (previous, else next) and deletes the space once the
+// slide has landed, so the usual slide and colour blend play.
+- (void)deleteSpace:(id)sender {
+  XNSpace* space = _model.currentSpace;
+  if (!space || ![_model canDeleteSpace:space]) {
+    return;
+  }
+  NSAlert* alert = [[NSAlert alloc] init];
+  alert.messageText = [NSString stringWithFormat:@"Delete “%@”?", space.name];
+  alert.informativeText = @"Its tabs, pinned tabs, archived tabs and favorites will be removed.";
+  alert.alertStyle = NSAlertStyleWarning;
+  NSButton* del = [alert addButtonWithTitle:@"Delete"];
+  del.hasDestructiveAction = YES;
+  [alert addButtonWithTitle:@"Cancel"];
+  _deleteSpaceAlert = alert;
+  __weak XNBrowserWindowController* weakSelf = self;
+  [alert beginSheetModalForWindow:self.window
+                completionHandler:^(NSModalResponse response) {
+                  XNBrowserWindowController* me = weakSelf;
+                  me->_deleteSpaceAlert = nil;
+                  if (response == NSAlertFirstButtonReturn) {
+                    [me performDeleteSpace:space];
+                  }
+                }];
+}
+
+// The confirmed deletion (also the test entry point).
+- (void)performDeleteSpace:(XNSpace*)space {
+  if (![_model canDeleteSpace:space]) {
+    return;
+  }
+  NSInteger i = (NSInteger)[_model.spaces indexOfObjectIdenticalTo:space];
+  if (space != _model.currentSpace || !_sidebar.window) {
+    [_model deleteSpace:space];
+    return;
+  }
+  __weak XNBrowserWindowController* weakSelf = self;
+  id<XNBrowserModelProtocol> model = _model;
+  [_sidebar animateToSpaceAtIndex:i > 0 ? i - 1 : i + 1
+                       completion:^{
+                         [model deleteSpace:space];
+                         [weakSelf.sidebar reload];
+                       }];
+}
+
+- (NSAlert*)deleteSpaceAlert {
+  return _deleteSpaceAlert;
 }
 
 - (void)renameSpace:(id)sender {
@@ -2649,6 +2708,9 @@ static NSRect ScreenRectOf(NSView* view) {
   }
   if (action == @selector(newSpace:) || action == @selector(renameSpace:)) {
     return !self.privateWindow;
+  }
+  if (action == @selector(deleteSpace:)) {
+    return [_model canDeleteSpace:_model.currentSpace];
   }
   if (action == @selector(selectSpaceByNumber:)) {
     BOOL valid = !self.privateWindow && (item.tag == 9 ||

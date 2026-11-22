@@ -51,7 +51,7 @@ run() { # phase, extra args...
 
 PHASES=("$@")
 [ ${#PHASES[@]} -eq 0 ] && PHASES=(full windows fullscreen app appearance loading prompts find \
-  settings crosswindow customize persist-1 persist-2 favorites archive permissions empty)
+  settings crosswindow customize persist-1 persist-2 favorites archive permissions empty delspace)
 for ph in "${PHASES[@]}"; do
   case $ph in
     full) run full --load-extension="$EXTS" \

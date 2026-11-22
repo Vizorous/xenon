@@ -65,6 +65,7 @@ typedef NS_ENUM(NSInteger, XNAppearanceChoice) {
 - (void)selectSpaceByNumber:(nullable id)sender;  // ⌃1...⌃9 (tag = 1...9)
 - (void)toggleSidebar:(nullable id)sender;
 - (void)renameSpace:(nullable id)sender;          // Spaces > Rename Space…
+- (void)deleteSpace:(nullable id)sender;          // Spaces > Delete Space… (confirms)
 - (void)togglePinTab:(nullable id)sender;         // IDC_WINDOW_PIN_TAB
 - (void)archiveTab:(nullable id)sender;           // Tab > Archive Tab
 - (void)searchTabs:(nullable id)sender;           // IDC_TAB_SEARCH (command bar)
@@ -118,7 +119,7 @@ NSMenu* XNCreateMainMenu(NSString* appName);
 
 // The menu items Xenon adds to a host's own menu bar (Chromium's), all
 // nil-targeted (responder chain) and validated by the window controller:
-//  - "Spaces" (top-level): New Space (⌃⌘N), Rename Space…, Next / Previous
+//  - "Spaces" (top-level): New Space (⌃⌘N), Rename Space…, Delete Space…, Next / Previous
 //    Space (⌃⌘→ / ⌃⌘←), Select Space 1...9 (⌃1...⌃9, tag = n);
 //  - "Toggle Sidebar" (⌃⌘S) for the View menu;
 //  - "Recently Archived" (submenu filled on open) for the History menu;

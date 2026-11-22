@@ -859,6 +859,46 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   });
 }
 
+// Closes the pages whose items were removed with a deleted space (any window
+// of the profile gets here through the state notification). Deferred: the strip
+// cannot change inside its observer. A window cannot lose its last page: one
+// stays as a hidden orphan.
+- (void)scheduleCloseDeletedPages {
+  __weak XNChromiumBrowserModel* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    XNChromiumBrowserModel* me = weakSelf;
+    if (!me || !me->_tabStrip || [me stateFrozen]) {
+      return;
+    }
+    std::vector<content::WebContents*> doomed;
+    for (int i = 0; i < me->_tabStrip->count(); ++i) {
+      content::WebContents* contents = me->_tabStrip->GetWebContentsAt(i);
+      XenonTabData* data = XenonTabData::FromWebContents(contents);
+      if (data && !data->orphan && !data->item_id.empty() &&
+          [me->_state.removedItemIDs containsObject:NS(data->item_id)]) {
+        doomed.push_back(contents);
+      }
+    }
+    if (doomed.empty()) {
+      return;
+    }
+    if ((int)doomed.size() == me->_tabStrip->count()) {
+      XenonTabData* keep = XenonTabData::FromWebContents(doomed.back());
+      keep->orphan = true;
+      keep->item_id.clear();
+      doomed.pop_back();
+      me->_emptyState = YES;
+    }
+    for (content::WebContents* contents : doomed) {
+      int index = me->_tabStrip->GetIndexOfWebContents(contents);
+      if (index != TabStripModel::kNoTab) {
+        me->_tabStrip->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
+      }
+    }
+    [me rebuildAndNotify];
+  });
+}
+
 - (void)tabContentsClosed:(content::WebContents*)contents {
   if ([self stateFrozen]) {
     return;  // Window closing / quitting: see -windowGone.
@@ -1176,12 +1216,17 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   _tabs.clear();
   [self syncSpacesFromState];
   if (![self spaceWithID:_currentSpaceID]) {
-    _currentSpaceID = _spaces.firstObject.identifier;
+    // This window's space was deleted (here or in another window): the state's
+    // current space is the neighbour the deleting window moved to.
+    _currentSpaceID = [self spaceWithID:_state.currentSpaceID]
+                          ? _state.currentSpaceID
+                          : _spaces.firstObject.identifier;
   }
   const BOOL frozen = [self stateFrozen];
   BOOL dirty = NO;
   BOOL ownershipChanged = NO;
   NSMutableSet<NSString*>* openFavorites = [NSMutableSet set];
+  BOOL deletedPages = NO;
   // Tab item id -> its WebContents in this window.
   NSMutableDictionary<NSString*, NSValue*>* loaded = [NSMutableDictionary dictionary];
   content::WebContents* active = nullptr;
@@ -1200,6 +1245,11 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       XenonTabData* data = TabData(contents);
       if (data->orphan) {
         continue;  // No row, no item (see XenonTabData).
+      }
+      if (!data->item_id.empty() &&
+          [_state.removedItemIDs containsObject:NS(data->item_id)]) {
+        deletedPages = YES;  // Its space was deleted: the page goes.
+        continue;
       }
       BOOL justInitialized = NO;
       if (!data->initialized) {
@@ -1318,6 +1368,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     [(item.pinned ? pinned : unpinned)[@(item.spaceID)] addObject:tab];
   }
   _itemTabs = itemTabs;
+  if (deletedPages) {
+    [self scheduleCloseDeletedPages];
+  }
 
   // Favorite tiles: the open page's state, else the saved page.
   // Each space owns its favorites (the record's spaceID).
@@ -2390,6 +2443,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     record.date = tab.lastActiveDate ?: [NSDate date];
     record.faviconURL = item.faviconURL;
     record.faviconPNG = item.faviconPNG;
+    record.spaceID = item.spaceID;  // Deleting that space drops this record.
     if (tab.favicon && !tab.isNewTabPage) {
       [_faviconCache
           setObject:tab.favicon
@@ -2467,6 +2521,28 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   _currentSpaceID = space.identifier;
   [self openURL:GURL() inSpace:space.identifier];
   [self incrementalUpdateAndNotify];
+}
+
+- (BOOL)canDeleteSpace:(XNSpace*)space {
+  return !_privateWindow && space && _spaces.count > 1 &&
+         [_state spaceWithID:space.identifier] != nil;
+}
+
+// Deletes the space for good (see the protocol): this window moves to the
+// neighbour first, then the profile state drops the space with its items,
+// favorites and archived tabs; every window of the profile rebuilds and closes
+// the pages of the removed items.
+- (void)deleteSpace:(XNSpace*)space {
+  if (![self canDeleteSpace:space]) {
+    return;
+  }
+  const NSInteger doomedID = space.identifier;
+  if (doomedID == _currentSpaceID) {
+    NSInteger i = (NSInteger)[_spaces indexOfObjectIdenticalTo:space];
+    [self selectSpaceAtIndex:i > 0 ? i - 1 : i + 1];
+  }
+  [_state removeSpace:doomedID];  // Posts the change to every window.
+  [_spaceObjects removeObjectForKey:@(doomedID)];
 }
 
 - (void)customizeSpace:(XNSpace*)space

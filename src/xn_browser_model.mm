@@ -512,6 +512,9 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     BOOL activeSurvives = oldActive >= 0 && ![stale containsIndex:oldActive];
     [archived addObjectsFromArray:[space.tabs objectsAtIndexes:stale]];
     [space.tabs removeObjectsAtIndexes:stale];
+    for (XNTab* t in archived) {
+      if (!t.archivedFromSpace) t.archivedFromSpace = space;
+    }
     NSInteger count = space.tabs.count;
     if (count == 0 || oldActive < 0) {
       space.activeIndex = -1;
@@ -546,6 +549,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
       continue;
     }
     [space.tabs removeObjectAtIndex:index];
+    tab.archivedFromSpace = space;
     NSInteger count = space.tabs.count;
     if (count == 0) {
       space.activeIndex = -1;
@@ -565,6 +569,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   }
   XNTab* tab = _archivedTabs[index];
   [_archivedTabs removeObjectAtIndex:index];
+  tab.archivedFromSpace = nil;
   XNSpace* space = self.currentSpace;
   [space.tabs addObject:tab];
   space.activeIndex = space.tabs.count - 1;
@@ -677,6 +682,30 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   [_spaces addObject:space];
   _currentSpaceIndex = _spaces.count - 1;
   [self addNewTabWithURL:nil];
+}
+
+- (BOOL)canDeleteSpace:(XNSpace*)space {
+  return !_privateWindow && space && [_spaces containsObject:space] && _spaces.count > 1;
+}
+
+- (void)deleteSpace:(XNSpace*)space {
+  if (![self canDeleteSpace:space]) {
+    return;
+  }
+  NSInteger index = (NSInteger)[_spaces indexOfObjectIdenticalTo:space];
+  NSInteger current = _currentSpaceIndex;
+  // Archived tabs that came from it go with it.
+  NSIndexSet* gone = [_archivedTabs indexesOfObjectsPassingTest:^BOOL(XNTab* t, NSUInteger, BOOL*) {
+    return t.archivedFromSpace == space;
+  }];
+  [_archivedTabs removeObjectsAtIndexes:gone];
+  [_spaces removeObjectAtIndex:index];  // Tabs, pinned tabs, favorites with it.
+  if (index == current) {
+    _currentSpaceIndex = index > 0 ? index - 1 : 0;  // Previous, else the next.
+  } else if (index < current) {
+    _currentSpaceIndex = current - 1;
+  }
+  [self notify];
 }
 
 - (void)customizeSpace:(XNSpace*)space

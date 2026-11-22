@@ -25,6 +25,7 @@ typedef NS_ENUM(NSInteger, XNSuggestionKind) {
   XNSuggestionKindHistory,
   XNSuggestionKindSite,       // Canned popular site.
   XNSuggestionKindSearch,
+  XNSuggestionKindCommand,    // An action (Delete Space…): runs |commandName|.
 };
 
 // What a row shows as its icon (set by the row; test hook).
@@ -45,6 +46,8 @@ typedef NS_ENUM(NSInteger, XNSuggestionIconKind) {
 @property(nonatomic, copy, nullable) NSString* input;
 @property(nonatomic, strong, nullable) XNTab* tab;
 @property(nonatomic, copy, nullable) NSString* symbol;
+// XNSuggestionKindCommand: the action's name ("deleteSpace").
+@property(nonatomic, copy, nullable) NSString* commandName;
 @property(nonatomic, strong, nullable) NSColor* swatch;
 // Real autocomplete (Chromium): ranges (NSRange values) of |title| /
 // |subtitle| that matched the typed text, drawn emphasised.
@@ -85,6 +88,8 @@ extern const NSInteger kXNCommandBarRowCount;  // 6
 @property(nonatomic) XNCommandBarMode mode;
 // Called when the bar wants to go away (Esc, click outside, after a commit).
 @property(nonatomic, copy, nullable) void (^onDismiss)(void);
+// A command row was chosen (its |commandName|); the bar dismisses itself.
+@property(nonatomic, copy, nullable) void (^onCommand)(NSString* name);
 // The frame (in this view's coordinates) the panel centres over.
 @property(nonatomic) NSRect contentRect;
 

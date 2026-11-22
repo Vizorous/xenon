@@ -2739,6 +2739,29 @@ void RunPersist1() {
               e.state.favorites.count == 3,
           @"a favorite added in profile 2 stays out of profile 1");
   }
+  {
+    // Delete Space persists: a space with a pinned tab, a favorite and an
+    // archived tab is deleted; the file keeps no trace after the restart.
+    [model addSpaceNamed:@"Gone" emoji:@"👻"];
+    Spin(0.5);
+    XNSpace* gone = model.currentSpace;
+    XNTab* g1 = OpenPage(e, @"G1", @"pink");
+    PinTab(e, g1);
+    XNTab* g2 = OpenPage(e, @"G2", @"khaki");
+    XNTab* g3 = OpenPage(e, @"G3", @"plum");
+    Check([model addTabToFavorites:g2 atIndex:-1], @"G2 is Gone's favorite");
+    [model archiveTab:g3];
+    Spin(0.5);
+    [e.c performDeleteSpace:gone];
+    WaitFor(^{ return !SpaceNamed(model, @"Gone"); }, 10);
+    Spin(1.0);
+    NSString* raw = [e.state serializedForTesting];
+    Check(!SpaceNamed(model, @"Gone") && ![raw containsString:@"Gone"] &&
+              ![raw containsString:@"G1"] && ![raw containsString:@"G2"] &&
+              ![raw containsString:@"G3"] && e.state.spaces.count == 2 &&
+              [model.currentSpace.name isEqualToString:@"Work"],
+          @"Gone deleted with its tabs, favorite and archive; Work is current");
+  }
   Spin(1);
 }
 
@@ -2797,6 +2820,8 @@ void RunPersist2() {
         [NSString stringWithFormat:@"Work rows and pin back: %@", SavedSummary(work)]);
   Check(home.pinnedCollapsed && !work.pinnedCollapsed,
         @"pinned-collapsed back per space");
+  Check(!SpaceNamed(model, @"Gone") && e.state.spaces.count == 2,
+        @"a space deleted before the restart stays deleted");
   Check([FavoriteSummary(model) isEqualToString:@"F1,F2"] &&
             FavoriteTiles(c).count == 2 && home.favorites.count == 1 &&
             [home.favorites.firstObject.homeTitle isEqualToString:@"H1"] &&
@@ -3053,6 +3078,93 @@ void RunPersist2() {
   ResetXenon(e);
   [e.state flush];
   Spin(1);
+}
+
+// Delete Space on real tabs: the confirmation (cancel keeps everything), its
+// pages, pinned and unpinned items, favorites and archived tabs go with it,
+// this window lands on the previous space, and the command bar offers it.
+void RunDeleteSpace() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: delete space");
+  ResetXenon(e);
+  id<XNBrowserModelProtocol> model = e.model;
+  XNBrowserWindowController* c = e.c;
+  TabStripModel* strip = e.strip;
+  [model navigateActiveTabTo:PageURL(@"KeepA", @"white")];
+  WaitFor(^{ return ActiveTitle(strip) == "KeepA"; }, 10);
+  Check(![model canDeleteSpace:model.currentSpace], @"the only space cannot be deleted");
+  [model addSpaceNamed:@"Doomed" emoji:@"💣"];
+  Spin(0.5);
+  XNSpace* doomed = model.currentSpace;
+  NSInteger doomedID = doomed.identifier;
+  [model navigateActiveTabTo:PageURL(@"D1", @"mistyrose")];
+  WaitFor(^{ return ActiveTitle(strip) == "D1"; }, 10);
+  PinTab(e, model.activeTab);
+  OpenPage(e, @"D2", @"lightcyan");
+  XNTab* d3 = OpenPage(e, @"D3", @"wheat");
+  XNTab* d4 = OpenPage(e, @"D4", @"azure");
+  Check([model addTabToFavorites:d3 atIndex:-1], @"D3 is a favorite of Doomed");
+  [model archiveTab:d4];
+  Spin(0.5);
+  Check(doomed.favorites.count == 1 && model.archivedTabs.count == 1 &&
+            [model canDeleteSpace:doomed],
+        @"fixture: Doomed has a favorite, an archived tab and can be deleted");
+  // The command bar offers it.
+  [c newTab:nil];
+  c.commandBar.queryText = @"delete space";
+  WaitFor(^{
+    for (XNSuggestion* s in c.commandBar.suggestions) {
+      if (s.kind == XNSuggestionKindCommand) return true;
+    }
+    return false;
+  }, 10);
+  BOOL offered = NO;
+  for (XNSuggestion* s in c.commandBar.suggestions) {
+    offered |= s.kind == XNSuggestionKindCommand && [s.title hasPrefix:@"Delete Space"];
+  }
+  Check(offered, @"command bar: Delete Space… is offered");
+  [c dismissCommandBar];
+  Spin(0.3);
+  const NSUInteger itemsBefore = e.state.tabs.count;
+  // Cancel leaves everything.
+  [c deleteSpace:nil];
+  Spin(0.4);
+  NSAlert* alert = c.deleteSpaceAlert;
+  Check(alert != nil && alert.buttons[0].hasDestructiveAction, @"confirmation sheet is up");
+  [c.window endSheet:alert.window returnCode:NSAlertSecondButtonReturn];
+  Spin(0.5);
+  Check(model.spaces.count == 2 && doomed.favorites.count == 1 && e.state.tabs.count == itemsBefore &&
+            model.archivedTabs.count == 1,
+        @"Cancel keeps the space, its items, favorites and archive");
+  // Confirm.
+  [c deleteSpace:nil];
+  Spin(0.4);
+  [c.window endSheet:c.deleteSpaceAlert.window returnCode:NSAlertFirstButtonReturn];
+  WaitFor(^{ return model.spaces.count == 1; }, 10);
+  Spin(1.0);
+  XNSpace* only = model.spaces.firstObject;
+  BOOL leftovers = NO;
+  for (XNStoredItem* i in e.state.tabs) leftovers |= i.spaceID == doomedID;
+  for (XNStoredItem* i in e.state.favorites) leftovers |= i.spaceID == doomedID;
+  for (XNStoredArchivedTab* i in e.state.archive) leftovers |= i.spaceID == doomedID;
+  Check(model.spaces.count == 1 && model.currentSpace == only && ![only.name isEqualToString:@"Doomed"] &&
+            !leftovers && e.state.spaces.count == 1 && model.archivedTabs.count == 0,
+        @"deleted: the space, items, favorites and archive are gone; Home is current");
+  BOOL pageLeft = NO;
+  for (int i = 0; i < strip->count(); ++i) {
+    NSString* t = base::SysUTF8ToNSString(base::UTF16ToUTF8(strip->GetWebContentsAt(i)->GetTitle()));
+    pageLeft |= [PageNameOfTitle(t) hasPrefix:@"D"] && ![PageNameOfTitle(t) isEqualToString:@""];
+  }
+  Check(!pageLeft && strip->count() >= 1, @"its pages are closed, the window stays");
+  Check(model.activeTab && [PageName(model.activeTab) isEqualToString:@"KeepA"],
+        @"the neighbour's own page shows");
+  NSString* raw = [e.state serializedForTesting];
+  Check(![raw containsString:@"Doomed"] && ![raw containsString:@"D3"],
+        @"Xenon State holds no trace of the deleted space");
+  ResetXenon(e);
 }
 
 // Favorites: context menu, drag onto the row, open, Cmd+W reset, remove,
@@ -7162,6 +7274,8 @@ void RunScenario() {
     RunCrossWindowDrag();
   } else if (g_scenario == "empty") {
     RunEmptyState();
+  } else if (g_scenario == "delspace") {
+    RunDeleteSpace();
   } else if (g_scenario == "fullscreen") {
     Env e;
     if (MakeEnv(&e)) {
@@ -7229,7 +7343,8 @@ void MaybeStartSelfTest() {
       out == "loading" || out == "appearance" || out == "bench" ||
       out == "find" || out == "permissions" || out == "prompts" ||
       out == "settings" || out == "crosswindow" ||
-      out == "customize" || out == "onscreen" || out == "empty") {
+      out == "customize" || out == "onscreen" || out == "empty" ||
+      out == "delspace") {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();

@@ -97,6 +97,8 @@ extern const CGFloat kXNSidebarWidth;  // 248
 // window edits the current space).
 @property(nonatomic, readonly) NSView* customizeButton;
 @property(nonatomic, copy, nullable) void (^onCustomizeSpace)(void);
+// The space menu's "Delete Space…".
+@property(nonatomic, copy, nullable) void (^onDeleteSpace)(void);
 // The app / settings menu, retargeted at the window controller. Not shown
 // in the footer any more (settings live in the toolbar); used by tests.
 - (NSMenu*)settingsMenu;
@@ -104,6 +106,9 @@ extern const CGFloat kXNSidebarWidth;  // 248
 // changes when the animation finishes. Falls back to an instant switch when
 // the sidebar is not laid out.
 - (void)animateToSpaceAtIndex:(NSInteger)index;
+// Same; |completion| runs once the slide has landed (at once when there is no
+// slide, e.g. the same space).
+- (void)animateToSpaceAtIndex:(NSInteger)index completion:(nullable void (^)(void))completion;
 // Two-finger swipe state (also read by tests). |spaceSwipeOffset| is the
 // displayed page offset in points (positive = pages move right, revealing the
 // previous space); |spaceSwipeNeighbourPage| is the live neighbour page view.

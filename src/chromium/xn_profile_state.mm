@@ -219,6 +219,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
   raw_ptr<StateHolder> _holder;
   NSMutableArray<XNStoredSpace*>* _spaces;
   NSInteger _nextSpaceID;
+  NSMutableSet<NSString*>* _removedItemIDs;
 }
 
 + (XNProfileState*)stateForProfile:(Profile*)profile {
@@ -287,6 +288,49 @@ const char kStateUserDataKey[] = "XenonProfileState";
     }
   }
   return nil;
+}
+
+- (NSSet<NSString*>*)removedItemIDs {
+  return _removedItemIDs ?: [NSSet set];
+}
+
+- (BOOL)removeSpace:(NSInteger)spaceID {
+  XNStoredSpace* space = [self spaceWithID:spaceID];
+  if (!_persistent || !space || _spaces.count < 2) {
+    return NO;
+  }
+  if (!_removedItemIDs) {
+    _removedItemIDs = [NSMutableSet set];
+  }
+  NSUInteger index = [_spaces indexOfObjectIdenticalTo:space];
+  for (XNStoredItem* item in [_favorites copy]) {
+    if (item.spaceID == spaceID) {
+      [_removedItemIDs addObject:item.identifier];
+      [_favorites removeObjectIdenticalTo:item];
+    }
+  }
+  for (XNStoredItem* item in [_tabs copy]) {
+    if (item.spaceID == spaceID) {
+      [_removedItemIDs addObject:item.identifier];
+      [_tabs removeObjectIdenticalTo:item];
+    }
+  }
+  for (XNStoredArchivedTab* tab in [_archive copy]) {
+    if (tab.spaceID == spaceID) {
+      [_archive removeObjectIdenticalTo:tab];
+    }
+  }
+  for (XNStoredFolder* folder in [_folders copy]) {
+    if (folder.spaceID == spaceID) {
+      [_folders removeObjectIdenticalTo:folder];
+    }
+  }
+  [_spaces removeObjectIdenticalTo:space];
+  if (_currentSpaceID == spaceID) {
+    _currentSpaceID = _spaces[index > 0 ? index - 1 : 0].identifier;
+  }
+  [self changed];
+  return YES;
 }
 
 - (XNStoredSpace*)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji {
@@ -481,6 +525,9 @@ const char kStateUserDataKey[] = "XenonProfileState";
     }
     SetPNG(d, tab.faviconPNG);
     d.Set("time", tab.date.timeIntervalSince1970);
+    if (tab.spaceID) {
+      d.Set("space", static_cast<int>(tab.spaceID));
+    }
     archive.Append(std::move(d));
   }
   root.Set("archive", std::move(archive));
@@ -707,6 +754,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
         tab.faviconURL = NS(d->FindString("favicon_url"));
         tab.faviconPNG = GetPNG(*d);
         tab.date = GetDate(*d, "time");
+        tab.spaceID = d->FindInt("space").value_or(0);
         [archive addObject:tab];
       }
     }

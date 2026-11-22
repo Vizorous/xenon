@@ -240,6 +240,10 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     return;
   }
   // Real browser: favicon when there is one, else a symbol. Never a swatch.
+  if (s.kind == XNSuggestionKindCommand) {
+    [self showSymbol:s.symbol ?: @"gearshape" secondary:NO suggestion:s];
+    return;
+  }
   if (s.kind == XNSuggestionKindSearch ||
       (s.kind == XNSuggestionKindTyped && ![s.symbol isEqualToString:@"globe"])) {
     [self showSymbol:@"magnifyingglass" secondary:NO suggestion:s];
@@ -608,7 +612,13 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 - (void)showSessionSuggestions:(NSArray<XNSuggestion*>*)list
           inlineAutocompletion:(NSString*)inlineText {
   if (_closing) return;
-  _suggestions = [list copy];
+  NSMutableArray<XNSuggestion*>* merged = [list mutableCopy];
+  NSArray<XNSuggestion*>* commands = [self commandSuggestionsForText:_userText ?: @""];
+  for (XNSuggestion* command in commands) {
+    [merged insertObject:command atIndex:MIN((NSUInteger)1, merged.count)];
+  }
+  while ((NSInteger)merged.count > kXNCommandBarRowCount) [merged removeLastObject];
+  _suggestions = [merged copy];
   for (NSInteger i = 0; i < kXNCommandBarRowCount; ++i) {
     XNSuggestion* s = i < (NSInteger)_suggestions.count ? _suggestions[i] : nil;
     [_rows[i] configureWith:s model:_model];
@@ -644,6 +654,25 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 
 - (NSArray<NSView*>*)rowViews {
   return _rows;
+}
+
+// Actions that match what was typed (Delete Space… for "delete", "space", ...).
+- (NSArray<XNSuggestion*>*)commandSuggestionsForText:(NSString*)text {
+  NSString* needle = [text stringByTrimmingCharactersInSet:
+                               NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+  NSMutableArray<XNSuggestion*>* out = [NSMutableArray array];
+  if (needle.length >= 3 && [_model canDeleteSpace:_model.currentSpace] &&
+      ([@"delete space" containsString:needle] || [needle hasPrefix:@"delete"])) {
+    XNSuggestion* s = [[XNSuggestion alloc] init];
+    s.kind = XNSuggestionKindCommand;
+    s.title = @"Delete Space…";
+    s.subtitle = [NSString stringWithFormat:@"Delete “%@” and everything in it",
+                                            _model.currentSpace.name];
+    s.symbol = @"trash";
+    s.commandName = @"deleteSpace";
+    [out addObject:s];
+  }
+  return out;
 }
 
 - (NSArray<XNSuggestion*>*)computeSuggestions {
@@ -720,6 +749,11 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
       isURL ? (XNURLForInput(text) ?: text) : @"Search", text, nil,
       isURL ? @"globe" : @"magnifyingglass", nil, nil);
 
+  // Matching actions (Delete Space…).
+  for (XNSuggestion* command in [self commandSuggestionsForText:text]) {
+    if (!full()) [out addObject:command];
+  }
+
   // 2. Matches (at most 4, so at least one search suggestion remains).
   NSString* needle = text.lowercaseString;
   auto matches = [&](NSString* title, NSString* url) {
@@ -794,6 +828,16 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 
 - (void)activateSuggestionAtIndex:(NSInteger)index {
   if (_closing) {
+    return;
+  }
+  if (index >= 0 && index < (NSInteger)_suggestions.count &&
+      _suggestions[index].kind == XNSuggestionKindCommand) {
+    NSString* name = _suggestions[index].commandName;
+    [self stopSession];
+    [self requestDismiss];
+    if (_onCommand && name) {
+      _onCommand(name);
+    }
     return;
   }
   if (_session) {

@@ -26,6 +26,7 @@ NS_ASSUME_NONNULL_BEGIN
 @class XNCommandBar;
 @class XNSidebarView;
 @class XNCustomizeSpacePanel;
+@class XNSpace;
 @class XNSpaceBackgroundView;
 @class XNGlassView;
 @class XNToolbarBubbleView;
@@ -125,6 +126,11 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 @property(nonatomic, readonly) BOOL customizeOutsideDismissArmed;
 - (void)handleCustomizeOutsideMouseDown:(NSEvent*)event;
 - (void)customizeCurrentSpace;
+// Delete Space…: the confirmation sheet (nil when none), and the confirmed
+// deletion (slides to the neighbour space first). Tests.
+@property(nonatomic, readonly, nullable) NSAlert* deleteSpaceAlert;
+- (void)deleteSpace:(nullable id)sender;
+- (void)performDeleteSpace:(XNSpace*)space;
 // Shadow under the sidebar, visible only while peeking (tests).
 @property(nonatomic, readonly) NSView* sidebarShadowView;
 // The titlebar's own traffic lights (always hidden; the sidebar hosts its

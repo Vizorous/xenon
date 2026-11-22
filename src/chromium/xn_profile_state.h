@@ -97,6 +97,8 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic, copy, nullable) NSString* faviconURL;
 @property(nonatomic, copy, nullable) NSData* faviconPNG;
 @property(nonatomic, strong) NSDate* date;  // Last active.
+// The space it was archived from (0 = unknown: kept when a space is deleted).
+@property(nonatomic) NSInteger spaceID;
 @end
 
 @interface XNProfileState : NSObject
@@ -111,6 +113,13 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic, readonly) NSArray<XNStoredSpace*>* spaces;
 - (nullable XNStoredSpace*)spaceWithID:(NSInteger)identifier;
 - (XNStoredSpace*)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji;
+// Deletes |spaceID| from the profile: the space, its favorites, its tab items
+// (pinned and not) and the archived tabs from it. Never the last space. The
+// ids of every removed tab / favorite item are in |removedItemIDs| so that any
+// window still showing a page for one closes it. Current space moves to the
+// previous (else next) one if it was this one. Saves and notifies.
+- (BOOL)removeSpace:(NSInteger)spaceID;
+@property(nonatomic, readonly) NSSet<NSString*>* removedItemIDs;
 // Last current space of any window (the start space after a restart).
 @property(nonatomic) NSInteger currentSpaceID;
 

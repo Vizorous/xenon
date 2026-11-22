@@ -1907,6 +1907,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   CFTimeInterval _animLast;
   BOOL _committing;
   BOOL _suppressSwipeProgress;
+  void (^_slideCompletion)(void);  // Runs when the next space slide has landed.
   CFTimeInterval _mouseLockUntil;  // Debounce for horizontal mouse scrolls.
 
   // Tab drag-to-reorder.
@@ -2126,9 +2127,8 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
     return [weakSelf spaceMenu];
   };
   _spaceHeader = header;
-  [_stack setCustomSpacing:14 afterView:_favoritesBox];
-  [_stack setCustomSpacing:14 afterView:_favoritesEmpty];
-  // The header joins the tab list in the swipeable page (see buildTabList).
+  // The favorites, the header and the tab list make up the swipeable page
+  // (see buildTabList).
 }
 
 - (void)xn_flushModelChanges {
@@ -2168,7 +2168,8 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   _favoritesRow.translatesAutoresizingMaskIntoConstraints = NO;
   [_favoritesBox addSubview:_favoritesRow];
   XNPinEdges(_favoritesRow, _favoritesBox, NSEdgeInsetsZero);
-  [self addFullWidth:_favoritesBox];
+  // (Arranged in the swipeable page by buildTabList: each space's favorites
+  // move with its page.)
   // The drop highlight lives under the stack (it never affects layout) and
   // extends |kFavDropPad| past the tiles.
   _favDropBox = [[XNNoHitBoxView alloc] init];
@@ -2179,19 +2180,8 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   _favDropBox.borderWidth = 1;
   _favDropBox.alphaValue = 0;
   [_content addSubview:_favDropBox positioned:NSWindowBelow relativeTo:_stack];
-  XNActivate(@[
-    [_favDropBox.leadingAnchor constraintEqualToAnchor:_favoritesBox.leadingAnchor
-                                              constant:-kFavDropPad],
-    [_favDropBox.trailingAnchor constraintEqualToAnchor:_favoritesBox.trailingAnchor
-                                               constant:kFavDropPad],
-    [_favDropBox.topAnchor constraintEqualToAnchor:_favoritesBox.topAnchor
-                                          constant:-kFavDropPad],
-    [_favDropBox.bottomAnchor constraintEqualToAnchor:_favoritesBox.bottomAnchor
-                                             constant:kFavDropPad],
-  ]);
   _favoritesEmpty = [[XNFavoritesEmptyView alloc] init];
   _favoritesEmpty.translatesAutoresizingMaskIntoConstraints = NO;
-  [self addFullWidth:_favoritesEmpty];
   [_favoritesEmpty.heightAnchor constraintEqualToConstant:40].active = YES;
 }
 
@@ -2259,6 +2249,17 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   _pageStack.spacing = 6;
   _pageStack.distribution = NSStackViewDistributionFill;
   _pageStack.translatesAutoresizingMaskIntoConstraints = NO;
+  // The page: this space's favorites, then the header, then the list.
+  [_pageStack addArrangedSubview:_favoritesBox];
+  [_pageStack addArrangedSubview:_favoritesEmpty];
+  [_pageStack setCustomSpacing:14 afterView:_favoritesBox];
+  [_pageStack setCustomSpacing:14 afterView:_favoritesEmpty];
+  [_favoritesBox.widthAnchor constraintEqualToAnchor:_pageStack.widthAnchor
+                                            constant:-2 * kPadSide]
+      .active = YES;
+  [_favoritesEmpty.widthAnchor constraintEqualToAnchor:_pageStack.widthAnchor
+                                              constant:-2 * kPadSide]
+      .active = YES;
   [_pageStack addArrangedSubview:_spaceHeader];
   [_pageStack addArrangedSubview:listView];
   [_spaceHeader.widthAnchor constraintEqualToAnchor:_pageStack.widthAnchor
@@ -2284,6 +2285,17 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   [_stack addArrangedSubview:_pageHost];
   [_pageHost.widthAnchor constraintEqualToAnchor:_stack.widthAnchor].active =
       YES;
+  // The drop highlight hugs the favorites box (which lives in the page).
+  XNActivate(@[
+    [_favDropBox.leadingAnchor constraintEqualToAnchor:_favoritesBox.leadingAnchor
+                                              constant:-kFavDropPad],
+    [_favDropBox.trailingAnchor constraintEqualToAnchor:_favoritesBox.trailingAnchor
+                                               constant:kFavDropPad],
+    [_favDropBox.topAnchor constraintEqualToAnchor:_favoritesBox.topAnchor
+                                          constant:-kFavDropPad],
+    [_favDropBox.bottomAnchor constraintEqualToAnchor:_favoritesBox.bottomAnchor
+                                             constant:kFavDropPad],
+  ]);
 }
 
 - (NSTableView*)tabListTable {
@@ -2629,9 +2641,17 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   _neighbourList = [[XNTabList alloc] initWithSidebar:self interactive:NO];
   [_neighbourList updateWithSpace:space selectedFavorite:nil animated:NO];
   NSView* scroll = _neighbourList.container;
+  NSView* favorites = [self xn_buildFavoritesViewForSpace:space];
+  [page addSubview:favorites];
   [page addSubview:header];
   [page addSubview:scroll];
   XNActivate(@[
+    [favorites.leadingAnchor constraintEqualToAnchor:page.leadingAnchor
+                                            constant:kPadSide],
+    [favorites.trailingAnchor constraintEqualToAnchor:page.trailingAnchor
+                                             constant:-kPadSide],
+    [favorites.topAnchor constraintEqualToAnchor:page.topAnchor],
+    [header.topAnchor constraintEqualToAnchor:favorites.bottomAnchor constant:14],
     // Same side padding as the live page (header = page width - 2 * kPadSide;
     // the table insets its rows by the same 10pt), so swipes do not change
     // row widths.
@@ -2639,13 +2659,55 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
                                          constant:kPadSide],
     [header.trailingAnchor constraintEqualToAnchor:page.trailingAnchor
                                           constant:-kPadSide],
-    [header.topAnchor constraintEqualToAnchor:page.topAnchor],
     [scroll.leadingAnchor constraintEqualToAnchor:page.leadingAnchor],
     [scroll.trailingAnchor constraintEqualToAnchor:page.trailingAnchor],
     [scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:6],
     [scroll.bottomAnchor constraintEqualToAnchor:page.bottomAnchor],
   ]);
   return page;
+}
+
+// The favorites part of a neighbour page: the same tiles in the same rows (not
+// interactive: the page only slides in), or the empty placeholder.
+- (NSView*)xn_buildFavoritesViewForSpace:(XNSpace*)space {
+  if (space.favorites.count == 0) {
+    if (XNIsPrivateModel(_model)) {
+      NSView* none = [[NSView alloc] init];
+      none.translatesAutoresizingMaskIntoConstraints = NO;
+      [none.heightAnchor constraintEqualToConstant:0].active = YES;
+      return none;
+    }
+    XNFavoritesEmptyView* empty = [[XNFavoritesEmptyView alloc] init];
+    empty.translatesAutoresizingMaskIntoConstraints = NO;
+    [empty.heightAnchor constraintEqualToConstant:40].active = YES;
+    return empty;
+  }
+  XNBoxView* box = [[XNBoxView alloc] init];
+  box.translatesAutoresizingMaskIntoConstraints = NO;
+  box.cornerRadius = 12;
+  NSStackView* rows = [[NSStackView alloc] init];
+  rows.orientation = NSUserInterfaceLayoutOrientationVertical;
+  rows.alignment = NSLayoutAttributeLeading;
+  rows.spacing = 8;
+  rows.translatesAutoresizingMaskIntoConstraints = NO;
+  [box addSubview:rows];
+  XNPinEdges(rows, box, NSEdgeInsetsZero);
+  NSArray<XNTab*>* favorites = space.favorites;
+  for (NSUInteger i = 0; i * 4 < favorites.count; ++i) {
+    NSStackView* row = [[NSStackView alloc] init];
+    row.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    row.spacing = 8;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    for (NSUInteger j = i * 4; j < MIN(favorites.count, i * 4 + 4); ++j) {
+      XNFavoriteTile* tile = [[XNFavoriteTile alloc]
+          initWithTab:favorites[j]
+             selected:favorites[j] == space.selectedFavorite];
+      tile.translatesAutoresizingMaskIntoConstraints = NO;
+      [row addArrangedSubview:tile];
+    }
+    [rows addArrangedSubview:row];
+  }
+  return box;
 }
 
 - (void)xn_removeNeighbour {
@@ -2994,21 +3056,33 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   [CATransaction commit];
   _committing = NO;
   _mouseLockUntil = CACurrentMediaTime() + kMouseDebounce;
+  if (_slideCompletion) {
+    void (^done)(void) = _slideCompletion;
+    _slideCompletion = nil;
+    done();
+  }
 }
 
 - (void)animateToSpaceAtIndex:(NSInteger)index {
+  [self animateToSpaceAtIndex:index completion:nil];
+}
+
+- (void)animateToSpaceAtIndex:(NSInteger)index completion:(void (^)(void))completion {
   if (_animTimer && _animCommit >= 0) {
     [self xn_finishAnimation];
   }
   NSInteger cur = _model.currentSpaceIndex;
   if (index < 0 || index >= (NSInteger)_model.spaces.count || index == cur) {
+    if (completion) completion();
     return;
   }
   if (!self.window || [self xn_pageWidth] < 20 || _gestureActive) {
     [_model selectSpaceAtIndex:index];
     [self xn_flushModelChanges];
+    if (completion) completion();
     return;
   }
+  _slideCompletion = [completion copy];
   [self xn_stopTimer];
   CGFloat pitch = [self xn_pageWidth] + kSwipeGap;
   _swipeTarget = index;
@@ -4232,7 +4306,20 @@ struct XNDropGap {
                                         keyEquivalent:@""];
   add.target = self;
   [menu addItem:add];
+  NSMenuItem* del = [[NSMenuItem alloc] initWithTitle:@"Delete Space…"
+                                               action:@selector(deleteSpace:)
+                                        keyEquivalent:@""];
+  del.target = self;
+  del.enabled = [_model canDeleteSpace:_model.currentSpace];
+  [menu addItem:del];
+  menu.autoenablesItems = NO;
   return menu;
+}
+
+- (void)deleteSpace:(id)sender {
+  if (_onDeleteSpace) {
+    _onDeleteSpace();
+  }
 }
 
 - (void)spaceMenuItemChosen:(NSMenuItem*)item {

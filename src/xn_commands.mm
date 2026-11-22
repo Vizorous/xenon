@@ -90,6 +90,7 @@ NSMenu* SpacesMenu(void) {
   [space addItem:Item(@"New Space…", @selector(newSpace:), @"n",
                       kSpaceModifiers)];
   [space addItem:Item(@"Rename Space…", @selector(renameSpace:), @"")];
+  [space addItem:Item(@"Delete Space…", @selector(deleteSpace:), @"")];
   [space addItem:NSMenuItem.separatorItem];
   // ⌘⌥← / ⌘⌥→ are Chromium's previous / next tab.
   [space addItem:Item(@"Next Space", @selector(selectNextSpace:),

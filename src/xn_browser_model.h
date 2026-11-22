@@ -98,6 +98,8 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 @property(nonatomic, readonly) double fraction;
 @end
 
+@class XNSpace;
+
 @interface XNTab : NSObject
 + (instancetype)tabWithTitle:(NSString*)title
                          url:(NSString*)url
@@ -143,6 +145,8 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 // the row shows its saved title and favicon; selecting it opens the page.
 // Views draw it like any other row.
 @property(nonatomic) BOOL unloaded;
+// An archived tab: the space it was archived from (nil when unknown).
+@property(nonatomic, weak, nullable) XNSpace* archivedFromSpace;
 @end
 
 @interface XNSpace : NSObject
@@ -272,6 +276,13 @@ NSColor* XNFaviconColorForURL(NSString* url);
 - (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji;
 // Renames |space| (blank names are ignored).
 - (void)renameSpace:(XNSpace*)space to:(NSString*)name;
+// YES when |space| can be deleted: a normal window with more than one space.
+- (BOOL)canDeleteSpace:(XNSpace*)space;
+// Deletes |space| for good: its tabs (pinned included), the archived tabs it
+// came from and its favorites go (Chromium: pages closed, saved items removed,
+// persisted). If it was the current space, the previous one (else the next)
+// becomes current. No-op when -canDeleteSpace: is NO. The UI confirms first.
+- (void)deleteSpace:(XNSpace*)space;
 // Sets name (blank ignored) and emoji (blank ignored); persisted by Chromium.
 - (void)customizeSpace:(XNSpace*)space
                   name:(NSString*)name

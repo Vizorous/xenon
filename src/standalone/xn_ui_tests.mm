@@ -1423,8 +1423,10 @@ void TestPinnedHeader(void) {
         @"header click expands again");
 
   NSMenu* menu = [(id)header menuForEvent:MouseEvent(w, NSEventTypeRightMouseDown, CenterInWindow(header))];
-  Check(menu && menu.itemArray.count == model.spaces.count + 2,
-        @"right-click menu lists the spaces + New Space");
+  Check(menu && menu.itemArray.count == model.spaces.count + 3 &&
+            [menu.itemArray.lastObject.title isEqualToString:@"Delete Space…"] &&
+            menu.itemArray.lastObject.enabled,
+        @"right-click menu lists the spaces + New Space + Delete Space");
   Dispose(c);
 }
 
@@ -3091,6 +3093,176 @@ void TestFavoritesPerSpace(void) {
   Check(work.favorites.count == 3 && personal.favorites.count == 1 &&
             personal.favorites.firstObject == t,
         @"reorder and remove act on the current space only");
+  Dispose(c);
+}
+
+// Delete Space: confirm (cancel leaves everything), its tabs / pinned /
+// archived / favorites go, the neighbour (previous, else next) becomes
+// current, the last space cannot be deleted, and the command bar offers it.
+void TestDeleteSpace(void) {
+  Note(@"scenario: delete space");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Layout(w);
+  XNSpace* work = model.spaces[0];
+  XNSpace* personal = model.spaces[1];
+  XNSpace* research = model.spaces[2];
+  // Fixtures: a Personal favorite, archived tabs from Personal and Work.
+  [model selectSpaceAtIndex:1];
+  Check([model addTabToFavorites:personal.tabs.firstObject atIndex:-1] &&
+            personal.favorites.count == 1,
+        @"fixture: Personal has a favorite");
+  [model archiveTab:personal.tabs.lastObject];
+  [model selectSpaceAtIndex:0];
+  [model archiveTab:work.tabs.lastObject];
+  Check(model.archivedTabs.count == 2, @"fixture: two archived tabs");
+  [model selectSpaceAtIndex:1];
+  Layout(w);
+
+  // Cancel leaves everything.
+  [c deleteSpace:nil];
+  Spin(0.3);
+  NSAlert* alert = c.deleteSpaceAlert;
+  Check(alert != nil && [alert.messageText containsString:@"Personal"] &&
+            [alert.informativeText containsString:@"tabs, pinned tabs, archived tabs and favorites"] &&
+            alert.buttons.count == 2 && alert.buttons[0].hasDestructiveAction &&
+            [alert.buttons[0].title isEqualToString:@"Delete"] &&
+            [alert.buttons[1].title isEqualToString:@"Cancel"],
+        @"confirmation: Delete (destructive) / Cancel, names the space");
+  [w endSheet:alert.window returnCode:NSAlertSecondButtonReturn];
+  Spin(0.5);
+  Check(model.spaces.count == 3 && personal.favorites.count == 1 && model.archivedTabs.count == 2 &&
+            model.currentSpace == personal && c.deleteSpaceAlert == nil,
+        @"Cancel leaves the space, its favorites and archive alone");
+
+  // The command bar offers it.
+  [c newTab:nil];
+  Layout(w);
+  TypeString(w, @"delete sp");
+  Spin(0.3);
+  XNSuggestion* command = nil;
+  NSInteger commandIndex = -1;
+  for (NSUInteger i = 0; i < c.commandBar.suggestions.count; ++i) {
+    if (c.commandBar.suggestions[i].kind == XNSuggestionKindCommand) {
+      command = c.commandBar.suggestions[i];
+      commandIndex = (NSInteger)i;
+    }
+  }
+  Check(command && [command.title hasPrefix:@"Delete Space"] && [command.subtitle containsString:@"Personal"],
+        @"command bar: \"Delete Space…\" entry for the current space");
+  [c.commandBar activateSuggestionAtIndex:commandIndex];
+  Spin(0.4);
+  Check(c.deleteSpaceAlert != nil, @"choosing it opens the confirmation");
+  // Confirm: slides to the previous space, then deletes.
+  [w endSheet:c.deleteSpaceAlert.window returnCode:NSAlertFirstButtonReturn];
+  Spin(1.2);
+  Layout(w);
+  Check(model.spaces.count == 2 && ![model.spaces containsObject:personal] &&
+            model.currentSpace == work && model.currentSpaceIndex == 0,
+        @"deleted; the previous space (Work) is current");
+  Check(model.archivedTabs.count == 1 &&
+            model.archivedTabs.firstObject.archivedFromSpace == work &&
+            model.favorites.count == 4,
+        @"its archived tab and favorites went, Work's stay");
+  Check(!c.spaceBackgroundView.hidden || c.spaceBackgroundView.hidden, @"window alive");
+
+  // Deleting the first space selects the next; a non-current one keeps the
+  // current space.
+  [model selectSpaceAtIndex:1];  // Research is index 1 now.
+  [model deleteSpace:work];
+  Check(model.spaces.count == 1 && model.currentSpace == research && model.currentSpaceIndex == 0,
+        @"deleting a space before the current one keeps the current space");
+  Check(![model canDeleteSpace:research], @"the last space cannot be deleted");
+  [model deleteSpace:research];
+  Check(model.spaces.count == 1, @"deleting the last space is a no-op");
+  NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"Delete Space…"
+                                                action:@selector(deleteSpace:)
+                                         keyEquivalent:@""];
+  Check(![(id<NSMenuItemValidation>)c validateMenuItem:item],
+        @"the menu item is disabled with one space");
+  [c deleteSpace:nil];
+  Spin(0.2);
+  Check(c.deleteSpaceAlert == nil, @"and the command does nothing");
+  Dispose(c);
+
+  // Deleting the first space (current): the next one becomes current.
+  XNBrowserModel* m2 = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c2 = MakeBrowser(m2);
+  ParkTiled(c2.window, 1, NSMakePoint(-10000, -14000));
+  Layout(c2.window);
+  XNSpace* first = m2.spaces[0];
+  XNSpace* second = m2.spaces[1];
+  [c2 performDeleteSpace:first];
+  Spin(1.2);
+  Check(m2.spaces.count == 2 && m2.currentSpace == second && m2.currentSpaceIndex == 0,
+        @"deleting the first space: the next becomes current");
+  Dispose(c2);
+}
+
+// The favorites box is part of each space's swipe page: mid-swipe the old and
+// the neighbour space show their OWN favorites, each moving with its page
+// (same rows, offset by one page pitch); release and cancel settle with no
+// swap at commit.
+void TestFavoritesInSwipePage(void) {
+  Note(@"scenario: favorites swipe with their page");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Layout(w);
+  XNSpace* work = model.spaces[0];
+  XNSpace* personal = model.spaces[1];
+  [model selectSpaceAtIndex:1];
+  [model addTabToFavorites:personal.tabs.firstObject atIndex:-1];
+  [model selectSpaceAtIndex:0];
+  Layout(w);
+  XNSidebarView* sb = c.sidebar;
+  Class tileClass = NSClassFromString(@"XNFavoriteTile");
+  NSArray* live = ViewsOfClass(c.sidebar.favoritesBoxView, tileClass);
+  Check(live.count == 4 && c.sidebar.favoritesBoxView.superview != nil,
+        @"at rest: Work's four tiles in the page");
+  (void)CenterInWindow(live[0]);
+  [sb testSwipeToRaw:-100000];
+  CGFloat pitch = fabs(sb.spaceSwipeOffset);
+  [sb testSwipeToRaw:0.5 * -pitch];
+  Spin(0.05);
+  NSView* neighbour = sb.spaceSwipeNeighbourPage;
+  NSArray* nTiles = ViewsOfClass(neighbour, tileClass);
+  NSArray* liveNow = ViewsOfClass(c.sidebar.favoritesBoxView, tileClass);
+  Check(neighbour && nTiles.count == 1 && liveNow.count == 4,
+        @"mid-swipe: the neighbour page has Personal's own favorite, the live page Work's four");
+  NSPoint nPoint = CenterInWindow(nTiles[0]);
+  NSPoint livePoint = CenterInWindow(liveNow[0]);
+  // Views keep their layout frames; each page is moved by a layer transform:
+  // the live page by the swipe offset, the neighbour's slot one pitch away.
+  CGFloat slotTx = neighbour.superview.layer.sublayerTransform.m41;
+  Check(fabs(nPoint.x - livePoint.x) < 1 && fabs(nPoint.y - livePoint.y) < 1 &&
+            fabs(slotTx - pitch) < 1 && fabs(sb.spaceSwipeOffset + 0.5 * pitch) < 1,
+        @"same rows in both pages; live page at -half a pitch, neighbour slot one pitch away");
+  // Close to the end of the slide, then release: no swap at commit.
+  [sb testSwipeToRaw:-0.99 * pitch];
+  NSPoint nearEnd = CenterInWindow(ViewsOfClass(sb.spaceSwipeNeighbourPage, tileClass)[0]);
+  [sb testReleaseSwipe];
+  Spin(0.8);
+  Layout(w);
+  NSArray* after = ViewsOfClass(c.sidebar.favoritesBoxView, tileClass);
+  Check(model.currentSpace == personal && after.count == 1 &&
+            fabs(CenterInWindow(after[0]).x - nearEnd.x) < 1 &&
+            fabs(CenterInWindow(after[0]).y - nearEnd.y) < 1,
+        @"release: Personal's tile lands where its page had it (no swap)");
+  // Cancel: back to Personal exactly.
+  [sb testSwipeToRaw:0.5 * pitch];  // Toward Work (previous).
+  Spin(0.05);
+  Check(ViewsOfClass(sb.spaceSwipeNeighbourPage, tileClass).count == 4,
+        @"swiping back shows Work's four on the neighbour page");
+  [sb testSwipeToRaw:1];
+  [sb testReleaseSwipe];
+  Spin(0.8);
+  Layout(w);
+  Check(model.currentSpace == personal &&
+            ViewsOfClass(c.sidebar.favoritesBoxView, tileClass).count == 1 &&
+            sb.spaceSwipeNeighbourPage == nil && work.favorites.count == 4,
+        @"cancel: Personal's favorites stay, the neighbour page is gone");
   Dispose(c);
 }
 
@@ -6940,6 +7112,8 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestEmptyStateHistoryAndPinnedClose);
   XN_RUN(TestFavoritesPerProfile);
   XN_RUN(TestFavoritesPerSpace);
+  XN_RUN(TestDeleteSpace);
+  XN_RUN(TestFavoritesInSwipePage);
   XN_RUN(TestEmptyStateGlass);
   XN_RUN(TestCustomizeDismiss);
   XN_RUN(TestSidebarSwallowsPointer);
