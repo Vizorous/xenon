@@ -32,8 +32,8 @@ constexpr CGFloat kInset = 8;  // == kXNChromeInset.
 constexpr CGFloat kFindBarMargin = 14;  // Find bar to the page's right edge.
 constexpr CGFloat kMinChromeRadius = 4;
 constexpr CGFloat kHotZoneWidth = 8;
-constexpr NSTimeInterval kSidebarToggleDuration = 0.2;
-constexpr NSTimeInterval kSidebarPeekDuration = 0.16;
+constexpr NSTimeInterval kSidebarToggleDuration = 0.25;
+constexpr NSTimeInterval kSidebarPeekDuration = 0.25;
 constexpr CGFloat kFloatingToggleSize = 24;
 // Browser fullscreen: the strip slides in when the pointer is this close to
 // the top edge, and stays while it is over the strip (plus this slack).
