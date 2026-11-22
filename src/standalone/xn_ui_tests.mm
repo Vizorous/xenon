@@ -5825,6 +5825,98 @@ static BOOL GlassStructureOk(XNGlassView* g) {
   return YES;
 }
 
+// The empty state is glass like the sidebar and the strip: real structure,
+// strength / tint / blur of the space, live swipe blend, faded show / hide.
+void TestEmptyStateGlass(void) {
+  Note(@"scenario: empty state glass");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  [model addSpaceNamed:@"Second" emoji:@"🌊"];
+  XNSpace* second = model.currentSpace;
+  XNSpace* first = model.spaces[model.spaces.count - 2];
+  [model setBackgroundPoints:@[ TC(0.9, 0.1, 0.1), TC(0.9, 0.5, 0.1), TC(0.9, 0.9, 0.1) ]
+                   patternID:@"none"
+              patternOpacity:0.5
+                    forSpace:first];
+  [model setGlassLevel:0.75 panelBlur:0 forSpace:first];
+  [model setBackgroundPoints:@[ TC(0.1, 0.1, 0.9), TC(0.1, 0.5, 0.9), TC(0.1, 0.9, 0.9) ]
+                   patternID:@"none"
+              patternOpacity:0.5
+                    forSpace:second];
+  [model setGlassLevel:0.25 panelBlur:0.5 forSpace:second];
+  [model selectSpaceAtIndex:(NSInteger)[model.spaces indexOfObject:first]];
+  Spin(0.6);
+  Layout(w);
+  XNGlassView* eg = c.emptyStateGlass;
+  XNGlassView* sg = c.sidebar.glassView;
+  Check(eg && GlassStructureOk(eg) && eg.superview == c.emptyStateView &&
+            eg.cornerRadius == c.toolbar.glassView.cornerRadius,
+        @"empty state: real glass structure, same corner radius as the chrome glass");
+  Check(fabs(eg.strength - 0.75) < 0.001 && eg.blur == 0 &&
+            ColorDistance(eg.tintColor, sg.tintColor) < 0.001,
+        @"empty state: strength, blur and tint follow the space like the sidebar");
+  // Space background behind the glass.
+  XNSpaceBackgroundView* bgView = nil;
+  for (NSView* v in c.emptyStateView.subviews) {
+    if ([v isKindOfClass:XNSpaceBackgroundView.class]) bgView = (XNSpaceBackgroundView*)v;
+  }
+  Check(bgView && bgView.points.count == 3 &&
+            [c.emptyStateView.subviews indexOfObject:bgView] <
+                [c.emptyStateView.subviews indexOfObject:eg],
+        @"the space background sits behind the empty state's glass");
+  NSColor* oldTint = sg.tintColor;
+  [model selectSpaceAtIndex:(NSInteger)[model.spaces indexOfObject:second]];
+  Spin(0.6);
+  NSColor* newTint = sg.tintColor;
+  [model selectSpaceAtIndex:(NSInteger)[model.spaces indexOfObject:first]];
+  Spin(0.6);
+  XNSidebarView* sb = c.sidebar;
+  [sb testSwipeToRaw:-100000];
+  CGFloat pitch = fabs(sb.spaceSwipeOffset);
+  for (NSNumber* pn in @[ @0.25, @0.5, @0.75 ]) {
+    CGFloat p = pn.doubleValue;
+    [sb testSwipeToRaw:-pitch * p];
+    Spin(0.02);
+    NSString* tag = [NSString stringWithFormat:@"p=%.2f", p];
+    Check(ColorDistance(eg.tintColor, TestLerp(oldTint, newTint, p)) < 0.01 &&
+              fabs(eg.strength - (0.75 + (0.25 - 0.75) * p)) < 0.01 &&
+              fabs(eg.blur - 0.5 * p) < 0.01,
+          [tag stringByAppendingString:@": empty state tint, strength, blur = lerp (swipe blend)"]);
+  }
+  [sb testSwipeToRaw:-1];
+  [sb testReleaseSwipe];
+  Spin(0.8);
+  Check(ColorDistance(eg.tintColor, oldTint) < 0.001 && fabs(eg.strength - 0.75) < 0.001,
+        @"cancel: the empty state glass is back on the old space's values");
+
+  // Show / hide fade (not a pop).
+  XNBrowserModel* m2 = [XNBrowserModel emptyModel];
+  XNBrowserWindowController* c2 = MakeBrowser(m2);
+  ParkTiled(c2.window, 1, NSMakePoint(-10000, -14000));
+  Layout(c2.window);
+  BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  [m2 closeTabAtIndex:0];
+  Spin(0.15);
+  float o = c2.emptyStateView.layer.presentationLayer.opacity;
+  Check(reduce || (c2.emptyStateVisible && !c2.emptyStateView.hidden && o > 0 && o < 1),
+        [NSString stringWithFormat:@"empty state fades in (0 < alpha < 1 mid-way; o=%.2f vis=%d hidden=%d alpha=%.2f)",
+                                   o, (int)c2.emptyStateVisible, (int)c2.emptyStateView.hidden,
+                                   c2.emptyStateView.alphaValue]);
+  Spin(0.5);
+  Check(c2.emptyStateView.alphaValue == 1 && !c2.emptyStateView.hidden, @"fully shown after the fade");
+  [m2 addNewTabWithURL:@"https://fade.example.com"];
+  Spin(0.08);
+  o = c2.emptyStateView.layer.presentationLayer.opacity;
+  Check(reduce || (!c2.emptyStateVisible && !c2.emptyStateView.hidden && o > 0 && o < 1),
+        @"empty state fades out (still swallowing the pointer mid-fade)");
+  Spin(0.6);
+  Check(c2.emptyStateView.hidden && ![c2 sidebarOwnsPointerAtWindowPoint:NSMakePoint(600, 400)],
+        @"hidden once faded out: no longer owns the pointer");
+  Dispose(c2);
+  Dispose(c);
+}
+
 // The sidebar and the strip are real, shown, uncovered Liquid Glass with
 // their content on the glass; tinted lightly with the space background's
 // average colour (|tinted|) or untinted.
@@ -6733,6 +6825,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSidebarBackgroundFade);
   XN_RUN(TestEmptyStateHistoryAndPinnedClose);
   XN_RUN(TestFavoritesPerProfile);
+  XN_RUN(TestEmptyStateGlass);
   XN_RUN(TestSidebarSwallowsPointer);
   XN_RUN(TestSpaceColorInterpolation);
   XN_RUN(TestSpaceSwipeBlend);

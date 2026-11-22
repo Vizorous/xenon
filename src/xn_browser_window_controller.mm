@@ -467,6 +467,9 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNMockPageView* _page;
   XNBoxView* _emptyState;   // No shown tab: the space background, no page.
   XNSpaceBackgroundView* _emptyBackground;
+  XNGlassView* _emptyGlass;  // Same glass as the sidebar and the strip.
+  BOOL _emptyShown;          // Logical state (the fade may still run).
+  NSUInteger _emptyFadeGeneration;
   NSLayoutConstraint* _sidebarLeading;
   NSLayoutConstraint* _webLeading;
   NSLayoutConstraint* _floatLeading;
@@ -1010,6 +1013,14 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _emptyBackground = [[XNSpaceBackgroundView alloc] init];
   [_emptyState addSubview:_emptyBackground];
   XNPinEdges(_emptyBackground, _emptyState, NSEdgeInsetsZero);
+  // Liquid Glass over the background, like the sidebar and the strip: strength,
+  // blur and tint follow the space (-chromeGlassViews), same corner radius as
+  // the page area it sits in.
+  _emptyGlass = [[XNGlassView alloc] init];
+  _emptyGlass.cornerRadius = radius;
+  _emptyGlass.contentView = [[NSView alloc] init];
+  [_emptyState addSubview:_emptyGlass];
+  XNPinEdges(_emptyGlass, _emptyState, NSEdgeInsetsZero);
 
   // Toolbar strip: attached to the top of the web contents, same width.
   _toolbar = [[XNToolbarBubbleView alloc] initWithModel:_model];
@@ -1174,7 +1185,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     const NSTimeInterval d = (spaceChanged && !blended && self.window.visible)
                                  ? kXNSpaceCrossfadeDuration
                                  : 0;
-    for (XNGlassView* glass in @[ _sidebar.glassView, _toolbar.glassView ]) {
+    for (XNGlassView* glass in [self chromeGlassViews]) {
       [glass animateTintColor:_spaceBackground.glassTintColor
                      strength:_spaceBackground.glassLevel
                          blur:blur
@@ -1238,7 +1249,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   NSColor* tint = XNLerpColor(tintA, tintB, progress, appearance);
   CGFloat strength = lvA + (lvB - lvA) * progress;
   CGFloat blur = blA + (blB - blA) * progress;
-  for (XNGlassView* glass in @[ _sidebar.glassView, _toolbar.glassView ]) {
+  for (XNGlassView* glass in [self chromeGlassViews]) {
     [glass animateTintColor:tint strength:strength blur:blur duration:0];
   }
   // Background.
@@ -1292,7 +1303,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _spaceBackground.glassLevel = show ? space.glassLevel : 0.75;
   _tint.hidden = _spaceBackground.hasBackground;
   _wash.hidden = _spaceBackground.hasBackground;
-  for (XNGlassView* glass in @[ _sidebar.glassView, _toolbar.glassView ]) {
+  for (XNGlassView* glass in [self chromeGlassViews]) {
     [glass animateTintColor:_spaceBackground.glassTintColor
                    strength:_spaceBackground.glassLevel
                        blur:show ? space.panelBlur : 0
@@ -1494,8 +1505,17 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   [self syncStandalonePageToTab:tab];
 }
 
+// The glass surfaces that carry the space's tint, strength and blur.
+- (NSArray<XNGlassView*>*)chromeGlassViews {
+  return @[ _sidebar.glassView, _toolbar.glassView, _emptyGlass ];
+}
+
+- (XNGlassView*)emptyStateGlass {
+  return _emptyGlass;
+}
+
 - (BOOL)emptyStateVisible {
-  return !_emptyState.hidden;
+  return _emptyShown;
 }
 
 - (NSView*)emptyStateView {
@@ -1506,13 +1526,50 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 // tab). It covers the page; the sidebar stays usable.
 - (void)updateEmptyState {
   BOOL empty = _model.activeTab == nil;
-  if (_emptyState.hidden == !empty) {
+  if (_emptyShown == empty) {
     return;
   }
-  _emptyState.hidden = !empty;
+  _emptyShown = empty;
+  const NSUInteger generation = ++_emptyFadeGeneration;
+  const BOOL animate = self.window.visible && _emptyState.superview &&
+                       !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
   if (empty) {
     [self.window makeFirstResponder:nil];
+    if (!animate) {
+      _emptyState.alphaValue = 1;
+      _emptyState.hidden = NO;
+      return;
+    }
+    // Fade in over the page (the same 0.25s as the sidebar slide).
+    if (_emptyState.hidden) {
+      _emptyState.alphaValue = 0;
+      _emptyState.hidden = NO;
+      // Commit the transparent first frame, or AppKit jumps to the end.
+      [_emptyState.window displayIfNeeded];
+      [CATransaction flush];
+    }
+  } else if (!animate) {
+    _emptyState.hidden = YES;
+    _emptyState.alphaValue = 1;
+    return;
   }
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+    context.duration = kSidebarToggleDuration;
+    self->_emptyState.animator.alphaValue = empty ? 1 : 0;
+  }];
+  // Hidden (no longer swallowing the pointer) only once fully faded out.
+  __weak XNBrowserWindowController* weakSelf = self;
+  NSTimer* done = [NSTimer timerWithTimeInterval:kSidebarToggleDuration + 0.05
+                                         repeats:NO
+                                           block:^(NSTimer*) {
+                                             XNBrowserWindowController* me = weakSelf;
+                                             if (me && generation == me->_emptyFadeGeneration &&
+                                                 !me->_emptyShown) {
+                                               me->_emptyState.hidden = YES;
+                                               me->_emptyState.alphaValue = 1;
+                                             }
+                                           }];
+  [NSRunLoop.mainRunLoop addTimer:done forMode:NSRunLoopCommonModes];
 }
 
 // Standalone only. Skips the page redraw, title and cursor-rect work when the

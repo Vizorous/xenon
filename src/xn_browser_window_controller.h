@@ -27,6 +27,7 @@ NS_ASSUME_NONNULL_BEGIN
 @class XNSidebarView;
 @class XNCustomizeSpacePanel;
 @class XNSpaceBackgroundView;
+@class XNGlassView;
 @class XNToolbarBubbleView;
 @class XNLoadingBarView;
 @class XNFindBarView;
@@ -114,6 +115,9 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // The empty state (no shown tab): the space background instead of the page.
 @property(nonatomic, readonly) NSView* emptyStateView;
 @property(nonatomic, readonly) BOOL emptyStateVisible;
+// The empty state's Liquid Glass (tint, strength, blur follow the space like
+// the sidebar's and the strip's).
+@property(nonatomic, readonly) XNGlassView* emptyStateGlass;
 - (BOOL)sidebarOwnsPointerAtWindowPoint:(NSPoint)windowPoint;
 // The window-level event interceptor (YES = consumed).
 - (BOOL)interceptEvent:(NSEvent*)event;
