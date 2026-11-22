@@ -1911,30 +1911,62 @@ void RunSelfTest() {
           @"peek: left-edge hover slides the sidebar in");
     Check(c.sidebar.alphaValue == 1, @"peek: sidebar faded fully in");
     {
-      // The page's NSView must not see the pointer over the peeking sidebar.
-      // Root cause check: Chromium decides with [contentView hitTest:], which
-      // never returns a Xenon view (the chrome is a sibling above it).
+      // The page must get no pointer input over the peeking sidebar: Chromium
+      // judges every mouse event with [contentView hitTest:], so the shield
+      // (topmost in the contentView) must answer there, and only there.
       NSRect sr = RectInWindow(c.sidebar);
       NSPoint over = NSMakePoint(NSMidX(sr), NSMidY(sr));
       NSView* cv = w.contentView;
-      NSView* chromiumHit = [cv hitTest:[cv.superview convertPoint:over fromView:nil]];
-      Check(chromiumHit && ![chromiumHit isDescendantOf:c.sidebar],
-            @"peek: Chromium's own hit test (contentView) does not see the sidebar");
-      Check(c.pageContentView != nil, @"peek: the page's RenderWidgetHostViewCocoa is found");
-      NSInteger cleared = c.pageHoverClearCount;
-      [NSCursor.IBeamCursor set];
-      BOOL swallowed =
-          [c swallowPointerEventOverSidebar:MouseEvent(w, NSEventTypeMouseMoved, over)];
-      Check(swallowed && NSCursor.currentCursor == NSCursor.arrowCursor,
-            @"peek: mouse move over the sidebar is swallowed, arrow cursor");
-      Check(c.pageHoverClearCount == cleared + 1,
-            @"peek: the page is told the pointer left (clears :hover and its cursor)");
-      [c swallowPointerEventOverSidebar:MouseEvent(w, NSEventTypeMouseMoved,
-                                                   NSMakePoint(NSMidX(sr) + 5, NSMidY(sr)))];
-      Check(c.pageHoverClearCount == cleared + 1, @"peek: the leave is sent once per entry");
-      NSPoint onPage = NSMakePoint(NSMaxX(sr) + 40, NSMidY(sr));
-      Check(![c swallowPointerEventOverSidebar:MouseEvent(w, NSEventTypeMouseMoved, onPage)],
-            @"peek: mouse move over the page is delivered");
+      auto chromiumHit = [&](NSPoint p) {
+        return [cv hitTest:[cv.superview convertPoint:p fromView:nil]];
+      };
+      Check(c.pointerShield && c.pointerShield.superview == cv &&
+                cv.subviews.lastObject == c.pointerShield,
+            @"peek: the pointer shield is the topmost subview of Chromium's contentView");
+      Check(chromiumHit(over) == c.pointerShield,
+            @"peek: over the sidebar Chromium's hit test answers the shield (not the page)");
+      for (NSValue* v in @[ [NSValue valueWithPoint:NSMakePoint(NSMinX(sr) + 1, NSMidY(sr))],
+                            [NSValue valueWithPoint:NSMakePoint(NSMaxX(sr) - 1, NSMidY(sr))],
+                            [NSValue valueWithPoint:NSMakePoint(NSMidX(sr), NSMaxY(sr) - 1)],
+                            [NSValue valueWithPoint:NSMakePoint(NSMidX(sr), NSMinY(sr) + 1)] ]) {
+        NSView* edgeHit = chromiumHit(v.pointValue);
+        Check(edgeHit == c.pointerShield || !edgeHit,  // nil: outside the contentView.
+              [NSString stringWithFormat:@"peek: the page is not hit at the sidebar edge %@ (%@)",
+                                         NSStringFromPoint(v.pointValue),
+                                         edgeHit.className]);
+      }
+      NSView* onPage = chromiumHit(NSMakePoint(NSMaxX(sr) + 40, NSMidY(sr)));
+      Check(onPage && onPage != c.pointerShield && ![onPage isDescendantOf:c.sidebar],
+            @"peek: beside the sidebar Chromium's hit test finds the page");
+      // Sidebar views still get every event, and their hover works.
+      Check(![c interceptEvent:MouseEvent(w, NSEventTypeMouseMoved, over)],
+            @"peek: the interceptor does not consume mouse moves over the sidebar");
+      // The window is never key here (tests never activate), so hover is
+      // driven the way AppKit does it: tracking-area enter / exit events to
+      // the row (none of which the interceptor touches).
+      XNSidebarTabRow* row = TabRows(c).firstObject;
+      NSRect rr = RectInWindow(row);
+      auto crossing = [&](NSEventType type) {
+        return [NSEvent enterExitEventWithType:type
+                                      location:NSMakePoint(NSMidX(rr), NSMidY(rr))
+                                 modifierFlags:0
+                                     timestamp:NSProcessInfo.processInfo.systemUptime
+                                  windowNumber:w.windowNumber
+                                       context:nil
+                                   eventNumber:0
+                                trackingNumber:0
+                                      userData:NULL];
+      };
+      Check(![c interceptEvent:crossing(NSEventTypeMouseEntered)] &&
+                ![c interceptEvent:crossing(NSEventTypeMouseExited)],
+            @"peek: the interceptor passes enter / exit events over the sidebar");
+      [row mouseEntered:crossing(NSEventTypeMouseEntered)];
+      Check(row.hovered, @"peek: a real sidebar row hovers on entry");
+      [row mouseExited:crossing(NSEventTypeMouseExited)];
+      Check(!row.hovered, @"peek: and unhovers on exit");
+      XNBoxView.testPointerLocationInWindow =
+          NSMakePoint(NSMinX(RectInWindow(c.sidebar.superview)) + 2,
+                      NSMidY(RectInWindow(c.sidebar.superview)));
     }
     Check(NSEqualRects(PageRect(w), hidden),
           @"peek: Chromium's contents do not reflow");

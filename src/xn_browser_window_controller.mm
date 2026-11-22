@@ -424,6 +424,21 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 }
 @end
 
+// Topmost subview of Chromium's contentView: it only exists to make
+// [contentView hitTest:] answer "not the page" over the visible sidebar (see
+// -installPointerShield). Real events never reach it: the window hit-tests
+// from the frame view, where the Xenon host is above this.
+@interface XNPointerShieldView : NSView
+@property(nonatomic, copy) BOOL (^ownsPoint)(NSPoint windowPoint);
+@end
+
+@implementation XNPointerShieldView
+- (NSView*)hitTest:(NSPoint)point {
+  NSPoint inWindow = [self.superview convertPoint:point toView:nil];
+  return (_ownsPoint && _ownsPoint(inWindow)) ? self : nil;
+}
+@end
+
 @interface XNBrowserWindowController () <NSWindowDelegate>
 - (void)menuBarRevealChanged:(CGFloat)fraction;
 @end
@@ -441,8 +456,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   id _eventMonitor;               // Attached only.
   BOOL _sidebarSliding;           // The sidebar slide / fade is running.
   NSUInteger _slideGeneration;
-  BOOL _pageHoverCleared;         // The page was told the pointer left.
-  NSInteger _pageHoverClearCount;
+  NSView* _pointerShield;         // Attached only: see -installPointerShield.
 
   NSMutableArray<id>* _windowObservers;
   NSResponder* _savedNextResponder;
@@ -703,9 +717,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
   NSEventMask mask = NSEventMaskScrollWheel | NSEventMaskLeftMouseDown |
                      NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp |
-                     NSEventMaskKeyDown | NSEventMaskKeyUp |
-                     NSEventMaskMouseMoved | NSEventMaskMouseEntered |
-                     NSEventMaskMouseExited;
+                     NSEventMaskKeyDown | NSEventMaskKeyUp;
   _eventMonitor = [NSEvent
       addLocalMonitorForEventsMatchingMask:mask
                                    handler:^NSEvent*(NSEvent* event) {
@@ -719,6 +731,8 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                                                 : event;
                                    }];
 
+  [self installPointerShield];
+
   _savedNextResponder = window.nextResponder;
   self.nextResponder = _savedNextResponder;
   window.nextResponder = self;
@@ -726,10 +740,6 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 // Same routing as XNBrowserWindow -sendEvent: (standalone).
 - (BOOL)interceptEvent:(NSEvent*)event {
-  if (event.type == NSEventTypeMouseMoved || event.type == NSEventTypeMouseEntered ||
-      event.type == NSEventTypeMouseExited) {
-    return [self swallowPointerEventOverSidebar:event];
-  }
   if ([_sidebar handleTabDragEvent:event]) {
     return YES;
   }
@@ -758,73 +768,49 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 #pragma mark Pointer over the sidebar
 
-// The page's NSView (Chromium's RenderWidgetHostViewCocoa), nil in standalone.
-static NSView* FindPageView(NSView* root) {
-  if ([NSStringFromClass(root.class) isEqualToString:@"RenderWidgetHostViewCocoa"]) {
-    return root;
-  }
-  for (NSView* sub in root.subviews) {
-    if (NSView* found = FindPageView(sub)) {
-      return found;
-    }
-  }
-  return nil;
+// Why the page used to hover under a peeking or sliding sidebar: the Xenon
+// chrome is a sibling ABOVE the window's contentView, and Chromium's
+// RenderWidgetHostViewCocoa treats a mouse event (move, enter, exit, any)
+// as its own unless [window.contentView hitTest:] returns something outside
+// its subtree. That hit test never saw the sidebar, and the page's tracking
+// area ignores views above it. So the page gets nothing while this shield (the
+// topmost subview of the contentView) hit-tests to itself over the visible
+// sidebar: Chromium then ignores the event, sends the page ONE mouse leave
+// (clearing :hover and tooltips) and resets its cursor. Nothing is dropped or
+// re-routed, so the sidebar's own views get every event exactly as before.
+- (NSView*)pointerShield {
+  return _pointerShield;
 }
 
-- (NSView*)pageContentView {
-  return FindPageView(self.window.contentView);
-}
-
-- (NSInteger)pageHoverClearCount {
-  return _pageHoverClearCount;
-}
-
-// Root cause of "the page still hovers under the sidebar": the Xenon chrome is
-// a sibling ABOVE the window's content view, but Chromium's
-// RenderWidgetHostViewCocoa decides whether a mouse-moved belongs to it with
-// [window.contentView hitTest:], which never sees the sidebar; its own
-// NSTrackingArea (activeAlways, inVisibleRect) also ignores views stacked above
-// it. So a peeking (or sliding) sidebar over the page left the page hovering,
-// setting cursors and tooltips. While the sidebar is visible, mouse-moved over
-// it never reaches the window's responders, mouse entered / exited events of
-// views outside Xenon are dropped there, the page is told once that the pointer
-// left (a synthesized mouseExited clears :hover, tooltips and its cursor) and
-// the cursor is the arrow. Clicks and scrolls already hit-test to the sidebar.
-// YES = swallowed.
-- (BOOL)swallowPointerEventOverSidebar:(NSEvent*)event {
+- (BOOL)sidebarOwnsPointerAtWindowPoint:(NSPoint)p {
   if (_sidebar.clickThrough || _sidebar.hidden || !_sidebar.superview) {
-    _pageHoverCleared = NO;
     return NO;
   }
-  NSPoint local = [_sidebar convertPoint:event.locationInWindow fromView:nil];
-  if (!NSPointInRect(local, _sidebar.bounds)) {
-    _pageHoverCleared = NO;
-    return NO;
+  return NSPointInRect([_sidebar convertPoint:p fromView:nil], _sidebar.bounds);
+}
+
+- (void)installPointerShield {
+  if (!_attached || _pointerShield) {
+    return;
   }
-  if (event.type != NSEventTypeMouseMoved) {
-    // Entered / exited: Xenon's own tracking areas keep working; others (the
-    // page's) are dropped here.
-    id owner = event.trackingArea.owner;
-    return [owner isKindOfClass:NSView.class] && ![owner isDescendantOf:_root];
+  NSView* content = self.window.contentView;
+  XNPointerShieldView* shield = [[XNPointerShieldView alloc] initWithFrame:content.bounds];
+  shield.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  __weak XNBrowserWindowController* weakSelf = self;
+  shield.ownsPoint = ^BOOL(NSPoint windowPoint) {
+    return [weakSelf sidebarOwnsPointerAtWindowPoint:windowPoint];
+  };
+  [content addSubview:shield positioned:NSWindowAbove relativeTo:nil];
+  _pointerShield = shield;
+}
+
+// Keeps the shield above the page (Chromium may add views above it later).
+- (void)raisePointerShield {
+  NSView* shield = _pointerShield;
+  NSView* content = self.window.contentView;
+  if (shield && shield.superview == content && content.subviews.lastObject != shield) {
+    [content addSubview:shield positioned:NSWindowAbove relativeTo:nil];
   }
-  if (!_pageHoverCleared) {
-    _pageHoverCleared = YES;
-    if (NSView* page = [self pageContentView]) {
-      NSEvent* exit = [NSEvent enterExitEventWithType:NSEventTypeMouseExited
-                                             location:event.locationInWindow
-                                        modifierFlags:event.modifierFlags
-                                            timestamp:event.timestamp
-                                         windowNumber:event.windowNumber
-                                              context:nil
-                                          eventNumber:0
-                                       trackingNumber:0
-                                             userData:NULL];
-      [page mouseExited:exit];
-      ++_pageHoverClearCount;
-    }
-  }
-  [NSCursor.arrowCursor set];
-  return YES;
 }
 
 - (void)detach {
@@ -839,6 +825,8 @@ static NSView* FindPageView(NSView* root) {
   [self cancelPeekHide];
   [self stopPointerWatch];
   [self stopFullscreenTracking];
+  [_pointerShield removeFromSuperview];
+  _pointerShield = nil;
   _contentFullscreenProvider = nil;
   if (_eventMonitor) {
     [NSEvent removeMonitor:_eventMonitor];
@@ -1924,8 +1912,9 @@ static NSRect ScreenRectOf(NSView* view) {
 // Hidden glass UI never swallows a click: a sidebar that is slid out (and not
 // peeking) and a concealed strip pass hits through to the page below.
 - (void)updateClickThrough {
-  // A hiding sidebar keeps swallowing until its fade has finished.
+  // A hiding sidebar keeps owning the pointer until its fade has finished.
   _sidebar.clickThrough = !_sidebarVisible && !_peeking && !_sidebarSliding;
+  [self raisePointerShield];
   _toolbar.clickThrough =
       _mode != XNChromeModeNormal && !_toolbarRevealed;
 }

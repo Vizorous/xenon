@@ -2794,17 +2794,19 @@ void TestSidebarSwallowsPointer(void) {
   probe.frame = c.webContentsContainer.bounds;
   NSRect sr = sidebarRect();
   NSPoint inSide = NSMakePoint(NSMidX(sr), NSMidY(sr));
-  NSEvent* mv = [NSEvent mouseEventWithType:NSEventTypeMouseMoved
-                                   location:inSide
-                              modifierFlags:0
-                                  timestamp:NSProcessInfo.processInfo.systemUptime
-                               windowNumber:w.windowNumber
-                                    context:nil
-                                eventNumber:0
-                                 clickCount:0
-                                   pressure:0];
-  auto moveAt = [&](NSPoint p) {
-    return [NSEvent mouseEventWithType:NSEventTypeMouseMoved
+  auto eventAt = [&](NSEventType type, NSPoint p) -> NSEvent* {
+    if (type == NSEventTypeMouseEntered || type == NSEventTypeMouseExited) {
+      return [NSEvent enterExitEventWithType:type
+                                    location:p
+                               modifierFlags:0
+                                   timestamp:NSProcessInfo.processInfo.systemUptime
+                                windowNumber:w.windowNumber
+                                     context:nil
+                                 eventNumber:0
+                              trackingNumber:0
+                                    userData:NULL];
+    }
+    return [NSEvent mouseEventWithType:type
                               location:p
                          modifierFlags:0
                              timestamp:NSProcessInfo.processInfo.systemUptime
@@ -2814,37 +2816,51 @@ void TestSidebarSwallowsPointer(void) {
                             clickCount:0
                               pressure:0];
   };
-  // The filter the window runs on every mouse-moved: over the visible sidebar
-  // the event is swallowed (the page never sees it) and the cursor is the arrow.
-  [NSCursor.IBeamCursor set];
-  BOOL swallowed = [c swallowPointerEventOverSidebar:mv];
-  if (!swallowed) [probe mouseMoved:mv];
-  Check(swallowed && probe.moved == 0 && NSCursor.currentCursor == NSCursor.arrowCursor,
-        @"peeking: mouse move over the sidebar is swallowed, arrow cursor, page gets nothing");
-  // Edges of the sidebar rect (the glass margins) swallow too.
-  for (NSValue* v in @[ [NSValue valueWithPoint:NSMakePoint(NSMinX(sr) + 1, NSMidY(sr))],
-                        [NSValue valueWithPoint:NSMakePoint(NSMaxX(sr) - 1, NSMidY(sr))],
-                        [NSValue valueWithPoint:NSMakePoint(NSMidX(sr), NSMaxY(sr) - 1)],
-                        [NSValue valueWithPoint:NSMakePoint(NSMidX(sr), NSMinY(sr) + 1)] ]) {
-    Check([c swallowPointerEventOverSidebar:moveAt(v.pointValue)],
-          [NSString stringWithFormat:@"swallowed at sidebar edge %@", NSStringFromPoint(v.pointValue)]);
+  // Sidebar views get every event: the window interceptor consumes none of
+  // the move / enter / exit events (nothing is dropped or re-routed).
+  for (NSNumber* t in @[ @(NSEventTypeMouseMoved), @(NSEventTypeMouseEntered),
+                         @(NSEventTypeMouseExited) ]) {
+    Check(![c interceptEvent:eventAt((NSEventType)t.integerValue, inSide)],
+          [NSString stringWithFormat:@"event type %@ over the sidebar is not consumed", t]);
   }
-  // Right of the sidebar (the page): delivered.
-  NSEvent* outside = moveAt(NSMakePoint(NSMaxX(sr) + 30, NSMidY(sr)));
-  swallowed = [c swallowPointerEventOverSidebar:outside];
-  if (!swallowed) [probe mouseMoved:outside];
-  Check(!swallowed, @"mouse move over the page is not swallowed");
-  // Mid-fade (peek out begins): still swallowing.
+  // The page (probe, with Chromium's hit-test rule) ignores every event type
+  // while the pointer is inside the sidebar rect, margins included...
+  NSArray<NSValue*>* inside = @[
+    [NSValue valueWithPoint:inSide],
+    [NSValue valueWithPoint:NSMakePoint(NSMinX(sr) + 1, NSMidY(sr))],
+    [NSValue valueWithPoint:NSMakePoint(NSMaxX(sr) - 1, NSMidY(sr))],
+    [NSValue valueWithPoint:NSMakePoint(NSMidX(sr), NSMaxY(sr) - 1)],
+    [NSValue valueWithPoint:NSMakePoint(NSMidX(sr), NSMinY(sr) + 1)] ];
+  for (NSValue* v in inside) {
+    [probe mouseMoved:eventAt(NSEventTypeMouseMoved, v.pointValue)];
+  }
+  Check(probe.moved == 0 && probe.ignored == (NSInteger)inside.count,
+        @"peeking: the page gets no mouse event anywhere in the sidebar rect");
+  // ... and receives them outside it.
+  [probe mouseMoved:eventAt(NSEventTypeMouseMoved, NSMakePoint(NSMaxX(sr) + 30, NSMidY(sr)))];
+  Check(probe.moved == 1, @"mouse move over the page reaches the page");
+  // Hover still works exactly as before: a row under the pointer is hovered
+  // (docked, peeking and mid-transition).
+  auto rowHovered = [&]() {
+    XNSidebarTabRow* row = TabRows(c).firstObject;
+    NSRect rr = [row convertRect:row.bounds toView:nil];
+    XNBoxView.testPointerLocationInWindow = NSMakePoint(NSMidX(rr), NSMidY(rr));
+    [XNBoxView refreshHoverInViewTree:c.sidebar];
+    return row.hovered;
+  };
+  Check(rowHovered(), @"peeking: hovering a row highlights it");
   XNBoxView.testPointerLocationInWindow = NSMakePoint(900, 400);
+  [XNBoxView refreshHoverInViewTree:c.sidebar];
+  Check(!TabRows(c).firstObject.hovered, @"hover clears when the pointer leaves");
+  // Mid-fade: pointer events still reach the sidebar's views.
   [c updatePeekFromPointer];
   Spin(0.05);
-  NSRect fading = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
-  Check([c swallowPointerEventOverSidebar:moveAt(NSMakePoint(NSMidX(fading), NSMidY(fading)))],
-        @"peek out (mid-fade): mouse move still swallowed");
+  Check(![c interceptEvent:eventAt(NSEventTypeMouseMoved, inSide)],
+        @"peek out (mid-fade): move not consumed");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
   Spin(0.6);
-  // Hidden: everything passes through to the page.
-  Check(![c swallowPointerEventOverSidebar:moveAt(NSMakePoint(NSMidX(sr), NSMidY(sr)))],
-        @"hidden: mouse move over the old sidebar position reaches the page");
+  Check(![c sidebarOwnsPointerAtWindowPoint:inSide],
+        @"hidden: the sidebar no longer owns the pointer (the page does)");
   XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
   Dispose(c);
 }
