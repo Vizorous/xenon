@@ -21,7 +21,7 @@
       "layers" : [
         {
           "fill" : {
-            "solid" : "srgb:0.30000,0.51083,1.00000,0.50000"
+            "solid" : "srgb:0.50000,0.65000,1.00000,0.50000"
           },
           "glass" : true,
           "image-name" : "X (2).png",
@@ -58,7 +58,7 @@
       "layers" : [
         {
           "fill" : {
-            "solid" : "display-p3:0.30000,0.49490,1.00000,0.50000"
+            "solid" : "display-p3:0.50000,0.63922,1.00000,0.50000"
           },
           "glass" : true,
           "image-name" : "X (1).png",
