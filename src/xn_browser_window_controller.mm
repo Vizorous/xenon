@@ -450,6 +450,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSPopover* _customizePopover;
   id _customizeMonitor;  // Local mouse-down monitor: outside click = Done.
   XNCustomizeSpacePanel* _customizePanel;
+  XNSpace* _customizeSpace;  // The space the popover edits.
   BOOL _attached;
   __weak NSWindow* _hostWindow;
   XNBackdropView* _backdropHole;  // Attached only.
@@ -1788,15 +1789,11 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
     [self closeCustomizePanel];
     return;
   }
-  NSArray<NSColor*>* originalPoints = space.backgroundPoints;
-  NSString* originalPattern = space.patternID;
-  CGFloat originalOpacity = space.patternOpacity;
-  CGFloat originalGlass = space.glassLevel;
-  CGFloat originalBlur = space.panelBlur;
   XNCustomizeSpacePanel* panel =
       [[XNCustomizeSpacePanel alloc] initWithSpace:space];
   __weak XNBrowserWindowController* weakSelf = self;
-  // Everything but the name and emoji applies live; Cancel puts it back.
+  // Background and look apply (and persist) as they are edited; the name and
+  // emoji are committed on every close (-closeCustomizePanel). No revert.
   panel.onBackgroundChanged = ^(NSArray<NSColor*>* points, NSString* patternID,
                                 CGFloat opacity) {
     [weakSelf.model setBackgroundPoints:points
@@ -1809,24 +1806,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
                         panelBlur:panelBlur
                          forSpace:space];
   };
-  __weak XNCustomizeSpacePanel* weakPanel = panel;
-  panel.onDone = ^{
-    XNCustomizeSpacePanel* p = weakPanel;
-    if (p) {
-      [weakSelf.model customizeSpace:space
-                                name:p.nameField.stringValue
-                               emoji:p.resolvedEmoji];
-    }
-    [weakSelf closeCustomizePanel];
-  };
-  panel.onCancel = ^{
-    [weakSelf.model setBackgroundPoints:originalPoints
-                              patternID:originalPattern
-                         patternOpacity:originalOpacity
-                               forSpace:space];
-    [weakSelf.model setGlassLevel:originalGlass
-                        panelBlur:originalBlur
-                         forSpace:space];
+  panel.onDismiss = ^{
     [weakSelf closeCustomizePanel];
   };
   NSViewController* vc = [[NSViewController alloc] init];
@@ -1838,6 +1818,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   popover.appearance = self.window.effectiveAppearance;
   _customizePopover = popover;
   _customizePanel = panel;
+  _customizeSpace = space;
   NSView* anchor = _sidebar.customizeButton;
   [popover showRelativeToRect:anchor.bounds
                        ofView:anchor
@@ -1870,7 +1851,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   return _customizeMonitor != nil;
 }
 
-// Dismisses the Customize popover (Done: keeps the edits, never reverts) for
+// Dismisses the Customize popover (the edits stay, nothing reverts) for
 // a mouse press in this window's own content. Presses in the popover, its
 // emoji picker or the colour panel are other windows and never dismiss. A
 // press on the Customize button is left to its toggle action.
@@ -1887,19 +1868,24 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   if (hit && button && [hit isDescendantOf:button]) {
     return;
   }
-  void (^done)(void) = _customizePanel.onDone;
-  if (done) {
-    done();
-  } else {
-    [self closeCustomizePanel];
-  }
+  [self closeCustomizePanel];
 }
 
+// Closes the popover and commits what it edited: the name and emoji (the
+// background and look were applied live). Every way out comes through here.
 - (void)closeCustomizePanel {
   [self removeCustomizeMonitor];
   NSPopover* popover = _customizePopover;
+  XNCustomizeSpacePanel* panel = _customizePanel;
+  XNSpace* space = _customizeSpace;
   _customizePopover = nil;
   _customizePanel = nil;
+  _customizeSpace = nil;
+  if (panel && space) {
+    [_model customizeSpace:space
+                      name:panel.nameField.stringValue
+                     emoji:panel.resolvedEmoji];
+  }
   [popover close];
   // The popover held a peek open; close it now if the pointer is outside.
   if (_peeking) {

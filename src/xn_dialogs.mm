@@ -521,6 +521,8 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
         initWithFrame:NSMakeRect(0, 0, kNameWidth, kHeight)];
     _nameField.placeholderString = placeholder;
     _nameField.accessibilityLabel = @"Space name";
+  _nameField.target = self;
+  _nameField.action = @selector(dismissRequested:);
     _emojiButton = [[XNEmojiPickerButton alloc]
         initWithFrame:NSMakeRect(kNameWidth + kGap, 0, kEmojiWidth, kHeight)];
     _emojiButton.emoji = defaultEmoji;
@@ -870,8 +872,6 @@ constexpr NSInteger kMaxPoints = 3;
   NSSlider* _slider;
   NSSlider* _glassSlider;
   NSSlider* _blurSlider;
-  NSButton* _done;
-  NSButton* _cancel;
   NSString* _patternID;
   BOOL _colorTouched;
 }
@@ -1015,18 +1015,9 @@ constexpr NSInteger kMaxPoints = 3;
   _blurSlider.action = @selector(lookChanged:);
   _blurSlider.accessibilityLabel = @"Panel blur";
   [self addSubview:_blurSlider];
-  y += 20 + 16;
-
-  _done = XNCreatePrimaryButton(@"Done", self, @selector(doneClicked:));
-  _done.keyEquivalent = @"\r";
-  _done.accessibilityLabel = @"Done";
-  _done.frame = NSMakeRect(kPanelPad + contentWidth - 80, y, 80, 28);
-  _cancel = XNCreateSecondaryButton(@"Cancel", self, @selector(cancelClicked:));
-  _cancel.accessibilityLabel = @"Cancel";
-  _cancel.frame = NSMakeRect(kPanelPad + contentWidth - 80 - 88, y, 80, 28);
-  [self addSubview:_cancel];
-  [self addSubview:_done];
-  y += 28 + kPanelPad;
+  // No button row: every edit applies as it is made; the popover closes by
+  // an outside click, Esc, Return in the name field or the Customize button.
+  y += 20 + kPanelPad;
   [self setFrameSize:NSMakeSize(kPanelWidth, y)];
   [self refreshControls];
   return self;
@@ -1048,8 +1039,6 @@ constexpr NSInteger kMaxPoints = 3;
 - (CGFloat)glassLevel { return _glassSlider.doubleValue; }
 - (NSSlider*)blurSlider { return _blurSlider; }
 - (CGFloat)panelBlur { return _blurSlider.doubleValue; }
-- (NSButton*)doneButton { return _done; }
-- (NSButton*)cancelButton { return _cancel; }
 - (NSString*)patternID { return _patternID; }
 - (CGFloat)patternOpacity { return _slider.doubleValue; }
 
@@ -1165,20 +1154,16 @@ constexpr NSInteger kMaxPoints = 3;
   }
 }
 
-- (void)doneClicked:(id)sender {
-  if (_onDone) {
-    _onDone();
-  }
-}
-
-- (void)cancelClicked:(id)sender {
-  if (_onCancel) {
-    _onCancel();
+// Esc and Return in the name field close the popover; edits are kept (the
+// window controller commits the name and emoji on every close).
+- (void)dismissRequested:(id)sender {
+  if (_onDismiss) {
+    _onDismiss();
   }
 }
 
 - (void)cancelOperation:(id)sender {
-  [self cancelClicked:sender];
+  [self dismissRequested:sender];
 }
 
 @end

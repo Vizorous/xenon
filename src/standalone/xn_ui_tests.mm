@@ -2999,6 +2999,53 @@ void TestFavoritesPerProfile(void) {
   Dispose(c2);
 }
 
+// The Customize popover has no Done / Cancel: edits apply as they are made and
+// every way out (outside click, Esc, the button) commits; nothing reverts.
+void TestCustomizeDismiss(void) {
+  Note(@"scenario: customize popover dismiss commits");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Layout(w);
+  XNSpace* space = model.currentSpace;
+  [c customizeCurrentSpace];
+  XNCustomizeSpacePanel* panel = c.customizePanel;
+  Check(panel != nil, @"popover open");
+  CGFloat heightNow = NSHeight(panel.frame);
+  CGFloat lowest = 0;
+  for (NSView* v in panel.subviews) lowest = MAX(lowest, NSMaxY(v.frame));
+  Check(heightNow - lowest <= 20 && heightNow - lowest >= 0,
+        @"no empty button row: the footer space is reclaimed");
+  // Outside click: name, emoji and live edits stay.
+  panel.nameField.stringValue = @"Outside";
+  [panel.emojiButton selectEmoji:@"🧪"];
+  panel.glassSlider.doubleValue = 0.3;
+  [panel.glassSlider performClick:nil];
+  NSRect sr = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
+  [c handleCustomizeOutsideMouseDown:MouseEvent(w, NSEventTypeLeftMouseDown,
+                                               NSMakePoint(NSMaxX(sr) + 200, NSMidY(sr)))];
+  Check(c.customizePanel == nil && [space.name isEqualToString:@"Outside"] &&
+            [space.emoji isEqualToString:@"🧪"] && fabs(space.glassLevel - 0.3) < 0.01,
+        @"outside click closes and commits name, emoji and live look");
+  // Esc.
+  [c customizeCurrentSpace];
+  panel = c.customizePanel;
+  panel.nameField.stringValue = @"Escaped";
+  [panel.emojiButton selectEmoji:@"🎯"];
+  [panel cancelOperation:nil];
+  Check(c.customizePanel == nil && [space.name isEqualToString:@"Escaped"] &&
+            [space.emoji isEqualToString:@"🎯"],
+        @"Esc closes and commits (not a revert)");
+  // The button toggles; a blank name keeps the old one.
+  [c customizeCurrentSpace];
+  panel = c.customizePanel;
+  panel.nameField.stringValue = @"  ";
+  [c customizeCurrentSpace];
+  Check(c.customizePanel == nil && [space.name isEqualToString:@"Escaped"],
+        @"the Customize button closes it; a blank name is ignored");
+  Dispose(c);
+}
+
 void TestSidebarBackgroundFade(void) {
   Note(@"scenario: sidebar fades against the window background");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
@@ -5755,8 +5802,8 @@ void TestCustomizeButton(void) {
         @"default Customize action opens the popover, not a sheet");
   Check(c.customizePanel.window != nil && c.customizePanel.window != w,
         @"popover lives in its own window anchored at the button");
-  [c.customizePanel.cancelButton performClick:nil];
-  Check(c.customizePanel == nil, @"Cancel closes the popover");
+  [(NSButton*)btn performClick:nil];
+  Check(c.customizePanel == nil, @"the Customize button toggles the popover closed");
 }
 
 static NSColor* RGB(CGFloat r, CGFloat g, CGFloat b) {
@@ -6148,15 +6195,21 @@ void TestCustomizeSpaceColor(void) {
       WritePNG(appWin, [gOutDir stringByAppendingPathComponent:@"customize-app-window.png"]);
     }
 
-    // Done: name + emoji saved, background kept.
+    // No Done / Cancel buttons; closing commits name + emoji, background kept.
+    for (NSButton* b in ViewsOfClass(panel, NSButton.class)) {
+      Check(![b.title isEqualToString:@"Done"] && ![b.title isEqualToString:@"Cancel"] &&
+                ![b.accessibilityLabel isEqualToString:@"Done"] &&
+                ![b.accessibilityLabel isEqualToString:@"Cancel"],
+            @"customize popover has no Done / Cancel button");
+    }
     panel.nameField.stringValue = @"Custom";
     [panel.emojiButton selectEmoji:@"🎯"];
-    [panel.doneButton performClick:nil];
+    [c closeCustomizePanel];
     Spin(0.3);
     Check(c.customizePanel == nil && [space.name isEqualToString:@"Custom"] &&
               [space.emoji isEqualToString:@"🎯"] && space.backgroundPoints.count == 3 &&
               [space.patternID isEqualToString:[XNSpacePattern allPatternIDs][6]],
-          @"Done applies name, emoji and keeps the live background");
+          @"closing commits name and emoji and keeps the live background");
   }
   [(NSButton*)c.sidebar.customizeButton performClick:nil];
   Spin(0.3);
@@ -6178,13 +6231,12 @@ void TestCustomizeSpaceColor(void) {
                                               keyCode:53]];
     Spin(0.3);
     if (c.customizePanel) {
-      [c.customizePanel.cancelButton performClick:nil];
+      [c.customizePanel cancelOperation:nil];  // Esc reaches the panel.
     }
-    Check(c.customizePanel == nil && [space.name isEqualToString:origName] &&
-              space.backgroundPoints.count == 3 &&
-              [space.patternID isEqualToString:[XNSpacePattern allPatternIDs][6]] &&
-              fabs(space.patternOpacity - 0.6) < 0.01,
-          @"Cancel reverts points, pattern, intensity and name");
+    (void)origName;
+    Check(c.customizePanel == nil && [space.name isEqualToString:@"Nope"] &&
+              [space.patternID isEqualToString:[XNSpacePattern allPatternIDs][4]],
+          @"Esc closes and commits (name, points, pattern): nothing reverts");
   }
 
   // Model: three points + pattern, sanitised.
@@ -6561,7 +6613,7 @@ void TestVisualVerify(void) {
                                                                      mode]]);
           CGImageRelease(full);
         }
-        [panel.cancelButton performClick:nil];
+        [c closeCustomizePanel];
       }
       Dispose(c);
     }
@@ -6840,6 +6892,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestEmptyStateHistoryAndPinnedClose);
   XN_RUN(TestFavoritesPerProfile);
   XN_RUN(TestEmptyStateGlass);
+  XN_RUN(TestCustomizeDismiss);
   XN_RUN(TestSidebarSwallowsPointer);
   XN_RUN(TestSpaceColorInterpolation);
   XN_RUN(TestSpaceSwipeBlend);

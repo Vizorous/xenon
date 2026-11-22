@@ -2668,6 +2668,27 @@ void RunPersist1() {
   Check([model.currentSpace.name isEqualToString:@"Work"] &&
             ActiveTitle(strip) == "W1",
         @"current space Work, W1 active");
+  {
+    // The Customize popover has no Done / Cancel: edits made in it persist
+    // (checked after the restart in persist-2).
+    [e.c customizeCurrentSpace];
+    XNCustomizeSpacePanel* panel = e.c.customizePanel;
+    Check(panel != nil, @"customize popover open");
+    if (panel) {
+      for (NSButton* b in ViewsOfClass(panel, NSButton.class)) {
+        Check(![b.title isEqualToString:@"Done"] && ![b.title isEqualToString:@"Cancel"],
+              @"customize popover has no Done / Cancel button");
+      }
+      [panel.emojiButton selectEmoji:@"🧳"];
+      panel.glassSlider.doubleValue = 0.4;
+      [panel.glassSlider performClick:nil];
+      [e.c closeCustomizePanel];
+      Spin(0.3);
+    }
+    Check([model.currentSpace.emoji isEqualToString:@"🧳"] &&
+              std::fabs(model.currentSpace.glassLevel - 0.4) < 0.01,
+          @"closing the popover committed the emoji and the live glass level");
+  }
   NSDictionary* json = StateJSON(e);
   Check([json[@"version"] intValue] == 2 &&
             [JSONTitles(json, @"favorites") isEqualToArray:@[ @"F1", @"F2" ]] &&
@@ -2723,7 +2744,8 @@ void RunPersist2() {
                                    strip->count(), StripTitles(strip)]);
   Check(XenonWindow::All().size() == 1, @"one window (Chromium restored none)");
   Check(model.spaces.count == 2 && home && work &&
-            [home.emoji isEqualToString:@"🏠"] && [work.emoji isEqualToString:@"💼"] &&
+            [home.emoji isEqualToString:@"🏠"] && [work.emoji isEqualToString:@"🧳"] &&
+            std::fabs(work.glassLevel - 0.4) < 0.01 &&
             SpaceIndex(model, @"Home") == 0,
         [NSString stringWithFormat:@"spaces back in order (%lu)",
                                    (unsigned long)model.spaces.count]);
@@ -5856,9 +5878,7 @@ void RunCustomize() {
     SavePNGOfView(panel.window.contentView.superview,
                   @"/tmp/xenon-live/helium-popover-render.png");
   }
-  if (panel.onDone) {
-    panel.onDone();
-  }
+  [e.c closeCustomizePanel];
   Spin(0.3);
   // Blur slider: a backdrop blur (within-window NSVisualEffectView faded in
   // to alpha = blur) under the sidebar / strip glass; removed again at 0.
@@ -6254,9 +6274,7 @@ void RunOnscreen() {
     ShotWin(w, [@"popover-emoji-" stringByAppendingString:mode]);
     [panel.emojiButton selectEmoji:panel.emojiButton.emoji];
     Spin(0.4);
-    if (panel.onDone) {
-      panel.onDone();
-    }
+    [c closeCustomizePanel];
     Spin(0.5);
   }
   w.appearance = nil;

@@ -113,8 +113,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSButton* removePointButton;
 @property(nonatomic, readonly) NSArray<NSButton*>* patternButtons;  // 12.
 @property(nonatomic, readonly) NSSlider* intensitySlider;
-@property(nonatomic, readonly) NSButton* doneButton;
-@property(nonatomic, readonly) NSButton* cancelButton;
 @property(nonatomic, readonly) NSString* resolvedEmoji;
 // Current background choice. Empty points until a colour is first touched.
 @property(nonatomic, readonly) NSArray<NSColor*>* points;
@@ -130,8 +128,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) CGFloat panelBlur;
 @property(nonatomic, copy, nullable) void (^onLookChanged)(CGFloat glassLevel,
                                                            CGFloat panelBlur);
-@property(nonatomic, copy, nullable) void (^onDone)(void);
-@property(nonatomic, copy, nullable) void (^onCancel)(void);
+// Esc / Return in the name field: close the popover (edits are kept).
+@property(nonatomic, copy, nullable) void (^onDismiss)(void);
 - (void)selectPatternAtIndex:(NSInteger)index;
 - (void)addPoint;
 - (void)removeActivePoint;
