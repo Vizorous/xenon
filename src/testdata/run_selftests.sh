@@ -23,6 +23,11 @@ SERVER=$!
 trap 'kill $SERVER 2>/dev/null' EXIT
 sleep 1
 
+# Strict: every window must open on the test display. XN_EXTRA_ARGS must carry
+# --window-position/--window-size inside that display's frame.
+case "${XN_EXTRA_ARGS:-}" in *--window-position=*) ;; *)
+  echo "set XN_EXTRA_ARGS=\"--window-position=X,Y --window-size=W,H\" inside the test display" >&2; exit 2;; esac
+
 FS_FEATURES=RWHVMacHasFocusReturnsFalseForNonKeyWindow,SuppressFullscreenFromUnfocusedView
 EXTS="$FIX/ext/test,$FIX/ext/badge,$FIX/ext/spin,$FIX/ext/noicon,$FIX/ext/disabled"
 
@@ -37,7 +42,7 @@ run() { # phase, extra args...
   [ "$ph" = full ] && sel=--xenon-selftest=/tmp/xenon-selftest
   timeout 600 open -g -n -W "$APP" --stderr "$log" --args --user-data-dir="$prof" \
     --use-mock-keychain --no-first-run --no-default-browser-check \
-    --disable-backgrounding-occluded-windows ${XN_EXTRA_ARGS:-} "$sel" "$@" about:blank
+    --disable-backgrounding-occluded-windows ${XN_EXTRA_ARGS:-} --xenon-selftest-screen="${XN_TEST_SCREEN:-Testing Display}" "$sel" "$@" about:blank
   printf '%-12s PASS=%s FAIL=%s\n' "$ph" \
     "$(grep -c 'XENON-SELFTEST.*PASS' "$log")" \
     "$(grep 'XENON-SELFTEST' "$log" | grep -c 'FAIL')"

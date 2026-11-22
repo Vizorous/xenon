@@ -1062,27 +1062,19 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     // stay Liquid Glass over it (blurring and refracting its colours and
     // pattern), lightly tinted with its average colour. No background: the
     // plain glass over the wash.
-    if (spaceChanged && self.window.visible) {
-      // Space / profile switch: the glass cross-fades with the background
-      // (same duration) instead of popping to the new tint.
-      for (NSView* glass in @[ _sidebar.glassView, _toolbar.glassView ]) {
-        CATransition* fade = [CATransition animation];
-        fade.type = kCATransitionFade;
-        fade.duration = kSidebarToggleDuration + 0.04;
-        fade.timingFunction = [CAMediaTimingFunction
-            functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        [glass.layer addAnimation:fade forKey:@"xnSpaceGlassFade"];
-      }
-    }
-    _sidebar.glassView.tintColor = _spaceBackground.glassTintColor;
-    _toolbar.glassView.tintColor = _spaceBackground.glassTintColor;
-    // Glass slider: crossfade from Clear (0) to Regular (1) glass.
-    _sidebar.glassView.strength = _spaceBackground.glassLevel;
-    _toolbar.glassView.strength = _spaceBackground.glassLevel;
     // Blur slider: backdrop blur under the glass (page and background).
     CGFloat blur = show ? space.panelBlur : 0;
-    _sidebar.glassView.blur = blur;
-    _toolbar.glassView.blur = blur;
+    // Glass slider: crossfade from Clear (0) to Regular (1) glass. On a space
+    // / profile switch tint, strength and blur interpolate old -> new over
+    // the background's own cross-fade, in step with it, never snapping.
+    const NSTimeInterval d =
+        (spaceChanged && self.window.visible) ? kXNSpaceCrossfadeDuration : 0;
+    for (XNGlassView* glass in @[ _sidebar.glassView, _toolbar.glassView ]) {
+      [glass animateTintColor:_spaceBackground.glassTintColor
+                     strength:_spaceBackground.glassLevel
+                         blur:blur
+                     duration:d];
+    }
   }
 }
 

@@ -470,6 +470,8 @@ NSColor* XNColorFromHexString(NSString* hex) {
   NSString* _glassTintKey;
   CGFloat _glassLevel;
   BOOL _shownBackground;  // The last applied state had a background.
+  NSUInteger _builtPointCount;  // Points the colour layers were built for.
+  NSString* _builtPatternID;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -632,6 +634,63 @@ NSColor* XNColorFromHexString(NSString* hex) {
                              alpha:0.94];
 }
 
+// Colours for the current points, adapted to the appearance.
+- (NSArray<NSColor*>*)adaptedPoints {
+  BOOL dark = XNIsDarkAppearance(self.effectiveAppearance);
+  NSMutableArray<NSColor*>* c = [NSMutableArray array];
+  for (NSColor* p in _points) {
+    [c addObject:[self adapted:p dark:dark]];
+  }
+  return c;
+}
+
+static void AnimateLayerValue(CALayer* layer, NSString* keyPath, id to,
+                              NSTimeInterval duration) {
+  id from = [layer.presentationLayer valueForKeyPath:keyPath]
+                ?: [layer valueForKeyPath:keyPath];
+  [layer setValue:to forKeyPath:keyPath];
+  if (!from || !to) {
+    return;
+  }
+  CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:keyPath];
+  a.fromValue = from;
+  a.toValue = to;
+  a.duration = duration;
+  a.timingFunction =
+      [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+  [layer addAnimation:a forKey:[@"xnColor:" stringByAppendingString:keyPath]];
+}
+
+// Same layer structure (point count, pattern): every colour layer animates
+// old -> new continuously (no cross-fade, no end-of-animation switch).
+- (void)interpolateColorLayersOver:(NSTimeInterval)duration {
+  NSArray<NSColor*>* c = [self adaptedPoints];
+  NSArray<CALayer*>* subs = _colorLayer.sublayers;
+  if (c.count == 1) {
+    AnimateLayerValue(_colorLayer, @"backgroundColor", (id)c[0].CGColor, duration);
+  } else if (c.count == 2 && subs.count == 1) {
+    AnimateLayerValue(subs[0], @"colors",
+                      @[ (id)c[0].CGColor, (id)c[1].CGColor ], duration);
+  } else if (c.count == 3 && subs.count == 3) {
+    CGFloat r = 0, gg = 0, bb = 0;
+    for (NSColor* p in c) {
+      CGFloat pr, pg, pb;
+      RGBOf(p, &pr, &pg, &pb);
+      r += pr / 3; gg += pg / 3; bb += pb / 3;
+    }
+    AnimateLayerValue(_colorLayer, @"backgroundColor",
+                      (id)[NSColor colorWithSRGBRed:r green:gg blue:bb alpha:0.94].CGColor,
+                      duration);
+    for (int i = 0; i < 3; ++i) {
+      AnimateLayerValue(subs[i], @"colors", @[
+        (id)[c[i] colorWithAlphaComponent:1].CGColor,
+        (id)[c[i] colorWithAlphaComponent:0.55].CGColor,
+        (id)[c[i] colorWithAlphaComponent:0].CGColor
+      ], duration);
+    }
+  }
+}
+
 - (void)rebuildColorLayers {
   for (CALayer* l in [_colorLayer.sublayers copy]) {
     [l removeFromSuperlayer];
@@ -692,8 +751,28 @@ NSColor* XNColorFromHexString(NSString* hex) {
     return;
   }
   const BOOL hadBackground = _appliedKey != nil && _shownBackground;
+  const NSUInteger oldCount = _builtPointCount;
+  NSString* oldPattern = _builtPatternID;
   _appliedKey = key;
   _shownBackground = has;
+  const BOOL motionOK =
+      animated && has && hadBackground && !self.hidden && self.window &&
+      !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  // Same structure: interpolate the colours (and the pattern opacity) in
+  // place instead of cross-fading two renders.
+  if (motionOK && oldCount == _points.count && [oldPattern isEqual:_patternID]) {
+    [self.layer removeAnimationForKey:kXNSpaceCrossfadeKey];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [self interpolateColorLayersOver:kXNSpaceCrossfadeDuration];
+    AnimateLayerValue(_patternLayer, @"opacity",
+                      @((float)(_patternOpacity * kMaxPatternAlpha)),
+                      kXNSpaceCrossfadeDuration);
+    [CATransaction commit];
+    return;
+  }
+  _builtPointCount = _points.count;
+  _builtPatternID = [_patternID copy];
   // Cross-fade old -> new (colour layers and pattern together: a transition
   // on the root layer blends the whole old render into the new one, so
   // nothing flashes). Not on the first set, not when there was nothing to

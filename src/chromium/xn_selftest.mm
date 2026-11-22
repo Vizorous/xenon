@@ -1637,9 +1637,12 @@ void RunSelfTest() {
   {
     CGEventRef cg = CGEventCreateScrollWheelEvent(
         nullptr, kCGScrollEventUnitPixel, 2, -120, 0);
-    NSPoint screen = [w convertPointToScreen:inPage];
+    // The event has no window (windowNumber 0), so NSEvent reads the CG
+    // location as locationInWindow in the primary screen's flipped space:
+    // give it the window-relative point, not a screen point (a screen point
+    // only worked for windows parked near the primary display's origin).
     CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
-    CGEventSetLocation(cg, CGPointMake(screen.x, top - screen.y));
+    CGEventSetLocation(cg, CGPointMake(inPage.x, top - inPage.y));
     CGEventSetIntegerValueField(cg, kCGMouseEventWindowUnderMousePointer,
                                 w.windowNumber);
     CGEventSetIntegerValueField(
@@ -2076,6 +2079,27 @@ bool MakeEnv(Env* env) {
   env->strip = env->b->GetTabStripModel();
   env->state = [XNProfileState stateForProfile:env->b->GetProfile()];
   XNCommandBar.suppressDictationForTesting = YES;
+  {
+    // Every test window must sit on the chosen test display, never another.
+    std::string name = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+        "xenon-selftest-screen");
+    NSScreen* want = nil;
+    for (NSScreen* s in NSScreen.screens) {
+      if (!name.empty() && [s.localizedName isEqualToString:@(name.c_str())]) {
+        want = s;
+      }
+    }
+    NSWindow* ww = env->c.window;
+    NSRect f = ww.frame;
+    BOOL ok = want && NSPointInRect(NSMakePoint(NSMinX(f) + 1, NSMaxY(f) - 1),
+                                    want.frame);
+    Check(ok, [NSString stringWithFormat:@"test window %@ on the test display %s",
+                                         NSStringFromRect(f), name.c_str()]);
+    if (!ok) {
+      Note(@"ABORT: test window not on the test display");
+      return false;
+    }
+  }
   XNProfileState* state = env->state;
   WaitFor(^{ return (bool)state.loaded; }, 10);
   Check(state.loaded, @"Xenon profile state loaded");
@@ -5723,15 +5747,18 @@ void RunCustomize() {
 namespace {
 NSString* const kOnscreenDir = @"/tmp/xenon-onscreen";
 
-// The MacBook's built-in display (the external one is left untouched).
+// The screen test windows are parked on: --xenon-selftest-screen=<localized
+// name> (e.g. the virtual "Testing Display"). Never falls back to another
+// display: nil when the switch is missing or names no screen.
 NSScreen* BuiltInScreen() {
+  std::string name = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+      "xenon-selftest-screen");
   for (NSScreen* s in NSScreen.screens) {
-    NSNumber* n = s.deviceDescription[@"NSScreenNumber"];
-    if (n && CGDisplayIsBuiltin((CGDirectDisplayID)n.unsignedIntValue)) {
+    if (!name.empty() && [s.localizedName isEqualToString:@(name.c_str())]) {
       return s;
     }
   }
-  return NSScreen.screens.firstObject;
+  return nil;
 }
 
 // One window as the window server composites it, by CGWindowID
@@ -5907,6 +5934,10 @@ void RunOnscreen() {
   NSWindow* w = c.window;
   id<XNBrowserModelProtocol> model = e.model;
   NSScreen* builtIn = BuiltInScreen();
+  if (!builtIn) {
+    Check(false, @"onscreen: pass --xenon-selftest-screen=<display name>; refusing to use another display");
+    return;
+  }
   NSRect vis = builtIn.visibleFrame;
   Note([NSString stringWithFormat:@"built-in screen frame=%@ (screens=%lu, primary=%@)",
                                   NSStringFromRect(builtIn.frame),
@@ -5918,7 +5949,7 @@ void RunOnscreen() {
   // Never activated or raised: the user is working in other windows.
   [w orderBack:nil];
   Spin(1.0);
-  Check(w.screen == builtIn, @"test window is on the built-in display");
+  Check(w.screen == builtIn, @"test window is on the chosen test display");
   Note([NSString stringWithFormat:@"app active=%d key=%d frame=%@ appearance=%@",
                                   (int)NSApp.active, (int)w.isKeyWindow,
                                   NSStringFromRect(w.frame),

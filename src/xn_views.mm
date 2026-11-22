@@ -1,6 +1,7 @@
 // Copyright 2026 The Lithium Authors
 // Use of this source code is governed by a BSD-style license.
 
+#include <array>
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
 #import <QuartzCore/QuartzCore.h>
@@ -426,6 +427,7 @@ static NSPoint gTestPointer = {NAN, NAN};
   BOOL _glassStyleClear;
   CGFloat _strength;
   CGFloat _blur;
+  NSTimer* _tintTimer;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -578,6 +580,86 @@ static NSPoint gTestPointer = {NAN, NAN};
     ((NSGlassEffectView*)_effect).tintColor = tintColor;
     ((NSGlassEffectView*)_clearEffect).tintColor = tintColor;
   }
+}
+
+- (BOOL)tintAnimating {
+  return _tintTimer != nil;
+}
+
+static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4]) {
+  out[0] = out[1] = out[2] = out[3] = 0;
+  if (!color) {
+    return;
+  }
+  [appearance performAsCurrentDrawingAppearance:^{
+    NSColor* c = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (c) {
+      [c getRed:&out[0] green:&out[1] blue:&out[2] alpha:&out[3]];
+    }
+  }];
+}
+
+- (void)animateTintColor:(NSColor*)tint
+                strength:(CGFloat)strength
+                    blur:(CGFloat)blur
+                duration:(NSTimeInterval)duration {
+  [_tintTimer invalidate];
+  _tintTimer = nil;
+  strength = std::min<CGFloat>(1, std::max<CGFloat>(0, strength));
+  blur = std::min<CGFloat>(1, std::max<CGFloat>(0, blur));
+  void (^finish)(void) = ^{
+    self.tintColor = tint;
+    self.strength = strength;
+    self.blur = blur;
+  };
+  if (duration <= 0 || !self.window ||
+      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    finish();
+    return;
+  }
+  NSAppearance* appearance = self.effectiveAppearance;
+  std::array<CGFloat, 4> from, to;
+  ResolvedRGBA(_tintColor, appearance, from.data());
+  ResolvedRGBA(tint, appearance, to.data());
+  // A missing tint is the other colour at alpha 0 (no hue shift).
+  if (!_tintColor) {
+    from[0] = to[0]; from[1] = to[1]; from[2] = to[2];
+  }
+  if (!tint) {
+    to[0] = from[0]; to[1] = from[1]; to[2] = from[2];
+  }
+  const CGFloat fromStrength = _strength, fromBlur = _blur;
+  const CFTimeInterval start = CACurrentMediaTime();
+  __weak XNGlassView* weakSelf = self;
+  _tintTimer = [NSTimer timerWithTimeInterval:1.0 / 60
+                                      repeats:YES
+                                        block:^(NSTimer* timer) {
+    XNGlassView* me = weakSelf;
+    if (!me) {
+      [timer invalidate];
+      return;
+    }
+    CGFloat t = std::min<CGFloat>(1, (CACurrentMediaTime() - start) / duration);
+    if (t >= 1) {
+      [timer invalidate];
+      me->_tintTimer = nil;
+      finish();
+      return;
+    }
+    CGFloat e = t * t * (3 - 2 * t);  // Ease in-out.
+    auto mix = [&](CGFloat a, CGFloat b) { return a + (b - a) * e; };
+    me.tintColor = [NSColor colorWithSRGBRed:mix(from[0], to[0])
+                                       green:mix(from[1], to[1])
+                                        blue:mix(from[2], to[2])
+                                       alpha:mix(from[3], to[3])];
+    me.strength = mix(fromStrength, strength);
+    me.blur = mix(fromBlur, blur);
+  }];
+  [NSRunLoop.mainRunLoop addTimer:_tintTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)dealloc {
+  [_tintTimer invalidate];
 }
 
 - (void)setContentView:(NSView*)contentView {

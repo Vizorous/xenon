@@ -190,12 +190,73 @@ void TypeString(NSWindow* w, NSString* s) {
 
 NSRect RectInWindow(NSView* v);
 
+// Where a test window is parked. Default: far off-screen. With
+// XN_TEST_SCREEN=<NSScreen localizedName> every test window goes on that
+// screen instead (e.g. a virtual "Testing Display"), top-left aligned and
+// offset per |slot| so windows never cover the same spot; a missing screen
+// aborts the run rather than fall back to another display.
+NSScreen* TestScreen() {
+  const char* name = getenv("XN_TEST_SCREEN");
+  if (!name || !*name) {
+    return nil;
+  }
+  for (NSScreen* screen in NSScreen.screens) {
+    if ([screen.localizedName isEqualToString:@(name)]) {
+      return screen;
+    }
+  }
+  fprintf(stderr, "XN_TEST_SCREEN \"%s\" not found; aborting\n", name);
+  exit(3);
+}
+
+void ParkWindow(NSWindow* w, NSPoint offscreen) {
+  NSScreen* screen = TestScreen();
+  if (!screen) {
+    [w setFrameOrigin:offscreen];
+    return;
+  }
+  NSRect vf = screen.frame;
+  CGFloat slot = offscreen.y <= -18000 ? 2 : (offscreen.y <= -14000 ? 1 : 0);
+  if (offscreen.x == -11000) {
+    slot = 3;
+  }
+  NSPoint o = NSMakePoint(NSMinX(vf) + 20 + slot * 40,
+                          std::max(NSMinY(vf) + 10, NSMaxY(vf) - NSHeight(w.frame) - 40 - slot * 20));
+  [w setFrameOrigin:o];
+  // Its top-left must sit on that screen (a window taller than the screen
+  // hangs off the bottom; never onto another display).
+  NSRect f = w.frame;
+  if (!NSPointInRect(NSMakePoint(NSMinX(f) + 1, NSMaxY(f) - 1), screen.frame)) {
+    fprintf(stderr, "test window %s not on screen \"%s\"; aborting\n",
+            NSStringFromRect(f).UTF8String, screen.localizedName.UTF8String);
+    exit(3);
+  }
+}
+
+// Multi-window scenarios: with XN_TEST_SCREEN the windows shrink to 940x520
+// and tile (A top-left, B right of A, C below A) so none overlap; off-screen
+// mode keeps the far-apart parking.
+void ParkTiled(NSWindow* w, int index, NSPoint offscreen) {
+  NSScreen* screen = TestScreen();
+  if (!screen) {
+    [w setFrameOrigin:offscreen];
+    return;
+  }
+  NSRect vf = screen.frame;
+  [w setContentSize:NSMakeSize(940, 520)];
+  NSRect f = w.frame;
+  NSPoint o = NSMakePoint(NSMinX(vf) + 10 + (index == 1 ? NSWidth(f) + 10 : 0),
+                          NSMaxY(vf) - NSHeight(f) - 40 -
+                              (index == 2 ? NSHeight(f) + 10 : 0));
+  [w setFrameOrigin:o];
+}
+
 XNBrowserWindowController* MakeBrowser(XNBrowserModel* model) {
   XNBrowserWindowController.windowClassForTesting = XNTestWindow.class;
   XNBrowserWindowController* c =
       [[XNBrowserWindowController alloc] initWithModel:model];
   NSWindow* w = c.window;
-  [w setFrameOrigin:NSMakePoint(-10000, -10000)];
+  ParkWindow(w, NSMakePoint(-10000, -10000));
   [w orderBack:nil];  // Renders, but never activates or takes focus.
   Layout(w);
   return c;
@@ -361,8 +422,15 @@ void TestLaunch(void) {
   XNBrowserModel* model = [XNBrowserModel sampleModel];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
-  Check(NSMaxX(w.frame) < -5000 && NSMaxY(w.frame) < -5000,
-        @"window is fully off-screen");
+  if (TestScreen()) {
+    Check(NSContainsRect(TestScreen().frame, NSInsetRect(w.frame, 0, 0)) ||
+              NSPointInRect(NSMakePoint(NSMinX(w.frame) + 1, NSMaxY(w.frame) - 1),
+                            TestScreen().frame),
+          @"window is parked on the test screen");
+  } else {
+    Check(NSMaxX(w.frame) < -5000 && NSMaxY(w.frame) < -5000,
+          @"window is fully off-screen");
+  }
   Check(model.spaces.count == 3, @"3 spaces");
   Check([model.activeTab.title containsString:@"GitHub"], @"active tab is GitHub");
   Check(c.sidebarVisible && c.sidebar.frame.origin.x >= 0 && !c.sidebar.hidden,
@@ -2370,6 +2438,96 @@ void TestPeekKeepOpenZone(void) {
   Dispose(c);
 }
 
+static CGFloat ColorDistance(NSColor* a, NSColor* b) {
+  __block CGFloat d = 1e9;
+  [NSApp.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    NSColor* x = [a colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    NSColor* y = [b colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (x && y) {
+      d = fabs(x.redComponent - y.redComponent) + fabs(x.greenComponent - y.greenComponent) +
+          fabs(x.blueComponent - y.blueComponent) + fabs(x.alphaComponent - y.alphaComponent);
+    }
+  }];
+  return d;
+}
+
+// The layer's on-screen value (model value when it was never presented).
+static id LayerValue(CALayer* layer, NSString* keyPath) {
+  return [layer.presentationLayer valueForKeyPath:keyPath] ?: [layer valueForKeyPath:keyPath];
+}
+
+static NSColor* LayerColor(CGColorRef cg) {
+  return cg ? [NSColor colorWithCGColor:cg] : nil;
+}
+
+static NSColor* TC(CGFloat r, CGFloat g, CGFloat b) {
+  return [NSColor colorWithSRGBRed:r green:g blue:b alpha:1];
+}
+
+void TestSpaceColorInterpolation(void) {
+  Note(@"scenario: space switch interpolates colours");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSpace* first = model.currentSpace;
+  [model setBackgroundPoints:@[ TC(0.9, 0.1, 0.1), TC(0.9, 0.5, 0.1), TC(0.9, 0.9, 0.1) ]
+                   patternID:@"dots"
+              patternOpacity:0.5
+                    forSpace:first];
+  [model addSpaceNamed:@"Second" emoji:@"🌊"];
+  XNSpace* second = model.currentSpace;
+  [model setBackgroundPoints:@[ TC(0.1, 0.1, 0.9), TC(0.1, 0.5, 0.9), TC(0.1, 0.9, 0.9) ]
+                   patternID:@"dots"
+              patternOpacity:0.5
+                    forSpace:second];
+  Spin(0.5);
+  Layout(w);
+  XNSpaceBackgroundView* bg = c.spaceBackgroundView;
+  NSColor* newBase = LayerColor((__bridge CGColorRef)LayerValue(bg.colorLayer, @"backgroundColor"));
+  CAGradientLayer* newBlob = (CAGradientLayer*)bg.colorLayer.sublayers[0];
+  NSColor* newBlobColor = LayerColor((__bridge CGColorRef)((NSArray*)LayerValue(newBlob, @"colors"))[0]);
+  NSColor* newTint = c.sidebar.glassView.tintColor;
+  [model selectSpaceAtIndex:(NSInteger)[model.spaces indexOfObject:first]];
+  Spin(0.5);
+  NSColor* oldBase = LayerColor((__bridge CGColorRef)LayerValue(bg.colorLayer, @"backgroundColor"));
+  NSColor* oldBlobColor =
+      LayerColor((__bridge CGColorRef)((NSArray*)LayerValue(bg.colorLayer.sublayers[0], @"colors"))[0]);
+  NSColor* oldTint = c.sidebar.glassView.tintColor;
+  Check(ColorDistance(oldBase, newBase) < 100 && ColorDistance(oldTint, newTint) < 100 &&
+            ColorDistance(oldBlobColor, newBlobColor) < 100,
+        @"fixture: all sampled colours resolve");
+  Check(ColorDistance(oldBase, newBase) > 0.3 && ColorDistance(oldTint, newTint) > 0.02,
+        @"fixture: the two spaces have clearly different colours");
+  // Back to the second space: sample mid-transition.
+  BOOL reduceMotion = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  [model selectSpaceAtIndex:(NSInteger)[model.spaces indexOfObject:second]];
+  Spin(0.12);
+  NSColor* midBase = LayerColor((__bridge CGColorRef)LayerValue(bg.colorLayer, @"backgroundColor"));
+  NSColor* midBlob = LayerColor((__bridge CGColorRef)((NSArray*)LayerValue(bg.colorLayer.sublayers[0], @"colors"))[0]);
+  NSColor* midTint = c.sidebar.glassView.tintColor;
+  if (!reduceMotion) {
+    Check(ColorDistance(midBase, oldBase) > 0.02 && ColorDistance(midBase, newBase) > 0.02 &&
+              ColorDistance(midBase, oldBase) < 100,
+          @"mid-switch: background base colour is between old and new");
+    Check(ColorDistance(midBlob, oldBlobColor) > 0.02 &&
+              ColorDistance(midBlob, newBlobColor) > 0.02,
+          @"mid-switch: gradient blob colour is between old and new");
+    Check(ColorDistance(midTint, oldTint) > 0.002 && ColorDistance(midTint, newTint) > 0.002 &&
+              ColorDistance(midTint, oldTint) < 100 &&
+              c.sidebar.glassView.tintAnimating,
+          @"mid-switch: glass tint is between old and new, still animating");
+    Check(bg.layer.animationKeys.count == 0 ||
+              ![bg.layer animationForKey:kXNSpaceCrossfadeKey],
+          @"same structure: interpolated, not cross-faded");
+  }
+  Spin(0.4);
+  NSColor* endBase = LayerColor((__bridge CGColorRef)LayerValue(bg.colorLayer, @"backgroundColor"));
+  Check(ColorDistance(endBase, newBase) < 0.01 && ColorDistance(c.sidebar.glassView.tintColor, newTint) < 0.001 &&
+            !c.sidebar.glassView.tintAnimating,
+        @"after the switch: colours are exactly the new space's");
+  Dispose(c);
+}
+
 void TestSidebarBackgroundFade(void) {
   Note(@"scenario: sidebar fades against the window background");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
@@ -3042,7 +3200,8 @@ void TestTabDragAcrossWindows(void) {
   XNBrowserWindowController* ca = MakeBrowser(ma);
   XNBrowserWindowController* cb = MakeBrowser(mb);
   // Side by side far off-screen, never overlapping (A's frame stays A's).
-  [cb.window setFrameOrigin:NSMakePoint(-10000, -14000)];
+  ParkTiled(ca.window, 0, NSMakePoint(-10000, -10000));
+  ParkTiled(cb.window, 1, NSMakePoint(-10000, -14000));
   Layout(cb.window);
   NSWindow* wa = ca.window;
   NSWindow* wb = cb.window;
@@ -3154,7 +3313,7 @@ void TestTabDragAcrossWindows(void) {
   // 7. A private window never takes a tab (and never shows the copy).
   XNBrowserModel* mp = [XNBrowserModel privateModel];
   XNBrowserWindowController* cp = MakeBrowser(mp);
-  [cp.window setFrameOrigin:NSMakePoint(-10000, -18000)];
+  ParkTiled(cp.window, 2, NSMakePoint(-10000, -18000));
   Layout(cp.window);
   NSPoint privateGap = GapBelow(TabRows(cp).lastObject);
   StartDrag(ca, hn, PointIn(wa, cp.window, privateGap));
@@ -3565,7 +3724,7 @@ void TestAttachedMode(void) {
   c.onWebContentsInsetsChanged = ^{
     ++insetChanges;
   };
-  [w setFrameOrigin:NSMakePoint(-10000, -10000)];
+  ParkWindow(w, NSMakePoint(-10000, -10000));
   [w orderBack:nil];
   // The host app adds its page view after Xenon attached (Chromium attaches
   // web contents NSViews whenever a tab is shown).
@@ -5787,7 +5946,7 @@ void TestVisualVerify(void) {
         form.nameField.stringValue = typed;
       }
       // The real window (own appearance and background), parked off-screen.
-      [alert.window setFrameOrigin:NSMakePoint(-11000, -11000)];
+      ParkWindow(alert.window, NSMakePoint(-11000, -11000));
       [alert.window orderBack:nil];
       Spin(0.4);
       if (CGImageRef img = CaptureWindow(alert.window)) {
@@ -6101,6 +6260,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPeekWatchAndFullscreenLights);
   XN_RUN(TestPeekKeepOpenZone);
   XN_RUN(TestSidebarBackgroundFade);
+  XN_RUN(TestSpaceColorInterpolation);
   XN_RUN(TestSpaceSwipe);
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragSpaces);

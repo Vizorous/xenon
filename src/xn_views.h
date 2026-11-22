@@ -101,6 +101,17 @@ typedef NS_ENUM(NSInteger, XNPressStyle) {
 @property(nonatomic) CGFloat blur;
 // The backdrop blur view while |blur| > 0, else nil (tests).
 @property(nonatomic, readonly, nullable) NSView* blurView;
+// Moves tint, strength and blur to the new values over |duration| seconds by
+// interpolating all three every frame (tint in sRGB RGBA), so a space switch
+// blends continuously and never snaps at the end. The final values are set
+// exactly (a dynamic tint stays dynamic). |duration| <= 0: immediate. A new
+// call restarts from the values currently shown.
+- (void)animateTintColor:(nullable NSColor*)tint
+                strength:(CGFloat)strength
+                    blur:(CGFloat)blur
+                duration:(NSTimeInterval)duration;
+// YES while an animateTintColor: transition is running.
+@property(nonatomic, readonly) BOOL tintAnimating;
 @end
 
 // YES when real Liquid Glass (NSGlassEffectView) is available (macOS 26+).
