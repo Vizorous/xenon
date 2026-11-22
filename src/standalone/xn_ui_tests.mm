@@ -2328,7 +2328,84 @@ void TestPeekKeepOpenZone(void) {
   [c closeCustomizePanel];
   Spin(0.2);
   Check(c.sidebarPeeking, @"popover closed with pointer in the zone: stays");
+
+  // Outside click dismisses the popover (Done semantics, edits kept).
+  [c customizeCurrentSpace];
+  Check(c.customizePanel != nil && c.customizeOutsideDismissArmed,
+        @"popover open with the outside-click monitor armed");
+  NSWindow* pw = c.customizePanel.window;
+  // A press inside the popover window, its emoji picker or the colour well
+  // never dismisses.
+  [c handleCustomizeOutsideMouseDown:MouseEvent(pw, NSEventTypeLeftMouseDown,
+                                               NSMakePoint(20, 20))];
+  Check(c.customizePanel != nil, @"press inside the popover keeps it open");
+  [c.customizePanel.emojiButton showPicker];
+  NSPopover* ep = c.customizePanel.emojiButton.pickerPopover;
+  Check(ep.shown, @"emoji picker opens");
+  NSWindow* epw = ep.contentViewController.view.window;
+  if (epw) {
+    [c handleCustomizeOutsideMouseDown:MouseEvent(epw, NSEventTypeLeftMouseDown,
+                                                 NSMakePoint(20, 20))];
+  }
+  Check(c.customizePanel != nil, @"press in the emoji picker keeps it open");
+  [ep close];
+  // A press on the Customize button is left to its toggle action.
+  [c handleCustomizeOutsideMouseDown:MouseEvent(
+                                         w, NSEventTypeLeftMouseDown,
+                                         CenterInWindow(c.sidebar.customizeButton))];
+  Check(c.customizePanel != nil, @"press on the Customize button not handled here");
+  // A press elsewhere in the window dismisses; pointer far away: peek closes.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(right + 300, y);
+  [c handleCustomizeOutsideMouseDown:MouseEvent(w, NSEventTypeLeftMouseDown,
+                                               NSMakePoint(right + 300, y))];
+  Check(c.customizePanel == nil && !c.customizeOutsideDismissArmed,
+        @"outside click closes the popover and disarms the monitor");
+  Spin(0.4);
+  Check(!c.sidebarPeeking, @"outside click, pointer outside zone: peek closes");
+  // With no popover, a window press is a no-op.
+  [c handleCustomizeOutsideMouseDown:MouseEvent(w, NSEventTypeLeftMouseDown,
+                                               NSMakePoint(300, 300))];
+  Check(c.customizePanel == nil, @"press with no popover is a no-op");
   XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+  Dispose(c);
+}
+
+void TestSidebarBackgroundFade(void) {
+  Note(@"scenario: sidebar fades against the window background");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Spin(0.4);
+  Check(c.sidebar.alphaValue == 1, @"docked sidebar is opaque");
+  [c toggleSidebar:nil];
+  Spin(0.1);
+  {
+    float o = c.sidebar.layer.presentationLayer.opacity;
+    Check(o > 0 && o < 1, @"hiding: sidebar mid-fade is translucent");
+  }
+  Spin(0.4);
+  Check(c.sidebar.alphaValue == 0, @"hidden sidebar is fully transparent");
+  Check(c.sidebar.clickThrough, @"hidden sidebar is click-through");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Spin(0.08);
+  {
+    float o = c.sidebar.layer.presentationLayer.opacity;
+    Check(o > 0 && o < 1, @"peek in: mid-fade alpha strictly between 0 and 1");
+  }
+  Spin(0.4);
+  Check(c.sidebarPeeking && c.sidebar.alphaValue == 1,
+        @"peeking sidebar is fully opaque");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(900, 400);
+  [c updatePeekFromPointer];
+  Spin(0.5);
+  Check(!c.sidebarPeeking && c.sidebar.alphaValue == 0,
+        @"peek out: fully transparent again");
+  [c toggleSidebar:nil];
+  Spin(0.5);
+  Check(c.sidebar.alphaValue == 1, @"re-docking restores full opacity");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+  (void)w;
   Dispose(c);
 }
 
@@ -6023,6 +6100,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSidebarToggleAndPeek);
   XN_RUN(TestPeekWatchAndFullscreenLights);
   XN_RUN(TestPeekKeepOpenZone);
+  XN_RUN(TestSidebarBackgroundFade);
   XN_RUN(TestSpaceSwipe);
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragSpaces);

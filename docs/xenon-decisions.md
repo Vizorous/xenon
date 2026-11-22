@@ -61,3 +61,10 @@ Findings (no questions were asked). Constraints changed during the run: the user
 - Peek keep-open: left strip + sidebar + 50pt right margin (was 2pt). Peek only; docked unchanged.
 - Left exit: pointer outside the window with x <= left edge sets a sticky flag; the peek stays until the pointer re-enters (flag clears, normal rules) or a mouse press lands inside the window outside the region.
 - Customize popover (ApplicationDefined; closes via Done/Cancel only) holds the peek open regardless of pointer; closeCustomizePanel re-evaluates the pointer at once. Outside click does not close the popover (unchanged).
+
+## Popover outside-click and sidebar background fade
+
+- Customize Space popover stays NSPopoverBehaviorApplicationDefined; a local mouse-down monitor (armed on open, removed in closeCustomizePanel and dealloc) dismisses it on a press in the browser window's own content. Chosen semantics: Done (keeps live edits and name/emoji), the non-destructive close; Cancel would silently revert work. Presses in the popover, the emoji sub-popover or the colour panel are other windows, so they never dismiss. A press on the Customize button is left to its toggle action (otherwise it would close then reopen). closeCustomizePanel re-runs the pointer check, so a peek closes when the pointer is outside the keep-open zone.
+- Sidebar fade: setSidebarLeading animates the sidebar view alpha (1 when leading >= 0, else 0) with the same duration and curve as the slide (peek 0.16s, toggle 0.2s), so glass and content crossfade with the window background. Fullscreen mode switch sets alpha directly. Hidden = alpha 0 plus click-through (unchanged). Edge-fade mask, clip and blur untouched.
+- Space / profile switch: the sidebar and toolbar glass tint, strength and blur changes ride a 0.24s CATransition fade (the page background already cross-fades), instead of popping.
+- Tests: standalone TestPeekKeepOpenZone (outside click, inside press, emoji picker, button, no-op) and TestSidebarBackgroundFade (mid-fade presentation opacity, endpoints 0 and 1); selftest peek alpha endpoints and popover inside-press.

@@ -108,6 +108,9 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // The open Customize Space popover's content, nil when closed. Tests.
 @property(nonatomic, readonly, nullable) XNCustomizeSpacePanel* customizePanel;
 - (void)closeCustomizePanel;
+// Outside-click dismiss of the Customize popover (test hooks).
+@property(nonatomic, readonly) BOOL customizeOutsideDismissArmed;
+- (void)handleCustomizeOutsideMouseDown:(NSEvent*)event;
 - (void)customizeCurrentSpace;
 // Shadow under the sidebar, visible only while peeking (tests).
 @property(nonatomic, readonly) NSView* sidebarShadowView;

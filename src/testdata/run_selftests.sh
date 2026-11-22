@@ -37,7 +37,7 @@ run() { # phase, extra args...
   [ "$ph" = full ] && sel=--xenon-selftest=/tmp/xenon-selftest
   timeout 600 open -g -n -W "$APP" --stderr "$log" --args --user-data-dir="$prof" \
     --use-mock-keychain --no-first-run --no-default-browser-check \
-    --disable-backgrounding-occluded-windows "$sel" "$@" about:blank
+    --disable-backgrounding-occluded-windows ${XN_EXTRA_ARGS:-} "$sel" "$@" about:blank
   printf '%-12s PASS=%s FAIL=%s\n' "$ph" \
     "$(grep -c 'XENON-SELFTEST.*PASS' "$log")" \
     "$(grep 'XENON-SELFTEST' "$log" | grep -c 'FAIL')"

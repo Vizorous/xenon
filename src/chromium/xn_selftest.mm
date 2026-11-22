@@ -1906,6 +1906,7 @@ void RunSelfTest() {
     Check(c.sidebarPeeking && !c.sidebarVisible &&
               std::fabs(NSMinX(RectInWindow(c.sidebar)) - kXNChromeInset) <= 1,
           @"peek: left-edge hover slides the sidebar in");
+    Check(c.sidebar.alphaValue == 1, @"peek: sidebar faded fully in");
     Check(NSEqualRects(PageRect(w), hidden),
           @"peek: Chromium's contents do not reflow");
     Snapshot(w, @"06-sidebar-peek");
@@ -1916,6 +1917,8 @@ void RunSelfTest() {
     Check(!c.sidebarPeeking &&
               NSMaxX(RectInWindow(c.sidebar)) <= NSMinX(root) + 1,
           @"peek: leaving the sidebar slides it away");
+    Check(c.sidebar.alphaValue == 0 && c.sidebar.clickThrough,
+          @"peek: hidden sidebar fully faded and click-through");
 
     // Keep-open zone: 49pt right stays, 51pt closes; left exit stays.
     XNBoxView.testPointerLocationInWindow =
@@ -5590,6 +5593,11 @@ void RunCustomize() {
   Spin(1.5);
   XNCustomizeSpacePanel* panel = e.c.customizePanel;
   Check(panel != nil && panel.window != nil, @"customize popover open");
+  Check(e.c.customizeOutsideDismissArmed, @"popover: outside-click monitor armed");
+  [e.c handleCustomizeOutsideMouseDown:MouseEvent(panel.window,
+                                                  NSEventTypeLeftMouseDown,
+                                                  NSMakePoint(20, 20))];
+  Check(e.c.customizePanel == panel, @"popover: press inside keeps it open");
   Check(panel.points.count == 3, @"popover shows 3 gradient points");
   // Live preview: the popover (anchored in the sidebar) stays up while the
   // background is cleared and set again.

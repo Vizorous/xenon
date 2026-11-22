@@ -433,6 +433,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   // an XNChromeHostView above Chromium's contentView when attached.
   NSView* _root;
   NSPopover* _customizePopover;
+  id _customizeMonitor;  // Local mouse-down monitor: outside click = Done.
   XNCustomizeSpacePanel* _customizePanel;
   BOOL _attached;
   __weak NSWindow* _hostWindow;
@@ -804,6 +805,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     CFRelease(_reloadObserver);
     _reloadObserver = nullptr;
   }
+  [self removeCustomizeMonitor];
   [self detach];
   [self stopFullscreenTracking];
   [NSNotificationCenter.defaultCenter removeObserver:self];
@@ -1060,6 +1062,18 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     // stay Liquid Glass over it (blurring and refracting its colours and
     // pattern), lightly tinted with its average colour. No background: the
     // plain glass over the wash.
+    if (spaceChanged && self.window.visible) {
+      // Space / profile switch: the glass cross-fades with the background
+      // (same duration) instead of popping to the new tint.
+      for (NSView* glass in @[ _sidebar.glassView, _toolbar.glassView ]) {
+        CATransition* fade = [CATransition animation];
+        fade.type = kCATransitionFade;
+        fade.duration = kSidebarToggleDuration + 0.04;
+        fade.timingFunction = [CAMediaTimingFunction
+            functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [glass.layer addAnimation:fade forKey:@"xnSpaceGlassFade"];
+      }
+    }
     _sidebar.glassView.tintColor = _spaceBackground.glassTintColor;
     _toolbar.glassView.tintColor = _spaceBackground.glassTintColor;
     // Glass slider: crossfade from Clear (0) to Regular (1) glass.
@@ -1524,9 +1538,60 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
                        ofView:anchor
                 preferredEdge:NSRectEdgeMaxX];
   [panel.window makeFirstResponder:panel.nameField];
+  // A click anywhere outside the popover (and its emoji picker) dismisses it
+  // like Done. The monitor, not NSPopoverBehaviorTransient, so the emoji
+  // sub-popover, colour panel and sliders never close it.
+  [self removeCustomizeMonitor];
+  __weak XNBrowserWindowController* monitorSelf = self;
+  _customizeMonitor = [NSEvent
+      addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown |
+                                           NSEventMaskRightMouseDown |
+                                           NSEventMaskOtherMouseDown
+                                   handler:^NSEvent*(NSEvent* event) {
+                                     [monitorSelf
+                                         handleCustomizeOutsideMouseDown:event];
+                                     return event;
+                                   }];
+}
+
+- (void)removeCustomizeMonitor {
+  if (_customizeMonitor) {
+    [NSEvent removeMonitor:_customizeMonitor];
+    _customizeMonitor = nil;
+  }
+}
+
+- (BOOL)customizeOutsideDismissArmed {
+  return _customizeMonitor != nil;
+}
+
+// Dismisses the Customize popover (Done: keeps the edits, never reverts) for
+// a mouse press in this window's own content. Presses in the popover, its
+// emoji picker or the colour panel are other windows and never dismiss. A
+// press on the Customize button is left to its toggle action.
+- (void)handleCustomizeOutsideMouseDown:(NSEvent*)event {
+  if (!_customizePopover.shown || !_customizePanel || !event.window ||
+      event.window != self.window) {
+    return;
+  }
+  NSView* hit = [self.window.contentView
+      hitTest:[self.window.contentView.superview
+                  convertPoint:event.locationInWindow
+                      fromView:nil]];
+  NSView* button = _sidebar.customizeButton;
+  if (hit && button && [hit isDescendantOf:button]) {
+    return;
+  }
+  void (^done)(void) = _customizePanel.onDone;
+  if (done) {
+    done();
+  } else {
+    [self closeCustomizePanel];
+  }
 }
 
 - (void)closeCustomizePanel {
+  [self removeCustomizeMonitor];
   NSPopover* popover = _customizePopover;
   _customizePopover = nil;
   _customizePanel = nil;
@@ -1692,6 +1757,9 @@ static NSRect ScreenRectOf(NSView* view) {
         context.allowsImplicitAnimation = YES;
         self->_sidebarLeading.animator.constant = leading;
         self->_webLeading.animator.constant = webLeading;
+        // The sidebar (glass and content) fades against the window
+        // background while it slides: hidden = fully transparent.
+        self->_sidebar.animator.alphaValue = leading >= 0 ? 1 : 0;
         [self->_root layoutSubtreeIfNeeded];
       }
       completionHandler:nil];
@@ -2369,6 +2437,7 @@ static NSRect ScreenRectOf(NSView* view) {
 
   const CGFloat inset = fullscreen ? 0 : kInset;
   _sidebarLeading.constant = _sidebarVisible ? kInset : -kXNSidebarWidth;
+  _sidebar.alphaValue = _sidebarVisible ? 1 : 0;
   _webLeading.constant =
       fullscreen ? 0 : (_sidebarVisible ? kInset * 2 + kXNSidebarWidth : kInset);
   _webTrailing.constant = -inset;
