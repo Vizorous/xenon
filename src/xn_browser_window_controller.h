@@ -107,6 +107,8 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 @property(nonatomic, readonly) NSView* backdropWashView;
 // The open Customize Space popover's content, nil when closed. Tests.
 @property(nonatomic, readonly, nullable) XNCustomizeSpacePanel* customizePanel;
+- (void)closeCustomizePanel;
+- (void)customizeCurrentSpace;
 // Shadow under the sidebar, visible only while peeking (tests).
 @property(nonatomic, readonly) NSView* sidebarShadowView;
 // The titlebar's own traffic lights (always hidden; the sidebar hosts its

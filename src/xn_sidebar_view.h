@@ -106,6 +106,10 @@ extern const CGFloat kXNSidebarWidth;  // 248
 // previous space); |spaceSwipeNeighbourPage| is the live neighbour page view.
 @property(nonatomic, readonly) CGFloat spaceSwipeOffset;
 @property(nonatomic, readonly, nullable) NSView* spaceSwipeNeighbourPage;
+// The clipping host of the space pages (tests): masked to its bounds with a
+// soft edge fade (a CAGradientLayer mask), edge fade active only while paging.
+@property(nonatomic, readonly) NSView* spacePageClipView;
+@property(nonatomic, readonly) BOOL spacePageEdgeFadeActive;
 @property(nonatomic, readonly) BOOL spaceSwipeActive;     // Tracking a gesture.
 @property(nonatomic, readonly) BOOL spaceSwipeAnimating;  // Spring running.
 // Offers a scroll-wheel event to the swipe recogniser; YES = consumed (a

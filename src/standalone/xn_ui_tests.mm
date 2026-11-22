@@ -2261,6 +2261,77 @@ void SwipeEnd(NSWindow* w, NSPoint p, double t) {
   [w sendEvent:TrackpadScroll(w, p, 0, 0, 0, 3, t + 0.04)];
 }
 
+void TestPeekKeepOpenZone(void) {
+  Note(@"scenario: peek keep-open zone, left exit, customize hold");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  [c toggleSidebar:nil];
+  Spin(0.4);
+  Layout(w);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Spin(0.4);
+  Layout(w);
+  Check(c.sidebarPeeking, @"peek begins");
+  NSRect sbw = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
+  CGFloat right = NSMaxX(sbw);
+  CGFloat y = NSMidY(sbw);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(right + 10, y);
+  [c tickPointerWatch];
+  Check(c.sidebarPeeking, @"10pt right of the sidebar edge keeps the peek");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(right + 49, y);
+  [c tickPointerWatch];
+  Check(c.sidebarPeeking, @"49pt right of the sidebar edge keeps the peek");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(right + 51, y);
+  [c tickPointerWatch];
+  Check(!c.sidebarPeeking, @"51pt right of the sidebar edge closes the peek");
+  Spin(0.4);
+
+  // Left exit: the pointer goes past the window's left edge: stays open.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Spin(0.4);
+  Check(c.sidebarPeeking, @"peek again");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(-6, 400);
+  [c tickPointerWatch];
+  Check(c.sidebarPeeking, @"left exit keeps the peek open");
+  Spin(0.3);
+  [c tickPointerWatch];
+  Check(c.sidebarPeeking, @"left exit keeps it open on later ticks");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(60, 400);
+  [c tickPointerWatch];
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(right + 80, y);
+  [c tickPointerWatch];
+  Check(!c.sidebarPeeking, @"re-enter then leave right closes the peek");
+  Spin(0.4);
+
+  // Customize popover holds the peek open.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Spin(0.4);
+  Layout(w);
+  [c customizeCurrentSpace];
+  Check(c.customizePanel != nil, @"customize popover open");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(right + 300, y);
+  [c tickPointerWatch];
+  Check(c.sidebarPeeking, @"popover open: far pointer keeps the peek open");
+  [c closeCustomizePanel];
+  Spin(0.4);
+  Check(!c.sidebarPeeking, @"popover closed with pointer outside: peek closes");
+  // Popover closed with the pointer in the keep-open zone: stays.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Spin(0.4);
+  [c customizeCurrentSpace];
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(right + 20, y);
+  [c closeCustomizePanel];
+  Spin(0.2);
+  Check(c.sidebarPeeking, @"popover closed with pointer in the zone: stays");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+  Dispose(c);
+}
+
 void TestSpaceSwipe(void) {
   Note(@"scenario: space swipe");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
@@ -2314,6 +2385,30 @@ void TestSpaceSwipe(void) {
     Check(same && fabs(NSWidth(l0.frame) - (NSWidth(nbSlot.bounds) - 20)) < 0.5,
           [NSString stringWithFormat:@"neighbour rows same width/inset as live rows (%@, live w=%.1f)",
                                      detail, NSWidth(l0.frame)]);
+  }
+  {
+    // Clip: the page host masks exactly to its bounds (inside the sidebar
+    // margins) with a soft gradient fade, and the sliding neighbour never
+    // paints outside the host.
+    NSView* host = sb.spacePageClipView;
+    CALayer* mask = host.layer.mask;
+    Check(host.layer.masksToBounds && [mask isKindOfClass:CAGradientLayer.class] &&
+              NSEqualRects(NSRectFromCGRect(mask.frame), host.bounds),
+          @"page host clips to its bounds with a gradient edge-fade mask");
+    Check(NSMinX([sb convertRect:host.bounds fromView:host]) >= -0.5 &&
+              NSMaxX([sb convertRect:host.bounds fromView:host]) <= NSWidth(sb.bounds) + 0.5,
+          @"page clip stays inside the sidebar width");
+    CAGradientLayer* g = (CAGradientLayer*)mask;
+    Check(sb.spacePageEdgeFadeActive && CGColorGetAlpha((__bridge CGColorRef)g.colors[0]) < 0.01 &&
+              CGColorGetAlpha((__bridge CGColorRef)g.colors[1]) > 0.99,
+          @"fade is strong at the edges and opaque in the middle while paging");
+    CGFloat f = [g.locations[1] doubleValue] * NSWidth(host.bounds);
+    Check(f >= 8 && f <= 10, [NSString stringWithFormat:@"edge fade about 9pt (%.1f)", f]);
+    NSView* slot = nb.superview;
+    NSRect vis = NSIntersectionRect([host convertRect:slot.bounds fromView:slot], host.bounds);
+    Check(NSWidth(vis) <= NSWidth(host.bounds) + 0.5 &&
+              NSMinX(vis) >= -0.5 && NSMaxX(vis) <= NSWidth(host.bounds) + 0.5,
+          @"visible part of the neighbour page is inside the host");
   }
   clock = SwipeMove(w, p, -50, 0, 5, 0.2, clock, NO);
   Snapshot(w, @"space-swipe-mid", sb);  // About 45% of the way over.
@@ -5927,6 +6022,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestRowWidths);
   XN_RUN(TestSidebarToggleAndPeek);
   XN_RUN(TestPeekWatchAndFullscreenLights);
+  XN_RUN(TestPeekKeepOpenZone);
   XN_RUN(TestSpaceSwipe);
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragSpaces);

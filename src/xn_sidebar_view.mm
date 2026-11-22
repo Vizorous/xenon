@@ -47,6 +47,7 @@ constexpr CGFloat kUnselectedEmojiAlpha = 0.45;
 constexpr CGFloat kTitleInsetWithClose = 28;
 constexpr CGFloat kTitleInsetNoClose = 10;
 // Space swipe.
+constexpr CGFloat kEdgeFade = 9;             // Soft fade at clipped page edges.
 constexpr CGFloat kSwipeGap = 20;            // Between side-by-side pages.
 constexpr CGFloat kSwipeDecideDistance = 3;
 constexpr CGFloat kSwipeDeadZone = 2.5;       // Below this a release is jitter.
@@ -1024,34 +1025,67 @@ BOOL gTestIgnoresOtherApps = NO;
 
 #pragma mark - Page host / tab scroll
 
-// Holds the space-specific page (header + pinned + tab list). Clips to its
-// bounds widened by the sidebar padding so sliding pages vanish at the sidebar
-// edge, and swallows clicks while a swipe is in flight.
+// Holds the space-specific page (header + pinned + tab list). Clips exactly
+// to its bounds (the sidebar's edge to edge content area) so sliding pages
+// never show outside the glass, with a soft edge fade (kEdgeFade wide) that
+// is only strong while pages move; at rest the mask is fully opaque, so
+// nothing (text, overlay scroller) is dimmed. Swallows clicks while a swipe
+// is in flight; the mask never affects hit testing.
 @interface XNPageHostView : NSView
 @property(nonatomic) BOOL blocksHits;
+@property(nonatomic) BOOL edgeFadeActive;
+@property(nonatomic, readonly) CAGradientLayer* edgeFadeMask;
 @end
 
 @implementation XNPageHostView {
-  CALayer* _mask;
+  CAGradientLayer* _mask;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
     self.translatesAutoresizingMaskIntoConstraints = NO;
     self.wantsLayer = YES;
-    self.clipsToBounds = NO;
-    _mask = [CALayer layer];
-    _mask.backgroundColor = NSColor.blackColor.CGColor;
+    self.clipsToBounds = YES;
+    self.layer.masksToBounds = YES;
+    _mask = [CAGradientLayer layer];
+    _mask.startPoint = CGPointMake(0, 0.5);
+    _mask.endPoint = CGPointMake(1, 0.5);
     self.layer.mask = _mask;
+    [self updateFadeColors];
   }
   return self;
+}
+
+- (CAGradientLayer*)edgeFadeMask {
+  return _mask;
+}
+
+- (void)setEdgeFadeActive:(BOOL)active {
+  if (_edgeFadeActive == active) {
+    return;
+  }
+  _edgeFadeActive = active;
+  [self updateFadeColors];
+}
+
+- (void)updateFadeColors {
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  CGColorRef edge = [NSColor colorWithWhite:0 alpha:_edgeFadeActive ? 0 : 1].CGColor;
+  CGColorRef solid = NSColor.blackColor.CGColor;
+  _mask.colors = @[ (__bridge id)edge, (__bridge id)solid, (__bridge id)solid,
+                    (__bridge id)edge ];
+  [CATransaction commit];
 }
 
 - (void)layout {
   [super layout];
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  _mask.frame = CGRectInset(NSRectToCGRect(self.bounds), -kPadSide, 0);
+  _mask.frame = NSRectToCGRect(self.bounds);
+  CGFloat w = MAX(NSWidth(self.bounds), 1);
+  CGFloat f = MIN(kEdgeFade / w, 0.45);
+  _mask.locations = @[ @0, @(f), @(1 - f), @1 ];
   [CATransaction commit];
 }
 
@@ -2524,6 +2558,14 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   return _swipeDisplay;
 }
 
+- (NSView*)spacePageClipView {
+  return _pageHost;
+}
+
+- (BOOL)spacePageEdgeFadeActive {
+  return _pageHost.edgeFadeActive;
+}
+
 - (NSView*)spaceSwipeNeighbourPage {
   return _neighbourPage;
 }
@@ -2587,6 +2629,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   CGFloat pitch = W + kSwipeGap;
   _swipeDisplay = disp;
   _pageHost.blocksHits = disp != 0 || _gestureActive || _animTimer;
+  _pageHost.edgeFadeActive = disp != 0 || neighbour >= 0;
   if (neighbour >= 0 && neighbour < (NSInteger)_model.spaces.count &&
       neighbour != _model.currentSpaceIndex) {
     if (!_neighbourPage || _neighbourIndex != neighbour) {

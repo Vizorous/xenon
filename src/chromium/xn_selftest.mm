@@ -1917,6 +1917,31 @@ void RunSelfTest() {
               NSMaxX(RectInWindow(c.sidebar)) <= NSMinX(root) + 1,
           @"peek: leaving the sidebar slides it away");
 
+    // Keep-open zone: 49pt right stays, 51pt closes; left exit stays.
+    XNBoxView.testPointerLocationInWindow =
+        NSMakePoint(NSMinX(root) + 2, NSMidY(root));
+    [c updatePeekFromPointer];
+    Spin(0.4);
+    {
+      CGFloat sbRight = NSMaxX(RectInWindow(c.sidebar));
+      XNBoxView.testPointerLocationInWindow =
+          NSMakePoint(sbRight + 49, NSMidY(root));
+      [c tickPointerWatch];
+      Check(c.sidebarPeeking, @"peek: 49pt right of the sidebar keeps it open");
+      XNBoxView.testPointerLocationInWindow =
+          NSMakePoint(NSMinX(root) - 5, NSMidY(root));
+      [c tickPointerWatch];
+      Check(c.sidebarPeeking, @"peek: left exit keeps it open");
+      XNBoxView.testPointerLocationInWindow =
+          NSMakePoint(sbRight - 20, NSMidY(root));
+      [c tickPointerWatch];
+      XNBoxView.testPointerLocationInWindow =
+          NSMakePoint(sbRight + 51, NSMidY(root));
+      [c tickPointerWatch];
+      Spin(0.4);
+      Check(!c.sidebarPeeking, @"peek: 51pt right of the sidebar closes it");
+    }
+
     // Peek again, then click the toggle (in the peeking sidebar): docks.
     XNBoxView.testPointerLocationInWindow =
         NSMakePoint(NSMinX(root) + 2, NSMidY(root));

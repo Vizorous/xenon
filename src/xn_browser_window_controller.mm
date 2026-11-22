@@ -39,6 +39,9 @@ constexpr CGFloat kFloatingToggleSize = 24;
 // the top edge, and stays while it is over the strip (plus this slack).
 constexpr CGFloat kTopHotZoneHeight = 4;
 constexpr CGFloat kRevealSlack = 10;
+// A peeked sidebar stays open while the pointer is within this distance to
+// the right of its edge.
+constexpr CGFloat kPeekKeepOpenMargin = 50;
 constexpr NSTimeInterval kRevealDuration = 0.22;
 constexpr NSTimeInterval kConcealDuration = 0.18;
 constexpr NSTimeInterval kConcealDelay = 0.3;
@@ -449,6 +452,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNPeekHotZoneView* _hotZone;
   XNIconButton* _floatToggle;
   BOOL _peeking;
+  BOOL _peekLeftExit;  // Pointer left through the left edge: stay open.
   BOOL _hidePending;
   XNBubbleOverlayView* _overlay;
   XNFindBarView* _findBar;
@@ -1527,6 +1531,10 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   _customizePopover = nil;
   _customizePanel = nil;
   [popover close];
+  // The popover held a peek open; close it now if the pointer is outside.
+  if (_peeking) {
+    [self updatePeekFromPointer];
+  }
 }
 
 - (XNCustomizeSpacePanel*)customizePanel {
@@ -1870,21 +1878,47 @@ static NSRect ScreenRectOf(NSView* view) {
     }
     return;
   }
-  if (_sidebar.tabDragActive || NSEvent.pressedMouseButtons != 0) {
+  if (_sidebar.tabDragActive) {
     [self cancelPeekHide];  // Never slide away under a drag.
     return;
   }
-  // Peeking: the region is the left strip plus the sidebar itself.
+  // The Customize Space popover holds the peek open wherever the pointer is.
+  if (_customizePopover.shown) {
+    [self cancelPeekHide];
+    return;
+  }
+  // Peeking: the region is the left strip, the sidebar and a keep-open
+  // margin to its right.
   NSRect sidebarRect = [root convertRect:_sidebar.frame toView:nil];
   NSRect region = NSMakeRect(NSMinX(rootRect), NSMinY(rootRect),
-                             NSMaxX(sidebarRect) + 2 - NSMinX(rootRect),
+                             NSMaxX(sidebarRect) + kPeekKeepOpenMargin -
+                                 NSMinX(rootRect),
                              NSHeight(rootRect));
-  if (inWindow && NSPointInRect(p, region)) {
+  const BOOL inRegion = inWindow && NSPointInRect(p, region);
+  if (inRegion) {
+    _peekLeftExit = NO;  // Re-entered: normal rules apply again.
     [self cancelPeekHide];
-  } else {
-    // Close as soon as the pointer leaves the sidebar.
-    [self endPeek];
+    return;
   }
+  // Leaving through the left edge keeps the peek until the pointer comes
+  // back and leaves another way, or the user clicks elsewhere.
+  if (!inWindow && p.x <= NSMinX(rootRect) && !_peekLeftExit) {
+    _peekLeftExit = YES;
+  }
+  if (_peekLeftExit) {
+    if (NSEvent.pressedMouseButtons != 0 && inWindow) {
+      _peekLeftExit = NO;
+      [self endPeek];  // Click elsewhere.
+    } else {
+      [self cancelPeekHide];
+    }
+    return;
+  }
+  if (NSEvent.pressedMouseButtons != 0) {
+    [self cancelPeekHide];  // Never slide away under a drag.
+    return;
+  }
+  [self endPeek];
 }
 
 - (void)beginPeek {
@@ -1893,6 +1927,7 @@ static NSRect ScreenRectOf(NSView* view) {
   }
   [self cancelPeekHide];
   _peeking = YES;
+  _peekLeftExit = NO;
   [self startPointerWatch];
   [self setSidebarShadowShown:YES];
   [self updateChromeForSidebarState];

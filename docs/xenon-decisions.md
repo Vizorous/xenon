@@ -52,3 +52,12 @@ Findings (no questions were asked). Constraints changed during the run: the user
 - Space-switch crossfade: 14 window-server frames, 20 ms apart, during a switch; the sidebar average colour moves monotonically from (102,75,80) to (53,89,68) over about 0.25 s, with no frame outside the two endpoints (no flash). Frames 2, 4, 6 are saved.
 - Limitations: the window is inactive and occluded, so traffic lights are grey and glass renders in its inactive look; the New Space `NSAlert` captured while ordered back has no real backdrop and renders grey (the earlier foreground capture showed the true look, dark and light fine). The earlier full-screen capture runs were foreground and are not reproduced. A macOS "Helium is requesting to bypass the system private window picker" prompt appeared on the first foreground runs (from the window-capture APIs); it was not clicked (system security setting), and background-by-id capture is not covered by it.
 - Not run this pass because the user is using the Mac: the fullscreen and `windows --xenon-selftest-fullscreen` phases (they switch Spaces). Run phases: customize, favorites, appearance, loading, archive, persist-1/2, settings, find; standalone suite 809/0.
+
+## Sidebar clip/peek batch
+
+- Bleed cause: the page host's mask was its bounds widened by 10pt per side, so the sliding neighbour page showed 10pt past the sidebar. The host (edge to edge in the sidebar) now masks exactly to its bounds (masksToBounds + CAGradientLayer mask).
+- Edge fade: 9pt horizontal gradient mask on the page host only. Strong (edge alpha 0) only while pages move; at rest the mask is opaque, so the overlay scroller at the right edge and rows are never dimmed. Rows are inset 10pt, so the fade never touches resting text. The mask takes no hits. No vertical fade.
+- Header, footer, favorites do not move on a space switch; no mask added there.
+- Peek keep-open: left strip + sidebar + 50pt right margin (was 2pt). Peek only; docked unchanged.
+- Left exit: pointer outside the window with x <= left edge sets a sticky flag; the peek stays until the pointer re-enters (flag clears, normal rules) or a mouse press lands inside the window outside the region.
+- Customize popover (ApplicationDefined; closes via Done/Cancel only) holds the peek open regardless of pointer; closeCustomizePanel re-evaluates the pointer at once. Outside click does not close the popover (unchanged).
