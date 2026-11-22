@@ -32,6 +32,9 @@ extern const CGFloat kXNSidebarWidth;  // 248
 - (void)useFrameLayout;
 - (void)configureWithTab:(XNTab*)tab active:(BOOL)active;
 @property(nonatomic) BOOL active;
+// The hover close button (an X; a minus on pinned rows: closes the page, the
+// tab stays pinned). Tests.
+@property(nonatomic, readonly) NSButton* closeButton;
 @property(nonatomic, copy, nullable) void (^onSelect)(void);
 @property(nonatomic, copy, nullable) void (^onClose)(void);
 @property(nonatomic, copy, nullable) NSMenu* _Nullable (^menuProvider)(void);

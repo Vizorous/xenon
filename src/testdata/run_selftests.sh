@@ -51,7 +51,7 @@ run() { # phase, extra args...
 
 PHASES=("$@")
 [ ${#PHASES[@]} -eq 0 ] && PHASES=(full windows fullscreen app appearance loading prompts find \
-  settings crosswindow customize persist-1 persist-2 favorites archive permissions)
+  settings crosswindow customize persist-1 persist-2 favorites archive permissions empty)
 for ph in "${PHASES[@]}"; do
   case $ph in
     full) run full --load-extension="$EXTS" \
@@ -65,8 +65,8 @@ for ph in "${PHASES[@]}"; do
     fullscreen) run fullscreen --xenon-selftest-page-base=$BASE --disable-features=$FS_FEATURES ;;
     app) run app --app=${BASE}xn-app.html ;;
     appearance|loading|prompts) run $ph --xenon-selftest-page-base=$BASE ;;
-    persist-2) run persist-2 --restore-last-session --xenon-selftest-favicon-url=${BASE}fav.html ;;
-    persist-1|favorites) run $ph --xenon-selftest-favicon-url=${BASE}fav.html ;;
+    persist-2) run persist-2 --profile-directory=Default --restore-last-session --xenon-selftest-favicon-url=${BASE}fav.html ;;
+    persist-1|favorites) run $ph --profile-directory=Default --xenon-selftest-favicon-url=${BASE}fav.html ;;
     archive) run archive --archive-after=5 ;;
     *) run $ph ;;
   esac

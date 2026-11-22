@@ -98,6 +98,10 @@ class XenonTabData : public content::WebContentsUserData<XenonTabData> {
   bool initialized = false;
   // A favorite's or a tab's item id ("" = not mapped yet).
   std::string item_id;
+  // A WebContents with no row: it only keeps the (hidden) window alive while
+  // the empty state shows (a Chromium window cannot have zero tabs). Never
+  // gets an item; closed as soon as a real tab is shown.
+  bool orphan = false;
 
  private:
   friend class content::WebContentsUserData<XenonTabData>;
@@ -232,6 +236,7 @@ NSData* FaviconPNG(NSImage* image) {
 - (void)tabChangedForContents:(content::WebContents*)contents;
 - (void)unloadedFaviconArrived;
 - (void)tabContentsClosed:(content::WebContents*)contents;
+- (void)stripSelectionChanged;
 - (void)contentsReplaced:(content::WebContents*)old
                     with:(content::WebContents*)replacement;
 - (void)tabChanged;
@@ -268,6 +273,9 @@ class XNTabStripObserver : public TabStripModelObserver {
   void OnTabStripModelChanged(TabStripModel* model,
                               const TabStripModelChange& change,
                               const TabStripSelectionChange& selection) override {
+    if (selection.active_tab_changed()) {
+      [owner_ stripSelectionChanged];
+    }
     if (change.type() == TabStripModelChange::kRemoved) {
       for (const auto& removed : change.GetRemove()->contents) {
         if (removed.contents &&
@@ -431,6 +439,16 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   // Space id -> last active tab there, restored when switching back.
   NSMapTable<NSNumber*, XNTab*>* _lastActive;
   XNTab* _trackedActive;
+  // No tab is shown (a space with nothing open, the last shown tab closed):
+  // the UI shows the empty state; the strip's active WebContents stays
+  // hidden behind it. Reset when a tab is shown.
+  BOOL _emptyState;
+  // Our own close of the shown tab is in flight (Chromium may finish it
+  // asynchronously and re-selects another tab then): that selection must not
+  // end the empty state. Cleared when the WebContents is gone.
+  raw_ptr<content::WebContents> _emptyClosing;
+  // Space id -> item ids that were shown before, most recent first.
+  NSMutableDictionary<NSNumber*, NSMutableArray<NSString*>*>* _tabHistoryIDs;
   NSMutableArray<XNTab*>* _archivedTabs;
   NSMutableArray<XNHistoryEntry*>* _history;
   NSTimer* _archiveTimer;
@@ -715,15 +733,18 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 // Saved tabs nobody shows (all of them at launch; a closed last window's
 // later) become this window's rows.
-- (void)adoptUnownedItems {
+- (NSUInteger)adoptUnownedItems {
   if (!_state.loaded || _windowGone || !_tabStrip) {
-    return;
+    return 0;
   }
+  NSUInteger adopted = 0;
   for (XNStoredItem* item in _state.tabs) {
     if (!item.owner) {
       item.owner = self;
+      ++adopted;
     }
   }
+  return adopted;
 }
 
 - (BOOL)hasLoadedItem:(NSString*)itemID {
@@ -797,8 +818,27 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 - (void)profileStateLoaded:(NSNotification*)note {
   _currentSpaceID = _state.currentSpaceID;
   [self syncSpacesFromState];
-  [self adoptUnownedItems];
+  const NSUInteger adopted = [self adoptUnownedItems];
   [self syncArchive];
+  // A profile with saved tabs and no active one (a profile switch, a start):
+  // Chromium's startup New Tab page is not shown; the rows fill the sidebar
+  // and the empty state shows until one is picked. A profile with nothing
+  // saved keeps its New Tab page.
+  if (adopted > 0 && _tabStrip && _tabStrip->count() == 1) {
+    content::WebContents* startup = _tabStrip->GetWebContentsAt(0);
+    XenonTabData* data = TabData(startup);
+    XNStoredItem* item = [_state tabWithID:NS(data->item_id)];
+    if (IsUntouchedNewTab(startup) && !data->orphan &&
+        (!item || (!item.pinned && item.owner == self))) {
+      if (item) {
+        [_state.tabs removeObjectIdenticalTo:item];
+      }
+      data->orphan = true;
+      data->item_id.clear();
+      _emptyState = YES;
+      [_state setNeedsSave];
+    }
+  }
   [self rebuildAndNotify];
 }
 
@@ -823,12 +863,24 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if ([self stateFrozen]) {
     return;  // Window closing / quitting: see -windowGone.
   }
+  if (contents == _emptyClosing) {
+    _emptyClosing = nullptr;
+  }
   XenonTabData* data = XenonTabData::FromWebContents(contents);
   XNStoredItem* item = data ? [_state tabWithID:NS(data->item_id)] : nil;
-  // A favorite's page closing leaves the favorite alone.
-  if (item && item.owner == self) {
+  // A favorite's page closing leaves the favorite alone, and closing a pinned
+  // tab only unloads it: the item stays pinned in its space.
+  if (item && item.owner == self && !item.pinned) {
     [_state.tabs removeObjectIdenticalTo:item];
     [_state setNeedsSave];
+  }
+}
+
+// Chromium (or one of our commands) made another tab the active one: a tab is
+// shown again, so the empty state ends.
+- (void)stripSelectionChanged {
+  if (!_emptyClosing) {
+    _emptyState = NO;
   }
 }
 
@@ -1133,10 +1185,12 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   // Tab item id -> its WebContents in this window.
   NSMutableDictionary<NSString*, NSValue*>* loaded = [NSMutableDictionary dictionary];
   content::WebContents* active = nullptr;
+  content::WebContents* stripActive = nullptr;  // Active even in the empty state.
   if (_tabStrip) {
-    active = _tabStrip->GetActiveWebContents();
+    stripActive = _tabStrip->GetActiveWebContents();
+    active = _emptyState ? nullptr : stripActive;
     if (_services) {
-      _services->SetActiveWebContents(active);
+      _services->SetActiveWebContents(stripActive);
     }
     for (int i = 0; i < _tabStrip->count(); ++i) {
       content::WebContents* contents = _tabStrip->GetWebContentsAt(i);
@@ -1144,6 +1198,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
         continue;
       }
       XenonTabData* data = TabData(contents);
+      if (data->orphan) {
+        continue;  // No row, no item (see XenonTabData).
+      }
       BOOL justInitialized = NO;
       if (!data->initialized) {
         data->initialized = true;
@@ -1319,6 +1376,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
   // Stamp activity for auto-archiving, like the mock model.
   if (activeTab != _trackedActive) {
+    [self recordTabHistoryFrom:_trackedActive to:activeTab];
     NSDate* now = [NSDate date];
     _trackedActive.lastActiveDate = now;
     activeTab.lastActiveDate = now;
@@ -1650,9 +1708,16 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if (index == TabStripModel::kNoTab) {
     return;
   }
+  const BOOL wasEmpty = _emptyState;
+  _emptyState = NO;
   _tabStrip->ActivateTabAt(
       index, TabStripUserGestureDetails(
                  TabStripUserGestureDetails::GestureType::kOther));
+  if (wasEmpty) {
+    // The strip's active tab may already be this one: no selection change.
+    [self rebuildAndNotify];
+    [self closeOrphanContents];
+  }
 }
 
 // Shows |tab|: activates its WebContents, or opens its item's page (the
@@ -1694,8 +1759,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   NavigateParams params(_browser, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
   params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
   _pendingItemID = item.identifier;
+  _emptyState = NO;
   Navigate(&params);
   _pendingItemID = nil;
+  [self closeOrphanContents];
   content::WebContents* opened = params.navigated_or_inserted_contents;
   if (opened) {
     XenonTabData* data = TabData(opened);
@@ -1724,8 +1791,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
                                        : ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
   params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
   _pendingSpaceID = spaceID;
+  _emptyState = NO;
   Navigate(&params);
   _pendingSpaceID = 0;
+  [self closeOrphanContents];
   content::WebContents* contents = params.navigated_or_inserted_contents;
   if (!contents) {
     return nil;
@@ -1764,8 +1833,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     NavigateParams params(_browser, url, transition);
     params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
     _pendingSpaceID = _currentSpaceID;
+    _emptyState = NO;
     Navigate(&params);
     _pendingSpaceID = 0;
+    [self closeOrphanContents];
     if (content::WebContents* contents = params.navigated_or_inserted_contents) {
       XNStoredItem* item = [_state tabWithID:NS(TabData(contents)->item_id)];
       if (item && item.spaceID != _currentSpaceID &&
@@ -1821,6 +1892,105 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   return fallback ? GURL(base::SysNSStringToUTF8(fallback)) : GURL();
 }
 
+#pragma mark Tab history
+
+// The tab that stops being shown goes to the front of its space's history
+// (most recent first); the one that becomes shown leaves it. Per space.
+- (void)recordTabHistoryFrom:(XNTab*)old to:(XNTab*)now {
+  if (!_tabHistoryIDs) {
+    _tabHistoryIDs = [NSMutableDictionary dictionary];
+  }
+  for (XNStoredItem* item in @[ [self itemForTab:now] ?: NSNull.null,
+                                [self itemForTab:old] ?: NSNull.null ]) {
+    if (![item isKindOfClass:XNStoredItem.class]) {
+      continue;
+    }
+    NSMutableArray<NSString*>* list = _tabHistoryIDs[@(item.spaceID)];
+    if (!list) {
+      list = [NSMutableArray array];
+      _tabHistoryIDs[@(item.spaceID)] = list;
+    }
+    [list removeObject:item.identifier];
+    if (item == [self itemForTab:old]) {
+      [list insertObject:item.identifier atIndex:0];
+      if (list.count > 50) {
+        [list removeLastObject];
+      }
+    }
+  }
+}
+
+// The most recent history tab of |space| that is still open and loaded.
+- (XNTab*)loadedHistoryTabInSpace:(XNSpace*)space excluding:(XNTab*)excluded {
+  for (NSString* identifier in _tabHistoryIDs[@(space.identifier)]) {
+    XNTab* tab = _itemTabs[identifier];
+    if (tab && tab != excluded && !tab.unloaded && [space.tabs containsObject:tab] &&
+        [self contentsForTab:tab]) {
+      return tab;
+    }
+  }
+  return nil;
+}
+
+// Closes the hidden placeholder WebContents of the empty state once a real
+// tab is shown.
+- (void)closeOrphanContents {
+  if (!_tabStrip) {
+    return;
+  }
+  for (int i = _tabStrip->count() - 1; i >= 0 && _tabStrip->count() > 1; --i) {
+    content::WebContents* contents = _tabStrip->GetWebContentsAt(i);
+    XenonTabData* data = contents ? XenonTabData::FromWebContents(contents) : nullptr;
+    if (data && data->orphan && contents != _tabStrip->GetActiveWebContents()) {
+      _tabStrip->CloseWebContentsAt(i, TabCloseTypes::CLOSE_NONE);
+    }
+  }
+}
+
+// Shows nothing: the UI draws the empty state (the space's background), the
+// strip's active WebContents stays hidden behind it. |closing| is the shown
+// tab that goes (nullptr: none); when it is the strip's only WebContents it is
+// kept as a hidden orphan, because a window cannot have zero tabs.
+- (void)enterEmptyStateClosing:(content::WebContents*)closing {
+  // Set first: Chromium re-selects another tab while the close runs, and the
+  // rebuilds in between must neither show it nor move the current space.
+  _emptyState = YES;
+  if (closing && _tabStrip && _tabStrip->count() > 1) {
+    _emptyClosing = closing;
+    __weak XNChromiumBrowserModel* weakSelf = self;
+    // Failsafe: a close that never completes (beforeunload) must not freeze
+    // selection handling.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC),
+                   dispatch_get_main_queue(), ^{
+                     if (XNChromiumBrowserModel* me = weakSelf) {
+                       me->_emptyClosing = nullptr;
+                     }
+                   });
+  }
+  if (closing && _tabStrip) {
+    int index = _tabStrip->GetIndexOfWebContents(closing);
+    if (index != TabStripModel::kNoTab) {
+      if (_tabStrip->count() == 1) {
+        XenonTabData* data = TabData(closing);
+        XNStoredItem* item = [_state tabWithID:NS(data->item_id)];
+        if (item && item.owner == self && !item.pinned) {
+          [_state.tabs removeObjectIdenticalTo:item];
+        }
+        data->orphan = true;
+        data->item_id.clear();  // A pinned item stays, unloaded.
+        [_state setNeedsSave];
+      } else {
+        _tabStrip->CloseWebContentsAt(index,
+                                      TabCloseTypes::CLOSE_USER_GESTURE |
+                                          TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+      }
+    }
+  }
+  _emptyState = YES;
+  [self rebuildAndNotify];
+
+}
+
 // The nearest loaded row to |index| in |space| (after it first), or nil.
 - (XNTab*)loadedNeighbourOf:(NSInteger)index inSpace:(XNSpace*)space {
   NSInteger n = space.tabs.count;
@@ -1874,7 +2044,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 - (XNTab*)activeTab {
-  if (!_tabStrip) {
+  if (!_tabStrip || _emptyState) {
     return nil;
   }
   auto it = _tabs.find(_tabStrip->GetActiveWebContents());
@@ -1914,17 +2084,29 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   content::WebContents* favorite = _tabStrip->GetActiveWebContents();
   XNSpace* space = self.currentSpace;
-  if (XNTab* target = [self loadedTabToShowInSpace:space]) {
+  XNTab* target = [self loadedHistoryTabInSpace:space excluding:nil]
+                      ?: [self loadedTabToShowInSpace:space];
+  if (target) {
     [self activateTab:target];
-  } else {
-    [self openURL:GURL() inSpace:space.identifier];
+    int index = _tabStrip ? _tabStrip->GetIndexOfWebContents(favorite)
+                          : TabStripModel::kNoTab;
+    if (index != TabStripModel::kNoTab) {
+      _tabStrip->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
+    }
+    [self rebuildAndNotify];
+    return;
   }
-  int index = _tabStrip ? _tabStrip->GetIndexOfWebContents(favorite)
-                        : TabStripModel::kNoTab;
-  if (index != TabStripModel::kNoTab) {
-    _tabStrip->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
+  // Nothing else to show: the empty state (the favorite's page closes, or is
+  // kept hidden when it is the window's only tab).
+  XenonTabData* data = TabData(favorite);
+  if (_tabStrip && _tabStrip->count() == 1) {
+    data->orphan = true;
+    data->item_id.clear();
+    _emptyState = YES;
+    [self rebuildAndNotify];
+    return;
   }
-  [self rebuildAndNotify];
+  [self enterEmptyStateClosing:favorite];
 }
 
 - (BOOL)isPrivateWindow {
@@ -2217,8 +2399,11 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if (XNTab* target = [self loadedTabToShowInSpace:space]) {
     [self activateTab:target];  // Rebuilds through the observer.
   } else {
-    // Chromium always shows a tab.
-    [self openURL:GURL() inSpace:space.identifier];
+    // Nothing open there: show the empty state (no New Tab page); the strip's
+    // active tab stays hidden behind it.
+    _emptyState = YES;
+    [self rebuildAndNotify];
+    return;
   }
   [self incrementalUpdateAndNotify];
 }
@@ -2344,6 +2529,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
 }
 
+// Closing a pinned tab only closes its page: the item stays in the pinned
+// section (unloaded, dimmed). If the closed tab was the shown one, the most
+// recent loaded history tab of the space takes over; with none the empty
+// state shows (no New Tab page, the window stays).
 - (void)closeTabAtIndex:(NSInteger)index {
   XNSpace* space = self.currentSpace;
   NSInteger n = space.tabs.count;
@@ -2354,23 +2543,21 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   XNStoredItem* item = [self itemForTab:tab];
   content::WebContents* contents = [self contentsForTab:tab];
   if (!contents) {
-    // An unloaded row: only its item goes.
-    if (item) {
+    // An unloaded row: only an unpinned item goes (a pinned one stays).
+    if (item && !item.pinned) {
       [_state.tabs removeObjectIdenticalTo:item];
       [_state setNeedsSave];
     }
     [self incrementalUpdateAndNotify];
     return;
   }
-  // Stay in this space: pick a loaded neighbour here before Chromium picks
-  // one anywhere in the strip. Saved rows are not loaded for this: with
-  // none open, a New Tab page keeps the space (and the window) showing.
-  if (contents == _tabStrip->GetActiveWebContents()) {
-    if (XNTab* next = [self loadedNeighbourOf:index inSpace:space]) {
+  const BOOL shown = !_emptyState && contents == _tabStrip->GetActiveWebContents();
+  if (shown) {
+    if (XNTab* next = [self loadedHistoryTabInSpace:space excluding:tab]) {
       [self activateTab:next];
-    } else if (n > 1 || (_tabStrip->count() == 1 &&
-                         [self ownedItemCountExcluding:item] > 0)) {
-      [self openURL:GURL() inSpace:space.identifier];
+    } else {
+      [self enterEmptyStateClosing:contents];
+      return;
     }
   }
   int stripIndex = _tabStrip->GetIndexOfWebContents(contents);

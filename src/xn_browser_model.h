@@ -167,6 +167,10 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 // Number of leading tabs that are pinned.
 @property(nonatomic, readonly) NSInteger pinnedCount;
 @property(nonatomic) NSInteger activeIndex;  // -1 when empty.
+// Tabs of this space that were shown before the current one, most recent
+// first (per space). Closing the shown tab goes back through it (skipping
+// tabs that are closed or unloaded); nothing left = the empty state.
+@property(nonatomic, readonly) NSMutableArray<XNTab*>* tabHistory;
 // Whether the pinned section under the space header is collapsed.
 @property(nonatomic) BOOL pinnedCollapsed;
 @end

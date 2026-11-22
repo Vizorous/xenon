@@ -31,7 +31,10 @@
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_service.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "base/threading/thread_restrictions.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_commands.h"
@@ -2212,6 +2215,16 @@ NSString* SpaceSummary(XNSpace* space) {
   return [parts componentsJoinedByString:@","];
 }
 
+// A second, real profile next to the window's (created on first use, same
+// user data dir): favorites are per profile, so its state starts empty and is
+// saved in its own directory.
+Profile* SecondProfile(Env& e) {
+  base::ScopedAllowBlockingForTesting allow;
+  base::FilePath dir =
+      e.b->GetProfile()->GetPath().DirName().Append(FILE_PATH_LITERAL("Profile 2"));
+  return g_browser_process->profile_manager()->GetProfile(dir);
+}
+
 NSString* FavoriteSummary(id<XNBrowserModelProtocol> model) {
   NSMutableArray* parts = [NSMutableArray array];
   for (XNTab* tab in model.favorites) {
@@ -2661,6 +2674,28 @@ void RunPersist1() {
             [json[@"folders"] count] == 1,
         [NSString stringWithFormat:@"Xenon State v2 written (tabs %@)",
                                    JSONTitles(json, @"tabs")]);
+  // Favorites are per profile: a second profile has its own state (own file),
+  // starts with none, and what it saves never shows in this one.
+  {
+    Profile* p2 = SecondProfile(e);
+    Check(p2 && p2 != e.b->GetProfile(), @"second profile created");
+    XNProfileState* s2 = p2 ? [XNProfileState stateForProfile:p2] : nil;
+    WaitFor(^{ return (bool)s2.loaded; }, 10);
+    Check(s2 && s2 != e.state && s2.loaded && s2.favorites.count == 0 &&
+              e.state.favorites.count == 2,
+          @"profile 2 starts with no favorites (profile 1 keeps its two)");
+    XNStoredItem* p2fav = [[XNStoredItem alloc] init];
+    p2fav.identifier = @"p2-fav";
+    p2fav.url = @"https://p2.example.com/";
+    p2fav.title = @"P2Fav";
+    p2fav.lastActive = NSDate.date;
+    [s2.favorites addObject:p2fav];
+    [s2 changed];
+    [s2 flush];
+    Check([FavoriteSummary(model) isEqualToString:@"F1,F2"] && s2.favorites.count == 1 &&
+              e.state.favorites.count == 2,
+          @"a favorite added in profile 2 stays out of profile 1");
+  }
   Spin(1);
 }
 
@@ -2724,6 +2759,20 @@ void RunPersist2() {
   Check(model.archivedTabs.count == 1 &&
             [model.archivedTabs.firstObject.title isEqualToString:@"W3"],
         @"Recently Archived back (W3)");
+  {
+    // Per-profile persistence: profile 2's favorite is in its own file.
+    Profile* p2 = SecondProfile(e);
+    XNProfileState* s2 = p2 ? [XNProfileState stateForProfile:p2] : nil;
+    WaitFor(^{ return (bool)s2.loaded; }, 10);
+    Check(s2 && s2 != e.state && s2.favorites.count == 1 &&
+              [s2.favorites.firstObject.title isEqualToString:@"P2Fav"],
+          @"profile 2's favorites persisted in its own state file");
+    for (XNStoredItem* f in e.state.favorites) {
+      Check(![f.title isEqualToString:@"P2Fav"], @"profile 1 does not show profile 2's favorite");
+    }
+    [s2 resetForTesting];
+    [s2 flush];
+  }
   XNStoredFolder* folder = [e.state folderWithID:@"folder-reading"];
   Check(folder && [folder.name isEqualToString:@"Reading"] &&
             [e.state.favorites.lastObject.folderID isEqualToString:@"folder-reading"] &&
@@ -2842,8 +2891,8 @@ void RunPersist2() {
     [model selectSpaceAtIndex:SpaceIndex(model, @"Home")];
     Spin(0.5);
     Check([model.currentSpace.name isEqualToString:@"Home"] &&
-              strip->count() == count + 1 && IsBlankTab(strip->GetActiveWebContents()),
-          @"switching to a space with only saved rows opens a blank tab, loads none");
+              strip->count() == count && model.activeTab == nil,
+          @"switching to a space with only saved rows shows the empty state, loads none");
     // Sidebar drag of an unloaded row: U3 above U2.
     XNSidebarTabRow* u3row = RowTitled(c, @"U3");
     XNSidebarTabRow* u2row = RowTitled(c, @"U2");
@@ -2854,28 +2903,28 @@ void RunPersist2() {
            ^bool { return sidebar.tabDragActive; }, @"dragging an unloaded row");
     }
     NSString* homeNow = SavedSummary(home);
-    Check([homeNow hasPrefix:@"P1*,U1,U3,U2"] && strip->count() == count + 1 &&
+    Check([homeNow hasPrefix:@"P1*,U1,U3,U2"] && strip->count() == count &&
               TabTitled(home, @"U3").unloaded,
           [NSString stringWithFormat:@"drag reorders unloaded rows (%@)", homeNow]);
     XNTab* u1 = TabTitled(home, @"U1");
     [model closeTabAtIndex:(NSInteger)[home.tabs indexOfObjectIdenticalTo:u1]];
     Spin(0.3);
-    Check(!TabTitled(home, @"U1") && strip->count() == count + 1,
+    Check(!TabTitled(home, @"U1") && strip->count() == count,
           @"closing an unloaded row removes it, no tab involved");
     [e.model archiveTab:TabTitled(home, @"U2")];
     Spin(0.3);
     Check(!TabTitled(home, @"U2") && model.archivedTabs.count == 2 &&
               [model.archivedTabs.firstObject.title isEqualToString:@"U2"] &&
-              strip->count() == count + 1,
+              strip->count() == count,
           @"archiving an unloaded row");
-    // P1 (pinned, collapsed section): replaces the blank tab of Home.
+    // P1 (pinned, collapsed section): loads from the empty state.
     [model selectTab:TabTitled(home, @"P1")];
     WaitFor(^{ return ActiveTitle(strip) == "P1"; }, 10);
     Spin(0.3);
     Check(ActiveTitle(strip) == "P1" && strip->count() == count + 1 &&
               ContentsOnURL(strip, [e.state tabWithID:TabTitled(home, @"P1").itemID].url) == 1,
-          [NSString stringWithFormat:@"selecting P1 loads it in place of the blank "
-                                     @"tab (%d: %@)",
+          [NSString stringWithFormat:@"selecting P1 loads it from the empty state "
+                                     @"(%d: %@)",
                                      strip->count(), StripTitles(strip)]);
     NSDictionary* saved = StateJSON(e);
     NSArray* titles = JSONTitles(saved, @"tabs");
@@ -2930,6 +2979,110 @@ void RunPersist2() {
 
 // Favorites: context menu, drag onto the row, open, Cmd+W reset, remove,
 // open in new tab, reorder by drag.
+// Empty state, tab history and pinned close, on real tabs: closing the shown
+// tab walks the history (most recent first), then shows the empty state with
+// no New Tab page; a pinned tab only closes its page; a space with nothing
+// open shows the empty state; a tab can be created from it.
+void RunEmptyState() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: empty state");
+  ResetXenon(e);
+  id<XNBrowserModelProtocol> model = e.model;
+  XNBrowserWindowController* c = e.c;
+  TabStripModel* strip = e.strip;
+  [model navigateActiveTabTo:PageURL(@"EA", @"white")];
+  WaitFor(^{ return ActiveTitle(strip) == "EA"; }, 10);
+  OpenPage(e, @"EB", @"thistle");
+  OpenPage(e, @"EC", @"honeydew");
+  XNSpace* home = model.currentSpace;
+  auto closeShown = [&] {
+    NSInteger i = (NSInteger)[model.currentSpace.tabs indexOfObjectIdenticalTo:model.activeTab];
+    if (i >= 0) [model closeTabAtIndex:i];
+    Spin(0.4);
+  };
+  auto shownName = [&]() -> NSString* {
+    return model.activeTab ? PageName(model.activeTab) : @"(none)";
+  };
+  [model selectTab:TabTitled(home, @"EA")];
+  Spin(0.3);
+  Check([shownName() isEqualToString:@"EA"], @"A shown (history: C, B)");
+  closeShown();
+  Check([shownName() isEqualToString:@"EC"], @"close A: back to C (most recent)");
+  closeShown();
+  Check([shownName() isEqualToString:@"EB"], @"close C: back to B");
+  closeShown();
+  Check(model.activeTab == nil && home.tabs.count == 0 && c.emptyStateVisible,
+        @"history exhausted: empty state, no tab");
+  Check(strip->count() == 1 && c.window != nil,
+        [NSString stringWithFormat:@"no New Tab page created, the window stays (%d)",
+                                   strip->count()]);
+  Check(c.emptyStateView.superview != nil && !c.emptyStateView.hidden,
+        @"the empty state covers the page area");
+  {
+    // Chromium's hit test finds nothing of the page over the empty state.
+    NSView* cv = c.window.contentView;
+    NSRect r = [c.emptyStateView convertRect:c.emptyStateView.bounds toView:nil];
+    NSPoint mid = NSMakePoint(NSMidX(r), NSMidY(r));
+    Check([cv hitTest:[cv.superview convertPoint:mid fromView:nil]] == c.pointerShield,
+          @"the pointer shield owns the empty state (the hidden page gets no pointer)");
+  }
+  // Create a tab from the empty state (command bar / sidebar path).
+  XNTab* created = OpenPage(e, @"ED", @"lightcyan");
+  Spin(0.3);
+  Check(!c.emptyStateVisible && model.activeTab == created && home.tabs.count == 1 &&
+            strip->count() == 1,
+        [NSString stringWithFormat:@"creating a tab ends the empty state (strip %d)",
+                                   strip->count()]);
+
+  // Pinned: close keeps it pinned (unloaded), history takes over.
+  XNTab* pinned = OpenPage(e, @"EP", @"wheat");
+  PinTab(e, pinned);
+  XNTab* other = OpenPage(e, @"EQ", @"azure");
+  [model selectTab:pinned];
+  Spin(0.3);
+  closeShown();
+  Check(pinned.pinned && pinned.unloaded && home.pinnedCount == 1 && model.activeTab == other,
+        @"closing the shown pinned tab keeps it pinned, unloaded; history shows Q");
+  XNSidebarTabRow* prow = nil;
+  for (XNSidebarTabRow* row in TabRows(c)) {
+    if (row.tab == pinned) prow = row;
+  }
+  Check(prow && [prow.closeButton.toolTip containsString:@"pinned"],
+        @"the pinned row closes with a minus (stays pinned)");
+  [model selectTab:pinned];
+  WaitFor(^{ return ActiveTitle(strip) == "EP"; }, 10);
+  Spin(0.4);
+  Check(!pinned.unloaded && model.activeTab == pinned, @"clicking the closed pinned tab reloads it");
+
+  // A space with nothing open: switching to it shows the empty state.
+  [model addSpaceNamed:@"Blank" emoji:@"⬜"];
+  Spin(0.5);
+  XNSpace* blank = model.currentSpace;
+  closeShown();  // Its New Tab page.
+  Check(model.activeTab == nil && c.emptyStateVisible,
+        [NSString stringWithFormat:@"closing the new space's only tab: empty (active %@, visible %d, "
+                                   @"space %@, tabs %lu, strip %d)",
+                                   model.activeTab.title, (int)c.emptyStateVisible,
+                                   model.currentSpace.name,
+                                   (unsigned long)model.currentSpace.tabs.count, strip->count()]);
+  [model selectSpaceAtIndex:0];
+  Spin(0.5);
+  Check(model.activeTab != nil && !c.emptyStateVisible, @"back in Home: its tab shows");
+  NSUInteger itemsBefore = e.state.tabs.count;
+  [model selectSpaceAtIndex:(NSInteger)[model.spaces indexOfObject:blank]];
+  Spin(0.5);
+  Check(model.activeTab == nil && c.emptyStateVisible && blank.tabs.count == 0 &&
+            e.state.tabs.count == itemsBefore,
+        @"switching to a space with no tab: empty state, no new tab");
+  Snapshot(c.window, @"empty-state");
+  [model selectSpaceAtIndex:0];
+  Spin(0.4);
+  ResetXenon(e);
+}
+
 void RunFavorites() {
   Env e;
   if (!MakeEnv(&e)) {
@@ -6933,6 +7086,8 @@ void RunScenario() {
     RunAppearance();
   } else if (g_scenario == "crosswindow") {
     RunCrossWindowDrag();
+  } else if (g_scenario == "empty") {
+    RunEmptyState();
   } else if (g_scenario == "fullscreen") {
     Env e;
     if (MakeEnv(&e)) {
@@ -7000,7 +7155,7 @@ void MaybeStartSelfTest() {
       out == "loading" || out == "appearance" || out == "bench" ||
       out == "find" || out == "permissions" || out == "prompts" ||
       out == "settings" || out == "crosswindow" ||
-      out == "customize" || out == "onscreen") {
+      out == "customize" || out == "onscreen" || out == "empty") {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();

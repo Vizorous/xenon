@@ -111,6 +111,9 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // Attached only: the view that makes Chromium's contentView hit test answer
 // "not the page" over the visible sidebar (nil standalone). Test hooks.
 @property(nonatomic, readonly, nullable) NSView* pointerShield;
+// The empty state (no shown tab): the space background instead of the page.
+@property(nonatomic, readonly) NSView* emptyStateView;
+@property(nonatomic, readonly) BOOL emptyStateVisible;
 - (BOOL)sidebarOwnsPointerAtWindowPoint:(NSPoint)windowPoint;
 // The window-level event interceptor (YES = consumed).
 - (BOOL)interceptEvent:(NSEvent*)event;

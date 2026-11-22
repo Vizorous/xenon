@@ -109,6 +109,7 @@ BOOL gTestIgnoresOtherApps = NO;
   NSProgressIndicator* _spinner;
   XNFadingLabel* _title;
   XNIconButton* _close;
+  BOOL _closeIsMinus;  // Pinned rows: "close but keep pinned".
   NSLayoutConstraint* _titleTrailing;
   NSLayoutConstraint* _heightConstraint;
   NSPoint _dragStart;
@@ -209,6 +210,10 @@ BOOL gTestIgnoresOtherApps = NO;
   [self setSelectedImmediately:NO];
   XNSetHiddenIfChanged(_close, YES);
   [self xn_setSpinning:NO];
+}
+
+- (NSButton*)closeButton {
+  return _close;
 }
 
 - (void)xn_setSpinning:(BOOL)spinning {
@@ -315,7 +320,20 @@ BOOL gTestIgnoresOtherApps = NO;
     _title.font = [XNTheme fontOfSize:13 weight:NSFontWeightRegular];
     _title.textColor = [XNTheme textWithAlpha:0.85];
   }
-  BOOL closeVisible = hovered || _active;
+  // A pinned tab's close button is a minus (it closes the page, the tab stays
+  // pinned); a closed pinned tab is dimmed and has nothing left to close.
+  const BOOL pinned = _tab.pinned;
+  if (pinned != _closeIsMinus) {
+    _closeIsMinus = pinned;
+    [_close setSymbol:pinned ? @"minus" : @"xmark" pointSize:pinned ? 10 : 9];
+    _close.toolTip = pinned ? @"Close Tab (stays pinned)" : @"Close Tab";
+    _close.accessibilityLabel = _close.toolTip;
+  }
+  const BOOL closedPinned = pinned && _tab.unloaded;
+  if (closedPinned && !_active) {
+    _title.textColor = [XNTheme textWithAlpha:0.5];
+  }
+  BOOL closeVisible = (hovered || _active) && !closedPinned;
   XNSetHiddenIfChanged(_close, !closeVisible);
   XNSetConstantIfChanged(_titleTrailing, -(closeVisible ? kTitleInsetWithClose
                                                         : kTitleInsetNoClose));

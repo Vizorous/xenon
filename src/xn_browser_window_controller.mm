@@ -465,6 +465,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNBoxView* _webClip;      // Clips page content to r=12.
   XNLoadingBarView* _loadingBar;  // Inside the strip, along its bottom edge.
   XNMockPageView* _page;
+  XNBoxView* _emptyState;   // No shown tab: the space background, no page.
+  XNSpaceBackgroundView* _emptyBackground;
   NSLayoutConstraint* _sidebarLeading;
   NSLayoutConstraint* _webLeading;
   NSLayoutConstraint* _floatLeading;
@@ -783,6 +785,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 }
 
 - (BOOL)sidebarOwnsPointerAtWindowPoint:(NSPoint)p {
+  // The empty state covers the (hidden) page: it owns the pointer too.
+  if (!_emptyState.hidden && _emptyState.superview &&
+      NSPointInRect([_emptyState convertPoint:p fromView:nil], _emptyState.bounds)) {
+    return YES;
+  }
   if (_sidebar.clickThrough || _sidebar.hidden || !_sidebar.superview) {
     return NO;
   }
@@ -991,6 +998,19 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     XNPinEdges(_page, _webClip, NSEdgeInsetsZero);
   }
 
+  // The empty state: shown instead of the page while no tab is shown (a space
+  // with nothing open, the last tab closed). The space's own background (or
+  // the plain window colour), no page content; swallows clicks.
+  _emptyState = [[XNBoxView alloc] init];
+  _emptyState.fillColor = NSColor.windowBackgroundColor;
+  _emptyState.hidden = YES;
+  _emptyState.accessibilityLabel = @"No tab open";
+  [_webClip addSubview:_emptyState];
+  XNPinEdges(_emptyState, _webClip, NSEdgeInsetsZero);
+  _emptyBackground = [[XNSpaceBackgroundView alloc] init];
+  [_emptyState addSubview:_emptyBackground];
+  XNPinEdges(_emptyBackground, _emptyState, NSEdgeInsetsZero);
+
   // Toolbar strip: attached to the top of the web contents, same width.
   _toolbar = [[XNToolbarBubbleView alloc] initWithModel:_model];
   _toolbar.commandTarget = self;
@@ -1136,6 +1156,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                patternOpacity:show ? space.patternOpacity : 0
                      animated:spaceChanged && !blended];
   _spaceBackground.glassLevel = show ? space.glassLevel : 0.75;
+  [_emptyBackground setPoints:show ? space.backgroundPoints : @[]
+                    patternID:show ? space.patternID : @"none"
+               patternOpacity:show ? space.patternOpacity : 0
+                     animated:NO];
   if (!self.privateWindow) {
     _tint.hidden = _spaceBackground.hasBackground;
     _wash.hidden = _spaceBackground.hasBackground;
@@ -1420,6 +1444,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 // is one of them.
 - (void)applyTabsChange:(NSArray<XNTab*>*)tabs {
   [_sidebar reloadTabs:tabs];
+  [self updateEmptyState];
   XNTab* active = _model.activeTab;
   if (!active || ![tabs containsObject:active]) {
     return;
@@ -1461,11 +1486,33 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   [_sidebar reload];
   [_toolbar reload];
   [self updateLoadingBar];
+  [self updateEmptyState];
   XNTab* tab = _model.activeTab;
   if (_attached) {
     return;  // Chromium owns the page and the window title.
   }
   [self syncStandalonePageToTab:tab];
+}
+
+- (BOOL)emptyStateVisible {
+  return !_emptyState.hidden;
+}
+
+- (NSView*)emptyStateView {
+  return _emptyState;
+}
+
+// Shows the empty state exactly while no tab is shown (the model has no active
+// tab). It covers the page; the sidebar stays usable.
+- (void)updateEmptyState {
+  BOOL empty = _model.activeTab == nil;
+  if (_emptyState.hidden == !empty) {
+    return;
+  }
+  _emptyState.hidden = !empty;
+  if (empty) {
+    [self.window makeFirstResponder:nil];
+  }
 }
 
 // Standalone only. Skips the page redraw, title and cursor-rect work when the

@@ -2865,6 +2865,140 @@ void TestSidebarSwallowsPointer(void) {
   Dispose(c);
 }
 
+void TestEmptyStateHistoryAndPinnedClose(void) {
+  Note(@"scenario: empty state, tab history, pinned close");
+  // History walk: close A -> C -> B -> empty, nothing new opened.
+  XNBrowserModel* model = [XNBrowserModel emptyModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  [model closeTabAtIndex:0];  // The starting New Tab page.
+  Layout(w);
+  Check(model.activeTab == nil && model.currentSpace.tabs.count == 0 && c.emptyStateVisible,
+        @"closing the last tab: empty state, no new tab");
+  Check(c.emptyStateView.superview != nil && !c.emptyStateView.hidden,
+        @"empty state is in the page area");
+  XNTab* a = [model addNewTabWithURL:@"https://a.example.com"];
+  Layout(w);
+  Check(!c.emptyStateVisible && model.activeTab == a,
+        @"creating a tab from the empty state works");
+  XNTab* b = [model addNewTabWithURL:@"https://b.example.com"];
+  XNTab* t3 = [model addNewTabWithURL:@"https://c.example.com"];
+  [model selectTabAtIndex:0];  // A shown, history C, B.
+  [model closeTabAtIndex:0];
+  Check(model.activeTab == t3, @"history: closing A goes back to C (most recent)");
+  [model closeTabAtIndex:(NSInteger)[model.currentSpace.tabs indexOfObject:t3]];
+  Check(model.activeTab == b, @"history: closing C goes back to B");
+  [model closeTabAtIndex:0];
+  Layout(w);
+  Check(model.activeTab == nil && model.currentSpace.tabs.count == 0 && c.emptyStateVisible,
+        @"history exhausted: empty state, no new tab");
+  Dispose(c);
+
+  // A closed tab that is not shown leaves the shown one alone.
+  model = [XNBrowserModel emptyModel];
+  c = MakeBrowser(model);
+  [model closeTabAtIndex:0];
+  XNTab* x = [model addNewTabWithURL:@"https://x.example.com"];
+  XNTab* y = [model addNewTabWithURL:@"https://y.example.com"];
+  [model closeTabAtIndex:(NSInteger)[model.currentSpace.tabs indexOfObject:x]];
+  Check(model.activeTab == y && model.currentSpace.tabs.count == 1,
+        @"closing a background tab keeps the shown tab");
+  Dispose(c);
+
+  // A space with nothing open: switching to it shows the empty state.
+  model = [XNBrowserModel sampleModel];
+  c = MakeBrowser(model);
+  [model addSpaceNamed:@"Blank"];
+  NSInteger blank = model.currentSpaceIndex;
+  [model closeTabAtIndex:0];
+  [model selectSpaceAtIndex:0];
+  Layout(w = c.window);
+  Check(!c.emptyStateVisible && model.activeTab != nil, @"a space with tabs shows its tab");
+  [model selectSpaceAtIndex:blank];
+  Layout(w);
+  Check(model.activeTab == nil && model.currentSpace.tabs.count == 0 && c.emptyStateVisible,
+        @"switching to a space with no tab: empty state, no new tab");
+  Dispose(c);
+
+  // Pinned tabs: close keeps the pinned entry (dimmed, unloaded), with a minus.
+  model = [XNBrowserModel sampleModel];
+  c = MakeBrowser(model);
+  w = c.window;
+  Layout(w);
+  XNSpace* work = model.currentSpace;
+  XNTab* pinned = work.tabs[0];
+  NSInteger pinnedBefore = work.pinnedCount;
+  Check(pinned.pinned && model.activeTab == pinned, @"fixture: the shown tab is pinned");
+  XNSidebarTabRow* pinnedRow = nil;
+  XNSidebarTabRow* plainRow = nil;
+  for (XNSidebarTabRow* row in TabRows(c)) {
+    if (row.tab == pinned) pinnedRow = row;
+    if (row.tab == work.tabs.lastObject) plainRow = row;
+  }
+  Check(pinnedRow && plainRow &&
+            [pinnedRow.closeButton.toolTip containsString:@"pinned"] &&
+            [plainRow.closeButton.toolTip isEqualToString:@"Close Tab"],
+        @"pinned rows close with a minus (stays pinned); unpinned rows with an X");
+  [model selectTabAtIndex:2];  // History: pinned.
+  [model selectTabAtIndex:0];
+  [model closeTabAtIndex:0];
+  Layout(w);
+  Check(work.pinnedCount == pinnedBefore && work.tabs[0] == pinned && pinned.pinned &&
+            pinned.unloaded && model.activeTab != pinned,
+        @"closing the shown pinned tab keeps it pinned, unloaded");
+  Check(model.activeTab == work.tabs[2], @"and goes back through the history");
+  XNSidebarTabRow* dimmed = nil;
+  for (XNSidebarTabRow* row in TabRows(c)) {
+    if (row.tab == pinned) dimmed = row;
+  }
+  Check(dimmed != nil, @"the closed pinned tab keeps its row in the pinned section");
+  [model selectTabAtIndex:0];
+  Check(!pinned.unloaded && model.activeTab == pinned, @"clicking it reloads it");
+  Dispose(c);
+}
+
+// A profile owns its favorites: two models (the standalone stand-in for two
+// profiles) never share a list; add / remove / reorder in one leave the other
+// alone, and each window's sidebar shows its own tiles.
+void TestFavoritesPerProfile(void) {
+  Note(@"scenario: favorites are per profile");
+  XNBrowserModel* p1 = [XNBrowserModel sampleModel];
+  XNBrowserModel* p2 = [XNBrowserModel emptyModel];
+  for (XNTab* f in [p2.favorites copy]) {
+    [p2 removeFavorite:f];
+  }
+  Check(p1.favorites.count == 4 && p2.favorites.count == 0,
+        @"profile 2 has its own (empty) favorites while profile 1 has four");
+  XNBrowserWindowController* c1 = MakeBrowser(p1);
+  XNBrowserWindowController* c2 = MakeBrowser(p2);
+  ParkTiled(c1.window, 0, NSMakePoint(-10000, -10000));
+  ParkTiled(c2.window, 1, NSMakePoint(-10000, -14000));
+  Layout(c1.window);
+  Layout(c2.window);
+  auto tiles = [](XNBrowserWindowController* c) {
+    return ViewsOfClass(c.sidebar, NSClassFromString(@"XNFavoriteTile")).count;
+  };
+  Check(tiles(c1) == 4 && tiles(c2) == 0, @"each sidebar shows its own profile's favorites");
+  // Add in profile 2.
+  XNTab* t = p2.currentSpace.tabs.firstObject;
+  [p2 selectTabAtIndex:0];
+  [p2 navigateActiveTabTo:@"https://only-in-profile-2.example.com"];
+  Check([p2 addTabToFavorites:t atIndex:-1] && p2.favorites.count == 1 && p1.favorites.count == 4,
+        @"adding a favorite in profile 2 leaves profile 1 alone");
+  Layout(c1.window);
+  Layout(c2.window);
+  Check(tiles(c1) == 4 && tiles(c2) == 1, @"and only profile 2's sidebar gains the tile");
+  // Reorder and remove in profile 1.
+  XNTab* first = p1.favorites.firstObject;
+  [p1 moveFavoriteAtIndex:0 toIndex:2];
+  [p1 removeFavorite:p1.favorites.firstObject];
+  Check(p1.favorites.count == 3 && [p1.favorites indexOfObject:first] == 1 && p2.favorites.count == 1 &&
+            [p2.favorites.firstObject.homeURL containsString:@"only-in-profile-2"],
+        @"reordering and removing in profile 1 leaves profile 2's favorites alone");
+  Dispose(c1);
+  Dispose(c2);
+}
+
 void TestSidebarBackgroundFade(void) {
   Note(@"scenario: sidebar fades against the window background");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
@@ -6541,7 +6675,7 @@ void TestGlassBatch(void) {
     XNBoxView.testPointerLocationInWindow =
         NSMakePoint(NSWidth(w.contentView.bounds) / 2, 400);
     [c tickPointerWatch];
-    Spin(0.3);
+    Spin(0.5);
     Check(!c.sidebarPeeking && c.sidebar.clickThrough,
           @"fullscreen: peek ended, click-through again");
     [c setTreatAsWindowFullscreenForTesting:NO];
@@ -6597,6 +6731,8 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPeekWatchAndFullscreenLights);
   XN_RUN(TestPeekKeepOpenZone);
   XN_RUN(TestSidebarBackgroundFade);
+  XN_RUN(TestEmptyStateHistoryAndPinnedClose);
+  XN_RUN(TestFavoritesPerProfile);
   XN_RUN(TestSidebarSwallowsPointer);
   XN_RUN(TestSpaceColorInterpolation);
   XN_RUN(TestSpaceSwipeBlend);

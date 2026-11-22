@@ -281,6 +281,7 @@ NSColor* XNFaviconColorForURL(NSString* url) {
 - (instancetype)init {
   if ((self = [super init])) {
     _tabs = [NSMutableArray array];
+    _tabHistory = [NSMutableArray array];
     _activeIndex = -1;
     _emoji = @"✨";
     _backgroundPoints = @[];
@@ -615,11 +616,41 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     NSDate* now = [NSDate date];
     _trackedActive.lastActiveDate = now;
     active.lastActiveDate = now;
+    [self recordTabHistoryFrom:_trackedActive to:active];
     _trackedActive = active;
   }
   [NSNotificationCenter.defaultCenter
       postNotificationName:XNBrowserModelDidChangeNotification
                     object:self];
+}
+
+#pragma mark Tab history
+
+// The tab that stops being shown goes to the front of its space's history
+// (most recent first); the one that becomes shown leaves it.
+- (void)recordTabHistoryFrom:(XNTab*)old to:(XNTab*)now {
+  for (XNSpace* space in _spaces) {
+    if (now) {
+      [space.tabHistory removeObjectIdenticalTo:now];
+    }
+    if (old && !old.isFavorite && [space.tabs containsObject:old]) {
+      [space.tabHistory removeObjectIdenticalTo:old];
+      [space.tabHistory insertObject:old atIndex:0];
+      if (space.tabHistory.count > 50) {
+        [space.tabHistory removeLastObject];
+      }
+    }
+  }
+}
+
+// The most recent history tab of |space| that is still open and loaded.
+- (XNTab*)historyTabInSpace:(XNSpace*)space excluding:(XNTab*)excluded {
+  for (XNTab* tab in space.tabHistory) {
+    if (tab != excluded && !tab.unloaded && [space.tabs containsObject:tab]) {
+      return tab;
+    }
+  }
+  return nil;
 }
 
 #pragma mark Spaces
@@ -711,6 +742,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     return;
   }
   _selectedFavorite = nil;
+  space.tabs[index].unloaded = NO;  // A closed pinned tab reloads.
   space.activeIndex = index;
   [self notify];
 }
@@ -757,17 +789,31 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   [self navigateActiveTabTo:input];
 }
 
+// Closing a pinned tab only unloads it (it stays in the pinned section,
+// dimmed); anything else is removed. If the closed tab was the space's shown
+// one, the most recent history tab takes over, else the space is empty (no
+// tab selected, no new tab opened).
 - (void)closeTabAtIndex:(NSInteger)index {
   XNSpace* space = self.currentSpace;
   if (index < 0 || index >= (NSInteger)space.tabs.count) {
     return;
   }
-  [space.tabs removeObjectAtIndex:index];
-  if (space.tabs.count == 0) {
-    space.activeIndex = -1;
-  } else if (index < space.activeIndex ||
-             space.activeIndex >= (NSInteger)space.tabs.count) {
-    space.activeIndex = MAX(0, space.activeIndex - 1);
+  XNTab* tab = space.tabs[index];
+  XNTab* shown = [self spaceActiveTab];
+  if (tab.pinned) {
+    if (tab.unloaded) {
+      return;  // Nothing to close.
+    }
+    tab.unloaded = YES;
+  } else {
+    [space.tabs removeObjectAtIndex:index];
+    [space.tabHistory removeObjectIdenticalTo:tab];
+  }
+  if (tab == shown) {
+    XNTab* next = [self historyTabInSpace:space excluding:tab];
+    space.activeIndex = next ? (NSInteger)[space.tabs indexOfObject:next] : -1;
+  } else if (shown) {
+    space.activeIndex = (NSInteger)[space.tabs indexOfObject:shown];
   }
   [self notify];
 }
@@ -1139,6 +1185,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     if (i != NSNotFound) {
       _currentSpaceIndex = s;
       _selectedFavorite = nil;
+      tab.unloaded = NO;
       _spaces[s].activeIndex = i;
       [self notify];
       return;
