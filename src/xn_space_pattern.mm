@@ -458,6 +458,19 @@ NSColor* XNColorFromHexString(NSString* hex) {
 }
 @end
 
+// Light appearance washes the colour toward white, dark toward black, so the
+// regular text and glass tokens stay readable on every colour.
+static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
+  CGFloat r, g, b;
+  RGBOf(c, &r, &g, &b);
+  CGFloat t = dark ? kMixDark : kMixLight;
+  CGFloat target = dark ? 0 : 1;
+  return [NSColor colorWithSRGBRed:r + (target - r) * t
+                             green:g + (target - g) * t
+                              blue:b + (target - b) * t
+                             alpha:0.94];
+}
+
 @implementation XNSpaceBackgroundView {
   CALayer* _root;
   CALayer* _colorLayer;
@@ -523,9 +536,32 @@ NSColor* XNColorFromHexString(NSString* hex) {
 }
 
 // Tint alpha: 0.04 (clear) ... 0.16 (default, level 0.75) ... 0.5 (frosted).
-- (CGFloat)glassTintAlpha {
-  return _glassLevel <= 0.75 ? 0.04 + 0.12 * (_glassLevel / 0.75)
-                             : 0.16 + 0.34 * ((_glassLevel - 0.75) / 0.25);
+static CGFloat GlassTintAlphaForLevel(CGFloat level) {
+  return level <= 0.75 ? 0.04 + 0.12 * (level / 0.75)
+                       : 0.16 + 0.34 * ((level - 0.75) / 0.25);
+}
+
++ (NSColor*)glassTintForPoints:(NSArray<NSColor*>*)points glassLevel:(CGFloat)level {
+  if (!points.count) {
+    return nil;
+  }
+  level = std::min<CGFloat>(1, std::max<CGFloat>(0, level));
+  NSColor* (^average)(BOOL) = ^NSColor*(BOOL dark) {
+    CGFloat r = 0, g = 0, b = 0;
+    for (NSColor* p in points) {
+      CGFloat pr, pg, pb;
+      RGBOf(AdaptedColor(p, dark), &pr, &pg, &pb);
+      r += pr;
+      g += pg;
+      b += pb;
+    }
+    const CGFloat n = points.count;
+    return [NSColor colorWithSRGBRed:r / n
+                               green:g / n
+                                blue:b / n
+                               alpha:GlassTintAlphaForLevel(level)];
+  };
+  return XNDynamicColor(average(NO), average(YES));
 }
 
 - (NSColor*)glassTintColor {
@@ -535,22 +571,7 @@ NSColor* XNColorFromHexString(NSString* hex) {
   NSString* key =
       [NSString stringWithFormat:@"%@|%.3f", [self keyOfPoints], _glassLevel];
   if (![key isEqualToString:_glassTintKey]) {
-    NSColor* (^average)(BOOL) = ^NSColor*(BOOL dark) {
-      CGFloat r = 0, g = 0, b = 0;
-      for (NSColor* p in self->_points) {
-        CGFloat pr, pg, pb;
-        RGBOf([self adapted:p dark:dark], &pr, &pg, &pb);
-        r += pr;
-        g += pg;
-        b += pb;
-      }
-      const CGFloat n = self->_points.count;
-      return [NSColor colorWithSRGBRed:r / n
-                                 green:g / n
-                                  blue:b / n
-                                 alpha:[self glassTintAlpha]];
-    };
-    _glassTint = XNDynamicColor(average(NO), average(YES));
+    _glassTint = [XNSpaceBackgroundView glassTintForPoints:_points glassLevel:_glassLevel];
     _glassTintKey = key;
   }
   return _glassTint;
@@ -635,10 +656,10 @@ NSColor* XNColorFromHexString(NSString* hex) {
 }
 
 // Colours for the current points, adapted to the appearance.
-- (NSArray<NSColor*>*)adaptedPoints {
+- (NSArray<NSColor*>*)adaptedPoints:(NSArray<NSColor*>*)points {
   BOOL dark = XNIsDarkAppearance(self.effectiveAppearance);
   NSMutableArray<NSColor*>* c = [NSMutableArray array];
-  for (NSColor* p in _points) {
+  for (NSColor* p in points) {
     [c addObject:[self adapted:p dark:dark]];
   }
   return c;
@@ -646,6 +667,11 @@ NSColor* XNColorFromHexString(NSString* hex) {
 
 static void AnimateLayerValue(CALayer* layer, NSString* keyPath, id to,
                               NSTimeInterval duration) {
+  if (duration <= 0) {
+    [layer removeAnimationForKey:[@"xnColor:" stringByAppendingString:keyPath]];
+    [layer setValue:to forKeyPath:keyPath];
+    return;
+  }
   id from = [layer.presentationLayer valueForKeyPath:keyPath]
                 ?: [layer valueForKeyPath:keyPath];
   [layer setValue:to forKeyPath:keyPath];
@@ -664,7 +690,14 @@ static void AnimateLayerValue(CALayer* layer, NSString* keyPath, id to,
 // Same layer structure (point count, pattern): every colour layer animates
 // old -> new continuously (no cross-fade, no end-of-animation switch).
 - (void)interpolateColorLayersOver:(NSTimeInterval)duration {
-  NSArray<NSColor*>* c = [self adaptedPoints];
+  [self setColorLayersForPoints:_points duration:duration];
+}
+
+// Colour layers for |points| (same structure as built): animated over
+// |duration|, or set directly when it is 0.
+- (void)setColorLayersForPoints:(NSArray<NSColor*>*)points
+                       duration:(NSTimeInterval)duration {
+  NSArray<NSColor*>* c = [self adaptedPoints:points];
   NSArray<CALayer*>* subs = _colorLayer.sublayers;
   if (c.count == 1) {
     AnimateLayerValue(_colorLayer, @"backgroundColor", (id)c[0].CGColor, duration);
@@ -739,6 +772,43 @@ static void AnimateLayerValue(CALayer* layer, NSString* keyPath, id to,
       [_colorLayer addSublayer:g];
     }
   }
+}
+
+static NSColor* LerpSRGB(NSColor* a, NSColor* b, CGFloat t) {
+  NSColor* x = [a colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: a;
+  NSColor* y = [b colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: b;
+  return [NSColor colorWithSRGBRed:x.redComponent + (y.redComponent - x.redComponent) * t
+                             green:x.greenComponent + (y.greenComponent - x.greenComponent) * t
+                              blue:x.blueComponent + (y.blueComponent - x.blueComponent) * t
+                             alpha:x.alphaComponent + (y.alphaComponent - x.alphaComponent) * t];
+}
+
+- (BOOL)blendFromPoints:(NSArray<NSColor*>*)fa
+              patternID:(NSString*)pa
+                opacity:(CGFloat)oa
+               toPoints:(NSArray<NSColor*>*)fb
+              patternID:(NSString*)pb
+                opacity:(CGFloat)ob
+               progress:(CGFloat)p {
+  NSUInteger n = std::min<NSUInteger>(3, fa.count);
+  NSString* ida = [XNSpacePattern isValidPatternID:pa ?: @""] ? pa : XNPatternNone;
+  NSString* idb = [XNSpacePattern isValidPatternID:pb ?: @""] ? pb : XNPatternNone;
+  if (self.hidden || n == 0 || n != std::min<NSUInteger>(3, fb.count) ||
+      n != _builtPointCount || ![ida isEqual:idb] || ![ida isEqual:_builtPatternID]) {
+    return NO;
+  }
+  p = std::min<CGFloat>(1, std::max<CGFloat>(0, p));
+  NSMutableArray<NSColor*>* pts = [NSMutableArray array];
+  for (NSUInteger i = 0; i < n; ++i) {
+    [pts addObject:LerpSRGB(fa[i], fb[i], p)];
+  }
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [self.layer removeAnimationForKey:kXNSpaceCrossfadeKey];
+  [self setColorLayersForPoints:pts duration:0];
+  _patternLayer.opacity = (oa + (ob - oa) * p) * kMaxPatternAlpha;
+  [CATransaction commit];
+  return YES;
 }
 
 - (void)applyAnimated:(BOOL)animated {

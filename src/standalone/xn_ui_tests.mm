@@ -2528,6 +2528,121 @@ void TestSpaceColorInterpolation(void) {
   Dispose(c);
 }
 
+// Resolved sRGB lerp, independent of XNLerpColor.
+static NSColor* TestLerp(NSColor* a, NSColor* b, CGFloat t) {
+  __block NSColor *ra, *rb;
+  [NSApp.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    ra = [a colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    rb = [b colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  }];
+  return [NSColor colorWithSRGBRed:ra.redComponent + (rb.redComponent - ra.redComponent) * t
+                             green:ra.greenComponent + (rb.greenComponent - ra.greenComponent) * t
+                              blue:ra.blueComponent + (rb.blueComponent - ra.blueComponent) * t
+                             alpha:ra.alphaComponent + (rb.alphaComponent - ra.alphaComponent) * t];
+}
+
+void TestSpaceSwipeBlend(void) {
+  Note(@"scenario: space swipe drives the colour blend");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  [model addSpaceNamed:@"Second" emoji:@"🌊"];
+  XNSpace* second = model.currentSpace;
+  XNSpace* first = model.spaces[model.spaces.count - 2];  // Adjacent: a swipe reaches it.
+  [model setBackgroundPoints:@[ TC(0.9, 0.1, 0.1), TC(0.9, 0.5, 0.1), TC(0.9, 0.9, 0.1) ]
+                   patternID:@"dots"
+              patternOpacity:0.8
+                    forSpace:first];
+  [model setGlassLevel:0.75 panelBlur:0 forSpace:first];
+  [model setBackgroundPoints:@[ TC(0.1, 0.1, 0.9), TC(0.1, 0.5, 0.9), TC(0.1, 0.9, 0.9) ]
+                   patternID:@"dots"
+              patternOpacity:0.2
+                    forSpace:second];
+  [model setGlassLevel:0.25 panelBlur:0.5 forSpace:second];
+  Spin(0.5);
+  Layout(w);
+  XNSpaceBackgroundView* bg = c.spaceBackgroundView;
+  XNGlassView* glass = c.sidebar.glassView;
+  XNGlassView* tglass = c.toolbar.glassView;
+  auto base = [&] {
+    return LayerColor((__bridge CGColorRef)LayerValue(bg.colorLayer, @"backgroundColor"));
+  };
+  auto blob = [&] {
+    return LayerColor(
+        (__bridge CGColorRef)((NSArray*)LayerValue(bg.colorLayer.sublayers[0], @"colors"))[0]);
+  };
+  NSColor* newBase = base();
+  NSColor* newBlob = blob();
+  NSColor* newTint = glass.tintColor;
+  [model selectSpaceAtIndex:(NSInteger)[model.spaces indexOfObject:first]];
+  Spin(0.6);
+  NSColor* oldBase = base();
+  NSColor* oldBlob = blob();
+  NSColor* oldTint = glass.tintColor;
+  Check(!c.sidebar.spaceSwipeActive && model.currentSpace == first &&
+            ColorDistance(oldBase, newBase) > 0.3 && ColorDistance(oldBase, newBase) < 100,
+        @"fixture: first space shown, colours differ");
+  XNSidebarView* sb = c.sidebar;
+  [sb testSwipeToRaw:-100000];
+  CGFloat pitch = fabs(sb.spaceSwipeOffset);
+  Check(pitch > 100, @"swipe pitch known");
+  for (NSNumber* pn in @[ @0.25, @0.5, @0.75 ]) {
+    CGFloat p = pn.doubleValue;
+    [sb testSwipeToRaw:-pitch * p];
+    Spin(0.02);
+    NSString* tag = [NSString stringWithFormat:@"p=%.2f", p];
+    Check(ColorDistance(base(), TestLerp(oldBase, newBase, p)) < 0.02,
+          [tag stringByAppendingString:@": background base = lerp(old, new, p)"]);
+    Check(ColorDistance(blob(), TestLerp(oldBlob, newBlob, p)) < 0.02,
+          [tag stringByAppendingString:@": background gradient colour = lerp"]);
+    Check(ColorDistance(glass.tintColor, TestLerp(oldTint, newTint, p)) < 0.01 &&
+              ColorDistance(tglass.tintColor, TestLerp(oldTint, newTint, p)) < 0.01,
+          [tag stringByAppendingString:@": sidebar and strip glass tint = lerp"]);
+    Check(fabs(glass.strength - (0.75 + (0.25 - 0.75) * p)) < 0.01 &&
+              fabs(glass.blur - 0.5 * p) < 0.01 && fabs(tglass.blur - 0.5 * p) < 0.01,
+          [tag stringByAppendingString:@": glass strength and blur = lerp"]);
+    Check(fabs(bg.patternLayer.opacity - (0.8 + (0.2 - 0.8) * p) * 0.34) < 0.01,
+          [tag stringByAppendingString:@": pattern opacity = lerp"]);
+    Check(!glass.tintAnimating, @"no post-hoc animation while swiping");
+  }
+  // Swiping back blends back.
+  [sb testSwipeToRaw:-pitch * 0.25];
+  Check(ColorDistance(glass.tintColor, TestLerp(oldTint, newTint, 0.25)) < 0.01,
+        @"swipe back to 0.25: tint blends back");
+  // Cancel: back to ~0 and release returns exactly to the old colours.
+  [sb testSwipeToRaw:-1];
+  [sb testReleaseSwipe];
+  Spin(0.8);
+  Check(model.currentSpace == first && !sb.spaceSwipeAnimating &&
+            ColorDistance(base(), oldBase) < 0.001 &&
+            ColorDistance(blob(), oldBlob) < 0.001 &&
+            ColorDistance(glass.tintColor, oldTint) < 0.001 &&
+            fabs(glass.strength - 0.75) < 0.001 && glass.blur == 0 &&
+            fabs(bg.patternLayer.opacity - 0.8 * 0.34) < 0.001,
+        @"cancel: exactly the old space's colours");
+  // Release past the dead zone settles on the new space, ends exactly there,
+  // blending live (no jump at the end).
+  [sb testSwipeToRaw:-pitch * 0.5];
+  [sb testReleaseSwipe];
+  CGFloat last = 0;
+  BOOL monotonic = YES;
+  for (int i = 0; i < 12 && sb.spaceSwipeAnimating; ++i) {
+    Spin(0.03);
+    CGFloat d = ColorDistance(glass.tintColor, oldTint);
+    if (d + 1e-4 < last) monotonic = NO;
+    last = d;
+  }
+  Check(monotonic, @"settle: the blend keeps moving toward the new space");
+  Spin(0.8);
+  Check(model.currentSpace == second && !glass.tintAnimating &&
+            ColorDistance(base(), newBase) < 0.001 &&
+            ColorDistance(blob(), newBlob) < 0.001 &&
+            ColorDistance(glass.tintColor, newTint) < 0.001 &&
+            fabs(glass.strength - 0.25) < 0.001 && fabs(glass.blur - 0.5) < 0.001,
+        @"release: settles exactly on the new space's colours");
+  Dispose(c);
+}
+
 void TestSidebarBackgroundFade(void) {
   Note(@"scenario: sidebar fades against the window background");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
@@ -6261,6 +6376,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPeekKeepOpenZone);
   XN_RUN(TestSidebarBackgroundFade);
   XN_RUN(TestSpaceColorInterpolation);
+  XN_RUN(TestSpaceSwipeBlend);
   XN_RUN(TestSpaceSwipe);
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragSpaces);

@@ -1888,6 +1888,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   NSInteger _animCommit;  // Space to select when done; -1 = spring back.
   CFTimeInterval _animLast;
   BOOL _committing;
+  BOOL _suppressSwipeProgress;
   CFTimeInterval _mouseLockUntil;  // Debounce for horizontal mouse scrolls.
 
   // Tab drag-to-reorder.
@@ -2666,6 +2667,21 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   [_switcher setSwipeFrom:cur
                        to:_neighbourPage ? _neighbourIndex : cur
                  fraction:_neighbourPage ? fabs(disp) / pitch : 0];
+  if (_onSpaceSwipeProgress && !_suppressSwipeProgress) {
+    _onSpaceSwipeProgress(cur, _neighbourPage ? _neighbourIndex : cur,
+                          _neighbourPage ? MIN(1, fabs(disp) / pitch) : 0);
+  }
+}
+
+- (void)testSwipeToRaw:(CGFloat)raw {
+  _gestureActive = YES;
+  _axis = 1;
+  _swipeRaw = raw;
+  [self xn_trackRaw:nil];
+}
+
+- (void)testReleaseSwipe {
+  [self xn_releaseGesture];
 }
 
 - (void)xn_stopTimer {
@@ -2927,7 +2943,14 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   _committing = YES;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
+  if (commit >= 0 && _onSpaceSwipeProgress) {
+    // Land the colour blend exactly on the new space before the model
+    // changes (the reset below must not blend back to the old one).
+    _onSpaceSwipeProgress(_model.currentSpaceIndex, commit, 1);
+  }
+  _suppressSwipeProgress = commit >= 0;
   [self xn_setDisplayOffset:0 neighbour:-1];
+  _suppressSwipeProgress = NO;
   _pageHost.blocksHits = NO;
   if (commit >= 0) {
     [_model selectSpaceAtIndex:commit];

@@ -110,6 +110,16 @@ extern const CGFloat kXNSidebarWidth;  // 248
 // soft edge fade (a CAGradientLayer mask), edge fade active only while paging.
 @property(nonatomic, readonly) NSView* spacePageClipView;
 @property(nonatomic, readonly) BOOL spacePageEdgeFadeActive;
+// Called every frame of a space swipe / slide (gesture, spring, click or key
+// switch) with the current space, the neighbour being revealed (== from when
+// none) and the progress |offset| / pitch in [0, 1]. A committed switch ends
+// with progress 1 toward the new space before the model changes.
+@property(nonatomic, copy, nullable)
+    void (^onSpaceSwipeProgress)(NSInteger from, NSInteger to, CGFloat progress);
+// Test hooks: track a raw swipe distance as a gesture would (positive moves
+// toward the previous space), and release it.
+- (void)testSwipeToRaw:(CGFloat)raw;
+- (void)testReleaseSwipe;
 @property(nonatomic, readonly) BOOL spaceSwipeActive;     // Tracking a gesture.
 @property(nonatomic, readonly) BOOL spaceSwipeAnimating;  // Spring running.
 // Offers a scroll-wheel event to the swipe recogniser; YES = consumed (a

@@ -68,6 +68,22 @@ static const NSTimeInterval kXNSpaceCrossfadeDuration = 0.25;
         patternID:(NSString*)patternID
    patternOpacity:(CGFloat)opacity
          animated:(BOOL)animated;
+// Space-swipe blend: shows lerp(from, to, progress) in place, no animation
+// (the caller drives |progress| 0...1 every frame). Only when both specs have
+// the layer structure currently built (same point count, same pattern id, a
+// background shown); returns NO and changes nothing otherwise. progress 0
+// shows |from| exactly. The next setPoints: re-applies the real values.
+- (BOOL)blendFromPoints:(NSArray<NSColor*>*)fromPoints
+              patternID:(NSString*)fromPattern
+                opacity:(CGFloat)fromOpacity
+               toPoints:(NSArray<NSColor*>*)toPoints
+              patternID:(NSString*)toPattern
+                opacity:(CGFloat)toOpacity
+               progress:(CGFloat)progress;
+// The glass tint for |points| at |level| (what -glassTintColor returns for a
+// view showing them), without needing a view.
++ (nullable NSColor*)glassTintForPoints:(NSArray<NSColor*>*)points
+                             glassLevel:(CGFloat)level;
 // Layers, for tests.
 @property(nonatomic, readonly) CALayer* colorLayer;    // Flat / gradient host.
 @property(nonatomic, readonly) CALayer* patternLayer;  // Nil-contents when none.

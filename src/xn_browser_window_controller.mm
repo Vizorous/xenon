@@ -491,6 +491,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNPeekHotZoneView* _topHotZone;
   XNBoxView* _tint;
   XNSpaceBackgroundView* _spaceBackground;
+  XNSpaceBackgroundView* _blendOverlay;  // Swipe blend: the neighbour's background.
+  BOOL _blendActive;  // A swipe blend is showing (progress > 0).
   NSString* _spaceBackgroundSpace;  // Space the background was last shown for.
   XNBackdropWashView* _wash;
   // Model notifications are merged into one reload per run-loop pass (see
@@ -879,6 +881,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _sidebar.onCustomizeSpace = ^{
     [weakSelf customizeCurrentSpace];
   };
+  _sidebar.onSpaceSwipeProgress = ^(NSInteger from, NSInteger to, CGFloat progress) {
+    [weakSelf blendSpaceFrom:from to:to progress:progress];
+  };
   _sidebar.onToggleSidebar = ^{
     [weakSelf toggleSidebar:nil];
   };
@@ -1050,10 +1055,16 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   NSString* spaceKey = [NSString stringWithFormat:@"%p", space];
   BOOL spaceChanged = ![spaceKey isEqualToString:_spaceBackgroundSpace];
   _spaceBackgroundSpace = spaceKey;
+  // A swipe / slide already blended the colours up to the new space (progress
+  // 1): land on the real values without a second animation.
+  BOOL blended = _blendActive;
+  if (blended) {
+    [self endSpaceBlend];
+  }
   [_spaceBackground setPoints:show ? space.backgroundPoints : @[]
                     patternID:show ? space.patternID : @"none"
                patternOpacity:show ? space.patternOpacity : 0
-                     animated:spaceChanged];
+                     animated:spaceChanged && !blended];
   _spaceBackground.glassLevel = show ? space.glassLevel : 0.75;
   if (!self.privateWindow) {
     _tint.hidden = _spaceBackground.hasBackground;
@@ -1064,17 +1075,134 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     // plain glass over the wash.
     // Blur slider: backdrop blur under the glass (page and background).
     CGFloat blur = show ? space.panelBlur : 0;
-    // Glass slider: crossfade from Clear (0) to Regular (1) glass. On a space
-    // / profile switch tint, strength and blur interpolate old -> new over
-    // the background's own cross-fade, in step with it, never snapping.
-    const NSTimeInterval d =
-        (spaceChanged && self.window.visible) ? kXNSpaceCrossfadeDuration : 0;
+    // Direct switches (no slide: a model change, or no window yet) still blend
+    // over the cross-fade duration; a slide blends live from its progress.
+    const NSTimeInterval d = (spaceChanged && !blended && self.window.visible)
+                                 ? kXNSpaceCrossfadeDuration
+                                 : 0;
     for (XNGlassView* glass in @[ _sidebar.glassView, _toolbar.glassView ]) {
       [glass animateTintColor:_spaceBackground.glassTintColor
                      strength:_spaceBackground.glassLevel
                          blur:blur
                      duration:d];
     }
+  }
+}
+
+#pragma mark Space swipe blend
+
+// The visuals of space |index| as the chrome shows them.
+- (void)visualsOfSpaceAtIndex:(NSInteger)index
+                       points:(NSArray<NSColor*>**)points
+                      pattern:(NSString**)pattern
+                      opacity:(CGFloat*)opacity
+                        level:(CGFloat*)level
+                         blur:(CGFloat*)blur {
+  XNSpace* space = (index >= 0 && index < (NSInteger)_model.spaces.count)
+                       ? _model.spaces[index]
+                       : nil;
+  BOOL show = space && !self.privateWindow;
+  *points = show ? space.backgroundPoints : @[];
+  *pattern = show ? space.patternID : @"none";
+  *opacity = show ? space.patternOpacity : 0;
+  *level = show ? space.glassLevel : 0.75;
+  *blur = show ? space.panelBlur : 0;
+}
+
+- (void)endSpaceBlend {
+  _blendActive = NO;
+  _spaceBackground.alphaValue = 1;
+  _blendOverlay.hidden = YES;
+  _blendOverlay.alphaValue = 1;
+}
+
+// Drives the chrome colours from the swipe progress: glass tint, strength and
+// blur of the sidebar and the strip, and the background (in-place lerp when
+// both spaces share a layer structure, else a cross-fade of two backgrounds
+// by |progress|). progress 0 puts the current space's exact values back.
+- (void)blendSpaceFrom:(NSInteger)from to:(NSInteger)to progress:(CGFloat)progress {
+  if (self.privateWindow || from == to || from < 0 || to < 0 || progress <= 0 ||
+      from >= (NSInteger)_model.spaces.count || to >= (NSInteger)_model.spaces.count) {
+    if (_blendActive) {
+      [self endSpaceBlend];
+      // Back on the current space exactly (cancel / rubber-band / settle).
+      [self restoreCurrentSpaceVisuals];
+    }
+    return;
+  }
+  progress = MIN(1, progress);
+  _blendActive = YES;
+  NSArray<NSColor*>*ptsA, *ptsB;
+  NSString *patA, *patB;
+  CGFloat opA, opB, lvA, lvB, blA, blB;
+  [self visualsOfSpaceAtIndex:from points:&ptsA pattern:&patA opacity:&opA level:&lvA blur:&blA];
+  [self visualsOfSpaceAtIndex:to points:&ptsB pattern:&patB opacity:&opB level:&lvB blur:&blB];
+  // Glass: tint (shaped by each space's level), strength, blur.
+  NSAppearance* appearance = self.window.effectiveAppearance ?: NSApp.effectiveAppearance;
+  NSColor* tintA = [XNSpaceBackgroundView glassTintForPoints:ptsA glassLevel:lvA];
+  NSColor* tintB = [XNSpaceBackgroundView glassTintForPoints:ptsB glassLevel:lvB];
+  NSColor* tint = XNLerpColor(tintA, tintB, progress, appearance);
+  CGFloat strength = lvA + (lvB - lvA) * progress;
+  CGFloat blur = blA + (blB - blA) * progress;
+  for (XNGlassView* glass in @[ _sidebar.glassView, _toolbar.glassView ]) {
+    [glass animateTintColor:tint strength:strength blur:blur duration:0];
+  }
+  // Background.
+  const BOOL fromHas = ptsA.count > 0, toHas = ptsB.count > 0;
+  _tint.hidden = fromHas && toHas;
+  _wash.hidden = fromHas && toHas;
+  if ([_spaceBackground blendFromPoints:ptsA
+                              patternID:patA
+                                opacity:opA
+                               toPoints:ptsB
+                              patternID:patB
+                                opacity:opB
+                               progress:progress]) {
+    _blendOverlay.hidden = YES;
+    _spaceBackground.alphaValue = 1;
+    return;
+  }
+  // Different structure: the neighbour's background fades in over the
+  // current one by progress (or the current one fades out over the wash).
+  if (!_blendOverlay) {
+    _blendOverlay = [[XNSpaceBackgroundView alloc] init];
+    [_spaceBackground.superview addSubview:_blendOverlay
+                                positioned:NSWindowAbove
+                                relativeTo:_spaceBackground];
+    XNPinEdges(_blendOverlay, _spaceBackground.superview, NSEdgeInsetsZero);
+  }
+  [_blendOverlay setPoints:ptsB patternID:patB patternOpacity:opB animated:NO];
+  _blendOverlay.glassLevel = lvB;
+  _blendOverlay.alphaValue = toHas ? progress : 1;
+  _spaceBackground.alphaValue = toHas ? 1 : 1 - progress;
+}
+
+// The current space's own values, no animation.
+- (void)restoreCurrentSpaceVisuals {
+  XNSpace* space = _model.currentSpace;
+  BOOL show = space && !self.privateWindow;
+  NSArray<NSColor*>* pts = show ? space.backgroundPoints : @[];
+  // The blend wrote the layer colours in place; progress 0 puts them back
+  // exactly (the setPoints below skips an unchanged key).
+  [_spaceBackground blendFromPoints:pts
+                          patternID:show ? space.patternID : @"none"
+                            opacity:show ? space.patternOpacity : 0
+                           toPoints:pts
+                          patternID:show ? space.patternID : @"none"
+                            opacity:show ? space.patternOpacity : 0
+                           progress:0];
+  [_spaceBackground setPoints:pts
+                    patternID:show ? space.patternID : @"none"
+               patternOpacity:show ? space.patternOpacity : 0
+                     animated:NO];
+  _spaceBackground.glassLevel = show ? space.glassLevel : 0.75;
+  _tint.hidden = _spaceBackground.hasBackground;
+  _wash.hidden = _spaceBackground.hasBackground;
+  for (XNGlassView* glass in @[ _sidebar.glassView, _toolbar.glassView ]) {
+    [glass animateTintColor:_spaceBackground.glassTintColor
+                   strength:_spaceBackground.glassLevel
+                       blur:show ? space.panelBlur : 0
+                   duration:0];
   }
 }
 

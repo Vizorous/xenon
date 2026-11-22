@@ -582,6 +582,27 @@ static NSPoint gTestPointer = {NAN, NAN};
   }
 }
 
+static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4]);
+
+NSColor* XNLerpColor(NSColor* a, NSColor* b, CGFloat t, NSAppearance* appearance) {
+  if (!a && !b) {
+    return nil;
+  }
+  CGFloat from[4], to[4];
+  ResolvedRGBA(a, appearance, from);
+  ResolvedRGBA(b, appearance, to);
+  if (!a) {
+    from[0] = to[0]; from[1] = to[1]; from[2] = to[2];
+  }
+  if (!b) {
+    to[0] = from[0]; to[1] = from[1]; to[2] = from[2];
+  }
+  return [NSColor colorWithSRGBRed:from[0] + (to[0] - from[0]) * t
+                             green:from[1] + (to[1] - from[1]) * t
+                              blue:from[2] + (to[2] - from[2]) * t
+                             alpha:from[3] + (to[3] - from[3]) * t];
+}
+
 - (BOOL)tintAnimating {
   return _tintTimer != nil;
 }

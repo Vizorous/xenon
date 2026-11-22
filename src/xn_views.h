@@ -114,6 +114,12 @@ typedef NS_ENUM(NSInteger, XNPressStyle) {
 @property(nonatomic, readonly) BOOL tintAnimating;
 @end
 
+// lerp(a, b, t) in sRGB RGBA, resolved under |appearance| (dynamic colours
+// are fine). A nil colour is the other one at alpha 0 (no hue shift); both
+// nil gives nil.
+NSColor* _Nullable XNLerpColor(NSColor* _Nullable a, NSColor* _Nullable b,
+                               CGFloat t, NSAppearance* appearance);
+
 // YES when real Liquid Glass (NSGlassEffectView) is available (macOS 26+).
 BOOL XNLiquidGlassAvailable(void);
 
