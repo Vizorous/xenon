@@ -1,7 +1,5 @@
-Index: src/chrome/browser/ui/BUILD.gn
-===================================================================
---- src.orig/chrome/browser/ui/BUILD.gn	2026-11-12 01:46:32.916665000 -0500
-+++ src/chrome/browser/ui/BUILD.gn	2026-11-12 01:46:33.906639307 -0500
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
 @@ -678,6 +678,7 @@
      sources = [ "browser_command_controller.cc" ]
      public_deps = [ ":browser_command_controller" ]
@@ -10,10 +8,16 @@ Index: src/chrome/browser/ui/BUILD.gn
        ":accelerator_table",
        ":browser_actions",
        ":browser_commands",
-Index: src/chrome/browser/ui/browser_command_controller.cc
-===================================================================
---- src.orig/chrome/browser/ui/browser_command_controller.cc	2026-11-12 01:46:32.916754000 -0500
-+++ src/chrome/browser/ui/browser_command_controller.cc	2026-11-12 01:46:33.907785898 -0500
+@@ -1043,6 +1044,7 @@
+   public = [ "browser_ui_prefs.h" ]
+   sources = [ "browser_ui_prefs.cc" ]
+   deps = [
++    "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+     "//chrome/browser/profiles:profile",
+     "//chrome/browser/ui:ui_features",
+     "//chrome/browser/upgrade_detector",
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -205,6 +205,12 @@
  #include "chrome/browser/ui/signin/signin_view_controller.h"
  #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
@@ -42,10 +46,8 @@ Index: src/chrome/browser/ui/browser_command_controller.cc
    // The order of commands in this switch statement must match the function
    // declaration order in browser.h!
    switch (id) {
-Index: src/chrome/browser/ui/views/frame/BUILD.gn
-===================================================================
---- src.orig/chrome/browser/ui/views/frame/BUILD.gn	2026-11-12 01:46:32.916811000 -0500
-+++ src/chrome/browser/ui/views/frame/BUILD.gn	2026-11-12 02:54:55.984835823 -0500
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -773,6 +773,7 @@
      "//chrome/browser:browser_public_dependencies",
    ]
@@ -70,10 +72,8 @@ Index: src/chrome/browser/ui/views/frame/BUILD.gn
      ":browser_view_header",
      ":contents_container_view",
      ":contents_separator",
-Index: src/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
-===================================================================
---- src.orig/chrome/browser/ui/views/frame/layout/browser_view_layout.cc	2026-11-12 01:46:32.916956000 -0500
-+++ src/chrome/browser/ui/views/frame/layout/browser_view_layout.cc	2026-11-12 01:46:33.909260326 -0500
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
 @@ -24,6 +24,12 @@
  #include "ui/views/widget/widget.h"
  #include "ui/views/widget/widget_observer.h"
@@ -101,10 +101,8 @@ Index: src/chrome/browser/ui/views/frame/layout/browser_view_layout.cc
          return std::make_unique<BrowserViewTabbedLayoutImpl>(
              std::move(delegate), std::move(views));
        case BrowserWindowInterface::Type::TYPE_APP:
-Index: src/chrome/browser/ui/views/frame/multi_contents_view.cc
-===================================================================
---- src.orig/chrome/browser/ui/views/frame/multi_contents_view.cc	2026-11-12 01:46:32.916884000 -0500
-+++ src/chrome/browser/ui/views/frame/multi_contents_view.cc	2026-11-12 01:46:33.909941497 -0500
+--- a/chrome/browser/ui/views/frame/multi_contents_view.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
 @@ -56,6 +56,12 @@
  #include "chrome/browser/ui/fullscreen_util_mac.h"
  #endif
@@ -132,10 +130,8 @@ Index: src/chrome/browser/ui/views/frame/multi_contents_view.cc
  #if BUILDFLAG(IS_MAC)
    const bool is_fullscreen =
        fullscreen_utils::IsInContentFullscreen(browser_view_->browser());
-Index: src/chrome/browser/sessions/BUILD.gn
-===================================================================
---- src.orig/chrome/browser/sessions/BUILD.gn	2026-11-12 01:46:32.917025000 -0500
-+++ src/chrome/browser/sessions/BUILD.gn	2026-11-12 01:46:33.910422126 -0500
+--- a/chrome/browser/sessions/BUILD.gn
++++ b/chrome/browser/sessions/BUILD.gn
 @@ -138,6 +138,7 @@
      ]
  
@@ -144,10 +140,8 @@ Index: src/chrome/browser/sessions/BUILD.gn
        "//chrome/browser:after_startup_task_utils",
        "//chrome/browser/content_settings:content_settings_factory",
        "//chrome/browser/devtools",
-Index: src/chrome/browser/sessions/session_service.cc
-===================================================================
---- src.orig/chrome/browser/sessions/session_service.cc	2026-11-12 01:46:32.917087000 -0500
-+++ src/chrome/browser/sessions/session_service.cc	2026-11-12 01:46:33.911035630 -0500
+--- a/chrome/browser/sessions/session_service.cc
++++ b/chrome/browser/sessions/session_service.cc
 @@ -43,6 +43,10 @@
  #include "chrome/browser/ui/browser_window.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -173,10 +167,8 @@ Index: src/chrome/browser/sessions/session_service.cc
    // TYPE_APP and TYPE_APP_POPUP are handled by app_session_service.
    return IsRelevantWindowType(window_type);
  }
-Index: src/chrome/browser/ui/views/BUILD.gn
-===================================================================
---- src.orig/chrome/browser/ui/views/BUILD.gn	2026-11-12 02:20:28.792892212 -0500
-+++ src/chrome/browser/ui/views/BUILD.gn	2026-11-12 02:20:28.892798815 -0500
+--- a/chrome/browser/ui/views/BUILD.gn
++++ b/chrome/browser/ui/views/BUILD.gn
 @@ -100,6 +100,7 @@
      "//chrome/browser:browser_public_dependencies",
    ]
@@ -185,10 +177,8 @@ Index: src/chrome/browser/ui/views/BUILD.gn
      "//base",
      "//build:buildflag_header_h",
      "//chrome/browser/ui:browser_element_identifiers",
-Index: src/chrome/browser/ui/views/bubble_anchor_util_views.cc
-===================================================================
---- src.orig/chrome/browser/ui/views/bubble_anchor_util_views.cc	2026-11-02 18:22:33.000000000 -0500
-+++ src/chrome/browser/ui/views/bubble_anchor_util_views.cc	2026-11-12 01:51:11.357617450 -0500
+--- a/chrome/browser/ui/views/bubble_anchor_util_views.cc
++++ b/chrome/browser/ui/views/bubble_anchor_util_views.cc
 @@ -28,6 +28,12 @@
  #include "ui/views/bubble/bubble_border.h"
  #include "ui/views/interaction/element_tracker_views.h"
@@ -221,10 +211,8 @@ Index: src/chrome/browser/ui/views/bubble_anchor_util_views.cc
    BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
    auto* location_bar_view =
        browser_view ? browser_view->GetLocationBarView() : nullptr;
-Index: src/chrome/browser/ui/views/extensions/BUILD.gn
-===================================================================
---- src.orig/chrome/browser/ui/views/extensions/BUILD.gn	2026-11-12 02:20:29.044276232 -0500
-+++ src/chrome/browser/ui/views/extensions/BUILD.gn	2026-11-12 02:20:29.127108745 -0500
+--- a/chrome/browser/ui/views/extensions/BUILD.gn
++++ b/chrome/browser/ui/views/extensions/BUILD.gn
 @@ -910,6 +910,7 @@
    public = [ "extensions_toolbar_desktop.h" ]
    sources = [ "extensions_toolbar_desktop.cc" ]
@@ -233,10 +221,8 @@ Index: src/chrome/browser/ui/views/extensions/BUILD.gn
      ":extensions_container_views",
      ":extensions_request_access_button",
      "//base",
-Index: src/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
-===================================================================
---- src.orig/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc	2026-11-08 06:52:46.007252793 -0500
-+++ src/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc	2026-11-12 01:51:11.358381206 -0500
+--- a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
++++ b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
 @@ -71,6 +71,12 @@
  #include "ui/views/widget/widget.h"
  #include "ui/views/widget/widget_observer.h"
@@ -265,10 +251,8 @@ Index: src/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
    ToolbarActionView* view = GetViewForId(action_id);
    return view ? view->GetReferenceButtonForPopup()
                : GetExtensionsButtonAnchor();
-Index: src/chrome/browser/ui/views/location_bar/BUILD.gn
-===================================================================
---- src.orig/chrome/browser/ui/views/location_bar/BUILD.gn	2026-11-12 02:20:28.927747125 -0500
-+++ src/chrome/browser/ui/views/location_bar/BUILD.gn	2026-11-12 02:20:29.008055744 -0500
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
 @@ -71,6 +71,7 @@
    sources = []
    public = []
@@ -277,10 +261,8 @@ Index: src/chrome/browser/ui/views/location_bar/BUILD.gn
      ":icon_label_bubble",
      ":location_bar",
      "//chrome/browser:defaults",
-Index: src/chrome/browser/ui/views/location_bar/zoom_bubble_manager_views.cc
-===================================================================
---- src.orig/chrome/browser/ui/views/location_bar/zoom_bubble_manager_views.cc	2026-11-02 18:22:33.000000000 -0500
-+++ src/chrome/browser/ui/views/location_bar/zoom_bubble_manager_views.cc	2026-11-12 01:51:11.357961369 -0500
+--- a/chrome/browser/ui/views/location_bar/zoom_bubble_manager_views.cc
++++ b/chrome/browser/ui/views/location_bar/zoom_bubble_manager_views.cc
 @@ -18,6 +18,12 @@
  #include "chrome/browser/ui/fullscreen_util_mac.h"
  #endif
@@ -308,10 +290,8 @@ Index: src/chrome/browser/ui/views/location_bar/zoom_bubble_manager_views.cc
    auto* immersive_mode_controller =
        ImmersiveModeController::From(browser_view_->browser());
  
-Index: src/chrome/browser/ui/views/frame/browser_view.cc
-===================================================================
---- src.orig/chrome/browser/ui/views/frame/browser_view.cc	2026-11-08 06:53:06.993017591 -0500
-+++ src/chrome/browser/ui/views/frame/browser_view.cc	2026-11-12 02:54:55.984653072 -0500
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -166,6 +166,12 @@
  #include "chrome/browser/ui/views/eye_dropper/eye_dropper.h"
  #include "chrome/browser/ui/views/find_bar_host.h"
@@ -339,10 +319,8 @@ Index: src/chrome/browser/ui/views/frame/browser_view.cc
    return std::make_unique<FindBarHost>(FindBarOwner::From(browser_.get()));
  }
  
-Index: src/chrome/browser/ui/views/permissions/BUILD.gn
-===================================================================
---- src.orig/chrome/browser/ui/views/permissions/BUILD.gn	2026-11-02 18:22:33.000000000 -0500
-+++ src/chrome/browser/ui/views/permissions/BUILD.gn	2026-11-12 02:54:55.986026500 -0500
+--- a/chrome/browser/ui/views/permissions/BUILD.gn
++++ b/chrome/browser/ui/views/permissions/BUILD.gn
 @@ -118,6 +118,7 @@
      ]
  
@@ -351,10 +329,8 @@ Index: src/chrome/browser/ui/views/permissions/BUILD.gn
        ":permissions",
        "//chrome/app/vector_icons",
        "//chrome/browser:primitives",
-Index: src/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
-===================================================================
---- src.orig/chrome/browser/ui/views/permissions/permission_prompt_factory.cc	2026-11-02 18:22:33.000000000 -0500
-+++ src/chrome/browser/ui/views/permissions/permission_prompt_factory.cc	2026-11-12 02:54:55.985410536 -0500
+--- a/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
++++ b/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
 @@ -39,6 +39,12 @@
  #include "third_party/blink/public/common/features_generated.h"
  #include "url/origin.h"
@@ -383,3 +359,530 @@ Index: src/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
    if (delegate->ShouldDropCurrentRequestIfCannotShowQuietly() &&
        IsFullScreenMode(web_contents)) {
      return nullptr;
+--- a/chrome/app/settings_strings.grdp
++++ b/chrome/app/settings_strings.grdp
+@@ -277,6 +277,42 @@
+     <message name="IDS_SETTINGS_SHOW_ZOOM_INDICATOR" desc="Label for the checkbox which shows the current page zoom percentage in the address bar.">
+       Show the zoom indicator in the address bar
+     </message>
++    <message name="IDS_SETTINGS_XENON" desc="Title of the settings card for the Xenon browser UI.">
++      Xenon
++    </message>
++    <message name="IDS_SETTINGS_XENON_SHOW_SIDEBAR" desc="Label of the toggle that docks the Xenon sidebar.">
++      Show the sidebar
++    </message>
++    <message name="IDS_SETTINGS_XENON_SHOW_SIDEBAR_DESCRIPTION" desc="Description of the show sidebar toggle.">
++      When off, the sidebar is hidden and the page uses the full window.
++    </message>
++    <message name="IDS_SETTINGS_XENON_SIDEBAR_PEEK" desc="Label of the toggle for hover-to-peek.">
++      Peek at the sidebar on hover
++    </message>
++    <message name="IDS_SETTINGS_XENON_SIDEBAR_PEEK_DESCRIPTION" desc="Description of the peek toggle.">
++      While the sidebar is hidden, move the pointer to the left edge of the window to slide it in.
++    </message>
++    <message name="IDS_SETTINGS_XENON_ARCHIVE_AFTER" desc="Label of the dropdown that sets when idle tabs are archived.">
++      Archive inactive tabs after
++    </message>
++    <message name="IDS_SETTINGS_XENON_ARCHIVE_AFTER_DESCRIPTION" desc="Description of the archive dropdown.">
++      Pinned tabs and favorites are never archived. Archived tabs are listed under Recently Archived.
++    </message>
++    <message name="IDS_SETTINGS_XENON_ARCHIVE_12_HOURS" desc="Archive after 12 hours.">
++      12 hours
++    </message>
++    <message name="IDS_SETTINGS_XENON_ARCHIVE_24_HOURS" desc="Archive after 24 hours.">
++      24 hours
++    </message>
++    <message name="IDS_SETTINGS_XENON_ARCHIVE_7_DAYS" desc="Archive after 7 days.">
++      7 days
++    </message>
++    <message name="IDS_SETTINGS_XENON_ARCHIVE_30_DAYS" desc="Archive after 30 days.">
++      30 days
++    </message>
++    <message name="IDS_SETTINGS_XENON_ARCHIVE_NEVER" desc="Never archive tabs.">
++      Never
++    </message>
+     <message name="IDS_SETTINGS_ROUNDED_FRAME" desc="Label for the toggle which enables or disables a rounded frame around web contents.">
+       Show a rounded frame around web contents
+     </message>
+--- a/chrome/browser/extensions/BUILD.gn
++++ b/chrome/browser/extensions/BUILD.gn
+@@ -492,6 +492,7 @@
+     "//chrome/browser/ui/toolbar",
+   ]
+   deps = [
++    "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+     "//base",
+     "//chrome/app:command_ids",
+     "//chrome/app/theme:chrome_unscaled_resources",
+--- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
++++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
+@@ -37,6 +37,11 @@
+ #include "chrome/browser/ui/toolbar/toolbar_pref_names.h"
+ #include "chrome/common/extensions/api/settings_private.h"
+ #include "chrome/common/pref_names.h"
++// Xenon: the xenon.* settings prefs.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
++#endif
+ #include "components/autofill/core/common/autofill_prefs.h"
+ #include "components/bookmarks/common/bookmark_pref_names.h"
+ #include "components/browsing_data/core/pref_names.h"
+@@ -231,6 +236,16 @@
+       settings_api::PrefType::kBoolean;
+   (*s_allowlist)[::prefs::kHeliumShowProgressBar] =
+       settings_api::PrefType::kBoolean;
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: the "Xenon" card of the Appearance page.
++  (*s_allowlist)[xenon::xprefs::kArchiveAfterSeconds] =
++      settings_api::PrefType::kNumber;
++  (*s_allowlist)[xenon::xprefs::kSidebarVisible] =
++      settings_api::PrefType::kBoolean;
++  (*s_allowlist)[xenon::xprefs::kSidebarPeek] = settings_api::PrefType::kBoolean;
++  (*s_allowlist)[::prefs::kBrowserColorScheme] =
++      settings_api::PrefType::kNumber;
++#endif
+   (*s_allowlist)[::prefs::kHeliumZenMode] = settings_api::PrefType::kBoolean;
+   (*s_allowlist)[::prefs::kHeliumZenModeSidebarPinned] =
+       settings_api::PrefType::kBoolean;
+--- a/chrome/browser/resources/settings/BUILD.gn
++++ b/chrome/browser/resources/settings/BUILD.gn
+@@ -205,6 +205,8 @@
+     "appearance_page/appearance_layout_page.html.ts",
+     "appearance_page/appearance_layout_page.ts",
+     "appearance_page/appearance_page.html.ts",
++    "appearance_page/appearance_xenon_page.html.ts",
++    "appearance_page/appearance_xenon_page.ts",
+     "appearance_page/appearance_page.ts",
+     "appearance_page/appearance_page_index.html.ts",
+     "appearance_page/appearance_page_index.ts",
+@@ -596,6 +598,7 @@
+     "appearance_page/appearance_fonts_page.css",
+     "appearance_page/appearance_layout_page.css",
+     "appearance_page/appearance_page.css",
++    "appearance_page/appearance_xenon_page.css",
+     "appearance_page/appearance_page_index.css",
+     "appearance_page/home_url_input.css",
+     "autofill_page/account_card.css",
+--- a/chrome/browser/resources/settings/appearance_page/appearance_behavior_page.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_behavior_page.ts
+@@ -7,6 +7,8 @@
+ 
+ import {PolymerElement} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
+ 
++import {loadTimeData} from '../i18n_setup.js';
++
+ import {getTemplate} from './appearance_behavior_page.html.js';
+ 
+ export class AppearanceBehaviorPageElement extends PolymerElement {
+@@ -17,6 +19,24 @@
+   static get template() {
+     return getTemplate();
+   }
++
++  // Xenon owns tab placement, cycling, groups and split view: those toggles
++  // do nothing there and are hidden.
++  override ready() {
++    super.ready();
++    if (!loadTimeData.getBoolean('xenonUi')) {
++      return;
++    }
++    for (const id
++             of ['newTabNextToActive', 'tabCyclingMRU',
++                 'verticalCollapseShortcut', 'autoPinNewTabGroups',
++                 'splitViewDragAndDrop']) {
++      const element = this.shadowRoot!.querySelector<HTMLElement>(`#${id}`);
++      if (element) {
++        element.hidden = true;
++      }
++    }
++  }
+ }
+ 
+ declare global {
+--- a/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_page.html.ts
+@@ -49,7 +49,7 @@
+       </div>
+ </if>
+     </div>
+-    <div id="toolbarRow" class="settings-row">
++    <div id="toolbarRow" class="settings-row" ?hidden="${this.xenonUi_}">
+       <cr-link-row id="customizeToolbar" label="$i18n{customizeToolbar}"
+           @click="${this.onCustomizeToolbarClick_}" external>
+       </cr-link-row>
+@@ -66,22 +66,22 @@
+         ?hidden="${!this.showHr_(
+             this.pageVisibility_.setTheme, this.pageVisibility_.homeButton)}">
+     </div>
+-    <settings-toggle-button
++    <settings-toggle-button ?hidden="${this.xenonUi_}"
+         pref-key="helium.browser.rounded_frame"
+         label="$i18n{roundedFrame}">
+     </settings-toggle-button>
+     <settings-toggle-button class="hr"
+-        ?hidden="${!this.showNativeFrameMaterialsOption_}"
++        ?hidden="${!this.showNativeFrameMaterialsOption_ || this.xenonUi_}"
+         pref-key="helium.browser.native_frame_materials"
+         label="$i18n{nativeFrameMaterials}"
+         sub-label="$i18n{nativeFrameMaterialsDescription}">
+     </settings-toggle-button>
+     <settings-toggle-button class="hr" elide-label
+-        ?hidden="${!this.pageVisibility_.homeButton}"
++        ?hidden="${!this.pageVisibility_.homeButton || this.xenonUi_}"
+         pref-key="browser.show_home_button" label="$i18n{showHomeButton}"
+         sub-label="${this.getShowHomeSubLabel_()}">
+     </settings-toggle-button>
+-    ${this.showHomeButtonPref_?.value ? html`
++    ${this.showHomeButtonPref_?.value && !this.xenonUi_ ? html`
+       <div id="home-button-options" class="list-frame"
+           ?hidden="${!this.pageVisibility_.homeButton}">
+         <settings-radio-group pref-key="homepage_is_newtabpage">
+@@ -113,13 +113,14 @@
+     ` : ''}
+     ${!this.ntpSimplificationBookmarksBarEnabled_ ? html`
+       <settings-toggle-button id="showBookmarksBar"
+-          ?hidden="${!this.pageVisibility_.bookmarksBar}"
++          ?hidden="${!this.pageVisibility_.bookmarksBar || this.xenonUi_}"
+           pref-key="bookmark_bar.show_on_all_tabs"
+           label="$i18n{showBookmarksBar}">
+       </settings-toggle-button>
+     ` : ''}
+     ${this.ntpSimplificationBookmarksBarEnabled_ ? html`
+-      <div class="cr-row" ?hidden="${!this.pageVisibility_.bookmarksBar}">
++      <div class="cr-row"
++          ?hidden="${!this.pageVisibility_.bookmarksBar || this.xenonUi_}">
+         <div class="flex cr-padded-text" aria-hidden="true">
+           $i18n{bookmarksBar}
+         </div>
+@@ -133,7 +134,7 @@
+     ` : ''}
+ 
+ <if expr="is_macosx">
+-    ${this.showGlassEffectEnabled_ ? html`
++    ${this.showGlassEffectEnabled_ && !this.xenonUi_ ? html`
+       <div class="cr-row hr">
+         <div class="flex cr-padded-text" aria-hidden="true">
+           $i18n{glassEffect}
+@@ -151,10 +152,10 @@
+     <settings-toggle-button class="hr" id="showSavedTabGroups"
+         pref-key="bookmark_bar.show_tab_groups"
+         label="$i18n{showTabGroupsInBookmarksBar}"
+-        ?hidden="${this.showOrganizerPanelEnabled_}">
++        ?hidden="${this.showOrganizerPanelEnabled_ || this.xenonUi_}">
+     </settings-toggle-button>
+ 
+-    ${this.showCtrlTabMru_ ? html`
++    ${this.showCtrlTabMru_ && !this.xenonUi_ ? html`
+       <settings-toggle-button class="hr" id="ctrlTabMru"
+           pref-key="browser.ctrl_tab_mru" label="$i18n{ctrlTabMru}">
+       </settings-toggle-button>
+@@ -259,7 +260,7 @@
+       </select>
+     </div>
+     <div class="list-frame indented-toggles"
+-        ?hidden="${!this.pageVisibility_.pageZoom}">
++        ?hidden="${!this.pageVisibility_.pageZoom || this.xenonUi_}">
+       <settings-toggle-button id="showZoomIndicator"
+           pref-key="helium.browser.show_zoom_indicator"
+           label="$i18n{showZoomIndicator}">
+--- a/chrome/browser/resources/settings/appearance_page/appearance_page.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_page.ts
+@@ -166,6 +166,7 @@
+       showCustomChromeFrame_: {type: Boolean},
+       // </if>
+ 
++      xenonUi_: {type: Boolean},
+       showHoverCardImagesOption_: {type: Boolean},
+       showManagedThemeDialog_: {type: Boolean},
+       glassEffectOptions_: {type: Array},
+@@ -293,6 +294,10 @@
+       loadTimeData.getBoolean('showCustomChromeFrame');
+   // </if>
+ 
++  // Xenon replaces the browser chrome: settings of Chromium's own toolbar,
++  // frame and bookmarks bar do nothing there and are hidden.
++  protected accessor xenonUi_: boolean = loadTimeData.getBoolean('xenonUi');
++
+   protected accessor showHoverCardImagesOption_: boolean =
+       loadTimeData.getBoolean('showHoverCardImagesOption');
+   protected accessor showManagedThemeDialog_: boolean = false;
+--- a/chrome/browser/resources/settings/appearance_page/appearance_page_index.html.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_page_index.html.ts
+@@ -11,8 +11,13 @@
+   return html`<!--_html_template_start_-->
+ <cr-view-manager id="viewManager" class="cr-centered-card-container"
+     ?show-all="${this.shouldShowAll}">
+-  <settings-appearance-layout-page slot="view" id="layout">
+-  </settings-appearance-layout-page>
++  ${this.xenonUi_ ? html`
++    <settings-appearance-xenon-page slot="view" id="xenon">
++    </settings-appearance-xenon-page>
++  ` : html`
++    <settings-appearance-layout-page slot="view" id="layout">
++    </settings-appearance-layout-page>
++  `}
+ 
+   <settings-appearance-page slot="view" id="appearance">
+   </settings-appearance-page>
+--- a/chrome/browser/resources/settings/appearance_page/appearance_page_index.ts
++++ b/chrome/browser/resources/settings/appearance_page/appearance_page_index.ts
+@@ -6,10 +6,12 @@
+ import './appearance_behavior_page.js';
+ import './appearance_layout_page.js';
+ import './appearance_page.js';
++import './appearance_xenon_page.js';
+ 
+ import type {CrViewManagerElement} from 'chrome://resources/cr_elements/cr_view_manager/cr_view_manager.js';
+ import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+ 
++import {loadTimeData} from '../i18n_setup.js';
+ import {routes} from '../route.js';
+ import type {Route, SettingsRoutes} from '../router.js';
+ import {RouteObserverMixinLit} from '../router.js';
+@@ -48,11 +50,16 @@
+       routes_: {
+         type: Object,
+       },
++      xenonUi_: {type: Boolean},
+     };
+   }
+ 
+   protected accessor routes_: SettingsRoutes = routes;
+ 
++  // Xenon replaces the browser chrome: its own card takes the place of the
++  // Layout card (layout, zen mode and location bar styles do nothing there).
++  protected accessor xenonUi_: boolean = loadTimeData.getBoolean('xenonUi');
++
+   private showDefaultViews_() {
+     const views = this.$.viewManager.querySelectorAll(
+         '[slot=view]:not([data-parent-view-id])');
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -15,6 +15,11 @@
+ #include "chrome/browser/upgrade_detector/upgrade_detector.h"
+ #include "chrome/common/buildflags.h"
+ #include "chrome/common/pref_names.h"
++// Xenon: the xenon.* settings prefs.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
++#endif
+ #include "components/helium_services/pref_names.h"
+ #include "components/policy/core/common/policy_pref_names.h"
+ #include "components/pref_registry/pref_registry_syncable.h"
+@@ -143,6 +148,11 @@
+ 
+   registry->RegisterBooleanPref(prefs::kHeliumShowProgressBar, true);
+ 
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: archive-after, sidebar and peek settings.
++  xenon::xprefs::RegisterProfilePrefs(registry);
++#endif
++
+   registry->RegisterBooleanPref(prefs::kHomePageIsNewTabPage, true,
+                                 pref_registration_flags);
+   registry->RegisterBooleanPref(prefs::kShowHomeButton, false,
+--- a/chrome/browser/ui/webui/settings/BUILD.gn
++++ b/chrome/browser/ui/webui/settings/BUILD.gn
+@@ -209,6 +209,7 @@
+   ]
+ 
+   deps = [
++    "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+     ":settings",
+     "//chrome/app:command_ids",
+     "//chrome/app:generated_resources",
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -67,6 +67,11 @@
+ #include "chrome/common/chrome_features.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "chrome/common/pref_names.h"
++// Xenon: the "Xenon" settings card is shown only while Xenon is active.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
++#endif
+ #include "chrome/common/url_constants.h"
+ #include "chrome/grit/branded_strings.h"
+ #include "chrome/grit/generated_resources.h"
+@@ -623,6 +628,21 @@
+       {"verticalCollapseShortcut", IDS_SETTINGS_VERTICAL_COLLAPSE_SHORTCUT},
+       {"minimalLocationBar", IDS_SETTINGS_MINIMAL_LOCATION_BAR},
+       {"showProgressBar", IDS_SETTINGS_SHOW_PROGRESS_BAR},
++      {"xenonPageTitle", IDS_SETTINGS_XENON},
++      {"xenonShowSidebar", IDS_SETTINGS_XENON_SHOW_SIDEBAR},
++      {"xenonShowSidebarDescription",
++       IDS_SETTINGS_XENON_SHOW_SIDEBAR_DESCRIPTION},
++      {"xenonSidebarPeek", IDS_SETTINGS_XENON_SIDEBAR_PEEK},
++      {"xenonSidebarPeekDescription",
++       IDS_SETTINGS_XENON_SIDEBAR_PEEK_DESCRIPTION},
++      {"xenonArchiveAfter", IDS_SETTINGS_XENON_ARCHIVE_AFTER},
++      {"xenonArchiveAfterDescription",
++       IDS_SETTINGS_XENON_ARCHIVE_AFTER_DESCRIPTION},
++      {"xenonArchive12Hours", IDS_SETTINGS_XENON_ARCHIVE_12_HOURS},
++      {"xenonArchive24Hours", IDS_SETTINGS_XENON_ARCHIVE_24_HOURS},
++      {"xenonArchive7Days", IDS_SETTINGS_XENON_ARCHIVE_7_DAYS},
++      {"xenonArchive30Days", IDS_SETTINGS_XENON_ARCHIVE_30_DAYS},
++      {"xenonArchiveNever", IDS_SETTINGS_XENON_ARCHIVE_NEVER},
+       {"shiftRightClickContextMenu",
+        IDS_SETTINGS_SHIFT_RIGHT_CLICK_CONTEXT_MENU},
+       {"showZoomIndicator", IDS_SETTINGS_SHOW_ZOOM_INDICATOR},
+@@ -717,6 +737,13 @@
+ 
+   html_source->AddBoolean("showNativeFrameMaterialsOption",
+                           features::HeliumNativeFrameAvailable());
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: shows the "Xenon" card and hides the Helium/Chromium settings that
++  // do nothing while Xenon replaces the browser chrome.
++  html_source->AddBoolean("xenonUi", xenon::IsEnabled());
++#else
++  html_source->AddBoolean("xenonUi", false);
++#endif
+   html_source->AddBoolean("showCtrlTabMru",
+                           base::FeatureList::IsEnabled(features::kCtrlTabMru));
+   html_source->AddBoolean(
+--- /dev/null
++++ b/chrome/browser/resources/settings/appearance_page/appearance_xenon_page.css
+@@ -0,0 +1,15 @@
++/* Copyright 2026 The Lithium Authors
++ * Use of this source code is governed by a BSD-style license. */
++
++/* #css_wrapper_metadata_start
++ * #type=style-lit
++ * #import=chrome://resources/cr_elements/cr_shared_style_lit.css.js
++ * #import=../settings_shared_lit.css.js
++ * #include=cr-shared-style-lit settings-shared-lit
++ * #css_wrapper_metadata_end */
++
++.sub-label {
++  color: var(--cr-secondary-text-color);
++  font-size: 12px;
++  padding-top: 2px;
++}
+--- /dev/null
++++ b/chrome/browser/resources/settings/appearance_page/appearance_xenon_page.html.ts
+@@ -0,0 +1,51 @@
++// Copyright 2026 The Lithium Authors
++// Use of this source code is governed by a BSD-style license.
++
++import {html} from '//resources/lit/v3_0/lit.rollup.js';
++
++import type {SettingsAppearanceXenonPageElement} from './appearance_xenon_page.js';
++
++export function getHtml(this: SettingsAppearanceXenonPageElement) {
++  // clang-format off
++  return html`<!--_html_template_start_-->
++<settings-section page-title="$i18n{xenonPageTitle}">
++  <div class="cr-row first">
++    <div class="flex cr-padded-text" aria-hidden="true">
++      $i18n{colorSchemeMode}
++    </div>
++    <settings-dropdown-menu id="xenonColorScheme" label="$i18n{colorSchemeMode}"
++        pref-key="browser.theme.color_scheme2"
++        .menuOptions="${this.colorSchemeOptions_}">
++    </settings-dropdown-menu>
++  </div>
++  <settings-toggle-button class="hr" id="xenonShowSidebar"
++      pref-key="xenon.sidebar_visible"
++      label="$i18n{xenonShowSidebar}"
++      sub-label="$i18n{xenonShowSidebarDescription}">
++  </settings-toggle-button>
++  <settings-toggle-button class="hr" id="xenonSidebarPeek"
++      pref-key="xenon.sidebar_peek"
++      label="$i18n{xenonSidebarPeek}"
++      sub-label="$i18n{xenonSidebarPeekDescription}">
++  </settings-toggle-button>
++  <settings-toggle-button class="hr" id="xenonShowLoadingBar"
++      pref-key="helium.browser.show_progress_bar"
++      label="$i18n{showProgressBar}">
++  </settings-toggle-button>
++  <div class="cr-row hr">
++    <div class="flex cr-padded-text">
++      <div aria-hidden="true">$i18n{xenonArchiveAfter}</div>
++      <div class="sub-label" aria-hidden="true">
++        $i18n{xenonArchiveAfterDescription}
++      </div>
++    </div>
++    <settings-dropdown-menu id="xenonArchiveAfter"
++        label="$i18n{xenonArchiveAfter}"
++        pref-key="xenon.archive_after_seconds"
++        .menuOptions="${this.archiveOptions_}">
++    </settings-dropdown-menu>
++  </div>
++</settings-section>
++<!--_html_template_end_-->`;
++  // clang-format on
++}
+--- /dev/null
++++ b/chrome/browser/resources/settings/appearance_page/appearance_xenon_page.ts
+@@ -0,0 +1,68 @@
++// Copyright 2026 The Lithium Authors
++// Use of this source code is governed by a BSD-style license.
++
++// The "Xenon" card of the Appearance page: every Xenon setting (xenon.*
++// profile prefs, see chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h) and
++// the Helium / Chromium prefs Xenon maps to its own UI (colour mode, loading
++// bar). Shown only while Xenon is active (loadTimeData 'xenonUi').
++
++import '../controls/settings_dropdown_menu.js';
++import '../controls/settings_toggle_button.js';
++import '../settings_page/settings_section.js';
++
++import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
++
++import type {DropdownMenuOptionList} from '../controls/settings_dropdown_menu.js';
++import {loadTimeData} from '../i18n_setup.js';
++
++import {getCss} from './appearance_xenon_page.css.js';
++import {getHtml} from './appearance_xenon_page.html.js';
++
++const HOUR = 60 * 60;
++
++export class SettingsAppearanceXenonPageElement extends CrLitElement {
++  static get is() {
++    return 'settings-appearance-xenon-page';
++  }
++
++  static override get styles() {
++    return getCss();
++  }
++
++  override render() {
++    return getHtml.bind(this)();
++  }
++
++  static override get properties() {
++    return {
++      colorSchemeOptions_: {type: Array},
++      archiveOptions_: {type: Array},
++    };
++  }
++
++  // Values are ThemeService::BrowserColorScheme (kSystem 0, kLight 1,
++  // kDark 2).
++  protected accessor colorSchemeOptions_: DropdownMenuOptionList = [
++    {value: 0, name: loadTimeData.getString('systemMode')},
++    {value: 1, name: loadTimeData.getString('lightMode')},
++    {value: 2, name: loadTimeData.getString('darkMode')},
++  ];
++
++  // Seconds; 0 = never.
++  protected accessor archiveOptions_: DropdownMenuOptionList = [
++    {value: 12 * HOUR, name: loadTimeData.getString('xenonArchive12Hours')},
++    {value: 24 * HOUR, name: loadTimeData.getString('xenonArchive24Hours')},
++    {value: 7 * 24 * HOUR, name: loadTimeData.getString('xenonArchive7Days')},
++    {value: 30 * 24 * HOUR, name: loadTimeData.getString('xenonArchive30Days')},
++    {value: 0, name: loadTimeData.getString('xenonArchiveNever')},
++  ];
++}
++
++declare global {
++  interface HTMLElementTagNameMap {
++    'settings-appearance-xenon-page': SettingsAppearanceXenonPageElement;
++  }
++}
++
++customElements.define(
++    SettingsAppearanceXenonPageElement.is, SettingsAppearanceXenonPageElement);
