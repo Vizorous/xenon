@@ -9,7 +9,7 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="${SRC:-$(cd "$HERE/../../../../../.." && pwd)}"   # build/src
-APP="$SRC/out/Default/Helium.app"
+APP="${APP:-$SRC/out/Default/Helium.app}"   # APP=.../out/Release/Helium.app for a release build
 FIX="${FIX:-/tmp/xenon-fixtures}"
 PORT=8799
 BASE="http://127.0.0.1:$PORT/"
