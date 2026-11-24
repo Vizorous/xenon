@@ -49,6 +49,7 @@
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
@@ -298,6 +299,7 @@ class XNTabStripObserver : public TabStripModelObserver {
       case TabStripModelChange::kInserted:
         for (const auto& inserted : change.GetInsert()->contents) {
           dirty.push_back(inserted.contents);
+          xenon::AttachPathfinder(inserted.contents);  // Pathfinder observes it.
         }
         break;
       case TabStripModelChange::kRemoved:
@@ -527,6 +529,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
                                              object:_state];
     _observer = std::make_unique<XNTabStripObserver>(self);
     _tabStrip->AddObserver(_observer.get());
+    xenon::EnsurePathfinder();
+    for (int i = 0; i < _tabStrip->count(); ++i) {
+      xenon::AttachPathfinder(_tabStrip->GetWebContentsAt(i));
+    }
     __weak XNChromiumBrowserModel* weakSelf = self;
     xenon::ChromiumServices::Callbacks callbacks;
     callbacks.tabs_changed = base::BindRepeating(^{

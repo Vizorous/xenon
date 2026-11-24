@@ -34,6 +34,8 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "base/threading/thread_restrictions.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
@@ -73,7 +75,9 @@
 #include "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -84,6 +88,9 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
@@ -6673,6 +6680,7 @@ void RunAppearance() {
   expect(@"scheme-light", @"Light");
   // Settings window popup: Dark, then Match System.
   XNSettingsWindowController* settings = [XNSettingsWindowController sharedController];
+  [settings showForModel:e.model section:XNSettingsSectionAppearance relativeToWindow:e.c.window];
   NSPopUpButton* popup = nil;
   for (NSPopUpButton* b in ViewsOfClass(settings.window.contentView, NSPopUpButton.class)) {
     if (b.numberOfItems == 3 && !popup) popup = b;
@@ -6823,14 +6831,30 @@ void RunSettingsScenarios() {
   }
   prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
 
-  // The gear opens chrome://settings/appearance (the Xenon card) in a tab.
+  // The gear opens Xenon's native Settings window; chrome://settings stays reachable.
   XNToolbarBubbleView* tb = c.toolbar;
   Check(tb.settingsButton && tb.moreButton, @"settings: toolbar has gear and ⋯");
+  XNSettingsWindowController* nativeSettings = [XNSettingsWindowController sharedController];
+  [nativeSettings.window orderOut:nil];
   [tb.settingsButton performClick:nil];
+  Check(nativeSettings.window.isVisible && nativeSettings.model == model,
+        @"settings: gear opens the native Settings window");
+  {
+    std::string name = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+        "xenon-selftest-screen");
+    NSScreen* want = nil;
+    for (NSScreen* sc in NSScreen.screens) {
+      if ([sc.localizedName isEqualToString:@(name.c_str())]) want = sc;
+    }
+    NSRect f = nativeSettings.window.frame;
+    Check(want && NSPointInRect(NSMakePoint(NSMidX(f), NSMidY(f)), want.frame),
+          @"settings: the native window is on the test display");
+  }
+  [nativeSettings.window orderOut:nil];
+  [model openSettingsPage:@"appearance"];  // What "Open Chromium Settings…" does.
   WaitFor(^{ return ActiveURL(strip).find("chrome://settings/appearance") == 0; }, 10);
   Check(ActiveURL(strip).find("chrome://settings/appearance") == 0,
-        @"settings: gear opens chrome://settings/appearance");
-  Check([c.window isEqual:w], @"settings: no native settings window");
+        @"settings: chrome://settings/appearance is still reachable");
 
   // The 3-dot menu: contents, commands, key equivalents, enabled state.
   NSMenu* menu = [tb makeAppMenu];
@@ -7232,6 +7256,8 @@ void RunBench() {
   }
 }
 
+void RunPathfinder();
+
 void RunScenario() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
   [NSFileManager.defaultManager createDirectoryAtPath:g_out_dir
@@ -7276,6 +7302,8 @@ void RunScenario() {
     RunEmptyState();
   } else if (g_scenario == "delspace") {
     RunDeleteSpace();
+  } else if (g_scenario == "pathfinder") {
+    RunPathfinder();
   } else if (g_scenario == "fullscreen") {
     Env e;
     if (MakeEnv(&e)) {
@@ -7291,6 +7319,195 @@ void RunScenario() {
   fprintf(stderr, "XENON-SELFTEST # %d assertions, %d failed\n", g_count,
           g_failures);
   fflush(stderr);
+}
+
+
+#pragma mark Pathfinder
+
+// Opens |url| in a new tab of the window and waits for it to load.
+XNTab* OpenURLTab(Env& e, NSString* url, const char* needle) {
+  XNTab* tab = [e.model addNewTabWithURL:url];
+  TabStripModel* strip = e.strip;
+  std::string want = needle;
+  WaitFor(^{ return ActiveURL(strip).find(want) != std::string::npos && ActiveDoneLoading(strip); }, 10);
+  return tab;
+}
+
+BrowserWindowInterface* BrowserOfProfile(Profile* profile) {
+  for (BrowserWindowInterface* bw : GetAllBrowserWindowInterfaces()) {
+    if (bw->GetProfile() == profile) {
+      return bw;
+    }
+  }
+  return nullptr;
+}
+
+std::string ActiveURLOf(BrowserWindowInterface* bw) {
+  content::WebContents* c = bw ? bw->GetTabStripModel()->GetActiveWebContents() : nullptr;
+  return c ? c->GetVisibleURL().spec() : std::string();
+}
+
+bool WindowOnTestDisplay(NSWindow* w) {
+  std::string name = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("xenon-selftest-screen");
+  for (NSScreen* sc in NSScreen.screens) {
+    if ([sc.localizedName isEqualToString:@(name.c_str())]) {
+      NSRect f = w.frame;
+      return NSPointInRect(NSMakePoint(NSMinX(f) + 1, NSMaxY(f) - 1), sc.frame);
+    }
+  }
+  return false;
+}
+
+void RunPathfinder() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: pathfinder");
+  ResetXenon(e);
+  xenon::EnsurePathfinder();
+  XNPathfinderStore* store = XNPathfinderStore.shared;
+  [store loadDictionary:nil];
+  XNPathfinderSmartCheck* smart = xenon::PathfinderSmartCheck();
+  XNPathfinderPopupView.reduceMotionOverride = 1;
+  std::string base = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(kPageBaseSwitch);
+  if (base.empty()) {
+    Check(false, @"pathfinder: pass --xenon-selftest-page-base");
+    return;
+  }
+  NSString* B = [NSString stringWithUTF8String:base.c_str()];
+  Profile* p1 = e.b->GetProfile();
+  Profile* p2 = SecondProfile(e);
+  Spin(1.0);
+  Check(p2 && p2 != p1 && XNPathfinderStore.shared == store && [store profileWithID:@"Default"] &&
+            [store profileWithID:@"Profile 2"],
+        @"pathfinder: store is installed and lists both real profiles");
+  // Local state persistence (shared by every profile).
+  PrefService* ls = g_browser_process->local_state();
+  [store addRule:[XNPathfinderRule ruleWithPattern:@"/pf/denied" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAsk]];
+  Check(ls->GetString(xenon::xprefs::kPathfinder).find("denied") != std::string::npos,
+        @"pathfinder: rules are saved in local state");
+  XNPathfinderStore* reread = [[XNPathfinderStore alloc] initWithLoader:^NSDictionary* {
+    NSData* d = [@(ls->GetString(xenon::xprefs::kPathfinder).c_str()) dataUsingEncoding:NSUTF8StringEncoding];
+    return [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+  } saver:nil];
+  Check(reread.rules.count == 1 && [reread.rules[0].pattern isEqualToString:@"/pf/denied"], @"pathfinder: rules reload from local state");
+  [store removeRuleAtIndex:0];
+
+  // Profile 2 signs in (its own cookie jar) by visiting the login page.
+  NavigateParams login(p2, GURL(base + "pf/login"), ui::PAGE_TRANSITION_LINK);
+  login.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
+  login.window_action = NavigateParams::WindowAction::kShowWindowInactive;
+  Navigate(&login);
+  WaitFor(^{ return BrowserOfProfile(p2) != nullptr && ActiveURLOf(BrowserOfProfile(p2)).find("pf/login") != std::string::npos; }, 10);
+  Spin(1.0);
+  BrowserWindowInterface* b2 = BrowserOfProfile(p2);
+  Check(b2 != nullptr, @"pathfinder: a window of profile 2 exists");
+  if (!b2) {
+    return;
+  }
+  XenonWindow* xw2 = XenonWindow::FromBrowser(b2);
+  Check(xw2 && WindowOnTestDisplay(xw2->controller().window), @"pathfinder: profile 2's window is on the test display");
+
+  // 1. Gate: a normal 200 does nothing, even with a matching rule.
+  [store addRule:[XNPathfinderRule ruleWithPattern:@"/pf/" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAsk]];
+  OpenURLTab(e, [B stringByAppendingString:@"pf/ok"], "pf/ok");
+  Spin(1.0);
+  Check(e.c.pathfinderPopup == nil && ActiveURLOf(b2).find("pf/login") != std::string::npos, @"pathfinder: a 200 page shows no popup and routes nowhere");
+  // 2. 403 / 401 / 200 'You need access' show the popup.
+  for (NSString* page in @[ @"pf/denied", @"pf/unauth", @"pf/needaccess" ]) {
+    OpenURLTab(e, [B stringByAppendingString:page], page.UTF8String);
+    bool shown = WaitFor(^{ return e.c.pathfinderPopup != nil; }, 8);
+    XNPathfinderPopupView* pop = e.c.pathfinderPopup;
+    Check(shown && pop.suggestion.kind == XNPathfinderSuggestionKindAsk && [pop.suggestion.target.identifier isEqualToString:@"Profile 2"],
+          [NSString stringWithFormat:@"pathfinder: %@ shows 'Open in <profile>?'", page]);
+    if (shown) {
+      NSRect om = e.c.toolbar.omnibox.window ? [e.c.window convertRectToScreen:[e.c.toolbar.omnibox convertRect:e.c.toolbar.omnibox.bounds toView:nil]] : NSZeroRect;
+      NSRect pr = [e.c.window convertRectToScreen:[pop convertRect:pop.bounds toView:nil]];
+      Check(NSMaxY(pr) <= NSMinY(om) + 1 && WindowOnTestDisplay(e.c.window), @"pathfinder: popup sits below the omnibox");
+      [pop.notNowButton performClick:nil];
+    }
+  }
+  // 3. Switch opens the URL in profile 2 (a window of that profile, flagged as a route).
+  OpenURLTab(e, [B stringByAppendingString:@"pf/denied?switch"], "pf/denied?switch");
+  WaitFor(^{ return e.c.pathfinderPopup != nil; }, 8);
+  XNPathfinderPopupView* pop = e.c.pathfinderPopup;
+  NSUInteger tabsBefore = e.strip->count();
+  Check(pop != nil, @"pathfinder: popup for the Switch test");
+  [pop.switchButton performClick:nil];
+  bool opened = WaitFor(^{ return ActiveURLOf(b2).find("pf/denied?switch") != std::string::npos; }, 10);
+  Check(opened && xenon::PathfinderOpenedByRoute(b2->GetTabStripModel()->GetActiveWebContents()),
+        @"pathfinder: Switch opens the URL in profile 2, marked as opened by a route");
+  Spin(1.0);
+  Check(XenonWindow::FromBrowser(b2)->controller().pathfinderPopup == nil && e.strip->count() == tabsBefore,
+        @"pathfinder: loop guard: no popup in the target, original tab kept by default");
+  // 4. Always-route + Auto: even a 200 routes, an undo toast shows, Undo closes the opened tab.
+  while (store.rules.count) [store removeRuleAtIndex:0];
+  XNPathfinderRule* autoRule = [XNPathfinderRule ruleWithPattern:@"/pf/ok" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAuto];
+  [store addRule:autoRule];
+  OpenURLTab(e, [B stringByAppendingString:@"pf/ok?auto1"], "pf/ok?auto1");
+  Spin(1.0);
+  Check(ActiveURLOf(b2).find("pf/ok?auto1") == std::string::npos && e.c.pathfinderPopup == nil,
+        @"pathfinder: Auto rule without 'Always route' follows the gate (200 stays here)");
+  autoRule.alwaysRoute = YES;
+  [store ruleDidChange:autoRule];
+  OpenURLTab(e, [B stringByAppendingString:@"pf/ok?auto2"], "pf/ok?auto2");
+  bool routed = WaitFor(^{ return ActiveURLOf(b2).find("pf/ok?auto2") != std::string::npos; }, 10);
+  XNPathfinderPopupView* toast = e.c.pathfinderPopup;
+  Check(routed && toast && toast.suggestion.kind == XNPathfinderSuggestionKindAuto && toast.undoButton,
+        @"pathfinder: Always + Auto routes a 200 with no prompt and shows an undo toast");
+  NSInteger tabs2 = b2->GetTabStripModel()->count();
+  [toast.undoButton performClick:nil];
+  WaitFor(^{ return b2->GetTabStripModel()->count() < tabs2; }, 10);
+  Check(b2->GetTabStripModel()->count() == tabs2 - 1, @"pathfinder: Undo closes the routed tab");
+  while (store.rules.count) [store removeRuleAtIndex:0];
+
+  // 5. Incognito is never routed.
+  [store addRule:[XNPathfinderRule ruleWithPattern:@"/pf/denied" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAuto]];
+  chrome::ExecuteCommand(e.b, IDC_NEW_INCOGNITO_WINDOW);
+  WaitFor(^{ return XenonWindowWhere(^bool(XenonWindow* x) { return x->browser()->GetProfile()->IsOffTheRecord() && !x->browser()->GetProfile()->IsGuestSession(); }) != nullptr; }, 10);
+  XenonWindow* inc = XenonWindowWhere(^bool(XenonWindow* x) { return x->browser()->GetProfile()->IsOffTheRecord() && !x->browser()->GetProfile()->IsGuestSession(); });
+  Check(inc != nullptr, @"pathfinder: incognito window opened");
+  if (inc) {
+    Check(WindowOnTestDisplay(inc->controller().window), @"pathfinder: incognito window is on the test display");
+    NSInteger before = b2->GetTabStripModel()->count();
+    [inc->controller().model navigateActiveTabTo:[B stringByAppendingString:@"pf/denied?incognito"]];
+    Spin(2.0);
+    Check(inc->controller().pathfinderPopup == nil && b2->GetTabStripModel()->count() == before,
+          @"pathfinder: incognito navigations are never routed or asked about");
+    chrome::ExecuteCommand(inc->browser(), IDC_CLOSE_WINDOW);
+    WaitFor(^{ return XenonWindow::All().size() <= 2; }, 10);
+  }
+  while (store.rules.count) [store removeRuleAtIndex:0];
+
+  // 6. Smart check against the local server (profile 2 signed in, profile 1 not).
+  [XNPathfinderSmartCheck addSiteRule:[XNPathfinderSiteRule ruleWithIdentifier:@"xn-test" hosts:@[ @"127.0.0.1" ]]];
+  OpenURLTab(e, [B stringByAppendingString:@"pf/guarded/doc1"], "pf/guarded/doc1");
+  Spin(1.0);
+  Check(e.c.pathfinderPopup == nil && smart.probeCount == 0, @"smart: off by default: no popup, nothing probed");
+  store.smartCheckEnabled = YES;
+  OpenURLTab(e, [B stringByAppendingString:@"pf/ok"], "pf/ok");
+  Spin(1.0);
+  Check(smart.probeCount == 0 && e.c.pathfinderPopup == nil, @"smart: a normal 200 never probes other profiles");
+  OpenURLTab(e, [B stringByAppendingString:@"pf/guarded/doc2"], "pf/guarded/doc2");
+  bool sm = WaitFor(^{ return e.c.pathfinderPopup != nil; }, 10);
+  pop = e.c.pathfinderPopup;
+  Check(sm && pop.suggestion.kind == XNPathfinderSuggestionKindSmart && [pop.suggestion.target.identifier isEqualToString:@"Profile 2"] &&
+            smart.probeCount == 1,
+        @"smart: 403 here, profile 2 (signed in) answers 200 with a title: it is offered");
+  [pop.notNowButton performClick:nil];
+  OpenURLTab(e, [B stringByAppendingString:@"pf/guarded/doc2?again"], "pf/guarded/doc2?again");
+  Spin(1.0);
+  Check(smart.probeCount == 1 || smart.probeCount == 2, @"smart: second visit uses the cache or one more probe at most");
+  OpenURLTab(e, [B stringByAppendingString:@"pf/unauth"], "pf/unauth");
+  Spin(2.0);
+  Check(e.c.pathfinderPopup == nil, @"smart: a profile that also gets 401 is not offered");
+  store.smartCheckEnabled = NO;
+  [XNPathfinderSmartCheck resetSiteRules];
+  while (store.rules.count) [store removeRuleAtIndex:0];
+  XNPathfinderPopupView.reduceMotionOverride = -1;
+  [store loadDictionary:nil];
+  ResetXenon(e);
 }
 
 void RunAndQuit() {
@@ -7344,7 +7561,7 @@ void MaybeStartSelfTest() {
       out == "find" || out == "permissions" || out == "prompts" ||
       out == "settings" || out == "crosswindow" ||
       out == "customize" || out == "onscreen" || out == "empty" ||
-      out == "delspace") {
+      out == "delspace" || out == "pathfinder") {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();

@@ -32,6 +32,36 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _pf(self, name):
+        # Pathfinder fixtures: 200 / 401 / 403 / 'You need access', and a
+        # cookie-guarded document (200 with the cookie pf=ok, else 403).
+        cookies = self.headers.get('Cookie', '')
+        extra = {}
+        if name == 'ok':
+            code, title = 200, 'Doc OK'
+        elif name == 'denied':
+            code, title = 403, 'Forbidden'
+        elif name == 'unauth':
+            code, title = 401, 'Sign in'
+        elif name == 'needaccess':
+            code, title = 200, 'You need access'
+        elif name == 'login':
+            code, title = 200, 'Logged in'
+            extra = {'Set-Cookie': 'pf=ok; Path=/'}
+        elif name.startswith('guarded'):
+            code, title = (200, 'Guarded Doc') if 'pf=ok' in cookies else (403, 'Forbidden')
+        else:
+            code, title = 404, 'Not found'
+        body = ('<!doctype html><title>%s</title><body>%s' % (title, title)).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'text/html')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        for k, v in extra.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         path, _, query = self.path.partition('?')
         if path == '/slow.html':
@@ -53,6 +83,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
         elif path == '/scheme.html':
             self._send(SCHEME, 'text/html')
+        elif path.startswith('/pf/'):
+            self._pf(path[4:])
         elif ROOT and os.path.isfile(os.path.join(ROOT, os.path.basename(path))):
             f = os.path.join(ROOT, os.path.basename(path))
             self._send(open(f, 'rb').read(),

@@ -330,6 +330,48 @@ typedef NS_ENUM(NSInteger, XNPathfinderAccess) {
 @property(nonatomic, readonly) NSInteger probeCount;  // Network probes sent.
 @end
 
+
+#pragma mark Coordinator
+
+@class XNPathfinderCoordinator;
+
+// What the coordinator needs from a browser. |context| is the host's opaque
+// token for the tab the navigation happened in (Chromium: a weak WebContents
+// holder; standalone tests: a string).
+@protocol XNPathfinderHost <NSObject>
+// Shows |suggestion| in the window of |context|.
+- (void)pathfinder:(XNPathfinderCoordinator*)coordinator
+    showSuggestion:(XNPathfinderSuggestion*)suggestion
+        forContext:(id)context;
+// Opens |url| in a window of |profile| (loading it if needed) and focuses it.
+// |closeOriginal|: also close the tab of |context| when it was opened just for
+// this link. |completion| gets a block that closes the opened tab again (nil
+// when it cannot).
+- (void)pathfinder:(XNPathfinderCoordinator*)coordinator
+           openURL:(NSString*)url
+         inProfile:(XNPathfinderProfile*)profile
+        forContext:(id)context
+     closeOriginal:(BOOL)closeOriginal
+        completion:(void (^)(dispatch_block_t _Nullable undo))completion;
+@end
+
+// Turns finished navigations into suggestions and routes (rules first, then
+// the smart access check) and runs the popup's callbacks.
+@interface XNPathfinderCoordinator : NSObject
+- (instancetype)initWithStore:(XNPathfinderStore*)store
+                   smartCheck:(XNPathfinderSmartCheck*)smartCheck NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+@property(nonatomic, readonly) XNPathfinderStore* store;
+@property(nonatomic, readonly) XNPathfinderSmartCheck* smartCheck;
+@property(nonatomic, weak, nullable) id<XNPathfinderHost> host;
+// Evaluates |navigation| (call when the main-frame response is known, and again
+// at the end of the load for a 200 that still waited for its title; only the
+// first call that finds a route acts). Returns the decision (smart checks run
+// asynchronously and are reported as None).
+- (XNPathfinderDecision*)handleNavigation:(XNPathfinderNavigation*)navigation
+                                  context:(id)context;
+@end
+
 NS_ASSUME_NONNULL_END
 
 #endif  // CHROME_BROWSER_UI_COCOA_XENON_XN_PATHFINDER_H_

@@ -59,6 +59,8 @@ if (is_mac) {
       "xn_mock_page_view.mm",
       "xn_pathfinder.h",
       "xn_pathfinder.mm",
+      "xn_pathfinder_popup.h",
+      "xn_pathfinder_popup.mm",
       "xn_permission_prompt_view.h",
       "xn_permission_prompt_view.mm",
       "xn_settings_window.h",

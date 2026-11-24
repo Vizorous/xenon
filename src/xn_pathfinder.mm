@@ -981,3 +981,145 @@ static BOOL TitleLooksLikeSignIn(NSString* title) {
 }
 
 @end
+
+#pragma mark - Coordinator
+
+@implementation XNPathfinderCoordinator {
+  XNPathfinderStore* _store;
+  XNPathfinderSmartCheck* _smart;
+  NSMutableSet<NSString*>* _inFlight;
+}
+
+- (instancetype)initWithStore:(XNPathfinderStore*)store smartCheck:(XNPathfinderSmartCheck*)smart {
+  if ((self = [super init])) {
+    _store = store;
+    _smart = smart;
+    _inFlight = [NSMutableSet set];
+  }
+  return self;
+}
+
+- (XNPathfinderStore*)store { return _store; }
+- (XNPathfinderSmartCheck*)smartCheck { return _smart; }
+
+static NSString* HostForSuggestion(NSString* url) {
+  return HostOfURL(url);
+}
+
+- (void)routeURL:(NSString*)url
+       toProfile:(XNPathfinderProfile*)profile
+         context:(id)context
+   closeOriginal:(BOOL)close
+        showToast:(XNPathfinderSuggestion*)toast {
+  id<XNPathfinderHost> host = _host;
+  [_store noteRoutedURL:url];
+  XNPathfinderStore* store = _store;
+  [host pathfinder:self
+           openURL:url
+         inProfile:profile
+        forContext:context
+     closeOriginal:close
+        completion:^(dispatch_block_t undo) {
+          if (!toast) {
+            return;
+          }
+          toast.onUndo = ^{
+            if (undo) undo();
+            [store noteRoutedURL:url];  // Do not bounce straight back into a route.
+          };
+          [host pathfinder:self showSuggestion:toast forContext:context];
+        }];
+}
+
+- (XNPathfinderSuggestion*)suggestionKind:(XNPathfinderSuggestionKind)kind
+                                      url:(NSString*)url
+                                   target:(XNPathfinderProfile*)target
+                                  context:(id)context {
+  XNPathfinderSuggestion* s = [[XNPathfinderSuggestion alloc] init];
+  s.kind = kind;
+  s.url = url;
+  s.host = HostForSuggestion(url);
+  s.target = target;
+  XNPathfinderStore* store = _store;
+  __weak XNPathfinderCoordinator* weakSelf = self;
+  s.onSwitch = ^(XNPathfinderProfile* p) {
+    [weakSelf routeURL:url toProfile:p context:context closeOriginal:store.closeOriginalTab showToast:nil];
+  };
+  s.onAlways = ^(XNPathfinderProfile* p) {
+    [store addSiteRuleForHost:HostForSuggestion(url) targetProfile:p.identifier action:XNPathfinderActionAuto];
+    [weakSelf routeURL:url toProfile:p context:context closeOriginal:store.closeOriginalTab showToast:nil];
+  };
+  s.onNever = ^{
+    [store addSiteRuleForHost:HostForSuggestion(url) targetProfile:nil action:XNPathfinderActionIgnore];
+  };
+  return s;
+}
+
+- (XNPathfinderDecision*)handleNavigation:(XNPathfinderNavigation*)nav context:(id)context {
+  XNPathfinderDecision* d = [_store decisionForNavigation:nav];
+  if (d.kind == XNPathfinderDecisionAuto) {
+    XNPathfinderSuggestion* toast = [self suggestionKind:XNPathfinderSuggestionKindAuto
+                                                     url:nav.url
+                                                  target:d.target
+                                                 context:context];
+    [self routeURL:nav.url toProfile:d.target context:context closeOriginal:NO showToast:toast];
+  } else if (d.kind == XNPathfinderDecisionAsk) {
+    [_host pathfinder:self
+        showSuggestion:[self suggestionKind:XNPathfinderSuggestionKindAsk url:nav.url target:d.target context:context]
+            forContext:context];
+  } else if (_store.smartCheckEnabled && [d.reason isEqualToString:@"no rule"]) {
+    [self smartCheckNavigation:nav context:context includeUnloaded:NO];
+  }
+  return d;
+}
+
+- (void)smartCheckNavigation:(XNPathfinderNavigation*)nav
+                     context:(id)context
+             includeUnloaded:(BOOL)includeUnloaded {
+  NSString* checkedURL = nav.finalURL.length ? nav.finalURL : nav.url;
+  // A sign-in page's own URL is not the document: the navigation's requested
+  // URL (or the sign-in page's continue= target) is.
+  NSString* docURL = [XNPathfinderSmartCheck documentURLForNavigationURL:nav.url]
+                         ?: [XNPathfinderSmartCheck documentURLForNavigationURL:checkedURL];
+  if (!docURL || nav.awaitingTitle) {
+    return;
+  }
+  const BOOL denied =
+      [XNPathfinderSmartCheck navigationLooksDenied:docURL statusCode:nav.responseStatus title:nav.title] ||
+      [XNPathfinderSmartCheck navigationLooksDenied:checkedURL statusCode:nav.responseStatus title:nav.title];
+  if (!denied) {
+    return;  // The gate: this profile opened it fine.
+  }
+  NSString* key = docURL;
+  if ([_inFlight containsObject:key]) {
+    return;
+  }
+  [_inFlight addObject:key];
+  __weak XNPathfinderCoordinator* weakSelf = self;
+  [_smart checkURL:docURL
+      sourceProfileID:nav.sourceProfileID
+             profiles:_store.profiles
+      includeUnloaded:includeUnloaded
+           completion:^(NSArray<XNPathfinderProfile*>* withAccess, NSArray<XNPathfinderProfile*>* notChecked) {
+             XNPathfinderCoordinator* s = weakSelf;
+             if (!s) {
+               return;
+             }
+             [s->_inFlight removeObject:key];
+             if (withAccess.count == 0) {
+               return;
+             }
+             XNPathfinderSuggestion* sug = [s suggestionKind:XNPathfinderSuggestionKindSmart
+                                                         url:docURL
+                                                      target:withAccess.firstObject
+                                                     context:context];
+             sug.otherTargets = [withAccess subarrayWithRange:NSMakeRange(1, withAccess.count - 1)];
+             sug.offersCheckOthers = notChecked.count > 0 && !includeUnloaded;
+             sug.onCheckOthers = ^{
+               [s smartCheckNavigation:nav context:context includeUnloaded:YES];
+             };
+             [s->_host pathfinder:s showSuggestion:sug forContext:context];
+           }];
+}
+
+@end

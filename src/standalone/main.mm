@@ -55,6 +55,14 @@ extern "C" void XNRunUITests(void);
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification*)note {
+  // Mock browser profiles for Pathfinder (Chromium lists the real ones).
+  XNPathfinderStore.shared.profilesProvider = ^NSArray<XNPathfinderProfile*>* {
+    return @[
+      [XNPathfinderProfile profileWithID:@"Default" name:@"Personal" glyph:@"P" color:NSColor.systemBlueColor loaded:YES],
+      [XNPathfinderProfile profileWithID:@"Profile 2" name:@"Work" glyph:@"W" color:NSColor.systemGreenColor loaded:YES],
+      [XNPathfinderProfile profileWithID:@"Profile 3" name:@"School" glyph:@"S" color:NSColor.systemOrangeColor loaded:NO],
+    ];
+  };
   XNBrowserModel* model = [self hasArg:@"--empty"] ? [XNBrowserModel emptyModel]
                                                    : [XNBrowserModel sampleModel];
   if ([self hasArg:@"--many-spaces"]) {

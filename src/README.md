@@ -19,7 +19,8 @@ integration").
 | Space switcher (emoji, collapses to dots) | `XNSpaceSwitcherView` |
 | Selected-state Liquid Glass | `XNSelectableBoxView` |
 | Fading title label | `XNFadingLabel` |
-| Settings window (standalone app only; Helium uses chrome://settings) | `XNSettingsWindowController` |
+| Settings window (Cmd+, / gear; sections General, Appearance, Spaces, Pathfinder, Shortcuts, Privacy) | `XNSettingsWindowController` (`xn_settings_window.{h,mm}`) |
+| Pathfinder suggestion pill under the omnibox | `XNPathfinderPopupView` (`xn_pathfinder_popup.{h,mm}`) |
 | Web contents (radius = window radius - 8, bottom corners only) | `XNMockPageView` in `webContentsContainer` (standalone); Chromium's contents through the backdrop hole (attached) |
 | Command bar (Cmd+T / Cmd+L) | `XNCommandBar` |
 | Toolbar strip (36pt, glass, on top of the page) | `XNToolbarBubbleView` |
@@ -717,6 +718,21 @@ Everything else is new files in xenon-ui.patch. Each hook is guarded by
 `:hooks` is a group: the buildflag header, plus the bridge when enabled. The
 bridge only depends on targets the hooked targets already depend on, so the
 hooks cannot create a GN cycle (verified with `gn gen` + `gn check`).
+
+## Pathfinder and the native Settings window
+
+Cmd+, (Chromium `IDC_OPTIONS`, handled in `XenonWindow::HandleCommand`), the
+sidebar gear and the toolbar gear open `XNSettingsWindowController`; the
+Chromium page below is still there ("Open Chromium Settings…" and
+chrome://settings). Pathfinder routes a link to another profile when the
+current profile could not open it (status other than 200, sign-in redirect,
+"You need access" title) unless the rule says "Always route". Model and
+matcher: `xn_pathfinder.{h,mm}`; popup: `xn_pathfinder_popup.{h,mm}`; Chromium
+bridge: `chromium/xn_chromium_pathfinder.{h,mm}` (rules in local state pref
+`xenon.pathfinder`). Details and assumptions: docs/xenon-decisions.md
+("Native Settings window", "Pathfinder"). Tests: standalone `--uitest --only=Pathfinder`
+/ `--only=TestSettingsWindow`, selftest phase `pathfinder` (fixtures `/pf/*` in
+`chromium/xn_slow_server.py`).
 
 ## Settings
 

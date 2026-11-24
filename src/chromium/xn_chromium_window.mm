@@ -380,6 +380,9 @@ bool XenonWindow::HandleCommand(int command_id) {
     case IDC_WINDOW_CLOSE_TABS_TO_RIGHT:
       [controller closeTabsToTheRightOfActive];
       return true;
+    case IDC_OPTIONS:  // Cmd+,: Xenon's native Settings window
+      [controller showSettings:nil];
+      return true;
     case IDC_SHOW_DOWNLOADS:  // Cmd+Opt+L: Xenon's downloads popover
       [controller.toolbar showDownloads:nil];
       return true;

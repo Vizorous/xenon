@@ -14,6 +14,8 @@ namespace user_prefs {
 class PrefRegistrySyncable;
 }
 
+class PrefRegistrySimple;
+
 namespace xenon::xprefs {
 
 // Seconds an unpinned tab may sit idle before it is archived; 0 = never.
@@ -27,7 +29,12 @@ inline constexpr char kSidebarPeek[] = "xenon.sidebar_peek";
 // One-shot marker: the old NSUserDefaults values were copied into the prefs.
 inline constexpr char kDefaultsMigrated[] = "xenon.defaults_migrated";
 
+// Pathfinder's rules and settings (a JSON string, schema in xn_pathfinder.h).
+// Local state: shared by every profile.
+inline constexpr char kPathfinder[] = "xenon.pathfinder";
+
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
+void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
 
 }  // namespace xenon::xprefs
 

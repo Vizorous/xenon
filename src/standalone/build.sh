@@ -19,6 +19,7 @@ SOURCES=(
   "$XENON"/xn_views.mm
   "$XENON"/xn_controls.mm
   "$XENON"/xn_pathfinder.mm
+  "$XENON"/xn_pathfinder_popup.mm
   "$XENON"/xn_browser_model.mm
   "$XENON"/xn_commands.mm
   "$XENON"/xn_sidebar_view.mm

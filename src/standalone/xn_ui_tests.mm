@@ -26,6 +26,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_find_bar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
@@ -7503,6 +7504,272 @@ void TestSettingsWindow() {
   Dispose(c);
 }
 
+
+#pragma mark Pathfinder popup and coordinator
+
+static XNPathfinderSuggestion* MakeSuggestion(XNPathfinderSuggestionKind kind) {
+  XNPathfinderSuggestion* s = [[XNPathfinderSuggestion alloc] init];
+  s.kind = kind;
+  s.url = @"https://docs.google.com/document/d/ABC12345678/edit";
+  s.host = @"docs.google.com";
+  s.target = TestProfiles()[1];
+  return s;
+}
+
+static NSEvent* KeyDownEvent(NSWindow* w, unsigned short code, NSString* chars) {
+  return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
+                      windowNumber:w.windowNumber context:nil characters:chars charactersIgnoringModifiers:chars
+                         isARepeat:NO keyCode:code];
+}
+
+void TestPathfinderPopup() {
+  Note(@"scenario: pathfinder popup");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNPathfinderPopupView.reduceMotionOverride = 1;
+  __block int switched = 0, notNow = 0, always = 0, never = 0;
+  XNPathfinderSuggestion* s = MakeSuggestion(XNPathfinderSuggestionKindAsk);
+  s.onSwitch = ^(XNPathfinderProfile* p) { ++switched; };
+  s.onNotNow = ^{ ++notNow; };
+  s.onAlways = ^(XNPathfinderProfile* p) { ++always; };
+  s.onNever = ^{ ++never; };
+  NSResponder* focusBefore = w.firstResponder;
+  XNPathfinderPopupView* pop = [c showPathfinderSuggestion:s];
+  Layout(w);
+  Check(c.pathfinderPopup == pop && pop.window == w, @"popup: shown in the window");
+  Check(GlassStructureOk(pop.glass) && XNLiquidGlassAvailable() == (pop.glass.effectView != nil) , @"popup: real glass structure");
+  Check([pop.titleLabel.stringValue isEqualToString:@"Open in Work?"] && pop.switchButton && pop.notNowButton && pop.optionsButton && !pop.undoButton,
+        @"popup: 'Open in Work?' with Switch, Not now and options");
+  Check(w.firstResponder == focusBefore && !pop.acceptsFirstResponder, @"popup: does not steal focus");
+  NSRect om = RectInWindow(c.toolbar.omnibox);
+  NSRect pr = RectInWindow(pop);
+  Check(NSMaxY(pr) <= NSMinY(om) + 0.5 && NSMinY(om) - NSMaxY(pr) < 20, @"popup: sits just below the omnibox");
+  Check(fabs(NSMidX(pr) - NSMidX(om)) < 2 || NSMinX(pr) <= 9 || NSMaxX(pr) >= NSWidth(w.contentView.bounds) - 9, @"popup: centred under the omnibox (or clamped to the window)");
+  NSColor* tint = [pop.glass.tintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  NSColor* want = [NSColor.systemGreenColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  Check(tint && fabs(tint.greenComponent - want.greenComponent) < 0.02 && tint.alphaComponent > 0.1 && tint.alphaComponent < 0.4, @"popup: subtle tint of the target profile colour");
+  Check(pop.layer.shadowOpacity > 0 && pop.glass.cornerRadius >= 20, @"popup: rounded with a soft shadow");
+  Check(pop.alphaValue == 1 && ![pop.layer animationForKey:@"xn.pathfinder.in"], @"Reduce Motion: appears at once");
+  [pop.switchButton performClick:nil];
+  Check(switched == 1 && !c.pathfinderPopup && !pop.superview, @"popup: Switch calls back and closes");
+  pop = [c showPathfinderSuggestion:s];
+  [pop.notNowButton performClick:nil];
+  Check(notNow == 1 && !c.pathfinderPopup, @"popup: Not now calls back and closes");
+  pop = [c showPathfinderSuggestion:s];
+  NSMenu* menu = pop.optionsMenu;
+  Check([menu itemAtIndex:0].title.length > 10 && [[menu itemAtIndex:0].title containsString:@"docs.google.com"] &&
+            [[menu itemAtIndex:1].title containsString:@"Don't ask again"], @"popup: options menu has Always / Don't ask again for the site");
+  [menu performActionForItemAtIndex:0];
+  Check(always == 1 && !c.pathfinderPopup, @"popup: 'Always for this site' calls back");
+  pop = [c showPathfinderSuggestion:s];
+  [pop.optionsMenu performActionForItemAtIndex:1];
+  Check(never == 1 && !c.pathfinderPopup, @"popup: 'Don't ask again' calls back");
+
+  // Keyboard.
+  pop = [c showPathfinderSuggestion:s];
+  Check([c interceptEvent:KeyDownEvent(w, 36, @"\r")] && switched == 2 && !c.pathfinderPopup, @"popup: Return = Switch");
+  pop = [c showPathfinderSuggestion:s];
+  Check([c interceptEvent:KeyDownEvent(w, 53, @"\e")] && !c.pathfinderPopup && switched == 2, @"popup: Esc dismisses without switching");
+  // Outside click / inside click.
+  pop = [c showPathfinderSuggestion:s];
+  Layout(w);
+  NSPoint inside = CenterInWindow(pop);
+  [c handlePathfinderOutsideMouseDown:MouseEvent(w, NSEventTypeLeftMouseDown, inside)];
+  Check(c.pathfinderPopup, @"popup: a click on it does not dismiss");
+  [c handlePathfinderOutsideMouseDown:MouseEvent(w, NSEventTypeLeftMouseDown, NSMakePoint(NSMinX(pr) + 4, 40))];
+  Check(!c.pathfinderPopup, @"popup: outside click dismisses");
+  // Navigation away.
+  pop = [c showPathfinderSuggestion:s];
+  [model selectTabAtIndex:model.currentSpace.activeIndex == 0 ? 1 : 0];
+  Check(!c.pathfinderPopup, @"popup: switching tab dismisses it");
+  pop = [c showPathfinderSuggestion:s];
+  [model navigateActiveTabTo:@"https://example.org/elsewhere"];
+  Check(!c.pathfinderPopup, @"popup: navigating away dismisses it");
+  // Auto-dismiss and hover.
+  pop = [c showPathfinderSuggestion:s];
+  Check(pop.autoDismissInterval == 8, @"popup: auto-dismisses after 8s");
+  pop.autoDismissInterval = 0.15;
+  Layout(w);
+  XNBoxView.testPointerLocationInWindow = CenterInWindow(pop);
+  [pop startAutoDismiss];
+  Spin(0.4);
+  Check(c.pathfinderPopup && pop.hovered, @"popup: hovering keeps it open past the timeout");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(5, 5);
+  Spin(0.4);
+  Check(!c.pathfinderPopup, @"popup: auto-dismisses once the pointer leaves");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+  // Replacement + toast kind.
+  XNPathfinderPopupView* first = [c showPathfinderSuggestion:s];
+  XNPathfinderSuggestion* toast = MakeSuggestion(XNPathfinderSuggestionKindAuto);
+  __block int undone = 0;
+  toast.onUndo = ^{ ++undone; };
+  XNPathfinderPopupView* second = [c showPathfinderSuggestion:toast];
+  Check(first != second && !first.superview && c.pathfinderPopup == second && second.undoButton && !second.switchButton &&
+            [second.titleLabel.stringValue isEqualToString:@"Opened in Work"] && second.autoDismissInterval == 6,
+        @"toast: replaces the popup; 'Opened in Work' with Undo; 6s");
+  [second.undoButton performClick:nil];
+  Check(undone == 1 && !c.pathfinderPopup, @"toast: Undo calls back");
+  // Smart kind with other profiles and the check-others button.
+  XNPathfinderSuggestion* smart = MakeSuggestion(XNPathfinderSuggestionKindSmart);
+  smart.otherTargets = @[ TestProfiles()[2] ];
+  smart.offersCheckOthers = YES;
+  __block int others = 0;
+  smart.onCheckOthers = ^{ ++others; };
+  smart.onSwitch = ^(XNPathfinderProfile* p) { switched = 100 + (int)p.identifier.length; };
+  pop = [c showPathfinderSuggestion:smart];
+  Check(pop.checkOthersButton && [[pop.optionsMenu itemAtIndex:pop.optionsMenu.numberOfItems - 1].title isEqualToString:@"Open in School"], @"smart: check-others button and other profile in the menu");
+  [pop.optionsMenu performActionForItemAtIndex:pop.optionsMenu.numberOfItems - 1];
+  Check(switched == 100 + 9, @"smart: choosing another profile switches to it");
+  pop = [c showPathfinderSuggestion:smart];
+  [pop.checkOthersButton performClick:nil];
+  Check(others == 1 && !c.pathfinderPopup, @"smart: Check other profiles calls back");
+  // Motion on.
+  XNPathfinderPopupView.reduceMotionOverride = 0;
+  pop = [c showPathfinderSuggestion:s];
+  CAAnimation* anim = [pop.layer animationForKey:@"xn.pathfinder.in"];
+  Check(anim && fabs(anim.duration - 0.25) < 0.01, @"motion: 0.25s spring and fade in when motion is allowed");
+  [c hidePathfinderSuggestion];
+  // Fullscreen: the popup keeps the toolbar revealed and owns the pointer.
+  XNPathfinderPopupView.reduceMotionOverride = 1;
+  [c setTreatAsWindowFullscreenForTesting:YES];
+  Spin(0.3);
+  Layout(w);
+  Check(!c.toolbarRevealed, @"fullscreen: strip concealed before the popup");
+  pop = [c showPathfinderSuggestion:s];
+  Spin(0.3);
+  Layout(w);
+  Check(c.toolbarRevealed, @"fullscreen: showing the popup reveals the strip");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NSWidth(w.contentView.bounds) / 2, 120);
+  [c updateToolbarRevealFromPointer];
+  Spin(0.6);
+  Check(c.toolbarRevealed, @"fullscreen: the strip stays revealed while the popup is up");
+  Check([c sidebarOwnsPointerAtWindowPoint:CenterInWindow(pop)], @"pointer shield: the popup owns the pointer over it");
+  [c hidePathfinderSuggestion];
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+  [c setTreatAsWindowFullscreenForTesting:NO];
+  Spin(0.3);
+  // Light and dark.
+  for (NSString* name : {NSAppearanceNameAqua, NSAppearanceNameDarkAqua}) {
+    w.appearance = [NSAppearance appearanceNamed:name];
+    pop = [c showPathfinderSuggestion:s];
+    Layout(w);
+    Check(GlassStructureOk(pop.glass) && NSWidth(pop.frame) >= 300, [NSString stringWithFormat:@"popup: structure ok under %@", name]);
+    if ([name isEqualToString:NSAppearanceNameDarkAqua]) SnapshotViewCrop(w, @"pathfinder-popup-dark", pop);
+    else SnapshotViewCrop(w, @"pathfinder-popup-light", pop);
+    [c hidePathfinderSuggestion];
+  }
+  w.appearance = nil;
+  XNPathfinderPopupView.reduceMotionOverride = -1;
+  Dispose(c);
+}
+
+}  // namespace
+
+@interface XNFakeHost : NSObject <XNPathfinderHost>
+@property(nonatomic) NSMutableArray<XNPathfinderSuggestion*>* shown;
+@property(nonatomic) NSMutableArray<NSString*>* opened;
+@property(nonatomic) NSMutableArray<NSNumber*>* closeFlags;
+@property(nonatomic) int undone;
+@end
+@implementation XNFakeHost
+- (instancetype)init { if ((self = [super init])) { _shown = [NSMutableArray array]; _opened = [NSMutableArray array]; _closeFlags = [NSMutableArray array]; } return self; }
+- (void)pathfinder:(XNPathfinderCoordinator*)c showSuggestion:(XNPathfinderSuggestion*)s forContext:(id)ctx { [_shown addObject:s]; }
+- (void)pathfinder:(XNPathfinderCoordinator*)c openURL:(NSString*)url inProfile:(XNPathfinderProfile*)p forContext:(id)ctx closeOriginal:(BOOL)close completion:(void (^)(dispatch_block_t))completion {
+  [_opened addObject:[NSString stringWithFormat:@"%@ -> %@", url, p.identifier]];
+  [_closeFlags addObject:@(close)];
+  completion(^{ ++self->_undone; });
+}
+@end
+
+namespace {
+
+void TestPathfinderCoordinator() {
+  Note(@"scenario: pathfinder coordinator (gate, rules, smart check)");
+  XNPathfinderStore* store = MakeStore();
+  XNPathfinderSmartCheck* sc = [[XNPathfinderSmartCheck alloc] init];
+  XNFakeProber* prober = [[XNFakeProber alloc] init];
+  using R = XNPathfinderProbeResult;
+  NSString* doc = @"https://docs.google.com/document/d/ABC12345678/edit";
+  prober.results[@"Profile 2"] = [R resultWithStatus:200 finalURL:doc body:@"<title>Plan</title>"];
+  prober.results[@"Profile 3"] = [R resultWithStatus:200 finalURL:doc body:@"<title>Plan</title>"];
+  sc.prober = prober;
+  XNPathfinderCoordinator* co = [[XNPathfinderCoordinator alloc] initWithStore:store smartCheck:sc];
+  XNFakeHost* host = [[XNFakeHost alloc] init];
+  co.host = host;
+  [store addRule:[XNPathfinderRule ruleWithPattern:@"docs.google.com" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAsk]];
+  // Gate on user rules.
+  [co handleNavigation:Nav(doc, 200, @"Plan") context:@"tab"];
+  Check(host.shown.count == 0 && host.opened.count == 0 && prober.log.count == 0, @"gate: a real 200 does nothing (no popup, no route, no probe)");
+  [co handleNavigation:Nav(doc, 403, nil) context:@"tab"];
+  Check(host.shown.count == 1 && host.shown[0].kind == XNPathfinderSuggestionKindAsk && [host.shown[0].target.identifier isEqualToString:@"Profile 2"], @"gate: 403 shows the Ask popup");
+  [co handleNavigation:Nav(doc, 401, nil) context:@"tab"];
+  XNPathfinderNavigation* red = Nav(doc, 200, @"Sign in");
+  red.finalURL = @"https://accounts.google.com/signin";
+  [co handleNavigation:red context:@"tab"];
+  [co handleNavigation:Nav(doc, 200, @"You need access") context:@"tab"];
+  Check(host.shown.count == 4, @"gate: 401, sign-in redirect and access-error title all proceed");
+  XNPathfinderSuggestion* ask = host.shown[0];
+  ask.onSwitch(ask.target);
+  Check([host.opened.lastObject isEqualToString:[doc stringByAppendingString:@" -> Profile 2"]] && ![host.closeFlags.lastObject boolValue], @"switch: opens the URL in the target, keeps the original tab by default");
+  Check([store wasRecentlyRouted:doc], @"switch: loop guard armed");
+  [co handleNavigation:Nav(doc, 403, nil) context:@"tab"];
+  Check(host.shown.count == 4, @"loop guard: the routed URL does not prompt again");
+  store.closeOriginalTab = YES;
+  store.loopGuardSeconds = 0;
+  host.shown[1].onSwitch(host.shown[1].target);
+  Check([host.closeFlags.lastObject boolValue], @"switch: closes the original tab when the setting is on");
+  store.closeOriginalTab = NO;
+  store.loopGuardSeconds = 30;
+  // Always-route override and Auto.
+  XNPathfinderRule* corp = [XNPathfinderRule ruleWithPattern:@"corp.example" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAuto];
+  [store insertRule:corp atIndex:0];
+  [co handleNavigation:Nav(@"https://corp.example/a", 200, @"Home") context:@"tab"];
+  NSUInteger openedBefore = host.opened.count;
+  Check(openedBefore == 2, @"auto: a good 200 does not auto-route without the Always switch");
+  [co handleNavigation:Nav(@"https://corp.example/b", 403, nil) context:@"tab"];
+  Check(host.opened.count == 3 && host.shown.lastObject.kind == XNPathfinderSuggestionKindAuto, @"auto: gate passed, routes without prompt and shows an undo toast");
+  host.shown.lastObject.onUndo();
+  Check(host.undone == 1 && [store wasRecentlyRouted:@"https://corp.example/b"], @"auto: Undo closes the opened tab and does not re-route");
+  corp.alwaysRoute = YES;
+  [co handleNavigation:Nav(@"https://corp.example/c", 200, @"Home") context:@"tab"];
+  Check(host.opened.count == 4 && [host.opened.lastObject containsString:@"corp.example/c"], @"always route: Auto routes even a good 200");
+  [store removeRuleAtIndex:0];
+  // Site rules from the popup.
+  host.shown.lastObject.onAlways(TestProfiles()[1]);
+  Check([store.rules.firstObject.pattern isEqualToString:@"*://corp.example/*"] && store.rules.firstObject.action == XNPathfinderActionAuto,
+        @"popup 'Always for this site': an Auto rule for the host is added");
+  while (store.rules.count) [store removeRuleAtIndex:0];
+  // Smart check.
+  NSString* sdoc = @"https://docs.google.com/document/d/SMART1234567/edit";
+  NSUInteger shown = host.shown.count;
+  [co handleNavigation:Nav(sdoc, 403, nil) context:@"tab"];
+  Check(host.shown.count == shown && prober.log.count == 0, @"smart: off by default, nothing probed");
+  store.smartCheckEnabled = YES;
+  [co handleNavigation:Nav(sdoc, 200, @"Plan") context:@"tab"];
+  Check(prober.log.count == 0 && host.shown.count == shown, @"smart gate: a normal 200 never probes other profiles");
+  [co handleNavigation:Nav(@"https://example.com/x", 403, nil) context:@"tab"];
+  Check(prober.log.count == 0, @"smart: non-Google sites never probed");
+  [co handleNavigation:Nav(sdoc, 403, nil) context:@"tab"];
+  for (int i = 0; i < 50 && host.shown.count == shown; ++i) Spin(0.02);
+  XNPathfinderSuggestion* smart = host.shown.lastObject;
+  Check(host.shown.count == shown + 1 && smart.kind == XNPathfinderSuggestionKindSmart && [smart.target.identifier isEqualToString:@"Profile 2"] &&
+            smart.offersCheckOthers && smart.otherTargets.count == 0 && prober.log.count == 1,
+        @"smart: 403 probes loaded other profiles only and offers the one with access");
+  smart.onCheckOthers();
+  for (int i = 0; i < 50 && host.shown.count == shown + 1; ++i) Spin(0.02);
+  smart = host.shown.lastObject;
+  Check(host.shown.count == shown + 2 && smart.otherTargets.count == 1 && !smart.offersCheckOthers && prober.log.count == 2,
+        @"smart: 'Check other profiles' probes the unloaded profile too");
+  smart.onSwitch(smart.target);
+  Check([host.opened.lastObject hasSuffix:@"-> Profile 2"], @"smart: Switch opens the document in that profile");
+  smart.onNever();
+  [co handleNavigation:Nav(sdoc, 403, nil) context:@"tab"];
+  Spin(0.1);
+  Check(host.shown.count == shown + 2 && [store.rules.firstObject action] == XNPathfinderActionIgnore,
+        @"smart: 'Don't ask again' (Ignore rule) stops the smart check for the site");
+}
+
 }  // namespace
 
 
@@ -7583,6 +7850,8 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPathfinderStoreAndGate);
   XN_RUN(TestPathfinderSmartCheck);
   XN_RUN(TestSettingsWindow);
+  XN_RUN(TestPathfinderPopup);
+  XN_RUN(TestPathfinderCoordinator);
 #undef XN_RUN
   Check(gStrayClicks == 0, [NSString stringWithFormat:@"no synthetic click landed on a window "
                                                       @"frame (%d dropped)", gStrayClicks]);

@@ -34,6 +34,8 @@ NS_ASSUME_NONNULL_BEGIN
 @class XNFindBarView;
 @class XNPermissionPrompt;
 @class XNPermissionPromptView;
+@class XNPathfinderPopupView;
+@class XNPathfinderSuggestion;
 
 // The browser window: offers scroll events over the sidebar to the space
 // swipe recogniser before AppKit routes them (NSScrollView stops scrolling
@@ -233,6 +235,20 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 @property(nonatomic, readonly, nullable) XNPermissionPrompt* permissionPrompt;
 // Opens the popover of a quiet prompt (the chip does this when clicked).
 - (void)openPermissionBubble;
+
+#pragma mark Pathfinder
+// Shows Pathfinder's suggestion pill just below the omnibox (replacing any
+// shown one). It does not take focus; it hides itself after a few seconds
+// unless hovered, on navigation away, outside click and Esc; Return switches
+// when focus is not in the page. In browser fullscreen it keeps the toolbar
+// revealed while shown.
+- (XNPathfinderPopupView*)showPathfinderSuggestion:(XNPathfinderSuggestion*)suggestion;
+- (void)hidePathfinderSuggestion;
+@property(nonatomic, readonly, nullable) XNPathfinderPopupView* pathfinderPopup;
+// Re-anchors under the omnibox (window resized, toolbar moved).
+- (void)repositionPathfinderPopup;
+// Outside-click dismissal (the local monitor calls it; test hook).
+- (void)handlePathfinderOutsideMouseDown:(NSEvent*)event;
 @end
 
 NS_ASSUME_NONNULL_END

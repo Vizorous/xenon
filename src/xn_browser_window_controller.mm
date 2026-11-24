@@ -17,6 +17,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_find_bar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_mock_page_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
@@ -489,6 +490,13 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSLayoutConstraint* _permissionTop;
   NSLayoutConstraint* _permissionLeading;
   XNCommandBar* _commandBar;
+  XNPathfinderPopupView* _pfPopup;
+  NSLayoutConstraint* _pfTop;
+  NSLayoutConstraint* _pfLeading;
+  id _pfMonitor;
+  id _pfModelObserver;
+  XNTab* _pfTab;
+  NSString* _pfTabURL;
   XNSidebarShadowView* _sidebarShadow;
   // The real titlebar traffic lights, captured before the sidebar adds its
   // own: once the sidebar's buttons are in the window,
@@ -750,6 +758,22 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   if ([_sidebar handleTabDragEvent:event]) {
     return YES;
   }
+  if (_pfPopup && event.type == NSEventTypeKeyDown &&
+      !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                               NSEventModifierFlagOption))) {
+    if (event.keyCode == 53) {  // Esc.
+      [_pfPopup dismiss];
+      return YES;
+    }
+    NSResponder* r = self.window.firstResponder;
+    const BOOL inPage = r && ([NSStringFromClass(r.class) containsString:@"RenderWidgetHostView"] ||
+                              [r isKindOfClass:NSText.class]);
+    if ((event.keyCode == 36 || event.keyCode == 76) && !inPage &&
+        (_pfPopup.switchButton || _pfPopup.undoButton)) {
+      [_pfPopup keyDown:event];
+      return YES;
+    }
+  }
   // ⌃⌘S: Chromium's main menu has no Toggle Sidebar item.
   const NSEventModifierFlags kMods =
       NSEventModifierFlagCommand | NSEventModifierFlagControl |
@@ -790,6 +814,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 }
 
 - (BOOL)sidebarOwnsPointerAtWindowPoint:(NSPoint)p {
+  // Pathfinder's popup floats over the page: it owns the pointer too.
+  if (_pfPopup.superview && !_pfPopup.hidden &&
+      NSPointInRect([_pfPopup convertPoint:p fromView:nil], _pfPopup.bounds)) {
+    return YES;
+  }
   // The empty state covers the (hidden) page: it owns the pointer too.
   if (!_emptyState.hidden && _emptyState.superview &&
       NSPointInRect([_emptyState convertPoint:p fromView:nil], _emptyState.bounds)) {
@@ -832,6 +861,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [self dismissCommandBar];
   [self dismissBubble];
   [self hidePermissionPrompt];
+  [self hidePathfinderSuggestion];
   [_findBar removeFromSuperview];
   _findBar = nil;
   [self cancelPeekHide];
@@ -2628,6 +2658,120 @@ static NSRect ScreenRectOf(NSView* view) {
   XNSetConstantIfChanged(_permissionTop, top);
 }
 
+#pragma mark Pathfinder popup
+
+- (XNPathfinderPopupView*)pathfinderPopup {
+  return _pfPopup;
+}
+
+- (XNPathfinderPopupView*)showPathfinderSuggestion:(XNPathfinderSuggestion*)suggestion {
+  [self hidePathfinderSuggestion];
+  XNPathfinderPopupView* popup = [[XNPathfinderPopupView alloc] initWithSuggestion:suggestion];
+  _pfPopup = popup;
+  _pfTab = _model.activeTab;
+  _pfTabURL = _pfTab.url;
+  NSView* root = _root;
+  [root addSubview:popup positioned:NSWindowAbove relativeTo:_sidebar];
+  _pfTop = [popup.topAnchor constraintEqualToAnchor:root.topAnchor constant:48];
+  _pfLeading = [popup.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:300];
+  XNActivate(@[ _pfTop, _pfLeading ]);
+  __weak XNBrowserWindowController* weakSelf = self;
+  __weak XNPathfinderPopupView* weakPopup = popup;
+  popup.onFinished = ^{
+    XNBrowserWindowController* s = weakSelf;
+    if (s && s->_pfPopup == weakPopup) {
+      [s removePathfinderPopup];
+    }
+  };
+  [root layoutSubtreeIfNeeded];
+  [self repositionPathfinderPopup];
+  [root layoutSubtreeIfNeeded];
+  _pfMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
+                                                     handler:^NSEvent*(NSEvent* e) {
+                                                       [weakSelf handlePathfinderOutsideMouseDown:e];
+                                                       return e;
+                                                     }];
+  _pfModelObserver = [NSNotificationCenter.defaultCenter
+      addObserverForName:XNBrowserModelDidChangeNotification
+                  object:_model
+                   queue:nil
+              usingBlock:^(NSNotification*) {
+                XNBrowserWindowController* s = weakSelf;
+                if (!s || !s->_pfPopup) {
+                  return;
+                }
+                XNTab* now = s->_model.activeTab;
+                if (now != s->_pfTab || (now.url != s->_pfTabURL && ![now.url isEqualToString:s->_pfTabURL])) {
+                  [s->_pfPopup dismiss];
+                }
+              }];
+  if (_mode == XNChromeModeBrowserFullscreen && !_toolbarRevealed) {
+    [self setToolbarRevealed:YES];  // The pill hangs off the strip: keep it in view.
+  }
+  [self raisePointerShield];
+  [popup animateIn];
+  [popup startAutoDismiss];
+  return popup;
+}
+
+- (void)removePathfinderPopup {
+  XNPathfinderPopupView* popup = _pfPopup;
+  _pfPopup = nil;
+  _pfTop = nil;
+  _pfLeading = nil;
+  _pfTab = nil;
+  _pfTabURL = nil;
+  if (_pfMonitor) {
+    [NSEvent removeMonitor:_pfMonitor];
+    _pfMonitor = nil;
+  }
+  if (_pfModelObserver) {
+    [NSNotificationCenter.defaultCenter removeObserver:_pfModelObserver];
+    _pfModelObserver = nil;
+  }
+  [popup removeFromSuperview];
+  if (_mode == XNChromeModeBrowserFullscreen) {
+    [self updateToolbarRevealFromPointer];  // Conceals again unless the pointer is up there.
+  }
+}
+
+- (void)hidePathfinderSuggestion {
+  if (_pfPopup) {
+    XNPathfinderPopupView* popup = _pfPopup;
+    popup.onFinished = nil;
+    [self removePathfinderPopup];
+    [popup dismiss];
+  }
+}
+
+- (void)handlePathfinderOutsideMouseDown:(NSEvent*)event {
+  if (!_pfPopup || event.window != self.window) {
+    return;
+  }
+  NSPoint p = [_pfPopup convertPoint:event.locationInWindow fromView:nil];
+  if (!NSPointInRect(p, _pfPopup.bounds)) {
+    [_pfPopup dismiss];
+  }
+}
+
+- (void)repositionPathfinderPopup {
+  if (!_pfPopup || !_pfTop) {
+    return;
+  }
+  NSView* root = _root;
+  XNOmniboxView* anchor = _toolbar.omnibox;
+  const CGFloat width = NSWidth(_pfPopup.frame) > 0 ? NSWidth(_pfPopup.frame) : 360;
+  CGFloat left = (NSWidth(root.bounds) - width) / 2, top = 56;
+  if (anchor.window && !anchor.hiddenOrHasHiddenAncestor) {
+    NSRect r = [root convertRect:anchor.bounds fromView:anchor];
+    left = NSMidX(r) - width / 2;
+    top = NSMaxY(r) + 8;
+  }
+  left = MAX(8, MIN(left, NSWidth(root.bounds) - width - 8));
+  XNSetConstantIfChanged(_pfLeading, left);
+  XNSetConstantIfChanged(_pfTop, top);
+}
+
 #pragma mark Recently Archived
 
 - (void)populateArchivedTabsMenu:(NSMenu*)menu {
@@ -2923,7 +3067,7 @@ static NSRect ScreenRectOf(NSView* view) {
 // is in a bubble anchored at it (page info, extension popups: child
 // windows). Other child windows (the exit-fullscreen hint) do not count.
 - (BOOL)stripHasOpenUIAtScreenPoint:(NSPoint)screenPoint {
-  if (_commandBar || _overlay || _toolbar.popover.shown) {
+  if (_commandBar || _overlay || _toolbar.popover.shown || _pfPopup) {
     return YES;
   }
   for (NSWindow* child in self.window.childWindows) {
@@ -3040,6 +3184,7 @@ static NSRect ScreenRectOf(NSView* view) {
 - (void)windowDidResize:(NSNotification*)notification {
   [self syncRootFrame];
   [self repositionPermissionPrompt];
+  [self repositionPathfinderPopup];
   if (!_sidebarVisible && !_peeking) {
     [self positionFloatingToggle];
   }
