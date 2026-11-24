@@ -29,6 +29,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_group.h"
 #include "ui/gfx/mac/coordinate_conversion.h"
 #include "ui/views/view.h"
 
@@ -280,6 +281,8 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
   };
   MaybeObserveFullscreen();
   [controller_ updateFullscreenState];
+  // Spaces are profiles: this window is one Space of a Xenon window group.
+  [XNSpaceGroup attachWindow:this];
   MaybeStartSelfTest();
 }
 
@@ -470,7 +473,15 @@ void XenonWindow::OnWidgetDestroying(views::Widget* widget) {
   Detach();
 }
 
+void XenonWindow::OnWidgetVisibilityChanged(views::Widget* widget,
+                                            bool visible) {
+  [XNSpaceGroup window:this visibilityChanged:visible];
+}
+
 void XenonWindow::Detach() {
+  if (model_) {
+    [XNSpaceGroup detachWindow:this];
+  }
   fullscreen_subscription_ = {};
   [controller_ detach];
   controller_ = nil;

@@ -33,6 +33,12 @@ inline constexpr char kDefaultsMigrated[] = "xenon.defaults_migrated";
 // Local state: shared by every profile.
 inline constexpr char kPathfinder[] = "xenon.pathfinder";
 
+// The Spaces of this user data dir (a JSON string, schema in
+// xn_space_registry.h): order, names, emojis, backgrounds, glass and the
+// Chromium profile directory that backs each one. Local state: every Space
+// is its own profile, so the list itself belongs to no profile.
+inline constexpr char kSpaces[] = "xenon.spaces";
+
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
 void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
 

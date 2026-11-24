@@ -315,6 +315,8 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 }
 
 @implementation XNBrowserModel {
+  // Stand-in profiles: space profile id -> cookie name -> value.
+  NSMutableDictionary<NSString*, NSMutableDictionary<NSString*, NSString*>*>* _cookieJars;
   NSInteger _currentSpaceIndex;
   NSMutableArray<XNSpace*>* _spaces;
   NSMutableArray<XNTab*>* _archivedTabs;
@@ -339,6 +341,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 
   XNSpace* work = [[XNSpace alloc] init];
   work.name = @"Work";
+  work.profileIdentifier = @"mock-profile-work";
   work.emoji = @"💼";
   [work.tabs addObjectsFromArray:@[
     [XNTab tabWithTitle:@"imputnet/helium — GitHub"
@@ -368,6 +371,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 
   XNSpace* personal = [[XNSpace alloc] init];
   personal.name = @"Personal";
+  personal.profileIdentifier = @"mock-profile-personal";
   personal.emoji = @"🏠";
   [personal.tabs addObjectsFromArray:@[
     [XNTab tabWithTitle:@"Hacker News"
@@ -381,6 +385,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 
   XNSpace* research = [[XNSpace alloc] init];
   research.name = @"Research";
+  research.profileIdentifier = @"mock-profile-research";
   research.emoji = @"🔬";
   [research.tabs addObject:[XNTab tabWithTitle:@"Chromium Code Search"
                                            url:@"https://source.chromium.org/chromium"
@@ -416,6 +421,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   XNSpace* work = [[XNSpace alloc] init];
   [work.favorites addObjectsFromArray:sample.spaces.firstObject.favorites];
   work.name = @"Work";
+  work.profileIdentifier = @"mock-profile-work";
   work.emoji = @"💼";
   [model->_spaces addObject:work];
   [work.tabs addObject:[XNTab tabWithTitle:@"New Tab"
@@ -657,6 +663,35 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   return nil;
 }
 
+#pragma mark Stand-in profiles
+
+- (NSMutableDictionary<NSString*, NSString*>*)jarForSpace:(XNSpace*)space
+                                                   create:(BOOL)create {
+  NSString* key = space.profileIdentifier;
+  if (!key) {
+    return nil;
+  }
+  if (!_cookieJars) {
+    _cookieJars = [NSMutableDictionary dictionary];
+  }
+  NSMutableDictionary* jar = _cookieJars[key];
+  if (!jar && create) {
+    jar = [NSMutableDictionary dictionary];
+    _cookieJars[key] = jar;
+  }
+  return jar;
+}
+
+- (NSDictionary<NSString*, NSString*>*)cookiesForSpace:(XNSpace*)space {
+  return [[self jarForSpace:space create:NO] copy] ?: @{};
+}
+
+- (void)setCookie:(NSString*)name value:(NSString*)value inSpace:(XNSpace*)space {
+  if (name.length) {
+    [self jarForSpace:space create:YES][name] = value ?: @"";
+  }
+}
+
 #pragma mark Spaces
 
 - (void)selectSpaceAtIndex:(NSInteger)index {
@@ -677,6 +712,9 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     return;  // One space only.
   }
   XNSpace* space = [[XNSpace alloc] init];
+  // A new space is a new (stand-in) profile.
+  space.profileIdentifier = [NSString stringWithFormat:@"mock-profile-%@",
+                                                       NSUUID.UUID.UUIDString];
   space.name = name;
   space.emoji = emoji.length ? emoji : @"✨";
   [_spaces addObject:space];
@@ -699,6 +737,9 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     return t.archivedFromSpace == space;
   }];
   [_archivedTabs removeObjectsAtIndexes:gone];
+  if (space.profileIdentifier) {
+    [_cookieJars removeObjectForKey:space.profileIdentifier];  // Its profile's data.
+  }
   [_spaces removeObjectAtIndex:index];  // Tabs, pinned tabs, favorites with it.
   if (index == current) {
     _currentSpaceIndex = index > 0 ? index - 1 : 0;  // Previous, else the next.
@@ -925,6 +966,14 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   };
   XNTab* srcActive = activeOf(src);
   [src.tabs removeObjectAtIndex:from];
+  if (src != dst) {
+    // Another space is another profile: the page is reopened there (same
+    // URL, title and icon; a fresh page with no history).
+    XNTab* reopened = [XNTab tabWithTitle:tab.title url:tab.url faviconColor:tab.faviconColor];
+    reopened.favicon = tab.favicon;
+    reopened.lastActiveDate = [NSDate date];
+    tab = reopened;
+  }
   tab.pinned = pinned;
   NSInteger pinnedCount = dst.pinnedCount;
   NSInteger n = dst.tabs.count;
@@ -948,16 +997,19 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   [self notify];
 }
 
-// The mock has no profiles: any two normal (non-private) windows match.
+// Two normal (non-private) windows whose drop space is backed by the same
+// stand-in profile as the tab's space: a live page never changes profile.
 - (BOOL)canMoveTab:(XNTab*)tab toModel:(id<XNBrowserModelProtocol>)target {
   if (!tab || tab.isFavorite || target == self ||
       ![(id)target isKindOfClass:XNBrowserModel.class] || _privateWindow ||
       XNIsPrivateModel(target)) {
     return NO;
   }
+  NSString* targetProfile = target.currentSpace.profileIdentifier;
   for (XNSpace* space in _spaces) {
     if ([space.tabs indexOfObjectIdenticalTo:tab] != NSNotFound) {
-      return YES;
+      return !space.profileIdentifier || !targetProfile ||
+             [space.profileIdentifier isEqualToString:targetProfile];
     }
   }
   return NO;

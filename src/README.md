@@ -310,7 +310,9 @@ Bridge sources (only in the GN target `chromium/`, never in standalone):
 | `chromium/xn_chromium_browser_model.{h,mm}` | `XNChromiumBrowserModel` (TabStripModelObserver) |
 | `chromium/xn_chromium_autocomplete.{h,mm}` | command bar suggestions from `AutocompleteController` |
 | `chromium/xn_chromium_services.{h,mm}` | page info, security level, extensions, downloads, bookmarks for the toolbar strip |
-| `chromium/xn_profile_state.{h,mm}` | per-profile Xenon state (spaces, folders, favorites, pinned / unpinned tab items, archive), `<profile>/Xenon State` |
+| `chromium/xn_profile_state.{h,mm}` | per-profile Xenon state (the profile's one Space: folders, favorites, pinned / unpinned tab items, archive), `<profile>/Xenon State`; splits legacy multi-space files |
+| `chromium/xn_space_registry.{h,mm}` | the Space list (local state `xenon.spaces`): order, look, profile directory per Space; creates / deletes Space profiles |
+| `chromium/xn_space_group.{h,mm}` | one Xenon window across Spaces: one Browser per Space, window swap on switch |
 | `chromium/xenon_feature.{h,cc}` | the `XenonUI` feature and the session hook; GN `:feature`, //base only (used by `chrome/browser/sessions`) |
 | `chromium/xn_selftest.{h,mm}` | `--xenon-selftest[=<out dir>\|<scenario>]`: in-process test against real Chromium tabs |
 
@@ -492,9 +494,30 @@ Command bar suggestions are Chromium's autocomplete (see "Autocomplete").
 Spaces, pins, favorites and the archive persist: see "Persistence &
 favorites".
 
+### Spaces are profiles
+
+Every Space is its own Chromium profile (own cookies, storage, logins,
+history, passwords, extensions): Spaces never share a cookie jar. The Space
+list is browser-wide (`XNSpaceRegistry`, local state `xenon.spaces`); each
+profile's `Xenon State` holds that Space's tabs / pins / folders / favorites /
+archive. A Browser belongs to one profile, so a Xenon window is a group of
+Browsers, one per Space, at the same frame, only one on screen
+(`XNSpaceGroup`): switching first displays the target Space's live rows in
+the shown window (slide, colour blend, empty state as before), then swaps the
+windows (incoming right below, outgoing ordered out 80 ms later). Moving a tab
+to another Space reopens its URL there. New Space = new profile; Delete Space
+= confirm ("cookies ... erased"), then the profile is deleted. A legacy
+multi-space `Xenon State` is split into profiles on first read (backup
+`Xenon State.pre-spaces-backup`, cookies not copied). Details and reasoning:
+docs/xenon-decisions.md ("Spaces are profiles"). Selftests: `spaces-1`,
+`spaces-2` (cookie isolation across a restart), `spaces-migrate`,
+`spaces-migrate-2`.
+
 ### Persistence & favorites
 
-**Own storage only.** Everything Xenon keeps lives in `XNProfileState`
+**Own storage only.** (Since Spaces are profiles: the Space list is in the
+registry, see above; a profile's state holds its one Space.) Everything Xenon
+keeps lives in `XNProfileState`
 (chromium/xn_profile_state.h), one per Profile (Profile user data), shared by
 all its windows, saved as JSON in `<profile dir>/Xenon State` by
 `base::ImportantFileWriter` (atomic, 1s debounce, BLOCK_SHUTDOWN sequence,

@@ -1937,6 +1937,11 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   return _customizePanel;
 }
 
+NSString* const XNDeleteSpaceWarning =
+    @"Its tabs, pinned tabs, archived tabs and favorites will be removed, and "
+    @"its cookies, logins, history, passwords, extensions and other site data "
+    @"will be erased. This cannot be undone.";
+
 // Delete Space…: confirms (Delete is the destructive button), then slides to
 // the neighbour space (previous, else next) and deletes the space once the
 // slide has landed, so the usual slide and colour blend play.
@@ -1947,7 +1952,8 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   }
   NSAlert* alert = [[NSAlert alloc] init];
   alert.messageText = [NSString stringWithFormat:@"Delete “%@”?", space.name];
-  alert.informativeText = @"Its tabs, pinned tabs, archived tabs and favorites will be removed.";
+  // Every Space is its own browser profile: deleting it erases its data.
+  alert.informativeText = XNDeleteSpaceWarning;
   alert.alertStyle = NSAlertStyleWarning;
   NSButton* del = [alert addButtonWithTitle:@"Delete"];
   del.hasDestructiveAction = YES;

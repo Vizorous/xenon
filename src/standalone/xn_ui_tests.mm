@@ -3130,6 +3130,8 @@ void TestDeleteSpace(void) {
   NSAlert* alert = c.deleteSpaceAlert;
   Check(alert != nil && [alert.messageText containsString:@"Personal"] &&
             [alert.informativeText containsString:@"tabs, pinned tabs, archived tabs and favorites"] &&
+            [alert.informativeText containsString:@"cookies"] &&
+            [alert.informativeText containsString:@"erased"] &&
             alert.buttons.count == 2 && alert.buttons[0].hasDestructiveAction &&
             [alert.buttons[0].title isEqualToString:@"Delete"] &&
             [alert.buttons[1].title isEqualToString:@"Cancel"],
@@ -3790,6 +3792,79 @@ void TestTabDrag(void) {
   Dispose(c);
 }
 
+
+// Every space is its own browser profile: separate cookie jars, a tab moved
+// to another space is reopened there, deleting a space erases its profile's
+// data, two windows only exchange tabs within the same profile.
+void TestSpacesAreProfiles(void) {
+  Note(@"scenario: spaces are profiles (isolation)");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNSpace* work = model.spaces[0];
+  XNSpace* personal = model.spaces[1];
+  XNSpace* research = model.spaces[2];
+  NSSet* ids = [NSSet setWithArray:@[ work.profileIdentifier ?: @"", personal.profileIdentifier ?: @"",
+                                      research.profileIdentifier ?: @"" ]];
+  Check(work.profileIdentifier.length && personal.profileIdentifier.length &&
+            research.profileIdentifier.length && ids.count == 3,
+        @"isolation: every space is backed by its own profile");
+  [model setCookie:@"sid" value:@"work-login" inSpace:work];
+  Check([[model cookiesForSpace:work][@"sid"] isEqualToString:@"work-login"] &&
+            [model cookiesForSpace:personal][@"sid"] == nil &&
+            [model cookiesForSpace:research].count == 0,
+        @"isolation: a cookie set in Work is not seen by Personal or Research");
+  [model setCookie:@"sid" value:@"personal-login" inSpace:personal];
+  Check([[model cookiesForSpace:work][@"sid"] isEqualToString:@"work-login"] &&
+            [[model cookiesForSpace:personal][@"sid"] isEqualToString:@"personal-login"],
+        @"isolation: the same cookie name keeps a separate value per space");
+  [model addSpaceNamed:@"Fresh" emoji:@"🌱"];
+  XNSpace* fresh = model.spaces.lastObject;
+  Check(fresh.profileIdentifier.length &&
+            ![@[ work.profileIdentifier, personal.profileIdentifier, research.profileIdentifier ]
+                containsObject:fresh.profileIdentifier] &&
+            [model cookiesForSpace:fresh].count == 0,
+        @"isolation: a new space gets a new, empty profile");
+
+  // Moving a tab to another space reopens it there.
+  [model selectSpaceAtIndex:0];
+  XNTab* tab = work.tabs.lastObject;
+  [tab.backStack addObject:@"https://previous.example/"];
+  NSString* url = tab.url;
+  NSString* title = tab.title;
+  NSUInteger workCount = work.tabs.count;
+  [model moveTab:tab toSpace:1 index:0 pinned:YES];
+  XNTab* moved = personal.tabs.firstObject;
+  Check(![work.tabs containsObject:tab] && work.tabs.count == workCount - 1 && moved != tab &&
+            [moved.url isEqualToString:url] && [moved.title isEqualToString:title] && moved.pinned &&
+            moved.backStack.count == 0 && ![personal.tabs containsObject:tab],
+        @"isolation: a tab moved to another space is a new tab there (same URL, no history)");
+  Check(model.currentSpace == personal && model.activeTab == moved,
+        @"isolation: the reopened tab is shown in its new space");
+  // Within one space a move keeps the same tab.
+  XNTab* keep = personal.tabs.lastObject;
+  [model moveTab:keep toSpace:1 index:personal.pinnedCount pinned:NO];
+  Check([personal.tabs containsObject:keep], @"isolation: reordering inside a space keeps the tab");
+
+  // Deleting a space erases its profile's data; others keep theirs.
+  [model deleteSpace:personal];
+  Check([model cookiesForSpace:personal].count == 0 &&
+            [[model cookiesForSpace:work][@"sid"] isEqualToString:@"work-login"],
+        @"isolation: deleting a space erases its cookies, not the others'");
+
+  // Windows: a tab only moves to a window whose shown space is the same
+  // profile.
+  XNBrowserModel* other = [XNBrowserModel sampleModel];
+  [model selectSpaceAtIndex:0];
+  [other selectSpaceAtIndex:0];
+  XNTab* t = work.tabs.firstObject;
+  Check([model canMoveTab:t toModel:other], @"isolation: same space (profile) in two windows: can move");
+  [other selectSpaceAtIndex:1];
+  Check(![model canMoveTab:t toModel:other],
+        @"isolation: a window showing another space (profile) refuses the tab");
+  XNBrowserModel* priv = [XNBrowserModel privateModel];
+  Check(priv.spaces.firstObject.profileIdentifier == nil && ![model canMoveTab:t toModel:priv],
+        @"isolation: private windows have no space profile and take no tabs");
+}
+
 void TestTabDragSpaces(void) {
   Note(@"scenario: tab drag across spaces (edge dwell)");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
@@ -3849,15 +3924,20 @@ void TestTabDragSpaces(void) {
   MouseTo(w, NSEventTypeLeftMouseUp, drop);
   Spin(0.4);
   Layout(w);
-  Check(![work.tabs containsObject:liquid] && research.tabs.count == 2 &&
-            research.tabs[1] == liquid && !liquid.pinned,
-        [NSString stringWithFormat:@"tab drag: moved into the destination space (%@ | %@)",
+  // Another space is another profile: the tab is reopened there (a new tab
+  // with the same page), not moved.
+  XNTab* reopened = research.tabs.count == 2 ? research.tabs[1] : nil;
+  Check(![work.tabs containsObject:liquid] && reopened && reopened != liquid &&
+            [reopened.title isEqualToString:liquid.title] &&
+            [reopened.url isEqualToString:liquid.url] && !reopened.pinned &&
+            reopened.backStack.count == 0,
+        [NSString stringWithFormat:@"tab drag: reopened in the destination space (%@ | %@)",
                                    Titles(work), Titles(research)]);
-  Check(model.currentSpaceIndex == 2 && model.activeTab == liquid &&
+  Check(model.currentSpaceIndex == 2 && model.activeTab == reopened &&
             work.activeIndex >= 0 && work.activeIndex < (NSInteger)work.tabs.count,
-        @"tab drag: moved tab is active in the destination; source keeps a valid active tab");
-  Check(RowForTab(c, liquid) && RowForTab(c, liquid).alphaValue == 1 && sb.tabDragOverlay == nil,
-        @"tab drag: landed row visible in the new space");
+        @"tab drag: reopened tab is active in the destination; source keeps a valid active tab");
+  Check(RowForTab(c, reopened) && RowForTab(c, reopened).alphaValue == 1 && sb.tabDragOverlay == nil,
+        @"tab drag: its row is visible in the new space");
   Dispose(c);
 }
 
@@ -7816,6 +7896,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestFavoritesPerProfile);
   XN_RUN(TestFavoritesPerSpace);
   XN_RUN(TestDeleteSpace);
+  XN_RUN(TestSpacesAreProfiles);
   XN_RUN(TestFavoritesInSwipePage);
   XN_RUN(TestEmptyStateGlass);
   XN_RUN(TestCustomizeDismiss);

@@ -78,6 +78,7 @@ class XenonWindow : public views::WidgetObserver {
 
   // views::WidgetObserver:
   void OnWidgetDestroying(views::Widget* widget) override;
+  void OnWidgetVisibilityChanged(views::Widget* widget, bool visible) override;
 
  private:
   void Detach();

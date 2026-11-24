@@ -91,6 +91,29 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command);
 // Stops observing the tab strip; every command becomes a no-op. Called when
 // the browser window goes away.
 - (void)shutdown;
+
+#pragma mark Spaces are profiles (xn_space_group.h, xn_space_registry.h)
+// The registry id of the Space this window's profile backs; 0 in private
+// windows (no registry, one fixed space).
+@property(nonatomic, readonly) NSInteger ownSpaceID;
+// The Space the sidebar shows: the own one, or another Space while the
+// group switches to that Space's window.
+@property(nonatomic, readonly) NSInteger displayedSpaceID;
+// The state is read and the window is there: it can be shown.
+@property(nonatomic, readonly) BOOL readyForSpaces;
+@property(nonatomic, readonly) BrowserWindowInterface* browser;
+// This window's own Space object (its live rows).
+- (XNSpace*)ownSpace;
+// Shows Space |spaceID|'s rows (another member's) in this window until the
+// group swaps the windows; the own id goes back to the own Space.
+- (void)displaySpace:(NSInteger)spaceID;
+// The group shows / hid this window: it displays its own Space again.
+- (void)spaceShown;
+- (void)spaceHidden;
+// Another member's rows changed (this window may be showing them).
+- (void)groupMemberChanged;
+// Opens |url| in a new foreground tab of the own Space.
+- (content::WebContents*)openURLInOwnSpace:(const GURL&)url;
 @end
 
 #endif  // CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_BROWSER_MODEL_H_

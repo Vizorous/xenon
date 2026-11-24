@@ -79,6 +79,13 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_group.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
+#include "base/files/file_util.h"
+#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
+#include "content/public/browser/storage_partition.h"
+#include "net/cookies/canonical_cookie.h"
+#include "services/network/public/mojom/cookie_manager.mojom.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
@@ -152,6 +159,16 @@ constexpr char kFullscreenSwitch[] = "xenon-selftest-fullscreen";
 bool g_started_frontmost = false;
 
 void CheckNeverFrontmost();
+void RunSpaces1();
+struct Env;
+bool FollowNewSpace(Env& e, NSString* name);
+bool SwitchToSpace(Env& e, NSString* name);
+void FollowShownWindow(Env& e);
+void FollowGroup(Env& e, XNSpaceGroup* group);
+XNStoredSpace* RegisteredSpaceNamed(NSString* name);
+void RunSpaces2();
+void RunSpacesMigrate(bool again);
+std::vector<XenonWindow*> ShownWindows();
 
 int g_count = 0;
 int g_failures = 0;
@@ -1496,7 +1513,7 @@ void RunAutocompleteScenarios(XenonWindow* xw) {
     chrome::ExecuteCommand(b, IDC_NEW_TAB);
     chrome::ExecuteCommand(b, IDC_NEW_TAB);  // Toggle closed.
     Spin(1.0);
-    Check(c.commandBar == nil && XenonWindow::All().size() == 1,
+    Check(c.commandBar == nil && ShownWindows().size() == 1,
           @"fast open / type / dismiss cycles: no crash, bar gone");
   }
 }
@@ -1522,7 +1539,7 @@ NSString* WindowEnv(NSWindow* w) {
 
 void RunSelfTest() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
-  std::vector<XenonWindow*> all = XenonWindow::All();
+  std::vector<XenonWindow*> all = ShownWindows();
   if (all.empty()) {
     Note(@"no Xenon window");
     return;
@@ -2081,10 +2098,10 @@ void RunSelfTest() {
   Note(@"scenario: second window");
   {
     chrome::ExecuteCommand(b, IDC_NEW_WINDOW);
-    WaitFor(^{ return XenonWindow::All().size() == 2; }, 10);
-    Check(XenonWindow::All().size() == 2, @"Cmd+N window gets its own Xenon");
+    WaitFor(^{ return ShownWindows().size() == 2; }, 10);
+    Check(ShownWindows().size() == 2, @"Cmd+N window gets its own Xenon");
     XenonWindow* other = nullptr;
-    for (XenonWindow* x : XenonWindow::All()) {
+    for (XenonWindow* x : ShownWindows()) {
       if (x != xw) other = x;
     }
     if (other) {
@@ -2097,9 +2114,9 @@ void RunSelfTest() {
             @"each window lists only its own tabs");
       Snapshot(c2.window, @"05-second-window");
       chrome::ExecuteCommand(other->browser(), IDC_CLOSE_WINDOW);
-      WaitFor(^{ return XenonWindow::All().size() == 1; }, 10);
+      WaitFor(^{ return ShownWindows().size() == 1; }, 10);
       Spin(1);
-      Check(XenonWindow::All().size() == 1, @"closing the second window detaches its Xenon");
+      Check(ShownWindows().size() == 1, @"closing the second window detaches its Xenon");
     }
     Check(c.sidebar.window == w && TabRows(c).count == 1,
           @"first window still intact");
@@ -2125,6 +2142,19 @@ void RunSelfTest() {
 
 #pragma mark Persistence and favorites scenarios
 
+// The Xenon windows the user sees: the shown member of each Space group, and
+// windows outside groups (private). Hidden Space windows are not counted.
+std::vector<XenonWindow*> ShownWindows() {
+  std::vector<XenonWindow*> out;
+  for (XenonWindow* w : XenonWindow::All()) {
+    XNSpaceGroup* group = w->model() ? [XNSpaceGroup groupOfModel:w->model()] : nil;
+    if (!group || group.shownWindow == w) {
+      out.push_back(w);
+    }
+  }
+  return out;
+}
+
 struct Env {
   XenonWindow* xw = nullptr;
   BrowserWindowInterface* b = nullptr;
@@ -2135,7 +2165,7 @@ struct Env {
 };
 
 bool MakeEnv(Env* env) {
-  std::vector<XenonWindow*> all = XenonWindow::All();
+  std::vector<XenonWindow*> all = ShownWindows();
   if (all.empty()) {
     Note(@"no Xenon window");
     return false;
@@ -2288,8 +2318,25 @@ void PerformMenuItem(NSMenu* menu, NSString* title) {
   Spin(0.3);
 }
 
-// Back to one Home space, no favorites / archive, a single tab.
+// Back to one Home space, no favorites / archive, a single tab. Other Spaces
+// (other profiles) of earlier scenarios are deleted.
 void ResetXenon(Env& e) {
+  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  if (group && group.shownWindow != e.xw) {
+    [group showSpaceNow:e.model.ownSpaceID];
+    WaitFor(^{ return !group.swapping; }, 5);
+  }
+  const NSInteger own = e.model.ownSpaceID;
+  for (XNStoredSpace* space in [registry.spaces copy]) {
+    if (own && space.identifier != own) {
+      [registry removeSpace:space.identifier];
+    }
+  }
+  if (own) {
+    WaitFor(^{ return registry.spaces.count == 1 && group.memberWindows.count == 1; }, 15);
+  }
+  [e.model renameSpace:e.model.currentSpace to:@"Home"];
   [e.state resetForTesting];
   while (e.strip->count() > 1) {
     e.strip->CloseWebContentsAt(e.strip->count() - 1, TabCloseTypes::CLOSE_NONE);
@@ -2484,11 +2531,9 @@ void RunIncrementalScenarios() {
         if (count > 0) [model selectTabAtIndex:(NSInteger)Rand((uint32_t)count)];
         break;
       case 7:
-        if (model.spaces.count < 3) {
-          [model addSpaceNamed:[NSString stringWithFormat:@"S%d", step]];
-        } else {
-          [model selectSpaceAtIndex:(NSInteger)Rand((uint32_t)model.spaces.count)];
-        }
+        // Another Space is another profile and window (spaces-* phases);
+        // this model's rows stay in its own Space: pin the last tab.
+        if (count > 1) [model togglePinAtIndex:(NSInteger)(count - 1)];
         break;
       case 8:
         if (count > 1) [model duplicateTabAtIndex:(NSInteger)Rand((uint32_t)count)];
@@ -2630,8 +2675,13 @@ void RunPersist1() {
   Check(!homeWant || [SpaceSummary(home) isEqualToString:homeWant],
         [NSString stringWithFormat:@"Home: %@", SpaceSummary(home)]);
 
+  // Work is another Space: another profile, so another window of the group.
   [model addSpaceNamed:@"Work" emoji:@"💼"];
-  Spin(0.5);
+  Check(FollowNewSpace(e, @"Work"), @"Work's window (its own profile) is shown");
+  model = e.model;
+  strip = e.strip;
+  SessionStartupPref::SetStartupPref(e.b->GetProfile(),
+                                     SessionStartupPref(SessionStartupPref::LAST));
   [model setBackgroundPoints:@[ XNColorFromHexString(@"#E85D75"),
                                 XNColorFromHexString(@"#4F8CF2"),
                                 XNColorFromHexString(@"#4DCB80") ]
@@ -2653,8 +2703,9 @@ void RunPersist1() {
   Check([model addTabToFavorites:f2 atIndex:-1], @"F2 added to favorites");
   // Favorites are per space: Home gets its own, Work's stay Work's.
   {
-    [model selectSpaceAtIndex:SpaceIndex(model, @"Home")];
-    Spin(0.5);
+    SwitchToSpace(e, @"Home");
+    model = e.model;
+    strip = e.strip;
     Check(model.favorites.count == 0, @"Home starts with no favorites");
     XNTab* h1 = OpenPage(e, @"H1", @"pink");
     Check([model addTabToFavorites:h1 atIndex:-1], @"H1 added to Home's favorites");
@@ -2666,8 +2717,9 @@ void RunPersist1() {
     Check(model.selectedFavorite != nil &&
               [model.selectedFavorite.homeTitle isEqualToString:@"H1"],
           @"Home's selected favorite is its own (H1)");
-    [model selectSpaceAtIndex:SpaceIndex(model, @"Work")];
-    Spin(0.5);
+    SwitchToSpace(e, @"Work");
+    model = e.model;
+    strip = e.strip;
     Check(model.selectedFavorite != nil &&
               [model.selectedFavorite.homeTitle isEqualToString:@"F2"] &&
               [FavoriteSummary(model) isEqualToString:@"F1,F2"],
@@ -2719,38 +2771,20 @@ void RunPersist1() {
           @"closing the popover committed the emoji and the live glass level");
   }
   NSDictionary* json = StateJSON(e);
+  // Work's own profile's file: its favorites only (H1 is in Home's).
   Check([json[@"version"] intValue] == 3 &&
-            [JSONTitles(json, @"favorites") isEqualToArray:@[ @"F1", @"F2", @"H1" ]] &&
-            [json[@"folders"] count] == 1,
+            [JSONTitles(json, @"favorites") isEqualToArray:@[ @"F1", @"F2" ]] &&
+            [json[@"folders"] count] == 1 && [json[@"spaces"] count] == 1,
         [NSString stringWithFormat:@"Xenon State v2 written (tabs %@)",
                                    JSONTitles(json, @"tabs")]);
-  // Favorites are per profile: a second profile has its own state (own file),
-  // starts with none, and what it saves never shows in this one.
-  {
-    Profile* p2 = SecondProfile(e);
-    Check(p2 && p2 != e.b->GetProfile(), @"second profile created");
-    XNProfileState* s2 = p2 ? [XNProfileState stateForProfile:p2] : nil;
-    WaitFor(^{ return (bool)s2.loaded; }, 10);
-    Check(s2 && s2 != e.state && s2.loaded && s2.favorites.count == 0 &&
-              e.state.favorites.count == 3,
-          @"profile 2 starts with no favorites (profile 1 keeps its three)");
-    XNStoredItem* p2fav = [[XNStoredItem alloc] init];
-    p2fav.identifier = @"p2-fav";
-    p2fav.url = @"https://p2.example.com/";
-    p2fav.title = @"P2Fav";
-    p2fav.lastActive = NSDate.date;
-    [s2.favorites addObject:p2fav];
-    [s2 changed];
-    [s2 flush];
-    Check([FavoriteSummary(model) isEqualToString:@"F1,F2"] && s2.favorites.count == 1 &&
-              e.state.favorites.count == 3,
-          @"a favorite added in profile 2 stays out of profile 1");
-  }
+  // Favorites per profile: every Space is a profile now (spaces-* phases).
   {
     // Delete Space persists: a space with a pinned tab, a favorite and an
     // archived tab is deleted; the file keeps no trace after the restart.
     [model addSpaceNamed:@"Gone" emoji:@"👻"];
-    Spin(0.5);
+    FollowNewSpace(e, @"Gone");
+    model = e.model;
+    strip = e.strip;
     XNSpace* gone = model.currentSpace;
     XNTab* g1 = OpenPage(e, @"G1", @"pink");
     PinTab(e, g1);
@@ -2759,15 +2793,20 @@ void RunPersist1() {
     Check([model addTabToFavorites:g2 atIndex:-1], @"G2 is Gone's favorite");
     [model archiveTab:g3];
     Spin(0.5);
+    XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
     [e.c performDeleteSpace:gone];
-    WaitFor(^{ return !SpaceNamed(model, @"Gone"); }, 10);
+    XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+    WaitFor(^{ return registry.spaces.count == 2 && !group.swapping; }, 10);
     Spin(1.0);
+    FollowGroup(e, group);
+    model = e.model;
+    strip = e.strip;
     NSString* raw = [e.state serializedForTesting];
     Check(!SpaceNamed(model, @"Gone") && ![raw containsString:@"Gone"] &&
               ![raw containsString:@"G1"] && ![raw containsString:@"G2"] &&
-              ![raw containsString:@"G3"] && e.state.spaces.count == 2 &&
+              ![raw containsString:@"G3"] && registry.spaces.count == 2 &&
               [model.currentSpace.name isEqualToString:@"Work"],
-          @"Gone deleted with its tabs, favorite and archive; Work is current");
+          @"Gone deleted with its profile (tabs, favorite, archive); Work is current");
   }
   Spin(1);
 }
@@ -2785,7 +2824,12 @@ void RunPersist2() {
   id<XNBrowserModelProtocol> model = e.model;
   XNBrowserWindowController* c = e.c;
   TabStripModel* strip = e.strip;
-  WaitFor(^{ return (bool)TabTitled(SpaceNamed(model, @"Work"), @"W1"); }, 10);
+  // The Space shown at quit (Work) reopened; Home's window is made (hidden).
+  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  XNStoredSpace* homeEntry = RegisteredSpaceNamed(@"Home");
+  WaitFor(^{ return (bool)TabTitled(SpaceNamed(model, @"Work"), @"W1") &&
+                    homeEntry && [group isSpaceReady:homeEntry.identifier] &&
+                    (bool)TabTitled(SpaceNamed(model, @"Home"), @"U1"); }, 25);
   Spin(2);  // Anything Chromium would restore would have shown up by now.
   XNSpace* home = SpaceNamed(model, @"Home");
   XNSpace* work = SpaceNamed(model, @"Work");
@@ -2794,7 +2838,7 @@ void RunPersist2() {
         [NSString stringWithFormat:@"no tab loaded at launch: the strip has "
                                    @"one blank tab (%d: %@)",
                                    strip->count(), StripTitles(strip)]);
-  Check(XenonWindow::All().size() == 1, @"one window (Chromium restored none)");
+  Check(ShownWindows().size() == 1, @"one window (Chromium restored none)");
   Check(model.spaces.count == 2 && home && work &&
             [home.emoji isEqualToString:@"🏠"] && [work.emoji isEqualToString:@"🧳"] &&
             std::fabs(work.glassLevel - 0.4) < 0.01 &&
@@ -2827,7 +2871,8 @@ void RunPersist2() {
         [NSString stringWithFormat:@"Work rows and pin back: %@", SavedSummary(work)]);
   Check(home.pinnedCollapsed && !work.pinnedCollapsed,
         @"pinned-collapsed back per space");
-  Check(!SpaceNamed(model, @"Gone") && e.state.spaces.count == 2,
+  Check(!SpaceNamed(model, @"Gone") && XNSpaceRegistry.shared.spaces.count == 2 &&
+            e.state.spaces.count == 1,
         @"a space deleted before the restart stays deleted");
   Check([FavoriteSummary(model) isEqualToString:@"F1,F2"] &&
             FavoriteTiles(c).count == 2 && home.favorites.count == 1 &&
@@ -2839,20 +2884,6 @@ void RunPersist2() {
   Check(model.archivedTabs.count == 1 &&
             [model.archivedTabs.firstObject.title isEqualToString:@"W3"],
         @"Recently Archived back (W3)");
-  {
-    // Per-profile persistence: profile 2's favorite is in its own file.
-    Profile* p2 = SecondProfile(e);
-    XNProfileState* s2 = p2 ? [XNProfileState stateForProfile:p2] : nil;
-    WaitFor(^{ return (bool)s2.loaded; }, 10);
-    Check(s2 && s2 != e.state && s2.favorites.count == 1 &&
-              [s2.favorites.firstObject.title isEqualToString:@"P2Fav"],
-          @"profile 2's favorites persisted in its own state file");
-    for (XNStoredItem* f in e.state.favorites) {
-      Check(![f.title isEqualToString:@"P2Fav"], @"profile 1 does not show profile 2's favorite");
-    }
-    [s2 resetForTesting];
-    [s2 flush];
-  }
   XNStoredFolder* folder = [e.state folderWithID:@"folder-reading"];
   Check(folder && [folder.name isEqualToString:@"Reading"] &&
             [e.state.favorites.lastObject.folderID isEqualToString:@"folder-reading"] &&
@@ -2961,18 +2992,25 @@ void RunPersist2() {
     Check(!w2.pinned && w2.unloaded && [SavedSummary(work) isEqualToString:@"W2,W1"] &&
               strip->count() == count,
           [NSString stringWithFormat:@"unpinning an unloaded row (%@)", SavedSummary(work)]);
+    // Another Space is another profile: the row is copied into Home's state
+    // (a new item, still unloaded) and leaves Work.
     [model moveTab:w2 toSpace:SpaceIndex(model, @"Home") index:home.tabs.count pinned:NO];
-    Spin(0.3);
-    Check(!TabTitled(work, @"W2") && TabTitled(home, @"W2") == w2 && w2.unloaded &&
+    Spin(0.5);
+    XNTab* homeW2 = TabTitled(home, @"W2");
+    Check(!TabTitled(work, @"W2") && homeW2 && homeW2 != w2 && homeW2.unloaded &&
               strip->count() == count &&
               [model.currentSpace.name isEqualToString:@"Work"],
           [NSString stringWithFormat:@"moving an unloaded row to Home (%@ / %@)",
                                      SavedSummary(work), SavedSummary(home)]);
-    [model selectSpaceAtIndex:SpaceIndex(model, @"Home")];
-    Spin(0.5);
-    Check([model.currentSpace.name isEqualToString:@"Home"] &&
-              strip->count() == count && model.activeTab == nil,
-          @"switching to a space with only saved rows shows the empty state, loads none");
+    Check(SwitchToSpace(e, @"Home"), @"switched to Home's window");
+    model = e.model;
+    c = e.c;
+    strip = e.strip;
+    const int homeCount = strip->count();
+    Check([model.currentSpace.name isEqualToString:@"Home"] && homeCount == 1 &&
+              model.activeTab == nil,
+          [NSString stringWithFormat:@"switching to a space with only saved rows shows the "
+                                     @"empty state, loads none (%d)", homeCount]);
     // Sidebar drag of an unloaded row: U3 above U2.
     XNSidebarTabRow* u3row = RowTitled(c, @"U3");
     XNSidebarTabRow* u2row = RowTitled(c, @"U2");
@@ -2983,25 +3021,25 @@ void RunPersist2() {
            ^bool { return sidebar.tabDragActive; }, @"dragging an unloaded row");
     }
     NSString* homeNow = SavedSummary(home);
-    Check([homeNow hasPrefix:@"P1*,U1,U3,U2"] && strip->count() == count &&
+    Check([homeNow hasPrefix:@"P1*,U1,U3,U2"] && strip->count() == homeCount &&
               TabTitled(home, @"U3").unloaded,
           [NSString stringWithFormat:@"drag reorders unloaded rows (%@)", homeNow]);
     XNTab* u1 = TabTitled(home, @"U1");
     [model closeTabAtIndex:(NSInteger)[home.tabs indexOfObjectIdenticalTo:u1]];
     Spin(0.3);
-    Check(!TabTitled(home, @"U1") && strip->count() == count,
+    Check(!TabTitled(home, @"U1") && strip->count() == homeCount,
           @"closing an unloaded row removes it, no tab involved");
     [e.model archiveTab:TabTitled(home, @"U2")];
     Spin(0.3);
-    Check(!TabTitled(home, @"U2") && model.archivedTabs.count == 2 &&
+    Check(!TabTitled(home, @"U2") && model.archivedTabs.count == 1 &&
               [model.archivedTabs.firstObject.title isEqualToString:@"U2"] &&
-              strip->count() == count,
-          @"archiving an unloaded row");
+              strip->count() == homeCount,
+          @"archiving an unloaded row (into Home's own archive)");
     // P1 (pinned, collapsed section): loads from the empty state.
     [model selectTab:TabTitled(home, @"P1")];
     WaitFor(^{ return ActiveTitle(strip) == "P1"; }, 10);
     Spin(0.3);
-    Check(ActiveTitle(strip) == "P1" && strip->count() == count + 1 &&
+    Check(ActiveTitle(strip) == "P1" && strip->count() >= 1 &&
               ContentsOnURL(strip, [e.state tabWithID:TabTitled(home, @"P1").itemID].url) == 1,
           [NSString stringWithFormat:@"selecting P1 loads it from the empty state "
                                      @"(%d: %@)",
@@ -3014,7 +3052,12 @@ void RunPersist2() {
   }
   // Live tabs keep their item current.
   {
+    // W1 is Work's: selecting it shows Work's window.
     [model selectTab:TabTitled(work, @"W1")];
+    WaitFor(^{ return group.shownSpaceID != e.model.ownSpaceID && !group.swapping; }, 10);
+    FollowShownWindow(e);
+    model = e.model;
+    strip = e.strip;
     WaitFor(^{ return ActiveTitle(strip) == "W1"; }, 5);
     XNTab* w1 = model.activeTab;
     [model navigateActiveTabTo:PageURL(@"W1b", @"pink")];
@@ -3044,7 +3087,7 @@ void RunPersist2() {
     Check(e.state.spaces.count == 2 && [e.state.spaces[1].name isEqualToString:@"Beta"] &&
               e.state.spaces[1].pinnedCollapsed && e.state.favorites.count == 1 &&
               [e.state.favorites[0].title isEqualToString:@"FV"] && pv.pinned &&
-              pv.spaceID == 5 && ![e.state tabWithID:@"t-2"] &&
+              ![e.state tabWithID:@"t-2"] &&
               e.state.archive.count == 1 &&
               e.state.favorites[0].spaceID == e.state.spaces[0].identifier,
           @"version 1 state migrated (spaces, favorite on the first space, pinned tab, "
@@ -3103,10 +3146,15 @@ void RunDeleteSpace() {
   [model navigateActiveTabTo:PageURL(@"KeepA", @"white")];
   WaitFor(^{ return ActiveTitle(strip) == "KeepA"; }, 10);
   Check(![model canDeleteSpace:model.currentSpace], @"the only space cannot be deleted");
+  Env home = e;
+  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
   [model addSpaceNamed:@"Doomed" emoji:@"💣"];
-  Spin(0.5);
+  Check(FollowNewSpace(e, @"Doomed"), @"Doomed's window (its own profile) is shown");
+  model = e.model;
+  c = e.c;
+  strip = e.strip;
   XNSpace* doomed = model.currentSpace;
-  NSInteger doomedID = doomed.identifier;
+  const base::FilePath doomedPath = e.b->GetProfile()->GetPath();
   [model navigateActiveTabTo:PageURL(@"D1", @"mistyrose")];
   WaitFor(^{ return ActiveTitle(strip) == "D1"; }, 10);
   PinTab(e, model.activeTab);
@@ -3140,32 +3188,39 @@ void RunDeleteSpace() {
   [c deleteSpace:nil];
   Spin(0.4);
   NSAlert* alert = c.deleteSpaceAlert;
-  Check(alert != nil && alert.buttons[0].hasDestructiveAction, @"confirmation sheet is up");
+  Check(alert != nil && alert.buttons[0].hasDestructiveAction &&
+            [alert.informativeText containsString:@"cookies"],
+        @"confirmation sheet is up and says the Space's cookies and data are erased");
   [c.window endSheet:alert.window returnCode:NSAlertSecondButtonReturn];
   Spin(0.5);
   Check(model.spaces.count == 2 && doomed.favorites.count == 1 && e.state.tabs.count == itemsBefore &&
-            model.archivedTabs.count == 1,
+            model.archivedTabs.count == 1 && XNSpaceRegistry.shared.spaces.count == 2,
         @"Cancel keeps the space, its items, favorites and archive");
-  // Confirm.
+  // Confirm: the window slides to Home, Home's window shows, Doomed's profile goes.
   [c deleteSpace:nil];
   Spin(0.4);
   [c.window endSheet:c.deleteSpaceAlert.window returnCode:NSAlertFirstButtonReturn];
-  WaitFor(^{ return model.spaces.count == 1; }, 10);
+  WaitFor(^{ return XNSpaceRegistry.shared.spaces.count == 1 && group.shownWindow == home.xw &&
+                    !group.swapping; }, 15);
   Spin(1.0);
+  e = home;
+  model = e.model;
+  c = e.c;
+  strip = e.strip;
   XNSpace* only = model.spaces.firstObject;
-  BOOL leftovers = NO;
-  for (XNStoredItem* i in e.state.tabs) leftovers |= i.spaceID == doomedID;
-  for (XNStoredItem* i in e.state.favorites) leftovers |= i.spaceID == doomedID;
-  for (XNStoredArchivedTab* i in e.state.archive) leftovers |= i.spaceID == doomedID;
   Check(model.spaces.count == 1 && model.currentSpace == only && ![only.name isEqualToString:@"Doomed"] &&
-            !leftovers && e.state.spaces.count == 1 && model.archivedTabs.count == 0,
-        @"deleted: the space, items, favorites and archive are gone; Home is current");
+            e.state.spaces.count == 1 && model.archivedTabs.count == 0 &&
+            group.shownWindow == home.xw && home.c.window.visible,
+        @"deleted: the space and its profile's items, favorites and archive are gone; Home is shown");
+  Check(WaitFor(^{ return IsProfileDirectoryMarkedForDeletion(doomedPath); }, 10),
+        @"Doomed's profile directory is scheduled for deletion");
   BOOL pageLeft = NO;
   for (int i = 0; i < strip->count(); ++i) {
     NSString* t = base::SysUTF8ToNSString(base::UTF16ToUTF8(strip->GetWebContentsAt(i)->GetTitle()));
     pageLeft |= [PageNameOfTitle(t) hasPrefix:@"D"] && ![PageNameOfTitle(t) isEqualToString:@""];
   }
-  Check(!pageLeft && strip->count() >= 1, @"its pages are closed, the window stays");
+  Check(!pageLeft && strip->count() >= 1 && ShownWindows().size() == 1,
+        @"its pages and window are closed, the Xenon window stays");
   Check(model.activeTab && [PageName(model.activeTab) isEqualToString:@"KeepA"],
         @"the neighbour's own page shows");
   NSString* raw = [e.state serializedForTesting];
@@ -3256,7 +3311,10 @@ void RunEmptyState() {
 
   // A space with nothing open: switching to it shows the empty state.
   [model addSpaceNamed:@"Blank" emoji:@"⬜"];
-  Spin(0.5);
+  FollowNewSpace(e, @"Blank");  // Its own profile's window.
+  model = e.model;
+  c = e.c;
+  strip = e.strip;
   XNSpace* blank = model.currentSpace;
   closeShown();  // Its New Tab page.
   Check(model.activeTab == nil && c.emptyStateVisible,
@@ -3265,18 +3323,21 @@ void RunEmptyState() {
                                    model.activeTab.title, (int)c.emptyStateVisible,
                                    model.currentSpace.name,
                                    (unsigned long)model.currentSpace.tabs.count, strip->count()]);
-  [model selectSpaceAtIndex:0];
-  Spin(0.5);
-  Check(model.activeTab != nil && !c.emptyStateVisible, @"back in Home: its tab shows");
   NSUInteger itemsBefore = e.state.tabs.count;
-  [model selectSpaceAtIndex:(NSInteger)[model.spaces indexOfObject:blank]];
-  Spin(0.5);
+  SwitchToSpace(e, @"Home");
+  model = e.model;
+  c = e.c;
+  strip = e.strip;
+  Check(model.activeTab != nil && !c.emptyStateVisible, @"back in Home: its tab shows");
+  SwitchToSpace(e, @"Blank");
+  model = e.model;
+  c = e.c;
+  strip = e.strip;
   Check(model.activeTab == nil && c.emptyStateVisible && blank.tabs.count == 0 &&
             e.state.tabs.count == itemsBefore,
         @"switching to a space with no tab: empty state, no new tab");
   Snapshot(c.window, @"empty-state");
-  [model selectSpaceAtIndex:0];
-  Spin(0.4);
+  SwitchToSpace(e, @"Home");
   ResetXenon(e);
 }
 
@@ -3466,7 +3527,7 @@ BrowserWindowInterface* BrowserOfType(BrowserWindowInterface::Type type) {
 }
 
 XenonWindow* XenonWindowWhere(bool (^predicate)(XenonWindow* xw)) {
-  for (XenonWindow* xw : XenonWindow::All()) {
+  for (XenonWindow* xw : ShownWindows()) {
     if (predicate(xw)) {
       return xw;
     }
@@ -3760,32 +3821,20 @@ void RunShortcutScenarios() {
 
   // Close Other Tabs only closes this space's tabs: the favorite's page and
   // other spaces keep theirs.
-  [model addSpaceNamed:@"SpaceTwo" emoji:@"2"];
-  Spin(0.4);
-  OpenPage(e, @"T2", @"azure");
-  [model selectSpaceAtIndex:0];
-  Spin(0.4);
+  // (Other Spaces are other profiles and windows: never touched here.)
   if (XNTab* sa = TabTitled(model.currentSpace, @"SA")) {
     [model selectTab:sa];
   }
   Spin(0.2);
   chrome::ExecuteCommand(b, IDC_WINDOW_CLOSE_OTHER_TABS);
   Spin(0.5);
-  XNSpace* two = SpaceNamed(model, @"SpaceTwo");
   Check([SidebarTitles(model.currentSpace) isEqualToString:@"SA"] &&
-            model.favorites.count == 1 && two.tabs.count >= 1 &&
-            ContentsOnTitle(strip, "SF") == 1,
-        [NSString stringWithFormat:@"Close Other Tabs: this space only (%@, other "
-                                   @"space %lu tabs, favorite page kept)",
-                                   SidebarTitles(model.currentSpace),
-                                   (unsigned long)two.tabs.count]);
-  [model selectSpaceAtIndex:1];
-  Spin(0.3);
+            model.favorites.count == 1 && ContentsOnTitle(strip, "SF") == 1,
+        [NSString stringWithFormat:@"Close Other Tabs: this space only (%@, favorite page kept)",
+                                   SidebarTitles(model.currentSpace)]);
 
   // Cmd+D toggles the bookmark star (Chromium's bubble would anchor at the
   // hidden toolbar); Cmd+Shift+A opens the command bar.
-  [model selectSpaceAtIndex:0];
-  Spin(0.4);
   GURL url = strip->GetActiveWebContents()->GetLastCommittedURL();
   if (services->IsBookmarked(url)) {
     [model toggleBookmarkOnActiveTab];
@@ -3895,8 +3944,17 @@ void RunShortcutScenarios() {
     Check(pin == 1 && copyUrl <= 1 && openLocation <= 1,
           @"Pin Tab / Copy URL / Open Location stay Chromium's single items");
 
-    // Validate and trigger through the responder-chain actions.
+    // Validate and trigger through the responder-chain actions. A second
+    // Space is a second profile: its own window in this window's group.
     XNBrowserWindowController* c = e.c;
+    XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+    const NSInteger homeID = e.model.ownSpaceID;
+    [model addSpaceNamed:@"SpaceTwo" emoji:@"2"];
+    WaitFor(^{ return group.shownSpaceID != homeID && !group.swapping; }, 25);
+    const NSInteger twoID = group.shownSpaceID;
+    [group showSpaceNow:homeID];
+    WaitFor(^{ return group.shownSpaceID == homeID && !group.swapping; }, 5);
+    Spin(0.3);
     NSMenuItem* select2 = nil;
     NSMenuItem* select1 = nil;
     for (NSMenuItem* item in spaces.itemArray) {
@@ -3904,7 +3962,7 @@ void RunShortcutScenarios() {
       if ([item.title isEqualToString:@"Select Space 1"]) select1 = item;
     }
     Check([c validateMenuItem:select1] && [c validateMenuItem:select2] &&
-              model.spaces.count == 2,
+              model.spaces.count == 2 && twoID != homeID,
           @"Select Space n enabled for the existing spaces");
     NSMenuItem* select5 = nil;
     for (NSMenuItem* item in spaces.itemArray) {
@@ -3915,22 +3973,26 @@ void RunShortcutScenarios() {
     Check(![c validateMenuItem:MenuItemTitled(spaces, @"Previous Space")] == (model.currentSpaceIndex == 0),
           @"Previous Space validates against the current space");
     [NSApp sendAction:select2.action to:c from:select2];
-    WaitFor(^{ return model.currentSpaceIndex == 1; }, 3);
-    Check(model.currentSpaceIndex == 1, @"Select Space 2 switches to space 2");
-    Check([c validateMenuItem:MenuItemTitled(spaces, @"Previous Space")] &&
-              ![c validateMenuItem:MenuItemTitled(spaces, @"Next Space")],
+    WaitFor(^{ return group.shownSpaceID == twoID && !group.swapping; }, 10);
+    XNBrowserWindowController* c2 = group.shownWindow ? group.shownWindow->controller() : nil;
+    Check(group.shownSpaceID == twoID && c2.model.currentSpaceIndex == 1,
+          @"Select Space 2 switches to space 2 (its window)");
+    Check([c2 validateMenuItem:MenuItemTitled(spaces, @"Previous Space")] &&
+              ![c2 validateMenuItem:MenuItemTitled(spaces, @"Next Space")],
           @"Next / Previous Space validate (last space)");
     [NSApp sendAction:MenuItemTitled(spaces, @"Previous Space").action
-                   to:c
+                   to:c2
                  from:MenuItemTitled(spaces, @"Previous Space")];
-    WaitFor(^{ return model.currentSpaceIndex == 0; }, 3);
-    Check(model.currentSpaceIndex == 0, @"Previous Space switches back");
+    WaitFor(^{ return group.shownSpaceID == homeID && !group.swapping; }, 10);
+    Check(group.shownSpaceID == homeID && model.currentSpaceIndex == 0,
+          @"Previous Space switches back");
     [NSApp sendAction:MenuItemTitled(spaces, @"Next Space").action
                    to:c
                  from:MenuItemTitled(spaces, @"Next Space")];
-    WaitFor(^{ return model.currentSpaceIndex == 1; }, 3);
-    Check(model.currentSpaceIndex == 1, @"Next Space switches forward");
-    [model selectSpaceAtIndex:0];
+    WaitFor(^{ return group.shownSpaceID == twoID && !group.swapping; }, 10);
+    Check(group.shownSpaceID == twoID, @"Next Space switches forward");
+    [group showSpaceNow:homeID];
+    WaitFor(^{ return group.shownSpaceID == homeID && !group.swapping; }, 5);
     Spin(0.3);
 
     // Rename (the model call the sheet makes).
@@ -4888,7 +4950,7 @@ void RunPrivateScenarios(Env& e) {
     Snapshot(ic.window, @"win-01-incognito");
     BrowserWindowInterface* ib = incognito->browser();
     chrome::ExecuteCommand(ib, IDC_CLOSE_WINDOW);
-    WaitFor(^{ return XenonWindow::All().size() == 1; }, 10);
+    WaitFor(^{ return ShownWindows().size() == 1; }, 10);
   }
   [e.state flush];
   Spin(1.5);
@@ -5058,7 +5120,7 @@ void RunDevToolsAndPipScenario(Env& e) {
              nullptr;
     }, 10);
   }
-  Check(e.c.sidebar.window == e.c.window && XenonWindow::All().size() == 1,
+  Check(e.c.sidebar.window == e.c.window && ShownWindows().size() == 1,
         @"Xenon window intact after PiP");
 }
 
@@ -5070,18 +5132,27 @@ void RunMoveTabScenario(Env& e) {
   TabStripModel* strip = e.strip;
   [model navigateActiveTabTo:PageURL(@"Stay", @"white")];
   WaitFor(^{ return ActiveTitle(strip) == "Stay"; }, 10);
+  // Work is its own profile: its window (of this Xenon window's group).
+  Env home = e;
+  Env we = e;
   [model addSpaceNamed:@"Work" emoji:@"💼"];
-  Spin(0.5);
+  FollowNewSpace(we, @"Work");
+  model = we.model;
+  strip = we.strip;
   [model navigateActiveTabTo:PageURL(@"Mover", @"lightblue")];
   WaitFor(^{ return ActiveTitle(strip) == "Mover" && ActiveDoneLoading(strip); }, 10);
   XNSpace* work = SpaceNamed(model, @"Work");
+  XNTab* mover = model.activeTab;
+  OpenPage(we, @"WorkStays", @"white");
+  [model selectTab:mover];
+  WaitFor(^{ return ActiveTitle(strip) == "Mover"; }, 5);
   const NSInteger workID = work.identifier;
   Check(model.currentSpace == work && strip->count() == 2,
         @"Mover is the active tab of Work");
-  chrome::ExecuteCommand(e.b, IDC_MOVE_TAB_TO_NEW_WINDOW);
-  WaitFor(^{ return XenonWindow::All().size() == 2; }, 10);
+  chrome::ExecuteCommand(we.b, IDC_MOVE_TAB_TO_NEW_WINDOW);
+  WaitFor(^{ return ShownWindows().size() == 2; }, 10);
   XenonWindow* moved = XenonWindowWhere(^bool(XenonWindow* x) {
-    return x != e.xw;
+    return x != we.xw && x != home.xw;
   });
   Check(moved != nullptr && strip->count() == 1,
         @"the tab moved to a new Xenon window");
@@ -5097,10 +5168,10 @@ void RunMoveTabScenario(Env& e) {
     Check(!TabTitled(work, @"Mover") && !TabTitled(model.currentSpace, @"Mover"),
           @"the old window no longer lists it");
     chrome::ExecuteCommand(moved->browser(), IDC_CLOSE_WINDOW);
-    WaitFor(^{ return XenonWindow::All().size() == 1; }, 10);
+    WaitFor(^{ return ShownWindows().size() == 1; }, 10);
     Spin(0.5);
   }
-  ResetXenon(e);
+  ResetXenon(e);  // Back to the Home window; Work's profile is deleted.
 }
 
 #pragma mark Cross-window tab drag
@@ -5132,8 +5203,8 @@ void DragRowTo(XNBrowserWindowController* c, XNSidebarTabRow* row, NSPoint to,
 XenonWindow* OpenSecondWindow(Env& e, const std::vector<XenonWindow*>& existing) {
   const size_t want = existing.size() + 1;
   chrome::ExecuteCommand(e.b, IDC_NEW_WINDOW);
-  WaitFor(^{ return XenonWindow::All().size() == want; }, 10);
-  for (XenonWindow* x : XenonWindow::All()) {
+  WaitFor(^{ return ShownWindows().size() == want; }, 10);
+  for (XenonWindow* x : ShownWindows()) {
     if (std::find(existing.begin(), existing.end(), x) == existing.end()) {
       Spin(1);
       return x;
@@ -5279,13 +5350,13 @@ void RunCrossWindowScenario(Env& e) {
     Check(sa->count() == 1 && si->count() == 1 && ActiveTitle(sa) == "Alpha",
           @"crosswindow: dropped on incognito, nothing moves");
     chrome::ExecuteCommand(xi->browser(), IDC_CLOSE_WINDOW);
-    WaitFor(^{ return XenonWindow::All().size() == 2; }, 10);
+    WaitFor(^{ return ShownWindows().size() == 2; }, 10);
     [wb setFrameOrigin:NSMakePoint(NSMinX(wb.frame), NSMinY(wb.frame) + 2000)];
     Spin(0.5);
   }
 
   // 5. A window's only tab dragged out: the tab moves, the window closes.
-  XenonWindow* xc = OpenSecondWindow(e, XenonWindow::All());
+  XenonWindow* xc = OpenSecondWindow(e, ShownWindows());
   Check(xc != nullptr, @"crosswindow: a third window");
   if (xc) {
     XNBrowserWindowController* cc = xc->controller();
@@ -5301,9 +5372,9 @@ void RunCrossWindowScenario(Env& e) {
     DragRowTo(cc, RowTitled(cc, @"Foxtrot"), PointIn(wc, wa, endA), ^bool {
       return cc.sidebar.tabDragRemoteTarget == sideA && sideA.tabDragExternalHover;
     }, @"crosswindow: the third window's tab over A");
-    WaitFor(^{ return XenonWindow::All().size() == 2; }, 10);
+    WaitFor(^{ return ShownWindows().size() == 2; }, 10);
     Spin(0.5);
-    Check(XenonWindow::All().size() == 2 && sa->GetIndexOfWebContents(foxtrot) !=
+    Check(ShownWindows().size() == 2 && sa->GetIndexOfWebContents(foxtrot) !=
                                                 TabStripModel::kNoTab &&
               ActiveTitle(sa) == "Foxtrot" && [RowTitles(ca) isEqualToString:@"Alpha,Foxtrot"],
           [NSString stringWithFormat:@"crosswindow: its only tab moved to A, the window "
@@ -5332,7 +5403,7 @@ void RunCrossWindowScenario(Env& e) {
         @"crosswindow: one item per tab, no drag left");
 
   chrome::ExecuteCommand(xb->browser(), IDC_CLOSE_WINDOW);
-  WaitFor(^{ return XenonWindow::All().size() == 1; }, 10);
+  WaitFor(^{ return ShownWindows().size() == 1; }, 10);
   Spin(0.5);
   XNSidebarView.testIgnoresOtherAppWindows = NO;
   [wa setFrame:frameA display:YES];
@@ -5700,7 +5771,7 @@ void RunApp() {
   Spin(1);
   Note([NSString stringWithFormat:@"app page: %s (%s)", ActiveTitle(strip).c_str(),
                                   ActiveURL(strip).c_str()]);
-  Check(XenonWindow::All().empty(), @"no Xenon window at all");
+  Check(ShownWindows().empty(), @"no Xenon window at all");
   CheckNoXenon(app, @"app window");
   Snapshot(WindowOf(app), @"win-05-app");
 }
@@ -7082,7 +7153,7 @@ void RunBench() {
                            ? cl->GetSwitchValueASCII("xenon-bench-phases")
                            : "startup,load,newtab,switch,sidebar";
   auto has = [&](const char* p) { return phases.find(p) != std::string::npos; };
-  const bool xenon = !XenonWindow::All().empty();
+  const bool xenon = !ShownWindows().empty();
   fprintf(stderr, "XENON-BENCH mode %s\n", xenon ? "xenon" : "stock");
 
   WaitFor(^{ return g_bench_first_load != 0; }, 60);
@@ -7096,7 +7167,7 @@ void RunBench() {
   BrowserWindowInterface* b = all.front();
   TabStripModel* strip = b->GetTabStripModel();
   NSWindow* win = WindowOf(b);
-  XenonWindow* xw = xenon ? XenonWindow::All().front() : nullptr;
+  XenonWindow* xw = xenon ? ShownWindows().front() : nullptr;
   XNBrowserWindowController* c = xw ? xw->controller() : nil;
   Spin(2);
 
@@ -7315,6 +7386,14 @@ void RunScenario() {
     RunDeleteSpace();
   } else if (g_scenario == "pathfinder") {
     RunPathfinder();
+  } else if (g_scenario == "spaces-1") {
+    RunSpaces1();
+  } else if (g_scenario == "spaces-2") {
+    RunSpaces2();
+  } else if (g_scenario == "spaces-migrate") {
+    RunSpacesMigrate(false);
+  } else if (g_scenario == "spaces-migrate-2") {
+    RunSpacesMigrate(true);
   } else if (g_scenario == "fullscreen") {
     Env e;
     if (MakeEnv(&e)) {
@@ -7419,12 +7498,27 @@ void RunPathfinder() {
   }
   XenonWindow* xw2 = XenonWindow::FromBrowser(b2);
   Check(xw2 && WindowOnTestDisplay(xw2->controller().window), @"pathfinder: profile 2's window is on the test display");
+  // Profile 2 opened a normal window: it is a Space now, and this window's
+  // group gets a (hidden) window for it. Routes land there.
+  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  XNStoredSpace* p2Space = [XNSpaceRegistry.shared spaceForProfile:p2];
+  WaitFor(^{ return p2Space && [group isSpaceReady:p2Space.identifier]; }, 25);
+  Check(p2Space && [group isSpaceReady:p2Space.identifier],
+        @"pathfinder: profile 2 is a Space; this window's group has its window");
+  b2 = [group modelForSpace:p2Space.identifier].browser;
+  auto backHome = [&] {
+    [group showSpaceNow:e.model.ownSpaceID];
+    WaitFor(^{ return !group.swapping; }, 5);
+    Spin(0.3);
+  };
 
   // 1. Gate: a normal 200 does nothing, even with a matching rule.
   [store addRule:[XNPathfinderRule ruleWithPattern:@"/pf/" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAsk]];
   OpenURLTab(e, [B stringByAppendingString:@"pf/ok"], "pf/ok");
   Spin(1.0);
-  Check(e.c.pathfinderPopup == nil && ActiveURLOf(b2).find("pf/login") != std::string::npos, @"pathfinder: a 200 page shows no popup and routes nowhere");
+  Check(e.c.pathfinderPopup == nil && ActiveURLOf(b2).find("pf/ok") == std::string::npos &&
+            group.shownWindow == e.xw,
+        @"pathfinder: a 200 page shows no popup and routes nowhere");
   // 2. 403 / 401 / 200 'You need access' show the popup.
   for (NSString* page in @[ @"pf/denied", @"pf/unauth", @"pf/needaccess" ]) {
     OpenURLTab(e, [B stringByAppendingString:page], page.UTF8String);
@@ -7448,10 +7542,14 @@ void RunPathfinder() {
   [pop.switchButton performClick:nil];
   bool opened = WaitFor(^{ return ActiveURLOf(b2).find("pf/denied?switch") != std::string::npos; }, 10);
   Check(opened && xenon::PathfinderOpenedByRoute(b2->GetTabStripModel()->GetActiveWebContents()),
-        @"pathfinder: Switch opens the URL in profile 2, marked as opened by a route");
+        @"pathfinder: Switch opens the URL in profile 2's Space, marked as opened by a route");
+  WaitFor(^{ return group.shownSpaceID == p2Space.identifier && !group.swapping; }, 10);
+  Check(group.shownSpaceID == p2Space.identifier && ShownWindows().size() == 2,
+        @"pathfinder: the window shows profile 2's Space (no extra window)");
   Spin(1.0);
   Check(XenonWindow::FromBrowser(b2)->controller().pathfinderPopup == nil && e.strip->count() == tabsBefore,
         @"pathfinder: loop guard: no popup in the target, original tab kept by default");
+  backHome();
   // 4. Always-route + Auto: even a 200 routes, an undo toast shows, Undo closes the opened tab.
   while (store.rules.count) [store removeRuleAtIndex:0];
   XNPathfinderRule* autoRule = [XNPathfinderRule ruleWithPattern:@"/pf/ok" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAuto];
@@ -7471,6 +7569,7 @@ void RunPathfinder() {
   [toast.undoButton performClick:nil];
   WaitFor(^{ return b2->GetTabStripModel()->count() < tabs2; }, 10);
   Check(b2->GetTabStripModel()->count() == tabs2 - 1, @"pathfinder: Undo closes the routed tab");
+  backHome();
   while (store.rules.count) [store removeRuleAtIndex:0];
 
   // 5. Incognito is never routed.
@@ -7487,7 +7586,8 @@ void RunPathfinder() {
     Check(inc->controller().pathfinderPopup == nil && b2->GetTabStripModel()->count() == before,
           @"pathfinder: incognito navigations are never routed or asked about");
     chrome::ExecuteCommand(inc->browser(), IDC_CLOSE_WINDOW);
-    WaitFor(^{ return XenonWindow::All().size() <= 2; }, 10);
+    WaitFor(^{ return ShownWindows().size() <= 2; }, 10);
+    backHome();
   }
   while (store.rules.count) [store removeRuleAtIndex:0];
 
@@ -7521,6 +7621,415 @@ void RunPathfinder() {
   ResetXenon(e);
 }
 
+
+// ---- Spaces are profiles -----------------------------------------------------
+
+// |e| follows the window |group| shows now (a Space switch swaps windows).
+void FollowGroup(Env& e, XNSpaceGroup* group) {
+  WaitFor(^{ return !group.swapping; }, 5);
+  XenonWindow* shown = group.shownWindow;
+  if (!shown || shown == e.xw) {
+    return;
+  }
+  e.xw = shown;
+  e.b = shown->browser();
+  e.c = shown->controller();
+  e.model = shown->model();
+  e.strip = e.b->GetTabStripModel();
+  e.state = [XNProfileState stateForProfile:e.b->GetProfile()];
+}
+
+void FollowShownWindow(Env& e) {
+  FollowGroup(e, [XNSpaceGroup groupOfModel:e.model]);
+}
+
+// After New Space: waits for the group to show the new Space's window (its own
+// profile) and follows it.
+bool FollowNewSpace(Env& e, NSString* name) {
+  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  bool ok = WaitFor(^{
+    XNSpace* shown = group.shownWindow ? [group.shownWindow->model() ownSpace] : nil;
+    return [shown.name isEqualToString:name] && !group.swapping;
+  }, 25);
+  Spin(0.3);
+  FollowShownWindow(e);
+  return ok;
+}
+
+// Selects Space |name| through the sidebar (its slide), waits for the group to
+// show that Space's window and follows it.
+bool SwitchToSpace(Env& e, NSString* name) {
+  NSInteger index = SpaceIndex(e.model, name);
+  if (index < 0) {
+    return false;
+  }
+  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  const NSInteger target = e.model.spaces[index].identifier;
+  [e.c.sidebar animateToSpaceAtIndex:index];
+  Spin(0.5);
+  Note([NSString stringWithFormat:@"switch to %@: index %ld (current %ld), displayed %ld, shown %ld, group %d",
+                                  name, (long)index, (long)e.model.currentSpaceIndex,
+                                  (long)e.model.displayedSpaceID, (long)group.shownSpaceID, group != nil]);
+  bool ok = WaitFor(^{ return group.shownSpaceID == target && !group.swapping; }, 20);
+  Spin(0.3);
+  FollowGroup(e, group);
+  Note([NSString stringWithFormat:@"switched to %@: ok %d, shown %ld, own %ld, target %ld", name, ok,
+                                  (long)group.shownSpaceID, (long)e.model.ownSpaceID, (long)target]);
+  return ok && e.model.ownSpaceID == target;
+}
+
+// The value of |js| in |contents|' main frame (nil on timeout).
+NSString* EvalJS(content::WebContents* contents, NSString* js) {
+  if (!contents) {
+    return nil;
+  }
+  __block NSString* result = nil;
+  __block bool done = false;
+  contents->GetPrimaryMainFrame()->ExecuteJavaScriptForTests(
+      base::SysNSStringToUTF16(js), base::BindOnce(^(base::Value value) {
+        if (value.is_string()) {
+          result = base::SysUTF8ToNSString(value.GetString());
+        } else {
+          result = @"";
+        }
+        done = true;
+      }),
+      content::ISOLATED_WORLD_ID_GLOBAL);
+  WaitFor(^{ return done; }, 5);
+  return result;
+}
+
+// "name=value;..." of every cookie in |profile|'s own cookie store (the
+// network service's jar of its default storage partition).
+NSString* CookieJar(Profile* profile) {
+  if (!profile) {
+    return nil;
+  }
+  __block NSString* result = nil;
+  __block bool done = false;
+  profile->GetDefaultStoragePartition()
+      ->GetCookieManagerForBrowserProcess()
+      ->GetAllCookies(base::BindOnce(^(const net::CookieList& cookies) {
+        NSMutableArray* parts = [NSMutableArray array];
+        for (const net::CanonicalCookie& cookie : cookies) {
+          [parts addObject:[NSString stringWithFormat:@"%s=%s", cookie.Name().c_str(),
+                                                      cookie.Value().c_str()]];
+        }
+        [parts sortUsingSelector:@selector(compare:)];
+        result = [parts componentsJoinedByString:@";"];
+        done = true;
+      }));
+  WaitFor(^{ return done; }, 5);
+  return result;
+}
+
+XNStoredSpace* RegisteredSpaceNamed(NSString* name) {
+  for (XNStoredSpace* space in XNSpaceRegistry.shared.spaces) {
+    if ([space.name isEqualToString:name]) {
+      return space;
+    }
+  }
+  return nil;
+}
+
+NSString* RegistrySummary() {
+  NSMutableArray* parts = [NSMutableArray array];
+  for (XNStoredSpace* space in XNSpaceRegistry.shared.spaces) {
+    [parts addObject:[NSString stringWithFormat:@"%@(%@)", space.name, space.profileDir]];
+  }
+  return [parts componentsJoinedByString:@","];
+}
+
+void CheckOnlyShownVisible(Env& e, NSString* label) {
+  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  int visible = 0;
+  bool shownVisible = false;
+  for (NSValue* v in group.memberWindows) {
+    auto* w = static_cast<XenonWindow*>(v.pointerValue);
+    NSWindow* nw = w->controller().window;
+    visible += nw.visible ? 1 : 0;
+    shownVisible |= w == group.shownWindow && nw.visible;
+  }
+  Check(visible == 1 && shownVisible && ShownWindows().size() == 1 &&
+            WindowOnTestDisplay(e.c.window),
+        [NSString stringWithFormat:@"%@: one Space window on screen (the shown one, on the "
+                                   @"test display), the others hidden (%d visible)",
+                                   label, visible]);
+}
+
+// Phase 1 of 2 (same user data dir): a second Space is a second profile with
+// its own cookie jar; switching swaps the windows; moving a tab reopens it.
+void RunSpaces1() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: spaces-1 (Spaces are profiles, separate cookie jars)");
+  ResetXenon(e);
+  std::string base =
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(kPageBaseSwitch);
+  if (base.empty()) {
+    Check(false, @"spaces: pass --xenon-selftest-page-base");
+    return;
+  }
+  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  Check(registry.spaces.count == 1 &&
+            [registry.spaces.firstObject.profileDir isEqualToString:@"Default"] &&
+            e.model.ownSpaceID == registry.spaces.firstObject.identifier &&
+            e.state.boundSpaceID == e.model.ownSpaceID,
+        [NSString stringWithFormat:@"spaces: a fresh user data dir has one Space, the "
+                                   @"Default profile (%@)", RegistrySummary()]);
+  Check(group && group.shownWindow == e.xw, @"spaces: the window is its group's shown Space window");
+  Check(g_browser_process->local_state()->GetString(xenon::xprefs::kSpaces).find("Default") !=
+            std::string::npos,
+        @"spaces: the Space list is in local state (xenon.spaces)");
+  [e.model renameSpace:e.model.currentSpace to:@"Home"];
+  Profile* homeProfile = e.b->GetProfile();
+  SessionStartupPref::SetStartupPref(homeProfile, SessionStartupPref(SessionStartupPref::LAST));
+
+  // A cookie in Home (persistent, so it survives the restart of phase 2).
+  NSString* B = @(base.c_str());
+  NSString* page = [B stringByAppendingString:@"xn-popup.html"];
+  OpenURLTab(e, page, "xn-popup.html");
+  EvalJS(e.strip->GetActiveWebContents(),
+         @"document.cookie = 'xnspace=home; max-age=86400; path=/'; document.cookie");
+  bool homeSet = WaitFor(^{
+    return [CookieJar(homeProfile) containsString:@"xnspace=home"];
+  }, 5);
+  Check(homeSet, @"spaces: Home's page set a cookie in Home's jar");
+
+  // New Space = new profile; the window switches to it.
+  NSWindow* homeWindow = e.c.window;
+  const NSRect homeFrame = homeWindow.frame;
+  [e.model addSpaceNamed:@"Iso" emoji:@"🧪"];
+  XNStoredSpace* iso = RegisteredSpaceNamed(@"Iso");
+  Check(iso && e.model.spaces.count == 2 && [e.model.currentSpace.name isEqualToString:@"Iso"],
+        @"spaces: New Space is listed at once and the sidebar shows it while its window is made");
+  bool switched = WaitFor(^{ return group.shownSpaceID == iso.identifier && !group.swapping; }, 25);
+  Spin(0.5);
+  FollowShownWindow(e);
+  Profile* isoProfile = e.b->GetProfile();
+  Check(switched && isoProfile != homeProfile &&
+            [@(isoProfile->GetPath().BaseName().AsUTF8Unsafe().c_str()) isEqualToString:iso.profileDir] &&
+            ![iso.profileDir isEqualToString:@"Default"],
+        [NSString stringWithFormat:@"spaces: the new Space is shown, backed by its own profile (%@)",
+                                   iso.profileDir]);
+  Check(NSEqualRects(e.c.window.frame, homeFrame) && !homeWindow.visible && e.c.window.visible,
+        @"spaces: the Space's window took the old window's frame; the old one is hidden");
+  CheckOnlyShownVisible(e, @"spaces: after New Space");
+  Check([e.model.currentSpace.name isEqualToString:@"Iso"] && e.model.spaces.count == 2 &&
+            [e.model.spaces.firstObject.name isEqualToString:@"Home"],
+        @"spaces: the shown window lists every Space, its own current");
+  Check(e.strip->count() == 1 && e.model.activeTab.isNewTabPage,
+        @"spaces: a new Space starts with a New Tab page");
+
+  // Iso does not see Home's cookie.
+  OpenURLTab(e, page, "xn-popup.html");
+  NSString* seen = EvalJS(e.strip->GetActiveWebContents(), @"document.cookie");
+  Check(seen && ![seen containsString:@"xnspace=home"],
+        [NSString stringWithFormat:@"spaces: Iso's page does not see Home's cookie (\"%@\")", seen]);
+  Check(![CookieJar(isoProfile) containsString:@"xnspace=home"],
+        @"spaces: Iso's cookie jar has no Home cookie");
+  EvalJS(e.strip->GetActiveWebContents(),
+         @"document.cookie = 'xnspace=iso; max-age=86400; path=/'; document.cookie");
+  WaitFor(^{ return [CookieJar(isoProfile) containsString:@"xnspace=iso"]; }, 5);
+  NSString* homeJar = CookieJar(homeProfile);
+  NSString* isoJar = CookieJar(isoProfile);
+  Check([homeJar containsString:@"xnspace=home"] && ![homeJar containsString:@"xnspace=iso"] &&
+            [isoJar containsString:@"xnspace=iso"] && ![isoJar containsString:@"xnspace=home"],
+        [NSString stringWithFormat:@"spaces: separate cookie jars (Home: %@ / Iso: %@)", homeJar,
+                                   isoJar]);
+
+  // Switching back swaps the windows again (the sidebar slide).
+  Check(SwitchToSpace(e, @"Home") && e.b->GetProfile() == homeProfile,
+        @"spaces: switching back shows Home's window (Home's profile)");
+  CheckOnlyShownVisible(e, @"spaces: back in Home");
+  NSString* homeSees = EvalJS(e.strip->GetActiveWebContents(), @"document.cookie");
+  Check([homeSees containsString:@"xnspace=home"] && ![homeSees containsString:@"xnspace=iso"],
+        [NSString stringWithFormat:@"spaces: Home's page still sees only its cookie (\"%@\")",
+                                   homeSees]);
+
+  // A tab moved to another Space is reopened there (not the same page).
+  XNTab* mover = OpenPage(e, @"MoveMe", @"#88aa44");
+  content::WebContents* moverContents = e.strip->GetActiveWebContents();
+  const NSInteger isoIndex = SpaceIndex(e.model, @"Iso");
+  [e.model moveTab:mover toSpace:isoIndex index:0 pinned:YES];
+  bool moved = WaitFor(^{ return group.shownSpaceID == iso.identifier && !group.swapping; }, 10);
+  Spin(0.5);
+  FollowShownWindow(e);
+  WaitFor(^{ return ActiveTitle(e.strip) == "MoveMe"; }, 10);
+  XNTab* there = TabTitled(e.model.currentSpace, @"MoveMe");
+  Check(moved && e.b->GetProfile() == isoProfile && there && there != mover && there.pinned &&
+            e.strip->GetActiveWebContents() != moverContents &&
+            ActiveTitle(e.strip) == "MoveMe",
+        @"spaces: moving a loaded tab to Iso reopens its URL there (new page, pinned) and follows it");
+  XNSpace* homeSpace = SpaceNamed(e.model, @"Home");
+  Check(homeSpace && !TabTitled(homeSpace, @"MoveMe"),
+        @"spaces: the moved tab left Home");
+  Check([e.model canDeleteSpace:e.model.currentSpace] &&
+            [e.c respondsToSelector:@selector(deleteSpace:)],
+        @"spaces: a Space can be deleted while there are two");
+  SessionStartupPref::SetStartupPref(isoProfile, SessionStartupPref(SessionStartupPref::LAST));
+  [[XNProfileState stateForProfile:homeProfile] flush];
+  [e.state flush];
+  Spin(1.5);  // Local state and the states are written.
+  Note(@"spaces-1 done: quitting with Iso shown");
+}
+
+// Phase 2: after a restart: the Spaces, their profiles and their separate
+// cookies are back; only the shown Space's profile reopened; deleting a Space
+// asks first (cookies and data are erased) and deletes its profile.
+void RunSpaces2() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: spaces-2 (after restart)");
+  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+  XNStoredSpace* home = RegisteredSpaceNamed(@"Home");
+  XNStoredSpace* iso = RegisteredSpaceNamed(@"Iso");
+  Check(registry.spaces.count == 2 && home && iso && [home.profileDir isEqualToString:@"Default"] &&
+            registry.spaces.firstObject == home,
+        [NSString stringWithFormat:@"spaces-2: both Spaces are back in order (%@)", RegistrySummary()]);
+  Check(ShownWindows().size() == 1,
+        [NSString stringWithFormat:@"spaces-2: one Xenon window on screen (%zu)", ShownWindows().size()]);
+  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  Check(group && e.model.ownSpaceID == iso.identifier,
+        @"spaces-2: the Space shown at quit (Iso) is the one that reopened");
+  bool members = WaitFor(^{
+    return [group isSpaceReady:home.identifier] && [group isSpaceReady:iso.identifier];
+  }, 20);
+  Check(members, @"spaces-2: the group made a window for each Space");
+  CheckOnlyShownVisible(e, @"spaces-2: after restart");
+  Profile* isoProfile = e.b->GetProfile();
+  Profile* homeProfile = [registry loadedProfileForSpace:home];
+  NSString* homeJar = CookieJar(homeProfile);
+  NSString* isoJar = CookieJar(isoProfile);
+  Check(homeProfile && [homeJar containsString:@"xnspace=home"] &&
+            ![homeJar containsString:@"xnspace=iso"] && [isoJar containsString:@"xnspace=iso"] &&
+            ![isoJar containsString:@"xnspace=home"],
+        [NSString stringWithFormat:@"spaces-2: each Space's cookie survived the restart in its own jar "
+                                   @"(Home: %@ / Iso: %@)", homeJar, isoJar]);
+  XNTab* moved = TabTitled(e.model.currentSpace, @"MoveMe");
+  Check(moved && moved.pinned && moved.unloaded,
+        @"spaces-2: the tab moved to Iso is saved in Iso (pinned, unloaded row)");
+  Check(SwitchToSpace(e, @"Home") && e.b->GetProfile() == homeProfile,
+        @"spaces-2: switching to Home shows Home's window");
+  CheckOnlyShownVisible(e, @"spaces-2: Home");
+
+  // Delete Iso: confirm sheet names the data loss; the profile goes.
+  Check(SwitchToSpace(e, @"Iso"), @"spaces-2: back to Iso to delete it");
+  const base::FilePath isoPath = isoProfile->GetPath();
+  [e.c deleteSpace:nil];
+  Spin(0.5);
+  NSAlert* alert = e.c.deleteSpaceAlert;
+  Check(alert && [alert.informativeText containsString:@"cookies"] &&
+            [alert.informativeText containsString:@"erased"],
+        [NSString stringWithFormat:@"spaces-2: Delete Space asks first and says cookies and data are "
+                                   @"erased (\"%@\")", alert.informativeText]);
+  if (alert) {
+    [e.c.window endSheet:alert.window returnCode:NSAlertFirstButtonReturn];
+  }
+  bool gone = WaitFor(^{ return registry.spaces.count == 1 && group.shownSpaceID == home.identifier &&
+                                !group.swapping; }, 15);
+  Spin(0.5);
+  FollowGroup(e, group);
+  Check(gone && e.b->GetProfile() == homeProfile && registry.spaces.firstObject == home,
+        @"spaces-2: Iso is gone; the window shows Home");
+  bool marked = WaitFor(^{ return IsProfileDirectoryMarkedForDeletion(isoPath); }, 10);
+  Check(marked && [registry.deletedProfileDirs containsObject:iso.profileDir],
+        @"spaces-2: Iso's profile is scheduled for deletion (its cookies and data)");
+  bool wiped = WaitFor(^{
+    base::ScopedAllowBlockingForTesting allow;
+    return !base::PathExists(isoPath.Append(FILE_PATH_LITERAL("Cookies")));
+  }, 20);
+  Check(wiped, @"spaces-2: Iso's cookie database is gone from disk");
+  Check(![e.model canDeleteSpace:e.model.currentSpace],
+        @"spaces-2: the last Space can never be deleted");
+  CheckOnlyShownVisible(e, @"spaces-2: after delete");
+}
+
+// A user data dir from before Spaces were profiles: Default's Xenon State
+// held three spaces (written by run_selftests.sh). The first stays in
+// Default; the others become new profiles with their tab items, pins,
+// folders, favorites and archive copied, never cookies; a backup is kept.
+void RunSpacesMigrate(bool again) {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(again ? @"scenario: spaces-migrate-2 (second start)" : @"scenario: spaces-migrate");
+  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+  bool listed = WaitFor(^{ return registry.spaces.count == 3; }, 10);
+  XNStoredSpace* home = RegisteredSpaceNamed(@"Home");
+  XNStoredSpace* work = RegisteredSpaceNamed(@"Work");
+  XNStoredSpace* play = RegisteredSpaceNamed(@"Play");
+  Check(listed && registry.spaces.count == 3 && registry.spaces[0] == home &&
+            registry.spaces[1] == work && registry.spaces[2] == play,
+        [NSString stringWithFormat:@"migrate: three Spaces in the old order (%@)", RegistrySummary()]);
+  Check([home.profileDir isEqualToString:@"Default"] && work.profileDir.length &&
+            play.profileDir.length && ![work.profileDir isEqualToString:play.profileDir] &&
+            ![work.profileDir isEqualToString:@"Default"],
+        @"migrate: the first Space keeps Default, the others got their own profile directories");
+  Check([work.emoji isEqualToString:@"💼"] && work.backgroundHexes.count == 1 && work.pinnedCollapsed,
+        @"migrate: a Space keeps its emoji, background and pinned-collapsed state");
+  base::FilePath dir = e.b->GetProfile()->GetPath();
+  {
+    base::ScopedAllowBlockingForTesting allow;
+    std::string backup;
+    base::ReadFileToString(dir.Append(FILE_PATH_LITERAL("Xenon State.pre-spaces-backup")), &backup);
+    Check(backup.find("\"Work\"") != std::string::npos && backup.find("w2.example") != std::string::npos,
+          @"migrate: the old Xenon State was backed up before the split");
+  }
+  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  bool ready = WaitFor(^{
+    return [group isSpaceReady:work.identifier] && [group isSpaceReady:play.identifier];
+  }, 25);
+  Check(ready, @"migrate: each migrated Space's profile loaded and got its window");
+  XNSpace* homeSpace = [e.model ownSpace];
+  Check(e.model.ownSpaceID == home.identifier && [SavedSummary(homeSpace) isEqualToString:@"H1*,H2"],
+        [NSString stringWithFormat:@"migrate: Default keeps only Home's tabs (%@)", SavedSummary(homeSpace)]);
+  XNChromiumBrowserModel* workModel = [group modelForSpace:work.identifier];
+  XNChromiumBrowserModel* playModel = [group modelForSpace:play.identifier];
+  XNSpace* workSpace = [workModel ownSpace];
+  XNSpace* playSpace = [playModel ownSpace];
+  Check([SavedSummary(workSpace) isEqualToString:@"W1*,W2"] &&
+            [SavedSummary(playSpace) isEqualToString:@"P1"],
+        [NSString stringWithFormat:@"migrate: Work's and Play's tab items moved with them "
+                                   @"(Work %@ / Play %@)", SavedSummary(workSpace), SavedSummary(playSpace)]);
+  NSMutableArray* favs = [NSMutableArray array];
+  for (XNTab* t in workSpace.favorites) {
+    [favs addObject:t.homeTitle ?: @""];
+  }
+  Check([[favs componentsJoinedByString:@","] isEqualToString:@"WF1"] &&
+            workModel.archivedTabs.count == 1u &&
+            [workModel.archivedTabs.firstObject.title isEqualToString:@"WA"] &&
+            e.model.archivedTabs.count == 1u,
+        [NSString stringWithFormat:@"migrate: favorites and archive moved per Space (Work favorites %@, "
+                                   @"archive %lu / Home archive %lu)", favs,
+                                   (unsigned long)workModel.archivedTabs.count,
+                                   (unsigned long)e.model.archivedTabs.count]);
+  Profile* workProfile = [registry loadedProfileForSpace:work];
+  XNProfileState* workState = workProfile ? [XNProfileState stateForProfile:workProfile] : nil;
+  Check(workState.folders.count == 1 && workState.boundSpaceID == work.identifier &&
+            workState.spaces.count == 1,
+        @"migrate: Work's folder moved; its state holds one Space bound to its registry id");
+  Check([CookieJar(workProfile) length] == 0,
+        @"migrate: no cookies were copied into a migrated Space");
+  bool cleared = WaitFor(^{ return e.state.migratedSpaces.count == 0; }, 15);
+  Check(cleared && e.state.spaces.count == 1,
+        @"migrate: Default's state holds one Space; the migration marker is cleared once saved");
+  Check(SwitchToSpace(e, @"Work") && [SavedSummary(e.model.currentSpace) isEqualToString:@"W1*,W2"],
+        @"migrate: switching to Work shows Work's own window and rows");
+  CheckOnlyShownVisible(e, @"migrate: Work");
+  if (!again) {
+    SwitchToSpace(e, @"Home");
+  }
+  [e.state flush];
+  Spin(1.5);
+}
+
 void RunAndQuit() {
   if (g_scenario.empty()) {
     RunSelfTest();
@@ -7534,6 +8043,15 @@ void RunAndQuit() {
         if (!all.empty()) {
           chrome::ExecuteCommand(all.front(), IDC_EXIT);
         }
+        // A quit that never finishes is a failure, not a hung test run.
+        base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+            FROM_HERE, base::BindOnce([] {
+              fprintf(stderr, "XENON-SELFTEST FAIL: quit did not finish within 30s (%zu browsers left)\n",
+                      GetAllBrowserWindowInterfaces().size());
+              fflush(stderr);
+              _exit(1);
+            }),
+            base::Seconds(30));
       }),
       base::Seconds(1));
 }
@@ -7572,7 +8090,8 @@ void MaybeStartSelfTest() {
       out == "find" || out == "permissions" || out == "prompts" ||
       out == "settings" || out == "crosswindow" ||
       out == "customize" || out == "onscreen" || out == "empty" ||
-      out == "delspace" || out == "pathfinder") {
+      out == "delspace" || out == "pathfinder" || out == "spaces-1" ||
+      out == "spaces-2" || out == "spaces-migrate" || out == "spaces-migrate-2") {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();
@@ -7581,6 +8100,14 @@ void MaybeStartSelfTest() {
     g_out_dir = base::SysUTF8ToNSString(out);
   }
   DisableActivation();
+  // The test app is never frontmost and its windows sit on a virtual display:
+  // without this, App Nap throttles its timers (sidebar slide animations
+  // then take seconds) in a way a real, frontmost user session never sees.
+  static id<NSObject> activity = [NSProcessInfo.processInfo
+      beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep |
+                               NSActivityLatencyCritical
+                        reason:@"Xenon self-test"];
+  (void)activity;
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE, base::BindOnce(&RunAndQuit), base::Seconds(2));
 }

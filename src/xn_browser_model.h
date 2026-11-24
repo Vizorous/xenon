@@ -181,6 +181,11 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 @property(nonatomic, readonly) NSMutableArray<XNTab*>* tabHistory;
 // Whether the pinned section under the space header is collapsed.
 @property(nonatomic) BOOL pinnedCollapsed;
+// The browser profile that backs this space: every space is its own profile
+// (own cookies, storage, logins, history, passwords, extensions), so spaces
+// never share a cookie jar. Chromium: the profile directory's name; the mock:
+// a stand-in id. Nil in private windows.
+@property(nonatomic, copy, nullable) NSString* profileIdentifier;
 @end
 
 // Starter palette (the Customize sheet's swatches). Index 0 (and any
@@ -279,9 +284,10 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // YES when |space| can be deleted: a normal window with more than one space.
 - (BOOL)canDeleteSpace:(XNSpace*)space;
 // Deletes |space| for good: its tabs (pinned included), the archived tabs it
-// came from and its favorites go (Chromium: pages closed, saved items removed,
-// persisted). If it was the current space, the previous one (else the next)
-// becomes current. No-op when -canDeleteSpace: is NO. The UI confirms first.
+// came from and its favorites go, and so does its profile with all its data
+// (cookies, logins, history; Chromium: the profile directory is deleted). If
+// it was the current space, the previous one (else the next) becomes current.
+// No-op when -canDeleteSpace: is NO. The UI confirms first.
 - (void)deleteSpace:(XNSpace*)space;
 // Sets name (blank ignored) and emoji (blank ignored); persisted by Chromium.
 - (void)customizeSpace:(XNSpace*)space
@@ -315,9 +321,13 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // Moves |tab| (from whichever space holds it) into space |spaceIndex| at
 // |index| of that space's tab array counted without |tab|, pinned or
 // unpinned; |index| is clamped to that section. Within one space the active
-// tab stays active. Across spaces the source space picks a neighbour if |tab|
-// was its active tab, and |tab| becomes the destination's active tab (the
-// destination becomes the current space). Used by sidebar drag-to-reorder.
+// tab stays active (same tab object). Across spaces the tab is REOPENED: each
+// space is its own profile, so a live page cannot move; the destination gets
+// a new tab with the same URL, title and favicon (no back / forward history,
+// a fresh page in that profile) and |tab| goes from the source, which picks a
+// neighbour if it was its active tab. The new tab becomes the destination's
+// active tab (the destination becomes the current space). Used by sidebar
+// drag-to-reorder and "Move to Space".
 - (void)moveTab:(XNTab*)tab
         toSpace:(NSInteger)spaceIndex
           index:(NSInteger)index
@@ -426,6 +436,10 @@ NSColor* XNFaviconColorForURL(NSString* url);
 
 // In-memory mock implementation (standalone app and UI tests).
 @interface XNBrowserModel : NSObject <XNBrowserModelProtocol>
+// Stand-in per-profile cookie jars: every space has its own (keyed by its
+// |profileIdentifier|), as in Chromium. Deleting a space erases its jar.
+- (NSDictionary<NSString*, NSString*>*)cookiesForSpace:(XNSpace*)space;
+- (void)setCookie:(NSString*)name value:(NSString*)value inSpace:(XNSpace*)space;
 // Populated with the sample data shown in the Figma file.
 + (instancetype)sampleModel;
 // One "Work" space with a single New Tab page, same pinned tiles.

@@ -44,6 +44,8 @@
 #include "url/gurl.h"
 #include "url/origin.h"
 
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_group.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
@@ -225,6 +227,30 @@ void CloseTab(content::WebContents* contents) {
   base::WeakPtr<content::WebContents> original = context->contents;
   const GURL gurl(base::SysNSStringToUTF8(url));
   void (^done)(dispatch_block_t) = [completion copy];
+  // Spaces are profiles: a target profile that is a Space of the source
+  // tab's Xenon window opens there (that Space's window takes the window's
+  // place), never as a separate browser window.
+  if (content::WebContents* source = original.get()) {
+    BrowserWindowInterface* b = xenon::BrowserOf(source);
+    xenon::XenonWindow* xw = b ? xenon::XenonWindow::FromBrowser(b) : nullptr;
+    XNSpaceGroup* group = xw ? [XNSpaceGroup groupOfModel:xw->model()] : nil;
+    XNStoredSpace* space = [XNSpaceRegistry.shared spaceForProfileDir:profile.identifier];
+    if (group && space && [group isSpaceReady:space.identifier]) {
+      content::WebContents* opened = [group openURL:gurl inSpace:space.identifier];
+      if (opened) {
+        xenon::PathfinderTab::CreateForWebContents(opened);
+        xenon::PathfinderTab::FromWebContents(opened)->opened_by_route = true;
+        if (closeOriginal && source->GetController().GetEntryCount() <= 1) {
+          xenon::CloseTab(source);
+        }
+        base::WeakPtr<content::WebContents> opened_weak = opened->GetWeakPtr();
+        done(^{
+          xenon::CloseTab(opened_weak.get());
+        });
+        return;
+      }
+    }
+  }
   g_browser_process->profile_manager()->LoadProfileByPath(
       xenon::PathfinderProfilePath(profile.identifier), false,
       base::BindOnce(

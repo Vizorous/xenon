@@ -2431,6 +2431,14 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 }
 
 - (void)reload {
+  if (!_committing && _animTimer && _animCommit >= 0 && !_gestureActive) {
+    // A slide that already decided its Space (a click, a shortcut, a swipe
+    // released past the dead zone) lands now rather than being dropped: the
+    // switch the user asked for happens even when the model changes
+    // meanwhile (with Spaces as profiles, other Spaces' windows load in the
+    // background).
+    [self xn_finishAnimation];
+  }
   if (!_committing) {
     [self xn_cancelSwipeImmediately];
   }

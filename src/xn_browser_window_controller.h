@@ -22,6 +22,10 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// The Delete Space confirmation's text: a Space is its own browser profile,
+// so its cookies and site data are erased with it.
+extern NSString* const XNDeleteSpaceWarning;
+
 @protocol XNBrowserModelProtocol;
 @class XNCommandBar;
 @class XNSidebarView;

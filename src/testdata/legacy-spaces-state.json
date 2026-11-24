@@ -1,0 +1,28 @@
+{
+  "version": 3,
+  "next_space_id": 3,
+  "current_space_id": 2,
+  "spaces": [
+    {"id": 1, "name": "Home", "emoji": "🏠", "glass_level": 0.75, "panel_blur": 0.75, "pinned_collapsed": false},
+    {"id": 2, "name": "Work", "emoji": "💼", "bg_points": ["#336699"], "bg_pattern": "none", "bg_pattern_opacity": 0.75, "glass_level": 0.5, "panel_blur": 0.25, "pinned_collapsed": true},
+    {"id": 3, "name": "Play", "emoji": "🎮", "glass_level": 0.75, "panel_blur": 0.75, "pinned_collapsed": false}
+  ],
+  "folders": [
+    {"id": "fold-w", "name": "WorkFolder", "space": 2, "collapsed": false}
+  ],
+  "favorites": [
+    {"id": "fav-h1", "url": "https://hf1.example/", "title": "HF1", "space": 1, "last_active": 1700000000},
+    {"id": "fav-w1", "url": "https://wf1.example/", "title": "WF1", "space": 2, "folder": "fold-w", "last_active": 1700000000}
+  ],
+  "tabs": [
+    {"id": "tab-h1", "url": "https://h1.example/", "title": "H1", "space": 1, "pinned": true, "last_active": 1900000000},
+    {"id": "tab-h2", "url": "https://h2.example/", "title": "H2", "space": 1, "pinned": false, "last_active": 1900000000},
+    {"id": "tab-w1", "url": "https://w1.example/", "title": "W1", "space": 2, "pinned": true, "last_active": 1900000000},
+    {"id": "tab-w2", "url": "https://w2.example/", "title": "W2", "space": 2, "pinned": false, "last_active": 1900000000},
+    {"id": "tab-p1", "url": "https://p1.example/", "title": "P1", "space": 3, "pinned": false, "last_active": 1900000000}
+  ],
+  "archive": [
+    {"title": "HA", "url": "https://ha.example/", "time": 1700000000, "space": 1},
+    {"title": "WA", "url": "https://wa.example/", "time": 1700000000, "space": 2}
+  ]
+}

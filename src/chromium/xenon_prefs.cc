@@ -18,6 +18,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
 
 void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kPathfinder, std::string());
+  registry->RegisterStringPref(kSpaces, std::string());
 }
 
 }  // namespace xenon::xprefs

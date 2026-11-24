@@ -22,6 +22,15 @@
 // user drops its tabs unless it is the profile's last window (then they stay
 // unowned and the next window adopts them); quitting keeps everything.
 //
+// Spaces are profiles (see xn_space_registry.h): a persistent state holds
+// exactly one space, the one its profile backs, bound to the registry's id
+// (|boundSpaceID|). A file written before that (several spaces in one
+// profile) is split when it is read: the first space stays, every other one
+// is written as the seed `Xenon State` of a new profile directory (its tab
+// items, pins, folders, favorites and archive; never cookies), listed in
+// |migratedSpaces| until the registry has saved them, and the original file
+// is copied to `Xenon State.pre-spaces-backup` first.
+//
 // Persistence: `<profile dir>/Xenon State`, JSON (schema version 2), written
 // atomically and debounced by base::ImportantFileWriter on a BLOCK_SHUTDOWN
 // sequence, read asynchronously at first use. Version 1 files (spaces,
@@ -36,6 +45,8 @@
 #import <AppKit/AppKit.h>
 
 #include <string>
+
+#include "base/values.h"
 
 class Profile;
 
@@ -58,6 +69,12 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic) CGFloat glassLevel;      // 0...1, default 0.75.
 @property(nonatomic) CGFloat panelBlur;       // 0...1, default 0.75.
 @property(nonatomic) BOOL pinnedCollapsed;
+// Registry only (xn_space_registry.h): the profile directory (base name in
+// the user data dir) that backs the space. Nil inside a profile's state.
+@property(nonatomic, copy, nullable) NSString* profileDir;
+// Registry only, never saved: registered before its profile's state was read
+// (name / emoji / background are taken from the state once it is).
+@property(nonatomic) BOOL provisional;
 @end
 
 // A folder of favorites (spaceID 0) or of a space's pinned tabs. Saved and
@@ -101,13 +118,32 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic) NSInteger spaceID;
 @end
 
+@class XNProfileState;
+typedef void (^XNProfileStateLoadHook)(XNProfileState* state);
+
 @interface XNProfileState : NSObject
 // The profile's state (created on first use; starts reading the file).
 + (XNProfileState*)stateForProfile:(Profile*)profile;
+// The state of |profile| if it was created already (no file read started).
++ (nullable XNProfileState*)existingStateForProfile:(Profile*)profile;
 - (instancetype)init NS_UNAVAILABLE;
+// Called on the UI thread right after a persistent state's file was read
+// (and split), before XNProfileStateDidLoadNotification. The space registry
+// binds the state to its space there.
++ (void)setLoadHook:(nullable XNProfileStateLoadHook)hook;
 
 @property(nonatomic, readonly) BOOL loaded;
 @property(nonatomic, readonly) BOOL persistent;
+// The profile directory's base name (nil for an in-memory state).
+@property(nonatomic, readonly, copy, nullable) NSString* profileDir;
+// The registry id of the one space this profile backs. Setting it rewrites
+// the state's space id and every item / favorite / folder / archive record
+// of that space (0 = not bound: private windows).
+@property(nonatomic) NSInteger boundSpaceID;
+// Spaces split off this profile's file (see the top of this file), with
+// |profileDir| set, until -clearMigratedSpaces (the registry saved them).
+@property(nonatomic, readonly) NSArray<XNStoredSpace*>* migratedSpaces;
+- (void)clearMigratedSpaces;
 
 // Always at least one space.
 @property(nonatomic, readonly) NSArray<XNStoredSpace*>* spaces;
@@ -150,7 +186,8 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 // The JSON that would be written now.
 - (NSString*)serializedForTesting;
 // Replaces everything with |json| as if it had been read from the file
-// (migration test). Items from the data are unowned.
+// (migration test). Items from the data are unowned. Never splits: extra
+// spaces of |json| stay in memory (nothing is written for them).
 - (void)loadSerializedForTesting:(NSString*)json;
 @end
 
@@ -162,6 +199,11 @@ void PrepareProfileState(Profile* profile);
 
 // A new random id.
 std::string NewItemID();
+
+// A registry / state space record as JSON and back ("profile" carries
+// |profileDir| when set). Nil for a dict without a positive id.
+base::DictValue SpaceToDict(XNStoredSpace* space);
+XNStoredSpace* _Nullable SpaceFromDict(const base::DictValue& dict);
 
 }  // namespace xenon
 

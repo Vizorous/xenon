@@ -33,9 +33,16 @@ EXTS="$FIX/ext/test,$FIX/ext/badge,$FIX/ext/spin,$FIX/ext/noicon,$FIX/ext/disabl
 
 run() { # phase, extra args...
   local ph=$1; shift
-  local pn=$ph; [ "$ph" = persist-2 ] && pn=persist-1   # persist-2 reuses persist-1's profile
+  local pn=$ph   # *-2 phases reuse their first phase's profile (a restart)
+  case $ph in persist-2) pn=persist-1;; spaces-2) pn=spaces-1;; spaces-migrate-2) pn=spaces-migrate;; esac
   local prof="/tmp/xenon-prof-$pn" log="$FIX/logs/$ph.log"
-  [ "$ph" = persist-2 ] || rm -rf "$prof"
+  [ "$pn" = "$ph" ] && rm -rf "$prof"
+  if [ "$ph" = spaces-migrate ]; then
+    # A user data dir from before Spaces were profiles: three spaces in
+    # Default's Xenon State.
+    mkdir -p "$prof/Default"
+    cp "$HERE/legacy-spaces-state.json" "$prof/Default/Xenon State"
+  fi
   rm -rf /tmp/xenon-selftest
   : > "$log"
   local sel=--xenon-selftest=$ph
@@ -50,8 +57,9 @@ run() { # phase, extra args...
 }
 
 PHASES=("$@")
-[ ${#PHASES[@]} -eq 0 ] && PHASES=(full windows fullscreen app appearance loading prompts find \
-  settings crosswindow customize persist-1 persist-2 favorites archive permissions empty delspace pathfinder)
+[ ${#PHASES[@]} -eq 0 ] && PHASES=(full windows ${XN_FULLSCREEN:+fullscreen} app appearance loading prompts find \
+  settings crosswindow customize persist-1 persist-2 favorites archive permissions empty delspace pathfinder \
+  spaces-1 spaces-2 spaces-migrate spaces-migrate-2)
 for ph in "${PHASES[@]}"; do
   case $ph in
     full) run full --load-extension="$EXTS" \
@@ -59,13 +67,17 @@ for ph in "${PHASES[@]}"; do
             --xenon-selftest-download-url=${BASE}xenon-test.bin \
             --xenon-selftest-favicon-url=${BASE}fav.html \
             --xenon-selftest-autocomplete-base=$BASE --xenon-selftest-page-base=$BASE ;;
-    windows) run windows --xenon-selftest-page-base=$BASE --xenon-selftest-fullscreen \
+    # Fullscreen scenarios switch macOS Spaces on screen: only with XN_FULLSCREEN=1.
+    windows) run windows --xenon-selftest-page-base=$BASE ${XN_FULLSCREEN:+--xenon-selftest-fullscreen} \
                --load-extension="$EXTS" \
                --disable-features=DisableLoadExtensionCommandLineSwitch,$FS_FEATURES ;;
     fullscreen) run fullscreen --xenon-selftest-page-base=$BASE --disable-features=$FS_FEATURES ;;
     app) run app --app=${BASE}xn-app.html ;;
     appearance|loading|prompts|pathfinder) run $ph --xenon-selftest-page-base=$BASE ;;
-    persist-2) run persist-2 --profile-directory=Default --restore-last-session --xenon-selftest-favicon-url=${BASE}fav.html ;;
+    spaces-1|spaces-migrate|spaces-migrate-2)
+      run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE ;;
+    spaces-2) run $ph --xenon-selftest-page-base=$BASE ;;   # Chromium picks the profile
+    persist-2) run persist-2 --restore-last-session --xenon-selftest-favicon-url=${BASE}fav.html ;;
     persist-1|favorites) run $ph --profile-directory=Default --xenon-selftest-favicon-url=${BASE}fav.html ;;
     archive) run archive --archive-after=5 ;;
     *) run $ph ;;

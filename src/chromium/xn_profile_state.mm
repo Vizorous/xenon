@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license.
 
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 
@@ -87,6 +88,33 @@ NSData* GetPNG(const base::DictValue& d) {
 NSDate* GetDate(const base::DictValue& d, const char* key) {
   return [NSDate dateWithTimeIntervalSince1970:d.FindDouble(key).value_or(0)];
 }
+
+// The split's safety copy of a state file written before spaces were
+// profiles. Never overwritten (the first, oldest copy is the one to keep).
+constexpr base::FilePath::CharType kBackupFileName[] =
+    FILE_PATH_LITERAL("Xenon State.pre-spaces-backup");
+
+void BackupStateFile(const base::FilePath& dir) {
+  const base::FilePath from = dir.Append(kStateFileName);
+  const base::FilePath to = dir.Append(kBackupFileName);
+  if (base::PathExists(from) && !base::PathExists(to)) {
+    base::CopyFile(from, to);
+  }
+}
+
+// A split-off space's seed: a new profile directory holding only its
+// `Xenon State` (the profile itself is created later, by the registry).
+void WriteSeedState(const base::FilePath& dir, const std::string& json) {
+  if (!base::CreateDirectory(dir)) {
+    return;
+  }
+  const base::FilePath file = dir.Append(kStateFileName);
+  if (!base::PathExists(file)) {
+    base::WriteFile(file, json);
+  }
+}
+
+XNProfileStateLoadHook g_load_hook = nil;
 
 }  // namespace
 
@@ -186,6 +214,8 @@ class StateHolder : public base::SupportsUserData::Data,
           [weak applyLoadedData:data];
         }));
   }
+  scoped_refptr<base::SequencedTaskRunner> runner() const { return runner_; }
+  const base::FilePath& path() const { return path_; }
   void ScheduleSave() {
     if (writer_) {
       writer_->ScheduleWrite(this);
@@ -220,6 +250,20 @@ const char kStateUserDataKey[] = "XenonProfileState";
   NSMutableArray<XNStoredSpace*>* _spaces;
   NSInteger _nextSpaceID;
   NSMutableSet<NSString*>* _removedItemIDs;
+  NSMutableArray<XNStoredSpace*>* _migratedSpaces;
+  // Set while -loadSerializedForTesting: applies data: never split.
+  BOOL _noSplit;
+}
+
++ (void)setLoadHook:(XNProfileStateLoadHook)hook {
+  g_load_hook = [hook copy];
+}
+
++ (XNProfileState*)existingStateForProfile:(Profile*)profile {
+  auto* holder =
+      profile ? static_cast<StateHolder*>(profile->GetUserData(kStateUserDataKey))
+              : nullptr;
+  return holder ? holder->state() : nil;
 }
 
 + (XNProfileState*)stateForProfile:(Profile*)profile {
@@ -229,7 +273,14 @@ const char kStateUserDataKey[] = "XenonProfileState";
     return holder->state();
   }
   BOOL persistent = !profile->IsOffTheRecord() && !profile->IsGuestSession();
+  if (persistent) {
+    [XNSpaceRegistry shared];  // Its load hook binds the state to its Space.
+  }
   XNProfileState* state = [[XNProfileState alloc] initPersistent:persistent];
+  if (persistent) {
+    state->_profileDir =
+        base::SysUTF8ToNSString(profile->GetPath().BaseName().AsUTF8Unsafe());
+  }
   if (!persistent) {
     // Private windows (incognito / guest) have one fixed space; its name is
     // the "Private" / "Guest" label in the sidebar header.
@@ -259,6 +310,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
     _tabs = [NSMutableArray array];
     _archive = [NSMutableArray array];
     _windowModels = [NSHashTable weakObjectsHashTable];
+    _migratedSpaces = [NSMutableArray array];
     [self addDefaultSpace];
   }
   return self;
@@ -275,6 +327,131 @@ const char kStateUserDataKey[] = "XenonProfileState";
 
 - (void)holderGone {
   _holder = nullptr;
+}
+
+- (NSArray<XNStoredSpace*>*)migratedSpaces {
+  return _migratedSpaces;
+}
+
+- (void)clearMigratedSpaces {
+  if (_migratedSpaces.count) {
+    [_migratedSpaces removeAllObjects];
+    [self setNeedsSave];
+  }
+}
+
+- (void)setBoundSpaceID:(NSInteger)boundSpaceID {
+  _boundSpaceID = boundSpaceID;
+  if (boundSpaceID > 0) {
+    [self rebind];
+  }
+}
+
+// The state's (first) space becomes |_boundSpaceID|, with everything that
+// belonged to it. Records of a space the state does not know (or none) are
+// the bound space's too: a profile backs one space.
+- (void)rebind {
+  XNStoredSpace* only = _spaces.firstObject;
+  if (!only || _boundSpaceID <= 0) {
+    return;
+  }
+  const NSInteger from = only.identifier;
+  const NSInteger to = _boundSpaceID;
+  BOOL changed = from != to;
+  auto mine = ^BOOL(NSInteger spaceID) {
+    return spaceID == from || ![self spaceWithID:spaceID];
+  };
+  for (NSArray<XNStoredItem*>* list in @[ _favorites, _tabs ]) {
+    for (XNStoredItem* item in list) {
+      if (item.spaceID != to && mine(item.spaceID)) {
+        item.spaceID = to;
+        changed = YES;
+      }
+    }
+  }
+  for (XNStoredFolder* folder in _folders) {
+    if (folder.spaceID && folder.spaceID != to && mine(folder.spaceID)) {
+      folder.spaceID = to;
+      changed = YES;
+    }
+  }
+  for (XNStoredArchivedTab* tab in _archive) {
+    if (tab.spaceID && tab.spaceID != to && mine(tab.spaceID)) {
+      tab.spaceID = to;
+      changed = YES;
+    }
+  }
+  only.identifier = to;
+  if (_currentSpaceID == from || ![self spaceWithID:_currentSpaceID]) {
+    _currentSpaceID = to;
+  }
+  _nextSpaceID = std::max(_nextSpaceID, to);
+  if (changed && _loaded) {
+    [self setNeedsSave];
+  }
+}
+
+// A file from before spaces were profiles: the first space stays here; every
+// other one (with its tab items, pins, folders, favorites and archive) is
+// written as the seed state of a new profile directory, after a backup of
+// the file. The registry turns |_migratedSpaces| into spaces and creates
+// their profiles. Cookies, logins and history stay with this profile.
+- (void)splitExtraSpaces {
+  if (!_holder || !_holder->runner() || _spaces.count < 2) {
+    return;
+  }
+  const base::FilePath profileDir = _holder->path().DirName();
+  const base::FilePath userDataDir = profileDir.DirName();
+  scoped_refptr<base::SequencedTaskRunner> runner = _holder->runner();
+  runner->PostTask(FROM_HERE, base::BindOnce(&BackupStateFile, profileDir));
+  NSArray<XNStoredSpace*>* extras =
+      [_spaces subarrayWithRange:NSMakeRange(1, _spaces.count - 1)];
+  for (XNStoredSpace* extra in extras) {
+    const NSInteger sid = extra.identifier;
+    XNProfileState* seed = [[XNProfileState alloc] initPersistent:NO];
+    [seed->_spaces setArray:@[ extra ]];
+    seed->_currentSpaceID = sid;
+    seed->_nextSpaceID = sid;
+    for (XNStoredItem* item in [_favorites copy]) {
+      if (item.spaceID == sid) {
+        [seed->_favorites addObject:item];
+        [_favorites removeObjectIdenticalTo:item];
+      }
+    }
+    for (XNStoredItem* item in [_tabs copy]) {
+      if (item.spaceID == sid) {
+        item.owner = nil;
+        item.active = NO;
+        [seed->_tabs addObject:item];
+        [_tabs removeObjectIdenticalTo:item];
+      }
+    }
+    for (XNStoredFolder* folder in [_folders copy]) {
+      if (folder.spaceID == sid) {
+        [seed->_folders addObject:folder];
+        [_folders removeObjectIdenticalTo:folder];
+      }
+    }
+    for (XNStoredArchivedTab* tab in [_archive copy]) {
+      if (tab.spaceID == sid) {
+        [seed->_archive addObject:tab];
+        [_archive removeObjectIdenticalTo:tab];
+      }
+    }
+    std::string hex = xenon::NewItemID().substr(0, 8);
+    NSString* dir = [NSString stringWithFormat:@"Space %s", hex.c_str()];
+    runner->PostTask(
+        FROM_HERE,
+        base::BindOnce(&WriteSeedState,
+                       userDataDir.Append(base::FilePath::FromUTF8Unsafe(Str(dir))),
+                       [seed serialized]));
+    XNStoredSpace* record = xenon::SpaceFromDict(xenon::SpaceToDict(extra));
+    record.profileDir = dir;
+    [_migratedSpaces addObject:record];
+  }
+  [_spaces removeObjectsInRange:NSMakeRange(1, _spaces.count - 1)];
+  _currentSpaceID = _spaces.firstObject.identifier;
+  [self setNeedsSave];  // Queued after the backup and the seeds.
 }
 
 - (NSArray<XNStoredSpace*>*)spaces {
@@ -418,7 +595,11 @@ const char kStateUserDataKey[] = "XenonProfileState";
   [_favorites removeAllObjects];
   [_tabs removeAllObjects];
   [_archive removeAllObjects];
+  [_migratedSpaces removeAllObjects];
   [self addDefaultSpace];
+  if (_boundSpaceID > 0) {
+    [self rebind];
+  }
   [self changed];
 }
 
@@ -434,7 +615,9 @@ const char kStateUserDataKey[] = "XenonProfileState";
   [_archive removeAllObjects];
   [self addDefaultSpace];
   _loaded = NO;
+  _noSplit = YES;
   [self applyLoadedData:Str(json)];
+  _noSplit = NO;
 }
 
 #pragma mark Serialization
@@ -468,25 +651,16 @@ const char kStateUserDataKey[] = "XenonProfileState";
   root.Set("current_space_id", static_cast<int>(_currentSpaceID));
   base::ListValue spaces;
   for (XNStoredSpace* space in _spaces) {
-    base::DictValue d;
-    d.Set("id", static_cast<int>(space.identifier));
-    d.Set("name", Str(space.name));
-    d.Set("emoji", Str(space.emoji));
-    if (space.backgroundHexes.count) {
-      base::ListValue points;
-      for (NSString* hex in space.backgroundHexes) {
-        points.Append(Str(hex));
-      }
-      d.Set("bg_points", std::move(points));
-      d.Set("bg_pattern", Str(space.patternID));
-      d.Set("bg_pattern_opacity", static_cast<double>(space.patternOpacity));
-    }
-    d.Set("glass_level", static_cast<double>(space.glassLevel));
-    d.Set("panel_blur", static_cast<double>(space.panelBlur));
-    d.Set("pinned_collapsed", static_cast<bool>(space.pinnedCollapsed));
-    spaces.Append(std::move(d));
+    spaces.Append(xenon::SpaceToDict(space));
   }
   root.Set("spaces", std::move(spaces));
+  if (_migratedSpaces.count) {
+    base::ListValue migrated;
+    for (XNStoredSpace* space in _migratedSpaces) {
+      migrated.Append(xenon::SpaceToDict(space));
+    }
+    root.Set("migrated_spaces", std::move(migrated));
+  }
   base::ListValue folders;
   for (XNStoredFolder* folder in _folders) {
     base::DictValue d;
@@ -604,40 +778,11 @@ const char kStateUserDataKey[] = "XenonProfileState";
     if (const base::ListValue* list = root->FindList("spaces")) {
       for (const base::Value& v : *list) {
         const base::DictValue* d = v.GetIfDict();
-        std::optional<int> sid = d ? d->FindInt("id") : std::nullopt;
-        if (!sid || *sid <= 0 || [self spaceIn:spaces withID:*sid]) {
+        XNStoredSpace* space = d ? xenon::SpaceFromDict(*d) : nil;
+        if (!space || [self spaceIn:spaces withID:space.identifier]) {
           continue;
         }
-        XNStoredSpace* space = [[XNStoredSpace alloc] init];
-        space.identifier = *sid;
-        space.name = NS(d->FindString("name")) ?: @"Space";
-        space.emoji = NS(d->FindString("emoji")) ?: @"✨";
-        NSMutableArray<NSString*>* hexes = [NSMutableArray array];
-        if (const base::ListValue* points = d->FindList("bg_points")) {
-          for (const base::Value& pv : *points) {
-            NSString* hex = NS(pv.GetIfString());
-            if (hex.length && hexes.count < 3) {
-              [hexes addObject:hex];
-            }
-          }
-        } else if (int legacy = d->FindInt("color").value_or(0); legacy > 0) {
-          // Pre-background saves: the accent colour becomes a flat background.
-          NSColor* c = XNSpaceColorForIndex(legacy);
-          if (c) {
-            [hexes addObject:XNHexStringForColor(c)];
-          }
-        }
-        space.backgroundHexes = hexes;
-        space.patternID = XNCleanPatternID(NS(d->FindString("bg_pattern")));
-        space.patternOpacity = XNCleanPatternOpacity(
-            d->FindDouble("bg_pattern_opacity").value_or(0.75));
-        space.glassLevel =
-            XNCleanGlassLevel(d->FindDouble("glass_level").value_or(0.75));
-        // "panel_blur", not the retired "bg_blur" (which blurred the
-        // background itself and stays ignored).
-        space.panelBlur =
-            XNCleanPanelBlur(d->FindDouble("panel_blur").value_or(0.75));
-        space.pinnedCollapsed = d->FindBool("pinned_collapsed").value_or(false);
+        space.profileDir = nil;
         [spaces addObject:space];
         maxID = std::max(maxID, space.identifier);
       }
@@ -649,6 +794,15 @@ const char kStateUserDataKey[] = "XenonProfileState";
       NSInteger current = root->FindInt("current_space_id").value_or(0);
       _currentSpaceID =
           [self spaceWithID:current] ? current : spaces.firstObject.identifier;
+    }
+    if (const base::ListValue* list = root->FindList("migrated_spaces")) {
+      for (const base::Value& v : *list) {
+        const base::DictValue* d = v.GetIfDict();
+        XNStoredSpace* space = d ? xenon::SpaceFromDict(*d) : nil;
+        if (space.profileDir.length) {
+          [_migratedSpaces addObject:space];
+        }
+      }
     }
     // Folders.
     if (const base::ListValue* list = root->FindList("folders")) {
@@ -727,7 +881,10 @@ const char kStateUserDataKey[] = "XenonProfileState";
       [kept addObject:item];
     }
     for (XNStoredItem* item in _tabs) {
-      item.spaceID = _currentSpaceID;
+      // Opened before the file was read: this profile's own space (the first
+      // one: any other is split off below).
+      item.spaceID = _persistent && !_noSplit ? _spaces.firstObject.identifier
+                                              : _currentSpaceID;
     }
     [kept addObjectsFromArray:_tabs];
     [_tabs setArray:kept];
@@ -762,6 +919,15 @@ const char kStateUserDataKey[] = "XenonProfileState";
     if (version < 3) {
       [self setNeedsSave];  // Rewrite as version 3.
     }
+    if (_persistent && !_noSplit && _spaces.count > 1) {
+      [self splitExtraSpaces];
+    }
+  }
+  if (_persistent && g_load_hook && !_noSplit) {
+    g_load_hook(self);
+  }
+  if (_boundSpaceID > 0 && !_noSplit) {
+    [self rebind];
   }
   [NSNotificationCenter.defaultCenter
       postNotificationName:XNProfileStateDidLoadNotification
@@ -791,6 +957,67 @@ void PrepareProfileState(Profile* profile) {
 
 std::string NewItemID() {
   return base::Uuid::GenerateRandomV4().AsLowercaseString();
+}
+
+base::DictValue SpaceToDict(XNStoredSpace* space) {
+  base::DictValue d;
+  d.Set("id", static_cast<int>(space.identifier));
+  d.Set("name", Str(space.name));
+  d.Set("emoji", Str(space.emoji));
+  if (space.backgroundHexes.count) {
+    base::ListValue points;
+    for (NSString* hex in space.backgroundHexes) {
+      points.Append(Str(hex));
+    }
+    d.Set("bg_points", std::move(points));
+    d.Set("bg_pattern", Str(space.patternID));
+    d.Set("bg_pattern_opacity", static_cast<double>(space.patternOpacity));
+  }
+  d.Set("glass_level", static_cast<double>(space.glassLevel));
+  d.Set("panel_blur", static_cast<double>(space.panelBlur));
+  d.Set("pinned_collapsed", static_cast<bool>(space.pinnedCollapsed));
+  if (space.profileDir.length) {
+    d.Set("profile", Str(space.profileDir));
+  }
+  return d;
+}
+
+XNStoredSpace* SpaceFromDict(const base::DictValue& d) {
+  std::optional<int> sid = d.FindInt("id");
+  if (!sid || *sid <= 0) {
+    return nil;
+  }
+  XNStoredSpace* space = [[XNStoredSpace alloc] init];
+  space.identifier = *sid;
+  space.name = NS(d.FindString("name")) ?: @"Space";
+  space.emoji = NS(d.FindString("emoji")) ?: @"✨";
+  NSMutableArray<NSString*>* hexes = [NSMutableArray array];
+  if (const base::ListValue* points = d.FindList("bg_points")) {
+    for (const base::Value& pv : *points) {
+      NSString* hex = NS(pv.GetIfString());
+      if (hex.length && hexes.count < 3) {
+        [hexes addObject:hex];
+      }
+    }
+  } else if (int legacy = d.FindInt("color").value_or(0); legacy > 0) {
+    // Pre-background saves: the accent colour becomes a flat background.
+    NSColor* c = XNSpaceColorForIndex(legacy);
+    if (c) {
+      [hexes addObject:XNHexStringForColor(c)];
+    }
+  }
+  space.backgroundHexes = hexes;
+  space.patternID = XNCleanPatternID(NS(d.FindString("bg_pattern")));
+  space.patternOpacity =
+      XNCleanPatternOpacity(d.FindDouble("bg_pattern_opacity").value_or(0.75));
+  space.glassLevel = XNCleanGlassLevel(d.FindDouble("glass_level").value_or(0.75));
+  // "panel_blur", not the retired "bg_blur" (which blurred the background
+  // itself and stays ignored).
+  space.panelBlur = XNCleanPanelBlur(d.FindDouble("panel_blur").value_or(0.75));
+  space.pinnedCollapsed = d.FindBool("pinned_collapsed").value_or(false);
+  NSString* profile = NS(d.FindString("profile"));
+  space.profileDir = profile.length ? profile : nil;
+  return space;
 }
 
 }  // namespace xenon
