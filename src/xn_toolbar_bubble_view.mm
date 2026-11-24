@@ -12,6 +12,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
@@ -1200,12 +1201,12 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   [_model goBack];
 }
 
-// The gear: chrome://settings (Appearance, where the Xenon card is).
+// The gear: the native Settings window.
 - (void)openSettings:(id)sender {
   [self closePopover];
-  if ([_model respondsToSelector:@selector(openSettingsPage:)]) {
-    [_model openSettingsPage:@"appearance"];
-  }
+  [[XNSettingsWindowController sharedController] showForModel:_model
+                                                      section:XNSettingsSectionGeneral
+                                             relativeToWindow:self.window];
 }
 
 - (NSMenu*)makeAppMenu {

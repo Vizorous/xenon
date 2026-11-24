@@ -22,6 +22,8 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
 
 // Defined in xn_ui_tests.mm. Runs the in-process UI self-test and exits.
 extern "C" void XNRunUITests(void);
@@ -157,25 +159,9 @@ extern "C" void XNRunUITests(void);
       browser = c;
     }
   }
-  __weak XNBrowserWindowController* weakBrowser = browser;
-  XNSettingsWindowController* settings =
-      [XNSettingsWindowController sharedController];
-  settings.sidebarVisibleProvider = ^BOOL {
-    return weakBrowser ? weakBrowser.sidebarVisible : YES;
-  };
-  settings.onSidebarVisibleChanged = ^(BOOL visible) {
-    if (weakBrowser && weakBrowser.sidebarVisible != visible) {
-      [weakBrowser toggleSidebar:nil];
-    }
-  };
-  XNBrowserModel* model = browser.model;
-  settings.archiveIntervalProvider = ^NSTimeInterval {
-    return model.archiveInterval;
-  };
-  settings.onArchiveIntervalChanged = ^(NSTimeInterval interval) {
-    model.archiveInterval = interval;
-  };
-  [settings showWindow:sender];
+  [[XNSettingsWindowController sharedController] showForModel:browser.model
+                                                      section:XNSettingsSectionGeneral
+                                             relativeToWindow:browser.window];
 }
 
 - (void)chooseAppearance:(id)sender {

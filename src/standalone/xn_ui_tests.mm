@@ -25,7 +25,9 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_find_bar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
@@ -4972,6 +4974,7 @@ void TestAppearanceSwitch(void) {
         @"appearance: gear menu Light");
 
   XNSettingsWindowController* settings = [XNSettingsWindowController sharedController];
+  [settings showForModel:c.model section:XNSettingsSectionAppearance relativeToWindow:c.window];
   NSPopUpButton* popup = nil;
   for (NSPopUpButton* b in ViewsOfClass(settings.window.contentView, NSPopUpButton.class)) {
     if (b.numberOfItems == 3 && !popup) popup = b;
@@ -5060,13 +5063,17 @@ void TestToolbarSettingsAndMenu(void) {
         @"the omnibox keeps room next to the new buttons");
 
   // The gear opens the settings (the Xenon card is on "appearance").
+  XNSettingsWindowController* settingsWC = [XNSettingsWindowController sharedController];
+  [settingsWC.window orderOut:nil];
   [gear performClick:nil];
-  Check([model.lastOpenedSettingsPage isEqualToString:@"appearance"],
-        @"gear opens chrome://settings/appearance");
+  Check(settingsWC.window.isVisible && settingsWC.model == model,
+        @"gear opens the native Settings window for this model");
+  [settingsWC.window orderOut:nil];
   Check([(XNBrowserWindowController*)c respondsToSelector:@selector(showSettings:)], @"showSettings:");
   [c showSettings:nil];
-  Check([model.lastOpenedSettingsPage isEqualToString:@"appearance"],
-        @"gear menu / Cmd+, path: showSettings: opens the same page");
+  Check(settingsWC.window.isVisible,
+        @"gear menu / Cmd+, path: showSettings: opens the same window");
+  [settingsWC.window orderOut:nil];
 
   // ⋯ pops up the menu under itself (a real NSMenu is modal: the presenter
   // hook stands in).
@@ -7065,6 +7072,437 @@ void TestGlassBatch(void) {
   Dispose(c);
 }
 
+
+#pragma mark Pathfinder: matcher, store, gate, smart check
+
+static NSArray<XNPathfinderProfile*>* TestProfiles() {
+  return @[
+    [XNPathfinderProfile profileWithID:@"Default" name:@"Personal" glyph:@"P" color:NSColor.systemBlueColor loaded:YES],
+    [XNPathfinderProfile profileWithID:@"Profile 2" name:@"Work" glyph:@"W" color:NSColor.systemGreenColor loaded:YES],
+    [XNPathfinderProfile profileWithID:@"Profile 3" name:@"School" glyph:@"S" color:NSColor.systemOrangeColor loaded:NO],
+  ];
+}
+
+static XNPathfinderStore* MakeStore() {
+  XNPathfinderStore* s = [[XNPathfinderStore alloc] init];
+  s.profilesProvider = ^{ return TestProfiles(); };
+  return s;
+}
+
+static XNPathfinderNavigation* Nav(NSString* url, NSInteger status, NSString* title) {
+  XNPathfinderNavigation* n = [[XNPathfinderNavigation alloc] init];
+  n.url = url;
+  n.sourceProfileID = @"Default";
+  n.responseStatus = status;
+  n.title = title;
+  return n;
+}
+
+void TestPathfinderMatcher() {
+  Note(@"scenario: pathfinder matcher");
+  using M = XNPathfinderMatcher;
+  NSString* doc = @"https://docs.google.com/document/d/ABC123/edit#heading=h.1";
+  Check([M text:@"DOCS.google.com" matchesURL:doc], @"text: case-insensitive substring");
+  Check([M text:@"https://docs" matchesURL:doc], @"text: prefix works as substring");
+  Check(![M text:@"sheets" matchesURL:doc] && ![M text:@"" matchesURL:doc] && ![M text:@"  " matchesURL:doc],
+        @"text: miss, empty and blank never match");
+  Check(![M text:@"heading" matchesURL:doc], @"text: fragment is not part of the URL");
+  Check([M wildcard:@"*://docs.google.com/*" matchesURL:doc], @"wildcard: full glob");
+  Check([M wildcard:@"docs.google.com/*" matchesURL:doc], @"wildcard: scheme-less glob");
+  Check([M wildcard:@"HTTPS://DOCS.GOOGLE.COM/*" matchesURL:doc], @"wildcard: case-insensitive");
+  Check(![M wildcard:@"docs.google.com" matchesURL:doc], @"wildcard: anchored (no implicit *)");
+  Check([M wildcard:@"https://example.com/?" matchesURL:@"https://example.com/a"], @"wildcard: ? is one char");
+  Check(![M wildcard:@"https://example.com/?" matchesURL:@"https://example.com/ab"], @"wildcard: ? is not two");
+  Check([M wildcard:@"https://example.com/*" matchesURL:@"https://example.com"], @"wildcard: empty path normalised to /");
+  Check([M wildcard:@"*/a.b*" matchesURL:@"https://x.com/a.b?q=1"] && ![M wildcard:@"*/a.b*" matchesURL:@"https://x.com/aXb"],
+        @"wildcard: dot is literal");
+  Check([M wildcard:@"*/a\\*b" matchesURL:@"https://x.com/a*b"] && ![M wildcard:@"*/a\\*b" matchesURL:@"https://x.com/aXb"],
+        @"wildcard: escaped star is literal");
+  Check([M regex:@"^https://docs\\.google\\.com/(document|spreadsheets)/" matchesURL:doc], @"regex: anchored alternation");
+  Check([M regex:@"DOCUMENT/D/[A-Z]+\\d+" matchesURL:doc], @"regex: case-insensitive search");
+  Check(![M regex:@"(unclosed" matchesURL:doc] && [M errorForPattern:@"(unclosed" mode:XNPathfinderMatchModeRegex] != nil,
+        @"regex: invalid never matches and reports an error");
+  Check([M errorForPattern:@"" mode:XNPathfinderMatchModeText] != nil &&
+            [M errorForPattern:@"a" mode:XNPathfinderMatchModeText] == nil &&
+            [M errorForPattern:@"[" mode:XNPathfinderMatchModeWildcard] == nil,
+        @"validity: empty bad, '[' fine in text / wildcard");
+  Check([M isRoutableURL:@"https://a.com/x"] && [M isRoutableURL:@"http://a.com"] &&
+            ![M isRoutableURL:@"chrome://settings"] && ![M isRoutableURL:@"about:blank"] &&
+            ![M isRoutableURL:@"file:///etc/hosts"] && ![M isRoutableURL:@"javascript:alert(1)"] &&
+            ![M isRoutableURL:@"data:text/html,hi"] && ![M isRoutableURL:@""] && ![M isRoutableURL:@"https:///x"],
+        @"routable: only http(s) with a host");
+  XNPathfinderRule* off = [XNPathfinderRule ruleWithPattern:@"docs" mode:XNPathfinderMatchModeText targetProfile:@"Default" action:XNPathfinderActionAsk];
+  off.enabled = NO;
+  XNPathfinderRule* bad = [XNPathfinderRule ruleWithPattern:@"(" mode:XNPathfinderMatchModeRegex targetProfile:@"Default" action:XNPathfinderActionAsk];
+  XNPathfinderRule* a = [XNPathfinderRule ruleWithPattern:@"google" mode:XNPathfinderMatchModeText targetProfile:@"Default" action:XNPathfinderActionAsk];
+  XNPathfinderRule* b = [XNPathfinderRule ruleWithPattern:@"docs" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAsk];
+  Check([M indexOfFirstRuleIn:@[ off, bad, a, b ] forURL:doc] == 2 && [M indexOfFirstRuleIn:@[ b, a ] forURL:doc] == 0 &&
+            [M indexOfFirstRuleIn:@[ off, bad ] forURL:doc] == NSNotFound,
+        @"ordering: first enabled valid match wins");
+}
+
+void TestPathfinderStoreAndGate() {
+  Note(@"scenario: pathfinder store, persistence, decision and gate");
+  XNPathfinderStore* s = MakeStore();
+  XNPathfinderRule* r1 = [XNPathfinderRule ruleWithPattern:@"*://docs.google.com/*" mode:XNPathfinderMatchModeWildcard targetProfile:@"Profile 2" action:XNPathfinderActionAsk];
+  XNPathfinderRule* r2 = [XNPathfinderRule ruleWithPattern:@"corp.example" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAuto];
+  r2.alwaysRoute = YES;
+  [s addRule:r1];
+  [s addRule:r2];
+  Check([s.rules[0].targetProfileName isEqualToString:@"Work"], @"store: target display name stamped");
+  NSString* docURL = @"https://docs.google.com/document/d/ABC123/edit";
+  // Gate: a real 200 does nothing.
+  Check([s decisionForNavigation:Nav(docURL, 200, @"My Doc")].kind == XNPathfinderDecisionNone,
+        @"gate: 200 with a document title: no popup, no route");
+  Check([s decisionForNavigation:Nav(docURL, 200, @"My Doc")].reason.length > 0, @"gate: reason given");
+  Check([s decisionForNavigation:Nav(docURL, 200, nil)].kind == XNPathfinderDecisionNone &&
+            Nav(docURL, 200, nil).awaitingTitle && !Nav(docURL, 200, @"x").awaitingTitle,
+        @"gate: 200 without a title yet waits for it");
+  Check([s decisionForNavigation:Nav(docURL, 401, nil)].kind == XNPathfinderDecisionAsk, @"gate: 401 proceeds");
+  Check([s decisionForNavigation:Nav(docURL, 403, nil)].kind == XNPathfinderDecisionAsk, @"gate: 403 proceeds");
+  Check([s decisionForNavigation:Nav(docURL, 404, nil)].kind == XNPathfinderDecisionAsk &&
+            [s decisionForNavigation:Nav(docURL, 0, nil)].kind == XNPathfinderDecisionAsk,
+        @"gate: other non-200 and no response proceed");
+  XNPathfinderNavigation* redirect = Nav(docURL, 200, @"Sign in - Google Accounts");
+  redirect.finalURL = @"https://accounts.google.com/v3/signin/identifier?continue=x";
+  Check([s decisionForNavigation:redirect].kind == XNPathfinderDecisionAsk, @"gate: sign-in redirect (final host) proceeds");
+  Check([s decisionForNavigation:Nav(docURL, 200, @"You need access")].kind == XNPathfinderDecisionAsk,
+        @"gate: 200 with an access-error title proceeds");
+  // Override switch.
+  Check([s decisionForNavigation:Nav(@"https://corp.example/home", 200, @"Home")].kind == XNPathfinderDecisionAuto,
+        @"gate: 'Always route' rule routes a good 200 (Auto)");
+  r2.alwaysRoute = NO;
+  Check([s decisionForNavigation:Nav(@"https://corp.example/home", 200, @"Home")].kind == XNPathfinderDecisionNone &&
+            [s decisionForNavigation:Nav(@"https://corp.example/home", 403, nil)].kind == XNPathfinderDecisionAuto,
+        @"gate: Auto follows the gate unless Always is on");
+  r2.alwaysRoute = YES;
+  // Guards.
+  XNPathfinderNavigation* n = Nav(docURL, 403, nil);
+  n.privateWindow = YES;
+  Check([s decisionForNavigation:n].kind == XNPathfinderDecisionNone, @"guard: private window skipped");
+  n = Nav(docURL, 403, nil); n.sameDocument = YES;
+  Check([s decisionForNavigation:n].kind == XNPathfinderDecisionNone, @"guard: same-document skipped");
+  n = Nav(docURL, 403, nil); n.mainFrame = NO;
+  Check([s decisionForNavigation:n].kind == XNPathfinderDecisionNone, @"guard: subframe skipped");
+  n = Nav(@"chrome://settings", 200, nil);
+  Check([s decisionForNavigation:n].kind == XNPathfinderDecisionNone, @"guard: internal page skipped");
+  n = Nav(docURL, 403, nil); n.sourceProfileID = @"Profile 2";
+  Check([s decisionForNavigation:n].kind == XNPathfinderDecisionNone, @"guard: already in the target profile");
+  n = Nav(docURL, 403, nil); n.openedByRoute = YES;
+  Check([s decisionForNavigation:n].kind == XNPathfinderDecisionNone, @"guard: tab opened by a route");
+  __block NSDate* now = [NSDate date];
+  s.clock = ^{ return now; };
+  [s noteRoutedURL:docURL];
+  Check([s wasRecentlyRouted:[docURL stringByAppendingString:@"#frag"]] &&
+            [s decisionForNavigation:Nav(docURL, 403, nil)].kind == XNPathfinderDecisionNone,
+        @"loop guard: a URL opened by a route is not re-routed");
+  now = [now dateByAddingTimeInterval:31];
+  Check(![s wasRecentlyRouted:docURL] && [s decisionForNavigation:Nav(docURL, 403, nil)].kind == XNPathfinderDecisionAsk,
+        @"loop guard expires");
+  s.clock = nil;
+  s.autoRoutingEnabled = NO;
+  Check([s decisionForNavigation:Nav(@"https://corp.example/", 403, nil)].kind == XNPathfinderDecisionAsk,
+        @"global auto routing off: Auto rules ask");
+  s.autoRoutingEnabled = YES;
+  s.enabled = NO;
+  Check([s decisionForNavigation:Nav(docURL, 403, nil)].kind == XNPathfinderDecisionNone, @"master switch off");
+  s.enabled = YES;
+  XNPathfinderRule* ign = [XNPathfinderRule ruleWithPattern:@"docs.google" mode:XNPathfinderMatchModeText targetProfile:nil action:XNPathfinderActionIgnore];
+  [s insertRule:ign atIndex:0];
+  Check([s decisionForNavigation:Nav(docURL, 403, nil)].kind == XNPathfinderDecisionNone, @"Ignore rule first: nothing happens");
+  [s removeRuleAtIndex:0];
+  XNPathfinderRule* missing = [XNPathfinderRule ruleWithPattern:@"gone.example" mode:XNPathfinderMatchModeText targetProfile:@"Profile 9" action:XNPathfinderActionAsk];
+  [s addRule:missing];
+  Check([s decisionForNavigation:Nav(@"https://gone.example/", 403, nil)].kind == XNPathfinderDecisionNone,
+        @"missing target profile: nothing happens");
+  [s removeRuleAtIndex:2];
+
+  // Ordering, duplicate, move, site rules.
+  XNPathfinderRule* dup = [s duplicateRuleAtIndex:0];
+  Check(s.rules.count == 3 && s.rules[1] == dup && ![dup.identifier isEqualToString:r1.identifier], @"duplicate: copy after the original, new id");
+  [s moveRuleFromIndex:0 toIndex:2];
+  Check(s.rules[2] == r1 && s.rules[0] == dup, @"move: rule lands at the index");
+  [s removeRuleAtIndex:0];
+  [s removeRuleAtIndex:0];
+  XNPathfinderRule* site = [s addSiteRuleForHost:@"docs.google.com" targetProfile:@"Profile 2" action:XNPathfinderActionAuto];
+  XNPathfinderRule* site2 = [s addSiteRuleForHost:@"docs.google.com" targetProfile:@"Default" action:XNPathfinderActionAuto];
+  NSUInteger count = 0;
+  for (XNPathfinderRule* r in s.rules) count += [r.pattern isEqualToString:@"*://docs.google.com/*"];
+  Check(count == 1 && s.rules[0] == site2 && site != site2, @"site rule: 'Always for this site' replaces the host's rule, goes first");
+
+  // Persistence and migration.
+  __block NSDictionary* saved = nil;
+  XNPathfinderStore* p = [[XNPathfinderStore alloc] initWithLoader:^NSDictionary*{ return saved; } saver:^(NSDictionary* d) { saved = d; }];
+  r1.alwaysRoute = YES;
+  [p addRule:r1];
+  p.smartCheckEnabled = YES;
+  p.closeOriginalTab = YES;
+  Check([saved[@"version"] integerValue] == kXNPathfinderSchemaVersion && [saved[@"rules"] count] == 1 && [saved[@"smartCheck"] boolValue],
+        @"persistence: versioned dictionary saved on every change");
+  XNPathfinderStore* q = [[XNPathfinderStore alloc] initWithLoader:^NSDictionary*{ return saved; } saver:nil];
+  Check(q.rules.count == 1 && q.rules[0].alwaysRoute && q.smartCheckEnabled && q.closeOriginalTab && q.enabled && q.autoRoutingEnabled &&
+            [q.rules[0].pattern isEqualToString:r1.pattern],
+        @"persistence: reload restores rules and settings");
+  NSMutableDictionary* future = [saved mutableCopy];
+  future[@"version"] = @99;
+  future[@"newThing"] = @"keep";
+  XNPathfinderStore* f = [[XNPathfinderStore alloc] initWithLoader:^NSDictionary*{ return future; } saver:nil];
+  Check([f dictionaryRepresentation][@"newThing"] != nil, @"migration: unknown keys of a newer version survive");
+  XNPathfinderStore* empty = [[XNPathfinderStore alloc] initWithLoader:^NSDictionary*{ return @{ @"rules" : @[ @{ @"pattern" : @"x" }, @{ @"nope" : @1 }, @5 ] }; } saver:nil];
+  Check(empty.rules.count == 1 && empty.enabled && empty.autoRoutingEnabled && !empty.smartCheckEnabled && !empty.closeOriginalTab &&
+            empty.rules[0].mode == XNPathfinderMatchModeText && empty.rules[0].action == XNPathfinderActionAsk && !empty.rules[0].alwaysRoute,
+        @"migration: missing keys get defaults, malformed rules are skipped, defaults are off");
+  XNPathfinderStore* imp = MakeStore();
+  NSData* json = [p exportJSON];
+  Check([imp importJSON:json replace:NO] == 1 && imp.rules.count == 1 && imp.rules[0].alwaysRoute &&
+            [imp importJSON:[@"nonsense" dataUsingEncoding:NSUTF8StringEncoding] replace:NO] == -1 && imp.rules.count == 1,
+        @"import / export JSON round trip; garbage rejected");
+}
+
+}  // namespace
+
+@interface XNFakeProber : NSObject <XNPathfinderProber>
+@property(nonatomic) NSMutableDictionary<NSString*, XNPathfinderProbeResult*>* results;
+@property(nonatomic) NSMutableArray<NSString*>* log;
+@end
+@implementation XNFakeProber
+- (instancetype)init { if ((self = [super init])) { _results = [NSMutableDictionary dictionary]; _log = [NSMutableArray array]; } return self; }
+- (void)probeURL:(NSString*)url inProfile:(XNPathfinderProfile*)p completion:(void (^)(XNPathfinderProbeResult*))completion {
+  [_log addObject:p.identifier];
+  XNPathfinderProbeResult* r = _results[p.identifier] ?: [XNPathfinderProbeResult resultWithStatus:0 finalURL:nil body:nil];
+  [NSTimer scheduledTimerWithTimeInterval:0.01 repeats:NO block:^(NSTimer*) { completion(r); }];
+}
+@end
+
+namespace {
+
+void TestPathfinderSmartCheck() {
+  Note(@"scenario: pathfinder smart check");
+  using SC = XNPathfinderSmartCheck;
+  NSString* doc = @"https://docs.google.com/spreadsheets/d/1AbCdEfGhIjK/edit";
+  Check([SC siteRuleForURL:doc] && [SC siteRuleForURL:@"https://drive.google.com/drive/folders/1AbCdEfGhIjK"] &&
+            [SC siteRuleForURL:@"https://forms.google.com/x"] && ![SC siteRuleForURL:@"https://example.com/"],
+        @"site rules: Google document hosts");
+  Check([[[SC siteRuleForURL:doc] documentKeyForURL:doc] isEqualToString:[[SC siteRuleForURL:doc] documentKeyForURL:@"https://docs.google.com/spreadsheets/d/1AbCdEfGhIjK/edit?usp=sharing#gid=0"]],
+        @"document key: same id, different suffix");
+  Check([[[SC siteRuleForURL:doc] documentKeyForURL:@"https://drive.google.com/open?id=XYZ12345678"] hasSuffix:@"XYZ12345678"], @"document key: open?id=");
+  NSString* signin = @"https://accounts.google.com/v3/signin/identifier?continue=https%3A%2F%2Fdocs.google.com%2Fdocument%2Fd%2FABC12345678%2Fedit";
+  Check([[SC documentURLForNavigationURL:signin] hasPrefix:@"https://docs.google.com/document/d/ABC12345678"], @"accounts redirect: continue= is the document");
+  Check([SC navigationLooksDenied:doc statusCode:403 title:nil] && [SC navigationLooksDenied:doc statusCode:401 title:nil] &&
+            [SC navigationLooksDenied:signin statusCode:200 title:nil] && [SC navigationLooksDenied:doc statusCode:200 title:@"You need access"] &&
+            ![SC navigationLooksDenied:doc statusCode:200 title:@"Budget 2026"] && ![SC navigationLooksDenied:@"https://example.com/" statusCode:403 title:nil],
+        @"trigger: 401 / 403 / sign-in redirect / access title; not a normal 200 or other sites");
+  using R = XNPathfinderProbeResult;
+  Check([SC classifyProbe:[R resultWithStatus:200 finalURL:doc body:@"<html><head><title>Budget - Google Sheets</title>"]] == XNPathfinderAccessHasAccess, @"classify: 200 + doc title = access");
+  Check([SC classifyProbe:[R resultWithStatus:403 finalURL:doc body:nil]] == XNPathfinderAccessDenied, @"classify: 403 = signed in, denied");
+  Check([SC classifyProbe:[R resultWithStatus:401 finalURL:doc body:nil]] == XNPathfinderAccessNotSignedIn, @"classify: 401 = not signed in");
+  Check([SC classifyProbe:[R resultWithStatus:200 finalURL:@"https://accounts.google.com/signin" body:@"<title>Sign in</title>"]] == XNPathfinderAccessNotSignedIn, @"classify: sign-in redirect");
+  Check([SC classifyProbe:[R resultWithStatus:200 finalURL:doc body:@"<title>You need access</title>"]] == XNPathfinderAccessDenied, @"classify: 200 'You need access' = denied");
+  Check([SC classifyProbe:[R resultWithStatus:200 finalURL:doc body:@"<html></html>"]] == XNPathfinderAccessUnknown &&
+            [SC classifyProbe:[R resultWithStatus:0 finalURL:nil body:nil]] == XNPathfinderAccessUnknown, @"classify: no title / network error = unknown");
+
+  XNFakeProber* prober = [[XNFakeProber alloc] init];
+  prober.results[@"Profile 2"] = [R resultWithStatus:200 finalURL:doc body:@"<title>Budget</title>"];
+  prober.results[@"Profile 3"] = [R resultWithStatus:200 finalURL:doc body:@"<title>Budget</title>"];
+  SC* sc = [[SC alloc] init];
+  sc.prober = prober;
+  __block NSDate* now = [NSDate date];
+  sc.clock = ^{ return now; };
+  __block NSArray* got = nil;
+  __block NSArray* unchecked = nil;
+  auto run = ^(BOOL all) {
+    got = nil;
+    [sc checkURL:doc sourceProfileID:@"Default" profiles:TestProfiles() includeUnloaded:all completion:^(NSArray* a, NSArray* b) { got = a; unchecked = b; }];
+    for (int i = 0; i < 100 && !got; ++i) Spin(0.02);
+  };
+  run(NO);
+  Check(got.count == 1 && [((XNPathfinderProfile*)got[0]).identifier isEqualToString:@"Profile 2"] && unchecked.count == 1 && prober.log.count == 1 &&
+            ![prober.log containsObject:@"Default"] && ![prober.log containsObject:@"Profile 3"],
+        @"check: only loaded OTHER profiles probed, only those with access listed, unloaded reported");
+  run(NO);
+  Check(prober.log.count == 1 && sc.probeCount == 1, @"cache: second check within the TTL sends no probe");
+  run(YES);
+  Check(got.count == 2 && prober.log.count == 2, @"check other profiles: unloaded probed on request, cache reused for the rest");
+  now = [now dateByAddingTimeInterval:301];
+  run(NO);
+  Check(prober.log.count == 3, @"cache expires after 5 minutes");
+  prober.results[@"Profile 2"] = [R resultWithStatus:403 finalURL:doc body:nil];
+  [sc clearCache];
+  run(NO);
+  Check(got.count == 0, @"check: a 403 profile is not offered");
+  [sc checkURL:@"https://example.com/" sourceProfileID:@"Default" profiles:TestProfiles() includeUnloaded:NO completion:^(NSArray* a, NSArray* b) { got = a; }];
+  Check(got.count == 0 && prober.log.count == 4, @"check: other sites are never probed");
+  XNPathfinderSiteRule* extra = [XNPathfinderSiteRule ruleWithIdentifier:@"test" hosts:@[ @"127.0.0.1" ]];
+  [SC addSiteRule:extra];
+  Check([SC siteRuleForURL:@"http://127.0.0.1:8799/doc"] != nil, @"site rules: more sites can be added");
+  [SC resetSiteRules];
+  Check([SC siteRuleForURL:@"http://127.0.0.1:8799/doc"] == nil, @"site rules: reset");
+}
+
+void TestSettingsWindow() {
+  Note(@"scenario: settings window and pathfinder rules editor");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  XNPathfinderStore* store = MakeStore();
+  XNPathfinderStore* savedShared = XNPathfinderStore.shared;
+  XNPathfinderStore.shared = store;
+  XNSettingsWindowController* wc = [XNSettingsWindowController sharedController];
+  wc.store = store;
+  [wc.window orderOut:nil];
+  [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
+  Check(wc.window.isVisible && wc.sidebarTable.numberOfRows == kXNSettingsSectionCount && wc.currentSection == XNSettingsSectionGeneral,
+        @"settings: window shows with six sections");
+  NSMutableArray* titles = [NSMutableArray array];
+  for (NSInteger i = 0; i < kXNSettingsSectionCount; ++i) [titles addObject:XNSettingsSectionTitle((XNSettingsSection)i)];
+  Check([titles isEqualToArray:@[ @"General", @"Appearance", @"Spaces", @"Pathfinder", @"Shortcuts", @"Privacy" ]], @"settings: section names");
+  Check(GlassStructureOk(wc.sidebarGlass) && wc.sidebarGlass.window == wc.window, @"settings: sidebar is real glass (structure ok)");
+  NSScreen* screen = TestScreen();
+  Check(!screen || (NSContainsRect(screen.frame, NSIntersectionRect(wc.window.frame, screen.frame)) && NSIntersectsRect(wc.window.frame, screen.frame)),
+        @"settings: window is on the test display");
+  Check(!NSApp.isActive, @"settings: showing it never activated the app");
+  for (NSInteger i = 0; i < kXNSettingsSectionCount; ++i) {
+    [wc selectSection:(XNSettingsSection)i];
+    Check(wc.currentSection == i && wc.sectionView.superview && wc.sidebarTable.selectedRow == i, [NSString stringWithFormat:@"settings: section %ld shows", (long)i]);
+  }
+  [wc selectSection:XNSettingsSectionGeneral];
+  // Keyboard: arrows move the sidebar selection; Cmd+N picks a section.
+  [wc.window makeFirstResponder:wc.sidebarTable];
+  [wc.sidebarTable selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+  KeyPress(wc.window, @"", 0);  // Down arrow.
+  Check(wc.sidebarTable.selectedRow == 1 && wc.currentSection == XNSettingsSectionAppearance, @"settings: Down arrow moves to the next section");
+  NSEvent* cmd4 = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:0
+                               windowNumber:wc.window.windowNumber context:nil characters:@"4" charactersIgnoringModifiers:@"4" isARepeat:NO keyCode:21];
+  [wc.window performKeyEquivalent:cmd4];
+  Check(wc.currentSection == XNSettingsSectionPathfinder, @"settings: Cmd+4 opens Pathfinder");
+  // General edits the model.
+  [wc selectSection:XNSettingsSectionGeneral];
+  NSMutableArray* switches = [NSMutableArray arrayWithArray:ViewsOfClass(wc.sectionView, NSSwitch.class)];
+  BOOL before = model.sidebarVisibleSetting;
+  NSSwitch* sw = switches.firstObject;
+  sw.state = before ? NSControlStateValueOff : NSControlStateValueOn;
+  [sw sendAction:sw.action to:sw.target];
+  Check(model.sidebarVisibleSetting == !before, @"settings: General sidebar switch writes the model");
+  model.sidebarVisibleSetting = before;
+  NSPopUpButton* archive = ViewsOfClass(wc.sectionView, NSPopUpButton.class).firstObject;
+  [archive selectItemAtIndex:2];
+  [archive sendAction:archive.action to:archive.target];
+  Check(model.archiveInterval == 7 * 86400, @"settings: archive popup writes the model");
+  model.archiveInterval = XNArchiveIntervalDefault;
+  [wc selectSection:XNSettingsSectionSpaces];
+  NSTextField* nameField = nil;
+  for (NSTextField* f in ViewsOfClass(wc.sectionView, NSTextField.class)) if (f.isEditable && !nameField) nameField = f;
+  nameField.stringValue = @"Renamed";
+  [nameField sendAction:nameField.action to:nameField.target];
+  Check([model.spaces[0].name isEqualToString:@"Renamed"], @"settings: Spaces rename writes the model");
+
+  // Pathfinder rules editor.
+  [wc selectSection:XNSettingsSectionPathfinder];
+  XNPathfinderSettingsView* pv = wc.pathfinderView;
+  Check(pv && pv.store == store && !pv.emptyLabel.hidden && pv.rowViews.count == 0, @"rules: empty state");
+  Check(!pv.smartCheckSwitch.state && pv.privacyNoticeLabel.stringValue.length > 40 && pv.enabledSwitch.state == NSControlStateValueOn,
+        @"rules: smart check off by default with a privacy notice");
+  pv.smartCheckSwitch.state = NSControlStateValueOn;
+  [pv.smartCheckSwitch sendAction:pv.smartCheckSwitch.action to:pv.smartCheckSwitch.target];
+  Check(store.smartCheckEnabled, @"rules: smart check switch writes the store");
+  pv.autoRoutingSwitch.state = NSControlStateValueOff;
+  [pv.autoRoutingSwitch sendAction:pv.autoRoutingSwitch.action to:pv.autoRoutingSwitch.target];
+  Check(!store.autoRoutingEnabled, @"rules: global Auto routing switch writes the store");
+  [pv.addButton performClick:nil];
+  Check(store.rules.count == 1 && pv.rowViews.count == 1 && pv.emptyLabel.hidden && pv.rowViews[0].invalid, @"rules: Add makes an (invalid, empty) row");
+  XNPathfinderRuleRowView* row = pv.rowViews[0];
+  row.patternField.stringValue = @"docs.google.com";
+  [row performSelector:@selector(controlTextDidChange:) withObject:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:row.patternField]];
+  Check(store.rules[0].pattern.length == 15 && !row.invalid, @"rules: editing the pattern writes the rule, valid");
+  [row.modePopup selectItemAtIndex:2];
+  [row.modePopup sendAction:row.modePopup.action to:row.modePopup.target];
+  row.patternField.stringValue = @"(oops";
+  [row performSelector:@selector(controlTextDidChange:) withObject:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:row.patternField]];
+  Check(store.rules[0].mode == XNPathfinderMatchModeRegex && row.invalid && row.patternField.toolTip.length && [row.patternField.textColor isEqual:NSColor.systemRedColor],
+        @"rules: invalid regex shows red with the reason");
+  row.patternField.stringValue = @"^https://docs\\.google\\.com/";
+  [row performSelector:@selector(controlTextDidChange:) withObject:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:row.patternField]];
+  Check(!row.invalid && row.patternField.toolTip == nil, @"rules: valid regex clears the feedback");
+  [row.targetPopup selectItemAtIndex:1];
+  [row.targetPopup sendAction:row.targetPopup.action to:row.targetPopup.target];
+  [row.actionPopup selectItemAtIndex:1];
+  [row.actionPopup sendAction:row.actionPopup.action to:row.actionPopup.target];
+  row.alwaysCheckbox.state = NSControlStateValueOn;
+  [row.alwaysCheckbox sendAction:row.alwaysCheckbox.action to:row.alwaysCheckbox.target];
+  Check([store.rules[0].targetProfileID isEqualToString:@"Profile 2"] && store.rules[0].action == XNPathfinderActionAuto && store.rules[0].alwaysRoute &&
+            !row.alwaysCheckbox.state == NO,
+        @"rules: profile popup, action popup and the Always switch write the rule");
+  Check(!row.alwaysCheckbox.state == NO && [row.alwaysCheckbox.toolTip containsString:@"even if this profile can open it"], @"rules: Always switch is labelled");
+  [row.actionPopup selectItemAtIndex:2];
+  [row.actionPopup sendAction:row.actionPopup.action to:row.actionPopup.target];
+  Check(!row.targetPopup.enabled, @"rules: Ignore disables the profile popup");
+  [row.actionPopup selectItemAtIndex:0];
+  [row.actionPopup sendAction:row.actionPopup.action to:row.actionPopup.target];
+  [row.enabledCheckbox performClick:nil];
+  Check(!store.rules[0].enabled, @"rules: enable checkbox");
+  [row.enabledCheckbox performClick:nil];
+  // Test-a-URL.
+  pv.testField.stringValue = @"https://docs.google.com/document/d/abc";
+  [pv updateTestResult];
+  Check([pv.testResultLabel.stringValue hasPrefix:@"Rule 1 matches"] && pv.rowViews[0].matchHighlighted, @"test URL: shows the matching rule and highlights it");
+  pv.testField.stringValue = @"https://example.org/";
+  [pv updateTestResult];
+  Check([pv.testResultLabel.stringValue isEqualToString:@"No rule matches."] && !pv.rowViews[0].matchHighlighted, @"test URL: no match");
+  pv.testField.stringValue = @"chrome://settings";
+  [pv updateTestResult];
+  Check([pv.testResultLabel.stringValue containsString:@"Not a web address"], @"test URL: internal pages are ignored");
+  pv.testField.stringValue = @"";
+  [pv updateTestResult];
+  // Duplicate, reorder, search, delete.
+  [pv addRule];
+  [pv addRule];
+  store.rules[1].pattern = @"alpha";
+  store.rules[2].pattern = @"beta";
+  [store ruleDidChange:store.rules[1]];
+  [pv reloadRules];
+  [pv.rowViews[0].duplicateButton performClick:nil];
+  Check(store.rules.count == 4 && pv.rowViews.count == 4 && [store.rules[1].pattern isEqualToString:store.rules[0].pattern], @"rules: duplicate button");
+  XNPathfinderRule* beta = store.rules[3];
+  [pv moveRuleAtRow:3 toRow:0];
+  Check(store.rules[0] == beta && pv.visibleRules[0] == beta && pv.rowViews[0].rule == beta, @"rules: drag reorder (row 3 to the top)");
+  pv.searchField.stringValue = @"alpha";
+  [pv reloadRules];
+  Check(pv.rowViews.count == 1 && [pv.rowViews[0].rule.pattern isEqualToString:@"alpha"], @"rules: search filters");
+  [pv moveRuleAtRow:0 toRow:2];
+  Check(store.rules[0] == beta, @"rules: no reorder while searching");
+  pv.searchField.stringValue = @"zzz";
+  [pv reloadRules];
+  Check(pv.rowViews.count == 0 && !pv.emptyLabel.hidden, @"rules: no search match shows the empty label");
+  pv.searchField.stringValue = @"";
+  [pv reloadRules];
+  [pv.rowViews[1].deleteButton performClick:nil];
+  Check(store.rules.count == 3 && pv.rowViews.count == 3, @"rules: delete button");
+  Check(pv.importButton && pv.exportButton, @"rules: import / export buttons exist");
+  XNPathfinderRule* ext = [XNPathfinderRule ruleWithPattern:@"ext" mode:XNPathfinderMatchModeText targetProfile:@"Default" action:XNPathfinderActionAsk];
+  [store addRule:ext];
+  Check(pv.rowViews.count == 4, @"rules: an external store change reloads the table");
+  // Rule with a vanished profile keeps its name.
+  XNPathfinderRule* gone = [XNPathfinderRule ruleWithPattern:@"gone" mode:XNPathfinderMatchModeText targetProfile:@"Profile 9" action:XNPathfinderActionAsk];
+  gone.targetProfileName = @"Old Profile";
+  [store addRule:gone];
+  Check([pv.rowViews.lastObject.targetPopup.titleOfSelectedItem containsString:@"Old Profile"], @"rules: missing profile shown by its saved name");
+  // Appearance / Shortcuts / Privacy build.
+  for (XNSettingsSection s : {XNSettingsSectionAppearance, XNSettingsSectionShortcuts, XNSettingsSectionPrivacy}) {
+    [wc selectSection:s];
+    Check(wc.sectionView.subviews.count > 0, [NSString stringWithFormat:@"settings: %@ has content", XNSettingsSectionTitle(s)]);
+  }
+  // Light / dark both lay out.
+  for (NSString* name : {NSAppearanceNameAqua, NSAppearanceNameDarkAqua}) {
+    wc.window.appearance = [NSAppearance appearanceNamed:name];
+    [wc selectSection:XNSettingsSectionPathfinder];
+    [wc.window.contentView layoutSubtreeIfNeeded];
+    Check(NSWidth(wc.sectionView.frame) > 400 && NSHeight(wc.sectionView.frame) > 300, [NSString stringWithFormat:@"settings: lays out under %@", name]);
+  }
+  wc.window.appearance = nil;
+  [wc.window orderOut:nil];
+  XNPathfinderStore.shared = savedShared;
+  Dispose(c);
+}
+
 }  // namespace
 
 
@@ -7141,6 +7579,10 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPermissionPrompt);
   XN_RUN(TestGlassBatch);
   XN_RUN(TestVisualVerify);
+  XN_RUN(TestPathfinderMatcher);
+  XN_RUN(TestPathfinderStoreAndGate);
+  XN_RUN(TestPathfinderSmartCheck);
+  XN_RUN(TestSettingsWindow);
 #undef XN_RUN
   Check(gStrayClicks == 0, [NSString stringWithFormat:@"no synthetic click landed on a window "
                                                       @"frame (%d dropped)", gStrayClicks]);

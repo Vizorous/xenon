@@ -139,19 +139,6 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)sharedController;
 @end
 
-// Small native Settings window built from the xn_controls atoms.
-@interface XNSettingsWindowController : NSWindowController
-+ (instancetype)sharedController;
-// Supplied by whoever shows the window (the app delegate), so the window
-// needs no dependency on the browser window controller.
-@property(nonatomic, copy, nullable) BOOL (^sidebarVisibleProvider)(void);
-@property(nonatomic, copy, nullable) void (^onSidebarVisibleChanged)(BOOL visible);
-// Auto-archive interval in seconds (0 = never), read when the window is
-// shown and written when the popup changes.
-@property(nonatomic, copy, nullable) NSTimeInterval (^archiveIntervalProvider)(void);
-@property(nonatomic, copy, nullable) void (^onArchiveIntervalChanged)(NSTimeInterval interval);
-@end
-
 NS_ASSUME_NONNULL_END
 
 #endif  // CHROME_BROWSER_UI_COCOA_XENON_XN_DIALOGS_H_

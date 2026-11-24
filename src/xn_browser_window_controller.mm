@@ -17,6 +17,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_find_bar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_mock_page_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
@@ -2664,15 +2665,13 @@ static NSRect ScreenRectOf(NSView* view) {
   XNApplyAppearance((XNAppearanceChoice)[sender tag]);
 }
 
-// The gear menu's Settings… and the toolbar gear: chrome://settings, the
-// Appearance page where the "Xenon" card is. The native settings window is
-// gone from Chromium builds (the standalone app's mock model shows it through
-// |onOpenSettings|).
+// The gear menu's Settings…, the toolbar gear and Cmd+,: Xenon's native
+// Settings window (sidebar of sections; "Open Chromium Settings…" inside it
+// still reaches chrome://settings).
 - (void)showSettings:(id)sender {
-  id<XNBrowserModelProtocol> model = _model;
-  if ([model respondsToSelector:@selector(openSettingsPage:)]) {
-    [model openSettingsPage:@"appearance"];
-  }
+  [[XNSettingsWindowController sharedController] showForModel:_model
+                                                      section:XNSettingsSectionGeneral
+                                             relativeToWindow:self.window];
 }
 
 #pragma mark Validation

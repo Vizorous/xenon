@@ -18,12 +18,14 @@ SOURCES=(
   "$XENON"/xn_space_pattern.mm
   "$XENON"/xn_views.mm
   "$XENON"/xn_controls.mm
+  "$XENON"/xn_pathfinder.mm
   "$XENON"/xn_browser_model.mm
   "$XENON"/xn_commands.mm
   "$XENON"/xn_sidebar_view.mm
   "$XENON"/xn_toolbar_bubble_view.mm
   "$XENON"/xn_mock_page_view.mm
   "$XENON"/xn_dialogs.mm
+  "$XENON"/xn_settings_window.mm
   "$XENON"/xn_find_bar_view.mm
   "$XENON"/xn_permission_prompt_view.mm
   "$XENON"/xn_command_bar.mm
