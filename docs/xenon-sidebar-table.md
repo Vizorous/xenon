@@ -95,5 +95,5 @@ Cause: one view (with layers, glass and labels) per tab, laid out every pass.
 ## Rules reminder
 - **Don't take over the Mac:** no real input, cursor moves or focus stealing.
 - **Background only:** Helium test runs go in the background with `/tmp` profiles and `--use-mock-keychain`.
-- **Leave the user's apps alone:** don't touch `/Applications/Helium.app` or the user's dev profile
-  `net.imput.helium.dev`. You may relaunch the dev instance at the end with `open -g`.
+- **Leave the user's apps alone:** don't touch `/Applications/Xenon.app` or the user's dev profile
+  `com.vizorous.xenon.dev`. You may relaunch the dev instance at the end with `open -g`.

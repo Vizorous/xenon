@@ -34,7 +34,7 @@ cd ~/git/lithium && export PATH=$PWD/build/venv/bin:$PATH \
 - Test in-process: the standalone `--uitest` suite, or Helium `--xenon-selftest[=phase]`. Use synthesized NSEvents via `[window sendEvent:]` and the test pointer hooks.
 - Launch Helium for tests only in the background (`open -g -n` or the binary) with `--user-data-dir=/tmp/xenon-... --use-mock-keychain --no-first-run`. Always pass --use-mock-keychain.
 - Capture only the app's own window (`screencapture -l <id>`) and view it with Read.
-- Never modify the user's profile ("$HOME/Library/Application Support/net.imput.helium.dev"). You may quit the user's instance (`pkill -f net.imput.helium.dev`) only when the task says so.
+- Never modify the user's profile ("$HOME/Library/Application Support/com.vizorous.xenon.dev"). You may quit the user's instance (`pkill -f com.vizorous.xenon.dev`) only when the task says so.
 
 ## Finishing
 - Both test suites must pass.
