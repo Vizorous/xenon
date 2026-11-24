@@ -1061,7 +1061,7 @@ static NSString* Trim(NSString* s) {
   [views addObjectsFromArray:@[ archiveRow, note ]];
   [wide addObject:archiveRow];
   if ([model respondsToSelector:@selector(openSettingsPage:)]) {
-    NSButton* chromium = XNCreateSecondaryButton(@"Open Chromium Settings…", self, @selector(openChromiumSettings:));
+    NSButton* chromium = XNCreateSecondaryButton(@"Chromium Settings…", self, @selector(openChromiumSettings:));
     [views addObject:chromium];
   }
   return [self wrap:views fillWidth:wide];
@@ -1146,7 +1146,7 @@ static NSString* Trim(NSString* s) {
   NSButton* clear = XNCreateSecondaryButton(@"Clear Access Cache", self, @selector(clearAccessCache:));
   NSMutableArray* views = [NSMutableArray arrayWithArray:@[ Title(@"Privacy"), status, a, b, clear ]];
   if ([_model respondsToSelector:@selector(openSettingsPage:)]) {
-    [views addObject:XNCreateSecondaryButton(@"Open Chromium Privacy Settings…", self, @selector(openChromiumPrivacy:))];
+    [views addObject:XNCreateSecondaryButton(@"Chromium Privacy Settings…", self, @selector(openChromiumPrivacy:))];
   }
   return [self wrap:views fillWidth:@[ a, b ]];
 }

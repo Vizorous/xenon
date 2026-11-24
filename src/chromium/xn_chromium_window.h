@@ -31,6 +31,11 @@ class View;
 
 namespace xenon {
 
+// Adds "Chromium Settings…" (no shortcut, opens chrome://settings) after the
+// app menu's "Settings…" (Cmd+,, which opens Xenon's native window). Once;
+// returns whether the item exists afterwards.
+bool InstallChromiumSettingsMenuItem();
+
 class XenonWindow : public views::WidgetObserver {
  public:
   // |browser_view| is the BrowserView (as a views::View) hosted in |window|;

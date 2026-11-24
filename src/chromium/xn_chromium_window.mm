@@ -32,7 +32,54 @@
 #include "ui/gfx/mac/coordinate_conversion.h"
 #include "ui/views/view.h"
 
+@interface XNChromiumSettingsMenuTarget : NSObject
+- (void)openChromiumSettings:(id)sender;
+@end
+
+@implementation XNChromiumSettingsMenuTarget
+- (void)openChromiumSettings:(id)sender {
+  // The key (else main, else any) Xenon window's browser shows chrome://settings.
+  xenon::XenonWindow* chosen = nullptr;
+  for (xenon::XenonWindow* xw : xenon::XenonWindow::All()) {
+    NSWindow* w = xw->controller().window;
+    if (!chosen || w.isKeyWindow || (w.isMainWindow && !chosen->controller().window.isKeyWindow)) {
+      chosen = xw;
+    }
+  }
+  if (chosen) {
+    [chosen->model() openSettingsPage:nil];
+  }
+}
+@end
+
 namespace xenon {
+
+bool InstallChromiumSettingsMenuItem() {
+  static XNChromiumSettingsMenuTarget* target = [[XNChromiumSettingsMenuTarget alloc] init];
+  NSMenu* app = [NSApp.mainMenu numberOfItems] > 0 ? [NSApp.mainMenu itemAtIndex:0].submenu : nil;
+  if (!app) {
+    return false;
+  }
+  if ([app itemWithTitle:@"Chromium Settings…"]) {
+    return true;
+  }
+  NSInteger at = -1;
+  for (NSInteger i = 0; i < app.numberOfItems; ++i) {
+    NSMenuItem* item = [app itemAtIndex:i];
+    if ([item.keyEquivalent isEqualToString:@","] ||
+        [item.title isEqualToString:@"Settings…"] || [item.title isEqualToString:@"Preferences…"]) {
+      at = i;
+      item.title = @"Settings…";  // The native window (Cmd+, -> IDC_OPTIONS -> Xenon).
+      break;
+    }
+  }
+  NSMenuItem* chromium = [[NSMenuItem alloc] initWithTitle:@"Chromium Settings…"
+                                                    action:@selector(openChromiumSettings:)
+                                             keyEquivalent:@""];
+  chromium.target = target;
+  [app insertItem:chromium atIndex:at >= 0 ? at + 1 : MIN(app.numberOfItems, 2)];
+  return true;
+}
 
 namespace {
 
@@ -203,6 +250,7 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
                          views::View* browser_view,
                          NSWindow* window)
     : browser_(browser), browser_view_(browser_view) {
+  InstallChromiumSettingsMenuItem();
   Registry()[browser] = this;
   KeepStartupWindowInBackground(window);
   InstallAppearanceHandler();

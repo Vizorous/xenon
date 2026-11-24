@@ -462,10 +462,10 @@ void TestLaunch(void) {
   Check(c.sidebarVisible && c.sidebar.frame.origin.x >= 0 && !c.sidebar.hidden,
         @"sidebar visible");
 
-  // The strip ends with a gear (settings) and a 3-dot "more" menu button.
-  Check(c.toolbar.settingsButton && c.toolbar.moreButton &&
-            [c.toolbar.moreButton.toolTip isEqualToString:@"More"],
-        @"toolbar has the settings gear and the ⋯ menu button");
+  // The strip ends with the 3-dot "more" menu button; there is no gear.
+  Check(c.toolbar.moreButton && [c.toolbar.moreButton.toolTip isEqualToString:@"More"] &&
+            ![c.toolbar respondsToSelector:NSSelectorFromString(@"settingsButton")],
+        @"toolbar has the ⋯ menu button and no settings gear");
 
   // Row geometry: 34pt rows, 4pt gap, favicon / title centred.
   NSArray<XNSidebarTabRow*>* rows = TabRows(c);
@@ -998,7 +998,8 @@ void TestGearMenu(void) {
   XNBrowserWindowController* c = MakeBrowser(model);
   NSMenu* menu = [c.sidebar settingsMenu];
   [menu update];
-  for (NSString* title in @[ @"Toggle Sidebar", @"New Tab", @"Settings…",
+  Check([menu itemWithTitle:@"Settings…"] == nil, @"sidebar menu has no Settings… (it is in the app menu)");
+  for (NSString* title in @[ @"Toggle Sidebar", @"New Tab",
                              @"Save Password…" ]) {
     NSMenuItem* item = nil;
     for (NSMenuItem* i in menu.itemArray) {
@@ -5039,41 +5040,29 @@ void TestToolbarSettingsAndMenu(void) {
   Layout(w);
 
   // Buttons: icon buttons like the downloads button, at the right end.
-  NSButton* gear = tb.settingsButton;
   NSButton* more = tb.moreButton;
   NSButton* dl = tb.downloadsButton;
-  Check([gear isKindOfClass:XNIconButton.class] && [more isKindOfClass:XNIconButton.class],
-        @"gear and ⋯ are XNIconButtons");
-  Check([gear.toolTip isEqualToString:@"Settings"] && [more.toolTip isEqualToString:@"More"] &&
-            [gear.accessibilityLabel isEqualToString:@"Settings"] &&
-            [more.accessibilityLabel isEqualToString:@"More"],
-        @"gear / ⋯ have tooltips and VoiceOver labels");
-  NSRect gr = [gear convertRect:gear.bounds toView:nil];
+  Check([more isKindOfClass:XNIconButton.class], @"⋯ is an XNIconButton");
+  Check([more.toolTip isEqualToString:@"More"] && [more.accessibilityLabel isEqualToString:@"More"],
+        @"⋯ has a tooltip and a VoiceOver label");
   NSRect mr = [more convertRect:more.bounds toView:nil];
   NSRect dr = [dl convertRect:dl.bounds toView:nil];
   NSRect tr = [tb convertRect:tb.bounds toView:nil];
-  Check(NSMinX(gr) >= NSMaxX(dr) - 0.5 && NSMinX(mr) >= NSMaxX(gr) - 0.5 &&
-            NSMaxX(mr) <= NSMaxX(tr) + 0.5,
-        @"order: downloads, gear, ⋯ at the strip's right end");
-  Check(fabs(NSWidth(gr) - NSWidth(dr)) < 0.5 && fabs(NSWidth(mr) - NSWidth(dr)) < 0.5 &&
-            fabs(NSHeight(gr) - NSHeight(dr)) < 0.5 &&
-            fabs(NSMidY(gr) - NSMidY(dr)) < 0.5 && fabs(NSMidY(mr) - NSMidY(dr)) < 0.5,
-        @"gear / ⋯ match the downloads button's size and centre line");
-  Check(gear.enabled && more.enabled && !gear.hidden && !more.hidden, @"gear / ⋯ enabled");
+  Check(NSMinX(mr) >= NSMaxX(dr) - 0.5 && NSMaxX(mr) <= NSMaxX(tr) + 0.5,
+        @"order: downloads, ⋯ at the strip's right end");
+  Check(fabs(NSWidth(mr) - NSWidth(dr)) < 0.5 && fabs(NSMidY(mr) - NSMidY(dr)) < 0.5,
+        @"⋯ matches the downloads button's size and centre line");
+  Check(more.enabled && !more.hidden, @"⋯ enabled");
   Check([tb.omnibox convertRect:tb.omnibox.bounds toView:nil].size.width > 150,
-        @"the omnibox keeps room next to the new buttons");
+        @"the omnibox keeps room next to the buttons");
 
-  // The gear opens the settings (the Xenon card is on "appearance").
+  // Settings… is reached from the menu bar (Cmd+,) / showSettings:, never the toolbar.
   XNSettingsWindowController* settingsWC = [XNSettingsWindowController sharedController];
-  [settingsWC.window orderOut:nil];
-  [gear performClick:nil];
-  Check(settingsWC.window.isVisible && settingsWC.model == model,
-        @"gear opens the native Settings window for this model");
   [settingsWC.window orderOut:nil];
   Check([(XNBrowserWindowController*)c respondsToSelector:@selector(showSettings:)], @"showSettings:");
   [c showSettings:nil];
-  Check(settingsWC.window.isVisible,
-        @"gear menu / Cmd+, path: showSettings: opens the same window");
+  Check(settingsWC.window.isVisible && settingsWC.model == model,
+        @"Cmd+, path: showSettings: opens the native Settings window for this model");
   [settingsWC.window orderOut:nil];
 
   // ⋯ pops up the menu under itself (a real NSMenu is modal: the presenter
@@ -5097,7 +5086,7 @@ void TestToolbarSettingsAndMenu(void) {
     @"New Tab", @"New Window", @"New Incognito Window", @"-", @"History",
     @"Downloads", @"Bookmarks", @"-", @"Zoom", @"-", @"Print…", @"Find…",
     @"Save Page As…", @"More Tools", @"-", @"New Space…", @"Recently Archived",
-    @"Hide Sidebar", @"-", @"Settings…", @"Help", @"-", @"Quit"
+    @"Hide Sidebar", @"-", @"Help", @"-", @"Quit"
   ];
   Check([titles isEqualToArray:expected],
         [NSString stringWithFormat:@"menu items: %@", [titles componentsJoinedByString:@" | "]]);
@@ -5111,7 +5100,6 @@ void TestToolbarSettingsAndMenu(void) {
     {@"Downloads", @"j", NSEventModifierFlagCommand | NSEventModifierFlagShift},
     {@"Print…", @"p", NSEventModifierFlagCommand},
     {@"Find…", @"f", NSEventModifierFlagCommand},
-    {@"Settings…", @",", NSEventModifierFlagCommand},
     {@"Quit", @"q", NSEventModifierFlagCommand},
   };
   for (auto& k : keys) {
@@ -5166,7 +5154,6 @@ void TestToolbarSettingsAndMenu(void) {
     {@"Print…", XNBrowserCommandPrint},
     {@"Find…", XNBrowserCommandFind},
     {@"Save Page As…", XNBrowserCommandSavePage},
-    {@"Settings…", XNBrowserCommandSettings},
     {@"Quit", XNBrowserCommandQuit},
   };
   for (auto& a : actions) {
@@ -5188,9 +5175,7 @@ void TestToolbarSettingsAndMenu(void) {
           [NSString stringWithFormat:@"More Tools > %@ runs command %ld", i.title,
                                      (long)toolCmds[n]]);
   }
-  Check([model.lastOpenedSettingsPage length] == 0 ||
-            [model.lastOpenedSettingsPage isEqualToString:@"appearance"],
-        @"Settings… ran the settings command");
+  Check([menu itemWithTitle:@"Settings…"] == nil, @"⋯ menu has no Settings… entry");
 
   // Zoom row: - / + / reset and the value follow the model; fullscreen button.
   NSMenuItem* zoom = [menu itemWithTag:kXNAppMenuZoomItemTag];
@@ -6016,8 +6001,8 @@ void TestCustomizeButton(void) {
   }
   Check(!gear, @"no Settings gear in the sidebar footer");
   Check(![c.sidebar respondsToSelector:@selector(showSettingsMenu:)] &&
-            c.toolbar.settingsButton != nil,
-        @"settings stay in the top bar");
+            ![c.toolbar respondsToSelector:NSSelectorFromString(@"settingsButton")],
+        @"no settings button in the top bar either (menu bar only)");
   __block int fired = 0;
   void (^orig)(void) = c.sidebar.onCustomizeSpace;
   Check(orig != nil, @"window wires the Customize action");
@@ -7099,6 +7084,19 @@ static XNPathfinderNavigation* Nav(NSString* url, NSInteger status, NSString* ti
   return n;
 }
 
+void TestMainMenuSettings() {
+  Note(@"scenario: main menu has one Settings…");
+  NSMenu* bar = XNCreateMainMenu(@"Xenon");
+  NSMenu* app = [bar itemAtIndex:0].submenu;
+  int n = 0;
+  for (NSMenuItem* i in app.itemArray) n += [i.title isEqualToString:@"Settings…"];
+  NSMenuItem* s = [app itemWithTitle:@"Settings…"];
+  Check(n == 1 && [s.keyEquivalent isEqualToString:@","] && s.action == @selector(showSettings:),
+        @"app menu: exactly one Settings… with Cmd+,");
+  NSMenu* xenon = XNCreateAppMenu();
+  Check([xenon itemWithTitle:@"Settings…"] == nil, @"Xenon menu: no duplicate Settings…");
+}
+
 void TestPathfinderMatcher() {
   Note(@"scenario: pathfinder matcher");
   using M = XNPathfinderMatcher;
@@ -7846,6 +7844,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPermissionPrompt);
   XN_RUN(TestGlassBatch);
   XN_RUN(TestVisualVerify);
+  XN_RUN(TestMainMenuSettings);
   XN_RUN(TestPathfinderMatcher);
   XN_RUN(TestPathfinderStoreAndGate);
   XN_RUN(TestPathfinderSmartCheck);

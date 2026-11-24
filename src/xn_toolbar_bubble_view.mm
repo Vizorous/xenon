@@ -987,7 +987,6 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   XNIconButton* _reload;
   XNDownloadsButton* _downloads;
   XNIconButton* _share;
-  XNIconButton* _settings;
   XNIconButton* _more;
   XNIconButton* _puzzle;
   NSStackView* _extensionStack;
@@ -1083,12 +1082,6 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
                                               target:self
                                               action:@selector(showDownloads:)];
     _downloads.toolTip = @"Downloads";
-    _settings = [XNIconButton buttonWithSymbol:@"gearshape"
-                                     pointSize:13
-                                         alpha:0.75
-                                        target:self
-                                        action:@selector(openSettings:)];
-    _settings.toolTip = @"Settings";
     _more = [XNIconButton buttonWithSymbol:@"ellipsis"
                                  pointSize:13
                                      alpha:0.75
@@ -1096,11 +1089,11 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
                                     action:@selector(showAppMenu:)];
     _more.toolTip = @"More";
     for (XNIconButton* b in @[ _back, _forward, _reload, _puzzle, _share,
-                               _downloads, _settings, _more ]) {
+                               _downloads, _more ]) {
       b.diameter = kButtonSize;
     }
     NSStackView* row = HStack(
-        @[ nav, _omnibox, extensions, _share, _downloads, _settings, _more ], 2);
+        @[ nav, _omnibox, extensions, _share, _downloads, _more ], 2);
     // No separator rules; extra spacing keeps the groups reading as groups.
     for (NSView* v in @[ nav, _omnibox, extensions ]) {
       [row setCustomSpacing:8 afterView:v];
@@ -1165,10 +1158,6 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   return _downloads;
 }
 
-- (NSButton*)settingsButton {
-  return _settings;
-}
-
 - (NSButton*)moreButton {
   return _more;
 }
@@ -1199,14 +1188,6 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 
 - (void)goBack:(id)sender {
   [_model goBack];
-}
-
-// The gear: the native Settings window.
-- (void)openSettings:(id)sender {
-  [self closePopover];
-  [[XNSettingsWindowController sharedController] showForModel:_model
-                                                      section:XNSettingsSectionGeneral
-                                             relativeToWindow:self.window];
 }
 
 - (NSMenu*)makeAppMenu {

@@ -98,9 +98,8 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 - (NSUInteger)extensionReloadCount;
 @property(nonatomic, readonly) NSButton* puzzleButton;
 @property(nonatomic, readonly) NSButton* downloadsButton;
-// Right-end buttons: the gear opens the settings page (the model's
-// -openSettingsPage:), "more" pops up the browser app menu under itself.
-@property(nonatomic, readonly) NSButton* settingsButton;
+// Right-end button: "more" pops up the browser app menu under itself (no
+// settings entry: Settings… lives in the app's menu bar menu).
 @property(nonatomic, readonly) NSButton* moreButton;
 // Receives the Xenon items of the "more" menu (New Space, Toggle Sidebar...);
 // the window controller.
@@ -111,7 +110,6 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 // Shows |menu| under |anchor|. Replaced in tests, since a real menu is modal.
 @property(nonatomic, copy, nullable) void (^menuPresenter)(NSMenu* menu, NSView* anchor);
 - (void)showAppMenu:(nullable id)sender;
-- (void)openSettings:(nullable id)sender;
 // YES while the downloads button shows its progress ring.
 @property(nonatomic, readonly) BOOL downloadsProgressShown;
 // YES while the "finished downloads" dot is shown.

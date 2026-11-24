@@ -130,8 +130,6 @@ NSMenuItem* XNCreateArchiveTabMenuItem(void) {
 
 NSMenu* XNCreateAppMenu(void) {
   NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Xenon"];
-  [menu addItem:Item(@"Settings…", @selector(showSettings:), @",")];
-  [menu addItem:NSMenuItem.separatorItem];
   [menu addItem:Item(@"New Tab", @selector(newTab:), @"t")];
   [menu addItem:Item(@"New Window", @selector(newWindow:), @"n")];
   [menu addItem:Item(@"New Space", @selector(newSpace:), @"n",
@@ -543,7 +541,6 @@ NSMenu* XNCreateBrowserAppMenu(id<XNBrowserModelProtocol> model,
   toggle.target = xenonTarget;
   [menu addItem:toggle];
   [menu addItem:NSMenuItem.separatorItem];
-  add(@"Settings…", XNBrowserCommandSettings);
   NSMenu* help = [[NSMenu alloc] initWithTitle:@"Help"];
   [help addItem:BrowserItem(handler, model, @"About", XNBrowserCommandAbout)];
   [help addItem:BrowserItem(handler, model, @"Help Center", XNBrowserCommandHelp)];

@@ -138,7 +138,7 @@ NSBezierPath* TopRoundedRect(NSRect r, CGFloat radius) {
 
   NSColor* white = NSColor.whiteColor;
   NSColor* white90 = [white colorWithAlphaComponent:0.9];
-  DrawText(@"◆ Helium", 40, 26, F(16, NSFontWeightBold), white);
+  DrawText(@"◆ Xenon", 40, 26, F(16, NSFontWeightBold), white);
   NSString* nav = @"Product      Download      Docs      Blog";
   NSFont* navFont = F(13, NSFontWeightMedium);
   DrawText(nav, W - 75 - TextSize(nav, navFont).width, 28, navFont, white90);

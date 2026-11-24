@@ -6831,14 +6831,27 @@ void RunSettingsScenarios() {
   }
   prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
 
-  // The gear opens Xenon's native Settings window; chrome://settings stays reachable.
+  // No gear in the toolbar; Settings… (Cmd+,) is in the Helium menu and opens
+  // Xenon's native window; "Chromium Settings…" (no shortcut) opens chrome://settings.
   XNToolbarBubbleView* tb = c.toolbar;
-  Check(tb.settingsButton && tb.moreButton, @"settings: toolbar has gear and ⋯");
+  Check(tb.moreButton && ![tb respondsToSelector:NSSelectorFromString(@"settingsButton")],
+        @"settings: toolbar has ⋯ and no gear");
+  NSMenu* appMenu = [NSApp.mainMenu itemAtIndex:0].submenu;
+  int nativeCount = 0, chromiumCount = 0;
+  for (NSMenuItem* i in appMenu.itemArray) {
+    nativeCount += [i.title isEqualToString:@"Settings…"];
+    chromiumCount += [i.title isEqualToString:@"Chromium Settings…"];
+  }
+  NSMenuItem* nativeItem = [appMenu itemWithTitle:@"Settings…"];
+  NSMenuItem* chromiumItem = [appMenu itemWithTitle:@"Chromium Settings…"];
+  Check(nativeCount == 1 && chromiumCount == 1 && [nativeItem.keyEquivalent isEqualToString:@","] &&
+            chromiumItem.keyEquivalent.length == 0,
+        @"settings: Helium menu has one 'Settings…' (Cmd+,) and one 'Chromium Settings…' (no shortcut)");
   XNSettingsWindowController* nativeSettings = [XNSettingsWindowController sharedController];
   [nativeSettings.window orderOut:nil];
-  [tb.settingsButton performClick:nil];
+  chrome::ExecuteCommand(e.b, IDC_OPTIONS);  // What Cmd+, / the menu item send.
   Check(nativeSettings.window.isVisible && nativeSettings.model == model,
-        @"settings: gear opens the native Settings window");
+        @"settings: Cmd+, (IDC_OPTIONS) opens the native Settings window");
   {
     std::string name = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
         "xenon-selftest-screen");
@@ -6851,16 +6864,16 @@ void RunSettingsScenarios() {
           @"settings: the native window is on the test display");
   }
   [nativeSettings.window orderOut:nil];
-  [model openSettingsPage:@"appearance"];  // What "Open Chromium Settings…" does.
-  WaitFor(^{ return ActiveURL(strip).find("chrome://settings/appearance") == 0; }, 10);
-  Check(ActiveURL(strip).find("chrome://settings/appearance") == 0,
-        @"settings: chrome://settings/appearance is still reachable");
+  [NSApp sendAction:chromiumItem.action to:chromiumItem.target from:chromiumItem];
+  WaitFor(^{ return ActiveURL(strip).find("chrome://settings") == 0; }, 10);
+  Check(ActiveURL(strip).find("chrome://settings") == 0,
+        @"settings: 'Chromium Settings…' opens chrome://settings");
 
   // The 3-dot menu: contents, commands, key equivalents, enabled state.
   NSMenu* menu = [tb makeAppMenu];
   [menu update];
   Check([menu itemWithTitle:@"New Incognito Window"] != nil &&
-            [menu itemWithTitle:@"Settings…"] != nil && [menu itemWithTitle:@"Quit"] != nil,
+            [menu itemWithTitle:@"Settings…"] == nil && [menu itemWithTitle:@"Quit"] != nil,
         @"menu: built from the real model");
   struct { XNBrowserCommand cmd; int idc; } map[] = {
     {XNBrowserCommandNewTab, IDC_NEW_TAB},
@@ -6893,9 +6906,7 @@ void RunSettingsScenarios() {
   }
   Check(mapped, @"menu: every command maps to its IDC_*");
   Check(enabledMatches, @"menu: enabled state is chrome::IsCommandEnabled");
-  Check([[menu itemWithTitle:@"New Tab"] isEnabled] &&
-            [[menu itemWithTitle:@"Settings…"] isEnabled],
-        @"menu: New Tab and Settings enabled");
+  Check([[menu itemWithTitle:@"New Tab"] isEnabled], @"menu: New Tab enabled");
 
   // Actions run the right Chromium commands (logged, not executed).
   [model setLogsBrowserCommandsOnly:YES];
