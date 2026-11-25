@@ -53,7 +53,7 @@ synthesized `NSEvent`s delivered only via `-[NSWindow sendEvent:]`; hover uses
 **Rule: tests must never take over the UI.** No CGEvent posting, no cursor
 warping, no osascript/System Events, no `open` without `-g`, no activation or
 `makeKeyAndOrderFront`, no full-screen `screencapture`, no popped-up NSMenus.
-Run `pkill -x Xenon` before running anything.
+Run `pkill -f standalone/out/Xenon.app` before running the standalone suite (never `pkill -x Xenon`: the browser is also named Xenon).
 
 ## Sidebar notes
 
@@ -342,7 +342,7 @@ use the generated `$FIX/www` and `$FIX/ext/*` instead. Standalone visual PNGs:
 
     # Optional: a test extension (MV3, action + popup) and a file to download.
     python3 -m http.server 8765 --bind 127.0.0.1 --directory /tmp/xenon-dl &
-    open -g -n out/Default/Helium.app --stderr /tmp/xenon-selftest.log --args \
+    open -g -n out/Default/Xenon.app --stderr /tmp/xenon-selftest.log --args \
       --user-data-dir=/tmp/xenon-profile --use-mock-keychain --no-first-run \
       --disable-backgrounding-occluded-windows \
       --load-extension=/tmp/xenon-test-ext \
@@ -451,7 +451,7 @@ gesture; the two features above let a non-key window's page be "focused"),
 restored rects and radii, then gives the focus back to the previously
 frontmost app. `app` starts without a Xenon window (from the contents frame
 hook) and checks the app window has Chromium's frame. Every scenario fails
-on new `Helium*` crash reports in ~/Library/Logs/DiagnosticReports.
+on new `Xenon*` crash reports in ~/Library/Logs/DiagnosticReports.
 
 #### Fullscreen verification (done)
 
@@ -605,7 +605,7 @@ first window). A favorite can be open in several windows at once.
 **Self-tests.** `--xenon-selftest=<scenario>` runs one scenario (out dir
 /tmp/xenon-selftest):
 
-    S="open -g -n -W out/Default/Helium.app --stderr /tmp/xn.log --args \
+    S="open -g -n -W out/Default/Xenon.app --stderr /tmp/xn.log --args \
       --user-data-dir=/tmp/xenon-persist --use-mock-keychain --no-first-run \
       --disable-backgrounding-occluded-windows \
       --xenon-selftest-favicon-url=http://127.0.0.1:8765/fav.html"
@@ -879,3 +879,16 @@ uncovered; window captures through the window server include the glass),
 Helium `--xenon-selftest=customize` (same asserts; writes
 `/tmp/xenon-live/helium-window-glass*.png` captured through the window
 server, plus in-process renders, which cannot draw glass).
+
+### Xenon.app and the old Helium profile
+
+The dev build is `out/Default/Xenon.app` (bundle id `com.vizorous.xenon`, helpers
+`Xenon Helper*.app`). `dev.sh` runs it with profile
+`~/Library/Application Support/com.vizorous.xenon.dev`, which starts empty. The
+old `net.imput.helium.dev` profile is untouched (backup). To carry it over, with
+Xenon not running:
+
+    cp -R "$HOME/Library/Application Support/net.imput.helium.dev" "$HOME/Library/Application Support/com.vizorous.xenon.dev"
+
+(Encrypted data such as saved passwords/cookies will not decrypt: the keychain
+item is now "Xenon Storage Key".)

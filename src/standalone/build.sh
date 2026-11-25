@@ -64,6 +64,6 @@ echo "Built $APP"
 
 if [[ "${1:-}" == "run" ]]; then
   shift
-  pkill -x Xenon 2>/dev/null || true
+  pkill -f "$HERE/out/Xenon.app/Contents/MacOS/Xenon" 2>/dev/null || true
   open -n "$APP" --args "$@"
 fi

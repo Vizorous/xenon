@@ -1,0 +1,32 @@
+--- a/chrome/app/chrome_crash_reporter_client.cc
++++ b/chrome/app/chrome_crash_reporter_client.cc
+@@ -137,7 +137,7 @@
+ void ChromeCrashReporterClient::GetProductInfo(ProductInfo* product_info) {
+   CHECK(product_info);
+ 
+-  const char* product_name = "Helium";
++  const char* product_name = "Xenon";
+ 
+ #if BUILDFLAG(IS_ANDROID)
+   std::string_view version = version_info::GetVersionNumber();
+--- a/chrome/app/theme/chromium/BRANDING
++++ b/chrome/app/theme/chromium/BRANDING
+@@ -1,10 +1,10 @@
+-COMPANY_FULLNAME=The Helium Authors
+-COMPANY_SHORTNAME=The Helium Authors
+-PRODUCT_FULLNAME=Helium
+-PRODUCT_SHORTNAME=Helium
+-PRODUCT_INSTALLER_FULLNAME=Helium Installer
+-PRODUCT_INSTALLER_SHORTNAME=Helium Installer
+-COPYRIGHT=Copyright @LASTCHANGE_YEAR@ The Helium Authors. All rights reserved.
+-MAC_BUNDLE_ID=net.imput.helium
++COMPANY_FULLNAME=Xenon Browser
++COMPANY_SHORTNAME=Xenon Browser
++PRODUCT_FULLNAME=Xenon
++PRODUCT_SHORTNAME=Xenon
++PRODUCT_INSTALLER_FULLNAME=Xenon Installer
++PRODUCT_INSTALLER_SHORTNAME=Xenon Installer
++COPYRIGHT=Copyright @LASTCHANGE_YEAR@ Xenon Browser. All rights reserved.
++MAC_BUNDLE_ID=com.vizorous.xenon
+ MAC_CREATOR_CODE=Cr24
+ MAC_TEAM_ID=S4Q33XPHB4

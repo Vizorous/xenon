@@ -1,6 +1,6 @@
 #!/bin/bash
 # On-screen verification: runs `--xenon-selftest=onscreen` against
-# out/Default/Helium.app in a throw-away profile, launched with `open -g -n`
+# out/Default/Xenon.app in a throw-away profile, launched with `open -g -n`
 # (background, never activated). The window is ordered back on the built-in
 # display (default "Testing Display", XN_TEST_SCREEN) and captured by CGWindowID with `screencapture -x -o -l`; no clicks,
 # no cursor, no system appearance change (light/dark via NSWindow.appearance).
@@ -8,7 +8,7 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="${SRC:-$(cd "$HERE/../../../../../.." && pwd)}"
-APP="$SRC/out/Default/Helium.app"
+APP="$SRC/out/Default/Xenon.app"
 PROF=/tmp/xenon-onscreen-profile
 rm -rf "$PROF"
 : > /tmp/xenon-onscreen.log

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs every Helium `--xenon-selftest` phase against out/Default/Helium.app,
+# Runs every Xenon `--xenon-selftest` phase against out/Default/Xenon.app,
 # each in a throw-away profile, launched with `open -g -n -W` (background,
 # never activated). Needs `he build` done. Usage:
 #   run_selftests.sh [phase ...]    (default: all phases)
@@ -9,7 +9,7 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="${SRC:-$(cd "$HERE/../../../../../.." && pwd)}"   # build/src
-APP="${APP:-$SRC/out/Default/Helium.app}"   # APP=.../out/Release/Helium.app for a release build
+APP="${APP:-$SRC/out/Default/Xenon.app}"   # APP=.../out/Release/Xenon.app for a release build
 FIX="${FIX:-/tmp/xenon-fixtures}"
 PORT=8799
 BASE="http://127.0.0.1:$PORT/"

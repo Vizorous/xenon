@@ -1,6 +1,6 @@
 # Xenon vs stock Helium: benchmarks
 
-Same dev build (`out/Default/Helium.app`, component build, Chromium 157 + Helium 0.21.1.1),
+Same dev build (`out/Default/Xenon.app`, component build, Chromium 157 + Helium 0.21.1.1),
 Xenon ON (default) vs OFF (`--disable-features=XenonUI`, the runtime switch in the README).
 
 Machine: Apple M1 Pro, 10 cores, 16 GB, macOS 27.0.1. Not a release build: absolute
@@ -10,7 +10,7 @@ numbers are inflated by the component build, ratios are what counts.
 
 - Fresh `/tmp/xenon-bench-<mode>-N` profiles, `--use-mock-keychain --no-first-run`, background
   launches (`open -g -n`), no real input; the user's instances are never touched.
-- Driver: `chromium/xn_bench.sh <Helium.app> <out> [runs]`, summary: `chromium/xn_bench_summary.py`.
+- Driver: `chromium/xn_bench.sh <Xenon.app> <out> [runs]`, summary: `chromium/xn_bench_summary.py`.
   In-process timing is `--xenon-selftest=bench` (`RunBench` in `chromium/xn_selftest.mm`); it uses plain
   Chromium APIs, so it runs in both modes. Results are `XENON-BENCH key value` lines on stderr.
 - Pages: local `python3 -m http.server` on 127.0.0.1 (`light.html` tiny; `heavy.html` 6000 flex rows +

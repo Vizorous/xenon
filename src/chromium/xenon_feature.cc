@@ -15,4 +15,8 @@ bool OwnsNormalWindowSessions() {
   return IsEnabled();
 }
 
+bool SuppressesProfilePicker() {
+  return IsEnabled();
+}
+
 }  // namespace xenon

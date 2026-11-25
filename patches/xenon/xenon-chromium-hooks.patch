@@ -46,6 +46,46 @@
    // The order of commands in this switch statement must match the function
    // declaration order in browser.h!
    switch (id) {
+@@ -2072,9 +2086,19 @@
+   command_updater_->UpdateCommandEnabled(IDC_CUSTOMIZE_CHROME, true);
+   command_updater_->UpdateCommandEnabled(IDC_CLOSE_PROFILE, true);
+   command_updater_->UpdateCommandEnabled(IDC_MANAGE_GOOGLE_ACCOUNT, true);
+-  command_updater_->UpdateCommandEnabled(IDC_OPEN_GUEST_PROFILE, true);
+-  command_updater_->UpdateCommandEnabled(IDC_ADD_NEW_PROFILE, true);
+-  command_updater_->UpdateCommandEnabled(IDC_MANAGE_CHROME_PROFILES, true);
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: no guest / add / manage profile commands (they open the picker
++  // or another profile window); Spaces replace them.
++  const bool xenon_profile_commands = !xenon::SuppressesProfilePicker();
++#else
++  const bool xenon_profile_commands = true;
++#endif
++  command_updater_->UpdateCommandEnabled(IDC_OPEN_GUEST_PROFILE,
++                                         xenon_profile_commands);
++  command_updater_->UpdateCommandEnabled(IDC_ADD_NEW_PROFILE,
++                                         xenon_profile_commands);
++  command_updater_->UpdateCommandEnabled(IDC_MANAGE_CHROME_PROFILES,
++                                         xenon_profile_commands);
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
+   if (profile()->IsIncognitoProfile()) {
+@@ -2092,9 +2116,16 @@
+   command_updater_->UpdateCommandEnabled(
+       IDC_SHOW_AVATAR_MENU, /*state=*/profile()->IsIncognitoProfile());
+ #else
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: no avatar menu / profile picker (Cmd+Shift+M).
++  command_updater_->UpdateCommandEnabled(
++      IDC_SHOW_AVATAR_MENU,
++      /*state=*/normal_window && !xenon::SuppressesProfilePicker());
++#else
+   command_updater_->UpdateCommandEnabled(IDC_SHOW_AVATAR_MENU,
+                                          /*state=*/normal_window);
+ #endif
++#endif
+   command_updater_->UpdateCommandEnabled(IDC_CARET_BROWSING_TOGGLE, true);
+   // Navigation commands
+   command_updater_->UpdateCommandEnabled(
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -773,6 +773,7 @@
@@ -896,3 +936,123 @@
 +
 +customElements.define(
 +    SettingsAppearanceXenonPageElement.is, SettingsAppearanceXenonPageElement);
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1736,6 +1736,7 @@
+     ]
+ 
+     deps += [
++      "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+       ":app_controller_mac",
+       ":chrome_browser_application_mac",
+       ":chrome_browser_main_mac",
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -157,6 +157,12 @@
+ #include "ui/native_theme/native_theme.h"
+ #include "url/gurl.h"
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
++#endif
++
+ namespace {
+ 
+ // True while AppController is calling chrome::NewEmptyWindow(). We need a
+@@ -1968,6 +1974,17 @@
+   NSMenu* mainMenu = [NSApp mainMenu];
+   NSMenuItem* profileMenu = [mainMenu itemWithTag:IDC_PROFILE_MAIN_MENU];
+ 
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: no Profiles menu (nor profile items in the Dock menu); Spaces are
++  // the profile UI. The menu item's controller stays nil.
++  if (xenon::SuppressesProfilePicker()) {
++    if (profileMenu) {
++      [mainMenu removeItem:profileMenu];
++    }
++    return;
++  }
++#endif
++
+   if (!profiles::IsMultipleProfilesEnabled()) {
+     [mainMenu removeItem:profileMenu];
+     return;
+--- a/chrome/browser/ui/profiles/BUILD.gn
++++ b/chrome/browser/ui/profiles/BUILD.gn
+@@ -96,6 +96,7 @@
+       "profile_picker.cc",
+     ]
+     deps += [
++      "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+       "//chrome/browser/ui:ui_features",
+       "//chrome/browser/ui/startup",
+     ]
+--- a/chrome/browser/ui/profiles/profile_picker.cc
++++ b/chrome/browser/ui/profiles/profile_picker.cc
+@@ -22,6 +22,11 @@
+ #include "chrome/browser/sync/sync_service_factory.h"
+ #include "chrome/browser/ui/startup/startup_browser_creator.h"
+ #include "chrome/common/chrome_features.h"
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
++#endif
+ #include "chrome/common/chrome_switches.h"
+ #include "chrome/common/pref_names.h"
+ #include "components/prefs/pref_service.h"
+@@ -168,6 +173,13 @@
+ 
+ // static
+ StartupProfileMode ProfilePicker::GetStartupMode() {
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: never start in the picker, whatever the pref, policy or number of
++  // profiles; the last-used profile opens and Spaces pick the rest.
++  if (xenon::SuppressesProfilePicker()) {
++    return StartupProfileMode::kBrowserWindow;
++  }
++#endif
+   AvailabilityOnStartup availability_on_startup = GetAvailabilityOnStartup();
+ 
+   if (availability_on_startup == AvailabilityOnStartup::kDisabled) {
+--- a/chrome/browser/ui/views/profiles/BUILD.gn
++++ b/chrome/browser/ui/views/profiles/BUILD.gn
+@@ -515,6 +515,7 @@
+     ]
+ 
+     deps = [
++      "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+       ":first_run_flow_controller",
+       ":profile_management_flow_controller",
+       ":profile_management_flow_controller_impl",
+--- a/chrome/browser/ui/views/profiles/profile_picker_view.cc
++++ b/chrome/browser/ui/views/profiles/profile_picker_view.cc
+@@ -4,6 +4,12 @@
+ 
+ #include "chrome/browser/ui/views/profiles/profile_picker_view.h"
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
++#endif
++
+ #include <algorithm>
+ 
+ #include "base/check_deref.h"
+@@ -161,6 +167,13 @@
+ 
+ // static
+ void ProfilePicker::Show(Params&& params) {
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: the picker never opens (every entry point lands here). Spaces are
++  // profiles and the Space switcher replaces it.
++  if (xenon::SuppressesProfilePicker()) {
++    return;
++  }
++#endif
+   // Re-open with new params if necessary.
+   if (g_profile_picker_view && g_profile_picker_view->MaybeReopen(params)) {
+     return;

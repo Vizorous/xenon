@@ -40,6 +40,7 @@
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/profiles/profile_picker.h"
 #include "base/functional/callback_helpers.h"
 #include "chrome/browser/ui/page_info/page_info_dialog.h"
 #include "chrome/browser/ui/views/bookmarks/bookmark_bubble_view.h"
@@ -2642,6 +2643,48 @@ void RunIncrementalScenarios() {
   }
 }
 
+// Chromium's profile picker never appears under Xenon (Spaces are profiles).
+// Needs 2+ profiles (call it after a Space made a second one): startup would
+// have shown the picker; none of the entry points opens it; the profile menu,
+// avatar menu, add/manage/guest commands are gone or disabled.
+void CheckNoProfilePicker(Env& e) {
+  size_t n = g_browser_process->profile_manager()->GetNumberOfProfiles();
+  Check(n >= 2, [NSString stringWithFormat:@"picker: %zu profiles present", n]);
+  PrefService* local = g_browser_process->local_state();
+  local->SetBoolean(prefs::kBrowserShowProfilePickerOnStartup, true);
+  Check(ProfilePicker::GetStartupMode() == StartupProfileMode::kBrowserWindow,
+        @"picker: startup with 2+ profiles and 'ask on startup' opens a window");
+  local->SetInteger(prefs::kBrowserProfilePickerAvailabilityOnStartup, 2);
+  Check(ProfilePicker::GetStartupMode() == StartupProfileMode::kBrowserWindow,
+        @"picker: startup stays a window even when policy forces the picker");
+  local->ClearPref(prefs::kBrowserProfilePickerAvailabilityOnStartup);
+  local->ClearPref(prefs::kBrowserShowProfilePickerOnStartup);
+  using EP = ProfilePicker::EntryPoint;
+  for (EP ep : {EP::kOnStartup, EP::kProfileMenuManageProfiles,
+                EP::kProfileMenuAddNewProfile,
+                EP::kOpenNewWindowAfterProfileDeletion, EP::kProfileLocked,
+                EP::kBackgroundModeManager, EP::kNewSessionOnExistingProcess,
+                EP::kAppMenuProfileSubMenuManageProfiles,
+                EP::kAppMenuProfileSubMenuAddNewProfile}) {
+    ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(ep));
+    Spin(0.05);
+    Check(!ProfilePicker::IsOpen(),
+          [NSString stringWithFormat:@"picker: entry point %d does not open it",
+                                     static_cast<int>(ep)]);
+  }
+  for (int cmd : {IDC_SHOW_AVATAR_MENU, IDC_ADD_NEW_PROFILE,
+                  IDC_MANAGE_CHROME_PROFILES, IDC_OPEN_GUEST_PROFILE}) {
+    Check(!chrome::IsCommandEnabled(e.b, cmd),
+          [NSString stringWithFormat:@"picker: command %d is disabled", cmd]);
+  }
+  chrome::ExecuteCommand(e.b, IDC_SHOW_AVATAR_MENU);  // Cmd+Shift+M
+  chrome::ExecuteCommand(e.b, IDC_MANAGE_CHROME_PROFILES);
+  Spin(0.1);
+  Check(!ProfilePicker::IsOpen(), @"picker: Cmd+Shift+M / Manage do nothing");
+  Check([NSApp.mainMenu itemWithTag:IDC_PROFILE_MAIN_MENU] == nil,
+        @"picker: no Profiles menu in the menu bar");
+}
+
 void RunPersist1() {
   Env e;
   if (!MakeEnv(&e)) {
@@ -2678,6 +2721,7 @@ void RunPersist1() {
   // Work is another Space: another profile, so another window of the group.
   [model addSpaceNamed:@"Work" emoji:@"💼"];
   Check(FollowNewSpace(e, @"Work"), @"Work's window (its own profile) is shown");
+  CheckNoProfilePicker(e);
   model = e.model;
   strip = e.strip;
   SessionStartupPref::SetStartupPref(e.b->GetProfile(),
@@ -3561,7 +3605,7 @@ NSData* FileBytes(NSString* path) {
   return [NSData dataWithContentsOfFile:path] ?: [NSData data];
 }
 
-// Crash reports written since the self-test started (any Helium process).
+// Crash reports written since the self-test started (any Xenon process).
 NSArray<NSString*>* NewCrashReports() {
   NSMutableArray* found = [NSMutableArray array];
   NSString* dir = [NSHomeDirectory()
@@ -3569,7 +3613,7 @@ NSArray<NSString*>* NewCrashReports() {
   for (NSString* name in [NSFileManager.defaultManager
            contentsOfDirectoryAtPath:dir
                                error:nil]) {
-    if (![name hasPrefix:@"Helium"]) {
+    if (![name hasPrefix:@"Xenon"]) {
       continue;
     }
     NSDictionary* attrs = [NSFileManager.defaultManager

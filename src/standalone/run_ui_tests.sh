@@ -7,7 +7,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${1:-/tmp/xenon-uitest}"
 
 "$HERE/build.sh" || exit 2
-pkill -x Xenon 2>/dev/null || true
+pkill -f "$HERE/out/Xenon.app/Contents/MacOS/Xenon" 2>/dev/null || true
 sleep 0.3
 rm -rf "$OUT"; mkdir -p "$OUT"
 

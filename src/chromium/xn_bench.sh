@@ -1,10 +1,10 @@
 #!/bin/bash
 # Xenon vs stock Helium benchmark driver. Background launches only, fresh
 # /tmp profiles, mock keychain. Never touches /Applications or other instances.
-#   xn_bench.sh <Helium.app> <out-dir> [runs]
+#   xn_bench.sh <Xenon.app> <out-dir> [runs]
 # Writes <out-dir>/{xenon,stock}-*.log; summarise with xn_bench_summary.py.
 set -u
-APP="${1:?Helium.app}"; OUT="${2:?out dir}"; RUNS="${3:-5}"
+APP="${1:?Xenon.app}"; OUT="${2:?out dir}"; RUNS="${3:-5}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$OUT/site"; [ -n "${ONLY_FULL:-}" ] && rm -f "$OUT"/*-full-*.log || rm -f "$OUT"/*.log
 python3 - "$OUT/site" <<'PY'
