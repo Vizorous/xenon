@@ -345,21 +345,7 @@
  #include "chrome/browser/ui/views/frame/app_menu_button.h"
  #include "chrome/browser/ui/views/frame/browser_frame_view.h"
  #include "chrome/browser/ui/views/frame/browser_native_widget.h"
-@@ -2424,6 +2430,13 @@
- }
- 
- gfx::NativeWindow BrowserView::GetNativeWindow() const {
-+#if BUILDFLAG(ENABLE_XENON_UI)
-+  // Xenon: a Space member sharing another Browser's native window reports it.
-+  if (gfx::NativeWindow xenon_host;
-+      xenon::GetSharedHostNativeWindow(browser(), &xenon_host)) {
-+    return xenon_host;
-+  }
-+#endif
-   // While the browser destruction is going on, the widget can already be gone,
-   // but utility functions like BrowserCollection::FindBrowserWithWindow will
-   // still call this.
-@@ -4118,6 +4131,13 @@
+@@ -4118,6 +4124,13 @@
  }
  
  std::unique_ptr<FindBar> BrowserView::CreateFindBar() {
@@ -1070,3 +1056,99 @@
    // Re-open with new params if necessary.
    if (g_profile_picker_view && g_profile_picker_view->MaybeReopen(params)) {
      return;
+--- a/chrome/browser/ui/browser_window/internal/BUILD.gn
++++ b/chrome/browser/ui/browser_window/internal/BUILD.gn
+@@ -13,6 +13,7 @@
+     "profile_browser_collection.cc",
+   ]
+   deps = [
++    "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+     "//base",
+     "//chrome/browser:browser_process",
+     "//chrome/browser:global_features",
+--- a/chrome/browser/ui/browser_window/internal/browser_collection.cc
++++ b/chrome/browser/ui/browser_window/internal/browser_collection.cc
+@@ -12,6 +12,12 @@
+ #include "content/public/browser/web_contents.h"
+ #include "ui/base/base_window.h"
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
++#endif
++
+ namespace {
+ 
+ // Iterates through all browsers in `collection` present at construction time,
+@@ -93,6 +99,13 @@
+     }
+     return true;
+   });
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: the one window shared by a Xenon window's Spaces stands for the
++  // Space it shows.
++  if (!found) {
++    found = xenon::BrowserForSharedWindow(window);
++  }
++#endif
+   return found;
+ }
+ 
+--- a/ui/views/cocoa/native_widget_mac_ns_window_host.mm
++++ b/ui/views/cocoa/native_widget_mac_ns_window_host.mm
+@@ -17,6 +17,7 @@
+ #include "base/strings/sys_string_conversions.h"
+ #include "base/time/time.h"
+ #include "base/trace_event/trace_event.h"
++#include "components/remote_cocoa/app_shim/bridged_content_view.h"
+ #include "components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.h"
+ #include "components/remote_cocoa/app_shim/mouse_capture.h"
+ #include "components/remote_cocoa/app_shim/native_widget_mac_nswindow.h"
+@@ -291,8 +292,26 @@
+ // static
+ NativeWidgetMacNSWindowHost* NativeWidgetMacNSWindowHost::GetFromNativeView(
+     gfx::NativeView native_view) {
+-  return GetFromNativeWindow(
+-      gfx::NativeWindow(native_view.GetNativeNSView().window));
++  // Xenon: one NSWindow that belongs to no widget holds several widgets'
++  // content views (one per Space, chrome/browser/ui/cocoa/xenon/chromium/
++  // xn_shared_window.h). A view in it belongs to its content view's widget.
++  // (Not behind ENABLE_XENON_UI: //ui may not depend on //chrome. Without
++  // such a window the lookup is the original one.)
++  NSView* view = native_view.GetNativeNSView();
++  if (NativeWidgetMacNSWindowHost* host =
++          GetFromNativeWindow(gfx::NativeWindow(view.window))) {
++    return host;
++  }
++  for (NSView* v = view; v; v = v.superview) {
++    if (BridgedContentView* content =
++            base::apple::ObjCCast<BridgedContentView>(v)) {
++      if (remote_cocoa::NativeWidgetNSWindowBridge* bridge = content.bridge) {
++        return GetFromNativeWindow(gfx::NativeWindow(bridge->ns_window()));
++      }
++      return nullptr;
++    }
++  }
++  return nullptr;
+ }
+ 
+ // static
+--- a/ui/views/widget/native_widget_mac.mm
++++ b/ui/views/widget/native_widget_mac.mm
+@@ -1336,8 +1336,13 @@
+ // static
+ NativeWidgetPrivate* NativeWidgetPrivate::GetNativeWidgetForNativeView(
+     gfx::NativeView native_view) {
+-  return GetNativeWidgetForNativeWindow(
+-      gfx::NativeWindow([native_view.GetNativeNSView() window]));
++  // Xenon: a view in a window shared by several widgets (see
++  // NativeWidgetMacNSWindowHost::GetFromNativeView()).
++  if (NativeWidgetMacNSWindowHost* host =
++          NativeWidgetMacNSWindowHost::GetFromNativeView(native_view)) {
++    return host->native_widget_mac();
++  }
++  return nullptr;
+ }
+ 
+ // static
