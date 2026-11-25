@@ -40,9 +40,12 @@ class XenonWindow : public views::WidgetObserver {
  public:
   // |browser_view| is the BrowserView (as a views::View) hosted in |window|;
   // it is relaid out whenever the Xenon web contents area moves.
+  // |content_view|: Chromium's content view when it is not |window|'s own
+  // (a Space member living in a shared window, feature XenonSharedWindow).
   XenonWindow(BrowserWindowInterface* browser,
               views::View* browser_view,
-              NSWindow* window);
+              NSWindow* window,
+              NSView* content_view = nil);
   XenonWindow(const XenonWindow&) = delete;
   XenonWindow& operator=(const XenonWindow&) = delete;
   ~XenonWindow() override;
@@ -56,6 +59,8 @@ class XenonWindow : public views::WidgetObserver {
   XNBrowserWindowController* controller() const { return controller_; }
   XNChromiumBrowserModel* model() const { return model_; }
   views::View* browser_view() const { return browser_view_; }
+  // Lives in another Browser's native window (shared window member).
+  bool shared_member() const { return shared_member_; }
 
   // Insets of the web contents area from the window's content edges (DIPs).
   gfx::Insets GetContentsInsets() const;
@@ -93,6 +98,7 @@ class XenonWindow : public views::WidgetObserver {
       widget_observation_{this};
   base::CallbackListSubscription fullscreen_subscription_;
   bool fullscreen_observed_ = false;
+  bool shared_member_ = false;
 };
 
 }  // namespace xenon

@@ -61,6 +61,8 @@ source_set("chromium") {
     "xn_profile_state.mm",
     "xn_selftest.h",
     "xn_selftest.mm",
+    "xn_shared_window.h",
+    "xn_shared_window.mm",
     "xn_space_group.h",
     "xn_space_group.mm",
     "xn_space_registry.h",

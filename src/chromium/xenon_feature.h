@@ -19,6 +19,11 @@ BASE_DECLARE_FEATURE(kXenonUI);
 // Whether Xenon replaces the browser chrome.
 bool IsEnabled();
 
+// "XenonSharedWindow" (Phase 0 spike, off by default): the Spaces of a Xenon
+// window share ONE native window (see chromium/xn_shared_window.h) instead
+// of one stacked window per Space (XNSpaceGroup's default).
+BASE_DECLARE_FEATURE(kXenonSharedWindow);
+
 // Hook in SessionService::ShouldRestoreWindowOfType(). True when Xenon owns
 // the tabs of normal (tabbed) windows: it keeps them in its own per-profile
 // file ("Xenon State") and opens them lazily, so Chromium's session service

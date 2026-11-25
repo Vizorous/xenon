@@ -44,6 +44,7 @@ class XenonWindow;
 }
 
 @class XNChromiumBrowserModel;
+class BrowserWindowInterface;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -81,6 +82,22 @@ NS_ASSUME_NONNULL_BEGIN
                                   inSpace:(NSInteger)spaceID;
 // Self-test: a swap in flight.
 @property(nonatomic, readonly) BOOL swapping;
+
+// Feature XenonSharedWindow: every member lives in ONE native window (the
+// first member's), see xn_shared_window.h. A switch toggles the members'
+// views inside it; no window is ordered.
+@property(nonatomic, readonly) BOOL shared;
+// The shared window (nil when not shared).
+@property(nonatomic, readonly, nullable) NSWindow* hostWindow;
+// The Space whose Browser owns the shared window.
+@property(nonatomic, readonly) NSInteger hostSpaceID;
+// Before a new member's Xenon window attaches: the window it must live in
+// when its group shares one (nil otherwise).
++ (nullable NSWindow*)sharedHostForNewBrowser:(BrowserWindowInterface*)browser;
+// The shown member's browser when |browser| is a hidden member of a shared
+// group (commands sent to the hidden one are meant for it), else nullptr.
++ (nullable BrowserWindowInterface*)sharedShownBrowserFor:
+    (BrowserWindowInterface*)browser;
 @end
 
 NS_ASSUME_NONNULL_END

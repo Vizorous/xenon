@@ -456,6 +456,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSAlert* _deleteSpaceAlert;  // The confirmation sheet while it is up.
   BOOL _attached;
   __weak NSWindow* _hostWindow;
+  __weak NSView* _chromiumContent;  // Shared window member; else nil.
   XNBackdropView* _backdropHole;  // Attached only.
   id _eventMonitor;               // Attached only.
   BOOL _sidebarSliding;           // The sidebar slide / fade is running.
@@ -635,11 +636,18 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model
              attachedToWindow:(NSWindow*)window {
+  return [self initWithModel:model attachedToWindow:window contentView:nil];
+}
+
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model
+             attachedToWindow:(NSWindow*)window
+                  contentView:(NSView*)contentView {
   // No window: the host owns |window|; -window is overridden below.
   if ((self = [super initWithWindow:nil])) {
     _model = model;
     _attached = YES;
     _hostWindow = window;
+    _chromiumContent = contentView;
     _sidebarVisible = YES;
     _windowObservers = [NSMutableArray array];
     [self captureTitlebarButtons];
@@ -673,6 +681,18 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 - (BOOL)isAttached {
   return _attached;
+}
+
+- (NSView*)chromiumContentView {
+  return _chromiumContent ?: self.window.contentView;
+}
+
+- (void)setMemberHidden:(BOOL)hidden {
+  _memberHidden = hidden;
+  _root.hidden = hidden;
+  if (hidden) {
+    [self dismissCommandBar];
+  }
 }
 
 - (NSEdgeInsets)webContentsInsets {
@@ -737,7 +757,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
       addLocalMonitorForEventsMatchingMask:mask
                                    handler:^NSEvent*(NSEvent* event) {
                                      XNBrowserWindowController* strongSelf = weakSelf;
-                                     if (!strongSelf ||
+                                     if (!strongSelf || strongSelf->_memberHidden ||
                                          event.window != strongSelf.window) {
                                        return event;
                                      }
@@ -834,7 +854,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   if (!_attached || _pointerShield) {
     return;
   }
-  NSView* content = self.window.contentView;
+  NSView* content = self.chromiumContentView;
   XNPointerShieldView* shield = [[XNPointerShieldView alloc] initWithFrame:content.bounds];
   shield.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   __weak XNBrowserWindowController* weakSelf = self;
@@ -848,7 +868,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 // Keeps the shield above the page (Chromium may add views above it later).
 - (void)raisePointerShield {
   NSView* shield = _pointerShield;
-  NSView* content = self.window.contentView;
+  NSView* content = self.chromiumContentView;
   if (shield && shield.superview == content && content.subviews.lastObject != shield) {
     [content addSubview:shield positioned:NSWindowAbove relativeTo:nil];
   }
@@ -883,8 +903,13 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [_pendingTabs removeAllObjects];
   [self flushPendingReload];
   NSWindow* window = self.window;
-  if (window.nextResponder == self) {
-    window.nextResponder = _savedNextResponder;
+  // Several controllers share a window's responder chain in a shared window:
+  // unlink this one wherever it sits.
+  for (NSResponder* r = window; r; r = r.nextResponder) {
+    if (r.nextResponder == self) {
+      r.nextResponder = self.nextResponder;
+      break;
+    }
   }
   self.nextResponder = nil;
   _savedNextResponder = nil;
@@ -938,7 +963,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   NSView* backdropParent;
   __weak XNBrowserWindowController* weakSelf = self;
   if (_attached) {
-    NSView* content = self.window.contentView;
+    NSView* content = self.chromiumContentView;
     NSView* frameView = content.superview ?: content;
     XNChromeHostView* host = [[XNChromeHostView alloc] initWithFrame:frameView.bounds];
     host.onLayout = ^{
@@ -1900,8 +1925,8 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
       event.window != self.window) {
     return;
   }
-  NSView* hit = [self.window.contentView
-      hitTest:[self.window.contentView.superview
+  NSView* hit = [self.chromiumContentView
+      hitTest:[self.chromiumContentView.superview
                   convertPoint:event.locationInWindow
                       fromView:nil]];
   NSView* button = _sidebar.customizeButton;

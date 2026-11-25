@@ -77,6 +77,11 @@ for ph in "${PHASES[@]}"; do
     spaces-1|spaces-migrate|spaces-migrate-2)
       run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE ;;
     spaces-2) run $ph --xenon-selftest-page-base=$BASE ;;   # Chromium picks the profile
+    # Phase 0 spike: Spaces share one native window (feature XenonSharedWindow).
+    shared|shared-close)
+      run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE \
+        --enable-features=XenonSharedWindow --load-extension="$EXTS" \
+        --disable-features=DisableLoadExtensionCommandLineSwitch ;;
     persist-2) run persist-2 --restore-last-session --xenon-selftest-favicon-url=${BASE}fav.html ;;
     persist-1|favorites) run $ph --profile-directory=Default --xenon-selftest-favicon-url=${BASE}fav.html ;;
     archive) run archive --archive-after=5 ;;

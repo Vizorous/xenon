@@ -6,6 +6,7 @@
 namespace xenon {
 
 BASE_FEATURE(kXenonUI, base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kXenonSharedWindow, base::FEATURE_DISABLED_BY_DEFAULT);
 
 bool IsEnabled() {
   return base::FeatureList::IsEnabled(kXenonUI);

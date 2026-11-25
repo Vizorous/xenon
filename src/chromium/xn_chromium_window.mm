@@ -10,6 +10,7 @@
 #include <map>
 #include <string>
 
+#include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/strings/sys_string_conversions.h"
@@ -30,6 +31,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_group.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_shared_window.h"
 #include "ui/gfx/mac/coordinate_conversion.h"
 #include "ui/views/view.h"
 
@@ -249,8 +251,11 @@ gfx::Insets ToInsets(NSEdgeInsets insets) {
 
 XenonWindow::XenonWindow(BrowserWindowInterface* browser,
                          views::View* browser_view,
-                         NSWindow* window)
-    : browser_(browser), browser_view_(browser_view) {
+                         NSWindow* window,
+                         NSView* content_view)
+    : browser_(browser),
+      browser_view_(browser_view),
+      shared_member_(content_view != nil) {
   InstallChromiumSettingsMenuItem();
   Registry()[browser] = this;
   KeepStartupWindowInBackground(window);
@@ -260,7 +265,8 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
   model_ = [[XNChromiumBrowserModel alloc] initWithBrowser:browser
                                              browserView:browser_view];
   controller_ = [[XNBrowserWindowController alloc] initWithModel:model_
-                                                attachedToWindow:window];
+                                                attachedToWindow:window
+                                                     contentView:content_view];
   views::View* view = browser_view;
   if (ChromiumServices* services = model_.services) {
     services->SetAnchorRectProvider(base::BindRepeating(
@@ -371,6 +377,35 @@ views::View* BubbleAnchorView(BrowserWindowInterface* browser,
   XenonWindow* window = XenonWindow::FromBrowser(browser);
   ChromiumServices* services = window ? window->model().services : nullptr;
   return services ? services->BubbleAnchorViewFor(kind) : nullptr;
+}
+
+bool GetSharedHostNativeWindow(const BrowserWindowInterface* browser,
+                               gfx::NativeWindow* window) {
+  // Spike finding: Chromium maps Browser -> BrowserView through the native
+  // window (BrowserView::GetBrowserViewForBrowser() =
+  // GetBrowserViewForNativeWindow(GetNativeWindow()), ~1370 call sites), so
+  // reporting the host makes every lookup for a member return the HOST's
+  // BrowserView (first crash: DataProtectionUIController registered twice
+  // during Browser construction). Off unless
+  // --xenon-shared-host-native-window is passed (to reproduce that).
+  static const bool enabled = base::CommandLine::ForCurrentProcess()->HasSwitch(
+      "xenon-shared-host-native-window");
+  if (!enabled) {
+    return false;
+  }
+  XenonWindow* xw =
+      XenonWindow::FromBrowser(const_cast<BrowserWindowInterface*>(browser));
+  if (!xw || !xw->shared_member() || !xw->browser_view()) {
+    return false;
+  }
+  views::Widget* widget = xw->browser_view()->GetWidget();
+  NSWindow* own = widget ? widget->GetNativeWindow().GetNativeNSWindow() : nil;
+  NSWindow* host = SharedWindowHostOf(own);
+  if (!host) {
+    return false;
+  }
+  *window = gfx::NativeWindow(host);
+  return true;
 }
 
 views::View* ExtensionPopupAnchorView(BrowserWindowInterface* browser,

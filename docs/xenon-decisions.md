@@ -208,3 +208,62 @@ Decided by the task (not asked): every Space is its own Chromium profile. Reason
 - **Not done: name substitution.** Chromium grd strings still say "Chromium" in dev builds; `he namesub` is a release step. `helium://` scheme untouched.
 - **No profile picker, ever.** Spaces are profiles, so the Space switcher is the only profile UI. With XenonUI on (`xenon::SuppressesProfilePicker()`): `ProfilePicker::Show()` returns at once (every entry point goes through it: profile menu, avatar button, Add profile, profile deleted, last window closed, locked/idle profile, background mode, new session), `ProfilePicker::GetStartupMode()` always returns a browser window (last-used profile, whatever the pref, policy or number of profiles), the main-menu Profiles menu and its Dock items are removed, and `IDC_SHOW_AVATAR_MENU` (Cmd+Shift+M), `IDC_ADD_NEW_PROFILE`, `IDC_MANAGE_CHROME_PROFILES` and `IDC_OPEN_GUEST_PROFILE` are disabled. Hooks are in `xenon-chromium-hooks.patch` under `BUILDFLAG(ENABLE_XENON_UI)`, marked `// Xenon`. With `--disable-features=XenonUI` Chromium's behaviour is back. Pathfinder routes through `ProfileManager`, not the picker, so it is unaffected. Selftest: `persist-1` (2+ profiles) checks startup mode with "ask on startup" and a forcing policy, nine entry points, the four commands, Cmd+Shift+M and the menu bar. Trade-off: if the last-used profile is guest or signed out, a Dock click with no window now opens nothing.
 - **Space profiles in stock lists.** Still not hideable (`SetIsOmitted` needs ephemeral profiles). Remaining stock lists are chrome://settings people pages only; the picker, avatar menu and Profiles menu are gone.
+
+## Phase 0 spike: one native window, a Browser per Space (feature XenonSharedWindow)
+
+Result: GO with one change to the plan: `BrowserWindow::GetNativeWindow()` of a member cannot return the host. Everything else in section 4 works on real Chromium. Run: `testdata/run_selftests.sh shared shared-close` (adds `--enable-features=XenonSharedWindow`), on Testing Display: `shared` 53 pass / 1 fail (the GetNativeWindow item), `shared-close` 7 / 0, no crash reports.
+
+### Mechanism chosen: member proxy windows (moved content view)
+
+Options looked at: (a) one Widget hosting several BrowserViews (BrowserView is the client view of exactly one BrowserWidget, its focus manager, accelerators, exclusive access and immersive state are per widget; far too invasive); (b) child widgets / child NSWindows (still several native windows: Mission Control, Cmd-`, fullscreen); (c) move each member's content view into the host. Picked (c), because Chromium already supports it: immersive fullscreen moves a widget's `BridgedContentView` into another NSWindow (`NativeWidgetMacNSWindowHost::kMovedContentNSView`, `NativeWidget::GetNativeView()` returns the moved view, `-[BridgedContentView adjustUiEventLocation:...]` fixes event coordinates when it is not its window's content view), and the widget keeps its own compositor, which draws into that view's layer wherever it lives.
+
+- Host = the first Space's ordinary browser NSWindow. Its own member keeps its content view.
+- Every other member keeps its full `views::Widget` (BrowserView, compositor, focus manager). Its `BridgedContentView` is moved into the host's frame view (above the host's content view, its Xenon chrome right above it), autoresized with the host's content view. Its own NSWindow becomes a proxy that is never ordered on screen.
+- The proxy reports the host's state to Chromium: `isVisible` / `occlusionState` / `isKeyWindow` / `isMainWindow` only while it is the shown member; `screen`, `backingScaleFactor`, `isZoomed`, `isMiniaturized`, `isOnActiveSpace` from the host; its frame is kept equal to the host's (synced on every host move / resize / live-resize end, then `windowDidResize:` to its Chromium delegate). Chromium's requests on a proxy go to the host: `setFrame:display:(animate:)`, `toggleFullScreen:`, `performZoom:` / `zoom:`, (de)miniaturize, `makeKeyWindow`, `makeFirstResponder:` (the views are in the host), `addChildWindow:ordered:` (bubbles and dialogs hang from the host). Ordering a proxy in (`Show()`, a link from another app) switches the window to that Space; `Hide()` makes it report hidden.
+- Implementation: Xenon installs these overrides once on Chromium's browser NSWindow class (`BrowserNativeWidgetWindow`) with the ObjC runtime; each override runs the original code unless `self` is a live proxy. A per-instance isa swap was tried first and is impossible: browser windows are already KVO-observed (`NSKVONotifying_BrowserNativeWidgetWindow`).
+- Host notifications (key / main, will/did enter / exit fullscreen, screen, backing, occlusion, (de)miniaturize) are forwarded to every proxy's Chromium delegate (key / main only to the shown one), so hidden members follow fullscreen and geometry too.
+- Switch = show the incoming member's views, hide the outgoing one's (one run-loop turn), `SharedWindowSetShown` (Chromium re-reads visibility; if the host is key, the outgoing proxy resigns key and the incoming becomes key, which activates its widget: focus restore and last-active Browser). No window is ordered. Built into `XNSpaceGroup` as a mode (`group.shared`), so the sidebar's slide / colour blend / empty state, member creation and readiness are unchanged.
+- Commands: menus and window-level shortcuts resolve the host NSWindow to the host member's Browser. `xenon::HandleBrowserCommand()` (existing hook) forwards any command that reaches a hidden member to the shown one. Shortcuts typed in a page reach the shown member directly (its renderer, its focus manager).
+- Close: closing the host puts every proxy's content view back into its own window, then closes the other members. A proxy closing by itself does the same first.
+
+### Results per item
+
+| # | Item | Result |
+|---|---|---|
+| 1 | Two Browsers of different profiles draw into one NSWindow; switching toggles them | PASS: one window on screen (window server list), both content views and both Xenon chromes in the host, only the shown one visible; shown page `VISIBLE`, hidden page `HIDDEN`; switching back and forth through the sidebar |
+| 2a | `GetNativeWindow()` of every member returns the host | FAIL (Chromium assumption, see below). Members report their proxy; the host member reports the host |
+| 2b | Permission prompt and alert anchored to the host, either Space | PASS: Xenon's permission popover in the shown Space's chrome in the host; a JS alert is a child window of the host, inside its frame, for both Spaces (needs the shown Space to be the last-active Browser, which the key mirroring provides) |
+| 3 | Find (Cmd-F), omnibox (Cmd-L), extension popup in the visible Space | PASS: Cmd+F on the host opens only the shown Space's find bar; Cmd+L only its command bar; the test extension's popup opens from the shown Space's toolbar button, anchored at it, a child of the host |
+| 4 | Cmd-T / Cmd-W / Cmd-L act on the visible Space; the other untouched | PASS: sent to the host's (hidden) Browser they act on the shown Space (tab counts and active tab of the hidden one unchanged); the host becoming key makes the shown Space's Browser the last active one |
+| 5 | Closing the host closes both Browsers cleanly; no crash on quit | PASS: `shared-close` (0 Browsers left, nothing on screen); `shared` quits through IDC_EXIT with both members alive; no crash reports |
+| 6 | A cookie of Space A is not visible in Space B | PASS |
+| G | Host move / resize / zoom / restore reach every member | PASS: after `setFrame:` both members' `GetBounds()` / `GetRestoredBounds()` equal the host frame, `IsMaximized()` follows `zoom:`, `Restore()` and `SetBounds()` on a member act on the host and the other member follows; the hidden member's root view already has the host's content size and its page fills its Xenon page area right after it is shown |
+
+Not run: native fullscreen (switches macOS Spaces on screen; forbidden while the owner uses the Mac). The forwarding path for fullscreen is in place but unverified: `IsFullscreen()` of a hidden member during host fullscreen is untested.
+
+### Why `GetNativeWindow()` cannot return the host
+
+`BrowserView::GetBrowserViewForBrowser(browser)` is `GetBrowserViewForNativeWindow(browser->GetWindow()->GetNativeWindow())`: Chromium maps a Browser to its BrowserView through its native window (about 1370 call sites use it, plus `FindBrowserWithWindow`). With the hook on, every lookup for a member returns the host member's BrowserView; the first one already crashes during `Browser` construction (`DataProtectionUIController` registered twice on the host's Browser). The hook stays in `xenon-chromium-hooks.patch` but does nothing unless `--xenon-shared-host-native-window` is passed (to reproduce). Alternatives:
+1. Keep members reporting their proxy (chosen for the spike). What the requirement wanted still holds: the proxy's geometry, screen and key state are the host's, and bubbles, dialogs and popups parented to a member become children of the host (`addChildWindow:` forwarding; verified for alert, extension popup). Code that compares `GetNativeWindow()` to `[NSApp keyWindow]` sees the proxy; none failed in the spike.
+2. Also hook `GetBrowserViewForBrowser()` to look up the BrowserView directly (one more Chromium hook). It does not cover code that resolves `GetWidgetForNativeWindow(browser->window()->GetNativeWindow())` itself; not recommended.
+
+### Chromium touch points
+
+- `chrome/browser/ui/views/frame/browser_view.cc` `GetNativeWindow()`: hook, inert by default (above). Could be dropped in Phase 1.
+- No other Chromium source change. Everything else is Xenon code using public Chromium API: `views::Widget::SetNativeWindowProperty(kMovedContentNSView)`, the window's Chromium delegate selectors (`onWindowOrderChanged:`, `windowDidBecomeKey:` ...), the ObjC runtime on `BrowserNativeWidgetWindow`, and the existing `HandleBrowserCommand` hook.
+- Rebase risk: the proxy depends on how `NativeWidgetNSWindowBridge` reads window state (`-isVisible`, `-occlusionState`, `-frame`, delegate notifications); a Chromium change there needs a re-check. The selftest phases cover it.
+
+### Known issues (for Phase 1)
+
+- The host member stays "active" for Chromium while another Space is shown (its widget is the real key window; a resign cannot be faked, Chromium ignores it while its window is key). Last-active is still the shown member (it activates after). Phase 1 option: make the host a neutral member.
+- The hidden host member's compositor stays visible (its page is `HIDDEN`, but the widget keeps drawing); hidden proxy members stop drawing. A just-shown proxy member may show its first frame late (its compositor resumes); not measured.
+- Nil-targeted Xenon menu actions (gear menu) reach the most recently attached member's controller first in the responder chain, also when it is hidden. Controllers now unlink themselves from anywhere in the chain on detach.
+- Tooltips of a proxy member are routed through the host's views (`BridgedContentView` uses the event window's bridge).
+- Deleting the host Space closes the window (not handled; Phase 1 must move host ownership or make the host neutral).
+- Fullscreen across Spaces is untested (see above).
+
+Files: `chromium/xn_shared_window.{h,mm}` (proxy mechanism), `chromium/xn_space_group.{h,mm}` (shared mode), `xn_browser_window_controller.{h,mm}` (`chromiumContentView`, `memberHidden`), `chromium/xn_chromium_window.*`, `chromium/xn_browser_view_layout.mm` (adoption at attach, command forwarding), `chromium/xenon_feature.*` (`kXenonSharedWindow`), selftest phases `shared`, `shared-close`.
+
+### Regression run (feature off by default)
+
+First build since `67d6505` and Step 0. Standalone `--uitest` 1151 / 0. Helium selftests on Testing Display: every phase green except three that fail for reasons that predate the spike and do not touch shared-window code: `windows` #90 "guest window gets Xenon" (Step 0 disables `IDC_OPEN_GUEST_PROFILE`, which the test uses); `persist-2` 11 failures and a test crash (`RunPersist2` indexes an empty array; it still expects several Spaces in one profile, the model before `67d6505`; the crash report then fails the next phase's crash check). `full` had 3 badge-layout failures once and passed 370 / 0 on rerun (flake). These need test updates in Phase 1/2, not product changes.

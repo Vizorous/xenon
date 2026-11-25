@@ -83,7 +83,18 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // page (drawn by Chromium's compositor) shows through and receives events.
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model
              attachedToWindow:(NSWindow*)window;
+// Same, for a Chromium content view that is not |window|'s contentView: a
+// Space member living in a shared window (feature XenonSharedWindow). The
+// Xenon chrome goes right above |contentView| in the window's frame view.
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model
+             attachedToWindow:(NSWindow*)window
+                  contentView:(nullable NSView*)contentView;
 @property(nonatomic, readonly, getter=isAttached) BOOL attached;
+// Chromium's content view this chrome sits on (attached mode).
+@property(nonatomic, readonly, nullable) NSView* chromiumContentView;
+// Shared window: a hidden member's chrome is hidden and ignores the window's
+// events (the shown member's chrome handles them).
+@property(nonatomic) BOOL memberHidden;
 // Insets of the web contents area from the window's content edges (the
 // sidebar is part of the leading inset while docked).
 @property(nonatomic, readonly) NSEdgeInsets webContentsInsets;

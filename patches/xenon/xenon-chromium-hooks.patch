@@ -345,7 +345,21 @@
  #include "chrome/browser/ui/views/frame/app_menu_button.h"
  #include "chrome/browser/ui/views/frame/browser_frame_view.h"
  #include "chrome/browser/ui/views/frame/browser_native_widget.h"
-@@ -4118,6 +4124,13 @@
+@@ -2424,6 +2430,13 @@
+ }
+ 
+ gfx::NativeWindow BrowserView::GetNativeWindow() const {
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: a Space member sharing another Browser's native window reports it.
++  if (gfx::NativeWindow xenon_host;
++      xenon::GetSharedHostNativeWindow(browser(), &xenon_host)) {
++    return xenon_host;
++  }
++#endif
+   // While the browser destruction is going on, the widget can already be gone,
+   // but utility functions like BrowserCollection::FindBrowserWithWindow will
+   // still call this.
+@@ -4118,6 +4131,13 @@
  }
  
  std::unique_ptr<FindBar> BrowserView::CreateFindBar() {
