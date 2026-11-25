@@ -1,6 +1,6 @@
 # Xenon: one window, one Chromium profile per Space (development plan)
 
-Status: PLAN ONLY. Nothing in this document is implemented. Work starts only when the owner says so.
+Status: Step 0, Phase 0 (spike), Phase 1 and Phase 2 done (see docs/xenon-decisions.md, "Phases 1 and 2"). Phase 3 (cleanup, lazy members, README) open.
 
 ## 1. Goal
 
@@ -88,6 +88,8 @@ Replace `XNSpaceGroup` with a host object (working name `XNWindowHost`). Move me
 
 Exit: sidebar swipe and click switching work between at least three Spaces in one native window; selftest asserts one `NSWindow` for the group.
 
+Status: done. The host is a neutral Xenon NSWindow (no Browser owns it), see docs/xenon-decisions.md.
+
 ### Phase 2: Behaviour parity
 
 - Active-Browser routing and key-window handling, including app menu validation.
@@ -98,6 +100,8 @@ Exit: sidebar swipe and click switching work between at least three Spaces in on
 - Native fullscreen with Space switching.
 
 Exit: every behaviour listed has a selftest or standalone test.
+
+Status: done (selftests `shared`, `shared-close`, `spaces-*`, `pathfinder`, `delspace`). Native fullscreen is coded but not run (it switches macOS Spaces).
 
 ### Phase 3: Cleanup and hardening
 

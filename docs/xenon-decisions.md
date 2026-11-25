@@ -267,3 +267,46 @@ Files: `chromium/xn_shared_window.{h,mm}` (proxy mechanism), `chromium/xn_space_
 ### Regression run (feature off by default)
 
 First build since `67d6505` and Step 0. Standalone `--uitest` 1151 / 0. Helium selftests on Testing Display: every phase green except three that fail for reasons that predate the spike and do not touch shared-window code: `windows` #90 "guest window gets Xenon" (Step 0 disables `IDC_OPEN_GUEST_PROFILE`, which the test uses); `persist-2` 11 failures and a test crash (`RunPersist2` indexes an empty array; it still expects several Spaces in one profile, the model before `67d6505`; the crash report then fails the next phase's crash check). `full` had 3 badge-layout failures once and passed 370 / 0 on rerun (flake). These need test updates in Phase 1/2, not product changes.
+
+## Phases 1 and 2: one window per Xenon window (XNWindowHost)
+
+The shared window is the only model (no feature flag, on whenever XenonUI is on). `XNSpaceGroup` and the stacked-window mode are gone; `chromium/xn_window_host.{h,mm}` replaces them.
+
+### Decision: a neutral host window (no Browser owns it)
+
+The spike's host was the first Space's Chromium NSWindow, so deleting that Space closed the window, its Browser stayed "active" while hidden, and its compositor kept drawing. Options: (a) move the host role to another member when the host Space goes (a second NSWindow is ordered in at the old frame; breaks in fullscreen and is visible in Mission Control as a window swap); (b) a neutral host. Picked (b), the robust one:
+
+- `XNHostWindow` is Xenon's own NSWindow (titled, full-size content, transparent titlebar, the Xenon minimum size). `XNWindowHost` owns it. Every Space's Browser, the first included, is a member: its content view and Xenon chrome live in the host, its own Chromium NSWindow is a never-shown proxy (`xn_shared_window.h`). Every member is symmetric: deleting any Space, closing its last tab or its Browser never closes the window; only the user closing the window (close button, Close Window, Cmd+Shift+W) closes every member, then the host.
+- Chromium never sees the host as a Browser window, so three small bridges keep Chromium's assumptions true:
+  1. `BrowserCollection::FindBrowserWithWindow(host)` returns the shown Space's Browser (hook, `xenon::BrowserForSharedWindow`). AppController uses it for the Tab menu, Close Tab vs Close Window key equivalents and modal checks.
+  2. `NativeWidgetMacNSWindowHost::GetFromNativeView()` / `NativeWidgetPrivate::GetNativeWidgetForNativeView()`: a view in a window that is no widget's resolves through its `BridgedContentView` ancestor to that member's widget (tab-modal dialogs, bubbles, `Widget::GetWidgetForNativeView`). Not behind `ENABLE_XENON_UI`: `//ui/views` may not depend on `//chrome` (GN `assert_no_deps`). Without such a window the result is the original lookup.
+  3. The host forwards window-level input to the shown member's proxy: `-commandDispatch:` / `-commandDispatchUsingKeyModifiers:` / `-validateUserInterfaceItem:` (main menu), `-performKeyEquivalent:` and Option-key `-sendEvent:` through the proxy's `CommandDispatcher` (the event is rewritten to the proxy window so Chromium's focus-manager accelerators and extension shortcuts resolve), and the dispatcher's view walk (`-defaultPerformKeyEquivalent:`) comes back to the host's views.
+  4. The host's own content view (below every member's views) answers `-hitTest:` with the shown member's content view's: Chromium judges page mouse events by `[window.contentView hitTest:]` (`RenderWidgetHostViewCocoa -shouldIgnoreMouseEvent:`). Overriding the host's `-contentView` getter instead broke AppKit's own hit testing (clicks on the sidebar went to the page). A proxy's `-contentView` is its moved content view (`platform_util::GetViewForWindow()`, browser-modal dialogs).
+  5. `-[BridgedContentView hitTest:]` answers for its root view without checking `hidden`, so a hidden member above the shown one took its clicks: Xenon installs a `hitTest:` override on that class (runtime, like the proxy overrides) that returns nil for a hidden view.
+- The BrowserView `GetNativeWindow()` hook from the spike is removed: a member's native window stays its proxy.
+- A Pathfinder Auto route that switches the window shows its undo toast in the target Space's chrome (the one on screen).
+
+### Behaviour
+
+- Switch: the outgoing sidebar slides first (unchanged). Then the incoming proxy reports visible to Chromium (its compositor and page start) while its views stay hidden; at its compositor's next frame (cap 150 ms; measured 17 ms in the selftest) the views swap in one run-loop turn (outgoing hidden first, so Chromium deactivates it, then incoming shown). No window is ordered. Focus goes to the page when the window is key (as Arc). The shown member is set as the last-used profile and AppController's last profile (menus, links from other apps); when the app is inactive the shown member is activated for Chromium and deactivated again, so it is the last-active Browser.
+- Hidden members: proxy reports not visible / not key: Chromium hides the widget's root layer and suspends its compositor, pages are `HIDDEN`. Only the shown controller is in the host's responder chain (gear menu actions). A hidden member cannot take the window's first responder.
+- Proxies never show anywhere: never ordered on screen, `excludedFromWindowsMenu`, `sharingType` none, not restorable, not an accessibility element, cannot become key or main (Cmd-`), not considered open for persistent state. Sheets (`beginSheet:`, `attachedSheet`) and child windows go to the host.
+- Geometry: host notifications are forwarded to every proxy (frame sync, key/main to the shown one, fullscreen, screen, occlusion, (de)miniaturize). Chromium's requests on any member (SetBounds, Restore, Minimize, Maximize, fullscreen) act on the host. A member joining a fullscreen host gets the enter-fullscreen notifications. Fullscreen is coded but not run (it switches macOS Spaces).
+- Window creation: any normal Browser Chromium makes by itself (startup, Cmd+N, tab dragged out, a link for a profile with no window) starts a new host with every Space; members the host creates join it. Closing: hidden members first, the shown one last; a close that leaves members behind (beforeunload "Stay") is over after 3 s.
+- Quit / relaunch: unchanged (shown Spaces' profiles recorded; the startup Browser starts a host which creates the others).
+
+### Tests
+
+Selftest phases `shared` (three Spaces: one native window, only the shown Space visible / drawing / active / in the responder chain, proxies absent from window server, Window and Dock menus and the accessibility list, menu validation and dispatch, prompts and alerts anchored to the window, find / Cmd+L / Cmd+W / extension popup, move / resize / zoom / restore / minimise from hidden members, hidden member sized on show, cookie isolation, a link routed to a hidden Space, a link from another app, deleting the window's first Space and a hidden Space keep the window) and `shared-close` (Cmd+N makes a second window with every Space, closing it closes its Browsers only, Close Window closes every Space's Browser). Standalone `TestSharedWindowMembers` (responder chain and titlebar buttons with several controllers in one window).
+
+Test fixes: `windows` opens the guest window with `profiles::SwitchToGuestProfile()` and asserts the menu command is disabled; the Step 0 picker check (`persist-1`) used `Params::FromEntryPoint(kBackgroundModeManager)`, which CHECK-fails: it crashed persist-1 before its state was saved, which was the real cause of the `persist-2` failures and the `favorites` crash-report check; it now uses `Params::ForBackgroundManager()`. `persist-2` no longer indexes an empty favorites array.
+
+### Known issues
+
+- Fullscreen across Spaces is untested on screen.
+- Closing the shown Space's last tab switches to another Space and recreates that Space's member with a New Tab page (Chromium closes a Browser with no tabs).
+- A hidden Space's page that opens a tab-modal dialog shows it in the window over the shown Space.
+- While a new Space's member is still being created, the shown chrome slides its sidebar to the new Space but its toolbar and page still show the previous Space until the swap (unchanged from the stacked model).
+- Visual check: window captures (`screencapture -l`) during `shared` show consistent sidebar / toolbar per Space; the swap waited 17 ms for the incoming page's first frame. Captures cannot prove the absence of a one-frame page flash (remote compositor layers are not always in window captures).
+
+Results (Testing Display): standalone `--uitest` 1158 / 0; Helium selftests, all 25 phases, 1125 / 0 (`shared` 98, `shared-close` 15, `full` 370, `windows` 136, `persist-1` 60, `persist-2` 43).
