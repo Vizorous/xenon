@@ -1097,58 +1097,71 @@
  
 --- a/ui/views/cocoa/native_widget_mac_ns_window_host.mm
 +++ b/ui/views/cocoa/native_widget_mac_ns_window_host.mm
-@@ -17,6 +17,7 @@
- #include "base/strings/sys_string_conversions.h"
- #include "base/time/time.h"
- #include "base/trace_event/trace_event.h"
-+#include "components/remote_cocoa/app_shim/bridged_content_view.h"
- #include "components/remote_cocoa/app_shim/immersive_mode_controller_cocoa.h"
- #include "components/remote_cocoa/app_shim/mouse_capture.h"
- #include "components/remote_cocoa/app_shim/native_widget_mac_nswindow.h"
-@@ -291,8 +292,26 @@
+@@ -71,6 +71,11 @@
+ namespace views {
+ 
+ namespace {
++// Xenon: see NativeWidgetMacNSWindowHost::SetNativeViewResolver().
++NativeWidgetMacNSWindowHost::NativeViewResolver g_native_view_resolver = nullptr;
++}  // namespace
++
++namespace {
+ 
+ BASE_FEATURE(kAlwaysMoveWindowsToOriginalSpaces,
+              base::FEATURE_ENABLED_BY_DEFAULT);
+@@ -291,8 +296,19 @@
  // static
  NativeWidgetMacNSWindowHost* NativeWidgetMacNSWindowHost::GetFromNativeView(
      gfx::NativeView native_view) {
 -  return GetFromNativeWindow(
--      gfx::NativeWindow(native_view.GetNativeNSView().window));
-+  // Xenon: one NSWindow that belongs to no widget holds several widgets'
-+  // content views (one per Space, chrome/browser/ui/cocoa/xenon/chromium/
-+  // xn_shared_window.h). A view in it belongs to its content view's widget.
-+  // (Not behind ENABLE_XENON_UI: //ui may not depend on //chrome. Without
-+  // such a window the lookup is the original one.)
-+  NSView* view = native_view.GetNativeNSView();
-+  if (NativeWidgetMacNSWindowHost* host =
-+          GetFromNativeWindow(gfx::NativeWindow(view.window))) {
-+    return host;
++  NativeWidgetMacNSWindowHost* host = GetFromNativeWindow(
+       gfx::NativeWindow(native_view.GetNativeNSView().window));
++  // Xenon: see SetNativeViewResolver().
++  if (!host && g_native_view_resolver) {
++    host = g_native_view_resolver(native_view);
 +  }
-+  for (NSView* v = view; v; v = v.superview) {
-+    if (BridgedContentView* content =
-+            base::apple::ObjCCast<BridgedContentView>(v)) {
-+      if (remote_cocoa::NativeWidgetNSWindowBridge* bridge = content.bridge) {
-+        return GetFromNativeWindow(gfx::NativeWindow(bridge->ns_window()));
-+      }
-+      return nullptr;
-+    }
-+  }
-+  return nullptr;
++  return host;
++}
++
++// static
++void NativeWidgetMacNSWindowHost::SetNativeViewResolver(
++    NativeViewResolver resolver) {
++  g_native_view_resolver = resolver;  // Xenon
  }
  
  // static
 --- a/ui/views/widget/native_widget_mac.mm
 +++ b/ui/views/widget/native_widget_mac.mm
-@@ -1336,8 +1336,13 @@
+@@ -1336,8 +1336,15 @@
  // static
  NativeWidgetPrivate* NativeWidgetPrivate::GetNativeWidgetForNativeView(
      gfx::NativeView native_view) {
 -  return GetNativeWidgetForNativeWindow(
 -      gfx::NativeWindow([native_view.GetNativeNSView() window]));
-+  // Xenon: a view in a window shared by several widgets (see
-+  // NativeWidgetMacNSWindowHost::GetFromNativeView()).
-+  if (NativeWidgetMacNSWindowHost* host =
-+          NativeWidgetMacNSWindowHost::GetFromNativeView(native_view)) {
-+    return host->native_widget_mac();
++  if (NativeWidgetPrivate* native_widget = GetNativeWidgetForNativeWindow(
++          gfx::NativeWindow([native_view.GetNativeNSView() window]))) {
++    return native_widget;
 +  }
-+  return nullptr;
++  // Xenon: a view in a window no widget owns (see
++  // NativeWidgetMacNSWindowHost::SetNativeViewResolver(); null by default).
++  NativeWidgetMacNSWindowHost* host =
++      NativeWidgetMacNSWindowHost::GetFromNativeView(native_view);
++  return host ? host->native_widget_mac() : nullptr;
  }
  
  // static
+--- a/ui/views/cocoa/native_widget_mac_ns_window_host.h
++++ b/ui/views/cocoa/native_widget_mac_ns_window_host.h
+@@ -78,6 +78,12 @@
+       gfx::NativeWindow window);
+   static NativeWidgetMacNSWindowHost* GetFromNativeView(gfx::NativeView view);
+ 
++  // Xenon: asked by GetFromNativeView() when |view|'s window belongs to no
++  // widget (Xenon's one window holding several widgets' content views).
++  // Null by default: no change to the lookup unless an embedder sets it.
++  using NativeViewResolver = NativeWidgetMacNSWindowHost* (*)(gfx::NativeView);
++  static void SetNativeViewResolver(NativeViewResolver resolver);
++
+   // Key used to bind the content NSView to the widget when it becomes
+   // a child widget. NOTE: This is unowned because it is owned by another
+   // widget; use a __bridge cast to convert to and from NSView*.
