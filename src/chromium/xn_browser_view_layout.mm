@@ -13,7 +13,8 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_shared_window.h"
-#import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_group.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_window_host.h"
+#include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/views/frame/contents_container_outline.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout.h"
@@ -80,13 +81,17 @@ bool OwnsContentsFrame() {
 }
 
 bool HandleBrowserCommand(BrowserWindowInterface* browser, int command_id) {
-  // Shared window: menus and window-level shortcuts resolve the window to one
-  // of its Browsers (BrowserView::GetBrowserViewForNativeWindow() = the host
-  // member); a command for a hidden member is meant for the shown one.
-  if (BrowserWindowInterface* shown =
-          [XNSpaceGroup sharedShownBrowserFor:browser]) {
+  // One window, a Browser per Space: a command that reaches a hidden Space's
+  // Browser is meant for the shown one; Close Window closes every Space.
+  if (BrowserWindowInterface* shown = [XNWindowHost shownBrowserFor:browser]) {
     chrome::ExecuteCommand(shown, command_id);
     return true;
+  }
+  if (command_id == IDC_CLOSE_WINDOW) {
+    if (XNWindowHost* host = [XNWindowHost hostOfBrowser:browser]) {
+      [host closeWindow];
+      return true;
+    }
   }
   XenonWindow* window = XenonWindow::FromBrowser(browser);
   return window && window->HandleCommand(command_id);
@@ -139,8 +144,10 @@ void XenonBrowserViewLayout::AttachXenonWindow() {
   if (!ns_window || !ns_window.contentView) {
     return;
   }
-  // Shared window: a new Space member moves into its group's window.
-  if (NSWindow* host = [XNSpaceGroup sharedHostForNewBrowser:browser_]) {
+  // Spaces share one native window: a Space's Browser moves into its Xenon
+  // window host's window (a new host for a Browser Chromium made by itself).
+  if (NSWindow* host = [XNWindowHost hostWindowForNewBrowser:browser_
+                                                   ownWindow:ns_window]) {
     if (NSView* content = SharedWindowAdopt(widget, host)) {
       window_ = std::make_unique<XenonWindow>(browser_, browser_view, host,
                                               content);

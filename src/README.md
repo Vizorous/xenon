@@ -312,7 +312,8 @@ Bridge sources (only in the GN target `chromium/`, never in standalone):
 | `chromium/xn_chromium_services.{h,mm}` | page info, security level, extensions, downloads, bookmarks for the toolbar strip |
 | `chromium/xn_profile_state.{h,mm}` | per-profile Xenon state (the profile's one Space: folders, favorites, pinned / unpinned tab items, archive), `<profile>/Xenon State`; splits legacy multi-space files |
 | `chromium/xn_space_registry.{h,mm}` | the Space list (local state `xenon.spaces`): order, look, profile directory per Space; creates / deletes Space profiles |
-| `chromium/xn_space_group.{h,mm}` | one Xenon window across Spaces: one Browser per Space, window swap on switch |
+| `chromium/xn_window_host.{h,mm}` | one Xenon window: `XNHostWindow` (Xenon's own NSWindow) holds one Browser per Space; switching toggles views |
+| `chromium/xn_shared_window.{h,mm}` | member proxy windows: a Space Browser's own NSWindow, never shown, reports the host's state |
 | `chromium/xenon_feature.{h,cc}` | the `XenonUI` feature and the session hook; GN `:feature`, //base only (used by `chrome/browser/sessions`) |
 | `chromium/xn_selftest.{h,mm}` | `--xenon-selftest[=<out dir>\|<scenario>]`: in-process test against real Chromium tabs |
 
@@ -500,18 +501,21 @@ Every Space is its own Chromium profile (own cookies, storage, logins,
 history, passwords, extensions): Spaces never share a cookie jar. The Space
 list is browser-wide (`XNSpaceRegistry`, local state `xenon.spaces`); each
 profile's `Xenon State` holds that Space's tabs / pins / folders / favorites /
-archive. A Browser belongs to one profile, so a Xenon window is a group of
-Browsers, one per Space, at the same frame, only one on screen
-(`XNSpaceGroup`): switching first displays the target Space's live rows in
-the shown window (slide, colour blend, empty state as before), then swaps the
-windows (incoming right below, outgoing ordered out 80 ms later). Moving a tab
+archive. A Browser belongs to one profile, so a Xenon window is a host
+(`XNWindowHost`) with one Browser per Space, all in ONE native window
+(`XNHostWindow`, owned by no Browser): each Space's content view and Xenon
+chrome live in it, its own Chromium NSWindow is a never-shown proxy.
+Switching first displays the target Space's live rows in the shown chrome
+(slide, colour blend, empty state as before), then swaps the views at the
+incoming page's first frame (no window is ordered). Moving a tab
 to another Space reopens its URL there. New Space = new profile; Delete Space
 = confirm ("cookies ... erased"), then the profile is deleted. A legacy
 multi-space `Xenon State` is split into profiles on first read (backup
 `Xenon State.pre-spaces-backup`, cookies not copied). Details and reasoning:
 docs/xenon-decisions.md ("Spaces are profiles"). Selftests: `spaces-1`,
 `spaces-2` (cookie isolation across a restart), `spaces-migrate`,
-`spaces-migrate-2`.
+`spaces-migrate-2`, `shared`, `shared-close` (one window: visibility,
+routing, geometry, delete, Cmd+N, close).
 
 ### Persistence & favorites
 

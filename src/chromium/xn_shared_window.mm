@@ -10,9 +10,7 @@
 #include <map>
 #include <utility>
 
-#include "base/feature_list.h"
 #include "base/logging.h"
-#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
 #include "ui/views/cocoa/native_widget_mac_ns_window_host.h"
 #include "ui/views/widget/widget.h"
 
@@ -22,14 +20,17 @@ char kStateKey;
 
 }  // namespace
 
-// Per proxy: its host, its moved content view, whether it is the shown
-// member, and a re-entrancy count (while > 0 the proxy's own NSWindow
-// behaviour is used: Xenon is syncing it, not Chromium asking for something).
+// Per proxy: its host, its moved content view, whether its member is
+// visible to Chromium / the shown one, and a re-entrancy count (while > 0
+// the proxy's own NSWindow behaviour is used: Xenon is syncing it, not
+// Chromium asking for something).
 @interface XNMemberProxyState : NSObject {
  @public
   __weak NSWindow* host;
   NSView* content;
-  BOOL shown;
+  BOOL visible;    // Reported visible to Chromium (compositor, page).
+  BOOL shown;      // The member on screen: key / main with the host.
+  BOOL forceKey;   // SharedWindowActivate() in progress.
   BOOL hiddenByChromium;  // Widget::Hide() while shown (closing, quitting).
   int syncing;
 }
@@ -40,7 +41,8 @@ char kStateKey;
 
 namespace {
 
-void (^g_order_handler)(NSWindow*, BOOL) = nil;
+void (^g_order_handler)(NSWindow*, BOOL, BOOL) = nil;
+void (^g_close_handler)(NSWindow*) = nil;
 
 XNMemberProxyState* StateOf(id window) {
   return window ? objc_getAssociatedObject(window, &kStateKey) : nil;
@@ -99,19 +101,20 @@ void PokeVisibility(NSWindow* proxy) {
                  NSWindowDidChangeOcclusionStateNotification);
 }
 
-void HandleOrder(NSWindow* proxy, BOOL show) {
+void HandleOrder(NSWindow* proxy, BOOL show, BOOL key) {
   // Chromium's own view of the proxy: hidden after Hide() until a show.
   StateOf(proxy)->hiddenByChromium = !show;
   if (g_order_handler) {
-    void (^handler)(NSWindow*, BOOL) = g_order_handler;
-    __weak NSWindow* weak = proxy;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      if (NSWindow* p = weak) {
-        handler(p, show);
-      }
-    });
+    g_order_handler(proxy, show, key);
   }
   PokeVisibility(proxy);
+}
+
+bool IsKeyish(NSNotificationName name) {
+  return [name isEqualToString:NSWindowDidBecomeKeyNotification] ||
+         [name isEqualToString:NSWindowDidResignKeyNotification] ||
+         [name isEqualToString:NSWindowDidBecomeMainNotification] ||
+         [name isEqualToString:NSWindowDidResignMainNotification];
 }
 
 }  // namespace
@@ -130,7 +133,7 @@ void HandleOrder(NSWindow* proxy, BOOL show) {
     return Super<BOOL>(self, _cmd);
   }
   XNMemberProxyState* s = StateOf(self);
-  return s->shown && !s->hiddenByChromium && host.visible;
+  return s->visible && !s->hiddenByChromium && host.visible;
 }
 
 - (NSWindowOcclusionState)occlusionState {
@@ -138,7 +141,7 @@ void HandleOrder(NSWindow* proxy, BOOL show) {
   if (!host) {
     return Super<NSWindowOcclusionState>(self, _cmd);
   }
-  return StateOf(self)->shown ? host.occlusionState : 0;
+  return StateOf(self)->visible ? host.occlusionState : 0;
 }
 
 - (BOOL)isOnActiveSpace {
@@ -148,12 +151,31 @@ void HandleOrder(NSWindow* proxy, BOOL show) {
 
 - (BOOL)isKeyWindow {
   NSWindow* host = LiveHost(self);
-  return host ? (StateOf(self)->shown && host.keyWindow) : Super<BOOL>(self, _cmd);
+  if (!host) {
+    return Super<BOOL>(self, _cmd);
+  }
+  XNMemberProxyState* s = StateOf(self);
+  return s->forceKey || (s->shown && host.keyWindow);
+}
+
+- (BOOL)hasKeyAppearance {
+  NSWindow* host = LiveHost(self);
+  if (!host) {
+    return Super<BOOL>(self, _cmd);
+  }
+  return StateOf(self)->shown && host.keyWindow;
 }
 
 - (BOOL)isMainWindow {
   NSWindow* host = LiveHost(self);
   return host ? (StateOf(self)->shown && host.mainWindow) : Super<BOOL>(self, _cmd);
+}
+
+// Chromium reads a browser window's content view as the window's root view
+// (platform_util::GetViewForWindow(), bubble parents): the moved one.
+- (NSView*)contentView {
+  XNMemberProxyState* s = StateOf(self);
+  return s && s->host && s->content ? s->content : Super<NSView*>(self, _cmd);
 }
 
 - (NSScreen*)screen {
@@ -176,10 +198,98 @@ void HandleOrder(NSWindow* proxy, BOOL show) {
   return host ? host.miniaturized : Super<BOOL>(self, _cmd);
 }
 
-// A proxy never activates the app by itself (views would call
-// -[NSApp activateIgnoringOtherApps:] before showing it).
+// Views activates the app before showing a window unless this is true: the
+// host decides (only a background launch keeps the app inactive).
 - (bool)activationIndependence {
-  return LiveHost(self) ? true : Super<bool>(self, _cmd);
+  NSWindow* host = LiveHost(self);
+  if (!host) {
+    return Super<bool>(self, _cmd);
+  }
+  return [host respondsToSelector:@selector(activationIndependence)]
+             ? [(id<XNSharedWindowHost>)host activationIndependence]
+             : true;
+}
+
+// Never anywhere a window can be listed or captured.
+- (BOOL)isExcludedFromWindowsMenu {
+  return LiveHost(self) ? YES : Super<BOOL>(self, _cmd);
+}
+
+- (NSWindowSharingType)sharingType {
+  return LiveHost(self) ? NSWindowSharingNone : Super<NSWindowSharingType>(self, _cmd);
+}
+
+- (BOOL)isRestorable {
+  return LiveHost(self) ? NO : Super<BOOL>(self, _cmd);
+}
+
+- (BOOL)_isConsideredOpenForPersistentState {
+  return LiveHost(self) ? NO : Super<BOOL>(self, _cmd);
+}
+
+- (BOOL)isAccessibilityElement {
+  return LiveHost(self) ? NO : Super<BOOL>(self, _cmd);
+}
+
+- (BOOL)canBecomeKeyWindow {
+  return LiveHost(self) ? NO : Super<BOOL>(self, _cmd);
+}
+
+- (BOOL)canBecomeMainWindow {
+  return LiveHost(self) ? NO : Super<BOOL>(self, _cmd);
+}
+
+// The Window menu, Mission Control and the Dock show the host's title: the
+// shown member's.
+- (void)setTitle:(NSString*)title {
+  Super<void>(self, _cmd, title);
+  NSWindow* host = LiveHost(self);
+  if (host && StateOf(self)->shown && title) {
+    host.title = title;
+  }
+}
+
+// Sheets (open / save panels, window-modal alerts) hang from the host.
+- (void)beginSheet:(NSWindow*)sheet completionHandler:(void (^)(NSModalResponse))handler {
+  NSWindow* host = LiveHost(self);
+  host ? [host beginSheet:sheet completionHandler:handler]
+       : Super<void>(self, _cmd, sheet, handler);
+}
+
+- (void)beginCriticalSheet:(NSWindow*)sheet
+         completionHandler:(void (^)(NSModalResponse))handler {
+  NSWindow* host = LiveHost(self);
+  host ? [host beginCriticalSheet:sheet completionHandler:handler]
+       : Super<void>(self, _cmd, sheet, handler);
+}
+
+- (void)endSheet:(NSWindow*)sheet {
+  NSWindow* host = LiveHost(self);
+  host ? [host endSheet:sheet] : Super<void>(self, _cmd, sheet);
+}
+
+- (void)endSheet:(NSWindow*)sheet returnCode:(NSModalResponse)code {
+  NSWindow* host = LiveHost(self);
+  host ? [host endSheet:sheet returnCode:code] : Super<void>(self, _cmd, sheet, code);
+}
+
+- (NSWindow*)attachedSheet {
+  NSWindow* host = LiveHost(self);
+  return host ? host.attachedSheet : Super<NSWindow*>(self, _cmd);
+}
+
+- (NSArray<NSWindow*>*)sheets {
+  NSWindow* host = LiveHost(self);
+  return host ? host.sheets : Super<NSArray<NSWindow*>*>(self, _cmd);
+}
+
+// The member's CommandDispatcher walks the views: they live in the host.
+- (BOOL)defaultPerformKeyEquivalent:(NSEvent*)event {
+  NSWindow* host = LiveHost(self);
+  if (host && [host respondsToSelector:@selector(xn_viewsPerformKeyEquivalent:)]) {
+    return [(id<XNSharedWindowHost>)host xn_viewsPerformKeyEquivalent:event];
+  }
+  return Super<BOOL>(self, _cmd, event);
 }
 
 - (void)orderWindow:(NSWindowOrderingMode)mode relativeTo:(NSInteger)other {
@@ -188,7 +298,7 @@ void HandleOrder(NSWindow* proxy, BOOL show) {
     Super<void>(self, _cmd, mode, other);
     return;
   }
-  HandleOrder(self, mode != NSWindowOut);
+  HandleOrder(self, mode != NSWindowOut, NO);
 }
 
 - (void)orderWindowByShuffling:(NSWindowOrderingMode)mode relativeTo:(NSInteger)other {
@@ -197,25 +307,25 @@ void HandleOrder(NSWindow* proxy, BOOL show) {
     Super<void>(self, _cmd, mode, other);
     return;
   }
-  HandleOrder(self, mode != NSWindowOut);
+  HandleOrder(self, mode != NSWindowOut, NO);
 }
 
 - (void)orderFront:(id)sender {
-  LiveHost(self) ? HandleOrder(self, YES) : Super<void>(self, _cmd, sender);
+  LiveHost(self) ? HandleOrder(self, YES, NO) : Super<void>(self, _cmd, sender);
 }
 
 - (void)orderFrontRegardless {
-  LiveHost(self) ? HandleOrder(self, YES) : Super<void>(self, _cmd);
+  LiveHost(self) ? HandleOrder(self, YES, NO) : Super<void>(self, _cmd);
 }
 
 - (void)orderBack:(id)sender {
-  LiveHost(self) ? HandleOrder(self, YES) : Super<void>(self, _cmd, sender);
+  LiveHost(self) ? HandleOrder(self, YES, NO) : Super<void>(self, _cmd, sender);
 }
 
 - (void)orderOut:(id)sender {
   XNMemberProxyState* s = StateOf(self);
   if (s && s->host && !s->syncing) {
-    HandleOrder(self, NO);
+    HandleOrder(self, NO, NO);
     return;
   }
   Super<void>(self, _cmd, sender);
@@ -227,7 +337,7 @@ void HandleOrder(NSWindow* proxy, BOOL show) {
     Super<void>(self, _cmd, sender);
     return;
   }
-  HandleOrder(self, YES);
+  HandleOrder(self, YES, YES);
   if (StateOf(self)->shown) {
     [host makeKeyWindow];
   }
@@ -322,7 +432,8 @@ void HandleOrder(NSWindow* proxy, BOOL show) {
     return YES;
   }
   if ([responder isKindOfClass:NSView.class] && ((NSView*)responder).window == host) {
-    return [host makeFirstResponder:responder];
+    // A hidden member never takes the window's focus from the shown one.
+    return s->shown ? [host makeFirstResponder:responder] : NO;
   }
   return Super<BOOL>(self, _cmd, responder);
 }
@@ -358,6 +469,10 @@ void HandleOrder(NSWindow* proxy, BOOL show) {
 
 - (void)close {
   if (StateOf(self)) {
+    if (LiveHost(self) && g_close_handler) {
+      // The host shows another member before this one's views leave it.
+      g_close_handler(self);
+    }
     xenon::SharedWindowRelease(self);  // A plain window again.
   }
   Super<void>(self, _cmd);
@@ -365,16 +480,32 @@ void HandleOrder(NSWindow* proxy, BOOL show) {
 
 @end
 
+// Installed on Chromium's content view class: -[BridgedContentView hitTest:]
+// answers for its root view without checking whether it is hidden, so a
+// hidden Space's content view above the shown one would take its clicks.
+@interface XNMemberContentTemplate : NSView
+@end
+
+@implementation XNMemberContentTemplate
+- (NSView*)hitTest:(NSPoint)point {
+  if (self.hidden) {
+    return nil;
+  }
+  return Super<NSView*>(self, _cmd, point);
+}
+@end
+
 namespace {
 
-// Installs the template's methods on |base| (once per class).
-bool InstallProxyMethods(Class base) {
-  static NSMutableSet<Class>* installed = [NSMutableSet set];
-  if ([installed containsObject:base]) {
+// Installs |tmpl|'s methods on |base| (once per class and template).
+bool InstallMethods(Class base, Class tmpl) {
+  static NSMutableSet<NSString*>* installed = [NSMutableSet set];
+  NSString* key = [NSString stringWithFormat:@"%s/%s", class_getName(base), class_getName(tmpl)];
+  if ([installed containsObject:key]) {
     return true;
   }
   unsigned int count = 0;
-  Method* methods = class_copyMethodList(XNMemberProxyTemplate.class, &count);
+  Method* methods = class_copyMethodList(tmpl, &count);
   for (unsigned int i = 0; i < count; ++i) {
     SEL sel = method_getName(methods[i]);
     Method existing = class_getInstanceMethod(base, sel);
@@ -389,8 +520,20 @@ bool InstallProxyMethods(Class base) {
     }
   }
   free(methods);
-  [installed addObject:base];
+  [installed addObject:key];
   return true;
+}
+
+bool InstallProxyMethods(Class base) {
+  return InstallMethods(base, XNMemberProxyTemplate.class);
+}
+
+// The host's own content view (an XNSharedWindowHost reports the shown
+// member's as its -contentView).
+NSView* HostContentView(NSWindow* host) {
+  return [host respondsToSelector:@selector(xn_realContentView)]
+             ? [(id<XNSharedWindowHost>)host xn_realContentView]
+             : host.contentView;
 }
 
 views::Widget* WidgetOf(NSWindow* window) {
@@ -402,27 +545,24 @@ views::Widget* WidgetOf(NSWindow* window) {
 
 namespace xenon {
 
-bool SharedWindowEnabled() {
-  return IsEnabled() && base::FeatureList::IsEnabled(kXenonSharedWindow);
-}
-
 NSView* SharedWindowAdopt(views::Widget* widget, NSWindow* host) {
   NSWindow* window = widget ? widget->GetNativeWindow().GetNativeNSWindow() : nil;
   DVLOG(1) << "XENON-SHARED adopt window=" << (window != nil) << " host=" << (host != nil)
              << " same=" << (window == host) << " class="
              << (window ? class_getName(object_getClass(window)) : "-")
              << " content=" << (window.contentView != nil)
-             << " frameView=" << (host.contentView.superview != nil);
+             << " frameView=" << (HostContentView(host).superview != nil);
   if (!window || !host || window == host || StateOf(window)) {
     return nil;
   }
   NSView* content = window.contentView;
-  NSView* frameView = host.contentView.superview;
+  NSView* frameView = HostContentView(host).superview;
   if (!content || !frameView) {
     return nil;
   }
   // -class is the real class even under KVO.
-  if (!InstallProxyMethods(window.class)) {
+  if (!InstallProxyMethods(window.class) ||
+      !InstallMethods(content.class, XNMemberContentTemplate.class)) {
     return nil;
   }
   XNMemberProxyState* s = [[XNMemberProxyState alloc] init];
@@ -434,11 +574,21 @@ NSView* SharedWindowAdopt(views::Widget* widget, NSWindow* host) {
   widget->SetNativeWindowProperty(views::NativeWidgetMacNSWindowHost::kMovedContentNSView,
                                   (__bridge void*)content);
   objc_setAssociatedObject(window, &kStateKey, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (window.visible) {
+    ++s->syncing;  // Never on screen from now on.
+    [window orderOut:nil];
+    --s->syncing;
+  }
   content.hidden = YES;
-  [frameView addSubview:content positioned:NSWindowAbove relativeTo:host.contentView];
+  [frameView addSubview:content positioned:NSWindowAbove relativeTo:HostContentView(host)];
   content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  content.frame = host.contentView.frame;
+  content.frame = HostContentView(host).frame;
   SharedWindowSyncFrame(window);
+  if (host.styleMask & NSWindowStyleMaskFullScreen) {
+    // Joins a fullscreen window: Chromium's fullscreen state follows.
+    SharedWindowForward(window, NSWindowWillEnterFullScreenNotification);
+    SharedWindowForward(window, NSWindowDidEnterFullScreenNotification);
+  }
   PokeVisibility(window);
   return content;
 }
@@ -469,21 +619,56 @@ void SharedWindowSetShown(NSWindow* proxy, BOOL shown) {
   }
   const BOOL was = s->shown;
   s->shown = shown;
+  s->visible = shown;
   s->hiddenByChromium = NO;
   if (s->content.superview && s->content.window == host) {
-    s->content.frame = host.contentView.frame;
+    s->content.frame = HostContentView(host).frame;
     s->content.hidden = !shown;
+  }
+  if (shown) {
+    NSString* title = proxy.title;
+    if (title.length) {
+      host.title = title;
+    }
   }
   PokeVisibility(proxy);
   if (host.keyWindow && was != shown) {
     // Key status follows the shown member: Chromium activates its widget
-    // (focus restore, last-active Browser).
+    // (focus restore, last-active Browser) or deactivates the hidden one.
     SendToDelegate(proxy, shown ? @selector(windowDidBecomeKey:) : @selector(windowDidResignKey:),
                    shown ? NSWindowDidBecomeKeyNotification : NSWindowDidResignKeyNotification);
   }
   if (host.mainWindow && was != shown) {
     SendToDelegate(proxy, shown ? @selector(windowDidBecomeMain:) : @selector(windowDidResignMain:),
                    shown ? NSWindowDidBecomeMainNotification : NSWindowDidResignMainNotification);
+  }
+}
+
+void SharedWindowSetVisible(NSWindow* proxy, BOOL visible) {
+  XNMemberProxyState* s = StateOf(proxy);
+  if (!s || !s->host || s->shown || s->visible == visible) {
+    return;
+  }
+  s->visible = visible;
+  s->hiddenByChromium = NO;
+  PokeVisibility(proxy);
+}
+
+void SharedWindowActivate(NSWindow* proxy) {
+  XNMemberProxyState* s = StateOf(proxy);
+  NSWindow* host = s ? s->host : nil;
+  if (!host || (s->shown && host.keyWindow)) {
+    return;  // Already active.
+  }
+  s->forceKey = YES;
+  SendToDelegate(proxy, @selector(windowDidBecomeKey:), NSWindowDidBecomeKeyNotification);
+  s->forceKey = NO;
+  SendToDelegate(proxy, @selector(windowDidResignKey:), NSWindowDidResignKeyNotification);
+}
+
+void SharedWindowPokeVisibility(NSWindow* proxy) {
+  if (LiveHost(proxy)) {
+    PokeVisibility(proxy);
   }
 }
 
@@ -509,11 +694,7 @@ void SharedWindowForward(NSWindow* proxy, NSNotificationName name) {
   if (!s || !s->host) {
     return;
   }
-  const BOOL keyish = [name isEqualToString:NSWindowDidBecomeKeyNotification] ||
-                      [name isEqualToString:NSWindowDidResignKeyNotification] ||
-                      [name isEqualToString:NSWindowDidBecomeMainNotification] ||
-                      [name isEqualToString:NSWindowDidResignMainNotification];
-  if (keyish && !s->shown) {
+  if (IsKeyish(name) && !s->shown) {
     return;  // Only the shown member is ever key.
   }
   // NSWindowDidBecomeKeyNotification -> -windowDidBecomeKey:
@@ -547,8 +728,12 @@ void SharedWindowRelease(NSWindow* proxy) {
   }
 }
 
-void SharedWindowSetOrderRequestHandler(void (^handler)(NSWindow*, BOOL)) {
+void SharedWindowSetOrderRequestHandler(void (^handler)(NSWindow*, BOOL, BOOL)) {
   g_order_handler = [handler copy];
+}
+
+void SharedWindowSetCloseHandler(void (^handler)(NSWindow*)) {
+  g_close_handler = [handler copy];
 }
 
 }  // namespace xenon

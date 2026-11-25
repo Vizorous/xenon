@@ -693,6 +693,26 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   if (hidden) {
     [self dismissCommandBar];
   }
+  // Only the shown Space's controller is in the window's responder chain:
+  // nil-targeted Xenon menu actions (gear menu) and their validation reach
+  // it, never a hidden Space's.
+  if (_attached && _root) {
+    NSWindow* window = self.window;
+    NSResponder* before = nil;
+    for (NSResponder* r = window; r; r = r.nextResponder) {
+      if (r.nextResponder == self) {
+        before = r;
+        break;
+      }
+    }
+    if (hidden && before) {
+      before.nextResponder = self.nextResponder;
+      self.nextResponder = nil;
+    } else if (!hidden && !before && window) {
+      self.nextResponder = window.nextResponder;
+      window.nextResponder = self;
+    }
+  }
 }
 
 - (NSEdgeInsets)webContentsInsets {
@@ -913,7 +933,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   }
   self.nextResponder = nil;
   _savedNextResponder = nil;
-  [self setStandardWindowButtonsHidden:NO];
+  if (!_chromiumContent) {
+    // Its own window (a private one). A Space's window is Xenon's host, whose
+    // titlebar buttons stay hidden.
+    [self setStandardWindowButtonsHidden:NO];
+  }
   ((XNChromeHostView*)_root).onLayout = nil;
   [_root removeFromSuperview];
   _root = nil;

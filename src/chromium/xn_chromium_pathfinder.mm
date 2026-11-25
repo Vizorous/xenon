@@ -44,7 +44,7 @@
 #include "url/gurl.h"
 #include "url/origin.h"
 
-#import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_group.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_window_host.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
@@ -213,6 +213,13 @@ void CloseTab(content::WebContents* contents) {
     return;  // Only the tab the user is looking at is worth a popup.
   }
   xenon::XenonWindow* xw = xenon::XenonWindow::FromBrowser(b);
+  // One window for every Space: a route already switching the window to
+  // another Space (Auto) shows its toast there, where the user looks.
+  if (XNWindowHost* host = [XNWindowHost hostOfBrowser:b]) {
+    if (xenon::XenonWindow* target = [host windowForSpace:host.targetSpaceID]) {
+      xw = target;
+    }
+  }
   if (xw && xw->controller()) {
     [xw->controller() showPathfinderSuggestion:suggestion];
   }
@@ -233,7 +240,7 @@ void CloseTab(content::WebContents* contents) {
   if (content::WebContents* source = original.get()) {
     BrowserWindowInterface* b = xenon::BrowserOf(source);
     xenon::XenonWindow* xw = b ? xenon::XenonWindow::FromBrowser(b) : nullptr;
-    XNSpaceGroup* group = xw ? [XNSpaceGroup groupOfModel:xw->model()] : nil;
+    XNWindowHost* group = xw ? [XNWindowHost hostOfModel:xw->model()] : nil;
     XNStoredSpace* space = [XNSpaceRegistry.shared spaceForProfileDir:profile.identifier];
     if (group && space && [group isSpaceReady:space.identifier]) {
       content::WebContents* opened = [group openURL:gurl inSpace:space.identifier];

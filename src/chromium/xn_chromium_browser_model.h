@@ -92,7 +92,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command);
 // the browser window goes away.
 - (void)shutdown;
 
-#pragma mark Spaces are profiles (xn_space_group.h, xn_space_registry.h)
+#pragma mark Spaces are profiles (xn_window_host.h, xn_space_registry.h)
 // The registry id of the Space this window's profile backs; 0 in private
 // windows (no registry, one fixed space).
 @property(nonatomic, readonly) NSInteger ownSpaceID;

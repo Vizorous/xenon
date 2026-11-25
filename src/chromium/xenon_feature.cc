@@ -6,7 +6,10 @@
 namespace xenon {
 
 BASE_FEATURE(kXenonUI, base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kXenonSharedWindow, base::FEATURE_DISABLED_BY_DEFAULT);
+
+namespace {
+SharedWindowResolver g_shared_window_resolver = nullptr;
+}  // namespace
 
 bool IsEnabled() {
   return base::FeatureList::IsEnabled(kXenonUI);
@@ -18,6 +21,14 @@ bool OwnsNormalWindowSessions() {
 
 bool SuppressesProfilePicker() {
   return IsEnabled();
+}
+
+BrowserWindowInterface* BrowserForSharedWindow(const gfx::NativeWindow& window) {
+  return g_shared_window_resolver ? g_shared_window_resolver(window) : nullptr;
+}
+
+void SetSharedWindowResolver(SharedWindowResolver resolver) {
+  g_shared_window_resolver = resolver;
 }
 
 }  // namespace xenon

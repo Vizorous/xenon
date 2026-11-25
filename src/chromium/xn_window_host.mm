@@ -1,0 +1,1318 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_window_host.h"
+
+#include <objc/message.h>
+
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "base/callback_list.h"
+#include "base/functional/bind.h"
+#include "base/logging.h"
+#include "base/memory/raw_ptr.h"
+#include "base/no_destructor.h"
+#include "base/location.h"
+#include "base/scoped_observation.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/values.h"
+#include "chrome/browser/browser_process.h"
+#include "chrome/browser/lifetime/application_lifetime_desktop.h"
+#include "chrome/browser/lifetime/browser_shutdown.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profiles_state.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/common/pref_names.h"
+#include "chrome/common/webui_url_constants.h"
+#include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
+#include "content/public/browser/web_contents.h"
+#include "ui/base/base_window.h"
+#import "ui/base/cocoa/command_dispatcher.h"
+#include "ui/compositor/compositor.h"
+#include "ui/compositor/compositor_observer.h"
+#include "ui/gfx/mac/coordinate_conversion.h"
+#include "ui/gfx/native_ui_types.h"
+#include "ui/views/widget/widget.h"
+#include "url/gurl.h"
+
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
+
+namespace {
+
+// Longest wait for the incoming member's first frame before the views swap.
+constexpr double kFrameWaitSeconds = 0.15;
+// Give up waiting for a Space's member after this long.
+constexpr double kSwitchTimeoutSeconds = 20;
+// A close the user asked for that leaves members behind (a beforeunload
+// dialog said stay) is over after this long.
+constexpr double kCloseSettleSeconds = 3;
+
+struct Member {
+  raw_ptr<BrowserWindowInterface> browser = nullptr;
+  raw_ptr<xenon::XenonWindow> window = nullptr;
+  __weak NSWindow* proxy = nil;
+  bool shown_once = false;
+};
+
+NSMutableArray<XNWindowHost*>* Hosts() {
+  static NSMutableArray<XNWindowHost*>* hosts = [NSMutableArray array];
+  return hosts;
+}
+
+// Browsers headed for a host until their Xenon window attaches: browser ->
+// (host, Space id; 0 = the Space of its profile).
+std::map<BrowserWindowInterface*, std::pair<__weak XNWindowHost*, NSInteger>>&
+PendingBrowsers() {
+  static base::NoDestructor<
+      std::map<BrowserWindowInterface*, std::pair<__weak XNWindowHost*, NSInteger>>>
+      pending;
+  return *pending;
+}
+
+// The member being created right now: its Xenon window may attach while its
+// browser is still being built (the first layout), before the browser is
+// known.
+struct Creating {
+  __weak XNWindowHost* host = nil;
+  NSInteger space = 0;
+  raw_ptr<Profile> profile = nullptr;
+};
+Creating& CurrentCreation() {
+  static base::NoDestructor<Creating> creating;
+  return *creating;
+}
+
+bool Quitting() {
+  return browser_shutdown::IsTryingToQuit() ||
+         browser_shutdown::HasShutdownStarted();
+}
+
+// The member's own NSWindow (its proxy once adopted).
+NSWindow* MemberNSWindow(xenon::XenonWindow* window) {
+  views::View* view = window ? window->browser_view() : nullptr;
+  views::Widget* widget = view ? view->GetWidget() : nullptr;
+  return widget ? widget->GetNativeWindow().GetNativeNSWindow() : nil;
+}
+
+ui::Compositor* CompositorOf(xenon::XenonWindow* window) {
+  views::View* view = window ? window->browser_view() : nullptr;
+  views::Widget* widget = view ? view->GetWidget() : nullptr;
+  return widget ? widget->GetCompositor() : nullptr;
+}
+
+// Calls |done| once after the compositor's next frame.
+class FrameWaiter : public ui::CompositorObserver {
+ public:
+  FrameWaiter(ui::Compositor* compositor, base::OnceClosure done)
+      : done_(std::move(done)) {
+    observation_.Observe(compositor);
+  }
+  ~FrameWaiter() override = default;
+
+  void OnCompositingAckDeprecated(ui::Compositor* compositor) override { Fire(); }
+  void OnDidPresentCompositorFrame(ui::Compositor* compositor,
+                                   uint32_t frame_token,
+                                   const gfx::PresentationFeedback& feedback) override {
+    Fire();
+  }
+  void OnCompositingShuttingDown(ui::Compositor* compositor) override {
+    observation_.Reset();
+    Fire();
+  }
+
+ private:
+  void Fire() {
+    if (done_) {
+      // Never from inside the compositor's notification.
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+                                                               std::move(done_));
+    }
+  }
+  base::OnceClosure done_;
+  base::ScopedObservation<ui::Compositor, ui::CompositorObserver> observation_{this};
+};
+
+}  // namespace
+
+@interface XNWindowHost ()
+- (instancetype)initWithFrame:(NSRect)frame NS_DESIGNATED_INITIALIZER;
+- (nullable NSWindow*)shownProxy;
++ (void)rememberShownProfiles;
++ (nullable XNWindowHost*)hostOfProxy:(NSWindow*)proxy sid:(NSInteger*)sid;
+- (void)orderRequest:(NSInteger)sid show:(BOOL)show key:(BOOL)key;
+- (void)memberGone:(NSInteger)gone;
+@end
+
+#pragma mark - Host window
+
+@interface XNHostWindow ()
+- (NSEvent*)xn_event:(NSEvent*)event forWindow:(NSWindow*)window;
+- (NSWindow*)xn_proxy;
+@end
+
+// The host's own content view, below every Space's views. Chromium judges
+// every mouse event in a page by [window.contentView hitTest:]
+// (RenderWidgetHostViewCocoa -shouldIgnoreMouseEvent:): this answers with the
+// shown Space's content view's hit test (its page, or Xenon's pointer shield
+// over the sidebar). AppKit reaches it only where no Space's view is hit.
+@interface XNHostContentView : NSView
+@property(nonatomic, weak) XNHostWindow* hostWindow;
+@end
+
+@implementation XNHostContentView
+- (NSView*)hitTest:(NSPoint)point {
+  NSWindow* proxy = [_hostWindow xn_proxy];
+  NSView* shown = proxy ? xenon::SharedWindowContentOf(proxy) : nil;
+  if (shown && !shown.hidden && shown.superview == self.superview) {
+    return [shown hitTest:point];
+  }
+  return [super hitTest:point];
+}
+@end
+
+@implementation XNHostWindow
+
+@synthesize owner = _owner;
+@synthesize activationIndependence = _activationIndependence;
+
+- (NSWindow*)xn_proxy {
+  return _owner.shownProxy;
+}
+
+- (BOOL)canBecomeKeyWindow {
+  return YES;
+}
+
+- (NSView*)xn_realContentView {
+  return [super contentView];
+}
+
+- (BOOL)canBecomeMainWindow {
+  return YES;
+}
+
+// Option-key equivalents (extensions) and redispatched key events, as
+// Chromium's own browser window does, for the shown member.
+- (void)sendEvent:(NSEvent*)event {
+  NSWindow* proxy = self.xn_proxy;
+  if ([proxy respondsToSelector:@selector(commandDispatcher)]) {
+    CommandDispatcher* dispatcher =
+        [(NSWindow<CommandDispatchingWindow>*)proxy commandDispatcher];
+    const BOOL key = event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp;
+    NSEvent* forProxy =
+        key && event.window != proxy ? [self xn_event:event forWindow:proxy] : event;
+    if ([dispatcher preSendEvent:forProxy ?: event]) {
+      return;
+    }
+  }
+  [super sendEvent:event];
+}
+
+// Key equivalents run through the shown member's CommandDispatcher (browser
+// shortcuts before / after the page); its view walk comes back here.
+- (BOOL)performKeyEquivalent:(NSEvent*)event {
+  NSWindow* proxy = self.xn_proxy;
+  if (proxy && event.type == NSEventTypeKeyDown) {
+    // Chromium resolves the event's window to a widget (its focus manager's
+    // accelerators, extension shortcuts): the shown Space's.
+    NSEvent* forProxy = event.window == proxy ? event : [self xn_event:event forWindow:proxy];
+    return [proxy performKeyEquivalent:forProxy ?: event];
+  }
+  return [super performKeyEquivalent:event];
+}
+
+- (NSEvent*)xn_event:(NSEvent*)event forWindow:(NSWindow*)window {
+  return [NSEvent keyEventWithType:event.type
+                          location:event.locationInWindow
+                     modifierFlags:event.modifierFlags
+                         timestamp:event.timestamp
+                      windowNumber:window.windowNumber
+                           context:nil
+                        characters:event.characters
+       charactersIgnoringModifiers:event.charactersIgnoringModifiers
+                         isARepeat:event.ARepeat
+                           keyCode:event.keyCode];
+}
+
+- (BOOL)xn_viewsPerformKeyEquivalent:(NSEvent*)event {
+  return [super performKeyEquivalent:event];
+}
+
+// Main menu items (nil-targeted -commandDispatch:) and their validation.
+- (void)commandDispatch:(id)sender {
+  NSWindow* proxy = self.xn_proxy;
+  if ([proxy respondsToSelector:@selector(commandDispatch:)]) {
+    [(NSWindow<CommandDispatchingWindow>*)proxy commandDispatch:sender];
+  }
+}
+
+- (void)commandDispatchUsingKeyModifiers:(id)sender {
+  NSWindow* proxy = self.xn_proxy;
+  if ([proxy respondsToSelector:@selector(commandDispatchUsingKeyModifiers:)]) {
+    [(NSWindow<CommandDispatchingWindow>*)proxy commandDispatchUsingKeyModifiers:sender];
+  }
+}
+
+- (BOOL)validateUserInterfaceItem:(id<NSValidatedUserInterfaceItem>)item {
+  const SEL action = item.action;
+  if (action == @selector(commandDispatch:) ||
+      action == @selector(commandDispatchUsingKeyModifiers:)) {
+    NSWindow* proxy = self.xn_proxy;
+    return proxy ? [proxy validateUserInterfaceItem:item] : NO;
+  }
+  return [super validateUserInterfaceItem:item];
+}
+
+// Close Window (menu, Xenon's close button): every Space of the window.
+- (void)performClose:(id)sender {
+  XNWindowHost* owner = _owner;
+  if (owner) {
+    [owner closeWindow];
+  } else {
+    [super performClose:sender];
+  }
+}
+
+- (BOOL)isRestorable {
+  return NO;
+}
+
+@end
+
+#pragma mark - Host
+
+namespace {
+
+// BrowserCollection::FindBrowserWithWindow() hook: the host window stands for
+// its shown Space.
+BrowserWindowInterface* ResolveSharedWindow(const gfx::NativeWindow& native) {
+  NSWindow* window = native.GetNativeNSWindow();
+  if (![window isKindOfClass:XNHostWindow.class]) {
+    return nullptr;
+  }
+  XNWindowHost* host = ((XNHostWindow*)window).owner;
+  xenon::XenonWindow* shown = host.shownWindow;
+  return shown ? shown->browser() : nullptr;
+}
+
+void InstallOnce() {
+  static bool installed = false;
+  if (installed) {
+    return;
+  }
+  installed = true;
+  xenon::SetSharedWindowResolver(&ResolveSharedWindow);
+  xenon::SharedWindowSetOrderRequestHandler(^(NSWindow* proxy, BOOL show, BOOL key) {
+    NSInteger sid = 0;
+    XNWindowHost* host = [XNWindowHost hostOfProxy:proxy sid:&sid];
+    DVLOG(1) << "XENON-HOST order request space=" << sid << " show=" << show
+             << " key=" << key;
+    [host orderRequest:sid show:show key:key];
+  });
+  xenon::SharedWindowSetCloseHandler(^(NSWindow* proxy) {
+    NSInteger sid = 0;
+    XNWindowHost* host = [XNWindowHost hostOfProxy:proxy sid:&sid];
+    [host memberGone:sid];
+  });
+  // Quitting: Chromium reopens every profile that had a browser (hidden
+  // members included) when "Continue where you left off" is on. Only the
+  // shown Spaces are recorded; ProfileManager stops updating the list once
+  // closing all browsers started.
+  static base::NoDestructor<base::CallbackListSubscription> subscription(
+      chrome::AddClosingAllBrowsersCallback(base::BindRepeating([](bool closing) {
+        if (closing) {
+          [XNWindowHost rememberShownProfiles];
+        }
+      })));
+}
+
+}  // namespace
+
+@implementation XNWindowHost {
+  XNHostWindow* _hostWindow;
+  std::map<NSInteger, Member> _members;
+  std::set<NSInteger> _creating;
+  NSInteger _shown;
+  NSInteger _wanted;
+  NSDate* _wantedSince;
+  BOOL _pumpScheduled;
+  BOOL _swapping;
+  BOOL _closing;
+  NSMutableArray* _hostObservers;
+  // The swap in flight: its token and the incoming member's frame wait.
+  NSUInteger _swapToken;
+  NSInteger _incoming;  // The Space a swap in flight shows.
+  NSDate* _swapStarted;
+  std::unique_ptr<FrameWaiter> _frameWaiter;
+  double _lastSwapWait;
+  BOOL _lastSwapGotFrame;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super init])) {
+    InstallOnce();
+    const NSWindowStyleMask mask =
+        NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+        NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
+        NSWindowStyleMaskFullSizeContentView;
+    XNHostWindow* window = [[XNHostWindow alloc]
+        initWithContentRect:[NSWindow contentRectForFrameRect:frame styleMask:mask]
+                  styleMask:mask
+                    backing:NSBackingStoreBuffered
+                      defer:NO];
+    window.owner = self;
+    window.releasedWhenClosed = NO;
+    window.titlebarAppearsTransparent = YES;
+    window.titleVisibility = NSWindowTitleHidden;
+    window.backgroundColor = NSColor.clearColor;
+    window.opaque = NO;
+    window.hasShadow = YES;
+    window.minSize = NSMakeSize(820, 560);
+    window.tabbingMode = NSWindowTabbingModeDisallowed;
+    window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
+    window.animationBehavior = NSWindowAnimationBehaviorDocumentWindow;
+    window.restorable = NO;
+    window.title = @"Xenon";
+    XNHostContentView* content = [[XNHostContentView alloc] init];
+    content.hostWindow = window;
+    window.contentView = content;
+    [window setFrame:frame display:NO];
+    _hostWindow = window;
+    [Hosts() addObject:self];
+    [self observeHost];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(registryChanged:)
+                                               name:XNSpaceRegistryDidChangeNotification
+                                             object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(memberChanged:)
+                                               name:XNBrowserModelDidChangeNotification
+                                             object:nil];
+  }
+  return self;
+}
+
+- (instancetype)init {
+  return [self initWithFrame:NSMakeRect(0, 0, 1200, 800)];
+}
+
+#pragma mark Lookup
+
++ (NSArray<XNWindowHost*>*)allHosts {
+  return [Hosts() copy];
+}
+
++ (XNWindowHost*)hostOfWindow:(xenon::XenonWindow*)window sid:(NSInteger*)sid {
+  for (XNWindowHost* host in Hosts()) {
+    for (const auto& [space, member] : host->_members) {
+      if (member.window == window) {
+        if (sid) {
+          *sid = space;
+        }
+        return host;
+      }
+    }
+  }
+  return nil;
+}
+
++ (XNWindowHost*)hostOfModel:(XNChromiumBrowserModel*)model {
+  if (!model) {
+    return nil;
+  }
+  for (XNWindowHost* host in Hosts()) {
+    for (const auto& [sid, member] : host->_members) {
+      if (member.window && member.window->model() == model) {
+        return host;
+      }
+    }
+  }
+  return nil;
+}
+
++ (XNWindowHost*)hostOfBrowser:(BrowserWindowInterface*)browser {
+  for (XNWindowHost* host in Hosts()) {
+    for (const auto& [sid, member] : host->_members) {
+      if (member.browser == browser) {
+        return host;
+      }
+    }
+  }
+  return nil;
+}
+
++ (XNWindowHost*)hostOfProxy:(NSWindow*)proxy sid:(NSInteger*)sid {
+  for (XNWindowHost* host in Hosts()) {
+    for (const auto& [space, member] : host->_members) {
+      if (member.proxy && member.proxy == proxy) {
+        *sid = space;
+        return host;
+      }
+    }
+  }
+  return nil;
+}
+
++ (BrowserWindowInterface*)shownBrowserFor:(BrowserWindowInterface*)browser {
+  XNWindowHost* host = [self hostOfBrowser:browser];
+  if (!host || host->_closing || !host->_shown) {
+    return nullptr;
+  }
+  auto shown = host->_members.find(host->_shown);
+  if (shown == host->_members.end() || shown->second.browser == browser) {
+    return nullptr;
+  }
+  return shown->second.browser.get();
+}
+
+- (XNHostWindow*)hostWindow {
+  return _hostWindow;
+}
+
+- (NSWindow*)shownProxy {
+  auto it = _members.find(_shown);
+  return it == _members.end() ? nil : it->second.proxy;
+}
+
+- (NSInteger)shownSpaceID {
+  return _shown;
+}
+
+- (BOOL)swapping {
+  return _swapping;
+}
+
+- (double)lastSwapWait {
+  return _lastSwapWait;
+}
+
+- (BOOL)lastSwapGotFrame {
+  return _lastSwapGotFrame;
+}
+
+- (NSInteger)targetSpaceID {
+  if (_swapping && _incoming) {
+    return _incoming;
+  }
+  return _wanted ?: _shown;
+}
+
+- (xenon::XenonWindow*)windowForSpace:(NSInteger)spaceID {
+  auto it = _members.find(spaceID);
+  return it == _members.end() ? nullptr : it->second.window.get();
+}
+
+- (xenon::XenonWindow*)shownWindow {
+  auto it = _members.find(_shown);
+  return it == _members.end() ? nullptr : it->second.window.get();
+}
+
+- (NSArray<NSValue*>*)memberWindows {
+  NSMutableArray* out = [NSMutableArray array];
+  if (xenon::XenonWindow* shown = self.shownWindow) {
+    [out addObject:[NSValue valueWithPointer:shown]];
+  }
+  for (const auto& [sid, member] : _members) {
+    if (sid != _shown && member.window) {
+      [out addObject:[NSValue valueWithPointer:member.window.get()]];
+    }
+  }
+  return out;
+}
+
+- (XNChromiumBrowserModel*)modelForSpace:(NSInteger)spaceID {
+  auto it = _members.find(spaceID);
+  return it == _members.end() || !it->second.window ? nil
+                                                    : it->second.window->model();
+}
+
+- (NSWindow*)proxyForSpace:(NSInteger)spaceID {
+  auto it = _members.find(spaceID);
+  return it == _members.end() ? nil : it->second.proxy;
+}
+
+- (BOOL)isSpaceReady:(NSInteger)spaceID {
+  XNChromiumBrowserModel* model = [self modelForSpace:spaceID];
+  return model && model.readyForSpaces &&
+         xenon::SharedWindowHostOf(_members[spaceID].proxy) == _hostWindow;
+}
+
+#pragma mark Attach / detach
+
++ (NSWindow*)hostWindowForNewBrowser:(BrowserWindowInterface*)browser
+                           ownWindow:(NSWindow*)own {
+  if (!browser || !own || !xenon::IsEnabled()) {
+    return nil;
+  }
+  auto& pending = PendingBrowsers();
+  auto it = pending.find(browser);
+  XNWindowHost* host = nil;
+  if (it != pending.end()) {
+    host = it->second.first;
+  } else {
+    Creating& creating = CurrentCreation();
+    if (creating.host && creating.profile == browser->GetProfile()) {
+      host = creating.host;
+      pending[browser] = {creating.host, creating.space};
+    } else {
+      // A Browser Chromium made by itself (startup, Cmd+N, a tab dragged
+      // out, a link for a profile with no window): a new Xenon window.
+      XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+      if (!registry || ![registry spaceForProfile:browser->GetProfile()]) {
+        return nil;  // Incognito, guest, system profile.
+      }
+      host = [[XNWindowHost alloc] initWithFrame:own.frame];
+      pending[browser] = {host, 0};
+    }
+  }
+  DVLOG(1) << "XENON-HOST host for new browser: host=" << (host != nil);
+  return host && !host->_closing ? host->_hostWindow : nil;
+}
+
++ (void)attachWindow:(xenon::XenonWindow*)window {
+  XNChromiumBrowserModel* model = window->model();
+  auto& pending = PendingBrowsers();
+  auto it = pending.find(window->browser());
+  if (it == pending.end()) {
+    return;
+  }
+  XNWindowHost* host = it->second.first;
+  NSInteger sid = it->second.second;
+  pending.erase(it);
+  if (!host) {
+    return;
+  }
+  NSWindow* proxy = MemberNSWindow(window);
+  if (!model || model.privateWindow || model.ownSpaceID <= 0 ||
+      xenon::SharedWindowHostOf(proxy) != host->_hostWindow) {
+    LOG(ERROR) << "XENON-HOST a browser meant for a host could not join it";
+    [host dropIfEmpty];
+    return;
+  }
+  if (!sid) {
+    sid = model.ownSpaceID;
+  }
+  auto existing = host->_members.find(sid);
+  if (sid != model.ownSpaceID ||
+      (existing != host->_members.end() && existing->second.window)) {
+    LOG(ERROR) << "XENON-HOST a second Browser for Space " << sid;
+    return;
+  }
+  host->_members[sid] = Member{window->browser(), window, proxy, false};
+  DVLOG(1) << "XENON-HOST attach space=" << sid << " members=" << host->_members.size();
+  [host setMember:sid shown:NO];
+  [host memberChanged:nil];
+  if (proxy && xenon::SharedWindowIsProxy(proxy) && !host->_shown &&
+      host->_members.size() == 1) {
+    // The first member: the window comes on screen when Chromium shows it
+    // (an -orderRequest:), then every other Space gets its member.
+    __weak XNWindowHost* weak = host;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weak ensureMembers];
+    });
+  }
+  [host pump];
+}
+
++ (void)detachWindow:(xenon::XenonWindow*)window {
+  NSInteger gone = 0;
+  XNWindowHost* host = [self hostOfWindow:window sid:&gone];
+  if (!host) {
+    return;
+  }
+  [host memberGone:gone];
+}
+
+- (void)memberGone:(NSInteger)gone {
+  auto it = _members.find(gone);
+  if (it == _members.end()) {
+    return;
+  }
+  NSWindow* proxy = it->second.proxy;
+  if (xenon::SharedWindowIsProxy(proxy)) {
+    xenon::SharedWindowRelease(proxy);
+  }
+  const BOOL wasShown = gone == _shown;
+  _members.erase(it);
+  DVLOG(1) << "XENON-HOST member gone space=" << gone << " shown=" << wasShown
+           << " closing=" << _closing << " left=" << _members.size();
+  if (_members.empty()) {
+    [self teardown];
+    return;
+  }
+  if (_closing || Quitting()) {
+    if (wasShown) {
+      _shown = 0;
+      [_hostWindow orderOut:nil];  // The rest is closing too.
+    }
+    return;
+  }
+  if (wasShown) {
+    // Its Space was deleted or its last tab closed: the window stays and
+    // shows another Space.
+    _shown = 0;
+    if (_swapping) {
+      [self cancelSwap];
+    }
+    const NSInteger next = [self nextReadySpaceAfter:gone];
+    if (next) {
+      [self revealSpace:next];
+    } else {
+      for (const auto& [sid, member] : _members) {
+        _wanted = sid;
+        _wantedSince = [NSDate date];
+        break;
+      }
+    }
+  }
+  __weak XNWindowHost* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [weakSelf ensureMembers];
+    [weakSelf pump];
+  });
+}
+
+// The ready Space to show instead of |gone|: where the window was going,
+// else the next in the registry's order, else the one before.
+- (NSInteger)nextReadySpaceAfter:(NSInteger)gone {
+  // Where the window was going: a swap in flight, a wanted Space, the Space
+  // the shown sidebar slid to (Delete Space slides to a neighbour first).
+  const NSInteger displayed = [self modelForSpace:_shown].displayedSpaceID;
+  for (NSInteger sid : {_swapping ? _incoming : 0, _wanted, displayed}) {
+    if (sid && sid != gone && [self isSpaceReady:sid]) {
+      return sid;
+    }
+  }
+  NSArray<XNStoredSpace*>* spaces = XNSpaceRegistry.shared.spaces;
+  NSInteger index = -1;
+  for (NSUInteger i = 0; i < spaces.count; ++i) {
+    if (spaces[i].identifier == gone) {
+      index = (NSInteger)i;
+    }
+  }
+  NSInteger before = 0;
+  NSInteger after = 0;
+  for (NSInteger i = 0; i < (NSInteger)spaces.count; ++i) {
+    const NSInteger sid = spaces[i].identifier;
+    if (sid == gone || ![self isSpaceReady:sid]) {
+      continue;
+    }
+    if (index < 0 || i > index) {
+      after = after ?: sid;
+    } else {
+      before = sid;
+    }
+  }
+  if (after || before) {
+    return after ?: before;
+  }
+  for (const auto& [sid, member] : _members) {
+    if (sid != gone && [self isSpaceReady:sid]) {
+      return sid;
+    }
+  }
+  return 0;
+}
+
+- (void)dropIfEmpty {
+  if (_members.empty()) {
+    [self teardown];
+  }
+}
+
+- (void)teardown {
+  DVLOG(1) << "XENON-HOST teardown";
+  [self cancelSwap];
+  [self stopObservingHost];
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+  _closing = YES;
+  _shown = 0;
+  _hostWindow.owner = nil;
+  [_hostWindow orderOut:nil];
+  [_hostWindow close];
+  [Hosts() removeObjectIdenticalTo:self];
+}
+
+#pragma mark Members
+
+// Every Space gets its member (hidden), created from its profile.
+- (void)ensureMembers {
+  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+  if (!registry || _closing || Quitting() || _members.empty()) {
+    return;
+  }
+  for (XNStoredSpace* space in registry.spaces) {
+    const NSInteger sid = space.identifier;
+    if (_members.count(sid) || _creating.count(sid)) {
+      continue;
+    }
+    _creating.insert(sid);
+    __weak XNWindowHost* weakSelf = self;
+    [registry loadProfileForSpace:space
+                       completion:^(Profile* profile) {
+                         [weakSelf createMemberForSpace:sid profile:profile];
+                       }];
+  }
+}
+
+- (void)createMemberForSpace:(NSInteger)sid profile:(Profile*)profile {
+  _creating.erase(sid);
+  DVLOG(1) << "XENON-HOST create member space=" << sid << " profile=" << (profile != nullptr);
+  if (!profile || _closing || Quitting() || _members.count(sid) || _members.empty() ||
+      ![XNSpaceRegistry.shared spaceWithID:sid]) {
+    return;
+  }
+  BrowserWindowCreateParams params(profile, /*from_user_gesture=*/false);
+  params.initial_bounds = gfx::ScreenRectFromNSRect(_hostWindow.frame);
+  params.omit_from_session_restore = true;
+  params.should_trigger_session_restore = false;
+  Creating& creating = CurrentCreation();
+  creating.host = self;
+  creating.space = sid;
+  creating.profile = profile;
+  BrowserWindowInterface* browser = CreateBrowserWindow(std::move(params));
+  if (!browser) {
+    creating = Creating();
+    return;
+  }
+  if (!_members.count(sid)) {
+    PendingBrowsers()[browser] = {self, sid};
+  }
+  chrome::AddTabAt(browser, GURL(chrome::kChromeUINewTabURL), -1, true);
+  // The Xenon window attaches on the first layout; lay the member out now so
+  // it is ready to be shown.
+  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser)) {
+    if (views::Widget* widget = view->GetWidget()) {
+      view->InvalidateLayout();
+      widget->LayoutRootViewIfNecessary();
+    }
+  }
+  creating = Creating();
+}
+
+- (void)registryChanged:(NSNotification*)note {
+  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+  if (_closing || !registry) {
+    return;
+  }
+  // A deleted Space: leave it first if it is shown, then close its member.
+  std::vector<NSInteger> doomed;
+  for (const auto& [sid, member] : _members) {
+    if (![registry spaceWithID:sid]) {
+      doomed.push_back(sid);
+    }
+  }
+  for (NSInteger sid : doomed) {
+    if (sid == _shown) {
+      const NSInteger next = [self nextReadySpaceAfter:sid];
+      if (!next || ![self showSpaceNow:next]) {
+        continue;  // Nothing to show instead (never the last Space).
+      }
+    }
+    auto it = _members.find(sid);
+    BrowserWindowInterface* browser = it->second.browser;
+    NSWindow* proxy = it->second.proxy;
+    _members.erase(it);
+    if (xenon::SharedWindowIsProxy(proxy)) {
+      xenon::SharedWindowRelease(proxy);
+    }
+    if (browser && browser->GetWindow()) {
+      browser->GetWindow()->Close();
+    }
+  }
+  [self ensureMembers];
+  [self memberChanged:nil];
+}
+
+// A member's rows changed: the shown member may be displaying them (the
+// neighbour page of a swipe, a Space it is switching to).
+- (void)memberChanged:(NSNotification*)note {
+  XNChromiumBrowserModel* changed = note.object;
+  if (note && ![changed isKindOfClass:XNChromiumBrowserModel.class]) {
+    return;
+  }
+  XNChromiumBrowserModel* shown = [self modelForSpace:_shown];
+  if (!shown || changed == shown) {
+    return;
+  }
+  if (note) {
+    BOOL mine = NO;
+    for (const auto& [sid, member] : _members) {
+      mine |= member.window && member.window->model() == changed;
+    }
+    if (!mine) {
+      return;
+    }
+  }
+  [shown groupMemberChanged];
+}
+
+// Shows or hides one member inside the window: its views (Chromium's content
+// view and its Xenon chrome) and what Chromium is told (visible, key).
+- (void)setMember:(NSInteger)sid shown:(BOOL)shown {
+  auto it = _members.find(sid);
+  if (it == _members.end() || !it->second.window) {
+    return;
+  }
+  NSWindow* proxy = it->second.proxy;
+  if (!shown) {
+    it->second.window->controller().memberHidden = YES;
+  }
+  if (xenon::SharedWindowIsProxy(proxy)) {
+    xenon::SharedWindowSyncFrame(proxy);
+    xenon::SharedWindowSetShown(proxy, shown);
+  }
+  if (shown) {
+    it->second.window->controller().memberHidden = NO;
+  }
+}
+
+#pragma mark Showing the window
+
+// Chromium asked a member's proxy to come on screen (Show(), Activate(), a
+// link from another app) or to go (Hide()). Called from inside Chromium.
+- (void)orderRequest:(NSInteger)sid show:(BOOL)show key:(BOOL)key {
+  if (!sid || _closing || Quitting() || !show) {
+    return;  // Hide(): the member is closing; the host decides what shows.
+  }
+  if (!_shown) {
+    // The first show: this Space is the window's, the window comes on screen.
+    [self orderHostFront:key];
+    [self revealSpace:sid];
+    return;
+  }
+  __weak XNWindowHost* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    XNWindowHost* me = weakSelf;
+    if (!me || me->_closing) {
+      return;
+    }
+    if (sid != me->_shown && me->_members.count(sid)) {
+      [me adoptShownSpace:sid];
+    }
+    [me orderHostFront:key];
+  });
+}
+
+- (void)orderHostFront:(BOOL)key {
+  NSWindow* window = _hostWindow;
+  if (window.miniaturized) {
+    [window deminiaturize:nil];
+  }
+  const BOOL wasVisible = window.visible;
+  if (key) {
+    // As Chromium does for its own windows: key within the app (menus,
+    // nil-targeted actions); this never activates the app.
+    [window makeKeyAndOrderFront:nil];
+  } else if (!wasVisible) {
+    [window orderWindow:NSWindowAbove relativeTo:0];
+  }
+  if (!wasVisible) {
+    [self pokeMembers];
+  }
+}
+
+- (void)pokeMembers {
+  for (const auto& [sid, member] : _members) {
+    if (xenon::SharedWindowIsProxy(member.proxy)) {
+      xenon::SharedWindowSyncFrame(member.proxy);
+      xenon::SharedWindowPokeVisibility(member.proxy);
+    }
+  }
+}
+
+#pragma mark Switching
+
+- (void)showSpace:(NSInteger)spaceID {
+  DVLOG(1) << "XENON-HOST showSpace " << spaceID << " shown=" << _shown;
+  if (spaceID <= 0 || spaceID == _shown) {
+    _wanted = 0;
+    return;
+  }
+  _wanted = spaceID;
+  _wantedSince = [NSDate date];
+  [self ensureMembers];
+  [self pump];
+}
+
+- (BOOL)showSpaceNow:(NSInteger)spaceID {
+  if (spaceID == _shown && !_swapping) {
+    return YES;
+  }
+  if (![self isSpaceReady:spaceID]) {
+    return NO;
+  }
+  _wanted = 0;
+  if (_swapping) {
+    [self cancelSwap];
+  }
+  [self revealSpace:spaceID];
+  return YES;
+}
+
+- (void)pump {
+  if (!_wanted || _wanted == _shown || _closing) {
+    _wanted = 0;
+    return;
+  }
+  if (![XNSpaceRegistry.shared spaceWithID:_wanted] ||
+      -_wantedSince.timeIntervalSinceNow > kSwitchTimeoutSeconds) {
+    // Gone, or its member never came: the shown member shows its own Space.
+    _wanted = 0;
+    [[self modelForSpace:_shown] spaceShown];
+    return;
+  }
+  // A held mouse button: a tab drag may be dwelling at the sidebar's edge or
+  // a swipe may still be tracking; the window must not change under it.
+  if (![self isSpaceReady:_wanted] || NSEvent.pressedMouseButtons != 0 || _swapping) {
+    if (!_pumpScheduled) {
+      _pumpScheduled = YES;
+      __weak XNWindowHost* weakSelf = self;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC),
+                     dispatch_get_main_queue(), ^{
+                       XNWindowHost* me = weakSelf;
+                       if (me) {
+                         me->_pumpScheduled = NO;
+                         [me pump];
+                       }
+                     });
+    }
+    return;
+  }
+  const NSInteger target = _wanted;
+  _wanted = 0;
+  [self swapTo:target];
+}
+
+// The swap: the incoming member's page starts drawing (still hidden), the
+// views swap once it has a frame.
+- (void)swapTo:(NSInteger)sid {
+  auto it = _members.find(sid);
+  if (it == _members.end() || !it->second.window || sid == _shown) {
+    return;
+  }
+  NSWindow* window = _hostWindow;
+  if (!_shown || !window.visible || window.miniaturized) {
+    [self revealSpace:sid];
+    return;
+  }
+  DVLOG(1) << "XENON-HOST swap to " << sid << " from " << _shown;
+  _swapping = YES;
+  _incoming = sid;
+  _swapStarted = [NSDate date];
+  const NSUInteger token = ++_swapToken;
+  Member& incoming = it->second;
+  [incoming.window->model() spaceShown];
+  [incoming.window->controller() flushPendingReload];
+  xenon::SharedWindowSyncFrame(incoming.proxy);
+  xenon::SharedWindowSetVisible(incoming.proxy, YES);
+  __weak XNWindowHost* weakSelf = self;
+  if (ui::Compositor* compositor = CompositorOf(incoming.window)) {
+    _frameWaiter = std::make_unique<FrameWaiter>(
+        compositor, base::BindOnce(^{
+          [weakSelf finishSwap:token to:sid gotFrame:YES];
+        }));
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                               (int64_t)(kFrameWaitSeconds * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{
+                   [weakSelf finishSwap:token to:sid gotFrame:NO];
+                 });
+}
+
+- (void)finishSwap:(NSUInteger)token to:(NSInteger)sid gotFrame:(BOOL)gotFrame {
+  if (token != _swapToken || !_swapping) {
+    return;
+  }
+  _lastSwapWait = -_swapStarted.timeIntervalSinceNow;
+  _lastSwapGotFrame = gotFrame;
+  _frameWaiter.reset();
+  if (!_members.count(sid)) {
+    [self cancelSwap];
+    return;
+  }
+  [self revealSpace:sid];
+}
+
+- (void)cancelSwap {
+  ++_swapToken;
+  _frameWaiter.reset();
+  _swapping = NO;
+  // A member made visible for a swap that did not happen is hidden again.
+  for (const auto& [sid, member] : _members) {
+    if (sid != _shown && xenon::SharedWindowIsProxy(member.proxy) &&
+        !xenon::SharedWindowIsShown(member.proxy)) {
+      xenon::SharedWindowSetVisible(member.proxy, NO);
+    }
+  }
+}
+
+// Shows Space |sid| now in one run-loop turn: the outgoing member's views and
+// Chromium state go hidden, the incoming one's shown; key status, focus and
+// the last-active Browser follow.
+- (void)revealSpace:(NSInteger)sid {
+  auto it = _members.find(sid);
+  if (it == _members.end() || !it->second.window) {
+    return;
+  }
+  ++_swapToken;
+  _frameWaiter.reset();
+  const NSInteger from = _shown == sid ? 0 : _shown;
+  _shown = sid;
+  _swapping = NO;
+  Member& incoming = it->second;
+  incoming.shown_once = true;
+  XNChromiumBrowserModel* oldModel = from ? [self modelForSpace:from] : nil;
+  XNChromiumBrowserModel* newModel = incoming.window->model();
+  DVLOG(1) << "XENON-HOST reveal " << sid << " from " << from;
+  [newModel spaceShown];
+  [incoming.window->controller() flushPendingReload];
+  if (incoming.browser) {
+    // The shown Space is the one in use: a link from another app, a new
+    // window and the next launch go to its profile (as Chromium does for the
+    // last activated window).
+    Profile* profile = incoming.browser->GetProfile();
+    profiles::SetLastUsedProfile(profile->GetBaseName());
+    // The app's menus (history, bookmarks, Tab menu) and links from other
+    // apps follow AppController's last profile, normally set when a browser
+    // window becomes main; the window stays main across a switch. (Runtime
+    // lookup: //chrome/browser depends on this target.)
+    Class app = NSClassFromString(@"AppController");
+    const SEL shared = NSSelectorFromString(@"sharedController");
+    const SEL setLast = NSSelectorFromString(@"setLastProfile:");
+    id controller = [app respondsToSelector:shared]
+                        ? reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)(app, shared)
+                        : nil;
+    if ([controller respondsToSelector:setLast] && !Quitting()) {
+      reinterpret_cast<void (*)(id, SEL, Profile*)>(objc_msgSend)(controller, setLast, profile);
+    }
+  }
+  // Hide first (Chromium deactivates it), then show (activates): both in
+  // this run-loop turn, so one commit shows the change.
+  if (from) {
+    [self setMember:from shown:NO];
+  }
+  [self setMember:sid shown:YES];
+  [oldModel spaceHidden];
+  // Hidden members that were made visible for a cancelled swap.
+  for (const auto& [space, member] : _members) {
+    if (space != sid && xenon::SharedWindowIsProxy(member.proxy) &&
+        !xenon::SharedWindowIsShown(member.proxy)) {
+      xenon::SharedWindowSetVisible(member.proxy, NO);
+    }
+  }
+  if (_hostWindow.keyWindow) {
+    // The page takes the focus (as Arc), unless the Space shows no page.
+    content::WebContents* contents =
+        incoming.browser ? incoming.browser->GetTabStripModel()->GetActiveWebContents()
+                         : nullptr;
+    if (contents && !incoming.window->controller().commandBar) {
+      contents->Focus();
+    }
+  } else {
+    // The app is not active: Chromium still treats the shown Space as the
+    // last active one (menus, links from other apps, last-used profile).
+    // Not from inside Chromium's own Show().
+    __weak XNWindowHost* weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      XNWindowHost* me = weakSelf;
+      if (me && me->_shown == sid && !me->_hostWindow.keyWindow) {
+        NSWindow* proxy = [me proxyForSpace:sid];
+        if (xenon::SharedWindowIsProxy(proxy)) {
+          xenon::SharedWindowActivate(proxy);
+        }
+      }
+    });
+  }
+  [self pump];
+}
+
+// Chromium put a hidden member on screen: it becomes the shown one.
+- (void)adoptShownSpace:(NSInteger)sid {
+  DVLOG(1) << "XENON-HOST adopt shown " << sid << " was " << _shown;
+  [[self modelForSpace:_shown] displaySpace:sid];
+  [self showSpace:sid];
+}
+
+- (content::WebContents*)openURL:(const GURL&)url inSpace:(NSInteger)spaceID {
+  XNChromiumBrowserModel* model = [self modelForSpace:spaceID];
+  if (!model || ![self isSpaceReady:spaceID]) {
+    return nullptr;
+  }
+  content::WebContents* contents = [model openURLInOwnSpace:url];
+  if (spaceID != _shown) {
+    [[self modelForSpace:_shown] displaySpace:spaceID];
+    [self showSpace:spaceID];
+  }
+  return contents;
+}
+
+#pragma mark Host notifications
+
+// Host geometry, key status and fullscreen are mirrored to every proxy, so
+// each member's BrowserWindow reports the host's bounds / state, hidden ones
+// included.
+- (void)observeHost {
+  if (_hostObservers) {
+    return;
+  }
+  _hostObservers = [NSMutableArray array];
+  __weak XNWindowHost* weakSelf = self;
+  NSArray<NSNotificationName>* geometry = @[
+    NSWindowDidResizeNotification, NSWindowDidMoveNotification,
+    NSWindowDidEndLiveResizeNotification
+  ];
+  NSArray<NSNotificationName>* forwarded = @[
+    NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
+    NSWindowDidBecomeMainNotification, NSWindowDidResignMainNotification,
+    NSWindowWillEnterFullScreenNotification, NSWindowDidEnterFullScreenNotification,
+    NSWindowWillExitFullScreenNotification, NSWindowDidExitFullScreenNotification,
+    NSWindowDidChangeScreenNotification, NSWindowDidChangeBackingPropertiesNotification,
+    NSWindowDidChangeOcclusionStateNotification, NSWindowDidMiniaturizeNotification,
+    NSWindowDidDeminiaturizeNotification
+  ];
+  for (NSNotificationName name in [geometry arrayByAddingObjectsFromArray:forwarded]) {
+    const BOOL forward = [forwarded containsObject:name];
+    [_hostObservers addObject:[NSNotificationCenter.defaultCenter
+                                  addObserverForName:name
+                                              object:_hostWindow
+                                               queue:nil
+                                          usingBlock:^(NSNotification* note) {
+                                            [weakSelf hostNotified:name forward:forward];
+                                          }]];
+  }
+}
+
+- (void)hostNotified:(NSNotificationName)name forward:(BOOL)forward {
+  for (const auto& [sid, member] : _members) {
+    NSWindow* proxy = member.proxy;
+    if (!xenon::SharedWindowIsProxy(proxy)) {
+      continue;
+    }
+    if (forward) {
+      xenon::SharedWindowForward(proxy, name);
+    }
+    xenon::SharedWindowSyncFrame(proxy);
+  }
+  if ([name isEqualToString:NSWindowDidMiniaturizeNotification] ||
+      [name isEqualToString:NSWindowDidDeminiaturizeNotification]) {
+    [self pokeMembers];
+  }
+}
+
+- (void)stopObservingHost {
+  for (id token in _hostObservers) {
+    [NSNotificationCenter.defaultCenter removeObserver:token];
+  }
+  _hostObservers = nil;
+}
+
+#pragma mark Close and quit
+
+- (void)closeWindow {
+  if (_closing) {
+    return;
+  }
+  DVLOG(1) << "XENON-HOST close window, members=" << _members.size();
+  _closing = YES;
+  _wanted = 0;
+  [self cancelSwap];
+  // Hidden members first, the shown one last (it stays on screen until the
+  // others are gone, so a beforeunload dialog has somewhere to show).
+  std::vector<BrowserWindowInterface*> browsers;
+  BrowserWindowInterface* shown = nullptr;
+  for (const auto& [sid, member] : _members) {
+    if (!member.browser) {
+      continue;
+    }
+    if (sid == _shown) {
+      shown = member.browser;
+    } else {
+      browsers.push_back(member.browser);
+    }
+  }
+  if (shown) {
+    browsers.push_back(shown);
+  }
+  if (browsers.empty()) {
+    [self teardown];
+    return;
+  }
+  for (BrowserWindowInterface* browser : browsers) {
+    if (browser->GetWindow()) {
+      browser->GetWindow()->Close();
+    }
+  }
+  __weak XNWindowHost* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kCloseSettleSeconds * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{
+                   [weakSelf closeSettled];
+                 });
+}
+
+// Members left after a close: one of them refused (beforeunload "Stay").
+- (void)closeSettled {
+  if (!_closing || _members.empty() || Quitting()) {
+    return;
+  }
+  _closing = NO;
+  if (!_shown || !_members.count(_shown)) {
+    _shown = 0;
+    const NSInteger next = [self nextReadySpaceAfter:0];
+    if (next) {
+      [self revealSpace:next];
+    }
+  }
+  [self orderHostFront:NO];
+  [self ensureMembers];
+}
+
++ (void)rememberShownProfiles {
+  PrefService* local_state = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local_state) {
+    return;
+  }
+  std::vector<std::string> dirs;
+  std::string front;
+  for (XNWindowHost* host in Hosts()) {
+    xenon::XenonWindow* window = host.shownWindow;
+    if (!window || !window->browser()) {
+      continue;
+    }
+    std::string dir =
+        window->browser()->GetProfile()->GetPath().BaseName().AsUTF8Unsafe();
+    NSWindow* w = host->_hostWindow;
+    if (front.empty() || w.isKeyWindow || w.isMainWindow) {
+      front = dir;
+    }
+    if (std::find(dirs.begin(), dirs.end(), dir) == dirs.end()) {
+      dirs.push_back(dir);
+    }
+  }
+  if (dirs.empty()) {
+    return;
+  }
+  ScopedListPrefUpdate update(local_state, prefs::kProfilesLastActive);
+  update->clear();
+  for (const std::string& dir : dirs) {
+    update->Append(dir);
+  }
+  profiles::SetLastUsedProfile(base::FilePath::FromUTF8Unsafe(front));
+}
+
+@end

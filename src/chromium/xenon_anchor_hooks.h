@@ -51,13 +51,6 @@ views::View* ExtensionPopupAnchorView(BrowserWindowInterface* browser,
 // with Xenon chrome, nullptr otherwise (Chromium's FindBarHost is used).
 std::unique_ptr<FindBar> MaybeCreateFindBar(BrowserWindowInterface* browser);
 
-// Hook in BrowserView::GetNativeWindow(): true (and |*window| = the host)
-// when |browser| is a Space member living in another Browser's native window
-// (feature XenonSharedWindow). Every member then reports the one shared
-// NSWindow, so prompts, dialogs and bubbles anchor to it.
-bool GetSharedHostNativeWindow(const BrowserWindowInterface* browser,
-                               gfx::NativeWindow* window);
-
 }  // namespace xenon
 
 #endif  // CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XENON_ANCHOR_HOOKS_H_

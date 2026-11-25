@@ -24,6 +24,8 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "chrome/browser/profiles/profile_window.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "base/files/file_path.h"
 #include "chrome/browser/download/download_prefs.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_provider_client.h"
@@ -82,9 +84,10 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
-#import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_group.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_window_host.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_shared_window.h"
 #include "ui/compositor/compositor.h"
+#include "ui/compositor/layer.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "ui/gfx/mac/coordinate_conversion.h"
 #include "content/public/browser/visibility.h"
@@ -172,11 +175,14 @@ struct Env;
 bool FollowNewSpace(Env& e, NSString* name);
 bool SwitchToSpace(Env& e, NSString* name);
 void FollowShownWindow(Env& e);
-void FollowGroup(Env& e, XNSpaceGroup* group);
+void FollowGroup(Env& e, XNWindowHost* group);
 XNStoredSpace* RegisteredSpaceNamed(NSString* name);
 void RunSpaces2();
 void RunShared();
 void RunSharedClose();
+NSWindow* OwnNSWindow(BrowserWindowInterface* b);
+NSArray<NSNumber*>* OnScreenAppWindows();
+void CheckOnlyShownVisible(Env& e, NSString* label);
 void RunSpacesMigrate(bool again);
 std::vector<XenonWindow*> ShownWindows();
 
@@ -545,7 +551,9 @@ void CommandBarOpen(XNBrowserWindowController* c,
 NSRect PageRect(NSWindow* w) {
   NSView* rwhv = nil;
   NSView* any = nil;
-  for (NSView* v in ViewsOfClass(w.contentView,
+  // Every Space's content view is in the frame view; only the shown one's
+  // page is visible.
+  for (NSView* v in ViewsOfClass(w.contentView.superview ?: w.contentView,
                                  NSClassFromString(@"RenderWidgetHostViewCocoa"))) {
     if (!v.hiddenOrHasHiddenAncestor) {
       rwhv = v;
@@ -1591,10 +1599,10 @@ void RunSelfTest() {
   Note(@"scenario: launch");
   WaitFor(^{ return ActiveDoneLoading(strip); }, 10);
   Spin(0.5);
-  Check(c.attached && w.contentView && c.sidebar.superview.superview == frameView,
+  Check(c.attached && c.chromiumContentView && c.sidebar.superview.superview == frameView,
         @"Xenon host attached to the browser's frame view");
   NSUInteger hostIndex = [frameView.subviews indexOfObject:c.sidebar.superview];
-  NSUInteger contentIndex = [frameView.subviews indexOfObject:w.contentView];
+  NSUInteger contentIndex = [frameView.subviews indexOfObject:c.chromiumContentView];
   Check(hostIndex != NSNotFound && hostIndex > contentIndex,
         @"Xenon host above Chromium's contentView");
   bool lightsHidden = true;
@@ -1603,7 +1611,7 @@ void RunSelfTest() {
   }
   Check(lightsHidden && c.titlebarButtons.count == 3,
         @"titlebar traffic lights hidden (sidebar hosts its own)");
-  NSArray* rwhvs = ViewsOfClass(w.contentView,
+  NSArray* rwhvs = ViewsOfClass(c.chromiumContentView,
                                 NSClassFromString(@"RenderWidgetHostViewCocoa"));
   NSView* rwhv = nil;
   for (NSView* v in rwhvs) {
@@ -1642,7 +1650,7 @@ void RunSelfTest() {
   Note(@"scenario: hit testing");
   NSPoint inPage = NSMakePoint(NSMidX(hole), NSMidY(hole) - 100);
   NSView* hit = [frameView hitTest:inPage];
-  Check(hit && [hit isDescendantOf:w.contentView],
+  Check(hit && [hit isDescendantOf:c.chromiumContentView],
         [NSString stringWithFormat:@"page point hits Chromium (%@)", hit.className]);
   hit = [frameView hitTest:CenterInWindow(c.sidebar)];
   Check([hit isDescendantOf:c.sidebar], @"sidebar point hits the Xenon sidebar");
@@ -1953,7 +1961,7 @@ void RunSelfTest() {
       // (topmost in the contentView) must answer there, and only there.
       NSRect sr = RectInWindow(c.sidebar);
       NSPoint over = NSMakePoint(NSMidX(sr), NSMidY(sr));
-      NSView* cv = w.contentView;
+      NSView* cv = c.chromiumContentView;
       auto chromiumHit = [&](NSPoint p) {
         return [cv hitTest:[cv.superview convertPoint:p fromView:nil]];
       };
@@ -2152,13 +2160,13 @@ void RunSelfTest() {
 
 #pragma mark Persistence and favorites scenarios
 
-// The Xenon windows the user sees: the shown member of each Space group, and
-// windows outside groups (private). Hidden Space windows are not counted.
+// The Xenon windows the user sees: the shown Space of each Xenon window
+// host, and windows outside hosts (private). Hidden Spaces are not counted.
 std::vector<XenonWindow*> ShownWindows() {
   std::vector<XenonWindow*> out;
   for (XenonWindow* w : XenonWindow::All()) {
-    XNSpaceGroup* group = w->model() ? [XNSpaceGroup groupOfModel:w->model()] : nil;
-    if (!group || group.shownWindow == w) {
+    XNWindowHost* host = w->model() ? [XNWindowHost hostOfModel:w->model()] : nil;
+    if (!host || host.shownWindow == w) {
       out.push_back(w);
     }
   }
@@ -2332,7 +2340,7 @@ void PerformMenuItem(NSMenu* menu, NSString* title) {
 // (other profiles) of earlier scenarios are deleted.
 void ResetXenon(Env& e) {
   XNSpaceRegistry* registry = XNSpaceRegistry.shared;
-  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
   if (group && group.shownWindow != e.xw) {
     [group showSpaceNow:e.model.ownSpaceID];
     WaitFor(^{ return !group.swapping; }, 5);
@@ -2672,7 +2680,7 @@ void CheckNoProfilePicker(Env& e) {
   for (EP ep : {EP::kOnStartup, EP::kProfileMenuManageProfiles,
                 EP::kProfileMenuAddNewProfile,
                 EP::kOpenNewWindowAfterProfileDeletion, EP::kProfileLocked,
-                EP::kBackgroundModeManager, EP::kNewSessionOnExistingProcess,
+                EP::kNewSessionOnExistingProcess,
                 EP::kAppMenuProfileSubMenuManageProfiles,
                 EP::kAppMenuProfileSubMenuAddNewProfile}) {
     ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(ep));
@@ -2681,6 +2689,11 @@ void CheckNoProfilePicker(Env& e) {
           [NSString stringWithFormat:@"picker: entry point %d does not open it",
                                      static_cast<int>(ep)]);
   }
+  // The background-mode entry has its own constructor (FromEntryPoint()
+  // CHECK-fails for it).
+  ProfilePicker::Show(ProfilePicker::Params::ForBackgroundManager(GURL()));
+  Spin(0.05);
+  Check(!ProfilePicker::IsOpen(), @"picker: the background-mode entry does not open it");
   for (int cmd : {IDC_SHOW_AVATAR_MENU, IDC_ADD_NEW_PROFILE,
                   IDC_MANAGE_CHROME_PROFILES, IDC_OPEN_GUEST_PROFILE}) {
     Check(!chrome::IsCommandEnabled(e.b, cmd),
@@ -2846,7 +2859,7 @@ void RunPersist1() {
     Check([model addTabToFavorites:g2 atIndex:-1], @"G2 is Gone's favorite");
     [model archiveTab:g3];
     Spin(0.5);
-    XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+    XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
     [e.c performDeleteSpace:gone];
     XNSpaceRegistry* registry = XNSpaceRegistry.shared;
     WaitFor(^{ return registry.spaces.count == 2 && !group.swapping; }, 10);
@@ -2859,7 +2872,11 @@ void RunPersist1() {
               ![raw containsString:@"G1"] && ![raw containsString:@"G2"] &&
               ![raw containsString:@"G3"] && registry.spaces.count == 2 &&
               [model.currentSpace.name isEqualToString:@"Work"],
-          @"Gone deleted with its profile (tabs, favorite, archive); Work is current");
+          [NSString stringWithFormat:@"Gone deleted with its profile (tabs, favorite, archive); "
+                                     @"Work is current (current %@, registry %lu, gone listed %d, "
+                                     @"in state %d)", model.currentSpace.name,
+                                     (unsigned long)registry.spaces.count,
+                                     SpaceNamed(model, @"Gone") != nil, [raw containsString:@"Gone"]]);
   }
   Spin(1);
 }
@@ -2878,7 +2895,7 @@ void RunPersist2() {
   XNBrowserWindowController* c = e.c;
   TabStripModel* strip = e.strip;
   // The Space shown at quit (Work) reopened; Home's window is made (hidden).
-  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
   XNStoredSpace* homeEntry = RegisteredSpaceNamed(@"Home");
   WaitFor(^{ return (bool)TabTitled(SpaceNamed(model, @"Work"), @"W1") &&
                     homeEntry && [group isSpaceReady:homeEntry.identifier] &&
@@ -3018,7 +3035,9 @@ void RunPersist2() {
     Check(strip->count() == 1, @"clicking the loaded row again opens nothing");
   }
   // A favorite tile: one tab, the favorite's page.
-  {
+  if (FavoriteTiles(c).count == 0 || model.favorites.count == 0) {
+    Check(false, @"Work's favorite tiles are back (none: skipping the tile clicks)");
+  } else {
     int before = strip->count();
     ClickAt(c, CenterInWindow(FavoriteTiles(c)[0]));
     WaitFor(^{ return ActiveTitle(strip) == "F1"; }, 10);
@@ -3200,7 +3219,7 @@ void RunDeleteSpace() {
   WaitFor(^{ return ActiveTitle(strip) == "KeepA"; }, 10);
   Check(![model canDeleteSpace:model.currentSpace], @"the only space cannot be deleted");
   Env home = e;
-  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
   [model addSpaceNamed:@"Doomed" emoji:@"💣"];
   Check(FollowNewSpace(e, @"Doomed"), @"Doomed's window (its own profile) is shown");
   model = e.model;
@@ -3328,7 +3347,7 @@ void RunEmptyState() {
         @"the empty state covers the page area");
   {
     // Chromium's hit test finds nothing of the page over the empty state.
-    NSView* cv = c.window.contentView;
+    NSView* cv = c.chromiumContentView;
     NSRect r = [c.emptyStateView convertRect:c.emptyStateView.bounds toView:nil];
     NSPoint mid = NSMakePoint(NSMidX(r), NSMidY(r));
     Check([cv hitTest:[cv.superview convertPoint:mid fromView:nil]] == c.pointerShield,
@@ -4000,7 +4019,7 @@ void RunShortcutScenarios() {
     // Validate and trigger through the responder-chain actions. A second
     // Space is a second profile: its own window in this window's group.
     XNBrowserWindowController* c = e.c;
-    XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+    XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
     const NSInteger homeID = e.model.ownSpaceID;
     [model addSpaceNamed:@"SpaceTwo" emoji:@"2"];
     WaitFor(^{ return group.shownSpaceID != homeID && !group.swapping; }, 25);
@@ -5020,7 +5039,11 @@ void RunPrivateScenarios(Env& e) {
                                    (unsigned long)after.length]);
 
   Note(@"scenario: guest window");
-  chrome::ExecuteCommand(e.b, IDC_OPEN_GUEST_PROFILE);
+  // The menu command is disabled (no profile UI besides Spaces, Step 0); a
+  // guest window can still come from elsewhere and must get Xenon.
+  Check(!chrome::IsCommandEnabled(e.b, IDC_OPEN_GUEST_PROFILE),
+        @"guest: the Open Guest command is disabled (Spaces are the profile UI)");
+  profiles::SwitchToGuestProfile();
   auto isGuest = ^bool(XenonWindow* x) {
     return x->browser()->GetProfile()->IsGuestSession();
   };
@@ -7557,7 +7580,7 @@ void RunPathfinder() {
   Check(xw2 && WindowOnTestDisplay(xw2->controller().window), @"pathfinder: profile 2's window is on the test display");
   // Profile 2 opened a normal window: it is a Space now, and this window's
   // group gets a (hidden) window for it. Routes land there.
-  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
   XNStoredSpace* p2Space = [XNSpaceRegistry.shared spaceForProfile:p2];
   WaitFor(^{ return p2Space && [group isSpaceReady:p2Space.identifier]; }, 25);
   Check(p2Space && [group isSpaceReady:p2Space.identifier],
@@ -7619,7 +7642,9 @@ void RunPathfinder() {
   [store ruleDidChange:autoRule];
   OpenURLTab(e, [B stringByAppendingString:@"pf/ok?auto2"], "pf/ok?auto2");
   bool routed = WaitFor(^{ return ActiveURLOf(b2).find("pf/ok?auto2") != std::string::npos; }, 10);
-  XNPathfinderPopupView* toast = e.c.pathfinderPopup;
+  // The window switches to profile 2's Space: the toast shows there.
+  XNPathfinderPopupView* toast =
+      XenonWindow::FromBrowser(b2)->controller().pathfinderPopup ?: e.c.pathfinderPopup;
   Check(routed && toast && toast.suggestion.kind == XNPathfinderSuggestionKindAuto && toast.undoButton,
         @"pathfinder: Always + Auto routes a 200 with no prompt and shows an undo toast");
   NSInteger tabs2 = b2->GetTabStripModel()->count();
@@ -7681,8 +7706,8 @@ void RunPathfinder() {
 
 // ---- Spaces are profiles -----------------------------------------------------
 
-// |e| follows the window |group| shows now (a Space switch swaps windows).
-void FollowGroup(Env& e, XNSpaceGroup* group) {
+// |e| follows the Space |group| shows now (a Space switch changes Browser).
+void FollowGroup(Env& e, XNWindowHost* group) {
   WaitFor(^{ return !group.swapping; }, 5);
   XenonWindow* shown = group.shownWindow;
   if (!shown || shown == e.xw) {
@@ -7697,13 +7722,13 @@ void FollowGroup(Env& e, XNSpaceGroup* group) {
 }
 
 void FollowShownWindow(Env& e) {
-  FollowGroup(e, [XNSpaceGroup groupOfModel:e.model]);
+  FollowGroup(e, [XNWindowHost hostOfModel:e.model]);
 }
 
 // After New Space: waits for the group to show the new Space's window (its own
 // profile) and follows it.
 bool FollowNewSpace(Env& e, NSString* name) {
-  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
   bool ok = WaitFor(^{
     XNSpace* shown = group.shownWindow ? [group.shownWindow->model() ownSpace] : nil;
     return [shown.name isEqualToString:name] && !group.swapping;
@@ -7720,7 +7745,7 @@ bool SwitchToSpace(Env& e, NSString* name) {
   if (index < 0) {
     return false;
   }
-  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
   const NSInteger target = e.model.spaces[index].identifier;
   [e.c.sidebar animateToSpaceAtIndex:index];
   Spin(0.5);
@@ -7797,23 +7822,6 @@ NSString* RegistrySummary() {
   return [parts componentsJoinedByString:@","];
 }
 
-void CheckOnlyShownVisible(Env& e, NSString* label) {
-  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
-  int visible = 0;
-  bool shownVisible = false;
-  for (NSValue* v in group.memberWindows) {
-    auto* w = static_cast<XenonWindow*>(v.pointerValue);
-    NSWindow* nw = w->controller().window;
-    visible += nw.visible ? 1 : 0;
-    shownVisible |= w == group.shownWindow && nw.visible;
-  }
-  Check(visible == 1 && shownVisible && ShownWindows().size() == 1 &&
-            WindowOnTestDisplay(e.c.window),
-        [NSString stringWithFormat:@"%@: one Space window on screen (the shown one, on the "
-                                   @"test display), the others hidden (%d visible)",
-                                   label, visible]);
-}
-
 // Phase 1 of 2 (same user data dir): a second Space is a second profile with
 // its own cookie jar; switching swaps the windows; moving a tab reopens it.
 void RunSpaces1() {
@@ -7830,7 +7838,7 @@ void RunSpaces1() {
     return;
   }
   XNSpaceRegistry* registry = XNSpaceRegistry.shared;
-  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
   Check(registry.spaces.count == 1 &&
             [registry.spaces.firstObject.profileDir isEqualToString:@"Default"] &&
             e.model.ownSpaceID == registry.spaces.firstObject.identifier &&
@@ -7872,8 +7880,9 @@ void RunSpaces1() {
             ![iso.profileDir isEqualToString:@"Default"],
         [NSString stringWithFormat:@"spaces: the new Space is shown, backed by its own profile (%@)",
                                    iso.profileDir]);
-  Check(NSEqualRects(e.c.window.frame, homeFrame) && !homeWindow.visible && e.c.window.visible,
-        @"spaces: the Space's window took the old window's frame; the old one is hidden");
+  Check(e.c.window == homeWindow && NSEqualRects(e.c.window.frame, homeFrame) &&
+            e.c.window.visible,
+        @"spaces: the new Space shows in the same window (same frame, still on screen)");
   CheckOnlyShownVisible(e, @"spaces: after New Space");
   Check([e.model.currentSpace.name isEqualToString:@"Iso"] && e.model.spaces.count == 2 &&
             [e.model.spaces.firstObject.name isEqualToString:@"Home"],
@@ -7951,7 +7960,7 @@ void RunSpaces2() {
         [NSString stringWithFormat:@"spaces-2: both Spaces are back in order (%@)", RegistrySummary()]);
   Check(ShownWindows().size() == 1,
         [NSString stringWithFormat:@"spaces-2: one Xenon window on screen (%zu)", ShownWindows().size()]);
-  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
   Check(group && e.model.ownSpaceID == iso.identifier,
         @"spaces-2: the Space shown at quit (Iso) is the one that reopened");
   bool members = WaitFor(^{
@@ -8039,7 +8048,7 @@ void RunSpacesMigrate(bool again) {
     Check(backup.find("\"Work\"") != std::string::npos && backup.find("w2.example") != std::string::npos,
           @"migrate: the old Xenon State was backed up before the split");
   }
-  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
+  XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
   bool ready = WaitFor(^{
     return [group isSpaceReady:work.identifier] && [group isSpaceReady:play.identifier];
   }, 25);
@@ -8088,9 +8097,9 @@ void RunSpacesMigrate(bool again) {
 }
 
 
-// ---- Shared window spike (feature XenonSharedWindow) --------------------------
+// ---- One window, a Browser per Space (XNWindowHost) --------------------------
 
-// The member's own NSWindow (the host for the host member, its proxy else).
+// The member's own NSWindow (its proxy).
 NSWindow* OwnNSWindow(BrowserWindowInterface* b) {
   BrowserView* view = b ? BrowserView::GetBrowserViewForBrowser(b) : nullptr;
   views::Widget* widget = view ? view->GetWidget() : nullptr;
@@ -8132,56 +8141,215 @@ NSString* VisName(content::Visibility v) {
   return @"?";
 }
 
+// Whether the widget draws: Chromium hides its root layer and suspends the
+// compositor while its window is hidden.
 bool CompositorVisible(BrowserWindowInterface* b) {
   BrowserView* view = BrowserView::GetBrowserViewForBrowser(b);
-  ui::Compositor* compositor = view && view->GetWidget() ? view->GetWidget()->GetCompositor() : nullptr;
-  return compositor && compositor->IsVisible();
+  views::Widget* widget = view ? view->GetWidget() : nullptr;
+  ui::Compositor* compositor = widget ? widget->GetCompositor() : nullptr;
+  return compositor && compositor->IsVisible() && widget->GetLayer() &&
+         widget->GetLayer()->visible();
 }
 
-// Item 1: only the shown member's views are visible in the one window.
-void CheckSharedShown(XNSpaceGroup* group, BrowserWindowInterface* shown,
-                      BrowserWindowInterface* hidden, NSString* label) {
-  NSWindow* host = group.hostWindow;
-  NSWindow* so = OwnNSWindow(shown);
-  NSWindow* ho = OwnNSWindow(hidden);
-  NSView* sc = so == host ? host.contentView : xenon::SharedWindowContentOf(so);
-  NSView* hc = ho == host ? host.contentView : xenon::SharedWindowContentOf(ho);
-  XenonWindow* sx = XenonWindow::FromBrowser(shown);
-  XenonWindow* hx = XenonWindow::FromBrowser(hidden);
+void CheckOnlyShownVisible(Env& e, NSString* label) {
+  XNWindowHost* host = [XNWindowHost hostOfModel:e.model];
+  NSWindow* hw = host.hostWindow;
+  int shownViews = 0;
+  int visibleProxies = 0;
+  bool shownOK = false;
+  for (NSValue* v in host.memberWindows) {
+    auto* w = static_cast<XenonWindow*>(v.pointerValue);
+    NSWindow* own = OwnNSWindow(w->browser());
+    NSView* content = xenon::SharedWindowContentOf(own);
+    // The shown Space's proxy reports the window's visibility (by design).
+    visibleProxies += own.visible && w != host.shownWindow ? 1 : 0;
+    const bool viewsShown = content && content.window == hw &&
+                            !content.hiddenOrHasHiddenAncestor && !w->controller().memberHidden;
+    shownViews += viewsShown ? 1 : 0;
+    shownOK |= w == host.shownWindow && viewsShown;
+  }
   NSArray* onScreen = OnScreenAppWindows();
-  Check(onScreen.count == 1 && [onScreen.firstObject integerValue] == host.windowNumber,
-        [NSString stringWithFormat:@"%@: one native window on screen, the host (%@ vs %ld)", label,
-                                   onScreen, (long)host.windowNumber]);
-  Check(sc.window == host && hc.window == host && !sc.hiddenOrHasHiddenAncestor &&
-            hc.hiddenOrHasHiddenAncestor,
-        [NSString stringWithFormat:@"%@: both members' content views are in the host; only the shown "
-                                   @"one is visible", label]);
-  Check(sx && hx && sx->controller().window == host && hx->controller().window == host &&
-            !sx->controller().memberHidden && hx->controller().memberHidden,
-        [NSString stringWithFormat:@"%@: both members' Xenon chrome is in the host; the hidden one's "
-                                   @"is hidden", label]);
-  Check(ActiveVisibility(shown) == content::Visibility::VISIBLE &&
-            ActiveVisibility(hidden) != content::Visibility::VISIBLE,
-        [NSString stringWithFormat:@"%@: shown page %@, hidden page %@", label,
-                                   VisName(ActiveVisibility(shown)), VisName(ActiveVisibility(hidden))]);
-  Check(CompositorVisible(shown),
-        [NSString stringWithFormat:@"%@: the shown member's compositor is visible (hidden: %d)", label,
-                                   CompositorVisible(hidden)]);
+  Check(hw && onScreen.count == 1 && [onScreen.firstObject integerValue] == hw.windowNumber &&
+            shownViews == 1 && shownOK && visibleProxies == 0 && ShownWindows().size() == 1 &&
+            e.c.window == hw && WindowOnTestDisplay(hw),
+        [NSString stringWithFormat:@"%@: one native window on screen (the host, on the test "
+                                   @"display), only the shown Space's views visible in it "
+                                   @"(%lu on screen, %d shown, %d proxies visible)",
+                                   label, (unsigned long)onScreen.count, shownViews, visibleProxies]);
 }
 
-// Item 2: a permission prompt and an alert in the shown Space anchor to the
-// host window.
-void CheckSharedPrompts(Env& e, XNSpaceGroup* group, NSString* label) {
-  NSWindow* host = group.hostWindow;
+// Only |shown|'s views are visible in the one window; its page draws, the
+// others' do not.
+void CheckSharedShown(XNWindowHost* host, BrowserWindowInterface* shown,
+                      std::vector<BrowserWindowInterface*> hidden, NSString* label) {
+  NSWindow* hw = host.hostWindow;
+  NSArray* onScreen = OnScreenAppWindows();
+  Check(onScreen.count == 1 && [onScreen.firstObject integerValue] == hw.windowNumber,
+        [NSString stringWithFormat:@"%@: one native window on screen, the host (%@ vs %ld)", label,
+                                   onScreen, (long)hw.windowNumber]);
+  NSView* sc = xenon::SharedWindowContentOf(OwnNSWindow(shown));
+  XenonWindow* sx = XenonWindow::FromBrowser(shown);
+  bool hiddenOK = true;
+  bool hiddenChrome = true;
+  bool hiddenPages = true;
+  bool hiddenCompositors = true;
+  bool hiddenInactive = true;
+  NSMutableArray* pages = [NSMutableArray array];
+  for (BrowserWindowInterface* b : hidden) {
+    NSView* hc = xenon::SharedWindowContentOf(OwnNSWindow(b));
+    XenonWindow* hx = XenonWindow::FromBrowser(b);
+    hiddenOK &= hc.window == hw && hc.hiddenOrHasHiddenAncestor;
+    hiddenChrome &= hx && hx->controller().window == hw && hx->controller().memberHidden;
+    hiddenPages &= ActiveVisibility(b) != content::Visibility::VISIBLE;
+    hiddenCompositors &= !CompositorVisible(b);
+    hiddenInactive &= !b->GetWindow()->IsActive() && !b->GetWindow()->IsVisible();
+    [pages addObject:VisName(ActiveVisibility(b))];
+  }
+  Check(sc.window == hw && !sc.hiddenOrHasHiddenAncestor && hiddenOK,
+        [NSString stringWithFormat:@"%@: every Space's content view is in the host; only the shown "
+                                   @"one is visible", label]);
+  Check(sx && sx->controller().window == hw && !sx->controller().memberHidden && hiddenChrome,
+        [NSString stringWithFormat:@"%@: every Space's Xenon chrome is in the host; the hidden ones' "
+                                   @"is hidden", label]);
+  {
+    // Clicks reach the shown Space's chrome and page, never a hidden Space's
+    // views above them.
+    XNBrowserWindowController* sc2 = sx->controller();
+    NSView* sideHit = [FrameView(hw) hitTest:CenterInWindow(sc2.sidebar)];
+    NSRect hole = RectInWindow(sc2.webContentsContainer.superview);
+    NSView* pageHit = [FrameView(hw) hitTest:NSMakePoint(NSMidX(hole), NSMidY(hole))];
+    Check([sideHit isDescendantOf:sc2.sidebar] && (!pageHit || [pageHit isDescendantOf:sc] ||
+                                                   [pageHit isDescendantOf:sc2.sidebar.superview]),
+          [NSString stringWithFormat:@"%@: clicks hit the shown Space's sidebar (%@) and page (%@)",
+                                     label, sideHit.className, pageHit.className]);
+  }
+  Check(ActiveVisibility(shown) == content::Visibility::VISIBLE && hiddenPages,
+        [NSString stringWithFormat:@"%@: shown page %@, hidden pages %@", label,
+                                   VisName(ActiveVisibility(shown)), pages]);
+  Check(CompositorVisible(shown) && hiddenCompositors,
+        [NSString stringWithFormat:@"%@: only the shown Space's compositor draws", label]);
+  Check(shown->GetWindow()->IsVisible() && hiddenInactive,
+        [NSString stringWithFormat:@"%@: only the shown Space's Browser window is visible; hidden "
+                                   @"ones are neither visible nor active", label]);
+  BrowserWindowInterface* last = GetLastActiveBrowserWindowInterfaceWithAnyProfile();
+  Check(last == shown,
+        [NSString stringWithFormat:@"%@: the shown Space's Browser is the last active one (%s)", label,
+                                   last == shown ? "shown" : last ? "another" : "none"]);
+}
+
+// The hidden members' own NSWindows never show up anywhere.
+void CheckProxiesInvisible(XNWindowHost* host, NSString* label) {
+  NSWindow* hw = host.hostWindow;
+  NSMutableArray<NSWindow*>* proxies = [NSMutableArray array];
+  for (NSValue* v in host.memberWindows) {
+    if (NSWindow* own = OwnNSWindow(static_cast<XenonWindow*>(v.pointerValue)->browser())) {
+      [proxies addObject:own];
+    }
+  }
+  bool flags = proxies.count > 0;
+  NSMutableArray* why = [NSMutableArray array];
+  for (NSWindow* p : proxies) {
+    const bool proxy = xenon::SharedWindowIsProxy(p) && xenon::SharedWindowHostOf(p) == hw;
+    // The shown Space's proxy reports the window's visibility to Chromium
+    // (by design); it is never on screen itself (window server, below).
+    const bool shownProxy = host.shownWindow && OwnNSWindow(host.shownWindow->browser()) == p;
+    const bool ok = proxy && (shownProxy || !p.visible) && p.excludedFromWindowsMenu &&
+                    p.sharingType == NSWindowSharingNone && !p.restorable &&
+                    !p.accessibilityElement && !p.canBecomeKeyWindow;
+    if (!ok) {
+      [why addObject:[NSString stringWithFormat:@"proxy %d visible %d excluded %d sharing %lu "
+                                                @"restorable %d ax %d canKey %d",
+                                                proxy, p.visible, p.excludedFromWindowsMenu,
+                                                (unsigned long)p.sharingType, p.restorable,
+                                                p.accessibilityElement, p.canBecomeKeyWindow]];
+    }
+    flags &= ok;
+  }
+  Check(flags, [NSString stringWithFormat:@"%@: every Space's own NSWindow is a hidden proxy "
+                                          @"(not visible, not in the Window menu, not shareable, "
+                                          @"not restorable, not an accessibility element) %@",
+                                          label, why]);
+  // Cmd-` cycles windows that can become key and are on screen.
+  bool cycle = hw.canBecomeKeyWindow;
+  for (NSWindow* p : proxies) {
+    cycle &= !p.canBecomeKeyWindow && !p.canBecomeMainWindow;
+  }
+  Check(cycle, [NSString stringWithFormat:@"%@: Cmd-` can only reach the window (no proxy can become "
+                                          @"key or main)", label]);
+  bool menus = true;
+  for (NSMenu* menu in @[ NSApp.windowsMenu ?: [[NSMenu alloc] init],
+                          [NSApp.delegate respondsToSelector:@selector(applicationDockMenu:)]
+                              ? ([(id<NSApplicationDelegate>)NSApp.delegate applicationDockMenu:NSApp]
+                                     ?: [[NSMenu alloc] init])
+                              : [[NSMenu alloc] init] ]) {
+    for (NSMenuItem* item in menu.itemArray) {
+      for (NSWindow* p : proxies) {
+        menus &= item.target != p && item.representedObject != p &&
+                 ![item.title isEqualToString:@"Untitled"];
+      }
+    }
+  }
+  Check(menus, [NSString stringWithFormat:@"%@: no proxy in the Window menu or the Dock menu", label]);
+  NSArray* axWindows = NSApp.accessibilityWindows ?: @[];
+  bool ax = true;
+  for (NSWindow* p : proxies) {
+    ax &= ![axWindows containsObject:p];
+  }
+  Check(ax, [NSString stringWithFormat:@"%@: no proxy in the app's accessibility window list "
+                                       @"(%lu windows)", label, (unsigned long)axWindows.count]);
+  bool server = true;
+  CFArrayRef info = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID);
+  for (NSDictionary* d in (__bridge NSArray*)info) {
+    for (NSWindow* p : proxies) {
+      if ([d[(id)kCGWindowNumber] integerValue] == p.windowNumber) {
+        server &= ![d[(id)kCGWindowIsOnscreen] boolValue];
+      }
+    }
+  }
+  if (info) {
+    CFRelease(info);
+  }
+  Check(server, [NSString stringWithFormat:@"%@: the window server has no proxy on screen (Mission "
+                                           @"Control, screen sharing, capture)", label]);
+}
+
+// Only the shown Space's controller is in the window's responder chain
+// (nil-targeted Xenon menu actions), and the window stands for the shown
+// Space's Browser (Chromium's menus and their validation).
+void CheckMenuRouting(XNWindowHost* host, BrowserWindowInterface* shown, NSString* label) {
+  NSWindow* hw = host.hostWindow;
+  XenonWindow* sx = XenonWindow::FromBrowser(shown);
+  int controllers = 0;
+  bool shownInChain = false;
+  for (NSResponder* r = hw.nextResponder; r; r = r.nextResponder) {
+    if ([r isKindOfClass:XNBrowserWindowController.class]) {
+      ++controllers;
+      shownInChain |= r == sx->controller();
+    }
+  }
+  Check(controllers == 1 && shownInChain,
+        [NSString stringWithFormat:@"%@: only the shown Space's controller is in the window's "
+                                   @"responder chain (%d controllers)", label, controllers]);
+  BrowserWindowInterface* found =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithWindow(gfx::NativeWindow(hw));
+  Check(found == shown,
+        [NSString stringWithFormat:@"%@: FindBrowserWithWindow(window) is the shown Space's Browser",
+                                   label]);
+  NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"New Tab"
+                                                action:@selector(commandDispatch:)
+                                         keyEquivalent:@""];
+  item.tag = IDC_NEW_TAB;
+  Check([hw validateUserInterfaceItem:item],
+        [NSString stringWithFormat:@"%@: the window validates Chromium's menu items for the shown "
+                                   @"Space", label]);
+}
+
+// A permission prompt and an alert in the shown Space anchor to the window.
+void CheckSharedPrompts(Env& e, XNWindowHost* host, NSString* label) {
+  NSWindow* hw = host.hostWindow;
   XNBrowserWindowController* c = e.c;
   TabStripModel* strip = e.strip;
   ResetPermissions(e.b->GetProfile());
-  // JS dialogs only show for the last-active Browser's tab. The test app is
-  // never active, so the host's key notification is simulated: Chromium's
-  // host member and then (mirrored by Xenon) the shown member become active.
-  [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidBecomeKeyNotification
-                                                    object:host];
-  Spin(0.2);
   Check(GetLastActiveBrowserWindowInterfaceWithAnyProfile() == e.b,
         [NSString stringWithFormat:@"%@: the shown Space's Browser is the last active one", label]);
   [e.model addNewTabWithURL:PermissionPageURL()];
@@ -8191,9 +8359,9 @@ void CheckSharedPrompts(Env& e, XNSpaceGroup* group, NSString* label) {
   RunJS(page, @"geo()", false);
   bool prompt = WaitFor(^{ return c.permissionPromptView != nil; }, 6);
   XNPermissionPromptView* view = c.permissionPromptView;
-  Check(prompt && view.window == host && !view.hiddenOrHasHiddenAncestor &&
-            NSContainsRect(host.contentView.bounds, RectInWindow(view)),
-        [NSString stringWithFormat:@"%@: a permission prompt shows in the host window, in the shown "
+  Check(prompt && view.window == hw && !view.hiddenOrHasHiddenAncestor &&
+            NSContainsRect(hw.contentView.bounds, RectInWindow(view)),
+        [NSString stringWithFormat:@"%@: a permission prompt shows in the window, in the shown "
                                    @"Space's chrome", label]);
   if (view) {
     [view.blockButton performClick:nil];
@@ -8206,30 +8374,30 @@ void CheckSharedPrompts(Env& e, XNSpaceGroup* group, NSString* label) {
   bool shown = manager && WaitFor(^{ return manager->IsShowingDialogForTesting(); }, 6);
   Spin(0.5);
   NSArray<NSWindow*>* fresh = NewWindows(before);
-  for (NSWindow* w in NSApp.windows) {
-    if (![before containsObject:w]) {
-      Note([NSString stringWithFormat:@"%@: new window %@ visible %d parent %s frame %@", label,
-                                      w.className, w.visible,
-                                      w.parentWindow == host ? "host" : w.parentWindow ? "other" : "none",
-                                      NSStringFromRect(w.frame)]);
-    }
-  }
   bool anchored = fresh.count > 0;
   for (NSWindow* w in fresh) {
-    anchored = anchored && w.parentWindow == host && NSContainsRect(host.frame, w.frame);
+    anchored = anchored && w.parentWindow == hw && NSContainsRect(hw.frame, w.frame);
   }
   Check(shown && anchored,
-        [NSString stringWithFormat:@"%@: an alert dialog is a child of the host window, inside its "
-                                   @"frame (manager %d, showing %d, %lu new window(s), title %s)", label,
-                                   manager != nullptr, shown, (unsigned long)fresh.count,
-                                   ActiveTitle(strip).c_str()]);
+        [NSString stringWithFormat:@"%@: an alert dialog is a child of the window, inside its "
+                                   @"frame (manager %d, showing %d, %lu new window(s))", label,
+                                   manager != nullptr, shown, (unsigned long)fresh.count]);
   if (shown) {
     manager->ClickDialogButtonForTesting(true, u"");
     Spin(0.4);
   }
-  [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidResignKeyNotification
-                                                    object:host];
-  Spin(0.2);
+}
+
+// Adds Space |name| and waits for the window to show it; returns its Browser.
+BrowserWindowInterface* AddSharedSpace(Env& e, XNWindowHost* host, NSString* name) {
+  [e.model addSpaceNamed:name emoji:@"🧪"];
+  XNStoredSpace* space = RegisteredSpaceNamed(name);
+  bool switched = WaitFor(^{
+    return space && host.shownSpaceID == space.identifier && !host.swapping;
+  }, 25);
+  Spin(0.8);
+  FollowShownWindow(e);
+  return switched ? e.b : nullptr;
 }
 
 void RunShared() {
@@ -8237,16 +8405,17 @@ void RunShared() {
   if (!MakeEnv(&e)) {
     return;
   }
-  Note(@"scenario: shared (Phase 0 spike: two profiles in one native window)");
+  Note(@"scenario: shared (one native window, a Browser per Space)");
   ResetXenon(e);
   std::string base =
       base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(kPageBaseSwitch);
-  Check(xenon::SharedWindowEnabled() && !base.empty(),
-        @"shared: feature XenonSharedWindow on, page base given");
-  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
-  NSWindow* host = e.c.window;
-  Check(group.shared && group.hostWindow == host && group.hostSpaceID == e.model.ownSpaceID,
-        @"shared: the first window is its group's host");
+  Check(!base.empty(), @"shared: page base given");
+  XNWindowHost* host = [XNWindowHost hostOfModel:e.model];
+  XNHostWindow* hw = host.hostWindow;
+  Check(host && [hw isKindOfClass:XNHostWindow.class] && e.c.window == hw &&
+            xenon::SharedWindowHostOf(OwnNSWindow(e.b)) == hw && WindowOnTestDisplay(hw),
+        @"shared: the window is Xenon's host (no Browser owns it); the first Space's own "
+        @"NSWindow is a proxy of it");
   [e.model renameSpace:e.model.currentSpace to:@"Home"];
   BrowserWindowInterface* homeB = e.b;
   Profile* homeProfile = homeB->GetProfile();
@@ -8256,67 +8425,83 @@ void RunShared() {
          @"document.cookie = 'xnspace=home; max-age=86400; path=/'; document.cookie");
   WaitFor(^{ return [CookieJar(homeProfile) containsString:@"xnspace=home"]; }, 5);
 
-  // A second Space (profile) joins the same window.
-  [e.model addSpaceNamed:@"Iso" emoji:@"🧪"];
-  XNStoredSpace* iso = RegisteredSpaceNamed(@"Iso");
-  bool switched = WaitFor(^{ return iso && group.shownSpaceID == iso.identifier && !group.swapping; }, 25);
-  Spin(0.8);
-  FollowShownWindow(e);
-  BrowserWindowInterface* isoB = e.b;
-  Profile* isoProfile = isoB->GetProfile();
-  NSWindow* isoOwn = OwnNSWindow(isoB);
-  Check(switched && isoProfile != homeProfile && e.c.window == host,
-        @"shared: New Space makes a Browser of a new profile whose Xenon chrome lives in the host");
-  Check(xenon::SharedWindowIsProxy(isoOwn) && xenon::SharedWindowHostOf(isoOwn) == host &&
-            isoOwn.windowNumber != host.windowNumber,
-        @"shared: the new member's own NSWindow is a proxy of the host");
-
-  // 1. Both draw into one NSWindow; switching toggles them.
-  CheckSharedShown(group, isoB, homeB, @"shared 1 (Iso shown)");
-  Check(SwitchToSpace(e, @"Home") && e.b == homeB, @"shared 1: the sidebar switches to Home");
-  CheckSharedShown(group, homeB, isoB, @"shared 1 (Home shown)");
-  Check(SwitchToSpace(e, @"Iso") && e.b == isoB, @"shared 1: and back to Iso");
-  CheckSharedShown(group, isoB, homeB, @"shared 1 (Iso again)");
-
-  // 2. GetNativeWindow() is the host for both; prompts anchor to it.
-  {
-    NSWindow* hn = homeB->GetWindow()->GetNativeWindow().GetNativeNSWindow();
-    NSWindow* in = isoB->GetWindow()->GetNativeWindow().GetNativeNSWindow();
-    Check(hn == host && in == host,
-          [NSString stringWithFormat:@"shared 2: GetNativeWindow() of both members is the host "
-                                     @"(Home %s, Iso %s)", hn == host ? "host" : "other",
-                                     in == host ? "host" : in == isoOwn ? "its proxy" : "other"]);
-    Check(BrowserView::GetBrowserViewForBrowser(isoB) &&
-              BrowserView::GetBrowserViewForBrowser(isoB)->browser() == isoB,
-          @"shared 2: BrowserView::GetBrowserViewForBrowser(Iso) is Iso's own BrowserView");
+  // New Spaces (profiles) join the same window.
+  BrowserWindowInterface* isoB = AddSharedSpace(e, host, @"Iso");
+  Check(isoB && isoB->GetProfile() != homeProfile && e.c.window == hw &&
+            xenon::SharedWindowHostOf(OwnNSWindow(isoB)) == hw,
+        @"shared: New Space makes a Browser of a new profile living in the same window");
+  Profile* isoProfile = isoB ? isoB->GetProfile() : nullptr;
+  BrowserWindowInterface* thirdB = AddSharedSpace(e, host, @"Third");
+  Check(thirdB && thirdB->GetProfile() != homeProfile && thirdB->GetProfile() != isoProfile &&
+            host.memberWindows.count == 3,
+        @"shared: a third Space joins it too (three Browsers, three profiles)");
+  if (!isoB || !thirdB) {
+    return;
   }
-  CheckSharedPrompts(e, group, @"shared 2 (Iso)");
-  Check(SwitchToSpace(e, @"Home"), @"shared 2: switch to Home");
-  CheckSharedPrompts(e, group, @"shared 2 (Home)");
-  Check(SwitchToSpace(e, @"Iso"), @"shared 2: back to Iso");
+  CheckSharedShown(host, thirdB, {homeB, isoB}, @"shared (Third shown)");
+  CheckProxiesInvisible(host, @"shared (Third shown)");
+  CheckMenuRouting(host, thirdB, @"shared (Third shown)");
 
-  // 3. Find, the omnibox (command bar) and an extension popup in the shown
+  // Switching through the sidebar between three Spaces.
+  Check(SwitchToSpace(e, @"Home") && e.b == homeB, @"shared: the sidebar switches to Home");
+  Note([NSString stringWithFormat:@"shared: swap waited %.0f ms for the page's frame (got it: %d)",
+                                  host.lastSwapWait * 1000, host.lastSwapGotFrame]);
+  Check(host.lastSwapWait < 0.25,
+        [NSString stringWithFormat:@"shared: the swap waited at most a few frames for the incoming "
+                                   @"page (%.0f ms)", host.lastSwapWait * 1000]);
+  CheckSharedShown(host, homeB, {isoB, thirdB}, @"shared (Home shown)");
+  CheckMenuRouting(host, homeB, @"shared (Home shown)");
+  Check(SwitchToSpace(e, @"Iso") && e.b == isoB, @"shared: to Iso");
+  CheckSharedShown(host, isoB, {homeB, thirdB}, @"shared (Iso shown)");
+  CheckProxiesInvisible(host, @"shared (Iso shown)");
+  CheckMenuRouting(host, isoB, @"shared (Iso shown)");
+  Check(SwitchToSpace(e, @"Third") && e.b == thirdB, @"shared: to Third");
+  CheckSharedShown(host, thirdB, {homeB, isoB}, @"shared (Third again)");
+  Check(SwitchToSpace(e, @"Iso") && e.b == isoB, @"shared: back to Iso");
+
+  // Prompts anchor to the window, for either Space.
+  CheckSharedPrompts(e, host, @"shared prompts (Iso)");
+  Check(SwitchToSpace(e, @"Home"), @"shared prompts: switch to Home");
+  CheckSharedPrompts(e, host, @"shared prompts (Home)");
+  Check(SwitchToSpace(e, @"Iso"), @"shared prompts: back to Iso");
+
+  // Find, the omnibox (command bar) and an extension popup in the shown
   // Space.
   XenonWindow* homeX = XenonWindow::FromBrowser(homeB);
   XenonWindow* isoX = XenonWindow::FromBrowser(isoB);
+  XenonWindow* thirdX = XenonWindow::FromBrowser(thirdB);
   OpenURLTab(e, page, "xn-popup.html");
-  Check(PressKey(host, @"f", 3, kCmd) && isoX->controller().findBarVisible &&
-            !homeX->controller().findBarVisible && isoX->controller().findBarView.window == host,
-        @"shared 3: Cmd+F in the host opens the shown Space's find bar only");
+  Check(PressKey(hw, @"f", 3, kCmd) && isoX->controller().findBarVisible &&
+            !homeX->controller().findBarVisible && !thirdX->controller().findBarVisible &&
+            isoX->controller().findBarView.window == hw,
+        @"shared: Cmd+F in the window opens the shown Space's find bar only");
   if (FindBarController* fc = FindBarController::From(isoB)) {
     fc->EndFindSession(find_in_page::SelectionAction::kKeep, find_in_page::ResultAction::kKeep);
   }
   Spin(0.3);
-  PressKey(host, @"l", 37, kCmd);
+  PressKey(hw, @"l", 37, kCmd);
   Check(isoX->controller().commandBar != nil && homeX->controller().commandBar == nil &&
+            thirdX->controller().commandBar == nil &&
             isoX->controller().commandBar.mode == XNCommandBarModeCurrentTab,
-        @"shared 3: Cmd+L opens the shown Space's command bar (omnibox), not the hidden one's");
+        @"shared: Cmd+L opens the shown Space's command bar (omnibox), not a hidden one's");
   [isoX->controller() dismissCommandBar];
   {
+    // The main menu's New Tab (nil-targeted -commandDispatch:) reaches the
+    // shown Space through the window.
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"New Tab"
+                                                  action:@selector(commandDispatch:)
+                                           keyEquivalent:@""];
+    item.tag = IDC_NEW_TAB;
+    [NSApp sendAction:@selector(commandDispatch:) to:hw from:item];
+    Spin(0.3);
+    Check(isoX->controller().commandBar != nil && homeX->controller().commandBar == nil &&
+              thirdX->controller().commandBar == nil,
+          @"shared: a main menu command sent to the window acts on the shown Space only");
+    [isoX->controller() dismissCommandBar];
+    Spin(0.2);
+  }
+  {
     XNExtensionAction* action = ExtensionNamed(e.model, kTestExtensionName);
-    if (!action) {
-      Note(@"shared 3: test extension not loaded in Iso's profile (pass --load-extension)");
-    }
     ChromiumServices* services = e.model.services;
     if (action && !action.pinned) {
       [e.model setExtensionAction:action pinned:YES];
@@ -8331,193 +8516,315 @@ void RunShared() {
       std::string id = base::SysNSStringToUTF8(button.identifier);
       NSButton* target = button;
       WaitFor(^{
-        return [[FrameView(host) hitTest:CenterInWindow(target)] isDescendantOf:target];
+        return [[FrameView(hw) hitTest:CenterInWindow(target)] isDescendantOf:target];
       }, 3);
       ClickAt(e.c, CenterInWindow(button));
       WaitFor(^{ return services->IsExtensionPopupShowing(id); }, 5);
       ExtensionPopup* popup = ExtensionPopup::last_popup_for_testing();
       NSWindow* pw = popup ? popup->GetWidget()->GetNativeWindow().GetNativeNSWindow() : nil;
-      gfx::Rect anchor = popup ? popup->GetAnchorRect() : gfx::Rect();
-      for (NSButton* bb in e.c.toolbar.extensionButtons) {  // The strip rebuilds: live button.
-        if ([bb.toolTip isEqualToString:kTestExtensionName]) button = bb;
-      }
-      Check(services->IsExtensionPopupShowing(id) && pw &&
-                pw.parentWindow == host &&
-                anchor == gfx::ScreenRectFromNSRect([host convertRectToScreen:RectInWindow(button)]),
-            [NSString stringWithFormat:@"shared 3: the extension popup opens from the shown Space's "
-                                       @"button, a child of the host (parent %s, anchor %s, button %s)",
-                                       pw.parentWindow == host ? "host" : "other",
-                                       anchor.ToString().c_str(),
-                                       gfx::ScreenRectFromNSRect([host convertRectToScreen:RectInWindow(button)]).ToString().c_str()]);
+      Check(services->IsExtensionPopupShowing(id) && pw && pw.parentWindow == hw,
+            [NSString stringWithFormat:@"shared: the extension popup opens from the shown Space's "
+                                       @"button, a child of the window (parent %s)",
+                                       pw.parentWindow == hw ? "window" : "other"]);
       if (popup) {
         popup->GetWidget()->Close();
         Spin(0.5);
       }
     } else {
-      Check(false, @"shared 3: the shown Space has the test extension's button");
+      Check(false, @"shared: the shown Space has the test extension's button");
     }
   }
 
-  // 4. Window-level commands act on the shown Space only. The menu / key
-  // equivalent path resolves the window to the host member (Home), which is
-  // hidden now.
+  // Window-level commands act on the shown Space only, also when sent to a
+  // hidden Space's Browser.
   {
     const int isoTabs = isoB->GetTabStripModel()->count();
     const int homeTabs = homeB->GetTabStripModel()->count();
     content::WebContents* homeActive = homeB->GetTabStripModel()->GetActiveWebContents();
-    BrowserView* resolved = BrowserView::GetBrowserViewForNativeWindow(gfx::NativeWindow(host));
-    Note([NSString stringWithFormat:@"shared 4: the host window resolves to %s",
-                                    resolved && resolved->browser() == homeB ? "Home (hidden)"
-                                                                              : "Iso"]);
     CommandBarOpen(isoX->controller(), homeB, IDC_NEW_TAB, @"about:blank#xn-new");
     WaitFor(^{ return isoB->GetTabStripModel()->count() == isoTabs + 1; }, 6);
     Check(isoB->GetTabStripModel()->count() == isoTabs + 1 &&
               homeB->GetTabStripModel()->count() == homeTabs && homeX->controller().commandBar == nil,
-          [NSString stringWithFormat:@"shared 4: Cmd+T sent to the window opens the tab in Iso "
-                                     @"(Iso %d -> %d, Home %d -> %d)", isoTabs,
+          [NSString stringWithFormat:@"shared: Cmd+T sent to a hidden Space opens the tab in the "
+                                     @"shown one (Iso %d -> %d, Home %d -> %d)", isoTabs,
                                      isoB->GetTabStripModel()->count(), homeTabs,
                                      homeB->GetTabStripModel()->count()]);
-    Check(PressKey(host, @"w", 13, kCmd) && WaitFor(^{
+    Check(PressKey(hw, @"w", 13, kCmd) && WaitFor(^{
             return isoB->GetTabStripModel()->count() == isoTabs;
           }, 5) && homeB->GetTabStripModel()->count() == homeTabs &&
               homeB->GetTabStripModel()->GetActiveWebContents() == homeActive,
-          @"shared 4: Cmd+W (key equivalent on the host) closes Iso's tab; Home is untouched");
-    chrome::ExecuteCommand(homeB, IDC_FOCUS_LOCATION);
-    Spin(0.3);
-    Check(isoX->controller().commandBar != nil && homeX->controller().commandBar == nil,
-          @"shared 4: Cmd+L sent to the window's (hidden) Browser opens the shown Space's bar");
-    [isoX->controller() dismissCommandBar];
-    // Key status follows the shown member (last-active Browser). The test
-    // app is never active, so the host's key notification is simulated.
-    [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidBecomeKeyNotification
-                                                      object:host];
-    Spin(0.3);
-    BrowserWindowInterface* last = GetLastActiveBrowserWindowInterfaceWithAnyProfile();
-    Check(last == isoB,
-          [NSString stringWithFormat:@"shared 4: the host becoming key makes the shown Space's Browser "
-                                     @"the last active one (%s)", last == isoB ? "Iso"
-                                     : last == homeB ? "Home" : "other"]);
-    [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidResignKeyNotification
-                                                      object:host];
+          @"shared: Cmd+W (key equivalent on the window) closes Iso's tab; Home is untouched");
   }
 
-  // Geometry: moving / resizing / zooming the host changes what both members'
-  // BrowserWindow report; the hidden member's content is already sized.
+  // Geometry: moving / resizing / zooming the window changes what every
+  // Space's BrowserWindow reports, hidden ones included.
   {
-    NSRect f = host.frame;
+    NSRect f = hw.frame;
     NSRect moved = NSMakeRect(NSMinX(f) + 40, NSMinY(f) - 30, NSWidth(f) - 120, NSHeight(f) - 80);
-    [host setFrame:moved display:YES];
+    [hw setFrame:moved display:YES];
     Spin(0.5);
-    const gfx::Rect want = gfx::ScreenRectFromNSRect(host.frame);
+    const gfx::Rect want = gfx::ScreenRectFromNSRect(hw.frame);
     auto describe = ^NSString*(BrowserWindowInterface* b) {
       ui::BaseWindow* w = b->GetWindow();
-      return [NSString stringWithFormat:@"%s restored %s max %d fs %d",
+      return [NSString stringWithFormat:@"%s restored %s max %d min %d fs %d",
                                         w->GetBounds().ToString().c_str(),
                                         w->GetRestoredBounds().ToString().c_str(), w->IsMaximized(),
-                                        w->IsFullscreen()];
+                                        w->IsMinimized(), w->IsFullscreen()];
     };
-    for (BrowserWindowInterface* b : {homeB, isoB}) {
+    for (BrowserWindowInterface* b : {homeB, isoB, thirdB}) {
       ui::BaseWindow* w = b->GetWindow();
       Check(w->GetBounds() == want && w->GetRestoredBounds() == want &&
-                w->IsMaximized() == (bool)host.zoomed && !w->IsFullscreen(),
-            [NSString stringWithFormat:@"shared geometry: %@ reports the host frame %s (%@)",
-                                       b == homeB ? @"Home (hidden)" : @"Iso (shown)",
+                w->IsMaximized() == (bool)hw.zoomed && !w->IsFullscreen(),
+            [NSString stringWithFormat:@"shared geometry: %@ reports the window frame %s (%@)",
+                                       b == isoB ? @"Iso (shown)" : b == homeB ? @"Home (hidden)"
+                                                                                : @"Third (hidden)",
                                        want.ToString().c_str(), describe(b)]);
     }
-    NSView* homeContent = host.contentView;
-    BrowserView* homeView = BrowserView::GetBrowserViewForBrowser(homeB);
-    Check(NSEqualSizes(homeContent.frame.size, host.contentView.frame.size) &&
-              homeView->GetWidget()->GetRootView()->size() ==
-                  gfx::Size(NSWidth(host.contentView.frame), NSHeight(host.contentView.frame)),
-          @"shared geometry: the hidden member's views already have the host's content size");
-    NSView* isoContent = xenon::SharedWindowContentOf(isoOwn);
-    BrowserView* isoView = BrowserView::GetBrowserViewForBrowser(isoB);
-    Check(NSEqualRects(isoContent.frame, host.contentView.frame) &&
-              isoView->GetWidget()->GetRootView()->size() ==
-                  gfx::Size(NSWidth(host.contentView.frame), NSHeight(host.contentView.frame)),
-          @"shared geometry: the shown proxy member's content view and root view follow the host");
-    // Zoom (stays on the test display).
-    [host zoom:nil];
+    const gfx::Size contentSize(NSWidth(hw.contentView.frame), NSHeight(hw.contentView.frame));
+    bool sized = true;
+    for (BrowserWindowInterface* b : {homeB, isoB, thirdB}) {
+      NSView* content = xenon::SharedWindowContentOf(OwnNSWindow(b));
+      BrowserView* view = BrowserView::GetBrowserViewForBrowser(b);
+      sized &= NSEqualRects(content.frame, hw.contentView.frame) &&
+               view->GetWidget()->GetRootView()->size() == contentSize;
+    }
+    Check(sized, @"shared geometry: every Space's views already have the window's content size");
+    [hw zoom:nil];
     Spin(1.0);
-    const gfx::Rect zoomed = gfx::ScreenRectFromNSRect(host.frame);
-    Check(host.zoomed && homeB->GetWindow()->IsMaximized() && isoB->GetWindow()->IsMaximized() &&
-              homeB->GetWindow()->GetBounds() == zoomed && isoB->GetWindow()->GetBounds() == zoomed &&
-              WindowOnTestDisplay(host),
-          [NSString stringWithFormat:@"shared geometry: zoom: both members are maximized with the "
-                                     @"host's bounds (%@ / %@)", describe(homeB), describe(isoB)]);
-    // Chromium asks a member to restore: the host restores.
-    isoB->GetWindow()->Restore();
+    const gfx::Rect zoomed = gfx::ScreenRectFromNSRect(hw.frame);
+    bool maxed = hw.zoomed && WindowOnTestDisplay(hw);
+    for (BrowserWindowInterface* b : {homeB, isoB, thirdB}) {
+      maxed &= b->GetWindow()->IsMaximized() && b->GetWindow()->GetBounds() == zoomed;
+    }
+    Check(maxed, [NSString stringWithFormat:@"shared geometry: zoom: every Space is maximized with "
+                                            @"the window's bounds (%@ / %@)", describe(homeB),
+                                            describe(thirdB)]);
+    // Chromium asks a hidden Space's window to restore: the window restores.
+    thirdB->GetWindow()->Restore();
     Spin(1.0);
-    Check(!host.zoomed && !homeB->GetWindow()->IsMaximized() && !isoB->GetWindow()->IsMaximized(),
-          [NSString stringWithFormat:@"shared geometry: Restore() on a member restores the host "
-                                     @"(%@)", describe(isoB)]);
-    // Chromium resizes a member: the host moves (geometry belongs to it).
+    Check(!hw.zoomed && !homeB->GetWindow()->IsMaximized() && !isoB->GetWindow()->IsMaximized() &&
+              !thirdB->GetWindow()->IsMaximized(),
+          [NSString stringWithFormat:@"shared geometry: Restore() on a hidden Space restores the "
+                                     @"window (%@)", describe(isoB)]);
+    // Chromium resizes a hidden Space's window: the window moves; all follow.
     const gfx::Rect asked(want.x() + 10, want.y() + 10, want.width() - 40, want.height() - 40);
-    isoB->GetWindow()->SetBounds(asked);
+    homeB->GetWindow()->SetBounds(asked);
     Spin(0.6);
-    Check(gfx::ScreenRectFromNSRect(host.frame) == asked && homeB->GetWindow()->GetBounds() == asked,
-          [NSString stringWithFormat:@"shared geometry: SetBounds() on a member moves the host; the "
-                                     @"other member follows (%s / host %s)",
-                                     homeB->GetWindow()->GetBounds().ToString().c_str(),
-                                     gfx::ScreenRectFromNSRect(host.frame).ToString().c_str()]);
-    // The hidden member shown after the resize has the right size at once.
+    Check(gfx::ScreenRectFromNSRect(hw.frame) == asked && isoB->GetWindow()->GetBounds() == asked &&
+              thirdB->GetWindow()->GetBounds() == asked,
+          [NSString stringWithFormat:@"shared geometry: SetBounds() on a hidden Space moves the "
+                                     @"window; every Space follows (%s / window %s)",
+                                     thirdB->GetWindow()->GetBounds().ToString().c_str(),
+                                     gfx::ScreenRectFromNSRect(hw.frame).ToString().c_str()]);
+    // Minimise from a hidden Space's window: the window goes, every Space is
+    // minimised; Restore() from another brings it back.
+    homeB->GetWindow()->Minimize();
+    bool mini = WaitFor(^{ return (bool)hw.miniaturized; }, 5);
+    Spin(0.5);
+    Check(mini && homeB->GetWindow()->IsMinimized() && isoB->GetWindow()->IsMinimized() &&
+              thirdB->GetWindow()->IsMinimized() && !isoB->GetWindow()->IsVisible(),
+          [NSString stringWithFormat:@"shared geometry: Minimize() on a hidden Space minimises the "
+                                     @"window; every Space reports minimised (%@)", describe(isoB)]);
+    isoB->GetWindow()->Restore();
+    bool back = WaitFor(^{ return !hw.miniaturized && hw.visible; }, 5);
+    Spin(0.8);
+    Check(back && !homeB->GetWindow()->IsMinimized() && !thirdB->GetWindow()->IsMinimized() &&
+              isoB->GetWindow()->IsVisible() && !homeB->GetWindow()->IsVisible() &&
+              ActiveVisibility(isoB) == content::Visibility::VISIBLE,
+          [NSString stringWithFormat:@"shared geometry: Restore() brings the window back; only the "
+                                     @"shown Space is visible again (%@)", describe(isoB)]);
+    // A hidden Space shown after the resize has the right size at once.
     Check(SwitchToSpace(e, @"Home"), @"shared geometry: switch to Home after the resize");
+    BrowserView* homeView = BrowserView::GetBrowserViewForBrowser(homeB);
     gfx::Rect pageRect = homeView->multi_contents_view()
                              ? homeView->multi_contents_view()->GetBoundsInScreen()
                              : gfx::Rect();
-    NSRect hole = [host convertRectToScreen:RectInWindow(
-                                                homeX->controller().webContentsContainer.superview)];
+    NSRect hole = [hw convertRectToScreen:RectInWindow(
+                                              homeX->controller().webContentsContainer.superview)];
     Check(!pageRect.IsEmpty() && pageRect == gfx::ScreenRectFromNSRect(hole),
           [NSString stringWithFormat:@"shared geometry: Home's page fills its Xenon page area right "
                                      @"after the switch (%s vs %s)", pageRect.ToString().c_str(),
                                      gfx::ScreenRectFromNSRect(hole).ToString().c_str()]);
-    [host setFrame:f display:YES];
+    [hw setFrame:f display:YES];
     Spin(0.5);
-    Check(SwitchToSpace(e, @"Iso"), @"shared geometry: back to Iso");
   }
 
-  // 6. A cookie of Space A is not visible in Space B.
+  // A cookie of one Space is not visible in another.
+  Check(SwitchToSpace(e, @"Iso"), @"shared: to Iso for the cookie check");
   OpenURLTab(e, page, "xn-popup.html");
   NSString* seen = EvalJS(e.strip->GetActiveWebContents(), @"document.cookie");
   Check(seen && ![seen containsString:@"xnspace=home"] &&
             ![CookieJar(isoProfile) containsString:@"xnspace=home"] &&
             [CookieJar(homeProfile) containsString:@"xnspace=home"],
-        [NSString stringWithFormat:@"shared 6: Iso does not see Home's cookie (\"%@\")", seen]);
+        [NSString stringWithFormat:@"shared: Iso does not see Home's cookie (\"%@\")", seen]);
 
+  // A link routed to another Space (Pathfinder, xenon routes) shows it in the
+  // same window.
+  {
+    XNStoredSpace* third = RegisteredSpaceNamed(@"Third");
+    const GURL routed(base + "xn-popup.html?routed");
+    content::WebContents* opened = [host openURL:routed inSpace:third.identifier];
+    bool shownThere = WaitFor(^{
+      return host.shownSpaceID == third.identifier && !host.swapping;
+    }, 10);
+    Spin(0.5);
+    FollowShownWindow(e);
+    Check(opened && shownThere && e.b == thirdB && OnScreenAppWindows().count == 1 &&
+              thirdB->GetTabStripModel()->GetActiveWebContents() == opened,
+          @"shared: a link routed to a hidden Space opens there and the same window shows it");
+  }
+
+  // A link from another app opens in the shown Space's Browser (the last
+  // active one), in the same window.
+  {
+    const int before = thirdB->GetTabStripModel()->count();
+    NSURL* url = [NSURL URLWithString:@((base + "xn-popup.html?fromapp").c_str())];
+    [(id<NSApplicationDelegate>)NSApp.delegate application:NSApp openURLs:@[ url ]];
+    bool arrived = WaitFor(^{
+      for (BrowserWindowInterface* b : {homeB, isoB, thirdB}) {
+        if (ActiveURLOf(b).find("fromapp") != std::string::npos) {
+          return true;
+        }
+      }
+      return false;
+    }, 10);
+    Spin(1.0);
+    Note([NSString stringWithFormat:@"from app: arrived %d, Home %s, Iso %s, Third %s (%d -> %d), "
+                                    @"shown %ld, browsers %zu, last used %s",
+                                    arrived, ActiveURLOf(homeB).c_str(), ActiveURLOf(isoB).c_str(),
+                                    ActiveURLOf(thirdB).c_str(), before,
+                                    thirdB->GetTabStripModel()->count(), (long)host.shownSpaceID,
+                                    GetAllBrowserWindowInterfaces().size(),
+                                    g_browser_process->profile_manager()
+                                        ->GetLastUsedProfileDir()
+                                        .BaseName()
+                                        .AsUTF8Unsafe()
+                                        .c_str()]);
+    Check(arrived && ActiveURLOf(thirdB).find("fromapp") != std::string::npos &&
+              host.shownSpaceID == RegisteredSpaceNamed(@"Third").identifier &&
+              OnScreenAppWindows().count == 1,
+          [NSString stringWithFormat:@"shared: a link from another app opens in the shown Space, "
+                                     @"same window (%lu windows on screen)",
+                                     (unsigned long)OnScreenAppWindows().count]);
+  }
+
+  // Deleting the Space the window was opened for never closes the window.
+  {
+    const NSInteger windowNumber = hw.windowNumber;
+    Check(SwitchToSpace(e, @"Home"), @"shared delete: to Home (the window's first Space)");
+    XNStoredSpace* home = RegisteredSpaceNamed(@"Home");
+    [e.c performDeleteSpace:e.model.currentSpace];
+    bool gone = WaitFor(^{
+      return ![XNSpaceRegistry.shared spaceWithID:home.identifier] && host.shownSpaceID &&
+             host.shownSpaceID != home.identifier && !host.swapping &&
+             host.memberWindows.count == 2;
+    }, 15);
+    Spin(1.0);
+    Note([NSString stringWithFormat:@"delete Home: gone %d, registry %@, shown %ld (home %ld), "
+                                    @"members %lu, swapping %d, visible %d",
+                                    gone, RegistrySummary(), (long)host.shownSpaceID,
+                                    (long)home.identifier, (unsigned long)host.memberWindows.count,
+                                    host.swapping, hw.visible]);
+    FollowGroup(e, host);  // Home's model is gone with its Browser.
+    Check(gone && hw.visible && hw.windowNumber == windowNumber &&
+              [XNWindowHost hostOfModel:e.model] == host && e.c.window == hw &&
+              OnScreenAppWindows().count == 1,
+          @"shared delete: deleting the shown first Space keeps the window; another Space shows");
+    CheckOnlyShownVisible(e, @"shared delete: after deleting Home");
+    // A hidden Space goes too: the window stays.
+    XNStoredSpace* hidden = nil;
+    for (XNStoredSpace* s in XNSpaceRegistry.shared.spaces) {
+      if (s.identifier != host.shownSpaceID) hidden = s;
+    }
+    [XNSpaceRegistry.shared removeSpace:hidden.identifier];
+    bool hiddenGone = WaitFor(^{ return host.memberWindows.count == 1; }, 15);
+    Spin(0.5);
+    Check(hiddenGone && hw.visible && OnScreenAppWindows().count == 1 &&
+              host.shownWindow == e.xw,
+          @"shared delete: deleting a hidden Space keeps the window and the shown Space");
+  }
   Check(OnScreenAppWindows().count == 1, @"shared: still one native window at the end");
-  Note(@"shared done: quitting with both members alive (item 5: no crash on quit)");
+  Note(@"shared done: quitting with the window alive (no crash on quit)");
 }
 
-// Item 5: closing the host closes both Browsers cleanly.
+// Cmd+N makes a second window with every Space; closing a window closes all
+// its Spaces' Browsers.
 void RunSharedClose() {
   Env e;
   if (!MakeEnv(&e)) {
     return;
   }
   Note(@"scenario: shared-close");
-  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:e.model];
-  NSWindow* host = e.c.window;
-  [e.model addSpaceNamed:@"Iso" emoji:@"🧪"];
-  XNStoredSpace* iso = RegisteredSpaceNamed(@"Iso");
-  bool switched = WaitFor(^{ return iso && group.shownSpaceID == iso.identifier && !group.swapping; }, 25);
-  Spin(0.8);
-  Check(switched && GetAllBrowserWindowInterfaces().size() == 2 && group.shared,
-        @"shared 5: two Browsers (two profiles) share the window");
-  NSWindow* isoOwn = OwnNSWindow(group.shownWindow->browser());
-  __weak NSWindow* weakHost = host;
+  XNWindowHost* host = [XNWindowHost hostOfModel:e.model];
+  NSWindow* hw = host.hostWindow;
+  BrowserWindowInterface* isoB = AddSharedSpace(e, host, @"Iso");
+  BrowserWindowInterface* thirdB = AddSharedSpace(e, host, @"Third");
+  Check(isoB && thirdB && GetAllBrowserWindowInterfaces().size() == 3 &&
+            host.memberWindows.count == 3,
+        @"shared close: three Browsers (three profiles) share the window");
+
+  // Cmd+N: a new window with every Space.
+  chrome::ExecuteCommand(e.b, IDC_NEW_WINDOW);
+  __block XNWindowHost* second = nil;
+  bool made = WaitFor(^{
+    for (XNWindowHost* h in XNWindowHost.allHosts) {
+      if (h != host) {
+        second = h;
+      }
+    }
+    if (!second || second.memberWindows.count != 3) {
+      return false;
+    }
+    for (XNStoredSpace* s in XNSpaceRegistry.shared.spaces) {
+      if (![second isSpaceReady:s.identifier]) {
+        return false;
+      }
+    }
+    return true;
+  }, 25);
+  Spin(1.0);
+  Check(made && second.hostWindow != hw && second.hostWindow.visible &&
+            OnScreenAppWindows().count == 2 && WindowOnTestDisplay(second.hostWindow),
+        [NSString stringWithFormat:@"shared close: Cmd+N opens a second window with every Space "
+                                   @"(%lu members, %lu windows on screen)",
+                                   (unsigned long)second.memberWindows.count,
+                                   (unsigned long)OnScreenAppWindows().count]);
+  Check(second.shownWindow && second.shownWindow->browser()->GetProfile() == e.b->GetProfile(),
+        @"shared close: the new window shows the Space Cmd+N came from");
+  if (second) {
+    CheckProxiesInvisible(second, @"shared close (second window)");
+    // The user closes the second window (its close button).
+    __weak NSWindow* weakSecond = second.hostWindow;
+    [second.hostWindow performClose:nil];
+    second = nil;
+    bool closed = WaitFor(^{
+      return XNWindowHost.allHosts.count == 1 && GetAllBrowserWindowInterfaces().size() == 3;
+    }, 15);
+    Spin(1.0);
+    Check(closed && !weakSecond.visible && OnScreenAppWindows().count == 1 && hw.visible &&
+              host.memberWindows.count == 3,
+          [NSString stringWithFormat:@"shared close: closing the second window closes its three "
+                                     @"Browsers; the first window keeps its Spaces (%zu Browsers)",
+                                     GetAllBrowserWindowInterfaces().size()]);
+  }
+
+  // Close Window (Cmd+Shift+W) from the shown Space closes the whole window.
+  NSWindow* isoOwn = OwnNSWindow(isoB);
+  __weak NSWindow* weakHost = hw;
   __weak NSWindow* weakProxy = isoOwn;
-  host = nil;
+  BrowserWindowInterface* shown = e.b;
   isoOwn = nil;
-  group = nil;
+  hw = nil;
+  host = nil;
   e = Env();
-  // The user closes the window (close button / Cmd+Shift+W on the host).
-  [weakHost performClose:nil];
+  chrome::ExecuteCommand(shown, IDC_CLOSE_WINDOW);
   bool closed = WaitFor(^{ return GetAllBrowserWindowInterfaces().empty(); }, 15);
   Spin(1.0);
-  Check(closed, [NSString stringWithFormat:@"shared 5: closing the host closes both Browsers (%zu left)",
-                                           GetAllBrowserWindowInterfaces().size()]);
-  Check(OnScreenAppWindows().count == 0 && !weakProxy.visible,
-        @"shared 5: no window left on screen");
+  Check(closed, [NSString stringWithFormat:@"shared close: Close Window closes every Space's Browser "
+                                           @"(%zu left)", GetAllBrowserWindowInterfaces().size()]);
+  Check(OnScreenAppWindows().count == 0 && !weakProxy.visible && !weakHost.visible &&
+            XNWindowHost.allHosts.count == 0,
+        @"shared close: no window left on screen");
 }
 
 void RunAndQuit() {

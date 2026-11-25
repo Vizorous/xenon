@@ -24,7 +24,7 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_autocomplete.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
-#import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_group.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_window_host.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
 #include "base/callback_list.h"
 #include "base/command_line.h"
@@ -2200,7 +2200,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     return nil;
   }
   XNChromiumBrowserModel* member =
-      [[XNSpaceGroup groupOfModel:self] modelForSpace:_displayedSpaceID];
+      [[XNWindowHost hostOfModel:self] modelForSpace:_displayedSpaceID];
   return member != self ? member : nil;
 }
 
@@ -2315,7 +2315,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if (!registry) {
     return _spaces;
   }
-  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:self];
+  XNWindowHost* group = [XNWindowHost hostOfModel:self];
   NSMutableArray<XNSpace*>* out = [NSMutableArray array];
   for (XNStoredSpace* stored in registry.spaces) {
     if (stored.identifier == _ownSpaceID) {
@@ -2768,7 +2768,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     // Another Space is another profile, so another window: this one displays
     // the Space at once (the sidebar's slide and colour blend), the group
     // swaps the windows as soon as it can. Back to the own Space: cancelled.
-    XNSpaceGroup* group = [XNSpaceGroup groupOfModel:self];
+    XNWindowHost* group = [XNWindowHost hostOfModel:self];
     if (space.identifier == _ownSpaceID) {
       [self displaySpace:_ownSpaceID];
       if (group.shownSpaceID == _ownSpaceID) {
@@ -2910,7 +2910,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 // The other Space window of this window's group listing |tab|, or nil.
 - (XNChromiumBrowserModel*)memberOwningTab:(XNTab*)tab {
-  XNSpaceGroup* group = _ownSpaceID ? [XNSpaceGroup groupOfModel:self] : nil;
+  XNWindowHost* group = _ownSpaceID ? [XNWindowHost hostOfModel:self] : nil;
   for (XNStoredSpace* stored in XNSpaceRegistry.shared.spaces) {
     XNChromiumBrowserModel* member = [group modelForSpace:stored.identifier];
     if (member && member != self && [member ownsTab:tab]) {
@@ -2926,13 +2926,13 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     if (XNChromiumBrowserModel* member = [self memberOwningTab:tab]) {
       [member selectTab:tab];
       [self displaySpace:member.ownSpaceID];
-      [[XNSpaceGroup groupOfModel:self] showSpace:member.ownSpaceID];
+      [[XNWindowHost hostOfModel:self] showSpace:member.ownSpaceID];
     }
     return;
   }
   if ([self displayingForeign]) {
     [self displaySpace:_ownSpaceID];
-    [[XNSpaceGroup groupOfModel:self] showSpace:0];
+    [[XNWindowHost hostOfModel:self] showSpace:0];
   }
   [self showTab:tab];
 }
@@ -3191,7 +3191,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
           inSpace:(NSInteger)spaceID
             index:(NSInteger)index
            pinned:(BOOL)pinned {
-  XNSpaceGroup* group = [XNSpaceGroup groupOfModel:self];
+  XNWindowHost* group = [XNWindowHost hostOfModel:self];
   XNChromiumBrowserModel* member = [group modelForSpace:spaceID];
   if (!member || member == self || !member.readyForSpaces || [self stateFrozen]) {
     return;  // Refused: the other Space's window is not there yet.

@@ -10,6 +10,11 @@
 
 #include "base/feature_list.h"
 
+class BrowserWindowInterface;
+namespace gfx {
+class NativeWindow;
+}
+
 namespace xenon {
 
 // "XenonUI": on by default; `--disable-features=XenonUI` brings back the
@@ -19,10 +24,14 @@ BASE_DECLARE_FEATURE(kXenonUI);
 // Whether Xenon replaces the browser chrome.
 bool IsEnabled();
 
-// "XenonSharedWindow" (Phase 0 spike, off by default): the Spaces of a Xenon
-// window share ONE native window (see chromium/xn_shared_window.h) instead
-// of one stacked window per Space (XNSpaceGroup's default).
-BASE_DECLARE_FEATURE(kXenonSharedWindow);
+// Hook in BrowserCollection::FindBrowserWithWindow(), asked when no Browser
+// owns |window|: the Browser of the Space a Xenon window host shows when
+// |window| is that host's one native window (see chromium/xn_window_host.h),
+// else nullptr. The Xenon bridge installs the resolver.
+BrowserWindowInterface* BrowserForSharedWindow(const gfx::NativeWindow& window);
+using SharedWindowResolver =
+    BrowserWindowInterface* (*)(const gfx::NativeWindow& window);
+void SetSharedWindowResolver(SharedWindowResolver resolver);
 
 // Hook in SessionService::ShouldRestoreWindowOfType(). True when Xenon owns
 // the tabs of normal (tabbed) windows: it keeps them in its own per-profile

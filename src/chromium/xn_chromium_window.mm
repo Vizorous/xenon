@@ -30,7 +30,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
-#import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_group.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_window_host.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_shared_window.h"
 #include "ui/gfx/mac/coordinate_conversion.h"
 #include "ui/views/view.h"
@@ -287,8 +287,8 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
   };
   MaybeObserveFullscreen();
   [controller_ updateFullscreenState];
-  // Spaces are profiles: this window is one Space of a Xenon window group.
-  [XNSpaceGroup attachWindow:this];
+  // Spaces are profiles: this window is one Space of a Xenon window host.
+  [XNWindowHost attachWindow:this];
   MaybeStartSelfTest();
 }
 
@@ -377,35 +377,6 @@ views::View* BubbleAnchorView(BrowserWindowInterface* browser,
   XenonWindow* window = XenonWindow::FromBrowser(browser);
   ChromiumServices* services = window ? window->model().services : nullptr;
   return services ? services->BubbleAnchorViewFor(kind) : nullptr;
-}
-
-bool GetSharedHostNativeWindow(const BrowserWindowInterface* browser,
-                               gfx::NativeWindow* window) {
-  // Spike finding: Chromium maps Browser -> BrowserView through the native
-  // window (BrowserView::GetBrowserViewForBrowser() =
-  // GetBrowserViewForNativeWindow(GetNativeWindow()), ~1370 call sites), so
-  // reporting the host makes every lookup for a member return the HOST's
-  // BrowserView (first crash: DataProtectionUIController registered twice
-  // during Browser construction). Off unless
-  // --xenon-shared-host-native-window is passed (to reproduce that).
-  static const bool enabled = base::CommandLine::ForCurrentProcess()->HasSwitch(
-      "xenon-shared-host-native-window");
-  if (!enabled) {
-    return false;
-  }
-  XenonWindow* xw =
-      XenonWindow::FromBrowser(const_cast<BrowserWindowInterface*>(browser));
-  if (!xw || !xw->shared_member() || !xw->browser_view()) {
-    return false;
-  }
-  views::Widget* widget = xw->browser_view()->GetWidget();
-  NSWindow* own = widget ? widget->GetNativeWindow().GetNativeNSWindow() : nil;
-  NSWindow* host = SharedWindowHostOf(own);
-  if (!host) {
-    return false;
-  }
-  *window = gfx::NativeWindow(host);
-  return true;
 }
 
 views::View* ExtensionPopupAnchorView(BrowserWindowInterface* browser,
@@ -508,14 +479,9 @@ void XenonWindow::OnWidgetDestroying(views::Widget* widget) {
   Detach();
 }
 
-void XenonWindow::OnWidgetVisibilityChanged(views::Widget* widget,
-                                            bool visible) {
-  [XNSpaceGroup window:this visibilityChanged:visible];
-}
-
 void XenonWindow::Detach() {
   if (model_) {
-    [XNSpaceGroup detachWindow:this];
+    [XNWindowHost detachWindow:this];
   }
   fullscreen_subscription_ = {};
   [controller_ detach];
