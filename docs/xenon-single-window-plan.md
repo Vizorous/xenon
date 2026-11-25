@@ -1,6 +1,6 @@
 # Xenon: one window, one Chromium profile per Space (development plan)
 
-Status: Step 0, Phase 0 (spike), Phase 1 and Phase 2 done (see docs/xenon-decisions.md, "Phases 1 and 2"). Phase 3 (cleanup, lazy members, README) open.
+Status: DONE (Step 0, Phases 0 to 3; see docs/xenon-decisions.md, "Phases 1 and 2" and "Phase 3"), except native fullscreen across Spaces, which is coded but not run on screen.
 
 ## 1. Goal
 
@@ -111,6 +111,8 @@ Status: done (selftests `shared`, `shared-close`, `spaces-*`, `pathfinder`, `del
 - Update `docs/xenon-decisions.md` and the Xenon README.
 
 Exit: all suites green; patches regenerate cleanly; docs describe the final design.
+
+Status: done. Stacked-window code removed; lazy creation measured and decided against (eager members, about 80 MB per never-visited Space; see docs/xenon-decisions.md); the views lookup is an inert resolver hook; patches pop / push cleanly.
 
 ### Build policy
 
