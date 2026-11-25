@@ -53,6 +53,21 @@ One native window (`NSWindow`, the Xenon window) is the host. Each Space has a r
 
 Each phase ends with an exit criterion; do not start the next phase before it is met. A phase that fails its criterion produces a written report (what blocked it, the options), not a workaround stacked on top.
 
+### Step 0: Rebrand to Xenon and disable the profile picker (code only, no rebuild)
+
+Both are source changes. Do them first, commit them, and do NOT rebuild or run test suites for them on their own: one rebuild at the end covers all development (see "Build policy" below).
+
+**Rebrand.** Commit `3ff79a9` renamed scripts, DMG config and two patch strings, but the Chromium branding (`build/src/chrome/app/theme/chromium/BRANDING`: `PRODUCT_FULLNAME`, `PRODUCT_SHORTNAME`, `MAC_BUNDLE_ID=net.imput.helium`, company and copyright, installer names) still said Helium, so `out/Default` still builds `Helium.app`. A fix is staged in the working tree (`patches/xenon/xenon-branding.patch`, `patches/helium/macos/change-keychain-name.patch`, edits to the Xenon patches and `docs/xenon-decisions.md`), never built or committed.
+1. Review the staged changes and keep them as repo patches/resources, not only edits in `build/src`.
+2. Target: `Xenon.app` with `Xenon Helper*` helpers, bundle id `com.vizorous.xenon`, product name and user-visible strings Xenon, Xenon icon kept, profile directory `com.vizorous.xenon`.
+3. Update scripts and tests that hardcode `Helium.app` or `MacOS/Helium` (`run_selftests.sh` default `APP`, `run_onscreen.sh`, pgrep patterns, docs).
+
+**Profile picker.** Never shown at startup, from the profile menu or avatar, or when a profile is deleted; Spaces is the only profile switcher. Minimal patch-based change in `patches/xenon/xenon-chromium-hooks.patch`, guarded by `BUILDFLAG(ENABLE_XENON_UI)` and marked `// Xenon`; hide the menu items that open it; try to keep Space profiles out of any remaining stock profile list. Add the selftest check (with 2+ profiles, startup shows no picker); it runs at the final test pass.
+
+Notes: the new profile `~/Library/Application Support/com.vizorous.xenon.dev` starts empty; the old `net.imput.helium.dev` stays untouched as a backup and is never copied automatically. Do not launch the owner's instance; the owner starts it.
+
+Exit: changes written as patches/resources and committed locally. Nothing built.
+
 ### Phase 0: Spike (go/no-go)
 
 Build the smallest prototype of section 4 behind a flag, with two profiles in one native window.
@@ -93,6 +108,10 @@ Exit: every behaviour listed has a selftest or standalone test.
 
 Exit: all suites green; patches regenerate cleanly; docs describe the final design.
 
+### Build policy
+
+One rebuild of `out/Default`, after all development (Step 0, Phases 1 to 3) is written. Exception: the Phase 0 spike must run on real Chromium to decide go/no-go, so it is the only build before the end; it builds on top of Step 0 so it already carries the new name and picker change. After the final rebuild, run the standalone `--uitest` and the selftests once, on Testing Display.
+
 ## 6. Test plan
 
 All UI tests run only on the virtual display "Testing Display" (see `CLAUDE.md`): `open -g -n`, no real input, no activation.
@@ -109,11 +128,9 @@ All UI tests run only on the virtual display "Testing Display" (see `CLAUDE.md`)
 - Edits to Chromium sources raise the cost of future rebases; keep them small.
 - Space profiles still appear in Chromium's stock profile picker, which is scheduled to be disabled (section 8).
 
-## 8. Pending work, parked until the owner restarts it
+## 8. Pending work
 
-- **Rebrand to Xenon:** product name, `Xenon.app` and its helper apps, bundle id `com.vizorous.xenon`, profile directory `com.vizorous.xenon`. Partly staged in the working tree (`patches/xenon/xenon-branding.patch` and related changes); not built, not tested, not committed.
-- **Disable Chrome's profile picker:** never shown at startup, from the profile menu or avatar, or when a profile is deleted. Spaces is the only profile switcher. Not started beyond the brief.
-- Both need a full `out/Default` rebuild; do them after the single-window work so one rebuild covers everything.
+None parked: the rebrand and the profile picker are Step 0 in section 5.
 
 ## 9. Working rules
 
