@@ -97,6 +97,9 @@ void SharedWindowRelease(NSWindow* proxy);
 void SharedWindowSetOrderRequestHandler(
     void (^_Nullable handler)(NSWindow* proxy, BOOL show, BOOL key));
 
+// The proxy whose moved content view holds |view| (nil: none).
+NSWindow* _Nullable SharedWindowProxyOfView(NSView* _Nullable view);
+
 // Called when a proxy's widget closes, before its content view leaves the
 // host.
 void SharedWindowSetCloseHandler(void (^_Nullable handler)(NSWindow* proxy));

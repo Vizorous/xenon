@@ -235,8 +235,8 @@ void CloseTab(content::WebContents* contents) {
   const GURL gurl(base::SysNSStringToUTF8(url));
   void (^done)(dispatch_block_t) = [completion copy];
   // Spaces are profiles: a target profile that is a Space of the source
-  // tab's Xenon window opens there (that Space's window takes the window's
-  // place), never as a separate browser window.
+  // tab's Xenon window opens there (the window switches to that Space),
+  // never as a separate browser window.
   if (content::WebContents* source = original.get()) {
     BrowserWindowInterface* b = xenon::BrowserOf(source);
     xenon::XenonWindow* xw = b ? xenon::XenonWindow::FromBrowser(b) : nullptr;

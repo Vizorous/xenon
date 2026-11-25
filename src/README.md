@@ -507,7 +507,10 @@ archive. A Browser belongs to one profile, so a Xenon window is a host
 chrome live in it, its own Chromium NSWindow is a never-shown proxy.
 Switching first displays the target Space's live rows in the shown chrome
 (slide, colour blend, empty state as before), then swaps the views at the
-incoming page's first frame (no window is ordered). Moving a tab
+incoming page's first frame (no window is ordered). Every Space's Browser
+is created up front (about 80 MB per Space; lazy creation decided against,
+see docs/xenon-decisions.md). Closing a Space's last tab keeps the window on
+that Space with its empty state; a hidden Space's dialogs wait for it. Moving a tab
 to another Space reopens its URL there. New Space = new profile; Delete Space
 = confirm ("cookies ... erased"), then the profile is deleted. A legacy
 multi-space `Xenon State` is split into profiles on first read (backup

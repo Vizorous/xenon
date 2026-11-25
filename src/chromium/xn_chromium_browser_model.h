@@ -97,7 +97,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command);
 // windows (no registry, one fixed space).
 @property(nonatomic, readonly) NSInteger ownSpaceID;
 // The Space the sidebar shows: the own one, or another Space while the
-// group switches to that Space's window.
+// host switches to that Space.
 @property(nonatomic, readonly) NSInteger displayedSpaceID;
 // The state is read and the window is there: it can be shown.
 @property(nonatomic, readonly) BOOL readyForSpaces;
@@ -105,13 +105,16 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command);
 // This window's own Space object (its live rows).
 - (XNSpace*)ownSpace;
 // Shows Space |spaceID|'s rows (another member's) in this window until the
-// group swaps the windows; the own id goes back to the own Space.
+// host shows that Space; the own id goes back to the own Space.
 - (void)displaySpace:(NSInteger)spaceID;
 // The group shows / hid this window: it displays its own Space again.
 - (void)spaceShown;
 - (void)spaceHidden;
 // Another member's rows changed (this window may be showing them).
 - (void)groupMemberChanged;
+// Shows the empty state (no page) in the own Space; its only tab, if any,
+// stays hidden behind it.
+- (void)showEmptyState;
 // Opens |url| in a new foreground tab of the own Space.
 - (content::WebContents*)openURLInOwnSpace:(const GURL&)url;
 @end

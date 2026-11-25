@@ -17,6 +17,7 @@
 namespace {
 
 char kStateKey;
+char kContentOwnerKey;  // On a moved content view: its proxy (weak box).
 
 }  // namespace
 
@@ -37,6 +38,15 @@ char kStateKey;
 @end
 
 @implementation XNMemberProxyState
+@end
+
+@interface XNWeakWindowBox : NSObject {
+ @public
+  __weak NSWindow* window;
+}
+@end
+
+@implementation XNWeakWindowBox
 @end
 
 namespace {
@@ -574,6 +584,9 @@ NSView* SharedWindowAdopt(views::Widget* widget, NSWindow* host) {
   widget->SetNativeWindowProperty(views::NativeWidgetMacNSWindowHost::kMovedContentNSView,
                                   (__bridge void*)content);
   objc_setAssociatedObject(window, &kStateKey, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  XNWeakWindowBox* box = [[XNWeakWindowBox alloc] init];
+  box->window = window;
+  objc_setAssociatedObject(content, &kContentOwnerKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   if (window.visible) {
     ++s->syncing;  // Never on screen from now on.
     [window orderOut:nil];
@@ -716,6 +729,7 @@ void SharedWindowRelease(NSWindow* proxy) {
   s->host = nil;
   objc_setAssociatedObject(proxy, &kStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   if (content) {
+    objc_setAssociatedObject(content, &kContentOwnerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [content removeFromSuperview];
     content.hidden = NO;
     if (!proxy.contentView) {
@@ -726,6 +740,17 @@ void SharedWindowRelease(NSWindow* proxy) {
     widget->SetNativeWindowProperty(views::NativeWidgetMacNSWindowHost::kMovedContentNSView,
                                     nullptr);
   }
+}
+
+NSWindow* SharedWindowProxyOfView(NSView* view) {
+  for (NSView* v = view; v; v = v.superview) {
+    XNWeakWindowBox* box = objc_getAssociatedObject(v, &kContentOwnerKey);
+    if (box) {
+      NSWindow* proxy = box->window;
+      return LiveHost(proxy) ? proxy : nil;
+    }
+  }
+  return nil;
 }
 
 void SharedWindowSetOrderRequestHandler(void (^handler)(NSWindow*, BOOL, BOOL)) {

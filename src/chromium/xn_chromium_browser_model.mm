@@ -76,7 +76,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
-// While the window displays another Space (switching to its window), the
+// While the window displays another Space (switching to it), the
 // commands that act on the displayed Space go to that Space's model.
 #define XN_FORWARD(call)                                          \
   if ([self displayingForeign]) {                                 \
@@ -451,7 +451,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   // The registry id of the Space this window's profile backs (0: private
   // window, no registry).
   NSInteger _ownSpaceID;
-  // Another Space shown while the group switches to its window (0: own).
+  // Another Space shown while the host switches to it (0: own).
   NSInteger _displayedSpaceID;
   NSMutableDictionary<NSNumber*, XNSpace*>* _placeholderSpaces;
   // Space new tabs are tagged with while one of our own commands opens them
@@ -2188,7 +2188,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   return _browser;
 }
 
-// Showing another Space's rows while the group switches to its window.
+// Showing another Space's rows while the host switches to it.
 - (BOOL)displayingForeign {
   return _ownSpaceID && _displayedSpaceID && _displayedSpaceID != _ownSpaceID;
 }
@@ -2300,6 +2300,12 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
 }
 
+- (void)showEmptyState {
+  if (!_emptyState) {
+    [self enterEmptyStateClosing:nullptr];
+  }
+}
+
 - (content::WebContents*)openURLInOwnSpace:(const GURL&)url {
   XNTab* tab = [self openURL:url inSpace:_currentSpaceID];
   return tab ? [self contentsForTab:tab] : nullptr;
@@ -2371,7 +2377,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 - (XNTab*)activeTab {
   if ([self displayingForeign]) {
-    return [self displayedMember].activeTab;
+    // A Space whose member is not ready yet (a new Space being made): its
+    // empty state, never this window's own page under its sidebar.
+    XNChromiumBrowserModel* member = [self displayedMember];
+    return member.readyForSpaces ? member.activeTab : nil;
   }
   return [self ownActiveTab];
 }
@@ -2765,9 +2774,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   XNSpace* space = spaces[index];
   if (_ownSpaceID) {
-    // Another Space is another profile, so another window: this one displays
-    // the Space at once (the sidebar's slide and colour blend), the group
-    // swaps the windows as soon as it can. Back to the own Space: cancelled.
+    // Another Space is another profile, so another Browser: this one displays
+    // the Space at once (the sidebar's slide and colour blend), the host
+    // shows its Browser as soon as it can. Back to the own Space: cancelled.
     XNWindowHost* group = [XNWindowHost hostOfModel:self];
     if (space.identifier == _ownSpaceID) {
       [self displaySpace:_ownSpaceID];
@@ -2908,7 +2917,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
          [_favoriteTabs.allValues containsObject:tab];
 }
 
-// The other Space window of this window's group listing |tab|, or nil.
+// The other Space's member of this window's host listing |tab|, or nil.
 - (XNChromiumBrowserModel*)memberOwningTab:(XNTab*)tab {
   XNWindowHost* group = _ownSpaceID ? [XNWindowHost hostOfModel:self] : nil;
   for (XNStoredSpace* stored in XNSpaceRegistry.shared.spaces) {
@@ -2922,7 +2931,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 - (void)selectTab:(XNTab*)tab {
   if (_ownSpaceID && ![self ownsTab:tab]) {
-    // A tab of another Space (command bar "open tabs"): that Space's window.
+    // A tab of another Space (command bar "open tabs"): that Space.
     if (XNChromiumBrowserModel* member = [self memberOwningTab:tab]) {
       [member selectTab:tab];
       [self displaySpace:member.ownSpaceID];
@@ -3194,7 +3203,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   XNWindowHost* group = [XNWindowHost hostOfModel:self];
   XNChromiumBrowserModel* member = [group modelForSpace:spaceID];
   if (!member || member == self || !member.readyForSpaces || [self stateFrozen]) {
-    return;  // Refused: the other Space's window is not there yet.
+    return;  // Refused: the other Space's Browser is not there yet.
   }
   content::WebContents* contents = [self contentsForTab:tab];
   const BOOL loaded = contents != nullptr;

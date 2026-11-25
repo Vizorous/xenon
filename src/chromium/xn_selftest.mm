@@ -88,6 +88,8 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_shared_window.h"
 #include "ui/compositor/compositor.h"
 #include "ui/compositor/layer.h"
+#include "content/public/browser/render_widget_host_view.h"
+#include "content/public/browser/render_process_host.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "ui/gfx/mac/coordinate_conversion.h"
 #include "content/public/browser/visibility.h"
@@ -8388,10 +8390,61 @@ void CheckSharedPrompts(Env& e, XNWindowHost* host, NSString* label) {
   }
 }
 
+// Switches to Space |name| through the sidebar while sampling the window at
+// every run-loop turn (each one is a possible CoreAnimation commit): exactly
+// one Space's views are visible at every sample (never none: no blank frame,
+// never two), and the incoming Space's views first appear with its page
+// having a frame of its own (no white / empty page).
+void CheckSwitchFrames(Env& e, XNWindowHost* host, NSString* name, NSString* label) {
+  NSWindow* hw = host.hostWindow;
+  __block int samples = 0;
+  __block int bad = 0;
+  __block bool incomingSeen = false;
+  __block bool incomingReady = false;
+  XNStoredSpace* target = RegisteredSpaceNamed(name);
+  CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, 0,
+      ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+        int visible = 0;
+        for (NSValue* v in host.memberWindows) {
+          auto* w = static_cast<XenonWindow*>(v.pointerValue);
+          NSView* content = xenon::SharedWindowContentOf(OwnNSWindow(w->browser()));
+          if (content.window == hw && !content.hidden) {
+            ++visible;
+            if (target && w->model().ownSpaceID == target.identifier && !incomingSeen) {
+              incomingSeen = true;
+              content::WebContents* wc = w->browser()->GetTabStripModel()->GetActiveWebContents();
+              content::RenderWidgetHostView* rwhv = wc ? wc->GetRenderWidgetHostView() : nullptr;
+              incomingReady = !w->model().activeTab || (rwhv && rwhv->IsSurfaceAvailableForCopy());
+            }
+          }
+        }
+        ++samples;
+        bad += visible != 1;
+      });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+  const bool ok = SwitchToSpace(e, name);
+  CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+  CFRelease(observer);
+  Check(ok && samples > 0 && bad == 0 && incomingSeen && incomingReady && host.lastSwapPageReady,
+        [NSString stringWithFormat:@"%@: no blank or doubled frame during the switch (%d samples, "
+                                   @"%d bad), the incoming page had its own frame when shown "
+                                   @"(%d / %d), waited %.0f ms", label, samples, bad, incomingReady,
+                                   host.lastSwapPageReady, host.lastSwapWait * 1000]);
+}
+
 // Adds Space |name| and waits for the window to show it; returns its Browser.
 BrowserWindowInterface* AddSharedSpace(Env& e, XNWindowHost* host, NSString* name) {
+  XNBrowserWindowController* before = e.c;
   [e.model addSpaceNamed:name emoji:@"🧪"];
   XNStoredSpace* space = RegisteredSpaceNamed(name);
+  Spin(0.05);
+  // While its Browser is made, the window already shows the new Space: its
+  // sidebar and its empty state, not the previous Space's page and toolbar.
+  Check(host.shownSpaceID == space.identifier ||
+            (before.emptyStateVisible && before.model.activeTab == nil &&
+             [before.model.currentSpace.name isEqualToString:name]),
+        [NSString stringWithFormat:@"shared: New Space %@ shows its own empty state at once", name]);
   bool switched = WaitFor(^{
     return space && host.shownSpaceID == space.identifier && !host.swapping;
   }, 25);
@@ -8455,7 +8508,10 @@ void RunShared() {
   CheckSharedShown(host, isoB, {homeB, thirdB}, @"shared (Iso shown)");
   CheckProxiesInvisible(host, @"shared (Iso shown)");
   CheckMenuRouting(host, isoB, @"shared (Iso shown)");
-  Check(SwitchToSpace(e, @"Third") && e.b == thirdB, @"shared: to Third");
+  CheckSwitchFrames(e, host, @"Third", @"shared frames (Iso to Third)");
+  Check(e.b == thirdB, @"shared: to Third");
+  CheckSwitchFrames(e, host, @"Home", @"shared frames (Third to Home)");
+  Check(SwitchToSpace(e, @"Third") && e.b == thirdB, @"shared: back to Third");
   CheckSharedShown(host, thirdB, {homeB, isoB}, @"shared (Third again)");
   Check(SwitchToSpace(e, @"Iso") && e.b == isoB, @"shared: back to Iso");
 
@@ -8708,6 +8764,79 @@ void RunShared() {
                                      (unsigned long)OnScreenAppWindows().count]);
   }
 
+  // A hidden Space's JS dialog stays with its Space: nothing shows over the
+  // shown Space; it appears when its Space is shown.
+  {
+    Check(SwitchToSpace(e, @"Third"), @"shared hidden dialog: show Third");
+    content::WebContents* isoPage = isoB->GetTabStripModel()->GetActiveWebContents();
+    javascript_dialogs::TabModalDialogManager* manager =
+        javascript_dialogs::TabModalDialogManager::FromWebContents(isoPage);
+    RunJS(isoPage, @"setTimeout(()=>{alert('xenon hidden alert')},0)", false);
+    Spin(1.5);
+    bool overShown = false;
+    for (NSWindow* child in hw.childWindows) {
+      overShown |= child.visible && child.occlusionState & NSWindowOcclusionStateVisible;
+    }
+    int visibleChildren = 0;
+    for (NSWindow* child in hw.childWindows) {
+      visibleChildren += child.visible;
+    }
+    Check(visibleChildren == 0,
+          [NSString stringWithFormat:@"shared hidden dialog: Iso's alert does not show over Third "
+                                     @"(%d visible child windows)", visibleChildren]);
+    (void)overShown;
+    Check(SwitchToSpace(e, @"Iso"), @"shared hidden dialog: show Iso");
+    bool shownThere = manager && WaitFor(^{
+      if (!manager->IsShowingDialogForTesting()) {
+        return false;
+      }
+      for (NSWindow* child in hw.childWindows) {
+        if (child.visible) {
+          return true;
+        }
+      }
+      return false;
+    }, 6);
+    Check(shownThere, @"shared hidden dialog: the alert shows once its Space is shown");
+    if (manager && manager->IsShowingDialogForTesting()) {
+      manager->ClickDialogButtonForTesting(true, u"");
+      Spin(0.4);
+    }
+  }
+
+  // Closing the shown Space's last tab keeps the window on that Space with
+  // its empty state (Arc): through Xenon (Cmd+W) and when the page itself
+  // goes (its Browser closes and is made again).
+  {
+    Check(SwitchToSpace(e, @"Iso") && e.b == isoB, @"shared last tab: on Iso");
+    TabStripModel* isoStrip = isoB->GetTabStripModel();
+    while (isoStrip->count() > 1) {
+      isoStrip->CloseWebContentsAt(isoStrip->count() - 1, TabCloseTypes::CLOSE_NONE);
+      Spin(0.2);
+    }
+    XNStoredSpace* isoSpace = RegisteredSpaceNamed(@"Iso");
+    [e.c closeTab:nil];
+    Spin(1.0);
+    Check(host.shownSpaceID == isoSpace.identifier && host.shownWindow &&
+              host.shownWindow->browser() == isoB && e.c.emptyStateVisible &&
+              OnScreenAppWindows().count == 1,
+          @"shared last tab: Cmd+W on the last tab keeps the Space, shows its empty state");
+    // The page's Browser goes (window.close() of its last tab, a drag out).
+    isoStrip->CloseWebContentsAt(0, TabCloseTypes::CLOSE_NONE);
+    bool again = WaitFor(^{
+      return host.shownSpaceID == isoSpace.identifier && host.shownWindow &&
+             host.shownWindow->browser() != isoB && !host.swapping;
+    }, 15);
+    Spin(0.8);
+    FollowGroup(e, host);
+    Check(again && OnScreenAppWindows().count == 1 && hw.visible && e.c.emptyStateVisible &&
+              [e.model.currentSpace.name isEqualToString:@"Iso"],
+          [NSString stringWithFormat:@"shared last tab: the Space's Browser closing keeps the window "
+                                     @"on Iso (made again, empty state %d, current %@)",
+                                     e.c.emptyStateVisible, e.model.currentSpace.name]);
+    isoB = e.b;
+  }
+
   // Deleting the Space the window was opened for never closes the window.
   {
     const NSInteger windowNumber = hw.windowNumber;
@@ -8762,6 +8891,19 @@ void RunSharedClose() {
   Check(isoB && thirdB && GetAllBrowserWindowInterfaces().size() == 3 &&
             host.memberWindows.count == 3,
         @"shared close: three Browsers (three profiles) share the window");
+  {
+    // Memory per Space (docs/xenon-decisions.md, lazy members): the page
+    // process of each Space's tab, for a measurement from outside.
+    NSMutableArray* pids = [NSMutableArray array];
+    for (NSValue* v in host.memberWindows) {
+      auto* w = static_cast<XenonWindow*>(v.pointerValue);
+      content::WebContents* wc = w->browser()->GetTabStripModel()->GetActiveWebContents();
+      if (wc && wc->GetPrimaryMainFrame()->GetProcess()->GetProcess().IsValid()) {
+        [pids addObject:@(wc->GetPrimaryMainFrame()->GetProcess()->GetProcess().Pid())];
+      }
+    }
+    Note([NSString stringWithFormat:@"memory: page processes %@", [pids componentsJoinedByString:@","]]);
+  }
 
   // Cmd+N: a new window with every Space.
   chrome::ExecuteCommand(e.b, IDC_NEW_WINDOW);

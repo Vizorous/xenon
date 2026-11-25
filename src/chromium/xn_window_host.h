@@ -117,6 +117,8 @@ NS_ASSUME_NONNULL_BEGIN
 // frame (seconds), and whether that frame came (NO: timed out / no wait).
 @property(nonatomic, readonly) double lastSwapWait;
 @property(nonatomic, readonly) BOOL lastSwapGotFrame;
+// Whether the incoming page had a frame of its own when the views swapped.
+@property(nonatomic, readonly) BOOL lastSwapPageReady;
 @end
 
 NS_ASSUME_NONNULL_END

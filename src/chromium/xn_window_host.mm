@@ -37,6 +37,7 @@
 #include "chrome/common/webui_url_constants.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
+#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/base_window.h"
 #import "ui/base/cocoa/command_dispatcher.h"
@@ -44,6 +45,7 @@
 #include "ui/compositor/compositor_observer.h"
 #include "ui/gfx/mac/coordinate_conversion.h"
 #include "ui/gfx/native_ui_types.h"
+#include "ui/views/cocoa/native_widget_mac_ns_window_host.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
@@ -55,7 +57,7 @@
 namespace {
 
 // Longest wait for the incoming member's first frame before the views swap.
-constexpr double kFrameWaitSeconds = 0.15;
+constexpr double kFrameWaitSeconds = 0.25;
 // Give up waiting for a Space's member after this long.
 constexpr double kSwitchTimeoutSeconds = 20;
 // A close the user asked for that leaves members behind (a beforeunload
@@ -66,7 +68,6 @@ struct Member {
   raw_ptr<BrowserWindowInterface> browser = nullptr;
   raw_ptr<xenon::XenonWindow> window = nullptr;
   __weak NSWindow* proxy = nil;
-  bool shown_once = false;
 };
 
 NSMutableArray<XNWindowHost*>* Hosts() {
@@ -310,6 +311,15 @@ BrowserWindowInterface* ResolveSharedWindow(const gfx::NativeWindow& native) {
   return shown ? shown->browser() : nullptr;
 }
 
+// views' NativeView -> widget lookup for a view in the host window (which
+// no widget owns): its Space's widget.
+views::NativeWidgetMacNSWindowHost* ResolveNativeView(gfx::NativeView view) {
+  NSWindow* proxy = xenon::SharedWindowProxyOfView(view.GetNativeNSView());
+  return proxy ? views::NativeWidgetMacNSWindowHost::GetFromNativeWindow(
+                     gfx::NativeWindow(proxy))
+               : nullptr;
+}
+
 void InstallOnce() {
   static bool installed = false;
   if (installed) {
@@ -317,6 +327,7 @@ void InstallOnce() {
   }
   installed = true;
   xenon::SetSharedWindowResolver(&ResolveSharedWindow);
+  views::NativeWidgetMacNSWindowHost::SetNativeViewResolver(&ResolveNativeView);
   xenon::SharedWindowSetOrderRequestHandler(^(NSWindow* proxy, BOOL show, BOOL key) {
     NSInteger sid = 0;
     XNWindowHost* host = [XNWindowHost hostOfProxy:proxy sid:&sid];
@@ -347,6 +358,9 @@ void InstallOnce() {
   XNHostWindow* _hostWindow;
   std::map<NSInteger, Member> _members;
   std::set<NSInteger> _creating;
+  // Spaces whose Browser is being made again after its last tab left: they
+  // arrive showing their empty state.
+  std::set<NSInteger> _emptyOnArrival;
   NSInteger _shown;
   NSInteger _wanted;
   NSDate* _wantedSince;
@@ -361,6 +375,7 @@ void InstallOnce() {
   std::unique_ptr<FrameWaiter> _frameWaiter;
   double _lastSwapWait;
   BOOL _lastSwapGotFrame;
+  BOOL _lastSwapPageReady;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -505,6 +520,10 @@ void InstallOnce() {
   return _lastSwapGotFrame;
 }
 
+- (BOOL)lastSwapPageReady {
+  return _lastSwapPageReady;
+}
+
 - (NSInteger)targetSpaceID {
   if (_swapping && _incoming) {
     return _incoming;
@@ -613,7 +632,7 @@ void InstallOnce() {
     LOG(ERROR) << "XENON-HOST a second Browser for Space " << sid;
     return;
   }
-  host->_members[sid] = Member{window->browser(), window, proxy, false};
+  host->_members[sid] = Member{window->browser(), window, proxy};
   DVLOG(1) << "XENON-HOST attach space=" << sid << " members=" << host->_members.size();
   [host setMember:sid shown:NO];
   [host memberChanged:nil];
@@ -663,15 +682,25 @@ void InstallOnce() {
     return;
   }
   if (wasShown) {
-    // Its Space was deleted or its last tab closed: the window stays and
-    // shows another Space.
+    // Its Browser closed (its last tab left: closed by the page, dragged
+    // out): the window stays and stays on that Space (Arc), showing its empty
+    // state through another member's chrome until the Space's Browser is
+    // made again. A deleted Space never gets here (-registryChanged: leaves
+    // it first).
     _shown = 0;
     if (_swapping) {
       [self cancelSwap];
     }
+    const BOOL stays = [XNSpaceRegistry.shared spaceWithID:gone] != nil;
     const NSInteger next = [self nextReadySpaceAfter:gone];
     if (next) {
       [self revealSpace:next];
+      if (stays) {
+        [[self modelForSpace:next] displaySpace:gone];
+        _emptyOnArrival.insert(gone);
+        _wanted = gone;
+        _wantedSince = [NSDate date];
+      }
     } else {
       for (const auto& [sid, member] : _members) {
         _wanted = sid;
@@ -1017,6 +1046,9 @@ void InstallOnce() {
   _swapStarted = [NSDate date];
   const NSUInteger token = ++_swapToken;
   Member& incoming = it->second;
+  if (_emptyOnArrival.count(sid)) {
+    [incoming.window->model() showEmptyState];
+  }
   [incoming.window->model() spaceShown];
   [incoming.window->controller() flushPendingReload];
   xenon::SharedWindowSyncFrame(incoming.proxy);
@@ -1039,14 +1071,45 @@ void InstallOnce() {
   if (token != _swapToken || !_swapping) {
     return;
   }
-  _lastSwapWait = -_swapStarted.timeIntervalSinceNow;
-  _lastSwapGotFrame = gotFrame;
-  _frameWaiter.reset();
-  if (!_members.count(sid)) {
+  auto it = _members.find(sid);
+  if (it == _members.end() || !it->second.window) {
     [self cancelSwap];
     return;
   }
+  // A frame of the browser compositor is not enough: the page itself must
+  // have one (its surface), or the hole would show an empty / white page.
+  const BOOL pageReady = [self pageReadyForSpace:sid];
+  if (gotFrame && !pageReady) {
+    if (ui::Compositor* compositor = CompositorOf(it->second.window)) {
+      __weak XNWindowHost* weakSelf = self;
+      _frameWaiter = std::make_unique<FrameWaiter>(
+          compositor, base::BindOnce(^{
+            [weakSelf finishSwap:token to:sid gotFrame:YES];
+          }));
+      return;  // The timeout still ends the wait.
+    }
+  }
+  _lastSwapWait = -_swapStarted.timeIntervalSinceNow;
+  _lastSwapGotFrame = gotFrame;
+  _lastSwapPageReady = pageReady;
+  _frameWaiter.reset();
   [self revealSpace:sid];
+}
+
+// The member's shown page has a frame to show (or it shows no page: its
+// empty state).
+- (BOOL)pageReadyForSpace:(NSInteger)sid {
+  auto it = _members.find(sid);
+  if (it == _members.end() || !it->second.window || !it->second.browser) {
+    return NO;
+  }
+  if (!it->second.window->model().activeTab) {
+    return YES;  // The empty state covers the page.
+  }
+  content::WebContents* contents =
+      it->second.browser->GetTabStripModel()->GetActiveWebContents();
+  content::RenderWidgetHostView* view = contents ? contents->GetRenderWidgetHostView() : nullptr;
+  return view && view->IsSurfaceAvailableForCopy();
 }
 
 - (void)cancelSwap {
@@ -1076,10 +1139,12 @@ void InstallOnce() {
   _shown = sid;
   _swapping = NO;
   Member& incoming = it->second;
-  incoming.shown_once = true;
   XNChromiumBrowserModel* oldModel = from ? [self modelForSpace:from] : nil;
   XNChromiumBrowserModel* newModel = incoming.window->model();
   DVLOG(1) << "XENON-HOST reveal " << sid << " from " << from;
+  if (_emptyOnArrival.erase(sid)) {
+    [newModel showEmptyState];  // Made again after its last tab left.
+  }
   [newModel spaceShown];
   [incoming.window->controller() flushPendingReload];
   if (incoming.browser) {

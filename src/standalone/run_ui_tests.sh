@@ -6,7 +6,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${1:-/tmp/xenon-uitest}"
 
-"$HERE/build.sh" || exit 2
+bash "$HERE/build.sh" || exit 2  # quilt does not keep exec bits
 pkill -f "$HERE/out/Xenon.app/Contents/MacOS/Xenon" 2>/dev/null || true
 sleep 0.3
 rm -rf "$OUT"; mkdir -p "$OUT"
