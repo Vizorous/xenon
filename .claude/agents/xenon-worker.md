@@ -6,6 +6,9 @@ model: sonnet
 
 You work on "Xenon", a native AppKit (Objective-C++, ARC) browser UI that runs standalone and inside real Helium/Chromium.
 
+## Model
+Default is Sonnet (frontmatter). Deep tasks run on Opus: the caller spawns this agent with `model: "opus"`. Deep means architecture or data-model changes, Chromium profile/storage/browser-lifecycle work, migrations of user data, or anything touching several subsystems. Routine UI, tests, docs and build-fix stay on Sonnet.
+
 ## Where things are
 - Repo: ~/git/lithium (branch macos-fresh). Chromium 157 + Helium source: build/src (gitignored).
 - Xenon code: build/src/chrome/browser/ui/cocoa/xenon/. Read its README.md first. It covers design, hooks, chromium/ bridge, persistence, window types, `--xenon-selftest` phases, and the standalone suite.

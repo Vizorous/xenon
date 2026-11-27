@@ -356,4 +356,4 @@ Test-only switch, read only under `--xenon-selftest`: `--xenon-selftest-regress=
 
 - normal: 29 / 0.
 - ghost: 25 / 4. Both switches fail the sidebar assertion (worst difference 3.37 and 2.13, limit 1.5) and the omnibox assertion (2.40 and 2.48, limit 1.5). The corner assertion passes.
-- corner: 26 / 3. The corner assertion fails in switch 1 and 2 (largest deviation 254, limit 8): the "+" is back, so it is still the unmasked page view. The sidebar and omnibox assertions also fail in switch 1 (9.18 and 15.66), the page view's Chromium UI showing under the chrome.
+- corner: 26 / 3. The corner assertion fails in switch 1 (largest deviation 254, limit 8; switch 2 stayed clean in this run): the "+" is back, so it is still the unmasked page view. The sidebar and omnibox assertions also fail in switch 1 (9.18 and 15.66), the page view's Chromium UI showing under the chrome.
