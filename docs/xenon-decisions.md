@@ -343,3 +343,7 @@ Frames of the old switch (ScreenCaptureKit, red Home to blue Iso) showed the new
 
 Results (Testing Display): standalone `--uitest` 1158 / 0; Helium selftests, all 24 phases, 1185 / 0 (`shared` 110, `shared-frames` 23 run directly with Screen Recording, `shared-fs` 23, `shared-close` 17, `full` 370, `windows` 136). Frames (switch 1, red to blue): the page starts changing 4 to 5 frames before the slide's last frame, the crossfade lasts about 75 to 95 ms of visible mixed frames (150 ms timer, ease-out), the new page is the pure one at the frame the slide lands; the same for blue to red.
 
+
+### Stray "+" at the corner during the crossfade
+
+Frame capture showed a faint "+" at the window's top-left corner (above the traffic lights) while both Spaces' page views were live: each member's content view is a whole Chromium view tree (not yet laid out for the shared window for the incoming one), and its tab strip's "+" showed through the sidebar's translucent glass. Fix: for the fade, both content views are clipped with a layer mask to the member's page area (`webContentsInsets`); the mask is removed in `-endFade`. `shared-frames` now asserts the corner region (x 12 to 21, y 12 to 22, inside the sidebar corner, left of the lights) is uniform in every frame (largest deviation at most 8; measured 1, was over 100 with the glyph).

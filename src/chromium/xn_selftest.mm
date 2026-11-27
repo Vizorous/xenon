@@ -158,6 +158,11 @@ struct CapturedFrame {
   // contrast against the sidebar next to them.
   int side[3] = {0, 0, 0};
   int lights[3] = {0, 0, 0};
+  // The window's top-left corner (inside the sidebar's rounded corner, left of
+  // the traffic lights): the largest
+  // deviation of any pixel in the region from the region's mean (a flat glass
+  // area is nearly uniform; a stray glyph is not).
+  int corner = 0;
 };
 
 PageHue HueOf(int r, int g, int b) {
@@ -280,6 +285,35 @@ API_AVAILABLE(macos(13.0))
       mean(lightCentres[i], on);
       mean(NSMakePoint(lightCentres[i].x, lightCentres[i].y + 17), off);
       frame.lights[i] = abs(on[0] - off[0]) + abs(on[1] - off[1]) + abs(on[2] - off[2]);
+    }
+    {
+      const long x0 = std::lround(12 / _windowSize.width * w);
+      const long x1 = std::lround(21 / _windowSize.width * w);
+      const long y0 = std::lround(12 / _windowSize.height * h);
+      const long y1 = std::lround(22 / _windowSize.height * h);
+      long acc[3] = {0, 0, 0};
+      long count = 0;
+      for (long y = y0; y <= y1 && y < (long)h; ++y) {
+        for (long x = x0; x <= x1 && x < (long)w; ++x) {
+          const uint8_t* q = base + y * stride + x * 4;
+          acc[0] += q[2];
+          acc[1] += q[1];
+          acc[2] += q[0];
+          ++count;
+        }
+      }
+      int worst = 0;
+      if (count) {
+        for (long y = y0; y <= y1 && y < (long)h; ++y) {
+          for (long x = x0; x <= x1 && x < (long)w; ++x) {
+            const uint8_t* q = base + y * stride + x * 4;
+            worst = std::max(worst, (int)(std::labs(q[2] - acc[0] / count) +
+                                          std::labs(q[1] - acc[1] / count) +
+                                          std::labs(q[0] - acc[2] / count)));
+          }
+        }
+      }
+      frame.corner = worst;
     }
     const long cx = std::lround(_samplePoint.x / _windowSize.width * w);
     const long cy = std::lround(_samplePoint.y / _windowSize.height * h);
@@ -9395,7 +9429,7 @@ void RunSharedFrames() {
       };
       const int tintGap = dist(srcRef->side, dstRef->side);
       const int tol = std::max(4, tintGap / 8);
-      int bad = 0, backwards = 0, noLights = 0, blended = 0;
+      int bad = 0, backwards = 0, noLights = 0, blended = 0, maxCorner = 0;
       int mismatchLanded = 0;   // The target's sidebar next to the source's page.
       int mismatchSource = 0;   // The source's sidebar next to the target's page.
       int firstMixed = -1, firstTo = -1, lastMixed = -1, landed = -1;
@@ -9455,6 +9489,7 @@ void RunSharedFrames() {
         for (int k = 0; k < 3; ++k) {
           minLight = std::min(minLight, f.lights[k]);
         }
+        maxCorner = std::max(maxCorner, f.corner);
         if (std::min({f.lights[0], f.lights[1], f.lights[2]}) < 12) {
           ++noLights;
         }
@@ -9498,6 +9533,10 @@ void RunSharedFrames() {
       Check(blended >= 3,
             [NSString stringWithFormat:@"shared frames: switch %d: the Space colour blends across "
                                        @"the slide (%d in-between frames)", phase, blended]);
+      Check(maxCorner <= 8,
+            [NSString stringWithFormat:@"shared frames: switch %d: the window's top-left corner "
+                                       @"stays clean in every frame (largest deviation %d, at most "
+                                       @"8)", phase, maxCorner]);
       Check(noLights == 0,
             [NSString stringWithFormat:@"shared frames: switch %d: the traffic lights are drawn in "
                                        @"every frame (%d without, weakest contrast %d)", phase,

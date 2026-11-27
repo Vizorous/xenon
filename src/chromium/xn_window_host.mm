@@ -1394,6 +1394,12 @@ void InstallOnce() {
   _fadeNewContent = newContent;
   _fadeNewRoot = newRoot;
   const NSUInteger token = ++_fadeToken;
+  // Both members' page views are live in the window for the fade, and each
+  // is a whole Chromium view tree (the incoming one not yet laid out for this
+  // window: its tab strip's "+" showed at the corner through the sidebar's
+  // glass). Only the page area of either may show.
+  [self maskContent:oldContent usingChrome:oit->second.window->controller()];
+  [self maskContent:newContent usingChrome:nit->second.window->controller()];
   [self setMember:sid shown:YES];
   // Driven by a timer, not an NSAnimationContext (which did not run on
   // Chromium's layer-hosting content view): ease-out, every tick one more
@@ -1411,6 +1417,21 @@ void InstallOnce() {
                                         }];
   [NSRunLoop.mainRunLoop addTimer:_fadeTimer forMode:NSRunLoopCommonModes];
   return YES;
+}
+
+// Clips |content|'s layer to the member's page area (its controller's web
+// insets) until -endFade.
+- (void)maskContent:(NSView*)content usingChrome:(XNBrowserWindowController*)controller {
+  NSEdgeInsets in = controller.webContentsInsets;
+  const NSRect b = content.bounds;
+  CALayer* mask = [CALayer layer];
+  mask.backgroundColor = NSColor.whiteColor.CGColor;
+  mask.frame = NSMakeRect(NSMinX(b) + in.left, NSMinY(b) + in.bottom,
+                          NSWidth(b) - in.left - in.right, NSHeight(b) - in.top - in.bottom);
+  CALayer* holder = [CALayer layer];
+  holder.frame = b;
+  [holder addSublayer:mask];
+  content.layer.mask = holder;
 }
 
 - (void)fadeTick {
@@ -1452,6 +1473,7 @@ void InstallOnce() {
     if ([v isKindOfClass:NSView.class]) {
       NSView* view = v;
       [view.layer removeAllAnimations];  // No stale animation left behind.
+      view.layer.mask = nil;
       view.alphaValue = 1;
     }
   }
