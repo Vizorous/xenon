@@ -1,6 +1,6 @@
 # Xenon: one window, one Chromium profile per Space (development plan)
 
-Status: DONE (Step 0, Phases 0 to 3; see docs/xenon-decisions.md, "Phases 1 and 2" and "Phase 3"), except native fullscreen across Spaces, which is coded but not run on screen.
+Status: DONE (Step 0, Phases 0 to 3; see docs/xenon-decisions.md, "Phases 1 and 2" and "Phase 3"). Native fullscreen across Spaces is coded and covered by the simulated `shared-fs` selftest; the owner decided on 2026-11-27 to skip the real on-screen fullscreen run (it switches macOS Spaces).
 
 ## 1. Goal
 
