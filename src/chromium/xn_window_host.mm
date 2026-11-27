@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "base/callback_list.h"
+#include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/memory/raw_ptr.h"
@@ -178,6 +179,17 @@ class FrameWaiter : public ui::CompositorObserver {
 // (RenderWidgetHostViewCocoa -shouldIgnoreMouseEvent:): this answers with the
 // shown Space's content view's hit test (its page, or Xenon's pointer shield
 // over the sidebar). AppKit reaches it only where no Space's view is hit.
+// Test only: --xenon-selftest-regress=ghost|corner (read only while
+// --xenon-selftest runs) restores the crossfade's earlier behaviour so the
+// `shared-frames` assertions can be shown to catch it. ghost: the whole chrome
+// of both members fades; corner: the page views are not masked to the page
+// area.
+static BOOL SelftestRegress(const char* what) {
+  base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
+  return cl->HasSwitch("xenon-selftest") &&
+         cl->GetSwitchValueASCII("xenon-selftest-regress") == what;
+}
+
 @interface XNHostContentView : NSView
 @property(nonatomic, weak) XNHostWindow* hostWindow;
 @end
@@ -1381,7 +1393,9 @@ void InstallOnce() {
   }
   NSArray<NSView*>* order = oldContent.superview.subviews;
   const BOOL oldAbove = [order indexOfObject:oldContent] > [order indexOfObject:newContent];
-  NSArray<NSView*>* fading = oldAbove ? @[ oldContent ] : @[ newContent ];
+  const BOOL ghost = SelftestRegress("ghost");
+  NSArray<NSView*>* fading = ghost ? (oldAbove ? @[ oldContent, oldRoot ] : @[ newContent, newRoot ])
+                                   : (oldAbove ? @[ oldContent ] : @[ newContent ]);
   if (!oldAbove) {
     for (NSView* v in fading) {
       v.alphaValue = 0;
@@ -1398,13 +1412,17 @@ void InstallOnce() {
   // is a whole Chromium view tree (the incoming one not yet laid out for this
   // window: its tab strip's "+" showed at the corner through the sidebar's
   // glass). Only the page area of either may show.
-  [self maskContent:oldContent usingChrome:oit->second.window->controller()];
-  [self maskContent:newContent usingChrome:nit->second.window->controller()];
+  if (!SelftestRegress("corner")) {
+    [self maskContent:oldContent usingChrome:oit->second.window->controller()];
+    [self maskContent:newContent usingChrome:nit->second.window->controller()];
+  }
   [self setMember:sid shown:YES];
   // Chrome (sidebar, toolbar) never fades: the incoming Space's own is shown
   // at rest from the swap on, the outgoing one (still a few points from the
   // end of its slide) goes at once. Only the page views crossfade.
-  oit->second.window->controller().memberHidden = YES;
+  if (!ghost) {
+    oit->second.window->controller().memberHidden = YES;
+  }
   // Driven by a timer, not an NSAnimationContext (which did not run on
   // Chromium's layer-hosting content view): ease-out, every tick one more
   // Core Animation commit.
@@ -1447,6 +1465,9 @@ void InstallOnce() {
   const double eased = 1 - (1 - t) * (1 - t);
   const CGFloat alpha = _fadeOldAbove ? 1 - eased : eased;
   (_fadeOldAbove ? _fadeOldContent : _fadeNewContent).alphaValue = alpha;
+  if (SelftestRegress("ghost")) {
+    (_fadeOldAbove ? _fadeOldRoot : _fadeNewRoot).alphaValue = alpha;
+  }
 }
 
 // The crossfade is over (or cut short): the outgoing member goes hidden for

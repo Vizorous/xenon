@@ -349,3 +349,11 @@ Results (Testing Display): standalone `--uitest` 1158 / 0; Helium selftests, all
 Frame capture showed a faint "+" at the window's top-left corner (above the traffic lights) while both Spaces' page views were live: each member's content view is a whole Chromium view tree (not yet laid out for the shared window for the incoming one), and its tab strip's "+" showed through the sidebar's translucent glass. Fix: for the fade, both content views are clipped with a layer mask to the member's page area (`webContentsInsets`); the mask is removed in `-endFade`. `shared-frames` now asserts the corner region (x 12 to 21, y 12 to 22, inside the sidebar corner, left of the lights) is uniform in every frame (largest deviation at most 8; measured 1, was over 100 with the glyph).
 
 Update: only the page views crossfade now. Chrome (sidebar, toolbar, omnibox) never fades: at the swap the outgoing member's chrome hides at once and the incoming Space's, at rest, shows (the old few points of slide left are dropped), so no ghosted sidebar or doubled URL. `shared-frames` also asserts from the swap on the sidebar tab area equals the incoming Space's (zero-mean luma difference at most 1.5; measured 0.3) and the omnibox text equals the outgoing or incoming one in every frame (measured 0.6, the two differ by 5.4).
+
+### Do the `shared-frames` assertions catch the bugs? (`--xenon-selftest-regress`)
+
+Test-only switch, read only under `--xenon-selftest`: `--xenon-selftest-regress=ghost` restores the whole-chrome crossfade (pre-ff6361a), `=corner` removes the page-area mask (pre-e461d66). Default off. Results, `shared-frames` on Testing Display, direct launch:
+
+- normal: 29 / 0.
+- ghost: 25 / 4. Both switches fail the sidebar assertion (worst difference 3.37 and 2.13, limit 1.5) and the omnibox assertion (2.40 and 2.48, limit 1.5). The corner assertion passes.
+- corner: 26 / 3. The corner assertion fails in switch 1 and 2 (largest deviation 254, limit 8): the "+" is back, so it is still the unmasked page view. The sidebar and omnibox assertions also fail in switch 1 (9.18 and 15.66), the page view's Chromium UI showing under the chrome.
