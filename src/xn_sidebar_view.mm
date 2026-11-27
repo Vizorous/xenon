@@ -52,6 +52,10 @@ constexpr CGFloat kSwipeGap = 20;            // Between side-by-side pages.
 constexpr CGFloat kSwipeDecideDistance = 3;
 constexpr CGFloat kSwipeDeadZone = 2.5;       // Below this a release is jitter.
 constexpr CFTimeInterval kMouseDebounce = 0.15;
+// A committed slide tells the model it is nearly there once the page has this
+// fraction of a pitch left (the last, slow part of the spring), so the window
+// can crossfade its page while the sidebar settles.
+constexpr CGFloat kSlideNearEndFraction = 0.06;
 constexpr CGFloat kSwipeSpringOmega = 28;     // Critically damped, ~0.23s.
 constexpr CGFloat kSwipeRubber = 0.55;
 // Tab drag-to-reorder.
@@ -1905,6 +1909,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   CGFloat _animX, _animV, _animTarget;
   NSInteger _animCommit;  // Space to select when done; -1 = spring back.
   CFTimeInterval _animLast;
+  BOOL _animNearEndSent;  // The committed slide told it is nearly there.
   BOOL _committing;
   BOOL _suppressSwipeProgress;
   void (^_slideCompletion)(void);  // Runs when the next space slide has landed.
@@ -3002,6 +3007,10 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   _animTarget = target;
   _animCommit = commit;
   _animV = v;
+  _animNearEndSent = NO;
+  if (commit >= 0 && _onSpaceSlideCommitted) {
+    _onSpaceSlideCommitted(commit);
+  }
   _animX = _swipeDisplay;
   _animLast = CACurrentMediaTime();
   _pageHost.blocksHits = YES;
@@ -3032,6 +3041,11 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   if (overshoot || (fabs(e1) < 0.4 && fabs(v1) < 8)) {
     [self xn_finishAnimation];
     return;
+  }
+  if (commit && !_animNearEndSent && _onSpaceSlideNearEnd &&
+      fabs(e1) <= kSlideNearEndFraction * [self xn_pageWidth]) {
+    _animNearEndSent = YES;
+    _onSpaceSlideNearEnd(_animCommit);
   }
   [self xn_setDisplayOffset:_animX
                   neighbour:commit ? _animCommit : _swipeTarget];

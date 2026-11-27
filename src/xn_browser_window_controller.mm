@@ -5,6 +5,7 @@
 
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
 
 #include <algorithm>
 #include <cmath>
@@ -687,6 +688,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   return _chromiumContent ?: self.window.contentView;
 }
 
+- (NSView*)chromeRootView {
+  return _root;
+}
+
 - (void)setMemberHidden:(BOOL)hidden {
   _memberHidden = hidden;
   _root.hidden = hidden;
@@ -728,6 +733,18 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 // own (see |_titlebarButtons|).
 - (void)captureTitlebarButtons {
   NSWindow* window = self.window;
+  // A window shared by several Spaces: the first member captures the real
+  // titlebar buttons; later ones find another member's sidebar buttons through
+  // -standardWindowButton: and must never hide those (a hidden Space's
+  // controller hid the shown Space's traffic lights), so they reuse the first
+  // capture.
+  static const char kSharedTitlebarButtonsKey = 0;
+  NSArray<NSButton*>* shared =
+      _attached ? objc_getAssociatedObject(window, &kSharedTitlebarButtonsKey) : nil;
+  if (shared) {
+    _titlebarButtons = shared;
+    return;
+  }
   NSMutableArray* titlebarButtons = [NSMutableArray array];
   for (NSWindowButton b :
        {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
@@ -736,6 +753,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     }
   }
   _titlebarButtons = titlebarButtons;
+  if (_attached) {
+    objc_setAssociatedObject(window, &kSharedTitlebarButtonsKey, titlebarButtons,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
 }
 
 // Attached mode stands in for what the standalone window gets from being the
@@ -1053,6 +1074,18 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   };
   _sidebar.onSpaceSwipeProgress = ^(NSInteger from, NSInteger to, CGFloat progress) {
     [weakSelf blendSpaceFrom:from to:to progress:progress];
+  };
+  _sidebar.onSpaceSlideCommitted = ^(NSInteger index) {
+    id<XNBrowserModelProtocol> model = weakSelf.model;
+    if ([model respondsToSelector:@selector(spaceSlideCommittedToIndex:)]) {
+      [model spaceSlideCommittedToIndex:index];
+    }
+  };
+  _sidebar.onSpaceSlideNearEnd = ^(NSInteger index) {
+    id<XNBrowserModelProtocol> model = weakSelf.model;
+    if ([model respondsToSelector:@selector(spaceSlideNearlyLandedAtIndex:)]) {
+      [model spaceSlideNearlyLandedAtIndex:index];
+    }
   };
   _sidebar.onToggleSidebar = ^{
     [weakSelf toggleSidebar:nil];

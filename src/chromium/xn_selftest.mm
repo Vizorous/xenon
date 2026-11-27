@@ -154,6 +154,10 @@ struct CapturedFrame {
   PageHue hue;
   int r, g, b;
   CGImageRef image;  // Owned.
+  // The sidebar's empty area (the Space's tint) and the three traffic lights'
+  // contrast against the sidebar next to them.
+  int side[3] = {0, 0, 0};
+  int lights[3] = {0, 0, 0};
 };
 
 PageHue HueOf(int r, int g, int b) {
@@ -184,6 +188,12 @@ API_AVAILABLE(macos(13.0))
 // Page centre in window points, top-left origin; the window's size in points.
 @property(nonatomic) NSPoint samplePoint;
 @property(nonatomic) NSSize windowSize;
+// Sidebar tint sample and the three traffic light centres (window points,
+// top-left origin).
+@property(nonatomic) NSPoint sidePoint;
+@property(nonatomic) NSPoint lightPoints0;
+@property(nonatomic) NSPoint lightPoints1;
+@property(nonatomic) NSPoint lightPoints2;
 @property(atomic) int total;
 @property(atomic) NSString* failure;
 - (std::vector<CapturedFrame>)takeFrames;
@@ -244,6 +254,33 @@ API_AVAILABLE(macos(13.0))
   CapturedFrame frame = {phase, CACurrentMediaTime(), PageHue::kOther, 0, 0, 0,
                                 nullptr};
   if (base && w && h) {
+    // Mean colour of a 5x5 block around window point |p|.
+    auto mean = [&](NSPoint p, int out[3]) {
+      const long px0 = std::lround(p.x / _windowSize.width * w);
+      const long py0 = std::lround(p.y / _windowSize.height * h);
+      long acc[3] = {0, 0, 0};
+      int count = 0;
+      for (long y = std::max(0L, py0 - 2); y <= std::min<long>(h - 1, py0 + 2); ++y) {
+        for (long x = std::max(0L, px0 - 2); x <= std::min<long>(w - 1, px0 + 2); ++x) {
+          const uint8_t* q = base + y * stride + x * 4;  // BGRA
+          acc[0] += q[2];
+          acc[1] += q[1];
+          acc[2] += q[0];
+          ++count;
+        }
+      }
+      for (int i = 0; i < 3; ++i) {
+        out[i] = count ? (int)(acc[i] / count) : 0;
+      }
+    };
+    mean(_sidePoint, frame.side);
+    const NSPoint lightCentres[3] = {_lightPoints0, _lightPoints1, _lightPoints2};
+    for (int i = 0; i < 3; ++i) {
+      int on[3], off[3];
+      mean(lightCentres[i], on);
+      mean(NSMakePoint(lightCentres[i].x, lightCentres[i].y + 17), off);
+      frame.lights[i] = abs(on[0] - off[0]) + abs(on[1] - off[1]) + abs(on[2] - off[2]);
+    }
     const long cx = std::lround(_samplePoint.x / _windowSize.width * w);
     const long cy = std::lround(_samplePoint.y / _windowSize.height * h);
     long sum[3] = {0, 0, 0};
@@ -8540,7 +8577,7 @@ void CheckSharedPrompts(Env& e, XNWindowHost* host, NSString* label) {
 // Switches to Space |name| through the sidebar while sampling the window at
 // every run-loop turn (each one is a possible CoreAnimation commit): exactly
 // one Space's views are visible at every sample (never none: no blank frame,
-// never two), and the incoming Space's views first appear with its page
+// never two, except exactly two during the short crossfade), and the incoming Space's views first appear with its page
 // having a frame of its own (no white / empty page).
 void CheckSwitchFrames(Env& e, XNWindowHost* host, NSString* name, NSString* label) {
   NSWindow* hw = host.hostWindow;
@@ -8567,7 +8604,8 @@ void CheckSwitchFrames(Env& e, XNWindowHost* host, NSString* name, NSString* lab
           }
         }
         ++samples;
-        bad += visible != 1;
+        // During the crossfade both Spaces' views are visible (never fewer).
+        bad += host.fading ? visible != 2 : visible != 1;
       });
   CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
   const bool ok = SwitchToSpace(e, name);
@@ -9238,6 +9276,16 @@ void RunSharedFrames() {
   Check(isoB && WindowOnTestDisplay(hw), @"shared frames: two Spaces in one window on the test display");
   OpenURLTab(e, blue, "xn-blue.html");
   Check(SwitchToSpace(e, @"Home"), @"shared frames: Home (red page) shown");
+  // Distinct Space themes, so the colour blend across the slide is measurable.
+  for (XNSpace* space in e.model.spaces) {
+    const bool home = [space.name isEqualToString:@"Home"];
+    [e.model setBackgroundPoints:@[ XNColorFromHexString(home ? @"#E8A33D" : @"#2FB5A0"),
+                                    XNColorFromHexString(home ? @"#D9576B" : @"#3D6FE8"),
+                                    XNColorFromHexString(home ? @"#7A3DE8" : @"#1F8F5F") ]
+                       patternID:@"none"
+                  patternOpacity:0.5
+                        forSpace:space];
+  }
   Spin(1.0);
   const NSRect page = PageRect(hw);
   Check(!NSIsEmptyRect(page), @"shared frames: the page area is known");
@@ -9246,6 +9294,10 @@ void RunSharedFrames() {
     XNFrameSink* sink = [[XNFrameSink alloc] init];
     sink.windowSize = hw.frame.size;
     sink.samplePoint = NSMakePoint(NSMidX(page), NSHeight(hw.frame) - NSMidY(page));
+    sink.sidePoint = NSMakePoint(130, 560);
+    sink.lightPoints0 = NSMakePoint(30, 28);
+    sink.lightPoints1 = NSMakePoint(50, 28);
+    sink.lightPoints2 = NSMakePoint(70, 28);
     __block SCWindow* target = nil;
     __block bool listed = false;
     __block NSString* listError = nil;
@@ -9323,46 +9375,133 @@ void RunSharedFrames() {
     for (int phase = 1; phase <= 2; ++phase) {
       const PageHue from = phase == 1 ? PageHue::kRed : PageHue::kBlue;
       const PageHue to = phase == 1 ? PageHue::kBlue : PageHue::kRed;
-      int index = 0;
-      int bad = 0;
-      int backwards = 0;
-      bool switched = false;
-      bool sawFrom = false;
-      std::string hues;
-      double first = 0, last = 0;
+      std::vector<CapturedFrame*> fs;
       for (CapturedFrame& f : frames) {
-        if (f.phase != phase) {
-          continue;
+        if (f.phase == phase) {
+          fs.push_back(&f);
         }
-        if (!index) {
-          first = f.time;
+      }
+      const int n = (int)fs.size();
+      if (n < 3) {
+        Check(false, [NSString stringWithFormat:@"shared frames: switch %d: only %d frames", phase, n]);
+        continue;
+      }
+      // The Spaces' sidebar tints: the first frames (resting on the source
+      // Space) and the last ones (the target).
+      const CapturedFrame* srcRef = fs.front();
+      const CapturedFrame* dstRef = fs.back();
+      auto dist = [](const int* a, const int* b) {
+        return abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2]);
+      };
+      const int tintGap = dist(srcRef->side, dstRef->side);
+      const int tol = std::max(4, tintGap / 8);
+      int bad = 0, backwards = 0, noLights = 0, blended = 0;
+      int mismatchLanded = 0;   // The target's sidebar next to the source's page.
+      int mismatchSource = 0;   // The source's sidebar next to the target's page.
+      int firstMixed = -1, firstTo = -1, lastMixed = -1, landed = -1;
+      int minLight = 1000;
+      std::string hues;
+      // The page's own colours (first frame: the source, last: the target); a
+      // sample near neither is a crossfade frame.
+      const int srcPage[3] = {srcRef->r, srcRef->g, srcRef->b};
+      const int dstPage[3] = {dstRef->r, dstRef->g, dstRef->b};
+      for (int i = 0; i < n; ++i) {
+        CapturedFrame& f = *fs[i];
+        const int pageRgb[3] = {f.r, f.g, f.b};
+        if (f.hue != PageHue::kBlank) {
+          f.hue = dist(pageRgb, srcPage) <= 18 ? from
+                  : dist(pageRgb, dstPage) <= 18 ? to : PageHue::kOther;
         }
-        last = f.time;
         hues += HueName(f.hue);
-        if (f.hue != from && f.hue != to) {
+        if (f.hue == PageHue::kBlank) {
           ++bad;
         }
-        sawFrom |= f.hue == from;
-        if (f.hue == to) {
-          switched = true;
-        } else if (f.hue == from && switched) {
+        const int dFrom = dist(f.side, srcRef->side);
+        const int dTo = dist(f.side, dstRef->side);
+        const bool sideSrc = dFrom <= tol;
+        const bool sideDst = dTo <= tol;
+        if (!sideSrc && !sideDst && dFrom < tintGap + tol && dTo < tintGap + tol) {
+          ++blended;
+        }
+        // The slide landed: the colour blend reaches the target Space's exactly
+        // (progress 1) in the same run-loop turn the sidebar and the model
+        // settle, and stays.
+        if (landed < 0 && dTo <= 1) {
+          landed = i;
+        }
+        if (landed >= 0 && f.hue == from) {
+          ++mismatchLanded;
+        }
+        // The new page already shown while the sidebar is still far (over a
+        // quarter of the blend) from the new Space.
+        if (f.hue == to && dTo > tintGap / 4) {
+          ++mismatchSource;
+        }
+        if (f.hue != from && f.hue != to && firstMixed < 0) {
+          firstMixed = i;
+        }
+        if (f.hue != from && f.hue != to) {
+          lastMixed = i;
+        }
+        if (f.hue == to && firstTo < 0) {
+          firstTo = i;
+        }
+        if (f.hue == from && firstTo >= 0) {
           ++backwards;
         }
-        if (f.image) {
-          SavePNG(f.image, [NSString stringWithFormat:@"%@/switch%d_%03d.png", dir, phase, index]);
+        if (f.hue == from && firstMixed >= 0) {
+          ++backwards;
         }
-        ++index;
+        for (int k = 0; k < 3; ++k) {
+          minLight = std::min(minLight, f.lights[k]);
+        }
+        if (std::min({f.lights[0], f.lights[1], f.lights[2]}) < 12) {
+          ++noLights;
+        }
+        if (f.image) {
+          SavePNG(f.image, [NSString stringWithFormat:@"%@/switch%d_%03d.png", dir, phase, i]);
+        }
       }
-      const double span = last - first;
+      const double span = fs.back()->time - fs.front()->time;
+      const double fadeMs =
+          firstMixed >= 0 && firstTo >= 0 ? (fs[firstTo]->time - fs[firstMixed]->time) * 1000 : 0;
       Note([NSString stringWithFormat:@"shared frames: switch %d: %d frames over %.2f s (%.0f fps), "
-                                      @"page centre by frame: %s", phase, index, span,
-                                      span > 0 ? (index - 1) / span : 0.0, hues.c_str()]);
-      Check(index >= 3 && bad == 0 && backwards == 0 && switched && sawFrom,
-            [NSString stringWithFormat:@"shared frames: switch %d: %d frames, every page centre is "
-                                       @"%s or %s only (%d other / white), one change, no "
-                                       @"flicker back (%d)", phase, index,
-                                       phase == 1 ? "red" : "blue", phase == 1 ? "blue" : "red", bad,
+                                      @"page centre by frame: %s", phase, n, span,
+                                      span > 0 ? (n - 1) / span : 0.0, hues.c_str()]);
+      Note([NSString stringWithFormat:@"shared frames: switch %d: slide lands at frame %d, the "
+                                      @"page starts changing at %d, is the new one at %d (crossfade "
+                                      @"%.0f ms, %d mixed frame(s)); sidebar tint gap %d (tolerance "
+                                      @"%d), %d blended frame(s); weakest traffic light contrast %d",
+                                      phase, landed, firstMixed, firstTo, fadeMs,
+                                      firstMixed >= 0 ? lastMixed - firstMixed + 1 : 0, tintGap, tol,
+                                      blended, minLight]);
+      Check(tintGap >= 20, [NSString stringWithFormat:@"shared frames: switch %d: the two Spaces' "
+                                                      @"sidebar tints differ (gap %d)", phase, tintGap]);
+      Check(n >= 3 && bad == 0 && backwards == 0 && firstTo >= 0 && fs.front()->hue == from,
+            [NSString stringWithFormat:@"shared frames: switch %d: %d frames, no blank / white "
+                                       @"page frame (%d), the page goes %s to %s once through the "
+                                       @"crossfade, never back (%d)", phase, n, bad,
+                                       phase == 1 ? "red" : "blue", phase == 1 ? "blue" : "red",
                                        backwards]);
+      // Sidebar, toolbar and page change as one unit: once the sidebar has
+      // landed the old page may show for a frame or two only, and the new
+      // page never shows beside the old sidebar. The crossfade is a short
+      // one, ending within a quarter second.
+      Check(mismatchLanded <= 2 && mismatchSource == 0,
+            [NSString stringWithFormat:@"shared frames: switch %d: sidebar and page agree: the new "
+                                       @"sidebar next to the old page in %d frame(s) (max 2), the "
+                                       @"old sidebar next to the new page in %d", phase,
+                                       mismatchLanded, mismatchSource]);
+      Check(firstMixed < 0 || fadeMs <= 250,
+            [NSString stringWithFormat:@"shared frames: switch %d: the page crossfade lasts %.0f ms "
+                                       @"(at most 250)", phase, fadeMs]);
+      Check(blended >= 3,
+            [NSString stringWithFormat:@"shared frames: switch %d: the Space colour blends across "
+                                       @"the slide (%d in-between frames)", phase, blended]);
+      Check(noLights == 0,
+            [NSString stringWithFormat:@"shared frames: switch %d: the traffic lights are drawn in "
+                                       @"every frame (%d without, weakest contrast %d)", phase,
+                                       noLights, minLight]);
     }
     for (CapturedFrame& f : frames) {
       if (f.image) {

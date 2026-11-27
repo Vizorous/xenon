@@ -97,6 +97,9 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // window's events and leaves the responder chain (the shown Space's chrome
 // handles them).
 @property(nonatomic) BOOL memberHidden;
+// The Xenon chrome view (backdrop, sidebar, strip), a sibling above the
+// member's page view. Nil before the views are built.
+@property(nonatomic, readonly, nullable) NSView* chromeRootView;
 // Insets of the web contents area from the window's content edges (the
 // sidebar is part of the leading inset while docked).
 @property(nonatomic, readonly) NSEdgeInsets webContentsInsets;

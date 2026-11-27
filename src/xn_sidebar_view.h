@@ -124,6 +124,13 @@ extern const CGFloat kXNSidebarWidth;  // 248
 // with progress 1 toward the new space before the model changes.
 @property(nonatomic, copy, nullable)
     void (^onSpaceSwipeProgress)(NSInteger from, NSInteger to, CGFloat progress);
+// Called once when a space slide commits to a Space (a click, a shortcut, a
+// swipe released past its dead zone): the slide to |index| has just started.
+// The Chromium model uses it to wake the incoming Space's page early.
+@property(nonatomic, copy, nullable) void (^onSpaceSlideCommitted)(NSInteger index);
+// Called once per committed slide when its page is nearly in place (the
+// spring's slow end), just before the slide lands.
+@property(nonatomic, copy, nullable) void (^onSpaceSlideNearEnd)(NSInteger index);
 // Test hooks: track a raw swipe distance as a gesture would (positive moves
 // toward the previous space), and release it.
 - (void)testSwipeToRaw:(CGFloat)raw;

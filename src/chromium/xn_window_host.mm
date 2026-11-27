@@ -3,6 +3,8 @@
 
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_window_host.h"
 
+#import <QuartzCore/QuartzCore.h>
+
 #include <objc/message.h>
 
 #include <algorithm>
@@ -58,6 +60,11 @@ namespace {
 
 // Longest wait for the incoming member's first frame before the views swap.
 constexpr double kFrameWaitSeconds = 0.25;
+// The views' crossfade at the end of a slide (ease-out).
+constexpr double kFadeSeconds = 0.15;
+// A woken page nobody asked to show (the slide never landed) is put back to
+// sleep after this long.
+constexpr double kHoldSeconds = 3;
 // Give up waiting for a Space's member after this long.
 constexpr double kSwitchTimeoutSeconds = 20;
 // A close the user asked for that leaves members behind (a beforeunload
@@ -407,6 +414,22 @@ void InstallOnce() {
   double _lastSwapWait;
   BOOL _lastSwapGotFrame;
   BOOL _lastSwapPageReady;
+  // The incoming page is awake before the slide lands: the swap holds until
+  // -showSpace: (the slide's end) releases it.
+  BOOL _holdReveal;
+  BOOL _heldReady;
+  // The crossfade: the outgoing member stays shown to Chromium and in the view
+  // tree until it ends.
+  BOOL _fading;
+  NSUInteger _fadeToken;
+  NSInteger _fadeFrom;
+  __weak NSView* _fadeOldContent;
+  __weak NSView* _fadeOldRoot;
+  __weak NSView* _fadeNewContent;
+  __weak NSView* _fadeNewRoot;
+  NSTimer* _fadeTimer;
+  CFTimeInterval _fadeStart;
+  BOOL _fadeOldAbove;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -540,7 +563,11 @@ void InstallOnce() {
 }
 
 - (BOOL)swapping {
-  return _swapping;
+  return _swapping || _fading;
+}
+
+- (BOOL)fading {
+  return _fading;
 }
 
 - (double)lastSwapWait {
@@ -693,6 +720,8 @@ void InstallOnce() {
   if (it == _members.end()) {
     return;
   }
+  [self endFade];
+  it = _members.find(gone);
   NSWindow* proxy = it->second.proxy;
   if (xenon::SharedWindowIsProxy(proxy)) {
     xenon::SharedWindowRelease(proxy);
@@ -999,6 +1028,16 @@ void InstallOnce() {
 #pragma mark Switching
 
 - (void)showSpace:(NSInteger)spaceID {
+  if (_swapping && _holdReveal) {
+    // The slide landed. Its Space's page is awake: swap now, or as soon as
+    // it has its frame.
+    if (spaceID == _incoming && NSEvent.pressedMouseButtons == 0) {
+      _wanted = 0;
+      [self releaseHold];
+      return;
+    }
+    [self cancelSwap];
+  }
   DVLOG(1) << "XENON-HOST showSpace " << spaceID << " shown=" << _shown;
   if (spaceID <= 0 || spaceID == _shown) {
     _wanted = 0;
@@ -1059,9 +1098,40 @@ void InstallOnce() {
   [self swapTo:target];
 }
 
+- (void)slideNearlyLandedAtSpace:(NSInteger)sid {
+  if (_swapping && _holdReveal && sid == _incoming && NSEvent.pressedMouseButtons == 0) {
+    _wanted = 0;
+    [self releaseHold];
+  }
+}
+
+- (void)prewakeSpace:(NSInteger)sid {
+  if (sid <= 0 || sid == _shown || _closing || Quitting() ||
+      NSEvent.pressedMouseButtons != 0 || ![self isSpaceReady:sid]) {
+    return;
+  }
+  if (_swapping && _incoming == sid) {
+    return;
+  }
+  NSWindow* window = _hostWindow;
+  if (!_shown || !window.visible || window.miniaturized) {
+    return;
+  }
+  if (_swapping) {
+    [self cancelSwap];
+  }
+  [self beginSwapTo:sid hold:YES];
+}
+
 // The swap: the incoming member's page starts drawing (still hidden), the
 // views swap once it has a frame.
 - (void)swapTo:(NSInteger)sid {
+  [self beginSwapTo:sid hold:NO];
+}
+
+// |hold|: the wake comes before the slide lands, so the swap waits for
+// -releaseHold.
+- (void)beginSwapTo:(NSInteger)sid hold:(BOOL)hold {
   auto it = _members.find(sid);
   if (it == _members.end() || !it->second.window || sid == _shown) {
     return;
@@ -1071,8 +1141,13 @@ void InstallOnce() {
     [self revealSpace:sid];
     return;
   }
-  DVLOG(1) << "XENON-HOST swap to " << sid << " from " << _shown;
+  DVLOG(1) << "XENON-HOST swap to " << sid << " from " << _shown << " hold=" << hold;
+  if (!hold) {
+    }
+  [self endFade];
   _swapping = YES;
+  _holdReveal = hold;
+  _heldReady = NO;
   _incoming = sid;
   _swapStarted = [NSDate date];
   const NSUInteger token = ++_swapToken;
@@ -1091,6 +1166,30 @@ void InstallOnce() {
           [weakSelf finishSwap:token to:sid gotFrame:YES];
         }));
   }
+  const double cap = hold ? kHoldSeconds : kFrameWaitSeconds;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(cap * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{
+                   XNWindowHost* me = weakSelf;
+                   if (me && token == me->_swapToken && me->_holdReveal) {
+                     [me cancelSwap];  // The slide never landed.
+                     return;
+                   }
+                   [me finishSwap:token to:sid gotFrame:NO];
+                 });
+}
+
+// The slide landed (the wake began at its start): the wait the user sees
+// starts now, capped as usual.
+- (void)releaseHold {
+  _holdReveal = NO;
+  _swapStarted = [NSDate date];
+  const NSUInteger token = _swapToken;
+  const NSInteger sid = _incoming;
+  if (_heldReady && [self pageReadyForSpace:sid]) {
+    [self finishSwap:token to:sid gotFrame:YES];
+    return;
+  }
+  __weak XNWindowHost* weakSelf = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                                (int64_t)(kFrameWaitSeconds * NSEC_PER_SEC)),
                  dispatch_get_main_queue(), ^{
@@ -1120,11 +1219,16 @@ void InstallOnce() {
       return;  // The timeout still ends the wait.
     }
   }
+  if (_holdReveal) {
+    // Woken before the slide landed: ready, but the sidebar is still sliding.
+    _heldReady = gotFrame && pageReady;
+    return;
+  }
   _lastSwapWait = -_swapStarted.timeIntervalSinceNow;
   _lastSwapGotFrame = gotFrame;
   _lastSwapPageReady = pageReady;
   _frameWaiter.reset();
-  [self revealSpace:sid];
+  [self revealSpace:sid animated:YES];
 }
 
 // The member's shown page has a frame to show (or it shows no page: its
@@ -1147,6 +1251,9 @@ void InstallOnce() {
   ++_swapToken;
   _frameWaiter.reset();
   _swapping = NO;
+  _holdReveal = NO;
+  _heldReady = NO;
+  [self endFade];
   // A member made visible for a swap that did not happen is hidden again.
   for (const auto& [sid, member] : _members) {
     if (sid != _shown && xenon::SharedWindowIsProxy(member.proxy) &&
@@ -1160,15 +1267,24 @@ void InstallOnce() {
 // Chromium state go hidden, the incoming one's shown; key status, focus and
 // the last-active Browser follow.
 - (void)revealSpace:(NSInteger)sid {
+  [self revealSpace:sid animated:NO];
+}
+
+// |animated|: the views crossfade (a swap after a slide); else they change at
+// once.
+- (void)revealSpace:(NSInteger)sid animated:(BOOL)animated {
   auto it = _members.find(sid);
   if (it == _members.end() || !it->second.window) {
     return;
   }
+  [self endFade];
   ++_swapToken;
   _frameWaiter.reset();
   const NSInteger from = _shown == sid ? 0 : _shown;
   _shown = sid;
   _swapping = NO;
+  _holdReveal = NO;
+  _heldReady = NO;
   Member& incoming = it->second;
   XNChromiumBrowserModel* oldModel = from ? [self modelForSpace:from] : nil;
   XNChromiumBrowserModel* newModel = incoming.window->model();
@@ -1200,11 +1316,13 @@ void InstallOnce() {
   }
   // Hide first (Chromium deactivates it), then show (activates): both in
   // this run-loop turn, so one commit shows the change.
-  if (from) {
-    [self setMember:from shown:NO];
+  if (!(animated && from && [self beginFadeFrom:from to:sid])) {
+    if (from) {
+      [self setMember:from shown:NO];
+    }
+    [self setMember:sid shown:YES];
+    [oldModel spaceHidden];
   }
-  [self setMember:sid shown:YES];
-  [oldModel spaceHidden];
   // Hidden members that were made visible for a cancelled swap.
   for (const auto& [space, member] : _members) {
     if (space != sid && xenon::SharedWindowIsProxy(member.proxy) &&
@@ -1236,6 +1354,107 @@ void InstallOnce() {
     });
   }
   [self pump];
+}
+
+// Crossfades the views from member |from| to |sid| (already _shown). Whichever
+// Space's views are higher in the window fade (out, or in from nothing), so no
+// view is reordered; Chromium keeps the outgoing member visible until -endFade
+// hides it (a hidden member's compositor stops, which would blank its page
+// mid-fade). NO: not possible, nothing changed.
+- (BOOL)beginFadeFrom:(NSInteger)from to:(NSInteger)sid {
+  auto oit = _members.find(from);
+  auto nit = _members.find(sid);
+  if (oit == _members.end() || nit == _members.end() || !oit->second.window ||
+      !nit->second.window || !xenon::SharedWindowIsProxy(oit->second.proxy) ||
+      !xenon::SharedWindowIsProxy(nit->second.proxy)) {
+    return NO;
+  }
+  NSView* oldContent = xenon::SharedWindowContentOf(oit->second.proxy);
+  NSView* newContent = xenon::SharedWindowContentOf(nit->second.proxy);
+  NSView* oldRoot = oit->second.window->controller().chromeRootView;
+  NSView* newRoot = nit->second.window->controller().chromeRootView;
+  NSWindow* window = _hostWindow;
+  if (!oldContent || !newContent || !oldRoot || !newRoot || !window.visible ||
+      window.miniaturized || oldContent.superview != newContent.superview ||
+      oldRoot.superview != newRoot.superview || oldContent.hidden || oldRoot.hidden) {
+    return NO;
+  }
+  NSArray<NSView*>* order = oldContent.superview.subviews;
+  const BOOL oldAbove = [order indexOfObject:oldContent] > [order indexOfObject:newContent];
+  NSArray<NSView*>* fading = oldAbove ? @[ oldContent, oldRoot ] : @[ newContent, newRoot ];
+  if (!oldAbove) {
+    for (NSView* v in fading) {
+      v.alphaValue = 0;
+    }
+  }
+  _fading = YES;
+  _fadeFrom = from;
+  _fadeOldContent = oldContent;
+  _fadeOldRoot = oldRoot;
+  _fadeNewContent = newContent;
+  _fadeNewRoot = newRoot;
+  const NSUInteger token = ++_fadeToken;
+  [self setMember:sid shown:YES];
+  // Driven by a timer, not an NSAnimationContext (which did not run on
+  // Chromium's layer-hosting content view): ease-out, every tick one more
+  // Core Animation commit.
+  _fadeStart = CACurrentMediaTime();
+  _fadeOldAbove = oldAbove;
+  __weak XNWindowHost* weakSelf = self;
+  _fadeTimer = [NSTimer timerWithTimeInterval:1.0 / 120
+                                      repeats:YES
+                                        block:^(NSTimer*) {
+                                          XNWindowHost* me = weakSelf;
+                                          if (me && me->_fading && me->_fadeToken == token) {
+                                            [me fadeTick];
+                                          }
+                                        }];
+  [NSRunLoop.mainRunLoop addTimer:_fadeTimer forMode:NSRunLoopCommonModes];
+  return YES;
+}
+
+- (void)fadeTick {
+  const double t = std::min(1.0, (CACurrentMediaTime() - _fadeStart) / kFadeSeconds);
+  if (t >= 1) {
+    [self endFade];
+    return;
+  }
+  const double eased = 1 - (1 - t) * (1 - t);
+  const CGFloat alpha = _fadeOldAbove ? 1 - eased : eased;
+  for (NSView* v in @[ _fadeOldAbove ? _fadeOldContent : _fadeNewContent,
+                       _fadeOldAbove ? _fadeOldRoot : _fadeNewRoot ]) {
+    v.alphaValue = alpha;
+  }
+}
+
+// The crossfade is over (or cut short): the outgoing member goes hidden for
+// Chromium and its views, every alpha is restored.
+- (void)endFade {
+  if (!_fading) {
+    return;
+  }
+  _fading = NO;
+  ++_fadeToken;
+  [_fadeTimer invalidate];
+  _fadeTimer = nil;
+  const NSInteger from = _fadeFrom;
+  NSArray<NSView*>* views = @[
+    _fadeOldContent ?: (NSView*)NSNull.null, _fadeOldRoot ?: (NSView*)NSNull.null,
+    _fadeNewContent ?: (NSView*)NSNull.null, _fadeNewRoot ?: (NSView*)NSNull.null
+  ];
+  _fadeOldContent = _fadeOldRoot = _fadeNewContent = _fadeNewRoot = nil;
+  XNChromiumBrowserModel* oldModel = [self modelForSpace:from];
+  if (from != _shown && _members.count(from)) {
+    [self setMember:from shown:NO];
+  }
+  [oldModel spaceHidden];
+  for (id v in views) {
+    if ([v isKindOfClass:NSView.class]) {
+      NSView* view = v;
+      [view.layer removeAllAnimations];  // No stale animation left behind.
+      view.alphaValue = 1;
+    }
+  }
 }
 
 // Chromium put a hidden member on screen: it becomes the shown one.

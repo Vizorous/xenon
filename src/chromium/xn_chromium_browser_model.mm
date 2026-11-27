@@ -2766,6 +2766,28 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 // Shows the space's last loaded tab; a space with no open page gets a New
 // Tab page (saved rows load only when clicked).
+- (void)spaceSlideCommittedToIndex:(NSInteger)index {
+  NSArray<XNSpace*>* spaces = self.spaces;
+  if (!_ownSpaceID || index < 0 || index >= (NSInteger)spaces.count) {
+    return;
+  }
+  const NSInteger sid = spaces[index].identifier;
+  if (sid != _ownSpaceID) {
+    [[XNWindowHost hostOfModel:self] prewakeSpace:sid];
+  }
+}
+
+- (void)spaceSlideNearlyLandedAtIndex:(NSInteger)index {
+  NSArray<XNSpace*>* spaces = self.spaces;
+  if (!_ownSpaceID || index < 0 || index >= (NSInteger)spaces.count) {
+    return;
+  }
+  const NSInteger sid = spaces[index].identifier;
+  if (sid != _ownSpaceID) {
+    [[XNWindowHost hostOfModel:self] slideNearlyLandedAtSpace:sid];
+  }
+}
+
 - (void)selectSpaceAtIndex:(NSInteger)index {
   NSArray<XNSpace*>* spaces = self.spaces;
   if (index < 0 || index >= (NSInteger)spaces.count ||

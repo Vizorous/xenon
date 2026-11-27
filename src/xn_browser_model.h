@@ -360,6 +360,12 @@ NSColor* XNFaviconColorForURL(NSString* url);
 - (void)openExtensionsPage;
 
 @optional
+// A slide to the Space at |index| has just started (committed); the model
+// may prepare it (Chromium wakes the incoming Space's page).
+- (void)spaceSlideCommittedToIndex:(NSInteger)index;
+// The committed slide to |index| is nearly in place: the model may show it.
+- (void)spaceSlideNearlyLandedAtIndex:(NSInteger)index;
+
 #pragma mark Settings
 // Xenon's settings. With Chromium they are the xenon.* profile prefs, edited
 // in chrome://settings and observed live (XNBrowserModelSettingsDid

@@ -20,8 +20,14 @@
 //   is held (a tab drag may dwell at the sidebar's edge), the target's page
 //   starts drawing while still hidden, and as soon as its compositor has a
 //   frame (or 150 ms) the views swap in one run-loop turn. No window is
-//   ordered. Only the shown member is visible, key and last active for
-//   Chromium; hidden members' pages stop drawing.
+//   ordered. The page wakes when the slide STARTS (-prewakeSpace:), so it is
+//   ready when the slide gets there; the views swap when the slide is nearly
+//   in place (its spring's slow end, -slideNearlyLandedAtSpace:) as a short
+//   ease-out crossfade (the upper Space's views fade), so sidebar, toolbar and
+//   page change as one. Chromium's state of the outgoing member changes only
+//   when the fade ends (a hidden member's page would blank mid-fade). Only
+//   the shown member is visible, key and last active for Chromium; hidden
+//   members' pages stop drawing.
 // - Window controls (move, resize, zoom, fullscreen, minimise, restore) act
 //   on the host; every member, hidden ones included, follows its geometry
 //   and fullscreen state.
@@ -110,6 +116,15 @@ NS_ASSUME_NONNULL_BEGIN
 // Shows Space |spaceID| as soon as it is ready and no mouse button is down
 // (see the top of this file). 0 or the shown Space cancels.
 - (void)showSpace:(NSInteger)spaceID;
+// A slide to Space |spaceID| has just started: its page wakes now (visible to
+// Chromium, views still hidden) so it is ready when the slide lands, and the
+// views swap when -showSpace: arrives at the end of the slide. Ignored while a
+// mouse button is down or the member is not ready.
+- (void)prewakeSpace:(NSInteger)spaceID;
+// The slide to Space |spaceID| is nearly in place: the views swap now (a
+// crossfade) when its page is ready, else as soon as it is. -showSpace: at the
+// slide's very end does the same when this did not.
+- (void)slideNearlyLandedAtSpace:(NSInteger)spaceID;
 // Swaps now (no frame wait) when the member is ready. NO otherwise.
 - (BOOL)showSpaceNow:(NSInteger)spaceID;
 // Opens |url| in a new foreground tab of Space |spaceID| and shows that Space
@@ -119,8 +134,11 @@ NS_ASSUME_NONNULL_BEGIN
                                   inSpace:(NSInteger)spaceID;
 // The user closes the window: every member closes, then the host.
 - (void)closeWindow;
-// Self-test: a swap in flight.
+// Self-test: a swap in flight (the views' crossfade included, during which
+// both Spaces' views are visible).
 @property(nonatomic, readonly) BOOL swapping;
+// Self-test: the views' crossfade is running.
+@property(nonatomic, readonly) BOOL fading;
 // Self-test: how long the last swap waited for the incoming page's first
 // frame (seconds), and whether that frame came (NO: timed out / no wait).
 @property(nonatomic, readonly) double lastSwapWait;
