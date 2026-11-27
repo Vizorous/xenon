@@ -407,6 +407,13 @@ bool IsKeyish(NSNotificationName name) {
   host ? [host deminiaturize:sender] : Super<void>(self, _cmd, sender);
 }
 
+// The host owns the geometry: a proxy mirrors its frame exactly. AppKit
+// would clamp a titled window below the menu bar, so the proxy of a
+// fullscreen host would end up shorter than the host.
+- (NSRect)constrainFrameRect:(NSRect)frameRect toScreen:(NSScreen*)screen {
+  return LiveHost(self) ? frameRect : Super<NSRect>(self, _cmd, frameRect, screen);
+}
+
 - (void)setFrame:(NSRect)frame display:(BOOL)display {
   XNMemberProxyState* s = StateOf(self);
   if (s && s->host && !s->syncing) {

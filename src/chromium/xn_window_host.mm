@@ -186,10 +186,41 @@ class FrameWaiter : public ui::CompositorObserver {
 }
 @end
 
-@implementation XNHostWindow
+@implementation XNHostWindow {
+  BOOL _simFullscreenOn;
+  NSRect _simRestoredFrame;
+}
 
 @synthesize owner = _owner;
 @synthesize activationIndependence = _activationIndependence;
+@synthesize simulatesFullscreen = _simulatesFullscreen;
+@synthesize toggleFullScreenCount = _toggleFullScreenCount;
+
+- (NSWindowStyleMask)styleMask {
+  const NSWindowStyleMask mask = [super styleMask];
+  return _simFullscreenOn ? (mask | NSWindowStyleMaskFullScreen) : mask;
+}
+
+- (void)toggleFullScreen:(id)sender {
+  ++_toggleFullScreenCount;
+  if (!_simulatesFullscreen) {
+    [super toggleFullScreen:sender];
+    return;
+  }
+  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+  if (!_simFullscreenOn) {
+    _simRestoredFrame = self.frame;
+    [center postNotificationName:NSWindowWillEnterFullScreenNotification object:self];
+    _simFullscreenOn = YES;
+    [self setFrame:self.screen.frame display:YES];
+    [center postNotificationName:NSWindowDidEnterFullScreenNotification object:self];
+  } else {
+    [center postNotificationName:NSWindowWillExitFullScreenNotification object:self];
+    _simFullscreenOn = NO;
+    [self setFrame:_simRestoredFrame display:YES];
+    [center postNotificationName:NSWindowDidExitFullScreenNotification object:self];
+  }
+}
 
 - (NSWindow*)xn_proxy {
   return _owner.shownProxy;

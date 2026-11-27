@@ -62,6 +62,14 @@ NS_ASSUME_NONNULL_BEGIN
 @interface XNHostWindow : NSWindow <XNSharedWindowHost>
 @property(nonatomic, weak, nullable) XNWindowHost* owner;
 @property(nonatomic) bool activationIndependence;
+// Self-test: no real macOS fullscreen (it switches Spaces on screen).
+// While YES, -toggleFullScreen: simulates it: the window grows to its
+// screen, reports NSWindowStyleMaskFullScreen and posts the will/did
+// enter/exit notifications AppKit would, so every Xenon and Chromium
+// fullscreen path runs except AppKit's own transition.
+@property(nonatomic) BOOL simulatesFullscreen;
+// -toggleFullScreen: calls received (self-test).
+@property(nonatomic, readonly) NSInteger toggleFullScreenCount;
 @end
 
 @interface XNWindowHost : NSObject

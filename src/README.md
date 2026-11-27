@@ -518,7 +518,14 @@ multi-space `Xenon State` is split into profiles on first read (backup
 docs/xenon-decisions.md ("Spaces are profiles"). Selftests: `spaces-1`,
 `spaces-2` (cookie isolation across a restart), `spaces-migrate`,
 `spaces-migrate-2`, `shared`, `shared-close` (one window: visibility,
-routing, geometry, delete, Cmd+N, close).
+routing, geometry, delete, Cmd+N, close), `shared-fs` (fullscreen without
+macOS Spaces: `XNHostWindow.simulatesFullscreen` gives a screen-sized frame,
+the fullscreen style bit and the will/did notifications; AppKit's own
+transition is not exercised), `shared-frames` (ScreenCaptureKit capture of the
+host window across two Space switches between a red and a blue page, PNGs in
+/tmp/xenon-switch-frames; skips itself, saying so, without Screen Recording
+permission; `open -g -n` gives the app no permission, a direct launch of the
+binary from a permitted terminal does).
 
 ### Persistence & favorites
 

@@ -5,6 +5,10 @@
 
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <CoreMedia/CoreMedia.h>
+#import <CoreVideo/CoreVideo.h>
+#import <ImageIO/ImageIO.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <objc/runtime.h>
 #include <mach/mach.h>
 #include <sys/sysctl.h>
@@ -24,6 +28,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "ui/gfx/mac/coordinate_conversion.h"
 #include "chrome/browser/profiles/profile_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "base/files/file_path.h"
@@ -139,6 +144,142 @@
 - (BOOL)interceptEvent:(NSEvent*)event;
 @end
 
+#pragma mark - Switch frame capture (global scope: Objective-C)
+
+enum class PageHue { kBlank, kRed, kBlue, kOther };
+
+struct CapturedFrame {
+  int phase;
+  double time;
+  PageHue hue;
+  int r, g, b;
+  CGImageRef image;  // Owned.
+};
+
+PageHue HueOf(int r, int g, int b) {
+  if (r > 150 && b < 110 && g < 110) {
+    return PageHue::kRed;
+  }
+  if (b > 150 && r < 110 && g < 140) {
+    return PageHue::kBlue;
+  }
+  if (r > 225 && g > 225 && b > 225) {
+    return PageHue::kBlank;
+  }
+  return PageHue::kOther;
+}
+
+const char* HueName(PageHue h) {
+  switch (h) {
+    case PageHue::kRed: return "R";
+    case PageHue::kBlue: return "B";
+    case PageHue::kBlank: return "W";
+    default: return "?";
+  }
+}
+
+API_AVAILABLE(macos(13.0))
+@interface XNFrameSink : NSObject <SCStreamOutput, SCStreamDelegate>
+@property(atomic) int phase;
+// Page centre in window points, top-left origin; the window's size in points.
+@property(nonatomic) NSPoint samplePoint;
+@property(nonatomic) NSSize windowSize;
+@property(atomic) int total;
+@property(atomic) NSString* failure;
+- (std::vector<CapturedFrame>)takeFrames;
+@end
+
+@implementation XNFrameSink {
+  NSLock* _lock;
+  std::vector<CapturedFrame> _frames;
+}
+
+- (instancetype)init {
+  if ((self = [super init])) {
+    _lock = [[NSLock alloc] init];
+  }
+  return self;
+}
+
+- (std::vector<CapturedFrame>)takeFrames {
+  [_lock lock];
+  std::vector<CapturedFrame> out = std::move(_frames);
+  _frames.clear();
+  [_lock unlock];
+  return out;
+}
+
+- (void)stream:(SCStream*)stream didStopWithError:(NSError*)error {
+  self.failure = error.localizedDescription;
+}
+
+- (void)stream:(SCStream*)stream
+    didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
+                   ofType:(SCStreamOutputType)type {
+  if (type != SCStreamOutputTypeScreen) {
+    return;
+  }
+  CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, false);
+  if (!attachments || CFArrayGetCount(attachments) == 0) {
+    return;
+  }
+  NSDictionary* info = (__bridge NSDictionary*)CFArrayGetValueAtIndex(attachments, 0);
+  if ([info[SCStreamFrameInfoStatus] integerValue] != SCFrameStatusComplete) {
+    return;
+  }
+  CVImageBufferRef buffer = CMSampleBufferGetImageBuffer(sampleBuffer);
+  if (!buffer) {
+    return;
+  }
+  self.total = self.total + 1;
+  const int phase = self.phase;
+  if (!phase) {
+    return;
+  }
+  CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+  const size_t w = CVPixelBufferGetWidth(buffer);
+  const size_t h = CVPixelBufferGetHeight(buffer);
+  const size_t stride = CVPixelBufferGetBytesPerRow(buffer);
+  auto* base = static_cast<const uint8_t*>(CVPixelBufferGetBaseAddress(buffer));
+  CapturedFrame frame = {phase, CACurrentMediaTime(), PageHue::kOther, 0, 0, 0,
+                                nullptr};
+  if (base && w && h) {
+    const long cx = std::lround(_samplePoint.x / _windowSize.width * w);
+    const long cy = std::lround(_samplePoint.y / _windowSize.height * h);
+    long sum[3] = {0, 0, 0};
+    int n = 0;
+    for (long y = std::max(0L, cy - 2); y <= std::min<long>(h - 1, cy + 2); ++y) {
+      for (long x = std::max(0L, cx - 2); x <= std::min<long>(w - 1, cx + 2); ++x) {
+        const uint8_t* px = base + y * stride + x * 4;  // BGRA
+        sum[0] += px[2];
+        sum[1] += px[1];
+        sum[2] += px[0];
+        ++n;
+      }
+    }
+    if (n) {
+      frame.r = (int)(sum[0] / n);
+      frame.g = (int)(sum[1] / n);
+      frame.b = (int)(sum[2] / n);
+      frame.hue = HueOf(frame.r, frame.g, frame.b);
+    }
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(const_cast<uint8_t*>(base), w, h, 8, stride, space,
+                                             kCGImageAlphaPremultipliedFirst |
+                                                 kCGBitmapByteOrder32Little);
+    if (ctx) {
+      frame.image = CGBitmapContextCreateImage(ctx);  // Copies the pixels.
+      CGContextRelease(ctx);
+    }
+    CGColorSpaceRelease(space);
+  }
+  CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+  [_lock lock];
+  _frames.push_back(frame);
+  [_lock unlock];
+}
+@end
+
 namespace xenon {
 
 namespace {
@@ -182,6 +323,8 @@ XNStoredSpace* RegisteredSpaceNamed(NSString* name);
 void RunSpaces2();
 void RunShared();
 void RunSharedClose();
+void RunSharedFullscreen();
+void RunSharedFrames();
 NSWindow* OwnNSWindow(BrowserWindowInterface* b);
 NSArray<NSNumber*>* OnScreenAppWindows();
 void CheckOnlyShownVisible(Env& e, NSString* label);
@@ -7472,6 +7615,10 @@ void RunScenario() {
     RunShared();
   } else if (g_scenario == "shared-close") {
     RunSharedClose();
+  } else if (g_scenario == "shared-fs") {
+    RunSharedFullscreen();
+  } else if (g_scenario == "shared-frames") {
+    RunSharedFrames();
   } else if (g_scenario == "spaces-migrate") {
     RunSpacesMigrate(false);
   } else if (g_scenario == "spaces-migrate-2") {
@@ -8876,6 +9023,359 @@ void RunShared() {
   Note(@"shared done: quitting with the window alive (no crash on quit)");
 }
 
+// Fullscreen without macOS Spaces: the host window simulates it
+// (XNHostWindow.simulatesFullscreen: a screen-sized frame, the fullscreen
+// style bit and the will / did enter / exit notifications). Chromium's and
+// Xenon's fullscreen code run for real; AppKit's own transition does not
+// (the `fullscreen` phase and XN_FULLSCREEN cover that on a real Space).
+bool MembersFullscreen(XNWindowHost* host, bool want) {
+  for (NSValue* v in host.memberWindows) {
+    auto* w = static_cast<XenonWindow*>(v.pointerValue);
+    if (w->browser()->GetWindow()->IsFullscreen() != want) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Every member (hidden ones too) reports |rect| (AppKit coordinates) as its
+// bounds.
+bool MembersBounds(XNWindowHost* host, NSRect rect) {
+  for (NSValue* v in host.memberWindows) {
+    auto* w = static_cast<XenonWindow*>(v.pointerValue);
+    if (!Near(gfx::ScreenRectToNSRect(w->browser()->GetWindow()->GetBounds()), rect)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool MembersRestoredBounds(XNWindowHost* host, NSRect rect) {
+  for (NSValue* v in host.memberWindows) {
+    auto* w = static_cast<XenonWindow*>(v.pointerValue);
+    if (!Near(gfx::ScreenRectToNSRect(w->browser()->GetWindow()->GetRestoredBounds()), rect)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Every member's content view fills the host's frame view.
+bool MembersFillHost(XNWindowHost* host) {
+  NSWindow* hw = host.hostWindow;
+  const NSRect root = hw.contentView.superview.bounds;
+  for (NSValue* v in host.memberWindows) {
+    auto* w = static_cast<XenonWindow*>(v.pointerValue);
+    NSView* content = xenon::SharedWindowContentOf(OwnNSWindow(w->browser()));
+    if (!content || !Near(content.frame, root)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void RunSharedFullscreen() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: shared-fs (simulated fullscreen, no macOS Spaces)");
+  ResetXenon(e);
+  XNWindowHost* host = [XNWindowHost hostOfModel:e.model];
+  XNHostWindow* hw = host.hostWindow;
+  [e.model renameSpace:e.model.currentSpace to:@"Home"];
+  BrowserWindowInterface* homeB = e.b;
+  BrowserWindowInterface* isoB = AddSharedSpace(e, host, @"Iso");
+  BrowserWindowInterface* thirdB = AddSharedSpace(e, host, @"Third");
+  Check(isoB && thirdB && host.memberWindows.count == 3 && host.shownSpaceID != 0 &&
+            WindowOnTestDisplay(hw),
+        @"shared fs: three Spaces in one window on the test display");
+  if (!isoB || !thirdB) {
+    return;
+  }
+  hw.simulatesFullscreen = YES;
+  const NSRect windowed = hw.frame;
+  const NSRect screen = hw.screen.frame;
+  Check(MembersFullscreen(host, false) && !(hw.styleMask & NSWindowStyleMaskFullScreen) &&
+            MembersBounds(host, windowed),
+        @"shared fs: before: no member is fullscreen, every member's bounds are the host's");
+
+  // A Chromium fullscreen request (IDC_FULLSCREEN) from the shown member goes
+  // to the host window.
+  const NSInteger toggles = hw.toggleFullScreenCount;
+  chrome::ExecuteCommand(e.b, IDC_FULLSCREEN);
+  bool entered = WaitFor(^{
+    return (hw.styleMask & NSWindowStyleMaskFullScreen) && MembersFullscreen(host, true);
+  }, 10);
+  Spin(0.6);
+  Check(entered && hw.toggleFullScreenCount == toggles + 1,
+        [NSString stringWithFormat:@"shared fs: the shown member's fullscreen request reached the "
+                                   @"host (%ld toggle) and every member (hidden ones too) reports "
+                                   @"fullscreen", (long)(hw.toggleFullScreenCount - toggles)]);
+  for (NSValue* v in host.memberWindows) {
+    auto* w = static_cast<XenonWindow*>(v.pointerValue);
+    Note([NSString stringWithFormat:@"shared fs: member bounds %@ restored %@ fs %d proxy %@",
+        RectString(gfx::ScreenRectToNSRect(w->browser()->GetWindow()->GetBounds())),
+        RectString(gfx::ScreenRectToNSRect(w->browser()->GetWindow()->GetRestoredBounds())),
+        (int)w->browser()->GetWindow()->IsFullscreen(), RectString(OwnNSWindow(w->browser()).frame)]);
+  }
+  Check(Near(hw.frame, screen) && MembersBounds(host, screen),
+        [NSString stringWithFormat:@"shared fs: the host covers its screen and every member's bounds "
+                                   @"are that (%@)", RectString(hw.frame)]);
+  Check(MembersRestoredBounds(host, windowed),
+        @"shared fs: every member's restored bounds are the windowed frame");
+  Check(MembersFillHost(host) && e.c.chromeMode == XNChromeModeBrowserFullscreen &&
+            Near(PageRect(hw), NSMakeRect(0, 0, NSWidth(screen), NSHeight(screen))),
+        [NSString stringWithFormat:@"shared fs: the shown Space is laid out at full-screen size "
+                                   @"(mode %ld, page %@)", (long)e.c.chromeMode,
+                                   RectString(PageRect(hw))]);
+  Snapshot(hw, @"shared-fs-01-third");
+  Spin(1.5);
+  Note([NSString stringWithFormat:@"shared fs: page later %@ mode %ld", RectString(PageRect(hw)), (long)e.c.chromeMode]);
+  NoteGeometry(e.c, @"shared fs fullscreen");
+
+  // Switch Spaces while fullscreen: fullscreen holds, the incoming Space is
+  // laid out at full-screen size.
+  const NSInteger togglesBefore = hw.toggleFullScreenCount;
+  Check(SwitchToSpace(e, @"Home") && e.b == homeB, @"shared fs: switch to Home while fullscreen");
+  Spin(0.5);
+  Note([NSString stringWithFormat:@"shared fs: after switch: fs %d frame %@ screen %@ mfs %d mb %d toggles %ld/%ld",
+        (int)((hw.styleMask & NSWindowStyleMaskFullScreen) != 0), RectString(hw.frame), RectString(screen),
+        MembersFullscreen(host, true), MembersBounds(host, screen), (long)hw.toggleFullScreenCount, (long)togglesBefore]);
+  Check((hw.styleMask & NSWindowStyleMaskFullScreen) && Near(hw.frame, screen) &&
+            MembersFullscreen(host, true) && MembersBounds(host, screen) &&
+            hw.toggleFullScreenCount == togglesBefore,
+        @"shared fs: the switch keeps fullscreen (host and every member), no toggle sent");
+  Check(MembersFillHost(host) && e.c.chromeMode == XNChromeModeBrowserFullscreen &&
+            Near(PageRect(hw), NSMakeRect(0, 0, NSWidth(screen), NSHeight(screen))) &&
+            MembersRestoredBounds(host, windowed),
+        [NSString stringWithFormat:@"shared fs: the incoming Space is laid out at full-screen size "
+                                   @"(mode %ld, page %@), restored bounds kept",
+                                   (long)e.c.chromeMode, RectString(PageRect(hw))]);
+  Check(SwitchToSpace(e, @"Iso") && e.b == isoB &&
+            (hw.styleMask & NSWindowStyleMaskFullScreen) && MembersFullscreen(host, true) &&
+            e.c.chromeMode == XNChromeModeBrowserFullscreen && MembersFillHost(host) &&
+            Near(PageRect(hw), NSMakeRect(0, 0, NSWidth(screen), NSHeight(screen))),
+        @"shared fs: and to Iso, still fullscreen at full-screen size");
+
+  // A hidden member's request (a proxy that is not the shown one) acts on
+  // the host: it exits fullscreen for every member.
+  NSWindow* hiddenProxy = OwnNSWindow(thirdB);
+  Check(hiddenProxy && hiddenProxy != OwnNSWindow(e.b) && xenon::SharedWindowIsProxy(hiddenProxy),
+        @"shared fs: Third is a hidden member (a proxy)");
+  const NSInteger togglesExit = hw.toggleFullScreenCount;
+  [hiddenProxy toggleFullScreen:nil];
+  bool exited = WaitFor(^{
+    return !(hw.styleMask & NSWindowStyleMaskFullScreen) && MembersFullscreen(host, false);
+  }, 10);
+  Spin(0.6);
+  Check(exited && hw.toggleFullScreenCount == togglesExit + 1,
+        @"shared fs: a hidden member's toggle reached the host and exited fullscreen for every "
+        @"member");
+  Check(Near(hw.frame, windowed) && MembersBounds(host, windowed) &&
+            MembersRestoredBounds(host, windowed),
+        [NSString stringWithFormat:@"shared fs: exit restores the host and every member's bounds "
+                                   @"(%@)", RectString(hw.frame)]);
+  Check(MembersFillHost(host) && e.c.chromeMode == XNChromeModeNormal && e.c.sidebarVisible,
+        @"shared fs: the shown Space is back to its normal layout");
+
+  // A second round trip started from a member Chromium's own way, then a
+  // switch, then exit from the (new) shown member.
+  chrome::ExecuteCommand(e.b, IDC_FULLSCREEN);
+  Check(WaitFor(^{ return MembersFullscreen(host, true); }, 10), @"shared fs: enter again");
+  Spin(0.4);
+  Check(SwitchToSpace(e, @"Third") && e.b == thirdB && MembersFullscreen(host, true) &&
+            MembersFillHost(host),
+        @"shared fs: switch while fullscreen once more");
+  chrome::ExecuteCommand(e.b, IDC_FULLSCREEN);
+  Check(WaitFor(^{ return MembersFullscreen(host, false); }, 10) && Near(hw.frame, windowed) &&
+            MembersRestoredBounds(host, windowed),
+        @"shared fs: exit from the Space shown at that point");
+  hw.simulatesFullscreen = NO;
+  Note(@"shared fs: simulated (AppKit's transition and Space change are not exercised)");
+}
+
+#pragma mark Switch frame capture (ScreenCaptureKit)
+
+bool SavePNG(CGImageRef image, NSString* path) {
+  NSURL* url = [NSURL fileURLWithPath:path];
+  CGImageDestinationRef dest =
+      CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.png"), 1, nullptr);
+  if (!dest) {
+    return false;
+  }
+  CGImageDestinationAddImage(dest, image, nullptr);
+  const bool ok = CGImageDestinationFinalize(dest);
+  CFRelease(dest);
+  return ok;
+}
+
+// Captures the host window with ScreenCaptureKit (its own window only, the
+// GPU layers included) across two Space switches between a solid red page
+// (Home) and a solid blue one (Iso).
+void RunSharedFrames() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: shared-frames (ScreenCaptureKit, the host window only)");
+  if (!CGPreflightScreenCaptureAccess()) {
+    Note(@"shared frames: SKIPPED, this app has no Screen Recording permission (not requested, TCC "
+         @"untouched); nothing verified");
+    return;
+  }
+  ResetXenon(e);
+  std::string base =
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(kPageBaseSwitch);
+  Check(!base.empty(), @"shared frames: page base given");
+  XNWindowHost* host = [XNWindowHost hostOfModel:e.model];
+  XNHostWindow* hw = host.hostWindow;
+  [e.model renameSpace:e.model.currentSpace to:@"Home"];
+  NSString* red = [@(base.c_str()) stringByAppendingString:@"xn-red.html"];
+  NSString* blue = [@(base.c_str()) stringByAppendingString:@"xn-blue.html"];
+  OpenURLTab(e, red, "xn-red.html");
+  BrowserWindowInterface* isoB = AddSharedSpace(e, host, @"Iso");
+  Check(isoB && WindowOnTestDisplay(hw), @"shared frames: two Spaces in one window on the test display");
+  OpenURLTab(e, blue, "xn-blue.html");
+  Check(SwitchToSpace(e, @"Home"), @"shared frames: Home (red page) shown");
+  Spin(1.0);
+  const NSRect page = PageRect(hw);
+  Check(!NSIsEmptyRect(page), @"shared frames: the page area is known");
+
+  if (@available(macOS 13.0, *)) {
+    XNFrameSink* sink = [[XNFrameSink alloc] init];
+    sink.windowSize = hw.frame.size;
+    sink.samplePoint = NSMakePoint(NSMidX(page), NSHeight(hw.frame) - NSMidY(page));
+    __block SCWindow* target = nil;
+    __block bool listed = false;
+    __block NSString* listError = nil;
+    [SCShareableContent
+        getShareableContentExcludingDesktopWindows:NO
+                               onScreenWindowsOnly:NO
+                                 completionHandler:^(SCShareableContent* content, NSError* error) {
+                                   for (SCWindow* w in content.windows) {
+                                     if (w.windowID == (CGWindowID)hw.windowNumber) {
+                                       target = w;
+                                     }
+                                   }
+                                   listError = error.localizedDescription;
+                                   listed = true;
+                                 }];
+    WaitFor(^{ return listed; }, 10);
+    if (!target) {
+      Check(false, [NSString stringWithFormat:@"shared frames: the host window is capturable (%@)",
+                                              listError ?: @"not listed"]);
+      return;
+    }
+    SCContentFilter* filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
+    SCStreamConfiguration* config = [[SCStreamConfiguration alloc] init];
+    config.width = (size_t)NSWidth(hw.frame);
+    config.height = (size_t)NSHeight(hw.frame);
+    config.minimumFrameInterval = CMTimeMake(1, 60);
+    config.pixelFormat = kCVPixelFormatType_32BGRA;
+    config.showsCursor = NO;
+    config.queueDepth = 8;
+    if (@available(macOS 14.0, *)) {
+      config.ignoreShadowsSingleWindow = YES;
+    }
+    SCStream* stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:sink];
+    dispatch_queue_t queue = dispatch_queue_create("xenon.selftest.frames", DISPATCH_QUEUE_SERIAL);
+    NSError* addError = nil;
+    [stream addStreamOutput:sink type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:&addError];
+    __block bool started = false;
+    __block NSString* startError = nil;
+    [stream startCaptureWithCompletionHandler:^(NSError* error) {
+      startError = error.localizedDescription;
+      started = true;
+    }];
+    WaitFor(^{ return started; }, 10);
+    const bool gotFrames = !startError && WaitFor(^{ return sink.total > 0; }, 5);
+    Check(gotFrames, [NSString stringWithFormat:@"shared frames: capture of the host window started, "
+                                                @"frames arrive (%d, %@)", sink.total,
+                                                startError ?: addError.localizedDescription ?: @"ok"]);
+    if (!gotFrames) {
+      return;
+    }
+
+    sink.phase = 1;
+    Spin(0.25);
+    const bool one = SwitchToSpace(e, @"Iso");
+    Spin(0.3);
+    sink.phase = 0;
+    Spin(0.4);
+    sink.phase = 2;
+    Spin(0.25);
+    const bool two = SwitchToSpace(e, @"Home");
+    Spin(0.3);
+    sink.phase = 0;
+    Check(one && two, @"shared frames: the two switches (Home to Iso, Iso to Home) ran");
+    __block bool stopped = false;
+    [stream stopCaptureWithCompletionHandler:^(NSError*) { stopped = true; }];
+    WaitFor(^{ return stopped; }, 10);
+
+    std::vector<CapturedFrame> frames = [sink takeFrames];
+    NSString* dir = @"/tmp/xenon-switch-frames";
+    [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir
+                            withIntermediateDirectories:YES
+                                             attributes:nil
+                                                  error:nil];
+    for (int phase = 1; phase <= 2; ++phase) {
+      const PageHue from = phase == 1 ? PageHue::kRed : PageHue::kBlue;
+      const PageHue to = phase == 1 ? PageHue::kBlue : PageHue::kRed;
+      int index = 0;
+      int bad = 0;
+      int backwards = 0;
+      bool switched = false;
+      bool sawFrom = false;
+      std::string hues;
+      double first = 0, last = 0;
+      for (CapturedFrame& f : frames) {
+        if (f.phase != phase) {
+          continue;
+        }
+        if (!index) {
+          first = f.time;
+        }
+        last = f.time;
+        hues += HueName(f.hue);
+        if (f.hue != from && f.hue != to) {
+          ++bad;
+        }
+        sawFrom |= f.hue == from;
+        if (f.hue == to) {
+          switched = true;
+        } else if (f.hue == from && switched) {
+          ++backwards;
+        }
+        if (f.image) {
+          SavePNG(f.image, [NSString stringWithFormat:@"%@/switch%d_%03d.png", dir, phase, index]);
+        }
+        ++index;
+      }
+      const double span = last - first;
+      Note([NSString stringWithFormat:@"shared frames: switch %d: %d frames over %.2f s (%.0f fps), "
+                                      @"page centre by frame: %s", phase, index, span,
+                                      span > 0 ? (index - 1) / span : 0.0, hues.c_str()]);
+      Check(index >= 3 && bad == 0 && backwards == 0 && switched && sawFrom,
+            [NSString stringWithFormat:@"shared frames: switch %d: %d frames, every page centre is "
+                                       @"%s or %s only (%d other / white), one change, no "
+                                       @"flicker back (%d)", phase, index,
+                                       phase == 1 ? "red" : "blue", phase == 1 ? "blue" : "red", bad,
+                                       backwards]);
+    }
+    for (CapturedFrame& f : frames) {
+      if (f.image) {
+        CGImageRelease(f.image);
+      }
+    }
+    Note([NSString stringWithFormat:@"shared frames: PNGs in %@", dir]);
+  } else {
+    Note(@"shared frames: SKIPPED, ScreenCaptureKit needs macOS 13");
+  }
+}
+
+
 // Cmd+N makes a second window with every Space; closing a window closes all
 // its Spaces' Browsers.
 void RunSharedClose() {
@@ -9033,7 +9533,8 @@ void MaybeStartSelfTest() {
       out == "customize" || out == "onscreen" || out == "empty" ||
       out == "delspace" || out == "pathfinder" || out == "spaces-1" ||
       out == "spaces-2" || out == "spaces-migrate" || out == "spaces-migrate-2" ||
-      out == "shared" || out == "shared-close") {
+      out == "shared" || out == "shared-close" || out == "shared-fs" ||
+      out == "shared-frames") {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();

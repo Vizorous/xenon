@@ -65,6 +65,8 @@ page('fav.html', '<link rel=icon href="data:image/svg+xml,%3Csvg xmlns=%27http:/
      'width=%2716%27 height=%2716%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%23e91e63%27/%3E'
      '%3C/svg%3E"><title>fav</title><body>fav</body>')
 page('xn-popup.html', '<!doctype html><title>XNPopup</title><body style="background:#fff">popup</body>')
+page('xn-red.html', '<!doctype html><title>xn-red.html</title><body style="margin:0;height:100vh;background:#dc2828"></body>')
+page('xn-blue.html', '<!doctype html><title>xn-blue.html</title><body style="margin:0;height:100vh;background:#2850dc"></body>')
 page('xn-app.html', '<!doctype html><title>XNPopup</title><body style="background:#fff">app</body>')
 for n in ('quokka', 'narwhal', 'pangolin', 'wombat'):
     page('ac-%s.html' % n, '<!doctype html><title>ac-%s</title><body>%s</body>' % (n, n))

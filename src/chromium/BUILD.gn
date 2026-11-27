@@ -151,5 +151,9 @@ source_set("chromium") {
   frameworks = [
     "AppKit.framework",
     "CoreGraphics.framework",
+    "CoreMedia.framework",
+    "CoreVideo.framework",
+    "ImageIO.framework",
+    "ScreenCaptureKit.framework",
   ]
 }

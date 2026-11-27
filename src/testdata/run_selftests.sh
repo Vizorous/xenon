@@ -59,7 +59,7 @@ run() { # phase, extra args...
 PHASES=("$@")
 [ ${#PHASES[@]} -eq 0 ] && PHASES=(full windows ${XN_FULLSCREEN:+fullscreen} app appearance loading prompts find \
   settings crosswindow customize persist-1 persist-2 favorites archive permissions empty delspace pathfinder \
-  spaces-1 spaces-2 spaces-migrate spaces-migrate-2 shared shared-close)
+  spaces-1 spaces-2 spaces-migrate spaces-migrate-2 shared shared-close shared-fs shared-frames)
 for ph in "${PHASES[@]}"; do
   case $ph in
     full) run full --load-extension="$EXTS" \
@@ -78,7 +78,7 @@ for ph in "${PHASES[@]}"; do
       run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE ;;
     spaces-2) run $ph --xenon-selftest-page-base=$BASE ;;   # Chromium picks the profile
     # One native window for every Space (XNWindowHost).
-    shared|shared-close)
+    shared|shared-close|shared-fs|shared-frames)
       run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE \
         --load-extension="$EXTS" \
         --disable-features=DisableLoadExtensionCommandLineSwitch ;;
