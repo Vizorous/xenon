@@ -1771,9 +1771,18 @@ void TestToolbarStrip(void) {
             ButtonWithToolTipIn(menu, @"Unpin from toolbar") != nil,
         @"menu rows have pin / unpin buttons");
   Snapshot(menu.window, @"toolbar-extensions-menu", nil);
+  NSArray<NSButton*>* before = [c.toolbar.extensionButtons copy];
   [(NSButton*)ButtonWithToolTipIn(menu, @"Unpin from toolbar") performClick:nil];
   Spin(0.05);
   Check(c.toolbar.extensionButtons.count == 2, @"unpin removes a toolbar button (live)");
+  {
+    int kept = 0;
+    for (NSButton* b in c.toolbar.extensionButtons) {
+      kept += [before containsObject:b] && b.superview != nil ? 1 : 0;
+    }
+    Check(kept == 2, @"unpin keeps the other extension buttons (same views, none taken out of the "
+                     @"window: removing a view posts AppKit accessibility notifications)");
+  }
   menu = c.toolbar.popover.contentViewController.view;
   [(NSButton*)ButtonWithToolTipIn(menu, @"Pin to toolbar") performClick:nil];
   Spin(0.05);

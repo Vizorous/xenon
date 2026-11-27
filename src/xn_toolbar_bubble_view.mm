@@ -1335,16 +1335,34 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   _reloadExtensionsCount++;
   NSArray<XNExtensionAction*>* actions = [self toolbarExtensions];
   NSMutableArray* buttons = [NSMutableArray array];
+  // A button whose extension is still shown is kept and updated in place:
+  // taking a view out of a window posts AppKit accessibility notifications
+  // (destroyed) over a mach port, which crashed a process once (EXC_GUARD
+  // INVALID_OPTIONS on port 0 in _NSAccessibilityRemoveAllObserversAnd-
+  // SendDestroyedNotification). Only buttons whose extension left go.
+  NSMutableDictionary<NSString*, XNExtensionButton*>* existing = [NSMutableDictionary dictionary];
   for (NSView* v in [_extensionStack.arrangedSubviews copy]) {
-    [_extensionStack removeArrangedSubview:v];
-    [v removeFromSuperview];
+    NSString* ident = v.identifier;
+    if ([v isKindOfClass:XNExtensionButton.class] && ident.length && !existing[ident]) {
+      existing[ident] = (XNExtensionButton*)v;
+    } else {
+      [_extensionStack removeArrangedSubview:v];
+      [v removeFromSuperview];
+    }
   }
+  NSUInteger position = 0;
   for (XNExtensionAction* action in actions) {
     NSImage* icon = [ExtensionImage(action, kExtensionIconSize) copy];
     icon.size = NSMakeSize(kExtensionIconSize, kExtensionIconSize);
-    XNExtensionButton* b = [XNExtensionButton buttonWithImage:icon
-                                                       target:self
-                                                       action:@selector(extensionClicked:)];
+    XNExtensionButton* b = action.identifier ? existing[action.identifier] : nil;
+    if (b) {
+      [existing removeObjectForKey:action.identifier];
+      b.image = icon;
+    } else {
+      b = [XNExtensionButton buttonWithImage:icon
+                                      target:self
+                                      action:@selector(extensionClicked:)];
+    }
     b.imageScaling = NSImageScaleProportionallyDown;
     b.diameter = kExtensionButtonWidth;
     b.pillHeight = kExtensionButtonHeight;
@@ -1353,8 +1371,22 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     b.identifier = action.identifier;
     // Disabled on this tab: greyed out.
     b.alphaValue = action.disabled ? 0.4 : 1.0;
-    [_extensionStack addArrangedSubview:b];
+    if (b.superview == _extensionStack) {
+      NSUInteger at = [_extensionStack.arrangedSubviews indexOfObject:b];
+      if (at != position) {
+        // Reordered: move without leaving the window.
+        [_extensionStack removeArrangedSubview:b];
+        [_extensionStack insertArrangedSubview:b atIndex:position];
+      }
+    } else {
+      [_extensionStack insertArrangedSubview:b atIndex:position];
+    }
+    ++position;
     [buttons addObject:b];
+  }
+  for (XNExtensionButton* gone in existing.allValues) {
+    [_extensionStack removeArrangedSubview:gone];
+    [gone removeFromSuperview];
   }
   _extensionButtons = buttons;
   _shownExtensionIDs = [actions valueForKey:@"identifier"];

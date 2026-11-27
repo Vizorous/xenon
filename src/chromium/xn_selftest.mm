@@ -319,26 +319,43 @@ API_AVAILABLE(macos(13.0))
       }
       frame.corner = worst;
     }
-    auto lumaOf = [&](NSRect r, std::vector<float>* out) {
+    // |perRow|: each row's own mean is taken off, not the region's. The
+    // toolbar is glass over the page: for the one frame between the chrome's
+    // swap and the page's first crossfade step the compositor still blurs the
+    // old page behind the new chrome, a vertical gradient (worst 1.9 against
+    // the text gap of 5.3) that is not text. A real text blend stays visible
+    // in the rows' horizontal structure.
+    auto lumaOf = [&](NSRect r, std::vector<float>* out, bool perRow) {
       const long x0 = std::lround(NSMinX(r) / _windowSize.width * w);
       const long x1 = std::lround(NSMaxX(r) / _windowSize.width * w);
       const long y0 = std::lround(NSMinY(r) / _windowSize.height * h);
       const long y1 = std::lround(NSMaxY(r) / _windowSize.height * h);
       double acc = 0;
       for (long y = y0; y < y1 && y < (long)h; ++y) {
+        const size_t rowStart = out->size();
+        double rowAcc = 0;
         for (long x = x0; x < x1 && x < (long)w; ++x) {
           const uint8_t* q = base + y * stride + x * 4;
           out->push_back((q[0] + q[1] + q[2]) / 3.0f);
           acc += out->back();
+          rowAcc += out->back();
+        }
+        if (perRow && out->size() > rowStart) {
+          const float rowMean = (float)(rowAcc / (out->size() - rowStart));
+          for (size_t k = rowStart; k < out->size(); ++k) {
+            (*out)[k] -= rowMean;
+          }
         }
       }
-      const float mean = out->empty() ? 0 : (float)(acc / out->size());
-      for (float& v : *out) {
-        v -= mean;
+      if (!perRow) {
+        const float mean = out->empty() ? 0 : (float)(acc / out->size());
+        for (float& v : *out) {
+          v -= mean;
+        }
       }
     };
-    lumaOf(NSMakeRect(24, 100, 224, 160), &frame.sideLuma);
-    lumaOf(NSMakeRect(370, 16, 190, 20), &frame.omniLuma);
+    lumaOf(NSMakeRect(24, 100, 224, 160), &frame.sideLuma, false);
+    lumaOf(NSMakeRect(370, 16, 190, 20), &frame.omniLuma, true);
     const long cx = std::lround(_samplePoint.x / _windowSize.width * w);
     const long cy = std::lround(_samplePoint.y / _windowSize.height * h);
     long sum[3] = {0, 0, 0};

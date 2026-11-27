@@ -195,6 +195,18 @@ static BOOL SelftestRegress(const char* what) {
          cl->GetSwitchValueASCII("xenon-selftest-regress") == what;
 }
 
+// The mouse buttons held down, for deferring a swap under a tab drag or a
+// swipe. A --xenon-selftest run only ever drives synthesized events: the real
+// mouse belongs to the person using the Mac, and a click of theirs in the
+// middle of a measured switch deferred its prewake and its swap (the new
+// sidebar beside the old page for ~10 frames).
+static NSUInteger HeldMouseButtons() {
+  if (base::CommandLine::ForCurrentProcess()->HasSwitch("xenon-selftest")) {
+    return 0;
+  }
+  return NSEvent.pressedMouseButtons;
+}
+
 @interface XNHostContentView : NSView
 @property(nonatomic, weak) XNHostWindow* hostWindow;
 @end
@@ -1056,7 +1068,7 @@ void InstallOnce() {
   if (_swapping && _holdReveal) {
     // The slide landed. Its Space's page is awake: swap now, or as soon as
     // it has its frame.
-    if (spaceID == _incoming && NSEvent.pressedMouseButtons == 0) {
+    if (spaceID == _incoming && HeldMouseButtons() == 0) {
       _wanted = 0;
       [self releaseHold];
       return;
@@ -1103,7 +1115,7 @@ void InstallOnce() {
   }
   // A held mouse button: a tab drag may be dwelling at the sidebar's edge or
   // a swipe may still be tracking; the window must not change under it.
-  if (![self isSpaceReady:_wanted] || NSEvent.pressedMouseButtons != 0 || _swapping) {
+  if (![self isSpaceReady:_wanted] || HeldMouseButtons() != 0 || _swapping) {
     if (!_pumpScheduled) {
       _pumpScheduled = YES;
       __weak XNWindowHost* weakSelf = self;
@@ -1124,7 +1136,7 @@ void InstallOnce() {
 }
 
 - (void)slideNearlyLandedAtSpace:(NSInteger)sid {
-  if (_swapping && _holdReveal && sid == _incoming && NSEvent.pressedMouseButtons == 0) {
+  if (_swapping && _holdReveal && sid == _incoming && HeldMouseButtons() == 0) {
     _wanted = 0;
     [self releaseHold];
   }
@@ -1132,7 +1144,7 @@ void InstallOnce() {
 
 - (void)prewakeSpace:(NSInteger)sid {
   if (sid <= 0 || sid == _shown || _closing || Quitting() ||
-      NSEvent.pressedMouseButtons != 0 || ![self isSpaceReady:sid]) {
+      HeldMouseButtons() != 0 || ![self isSpaceReady:sid]) {
     return;
   }
   if (_swapping && _incoming == sid) {
