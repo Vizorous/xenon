@@ -437,7 +437,66 @@ NSDate* g_start = nil;
 NSArray<NSString*>* NewCrashReports();
 BOOL g_saw_loading = NO;
 
+// Every window the process owns, visible or not, must sit on the test
+// display (--xenon-selftest-screen) at all times. Scanned from every Check(),
+// every Spin() and every run-loop wake-up; each offending window fails once,
+// naming its class, frame, state and the step (last Note) it appeared under.
+NSString* g_last_note = @"start";
+NSMutableSet<NSValue*>* g_stray_seen = nil;
+
+NSScreen* SelfTestScreen() {
+  std::string name = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+      "xenon-selftest-screen");
+  for (NSScreen* s in NSScreen.screens) {
+    if (!name.empty() && [s.localizedName isEqualToString:@(name.c_str())]) {
+      return s;
+    }
+  }
+  return nil;
+}
+
+void ScanStrayWindows() {
+  static BOOL scanning = NO;
+  if (scanning) {
+    return;
+  }
+  scanning = YES;
+  NSScreen* want = SelfTestScreen();
+  if (want) {
+    if (!g_stray_seen) {
+      g_stray_seen = [NSMutableSet set];
+    }
+    for (NSWindow* w in [NSApp.windows copy]) {
+      NSRect f = w.frame;
+      if (NSIsEmptyRect(f) ||
+          NSPointInRect(NSMakePoint(NSMidX(f), NSMidY(f)), want.frame)) {
+        continue;
+      }
+      NSValue* key = [NSValue valueWithPointer:(__bridge const void*)w];
+      if ([g_stray_seen containsObject:key]) {
+        continue;
+      }
+      [g_stray_seen addObject:key];
+      NSString* what = [NSString
+          stringWithFormat:@"window off the test display: %@ delegate=%@ frame=%@ "
+                           @"visible=%d title='%@' step='%@'",
+                           NSStringFromClass(w.class), NSStringFromClass([w.delegate class]),
+                           NSStringFromRect(f), w.visible, w.title, g_last_note];
+      what = [what stringByAppendingFormat:@" parent=%@ %@ content=%@ subviews=%@ level=%ld style=%lx",
+                                           NSStringFromClass(w.parentWindow.class),
+                                           NSStringFromRect(w.parentWindow.frame),
+                                           NSStringFromClass(w.contentView.class),
+                                           w.contentView.subviews, (long)w.level, (long)w.styleMask];
+      ++g_count;
+      ++g_failures;
+      fprintf(stderr, "XENON-SELFTEST FAIL: %d - %s\n", g_count, what.UTF8String);
+    }
+  }
+  scanning = NO;
+}
+
 void Check(bool ok, NSString* name) {
+  ScanStrayWindows();
   ++g_count;
   if (!ok) {
     ++g_failures;
@@ -448,11 +507,13 @@ void Check(bool ok, NSString* name) {
 }
 
 void Note(NSString* text) {
+  g_last_note = [text copy];
   fprintf(stderr, "XENON-SELFTEST # %s\n", text.UTF8String);
   fflush(stderr);
 }
 
 void Spin(NSTimeInterval seconds) {
+  ScanStrayWindows();
   // Model changes reload the UI once per run-loop pass; apply a pending one.
   [XNBrowserWindowController flushAllPendingReloads];
   [NSRunLoop.currentRunLoop
@@ -495,6 +556,8 @@ void RestoreFrontmost(NSRunningApplication* app) {
       g_activate_with_options)(app, @selector(activateWithOptions:), 0);
 }
 
+void RedirectWindowCreation();
+
 // No activation during the run: the browser must never steal focus from
 // whoever is using the Mac (new windows ask AppKit to activate the app).
 void DisableActivation() {
@@ -510,6 +573,7 @@ void DisableActivation() {
                                          @selector(activate))) {
     method_setImplementation(m, noop0);
   }
+  RedirectWindowCreation();
   IMP noopOptions = imp_implementationWithBlock(
       ^BOOL(id self, NSApplicationActivationOptions options) {
         return NO;
@@ -517,6 +581,124 @@ void DisableActivation() {
   if (Method m = class_getInstanceMethod(NSRunningApplication.class,
                                          @selector(activateWithOptions:))) {
     g_activate_with_options = method_setImplementation(m, noopOptions);
+  }
+}
+
+// A window's creation rectangle moved onto the test display when it is not
+// already there. AppKit and Chromium create some windows at their own default
+// bounds ({0,0} for AppKit's text-input helper window, near the origin for
+// 1x1 anchor widgets) before the owner positions them; in a test run none may
+// ever exist on another display, so the creation rect itself is redirected.
+NSRect RedirectToTestScreen(NSRect rect, NSString* what) {
+  NSScreen* want = SelfTestScreen();
+  if (!want ||
+      NSPointInRect(NSMakePoint(NSMidX(rect), NSMidY(rect)), want.frame)) {
+    return rect;
+  }
+  NSRect vis = want.visibleFrame;
+  NSRect out = rect;
+  out.origin = NSMakePoint(NSMidX(vis) - NSWidth(rect) / 2, NSMidY(vis) - NSHeight(rect) / 2);
+  fprintf(stderr, "XENON-SELFTEST # window created off the test display (%s, %s): moved to %s\n",
+          what.UTF8String, NSStringFromRect(rect).UTF8String,
+          NSStringFromRect(out).UTF8String);
+  return out;
+}
+
+char kEmulatedMiniaturizedKey;
+
+// The Dock's minimise/restore effect flies the window across the Dock's own
+// display (the built-in one), and the test display must be the only one to
+// see a test window. In a test run minimising is emulated: the window is
+// ordered out and reports -isMiniaturized with the same notifications and no
+// Dock animation.
+void EmulateMiniaturize() {
+  auto setFlag = ^(NSWindow* w, BOOL on) {
+    objc_setAssociatedObject(w, &kEmulatedMiniaturizedKey, on ? @YES : nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  };
+  IMP mini = imp_implementationWithBlock(^(NSWindow* self, id sender) {
+    if ([objc_getAssociatedObject(self, &kEmulatedMiniaturizedKey) boolValue]) {
+      return;
+    }
+    [NSNotificationCenter.defaultCenter postNotificationName:NSWindowWillMiniaturizeNotification
+                                                      object:self];
+    setFlag(self, YES);
+    [self orderOut:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidMiniaturizeNotification
+                                                      object:self];
+  });
+  IMP demini = imp_implementationWithBlock(^(NSWindow* self, id sender) {
+    if (![objc_getAssociatedObject(self, &kEmulatedMiniaturizedKey) boolValue]) {
+      return;
+    }
+    setFlag(self, NO);
+    [self orderFront:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidDeminiaturizeNotification
+                                                      object:self];
+  });
+  IMP isMini = imp_implementationWithBlock(^BOOL(NSWindow* self) {
+    return [objc_getAssociatedObject(self, &kEmulatedMiniaturizedKey) boolValue];
+  });
+  method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(miniaturize:)), mini);
+  method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(deminiaturize:)),
+                           demini);
+  method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(isMiniaturized)),
+                           isMini);
+}
+
+// Installed for the whole test process by DisableActivation().
+void RedirectWindowCreation() {
+  EmulateMiniaturize();
+  // Chromium creates every widget as a 1x1 window and sizes it afterwards
+  // (NativeWidgetNSWindowBridge::SetInitialBounds, bubbles centered on the
+  // main display before their anchor repositions them), so the frame setters
+  // are redirected too.
+  {
+    Method m = class_getInstanceMethod(NSWindow.class, @selector(setFrame:display:animate:));
+    __block IMP orig = method_getImplementation(m);
+    method_setImplementation(
+        m, imp_implementationWithBlock(^(id self, NSRect r, BOOL display, BOOL animate) {
+          ((void (*)(id, SEL, NSRect, BOOL, BOOL))orig)(
+              self, @selector(setFrame:display:animate:),
+              RedirectToTestScreen(r, NSStringFromClass([self class])), display, animate);
+        }));
+  }
+  {
+    Method m = class_getInstanceMethod(NSWindow.class, @selector(setFrame:display:));
+    __block IMP orig = method_getImplementation(m);
+    method_setImplementation(
+        m, imp_implementationWithBlock(^(id self, NSRect r, BOOL display) {
+          ((void (*)(id, SEL, NSRect, BOOL))orig)(
+              self, @selector(setFrame:display:),
+              RedirectToTestScreen(r, NSStringFromClass([self class])), display);
+        }));
+  }
+  {
+    Method m = class_getInstanceMethod(
+        NSWindow.class, @selector(initWithContentRect:styleMask:backing:defer:));
+    __block IMP orig = nullptr;
+    IMP imp = imp_implementationWithBlock(
+        ^id(id self, NSRect r, NSWindowStyleMask style, NSBackingStoreType backing, BOOL defer) {
+          return ((id(*)(id, SEL, NSRect, NSWindowStyleMask, NSBackingStoreType, BOOL))orig)(
+              self, @selector(initWithContentRect:styleMask:backing:defer:),
+              RedirectToTestScreen(r, NSStringFromClass([self class])), style, backing, defer);
+        });
+    orig = method_setImplementation(m, imp);
+  }
+  {
+    Method m = class_getInstanceMethod(
+        NSWindow.class, @selector(initWithContentRect:styleMask:backing:defer:screen:));
+    __block IMP orig = nullptr;
+    IMP imp = imp_implementationWithBlock(
+        ^id(id self, NSRect r, NSWindowStyleMask style, NSBackingStoreType backing, BOOL defer,
+            NSScreen* screen) {
+          return ((id(*)(id, SEL, NSRect, NSWindowStyleMask, NSBackingStoreType, BOOL, NSScreen*))
+                      orig)(
+              self, @selector(initWithContentRect:styleMask:backing:defer:screen:),
+              RedirectToTestScreen(r, NSStringFromClass([self class])), style, backing, defer,
+              screen);
+        });
+    orig = method_setImplementation(m, imp);
   }
 }
 
@@ -5565,7 +5747,8 @@ void RunCrossWindowScenario(Env& e) {
 
   // Side by side, not overlapping (A's frame is always A's own).
   const NSRect frameA = wa.frame;
-  const NSRect vf = wa.screen.visibleFrame;
+  // The test display, never whatever -screen reports for a host window.
+  const NSRect vf = (SelfTestScreen() ?: wa.screen).visibleFrame;
   const CGFloat ww = std::min<CGFloat>(720, NSWidth(vf) / 2 - 12);
   const CGFloat wh = std::min<CGFloat>(640, NSHeight(vf) - 20);
   [wa setFrame:NSMakeRect(NSMinX(vf) + 4, NSMaxY(vf) - wh - 4, ww, wh) display:YES];
@@ -5578,6 +5761,10 @@ void RunCrossWindowScenario(Env& e) {
 
   Note(WindowEnv(wa));
   Note(WindowEnv(wb));
+  // B steps aside to the test display's right edge (never off the display: a
+  // window pushed out of the display gets clamped onto another one).
+  const NSPoint homeB = wb.frame.origin;
+  const NSPoint parkedB = NSMakePoint(NSMaxX(vf) - NSWidth(wb.frame) - 4, homeB.y);
   XNSidebarView* sideA = ca.sidebar;
   XNSidebarView* sideB = cb.sidebar;
   const NSUInteger items = e.state.tabs.count;
@@ -5655,7 +5842,7 @@ void RunCrossWindowScenario(Env& e) {
     XNBrowserWindowController* ci = xi->controller();
     NSWindow* wi = ci.window;
     [wi setFrame:wb.frame display:YES];
-    [wb setFrameOrigin:NSMakePoint(NSMinX(wb.frame), NSMinY(wb.frame) - 2000)];
+    [wb setFrameOrigin:parkedB];
     Spin(0.8);
     TabStripModel* si = xi->browser()->GetTabStripModel();
     NSPoint gapI = GapBelowRow(TabRows(ci).lastObject);
@@ -5667,7 +5854,7 @@ void RunCrossWindowScenario(Env& e) {
           @"crosswindow: dropped on incognito, nothing moves");
     chrome::ExecuteCommand(xi->browser(), IDC_CLOSE_WINDOW);
     WaitFor(^{ return ShownWindows().size() == 2; }, 10);
-    [wb setFrameOrigin:NSMakePoint(NSMinX(wb.frame), NSMinY(wb.frame) + 2000)];
+    [wb setFrameOrigin:homeB];
     Spin(0.5);
   }
 
@@ -5681,7 +5868,7 @@ void RunCrossWindowScenario(Env& e) {
     WaitFor(^{ return ActiveTitle(sc) == "Foxtrot" && ActiveDoneLoading(sc); }, 10);
     NSWindow* wc = cc.window;
     [wc setFrame:wb.frame display:YES];
-    [wb setFrameOrigin:NSMakePoint(NSMinX(wb.frame), NSMinY(wb.frame) - 2000)];
+    [wb setFrameOrigin:parkedB];
     Spin(0.8);
     content::WebContents* foxtrot = sc->GetActiveWebContents();
     NSPoint endA = GapBelowRow(TabRows(ca).lastObject);
@@ -5696,7 +5883,7 @@ void RunCrossWindowScenario(Env& e) {
           [NSString stringWithFormat:@"crosswindow: its only tab moved to A, the window "
                                      @"closed (A %@)",
                                      RowTitles(ca)]);
-    [wb setFrameOrigin:NSMakePoint(NSMinX(wb.frame), NSMinY(wb.frame) + 2000)];
+    [wb setFrameOrigin:homeB];
     Spin(0.5);
   }
 
@@ -9779,6 +9966,14 @@ void MaybeStartSelfTest() {
     g_out_dir = base::SysUTF8ToNSString(out);
   }
   DisableActivation();
+  // Catch windows that live only between two checks: scan on every run-loop
+  // wake-up and sleep.
+  CFRunLoopObserverRef scanner = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopAfterWaiting | kCFRunLoopBeforeWaiting, true, 0,
+      ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+        ScanStrayWindows();
+      });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), scanner, kCFRunLoopCommonModes);
   // The test app is never frontmost and its windows sit on a virtual display:
   // without this, App Nap throttles its timers (sidebar slide animations
   // then take seconds) in a way a real, frontmost user session never sees.

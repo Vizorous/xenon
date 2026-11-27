@@ -352,6 +352,16 @@ use the generated `$FIX/www` and `$FIX/ext/*` instead. Standalone visual PNGs:
       --xenon-selftest-download-url=http://127.0.0.1:8765/xenon-test.bin about:blank
     grep XENON-SELFTEST /tmp/xenon-selftest.log
 
+Test windows never leave the `--xenon-selftest-screen` display. The run installs
+creation-time guards (`RedirectWindowCreation`): every NSWindow init / setFrame
+whose rect is off that display is moved onto it (AppKit's text-input helper
+window and Chromium's 1x1 widgets, bubbles centered on the main display), and
+minimise/restore is emulated (the Dock's genie would fly across the built-in
+display). `ScanStrayWindows` (from every `Check()`, `Spin()` and run-loop
+wake-up) fails once per window of the process whose frame centre is on another
+display, naming class, frame and step. Tests must park windows on that display,
+never by a far offset.
+
 Extra scenarios use more fixtures (all optional): extensions
 `/tmp/xenon-test-ext-{badge,spin,noicon,disabled}` (changing badge, no icon,
 `action.disable()`; add them to `--load-extension`) and
