@@ -163,6 +163,10 @@ struct CapturedFrame {
   // deviation of any pixel in the region from the region's mean (a flat glass
   // area is nearly uniform; a stray glyph is not).
   int corner = 0;
+  // Luma of the sidebar's tab area and of the omnibox text strip (zero-mean
+  // compared across frames: a doubled or blended sidebar / URL matches neither
+  // the outgoing nor the incoming Space's).
+  std::vector<float> sideLuma, omniLuma;
 };
 
 PageHue HueOf(int r, int g, int b) {
@@ -315,6 +319,26 @@ API_AVAILABLE(macos(13.0))
       }
       frame.corner = worst;
     }
+    auto lumaOf = [&](NSRect r, std::vector<float>* out) {
+      const long x0 = std::lround(NSMinX(r) / _windowSize.width * w);
+      const long x1 = std::lround(NSMaxX(r) / _windowSize.width * w);
+      const long y0 = std::lround(NSMinY(r) / _windowSize.height * h);
+      const long y1 = std::lround(NSMaxY(r) / _windowSize.height * h);
+      double acc = 0;
+      for (long y = y0; y < y1 && y < (long)h; ++y) {
+        for (long x = x0; x < x1 && x < (long)w; ++x) {
+          const uint8_t* q = base + y * stride + x * 4;
+          out->push_back((q[0] + q[1] + q[2]) / 3.0f);
+          acc += out->back();
+        }
+      }
+      const float mean = out->empty() ? 0 : (float)(acc / out->size());
+      for (float& v : *out) {
+        v -= mean;
+      }
+    };
+    lumaOf(NSMakeRect(24, 100, 224, 160), &frame.sideLuma);
+    lumaOf(NSMakeRect(370, 16, 190, 20), &frame.omniLuma);
     const long cx = std::lround(_samplePoint.x / _windowSize.width * w);
     const long cy = std::lround(_samplePoint.y / _windowSize.height * h);
     long sum[3] = {0, 0, 0};
@@ -9533,6 +9557,40 @@ void RunSharedFrames() {
       Check(blended >= 3,
             [NSString stringWithFormat:@"shared frames: switch %d: the Space colour blends across "
                                        @"the slide (%d in-between frames)", phase, blended]);
+      {
+        auto diff = [](const std::vector<float>& a, const std::vector<float>& b) {
+          if (a.size() != b.size() || a.empty()) {
+            return 1e9;
+          }
+          double acc = 0;
+          for (size_t k = 0; k < a.size(); ++k) {
+            acc += fabs(a[k] - b[k]);
+          }
+          return acc / a.size();
+        };
+        // Sidebar: from the swap on, only the incoming Space's, at rest.
+        // Omnibox text: always the outgoing or the incoming one, never a mix.
+        double worstSide = 0, worstOmni = 0, refGap = diff(fs.front()->omniLuma, fs.back()->omniLuma);
+        int firstSwapped = firstMixed >= 0 ? firstMixed : n;
+        for (int i = 0; i < n; ++i) {
+          worstOmni = std::max(worstOmni, std::min(diff(fs[i]->omniLuma, fs.front()->omniLuma),
+                                                   diff(fs[i]->omniLuma, fs.back()->omniLuma)));
+          if (i >= firstSwapped) {
+            worstSide = std::max(worstSide, diff(fs[i]->sideLuma, fs.back()->sideLuma));
+          }
+        }
+        Note([NSString stringWithFormat:@"shared frames: switch %d: sidebar vs incoming after the "
+                                        @"swap %.2f, omnibox vs nearest reference %.2f (the two "
+                                        @"differ by %.2f)", phase, worstSide, worstOmni, refGap]);
+        Check(worstSide <= 1.5,
+              [NSString stringWithFormat:@"shared frames: switch %d: from the swap on the sidebar "
+                                         @"is only the incoming Space's (worst difference %.2f, at "
+                                         @"most 1.5)", phase, worstSide]);
+        Check(worstOmni <= 1.5,
+              [NSString stringWithFormat:@"shared frames: switch %d: the omnibox text is always one "
+                                         @"Space's, never a blend (worst %.2f, at most 1.5)", phase,
+                                         worstOmni]);
+      }
       Check(maxCorner <= 8,
             [NSString stringWithFormat:@"shared frames: switch %d: the window's top-left corner "
                                        @"stays clean in every frame (largest deviation %d, at most "

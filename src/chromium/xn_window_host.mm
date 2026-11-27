@@ -1356,7 +1356,7 @@ void InstallOnce() {
   [self pump];
 }
 
-// Crossfades the views from member |from| to |sid| (already _shown). Whichever
+// Crossfades the page views (chrome swaps at once) from member |from| to |sid| (already _shown). Whichever
 // Space's views are higher in the window fade (out, or in from nothing), so no
 // view is reordered; Chromium keeps the outgoing member visible until -endFade
 // hides it (a hidden member's compositor stops, which would blank its page
@@ -1381,7 +1381,7 @@ void InstallOnce() {
   }
   NSArray<NSView*>* order = oldContent.superview.subviews;
   const BOOL oldAbove = [order indexOfObject:oldContent] > [order indexOfObject:newContent];
-  NSArray<NSView*>* fading = oldAbove ? @[ oldContent, oldRoot ] : @[ newContent, newRoot ];
+  NSArray<NSView*>* fading = oldAbove ? @[ oldContent ] : @[ newContent ];
   if (!oldAbove) {
     for (NSView* v in fading) {
       v.alphaValue = 0;
@@ -1401,6 +1401,10 @@ void InstallOnce() {
   [self maskContent:oldContent usingChrome:oit->second.window->controller()];
   [self maskContent:newContent usingChrome:nit->second.window->controller()];
   [self setMember:sid shown:YES];
+  // Chrome (sidebar, toolbar) never fades: the incoming Space's own is shown
+  // at rest from the swap on, the outgoing one (still a few points from the
+  // end of its slide) goes at once. Only the page views crossfade.
+  oit->second.window->controller().memberHidden = YES;
   // Driven by a timer, not an NSAnimationContext (which did not run on
   // Chromium's layer-hosting content view): ease-out, every tick one more
   // Core Animation commit.
@@ -1442,10 +1446,7 @@ void InstallOnce() {
   }
   const double eased = 1 - (1 - t) * (1 - t);
   const CGFloat alpha = _fadeOldAbove ? 1 - eased : eased;
-  for (NSView* v in @[ _fadeOldAbove ? _fadeOldContent : _fadeNewContent,
-                       _fadeOldAbove ? _fadeOldRoot : _fadeNewRoot ]) {
-    v.alphaValue = alpha;
-  }
+  (_fadeOldAbove ? _fadeOldContent : _fadeNewContent).alphaValue = alpha;
 }
 
 // The crossfade is over (or cut short): the outgoing member goes hidden for
