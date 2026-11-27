@@ -101,7 +101,7 @@ Status: done. The host is a neutral Xenon NSWindow (no Browser owns it), see doc
 
 Exit: every behaviour listed has a selftest or standalone test.
 
-Status: done (selftests `shared`, `shared-close`, `spaces-*`, `pathfinder`, `delspace`). Native fullscreen is coded but not run (it switches macOS Spaces).
+Status: done (selftests `shared`, `shared-close`, `spaces-*`, `pathfinder`, `delspace`). Fullscreen is covered by selftest `shared-fs` (simulated: no macOS Space change); AppKit's real transition is still not run (it switches Spaces). Switch frames: `shared-frames`.
 
 ### Phase 3: Cleanup and hardening
 

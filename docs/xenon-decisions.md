@@ -322,3 +322,9 @@ Options: (a) lazy Browser and profile: the sidebar's swipe neighbour page, the c
 - Window captures cannot show remote compositor layers reliably; the flash check is the in-process sampler above.
 
 Results (Testing Display), after Phase 3: standalone `--uitest` 1158 / 0; Helium selftests, all 24 phases, 1139 / 0 (`shared` 110, `shared-close` 17, `full` 370, `windows` 136, `persist-1` 60, `persist-2` 43). (The Phase 2 report said 25 phases; it was 24.) Patches pop and push cleanly; quilt does not keep exec bits, so `run_ui_tests.sh` runs `build.sh` through bash.
+
+### Fullscreen and switch-frame coverage
+
+- `shared-fs` simulates fullscreen on the host (`XNHostWindow.simulatesFullscreen`): screen-sized frame, fullscreen style bit, will/did enter/exit notifications. Chromium's own path runs: IDC_FULLSCREEN on a member reaches the host's `-toggleFullScreen:`, every member (hidden ones too) reports `IsFullscreen()`, screen bounds and the windowed restored bounds; a Space switch keeps fullscreen and lays the incoming Space out at full-screen size; a hidden member's toggle exits for all. Not covered: AppKit's real transition and Space change.
+- Found by it: proxies are titled windows, so AppKit clamped the shown proxy below the menu bar (1050 vs 1080 high). Proxies now override `-constrainFrameRect:toScreen:` and mirror the host frame exactly.
+- `shared-frames` captures the host window with ScreenCaptureKit (GPU page layer included) during two switches (red page to blue page and back), asserting every page-centre sample is one of the two colours, one change, no flicker back. The sidebar slides first and the page swaps at the end of the slide, so the old page stays for the slide's duration (about 0.5 s) with the new Space's sidebar by design.
