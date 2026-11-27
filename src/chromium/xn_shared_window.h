@@ -9,7 +9,10 @@
 // focus manager), but:
 // - its content view (BridgedContentView, which carries the widget's
 //   compositor layer and the web contents NSViews) is moved into the host
-//   window's frame view. This is the "moved content view" case Chromium
+//   window's content view (inside it, never beside it in the frame view:
+//   AppKit forwards unhandled events such as -cursorUpdate: from views
+//   outside the content view to [contentView hitTest:]'s answer, which must
+//   then lie inside it). This is the "moved content view" case Chromium
 //   already supports for immersive fullscreen
 //   (views::NativeWidgetMacNSWindowHost::kMovedContentNSView,
 //   -[BridgedContentView adjustUiEventLocation:...]);
@@ -53,8 +56,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 namespace xenon {
 
-// Moves |widget|'s content view into |host| (frame view, above every
-// existing content of the host) and turns the widget's NSWindow into a member
+// Moves |widget|'s content view into |host| (into the host's own content
+// view, below the members already there) and turns the widget's NSWindow into a member
 // proxy of |host|, hidden. Returns the moved content view, nil when it cannot
 // (already a proxy, no content view).
 NSView* _Nullable SharedWindowAdopt(views::Widget* widget, NSWindow* host);

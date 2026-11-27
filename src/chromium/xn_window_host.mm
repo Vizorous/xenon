@@ -174,11 +174,16 @@ class FrameWaiter : public ui::CompositorObserver {
 - (NSWindow*)xn_proxy;
 @end
 
-// The host's own content view, below every Space's views. Chromium judges
-// every mouse event in a page by [window.contentView hitTest:]
-// (RenderWidgetHostViewCocoa -shouldIgnoreMouseEvent:): this answers with the
-// shown Space's content view's hit test (its page, or Xenon's pointer shield
-// over the sidebar). AppKit reaches it only where no Space's view is hit.
+// The host's own content view: every Space's content view and Xenon chrome
+// live inside it (xenon::SharedWindowAdopt()). Its hit test never leaves its
+// own subtree: AppKit (NSThemeFrame) forwards an unhandled event such as
+// -cursorUpdate: from views outside the content view to this answer, so an
+// answer outside it loops until the stack runs out. Chromium judges every
+// mouse event in a page by [window.contentView hitTest:]
+// (RenderWidgetHostViewCocoa -shouldIgnoreMouseEvent:): the topmost visible
+// view, as AppKit routes the event, except that another Space's content view
+// still on screen (the outgoing one of a crossfade) answers with the shown
+// Space's.
 // Test only: --xenon-selftest-regress=ghost|corner (read only while
 // --xenon-selftest runs) restores the crossfade's earlier behaviour so the
 // `shared-frames` assertions can be shown to catch it. ghost: the whole chrome
@@ -196,12 +201,20 @@ static BOOL SelftestRegress(const char* what) {
 
 @implementation XNHostContentView
 - (NSView*)hitTest:(NSPoint)point {
+  NSView* hit = [super hitTest:point];
   NSWindow* proxy = [_hostWindow xn_proxy];
   NSView* shown = proxy ? xenon::SharedWindowContentOf(proxy) : nil;
-  if (shown && !shown.hidden && shown.superview == self.superview) {
-    return [shown hitTest:point];
+  if (!hit || hit == self || !shown || shown.hidden || shown.superview != self) {
+    return hit;
   }
-  return [super hitTest:point];
+  NSView* top = hit;
+  while (top.superview && top.superview != self) {
+    top = top.superview;
+  }
+  if (top != shown && xenon::SharedWindowProxyOfView(top)) {
+    return [shown hitTest:[self convertPoint:point fromView:self.superview]];
+  }
+  return hit;
 }
 @end
 

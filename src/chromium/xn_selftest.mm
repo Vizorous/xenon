@@ -420,6 +420,7 @@ void RunShared();
 void RunSharedClose();
 void RunSharedFullscreen();
 void RunSharedFrames();
+void RunSharedPointer();
 NSWindow* OwnNSWindow(BrowserWindowInterface* b);
 NSArray<NSNumber*>* OnScreenAppWindows();
 void CheckOnlyShownVisible(Env& e, NSString* label);
@@ -2021,10 +2022,18 @@ void RunSelfTest() {
   Note(@"scenario: launch");
   WaitFor(^{ return ActiveDoneLoading(strip); }, 10);
   Spin(0.5);
-  Check(c.attached && c.chromiumContentView && c.sidebar.superview.superview == frameView,
-        @"Xenon host attached to the browser's frame view");
-  NSUInteger hostIndex = [frameView.subviews indexOfObject:c.sidebar.superview];
-  NSUInteger contentIndex = [frameView.subviews indexOfObject:c.chromiumContentView];
+  // Beside Chromium's content view: in the frame view of the Browser's own
+  // window, inside the host's content view of a shared window (one Browser per
+  // Space; never beside the window's content view there, see
+  // xenon::SharedWindowAdopt()).
+  NSView* holder = c.chromiumContentView.superview;
+  const bool shared = xenon::SharedWindowIsProxy(OwnNSWindow(b));
+  Check(c.attached && c.chromiumContentView && c.sidebar.superview.superview == holder &&
+            holder == (shared ? w.contentView : frameView),
+        [NSString stringWithFormat:@"Xenon host attached next to Chromium's content view, in the "
+                                   @"%@", shared ? @"shared window's content view" : @"frame view"]);
+  NSUInteger hostIndex = [holder.subviews indexOfObject:c.sidebar.superview];
+  NSUInteger contentIndex = [holder.subviews indexOfObject:c.chromiumContentView];
   Check(hostIndex != NSNotFound && hostIndex > contentIndex,
         @"Xenon host above Chromium's contentView");
   bool lightsHidden = true;
@@ -7901,6 +7910,8 @@ void RunScenario() {
     RunSharedFullscreen();
   } else if (g_scenario == "shared-frames") {
     RunSharedFrames();
+  } else if (g_scenario == "shared-pointer") {
+    RunSharedPointer();
   } else if (g_scenario == "spaces-migrate") {
     RunSpacesMigrate(false);
   } else if (g_scenario == "spaces-migrate-2") {
@@ -9801,6 +9812,244 @@ void RunSharedFrames() {
 
 // Cmd+N makes a second window with every Space; closing a window closes all
 // its Spaces' Browsers.
+// Pointer traffic as AppKit sends it while the mouse moves over the shared
+// window: a mouse-moved event to the window, then -cursorUpdate: (the
+// NSTrackingCursorUpdate path: Chromium's BridgedContentView tracking area,
+// through CrTrackingAreaOwnerProxy) to every live cursor-update area under
+// the point. A cursor update nobody handles goes up the responder chain; from
+// a view outside the window's content view NSThemeFrame forwards it to
+// [contentView hitTest:]'s answer, so that answer must lie inside the content
+// view (else it loops until the stack runs out: the owner's 2026-11-27 crash).
+// Returns the number of points where that contract is broken.
+int g_cursor_updates = 0;  // Cursor updates sent (the sweep reached an area).
+int SweepPointer(XNWindowHost* host, NSMutableArray<NSString*>* bad) {
+  XNHostWindow* hw = host.hostWindow;
+  NSView* cv = hw.contentView;
+  NSView* frame = cv.superview;
+  if (!hw.visible || !cv || !frame) {
+    return 0;
+  }
+  NSMutableArray<NSValue*>* points = [NSMutableArray array];
+  if (XenonWindow* xw = host.shownWindow) {
+    XNBrowserWindowController* c = xw->controller();
+    for (NSView* v in @[ c.sidebar, c.toolbar, c.webContentsContainer ]) {
+      if (v.window == hw && !v.hiddenOrHasHiddenAncestor) {
+        [points addObject:[NSValue valueWithPoint:CenterInWindow(v)]];
+      }
+    }
+  }
+  const NSRect b = cv.bounds;
+  for (int i = 0; i < 6; ++i) {
+    for (int j = 0; j < 4; ++j) {
+      [points addObject:[NSValue valueWithPoint:NSMakePoint(NSMinX(b) + (i + 0.5) * NSWidth(b) / 6,
+                                                            NSMinY(b) + (j + 0.5) * NSHeight(b) / 4)]];
+    }
+  }
+  int broken = 0;
+  for (NSValue* value in points) {
+    const NSPoint p = value.pointValue;
+    NSView* hit = [cv hitTest:[frame convertPoint:p fromView:nil]];
+    if (hit && ![hit isDescendantOf:cv]) {
+      ++broken;
+      if (bad.count < 4) {
+        [bad addObject:[NSString stringWithFormat:@"%@ -> %@ (outside the content view)",
+                                                  NSStringFromPoint(p), hit.className]];
+      }
+      // Still sent: AppKit would (this is what overflowed the stack).
+    }
+    [hw sendEvent:MouseEvent(hw, NSEventTypeMouseMoved, p)];
+    NSMutableArray<NSTrackingArea*>* areas = [NSMutableArray array];
+    NSMutableArray<NSView*>* stack = [NSMutableArray arrayWithObject:frame];
+    while (stack.count) {
+      NSView* v = stack.lastObject;
+      [stack removeLastObject];
+      if (v.hidden) {
+        continue;
+      }
+      [stack addObjectsFromArray:v.subviews];
+      for (NSTrackingArea* a in v.trackingAreas) {
+        if (!(a.options & NSTrackingCursorUpdate)) {
+          continue;
+        }
+        const NSRect r = (a.options & NSTrackingInVisibleRect) ? v.visibleRect : a.rect;
+        if (NSPointInRect([v convertPoint:p fromView:nil], r)) {
+          [areas addObject:a];
+        }
+      }
+    }
+    for (NSTrackingArea* a in areas) {
+      NSEvent* update = [NSEvent enterExitEventWithType:NSEventTypeCursorUpdate
+                                               location:p
+                                          modifierFlags:0
+                                              timestamp:NSProcessInfo.processInfo.systemUptime
+                                           windowNumber:hw.windowNumber
+                                                context:nil
+                                            eventNumber:0
+                                         trackingNumber:(NSInteger)(__bridge void*)a
+                                               userData:nil];
+      [hw sendEvent:update];
+      [a.owner cursorUpdate:update];
+      ++g_cursor_updates;
+    }
+  }
+  return broken;
+}
+
+void CheckSweep(XNWindowHost* host, NSString* label) {
+  NSMutableArray<NSString*>* bad = [NSMutableArray array];
+  const int before = g_cursor_updates;
+  const int broken = SweepPointer(host, bad);
+  const bool minimised = host.hostWindow.miniaturized || !host.hostWindow.visible;
+  Check(broken == 0 && (minimised || g_cursor_updates > before),
+        [NSString stringWithFormat:@"%@: mouse moves and cursor updates (%d sent) over sidebar, "
+                                   @"toolbar and page reach only the content view's own views "
+                                   @"(%d bad: %@)", label, g_cursor_updates - before, broken,
+                                   [bad componentsJoinedByString:@"; "]]);
+}
+
+// Switches to |name| through the sidebar while the pointer keeps moving.
+bool SwitchSweeping(Env& e, XNWindowHost* host, NSString* name, int* broken) {
+  NSInteger index = SpaceIndex(e.model, name);
+  if (index < 0) {
+    return false;
+  }
+  const NSInteger target = e.model.spaces[index].identifier;
+  [e.c.sidebar animateToSpaceAtIndex:index];
+  NSMutableArray<NSString*>* bad = [NSMutableArray array];
+  NSDate* end = [NSDate dateWithTimeIntervalSinceNow:20];
+  bool ok = false;
+  int sweeps = 0;
+  while ([end timeIntervalSinceNow] > 0) {
+    *broken += SweepPointer(host, bad);
+    ++sweeps;
+    if (host.shownSpaceID == target && !host.swapping && sweeps > 10) {
+      ok = true;
+      break;
+    }
+    Spin(0.02);
+  }
+  Spin(0.3);
+  FollowGroup(e, host);
+  return ok && e.model.ownSpaceID == target;
+}
+
+void RunSharedPointer() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: shared-pointer (real pointer traffic over the shared window)");
+  ResetXenon(e);
+  std::string base =
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(kPageBaseSwitch);
+  XNWindowHost* host = [XNWindowHost hostOfModel:e.model];
+  XNHostWindow* hw = host.hostWindow;
+  Check(host && hw && WindowOnTestDisplay(hw), @"shared pointer: the shared window is up");
+  if (!host) {
+    return;
+  }
+  [e.model renameSpace:e.model.currentSpace to:@"Home"];
+  if (!base.empty()) {
+    OpenURLTab(e, [@(base.c_str()) stringByAppendingString:@"xn-popup.html"], "xn-popup.html");
+  }
+  CheckSweep(host, @"shared pointer (one Space)");
+  BrowserWindowInterface* isoB = AddSharedSpace(e, host, @"Iso");
+  BrowserWindowInterface* thirdB = AddSharedSpace(e, host, @"Third");
+  BrowserWindowInterface* fourthB = AddSharedSpace(e, host, @"Fourth");
+  Check(isoB && thirdB && fourthB && host.memberWindows.count == 4,
+        @"shared pointer: four Spaces share the window");
+  if (!isoB || !thirdB || !fourthB) {
+    return;
+  }
+  CheckSweep(host, @"shared pointer (four Spaces, Fourth shown)");
+  for (NSString* name in @[ @"Home", @"Iso", @"Third", @"Fourth", @"Home" ]) {
+    int broken = 0;
+    bool ok = SwitchSweeping(e, host, name, &broken);
+    Check(ok && broken == 0,
+          [NSString stringWithFormat:@"shared pointer: switch to %@ with the pointer moving "
+                                     @"(switched %d, %d bad points)", name, ok, broken]);
+    CheckSweep(host, [NSString stringWithFormat:@"shared pointer (after the switch to %@)", name]);
+  }
+
+  // Every Space hidden (minimised window) and shown again.
+  e.b->GetWindow()->Minimize();
+  bool mini = WaitFor(^{ return (bool)hw.miniaturized; }, 5);
+  CheckSweep(host, @"shared pointer (minimised)");
+  isoB->GetWindow()->Restore();
+  bool back = WaitFor(^{ return !hw.miniaturized && hw.visible; }, 5);
+  Spin(0.8);
+  Check(mini && back, @"shared pointer: minimise and restore");
+  CheckSweep(host, @"shared pointer (restored)");
+
+  // The shown Space's Browser goes and is made again (its last tab closed).
+  {
+    Check(SwitchToSpace(e, @"Iso"), @"shared pointer: on Iso");
+    BrowserWindowInterface* oldIso = e.b;
+    TabStripModel* strip = oldIso->GetTabStripModel();
+    while (strip->count() > 1) {
+      strip->CloseWebContentsAt(strip->count() - 1, TabCloseTypes::CLOSE_NONE);
+      Spin(0.1);
+    }
+    strip->CloseWebContentsAt(0, TabCloseTypes::CLOSE_NONE);
+    NSMutableArray<NSString*>* bad = [NSMutableArray array];
+    int broken = 0;
+    NSDate* end = [NSDate dateWithTimeIntervalSinceNow:15];
+    bool again = false;
+    while ([end timeIntervalSinceNow] > 0) {
+      broken += SweepPointer(host, bad);
+      if (host.shownWindow && host.shownWindow->browser() != oldIso && !host.swapping) {
+        again = true;
+        break;
+      }
+      Spin(0.02);
+    }
+    Spin(0.8);
+    FollowGroup(e, host);
+    Check(again && broken == 0,
+          [NSString stringWithFormat:@"shared pointer: Iso's Browser closes and is made again with "
+                                     @"the pointer moving (%d bad: %@)", broken,
+                                     [bad componentsJoinedByString:@"; "]]);
+    CheckSweep(host, @"shared pointer (Iso made again)");
+  }
+
+  // Deleting the shown Space, then a hidden one.
+  {
+    Check(SwitchToSpace(e, @"Third"), @"shared pointer: on Third");
+    XNStoredSpace* third = RegisteredSpaceNamed(@"Third");
+    [e.c performDeleteSpace:e.model.currentSpace];
+    int broken = 0;
+    NSMutableArray<NSString*>* bad = [NSMutableArray array];
+    NSDate* end = [NSDate dateWithTimeIntervalSinceNow:15];
+    bool gone = false;
+    while ([end timeIntervalSinceNow] > 0) {
+      broken += SweepPointer(host, bad);
+      if (![XNSpaceRegistry.shared spaceWithID:third.identifier] && host.shownSpaceID &&
+          host.shownSpaceID != third.identifier && !host.swapping &&
+          host.memberWindows.count == 3) {
+        gone = true;
+        break;
+      }
+      Spin(0.02);
+    }
+    Spin(0.8);
+    FollowGroup(e, host);
+    Check(gone && broken == 0,
+          [NSString stringWithFormat:@"shared pointer: deleting the shown Space with the pointer "
+                                     @"moving (%d bad: %@)", broken,
+                                     [bad componentsJoinedByString:@"; "]]);
+    CheckSweep(host, @"shared pointer (after deleting the shown Space)");
+    XNStoredSpace* hidden = nil;
+    for (XNStoredSpace* s in XNSpaceRegistry.shared.spaces) {
+      if (s.identifier != host.shownSpaceID) hidden = s;
+    }
+    [XNSpaceRegistry.shared removeSpace:hidden.identifier];
+    WaitFor(^{ return host.memberWindows.count == 2; }, 15);
+    Spin(0.5);
+    CheckSweep(host, @"shared pointer (after deleting a hidden Space)");
+  }
+  Check(OnScreenAppWindows().count == 1, @"shared pointer: still one native window");
+}
+
 void RunSharedClose() {
   Env e;
   if (!MakeEnv(&e)) {
@@ -9957,7 +10206,7 @@ void MaybeStartSelfTest() {
       out == "delspace" || out == "pathfinder" || out == "spaces-1" ||
       out == "spaces-2" || out == "spaces-migrate" || out == "spaces-migrate-2" ||
       out == "shared" || out == "shared-close" || out == "shared-fs" ||
-      out == "shared-frames") {
+      out == "shared-frames" || out == "shared-pointer") {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();

@@ -535,7 +535,14 @@ transition is not exercised), `shared-frames` (ScreenCaptureKit capture of the
 host window across two Space switches between a red and a blue page, PNGs in
 /tmp/xenon-switch-frames; skips itself, saying so, without Screen Recording
 permission; `open -g -n` gives the app no permission, a direct launch of the
-binary from a permitted terminal does).
+binary from a permitted terminal does), `shared-pointer` (four Spaces; mouse
+moves and cursor updates, sent as AppKit sends them for Chromium's tracking
+area, over sidebar, toolbar and page during and after switches, minimise,
+a Browser made again, Space deletes: `[contentView hitTest:]` never answers
+outside the host's content view, which looped AppKit's cursor-update
+forwarding until the stack ran out). Every member's content view and Xenon
+chrome live inside the host's content view (`XNHostContentView`), not beside
+it in the frame view.
 
 ### Persistence & favorites
 

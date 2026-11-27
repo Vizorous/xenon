@@ -3,6 +3,8 @@
 
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
 
+#include "base/auto_reset.h"
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -78,15 +80,28 @@
 
 // While the window displays another Space (switching to it), the
 // commands that act on the displayed Space go to that Space's model.
+// The member answers for its own Space, whatever it displays itself: two
+// members displaying each other's Space (a switch cut short by a delete)
+// would otherwise forward to each other until the stack runs out.
 #define XN_FORWARD(call)                                          \
   if ([self displayingForeign]) {                                 \
     XNChromiumBrowserModel* xn_member = [self displayedMember];   \
-    return xn_member ? (void)[xn_member call] : (void)0;          \
+    if (xn_member) {                                              \
+      base::AutoReset<int> xn_own(&xn_member->_answeringForOwn,   \
+                                  xn_member->_answeringForOwn + 1); \
+      [xn_member call];                                           \
+    }                                                             \
+    return;                                                       \
   }
 #define XN_FORWARD_VALUE(call, fallback)                          \
   if ([self displayingForeign]) {                                 \
     XNChromiumBrowserModel* xn_member = [self displayedMember];   \
-    return xn_member ? [xn_member call] : fallback;               \
+    if (!xn_member) {                                             \
+      return fallback;                                            \
+    }                                                             \
+    base::AutoReset<int> xn_own(&xn_member->_answeringForOwn,     \
+                                xn_member->_answeringForOwn + 1); \
+    return [xn_member call];                                      \
   }
 
 namespace {
@@ -453,6 +468,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   NSInteger _ownSpaceID;
   // Another Space shown while the host switches to it (0: own).
   NSInteger _displayedSpaceID;
+  // > 0 while another member's model forwards a call here: this model then
+  // answers for its own Space (-displayingForeign is NO).
+  int _answeringForOwn;
   NSMutableDictionary<NSNumber*, XNSpace*>* _placeholderSpaces;
   // Space new tabs are tagged with while one of our own commands opens them
   // (0 = not our command: Chromium opened it).
@@ -2190,7 +2208,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 // Showing another Space's rows while the host switches to it.
 - (BOOL)displayingForeign {
-  return _ownSpaceID && _displayedSpaceID && _displayedSpaceID != _ownSpaceID;
+  return !_answeringForOwn && _ownSpaceID && _displayedSpaceID &&
+         _displayedSpaceID != _ownSpaceID;
 }
 
 // The member model of the displayed Space (commands go there while it is
@@ -2380,7 +2399,11 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     // A Space whose member is not ready yet (a new Space being made): its
     // empty state, never this window's own page under its sidebar.
     XNChromiumBrowserModel* member = [self displayedMember];
-    return member.readyForSpaces ? member.activeTab : nil;
+    if (!member.readyForSpaces) {
+      return nil;
+    }
+    base::AutoReset<int> own(&member->_answeringForOwn, member->_answeringForOwn + 1);
+    return member.activeTab;
   }
   return [self ownActiveTab];
 }

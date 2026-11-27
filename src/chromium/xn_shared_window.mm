@@ -568,13 +568,13 @@ NSView* SharedWindowAdopt(views::Widget* widget, NSWindow* host) {
              << " same=" << (window == host) << " class="
              << (window ? class_getName(object_getClass(window)) : "-")
              << " content=" << (window.contentView != nil)
-             << " frameView=" << (HostContentView(host).superview != nil);
+             << " hostContent=" << (HostContentView(host) != nil);
   if (!window || !host || window == host || StateOf(window)) {
     return nil;
   }
   NSView* content = window.contentView;
-  NSView* frameView = HostContentView(host).superview;
-  if (!content || !frameView) {
+  NSView* hostContent = HostContentView(host);
+  if (!content || !hostContent) {
     return nil;
   }
   // -class is the real class even under KVO.
@@ -600,9 +600,16 @@ NSView* SharedWindowAdopt(views::Widget* widget, NSWindow* host) {
     --s->syncing;
   }
   content.hidden = YES;
-  [frameView addSubview:content positioned:NSWindowAbove relativeTo:HostContentView(host)];
+  // Inside the host's content view, never beside it: AppKit forwards an
+  // event no view handles (-cursorUpdate: from Chromium's tracking area)
+  // from a view outside the window's content view to [contentView hitTest:]'s
+  // answer, and from inside it up to the window. A member's views beside the
+  // host's content view, answered by its -hitTest:, sent every cursor update
+  // round that loop until the stack ran out. Below the earlier members (and
+  // their Xenon chrome, which is built next to this view).
+  [hostContent addSubview:content positioned:NSWindowBelow relativeTo:nil];
   content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  content.frame = HostContentView(host).frame;
+  content.frame = hostContent.bounds;
   SharedWindowSyncFrame(window);
   if (host.styleMask & NSWindowStyleMaskFullScreen) {
     // Joins a fullscreen window: Chromium's fullscreen state follows.
@@ -642,7 +649,7 @@ void SharedWindowSetShown(NSWindow* proxy, BOOL shown) {
   s->visible = shown;
   s->hiddenByChromium = NO;
   if (s->content.superview && s->content.window == host) {
-    s->content.frame = HostContentView(host).frame;
+    s->content.frame = HostContentView(host).bounds;
     s->content.hidden = !shown;
   }
   if (shown) {
