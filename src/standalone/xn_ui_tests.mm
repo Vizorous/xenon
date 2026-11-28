@@ -9132,6 +9132,141 @@ void TestSettingsAccessibility() {
   Dispose(c);
 }
 
+
+// Pin / unpin animation: ghost out, row pop in, final layout identical to the
+// instant (Reduce Motion) path, nothing left behind after rapid toggles or a
+// pin during a drag.
+void TestPinAnimation(void) {
+  Note(@"scenario: pin / unpin animation");
+  NSInteger savedOverride = XNSidebarView.reduceMotionOverride;
+  auto Frames = ^NSDictionary*(XNBrowserWindowController* c, XNSpace* space) {
+    NSMutableDictionary* d = [NSMutableDictionary dictionary];
+    for (XNTab* t in space.tabs) {
+      XNSidebarTabRow* r = RowForTab(c, t);
+      if (r) d[t.title] = NSStringFromRect(RectInWindow(r));
+    }
+    return d;
+  };
+  auto Pin = ^(XNBrowserModel* model, XNTab* tab) {
+    [model togglePinAtIndex:(NSInteger)[model.currentSpace.tabs indexOfObject:tab]];
+    [XNBrowserWindowController flushAllPendingReloads];
+  };
+  Class ghostClass = NSClassFromString(@"XNPinGhostView");
+  auto GhostViews = ^NSUInteger(XNBrowserWindowController* c) {
+    NSMutableArray* g = [NSMutableArray array];
+    Collect(c.window.contentView, ghostClass, g);
+    return g.count;
+  };
+
+  // Reference: Reduce Motion = instant, no animation machinery at all.
+  XNSidebarView.reduceMotionOverride = 1;
+  XNBrowserModel* refModel = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* rc = MakeBrowser(refModel);
+  XNSpace* refWork = refModel.currentSpace;
+  XNTab* refHn = TabTitled(refWork, @"Hacker");
+  Layout(rc.window);
+  NSDictionary* refStart = Frames(rc, refWork);
+  Pin(refModel, refHn);
+  Layout(rc.window);
+  Check(rc.sidebar.pinAnimationStartCount == 0 && rc.sidebar.pinAnimationGhostCount == 0 &&
+            !rc.sidebar.pinAnimationRunning && RowForTab(rc, refHn).alphaValue == 1,
+        @"pin anim: Reduce Motion pins instantly (no ghost, no animation)");
+  NSDictionary* refPinned = Frames(rc, refWork);
+  Check(![refPinned isEqualToDictionary:refStart], @"pin anim: pinning changes the layout");
+  Pin(refModel, refHn);
+  Layout(rc.window);
+  NSDictionary* refUnpinned = Frames(rc, refWork);
+  Dispose(rc);
+
+  // Animated path on an identical model.
+  XNSidebarView.reduceMotionOverride = 0;
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  XNSidebarView* sb = c.sidebar;
+  XNSpace* work = model.currentSpace;
+  XNTab* hn = TabTitled(work, @"Hacker");
+  Layout(c.window);
+  Check([Frames(c, work) isEqualToDictionary:refStart], @"pin anim: same starting layout");
+  Pin(model, hn);
+  Check(sb.pinAnimationStartCount == 1 && sb.pinAnimationRunning && sb.pinAnimationGhostCount == 1 &&
+            GhostViews(c) == 1,
+        @"pin anim: pin starts one animation with one ghost layer");
+  XNSidebarTabRow* row = RowForTab(c, hn);
+  Check(row && row.alphaValue == 0, @"pin anim: the real row is hidden while the ghost shrinks");
+  Spin(0.03);
+  Check(sb.pinAnimationGhostCount == 1, @"pin anim: ghost still there in phase 1");
+  Spin(0.5);
+  Layout(c.window);
+  row = RowForTab(c, hn);
+  Check(sb.pinAnimationGhostCount == 0 && !sb.pinAnimationRunning && GhostViews(c) == 0 &&
+            row.alphaValue == 1 && [row.layer animationForKey:@"xn.pinIn"] == nil &&
+            CATransform3DIsIdentity(row.layer.transform),
+        @"pin anim: ends with no ghost layer, row shown, no leftover animation");
+  Check([Frames(c, work) isEqualToDictionary:refPinned],
+        @"pin anim: final layout identical to the non-animated one");
+
+  // Unpin: the reverse.
+  Pin(model, hn);
+  Check(sb.pinAnimationStartCount == 2 && sb.pinAnimationGhostCount == 1,
+        @"pin anim: unpin animates too");
+  Spin(0.5);
+  Layout(c.window);
+  Check(sb.pinAnimationGhostCount == 0 && !sb.pinAnimationRunning &&
+            [Frames(c, work) isEqualToDictionary:refUnpinned],
+        @"pin anim: unpin ends in the non-animated unpinned layout");
+
+  // Rapid toggles: every new update cancels the running animation.
+  for (int i = 0; i < 6; ++i) {
+    Pin(model, hn);
+    Spin(0.02 + 0.015 * i);
+  }
+  Check(sb.pinAnimationGhostCount <= 1, @"pin anim: rapid toggles keep at most one ghost");
+  Spin(0.6);
+  Layout(c.window);
+  BOOL allShown = YES;
+  for (XNTab* t in work.tabs) {
+    XNSidebarTabRow* r = RowForTab(c, t);
+    allShown = allShown && (!r || (r.alphaValue == 1 && [r.layer animationForKey:@"xn.pinIn"] == nil));
+  }
+  Check(sb.pinAnimationGhostCount == 0 && !sb.pinAnimationRunning && GhostViews(c) == 0 && allShown,
+        @"pin anim: no ghost layers or hidden rows after rapid toggles");
+  Check([Frames(c, work) isEqualToDictionary:refUnpinned],
+        @"pin anim: layout after an even number of toggles equals the non-animated one");
+
+  // Reduce Motion switched on mid-animation: next toggle is instant, and a
+  // running one is cancelled cleanly.
+  Pin(model, hn);
+  XNSidebarView.reduceMotionOverride = 1;
+  Pin(model, hn);
+  Check(sb.pinAnimationGhostCount == 0 && !sb.pinAnimationRunning && GhostViews(c) == 0,
+        @"pin anim: Reduce Motion cancels a running animation and pins instantly");
+  Spin(0.4);
+  XNSidebarView.reduceMotionOverride = 0;
+
+  // Pin during a drag: no animation (the drag owns the row views).
+  {
+    NSUInteger starts = sb.pinAnimationStartCount;
+    XNTab* liquid = TabTitled(work, @"Liquid");
+    XNTab* chromium = TabTitled(work, @"Chromium");
+    NSPoint target = GapBelow(RowForTab(c, chromium));
+    StartDrag(c, liquid, target);
+    Spin(0.25);
+    Layout(c.window);
+    Check(sb.tabDragActive, @"pin anim: fixture drag is active");
+    Pin(model, TabTitled(work, @"YouTube"));
+    Check(sb.pinAnimationStartCount == starts && sb.pinAnimationGhostCount == 0,
+          @"pin anim: a pin during a drag does not animate");
+    MouseTo(c.window, NSEventTypeLeftMouseUp, target);
+    Spin(0.6);
+    Layout(c.window);
+    Check(!sb.tabDragActive && sb.pinAnimationGhostCount == 0 && GhostViews(c) == 0 &&
+              !sb.pinAnimationRunning,
+          @"pin anim: nothing left over after the drag ends");
+  }
+  XNSidebarView.reduceMotionOverride = savedOverride;
+  Dispose(c);
+}
+
 }  // namespace
 
 
@@ -9148,6 +9283,9 @@ extern "C" void XNRunUITests(void) {
                                            attributes:nil
                                                 error:nil];
   printf("TAP version 13\n");
+  // Pin animations are tested by TestPinAnimation; every other scenario expects
+  // the instant layout (Reduce Motion path).
+  XNSidebarView.reduceMotionOverride = 1;
   // Never the app's own NSUserDefaults shortcuts: an in-memory store.
   XNShortcutStore.shared = [[XNShortcutStore alloc] init];
   // The Settings window's remembered position / pane never touch the app's real
@@ -9198,6 +9336,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSpaceSwipe);
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragSpaces);
+  XN_RUN(TestPinAnimation);
   XN_RUN(TestTabDragAutoScrollAndPeek);
   XN_RUN(TestTabDragAcrossWindows);
   XN_RUN(TestTabListTable);

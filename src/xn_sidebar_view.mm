@@ -1445,6 +1445,7 @@ enum XNListKind {
 @end
 
 @interface XNSidebarView ()
+- (BOOL)xn_pinAnimationAllowed;
 - (void)xn_setUpTabRow:(XNSidebarTabRow*)row;
 - (void)xn_applyDragStateToRow:(XNSidebarTabRow*)row;
 - (XNBoxView*)makeNewTabRow;
@@ -1471,6 +1472,43 @@ enum XNListKind {
 - (NSArray<XNSidebarTabRow*>*)visibleTabRows;
 // The row cell's rect in table coordinates (row rect minus the gap).
 - (NSRect)cellRectForRow:(NSInteger)row;
+@property(nonatomic, readonly) NSUInteger pinGhostCount;
+@property(nonatomic, readonly) BOOL pinAnimationRunning;
+@property(nonatomic, readonly) NSUInteger pinStartCount;
+@end
+
+namespace {
+
+// Pin / unpin animation: one continuous ~0.25 s motion. The old row is
+// snapshotted into a ghost layer that scales down and fades out in place
+// (phase 1) while the table moves the real row, hidden, to its new slot and
+// closes the list up (the table's own row animation, same duration); then the
+// real row pops in at its new slot (scale up past 1, settle; phase 2).
+constexpr CFTimeInterval kPinPhaseOut = 0.11;
+constexpr CFTimeInterval kPinPhaseIn = 0.14;
+constexpr CGFloat kPinShrinkScale = 0.6;
+constexpr CGFloat kPinOvershoot = 1.08;
+NSInteger gSidebarReduceOverride = -1;
+
+CATransform3D PinCentredScale(NSRect bounds, CGFloat scale) {
+  CGFloat cx = NSWidth(bounds) / 2, cy = NSHeight(bounds) / 2;
+  CATransform3D t = CATransform3DMakeTranslation(cx, cy, 0);
+  t = CATransform3DScale(t, scale, scale, 1);
+  return CATransform3DTranslate(t, -cx, -cy, 0);
+}
+
+}  // namespace
+
+// Never takes the pointer, so a ghost cannot swallow a click.
+@interface XNPinGhostView : NSView
+@end
+@implementation XNPinGhostView
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+- (BOOL)isFlipped {
+  return YES;
+}
 @end
 
 @implementation XNTabList {
@@ -1481,6 +1519,106 @@ enum XNListKind {
   BOOL _populated;
   BOOL _sepFirst;
   NSUInteger _offscreenAppendCount;
+  // Pin animation bookkeeping. |_pinGeneration| invalidates pending phases
+  // when a newer update cancels the animation.
+  NSMutableArray<XNPinGhostView*>* _pinGhosts;
+  NSMutableArray<XNSidebarTabRow*>* _pinHiddenRows;
+  NSUInteger _pinGeneration;
+  NSUInteger _pinPendingPhases;
+  NSUInteger _pinStartCount;
+}
+
+- (NSUInteger)pinGhostCount {
+  return _pinGhosts.count;
+}
+- (BOOL)pinAnimationRunning {
+  return _pinPendingPhases > 0 || _pinGhosts.count > 0;
+}
+- (NSUInteger)pinStartCount {
+  return _pinStartCount;
+}
+
+// Stops any pin animation at once: ghosts go, hidden rows are shown, pending
+// phases become no-ops. Idempotent; the layout is already final.
+- (void)cancelPinAnimation {
+  _pinGeneration++;
+  _pinPendingPhases = 0;
+  for (XNPinGhostView* g in _pinGhosts) {
+    [g removeFromSuperview];
+  }
+  [_pinGhosts removeAllObjects];
+  for (XNSidebarTabRow* r in _pinHiddenRows) {
+    r.alphaValue = 1;
+    [r.layer removeAnimationForKey:@"xn.pinIn"];
+  }
+  [_pinHiddenRows removeAllObjects];
+}
+
+// The snapshot of |row| as a ghost over the table at the row's current rect.
+- (XNPinGhostView*)addGhostForRow:(NSView*)row {
+  NSRect rect = [_table convertRect:row.bounds fromView:row];
+  NSBitmapImageRep* rep = [row bitmapImageRepForCachingDisplayInRect:row.bounds];
+  if (!rep || NSIsEmptyRect(rect)) return nil;
+  [row cacheDisplayInRect:row.bounds toBitmapImageRep:rep];
+  XNPinGhostView* ghost = [[XNPinGhostView alloc] initWithFrame:rect];
+  ghost.wantsLayer = YES;
+  CALayer* img = [CALayer layer];
+  img.frame = ghost.bounds;
+  img.contents = (__bridge id)rep.CGImage;
+  img.contentsScale = _table.window.backingScaleFactor ?: 2;
+  img.name = @"xn.pinGhost";
+  [ghost.layer addSublayer:img];
+  [_table addSubview:ghost positioned:NSWindowAbove relativeTo:nil];
+  if (!_pinGhosts) _pinGhosts = [NSMutableArray array];
+  [_pinGhosts addObject:ghost];
+  return ghost;
+}
+
+- (void)startGhostOut:(XNPinGhostView*)ghost {
+  CALayer* img = ghost.layer.sublayers.firstObject;
+  CATransform3D small = PinCentredScale(ghost.bounds, kPinShrinkScale);
+  CABasicAnimation* scale = [CABasicAnimation animationWithKeyPath:@"transform"];
+  scale.fromValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+  scale.toValue = [NSValue valueWithCATransform3D:small];
+  CABasicAnimation* fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  fade.fromValue = @1;
+  fade.toValue = @0;
+  CAAnimationGroup* group = [CAAnimationGroup animation];
+  group.animations = @[ scale, fade ];
+  group.duration = kPinPhaseOut;
+  group.timingFunction =
+      [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+  group.fillMode = kCAFillModeForwards;
+  group.removedOnCompletion = NO;
+  img.transform = small;
+  img.opacity = 0;
+  [img addAnimation:group forKey:@"xn.pinOut"];
+}
+
+- (void)startRowPopIn:(XNSidebarTabRow*)row {
+  row.alphaValue = 1;
+  CALayer* layer = row.layer;
+  if (!layer) return;
+  CAKeyframeAnimation* scale = [CAKeyframeAnimation animationWithKeyPath:@"transform"];
+  scale.values = @[
+    [NSValue valueWithCATransform3D:PinCentredScale(row.bounds, kPinShrinkScale)],
+    [NSValue valueWithCATransform3D:PinCentredScale(row.bounds, kPinOvershoot)],
+    [NSValue valueWithCATransform3D:CATransform3DIdentity],
+  ];
+  scale.keyTimes = @[ @0, @0.65, @1 ];
+  scale.timingFunctions = @[
+    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+  ];
+  CABasicAnimation* fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  fade.fromValue = @0;
+  fade.toValue = @1;
+  fade.duration = kPinPhaseIn * 0.5;
+  CAAnimationGroup* group = [CAAnimationGroup animation];
+  group.animations = @[ scale, fade ];
+  group.duration = kPinPhaseIn;
+  layer.transform = CATransform3DIdentity;
+  [layer addAnimation:group forKey:@"xn.pinIn"];
 }
 
 - (instancetype)initWithSidebar:(XNSidebarView*)sidebar interactive:(BOOL)interactive {
@@ -1649,6 +1787,8 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
       [self buildItemsForSpace:space selectedFavorite:favorite activeTab:&active];
   _activeTab = active;
   NSArray<XNListItem*>* old = _items;
+  // A newer update ends a running pin animation first (rapid toggles).
+  [self cancelPinAnimation];
   NSInteger newSep = 0;
   for (NSUInteger i = 0; i < items.count; ++i) {
     if (items[i].kind == XNListKindSeparator) newSep = (NSInteger)i;
@@ -1726,6 +1866,29 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
     }
   }
 
+  // Rows that stay but switch between the pinned and unpinned section: a pin
+  // or an unpin. Animated only when the row is on screen (and motion is on).
+  NSMutableArray<XNTab*>* flipTabs = [NSMutableArray array];
+  NSMutableArray<XNPinGhostView*>* flipGhosts = [NSMutableArray array];
+  if (_interactive && _table.window && !removes.count && !inserts.count &&
+      _sidebar && [_sidebar xn_pinAnimationAllowed]) {
+    for (NSUInteger i = 0; i < items.count && flipTabs.count < 3; ++i) {
+      XNListItem* ni = items[i];
+      if (!ni.tab) continue;
+      NSNumber* oi = [oldIndex objectForKey:ni.identity];
+      if (!oi || old[oi.unsignedIntegerValue].kind == ni.kind) continue;
+      NSView* v = [_table viewAtColumn:0 row:oi.integerValue makeIfNecessary:NO];
+      if (![v isKindOfClass:XNSidebarTabRow.class] ||
+          !NSIntersectsRect(_table.visibleRect, [_table convertRect:v.bounds fromView:v])) {
+        continue;
+      }
+      XNPinGhostView* g = [self addGhostForRow:v];
+      if (!g) continue;
+      [flipTabs addObject:ni.tab];
+      [flipGhosts addObject:g];
+    }
+  }
+  const BOOL pinAnimate = flipTabs.count > 0;
   _items = items;
   BOOL sepFirstChanged = newSepFirst != _sepFirst;
   _sepFirst = newSepFirst;
@@ -1756,7 +1919,15 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
       if (inserts.count) [_table insertRowsAtIndexes:inserts withAnimation:inOpt];
       [_table endUpdates];
     };
-    if (animated) {
+    if (pinAnimate) {
+      [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+        ctx.duration = kPinPhaseOut + kPinPhaseIn;
+        ctx.allowsImplicitAnimation = YES;
+        ctx.timingFunction =
+            [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        apply();
+      }];
+    } else if (animated) {
       apply();
     } else {
       // No row animation: a zero-duration group makes moves land at once.
@@ -1789,6 +1960,56 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
     row.active = item.tab == _activeTab;
     if (_interactive) [_sidebar xn_applyDragStateToRow:row];
   }
+
+  if (pinAnimate) {
+    [self runPinAnimationForTabs:flipTabs ghosts:flipGhosts];
+  }
+}
+
+- (void)runPinAnimationForTabs:(NSArray<XNTab*>*)tabs
+                        ghosts:(NSArray<XNPinGhostView*>*)ghosts {
+  _pinStartCount++;
+  const NSUInteger generation = _pinGeneration;
+  if (!_pinHiddenRows) _pinHiddenRows = [NSMutableArray array];
+  for (XNTab* tab in tabs) {
+    XNSidebarTabRow* row = [self visibleRowForTab:tab];
+    if (row) {
+      row.alphaValue = 0;
+      [_pinHiddenRows addObject:row];
+    }
+  }
+  for (XNPinGhostView* g in ghosts) {
+    [self startGhostOut:g];
+  }
+  _pinPendingPhases = 2;
+  __weak XNTabList* weakSelf = self;
+  NSArray<XNTab*>* flipped = [tabs copy];
+  // Timers (common modes), not dispatch_after: they also fire in nested run
+  // loops (tests, event tracking). Phase 2: the ghosts are gone, the real rows
+  // pop in.
+  auto schedule = ^(CFTimeInterval delay, void (^block)(XNTabList*)) {
+    NSTimer* timer = [NSTimer timerWithTimeInterval:delay
+                                            repeats:NO
+                                              block:^(NSTimer*) {
+                                                XNTabList* strong = weakSelf;
+                                                if (!strong || strong->_pinGeneration != generation) return;
+                                                block(strong);
+                                              }];
+    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+  };
+  schedule(kPinPhaseOut, ^(XNTabList* strong) {
+    for (XNPinGhostView* g in strong->_pinGhosts) [g removeFromSuperview];
+    [strong->_pinGhosts removeAllObjects];
+    for (XNTab* tab in flipped) {
+      XNSidebarTabRow* row = [strong visibleRowForTab:tab];
+      if (row) [strong startRowPopIn:row];
+    }
+    strong->_pinPendingPhases = 1;
+  });
+  schedule(kPinPhaseOut + kPinPhaseIn, ^(XNTabList* strong) {
+    strong->_pinPendingPhases = 0;
+    [strong->_pinHiddenRows removeAllObjects];
+  });
 }
 
 #pragma mark NSTableView
@@ -2329,6 +2550,39 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 
 - (XNSidebarTabRow*)visibleRowForTab:(XNTab*)tab {
   return [_list visibleRowForTab:tab];
+}
+
+- (NSUInteger)pinAnimationGhostCount {
+  return _list.pinGhostCount + _neighbourList.pinGhostCount;
+}
+
+- (BOOL)pinAnimationRunning {
+  return _list.pinAnimationRunning || _neighbourList.pinAnimationRunning;
+}
+
+- (NSUInteger)pinAnimationStartCount {
+  return _list.pinStartCount + _neighbourList.pinStartCount;
+}
+
++ (NSInteger)reduceMotionOverride {
+  return gSidebarReduceOverride;
+}
+
++ (void)setReduceMotionOverride:(NSInteger)override {
+  gSidebarReduceOverride = override;
+}
+
++ (BOOL)reduceMotion {
+  if (gSidebarReduceOverride >= 0) return gSidebarReduceOverride == 1;
+  return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+
+// No pin animation during a tab drag / its landing (the dragged row has its
+// own placeholder handling), with Reduce Motion, or while a Space swipe moves
+// the page.
+- (BOOL)xn_pinAnimationAllowed {
+  return ![XNSidebarView reduceMotion] && !_dragging && !_landing &&
+         !_gestureActive;
 }
 
 // Wires a freshly created table row. The row is recycled for other tabs, so

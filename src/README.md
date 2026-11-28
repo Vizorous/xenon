@@ -89,6 +89,12 @@ Run `pkill -f standalone/out/Xenon.app` before running the standalone suite (nev
   auto-scrolls the clip view; it does not use the table's own drag and drop.
   Tests: `TestTabListTable` (standalone) checks view counts, in-place
   selection, diffs, reuse and drag in a scrolled table.
+- Pin / unpin animation (`XNTabList`): a row that switches between the pinned
+  and unpinned section shrinks and fades out as a snapshot ghost (0.11 s) while
+  the table moves the hidden real row (0.25 s group), then the real row pops in
+  (scale 0.6 -> 1.08 -> 1, 0.14 s). Cancelled by any newer list update; skipped
+  for drags, swipes, off-screen rows and Reduce Motion
+  (`+[XNSidebarView reduceMotion]`, test override). Standalone `TestPinAnimation`.
 - Coalesced reloads: `XNBrowserWindowController` does not reload on each
   model notification. The first `XNBrowserModelDidChangeNotification` /
   `...TabsDidChangeNotification` of a run-loop pass schedules one reload

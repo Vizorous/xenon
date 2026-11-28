@@ -188,6 +188,17 @@ extern const CGFloat kXNSidebarWidth;  // 248
 @property(nonatomic, readonly) NSUInteger tabListViewForRowCalls;
 @property(nonatomic, readonly) NSUInteger tabListReloadCount;
 @property(nonatomic, readonly) NSUInteger tabListOffscreenAppendCount;
+// Pin / unpin animation (tests). |pinAnimationGhostCount|: snapshot layers
+// currently over the list (0 when idle); |pinAnimationRunning|: any phase
+// still pending; |pinAnimationStartCount|: animations started so far.
+@property(nonatomic, readonly) NSUInteger pinAnimationGhostCount;
+@property(nonatomic, readonly) BOOL pinAnimationRunning;
+@property(nonatomic, readonly) NSUInteger pinAnimationStartCount;
+// Reduce Motion as the sidebar sees it. -1 follows the system setting, 0 / 1
+// force off / on (tests).
++ (BOOL)reduceMotion;
++ (NSInteger)reduceMotionOverride;
++ (void)setReduceMotionOverride:(NSInteger)override;
 // The visible row view of |tab| in the current space (nil = scrolled out).
 - (nullable XNSidebarTabRow*)visibleRowForTab:(XNTab*)tab;
 // Right-click menus (tests): a favorite tile / a tab row of the current space.

@@ -11435,6 +11435,9 @@ void MaybeStartSelfTest() {
     g_out_dir = base::SysUTF8ToNSString(out);
   }
   DisableActivation();
+  // Scenarios expect the instant pin layout; the pin animation is covered by
+  // the standalone suite (TestPinAnimation).
+  [XNSidebarView setReduceMotionOverride:1];
   // Catch windows that live only between two checks: scan on every run-loop
   // wake-up and sleep.
   CFRunLoopObserverRef scanner = CFRunLoopObserverCreateWithHandler(
