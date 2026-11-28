@@ -1332,6 +1332,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [_spaceBackground setPoints:show ? space.backgroundPoints : @[]
                     patternID:show ? space.patternID : @"none"
                patternOpacity:show ? space.patternOpacity : 0
+                         seed:show ? space.backgroundSeed : 0
                      animated:spaceChanged && !blended];
   _spaceBackground.glassLevel = show ? space.glassLevel : 0.75;
   if (!self.privateWindow) {
@@ -1382,6 +1383,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                        points:(NSArray<NSColor*>**)points
                       pattern:(NSString**)pattern
                       opacity:(CGFloat*)opacity
+                         seed:(uint32_t*)seed
                         level:(CGFloat*)level
                          blur:(CGFloat*)blur {
   XNSpace* space = (index >= 0 && index < (NSInteger)_model.spaces.count)
@@ -1391,6 +1393,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   *points = show ? space.backgroundPoints : @[];
   *pattern = show ? space.patternID : @"none";
   *opacity = show ? space.patternOpacity : 0;
+  *seed = show ? space.backgroundSeed : 0;
   *level = show ? space.glassLevel : 0.75;
   *blur = show ? space.panelBlur : 0;
 }
@@ -1423,8 +1426,21 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   NSArray<NSColor*>*ptsA, *ptsB;
   NSString *patA, *patB;
   CGFloat opA, opB, lvA, lvB, blA, blB;
-  [self visualsOfSpaceAtIndex:from points:&ptsA pattern:&patA opacity:&opA level:&lvA blur:&blA];
-  [self visualsOfSpaceAtIndex:to points:&ptsB pattern:&patB opacity:&opB level:&lvB blur:&blB];
+  uint32_t sdA, sdB;
+  [self visualsOfSpaceAtIndex:from
+                       points:&ptsA
+                      pattern:&patA
+                      opacity:&opA
+                         seed:&sdA
+                        level:&lvA
+                         blur:&blA];
+  [self visualsOfSpaceAtIndex:to
+                       points:&ptsB
+                      pattern:&patB
+                      opacity:&opB
+                         seed:&sdB
+                        level:&lvB
+                         blur:&blB];
   // Glass: tint (shaped by each space's level), strength, blur.
   NSAppearance* appearance = self.window.effectiveAppearance ?: NSApp.effectiveAppearance;
   NSColor* tintA = [XNSpaceBackgroundView glassTintForPoints:ptsA glassLevel:lvA];
@@ -1442,9 +1458,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   if ([_spaceBackground blendFromPoints:ptsA
                               patternID:patA
                                 opacity:opA
+                                   seed:sdA
                                toPoints:ptsB
                               patternID:patB
                                 opacity:opB
+                                   seed:sdB
                                progress:progress]) {
     _blendOverlay.hidden = YES;
     _spaceBackground.alphaValue = 1;
@@ -1460,7 +1478,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                                 relativeTo:_spaceBackground];
     XNPinEdges(_blendOverlay, _spaceBackground.superview, NSEdgeInsetsZero);
   }
-  [_blendOverlay setPoints:ptsB patternID:patB patternOpacity:opB animated:NO];
+  [_blendOverlay setPoints:ptsB patternID:patB patternOpacity:opB seed:sdB animated:NO];
   _blendOverlay.glassLevel = lvB;
   _blendOverlay.alphaValue = toHas ? progress : 1;
   _spaceBackground.alphaValue = toHas ? 1 : 1 - progress;
@@ -1476,16 +1494,20 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   NSArray<NSColor*>* pts = show ? space.backgroundPoints : @[];
   // The blend wrote the layer colours in place; progress 0 puts them back
   // exactly (the setPoints below skips an unchanged key).
+  const uint32_t seed = show ? space.backgroundSeed : 0;
   [_spaceBackground blendFromPoints:pts
                           patternID:show ? space.patternID : @"none"
                             opacity:show ? space.patternOpacity : 0
+                               seed:seed
                            toPoints:pts
                           patternID:show ? space.patternID : @"none"
                             opacity:show ? space.patternOpacity : 0
+                               seed:seed
                            progress:0];
   [_spaceBackground setPoints:pts
                     patternID:show ? space.patternID : @"none"
                patternOpacity:show ? space.patternOpacity : 0
+                         seed:seed
                      animated:NO];
   _spaceBackground.glassLevel = show ? space.glassLevel : 0.75;
   _tint.hidden = _spaceBackground.hasBackground;
@@ -1977,10 +1999,11 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   // Background and look apply (and persist) as they are edited; the name and
   // emoji are committed on every close (-closeCustomizePanel). No revert.
   panel.onBackgroundChanged = ^(NSArray<NSColor*>* points, NSString* patternID,
-                                CGFloat opacity) {
+                                CGFloat opacity, uint32_t seed) {
     [weakSelf.model setBackgroundPoints:points
                               patternID:patternID
                          patternOpacity:opacity
+                                   seed:seed
                                forSpace:space];
   };
   panel.onLookChanged = ^(CGFloat glassLevel, CGFloat panelBlur) {

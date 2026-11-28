@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdint>
 
+#import "chrome/browser/ui/cocoa/xenon/xn_space_generator.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 // A CATransition is always stored under this key, whatever key it is added with.
@@ -17,11 +18,13 @@ NSString* const kXNSpaceCrossfadeKey = kCATransition;
 static NSString* const kXNSpaceFadeKey = @"xnSpaceFade";
 NSString* const XNPatternNone = @"none";
 NSString* const XNPatternGrain = @"grain";
+NSString* const XNPatternNoise = @"noise";
 NSString* const XNPatternDots = @"dots";
 NSString* const XNPatternGrid = @"grid";
 NSString* const XNPatternLines = @"lines";
 NSString* const XNPatternWaves = @"waves";
 NSString* const XNPatternTopography = @"topography";
+NSString* const XNPatternBlobs = @"blobs";
 NSString* const XNPatternHexagons = @"hexagons";
 NSString* const XNPatternChecker = @"checker";
 NSString* const XNPatternZigzag = @"zigzag";
@@ -45,11 +48,13 @@ struct PatternInfo {
 const PatternInfo kPatterns[] = {
     {&XNPatternNone, "None", 0, 0},
     {&XNPatternGrain, "Grain", 128, 0},
+    {&XNPatternNoise, "Noise", 0, 0},
     {&XNPatternDots, "Dots", 20, 0},
     {&XNPatternGrid, "Grid", 32, 0},
     {&XNPatternLines, "Lines", 16, 0},
     {&XNPatternWaves, "Waves", 48, 0},
     {&XNPatternTopography, "Topography", 160, 0},
+    {&XNPatternBlobs, "Blobs", 0, 0},
     {&XNPatternHexagons, "Hexagons", 40, 70},
     {&XNPatternChecker, "Checker", 40, 0},
     {&XNPatternZigzag, "Zigzag", 32, 0},
@@ -259,6 +264,15 @@ void DrawTile(CGContextRef ctx, NSString* pid, CGFloat t, CGFloat th) {
   }
 }
 
+}  // namespace
+
+void XNDrawPatternTileShapes(CGContextRef ctx, NSString* patternID, CGFloat tile,
+                             CGFloat tileHeight) {
+  DrawTile(ctx, patternID, tile, tileHeight ?: tile);
+}
+
+namespace {
+
 // 128x128 white noise, wrap-around by construction, cached.
 CGImageRef GrainImage(CGFloat scale, bool darkInk) {
   static NSMutableDictionary<NSString*, id>* cache;
@@ -378,7 +392,15 @@ bool IsLight(NSColor* c) {
 }
 
 + (NSImage*)thumbnailForPattern:(NSString*)patternID size:(NSSize)size {
-  NSColor* ink = NSColor.blackColor;
+  // Rendered once: the generator at a fixed seed over a neutral colour.
+  CGImageRef generated = [XNSpaceGenerator
+      createImageForStyle:patternID
+                     seed:0x7A11u
+                   points:@[ [NSColor colorWithSRGBRed:0.35 green:0.4 blue:0.55 alpha:1] ]
+                     dark:NO
+                     size:size
+                    scale:2];
+  id held = (__bridge_transfer id)generated;
   return [NSImage
        imageWithSize:size
              flipped:NO
@@ -386,16 +408,11 @@ bool IsLight(NSColor* c) {
         [[NSColor colorWithSRGBRed:0.93 green:0.94 blue:0.97 alpha:1] setFill];
         NSRectFill(rect);
         CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
-        CGFloat scale = 2;
-        CGImageRef tile = [XNSpacePattern tileImageForPattern:patternID
-                                                          ink:ink
-                                                        scale:scale];
-        if (tile) {
-          CGSize ts = [XNSpacePattern tileSizeForPattern:patternID];
+        if (held) {
           CGContextSaveGState(ctx);
-          CGContextClipToRect(ctx, rect);
-          CGContextSetAlpha(ctx, 0.5);
-          CGContextDrawTiledImage(ctx, CGRectMake(0, 0, ts.width, ts.height), tile);
+          CGContextSetAlpha(ctx, 0.6);
+          CGContextDrawImage(ctx, CGRectMake(0, 0, size.width, size.height),
+                             (__bridge CGImageRef)held);
           CGContextRestoreGState(ctx);
         }
         return YES;
@@ -426,10 +443,24 @@ NSColor* XNColorFromHexString(NSString* hex) {
                              alpha:1];
 }
 
-// Tiled drawing layer: draws the cached tile image over its whole bounds.
+// A pattern layer. Legacy (seed 0 tiles): draws the cached tile image over
+// its whole bounds. Generated: |contents| is the Space's generated image,
+// framed from the host's top-left (see -layoutPatternLayer:).
 @interface XNTiledPatternLayer : CALayer
 @property(nonatomic, copy) NSString* patternID;
 @property(nonatomic, strong) NSColor* ink;
+@property(nonatomic) uint32_t seed;
+@property(nonatomic) BOOL generated;
+// Generated: the wanted picture and the one |contents| shows.
+@property(nonatomic, copy, nullable) NSString* specKey;
+@property(nonatomic, copy, nullable) NSString* imageSpecKey;
+@property(nonatomic, copy) NSArray<NSColor*>* points;
+@property(nonatomic) BOOL dark;
+@property(nonatomic) CGSize imageSize;  // Points.
+@property(nonatomic) CGFloat imageScale;
+@property(nonatomic, copy, nullable) NSString* pendingKey;  // A render on the way.
+@property(nonatomic) NSUInteger resizeToken;  // Debounced re-render.
+@property(nonatomic) BOOL resizeScheduled;
 @end
 
 @implementation XNTiledPatternLayer
@@ -438,12 +469,21 @@ NSColor* XNColorFromHexString(NSString* hex) {
     self.needsDisplayOnBoundsChange = YES;
     self.anchorPoint = CGPointZero;
     _patternID = XNPatternNone;
+    _points = @[];
   }
   return self;
 }
 
+- (void)display {
+  // A generated image is set as |contents|; never replace it with a draw.
+  if (_generated) {
+    return;
+  }
+  [super display];
+}
+
 - (void)drawInContext:(CGContextRef)ctx {
-  if ([_patternID isEqualToString:XNPatternNone] || !_ink) {
+  if (_generated || [_patternID isEqualToString:XNPatternNone] || !_ink) {
     return;
   }
   CGFloat scale = self.contentsScale > 0 ? self.contentsScale : 2;
@@ -459,6 +499,14 @@ NSColor* XNColorFromHexString(NSString* hex) {
   CGContextDrawTiledImage(ctx, CGRectMake(0, 0, ts.width, ts.height), tile);
 }
 @end
+
+// (pattern, seed) as one identity: what a layer shows; "none" without one.
+static NSString* PatternIdentity(NSString* pid, uint32_t seed) {
+  if (!pid.length || [pid isEqualToString:XNPatternNone]) {
+    return XNPatternNone;
+  }
+  return [NSString stringWithFormat:@"%@#%u", pid, seed];
+}
 
 // Light appearance washes the colour toward white, dark toward black, so the
 // regular text and glass tokens stay readable on every colour.
@@ -492,6 +540,11 @@ static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
   BOOL _shownBackground;  // The last applied state had a background.
   NSUInteger _builtPointCount;  // Points the colour layers were built for.
   NSString* _builtPatternID;
+  uint32_t _patternSeed;
+  // What the primary pattern layer was built for (identity = id + seed).
+  uint32_t _builtSeed;
+  NSArray<NSColor*>* _builtPoints;
+  NSUInteger _resizeRenderCount;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -543,6 +596,27 @@ static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
 
 - (BOOL)hasBackground {
   return _points.count > 0;
+}
+
+- (uint32_t)patternSeed {
+  return _patternSeed;
+}
+
+- (BOOL)patternIsGenerated {
+  return _patternLayer.generated && !_patternLayer.hidden;
+}
+
+- (CGImageRef)generatedPatternImage {
+  return _patternLayer.generated ? (__bridge CGImageRef)_patternLayer.contents : nil;
+}
+
+- (CGSize)generatedPatternImageSize {
+  return _patternLayer.generated && _patternLayer.contents ? _patternLayer.imageSize
+                                                          : CGSizeZero;
+}
+
+- (NSUInteger)resizeRenderCount {
+  return _resizeRenderCount;
 }
 
 - (CGFloat)effectivePatternAlphaForPattern:(NSString*)patternID {
@@ -639,21 +713,42 @@ static CGFloat GlassTintAlphaForLevel(CGFloat level) {
 }
 
 - (void)setPoints:(NSArray<NSColor*>*)points {
-  [self setPoints:points patternID:_patternID patternOpacity:_patternOpacity animated:NO];
+  [self setPoints:points
+            patternID:_patternID
+       patternOpacity:_patternOpacity
+                 seed:_patternSeed
+             animated:NO];
 }
 
 - (void)setPatternID:(NSString*)patternID {
-  [self setPoints:_points patternID:patternID patternOpacity:_patternOpacity animated:NO];
+  [self setPoints:_points
+            patternID:patternID
+       patternOpacity:_patternOpacity
+                 seed:_patternSeed
+             animated:NO];
 }
 
 - (void)setPatternOpacity:(CGFloat)opacity {
-  [self setPoints:_points patternID:_patternID patternOpacity:opacity animated:NO];
+  [self setPoints:_points
+            patternID:_patternID
+       patternOpacity:opacity
+                 seed:_patternSeed
+             animated:NO];
 }
 
 - (void)setPoints:(NSArray<NSColor*>*)points
         patternID:(NSString*)patternID
    patternOpacity:(CGFloat)opacity
          animated:(BOOL)animated {
+  [self setPoints:points patternID:patternID patternOpacity:opacity seed:0 animated:animated];
+}
+
+- (void)setPoints:(NSArray<NSColor*>*)points
+        patternID:(NSString*)patternID
+   patternOpacity:(CGFloat)opacity
+             seed:(uint32_t)seed
+         animated:(BOOL)animated {
+  _patternSeed = seed;
   NSArray* pts = points.count > 3 ? [points subarrayWithRange:NSMakeRange(0, 3)]
                                   : (points ?: @[]);
   NSString* pid = [XNSpacePattern isValidPatternID:patternID ?: @""] ? patternID
@@ -673,11 +768,19 @@ static CGFloat GlassTintAlphaForLevel(CGFloat level) {
 - (void)viewDidChangeBackingProperties {
   [super viewDidChangeBackingProperties];
   CGFloat s = self.window.backingScaleFactor ?: 2;
-  _patternLayer.contentsScale = s;
-  _patternLayerB.contentsScale = s;
   _colorLayer.contentsScale = s;
-  [_patternLayer setNeedsDisplay];
-  [_patternLayerB setNeedsDisplay];
+  for (XNTiledPatternLayer* l in @[ _patternLayer, _patternLayerB ]) {
+    if (l.generated) {
+      // Keeps the image it has (framed in points) until the new scale's is
+      // ready.
+      if (!l.hidden && l.imageScale != s) {
+        [self loadPatternImageForLayer:l];
+      }
+    } else {
+      l.contentsScale = s;
+      [l setNeedsDisplay];
+    }
+  }
 }
 
 - (void)layout {
@@ -688,12 +791,154 @@ static CGFloat GlassTintAlphaForLevel(CGFloat level) {
   _fadeHost.frame = b;
   _colorLayer.frame = b;
   _patternHost.frame = b;
-  _patternLayer.frame = b;
-  _patternLayerB.frame = b;
+  [self layoutPatternLayer:_patternLayer];
+  [self layoutPatternLayer:_patternLayerB];
   for (CALayer* l in _colorLayer.sublayers) {
     l.frame = _colorLayer.bounds;
   }
   [CATransaction commit];
+}
+
+#pragma mark Generated pattern images
+
+- (CGFloat)patternScale {
+  return self.window.backingScaleFactor ?: (NSScreen.mainScreen.backingScaleFactor ?: 2);
+}
+
+// Legacy: the whole host. Generated: the image at its own size from the
+// host's top-left (larger images crop: resizing within the bucket never
+// re-renders); an image that does not cover the host is scaled up to cover
+// it and a re-render of the new size is scheduled (debounced).
+- (void)layoutPatternLayer:(XNTiledPatternLayer*)layer {
+  const CGRect b = _patternHost.bounds;
+  if (!layer.generated || !layer.contents || layer.imageSize.width <= 0) {
+    layer.frame = b;
+    if (layer.generated && !layer.hidden && !layer.contents && !layer.pendingKey &&
+        b.size.width > 0 && b.size.height > 0) {
+      [self loadPatternImageForLayer:layer];
+    }
+    return;
+  }
+  const CGFloat w = b.size.width, h = b.size.height;
+  const CGFloat iw = layer.imageSize.width, ih = layer.imageSize.height;
+  CGFloat k = 1;
+  const BOOL covers = iw + 0.5 >= w && ih + 0.5 >= h;
+  if (!covers) {
+    k = std::max(w / iw, h / ih);
+  }
+  layer.frame = CGRectMake(0, h - ih * k, iw * k, ih * k);
+  if (!covers && !layer.hidden && !layer.resizeScheduled) {
+    layer.resizeScheduled = YES;
+    const NSUInteger token = ++layer.resizeToken;
+    __weak XNSpaceBackgroundView* weakSelf = self;
+    __weak XNTiledPatternLayer* weakLayer = layer;
+    // A timer (common modes): also fires during live resize.
+    NSTimer* timer = [NSTimer
+        timerWithTimeInterval:0.15
+                      repeats:NO
+                        block:^(NSTimer*) {
+                          XNSpaceBackgroundView* me = weakSelf;
+                          XNTiledPatternLayer* l = weakLayer;
+                          if (!me || !l || l.resizeToken != token) {
+                            return;
+                          }
+                          l.resizeScheduled = NO;
+                          if (l.generated && !l.hidden) {
+                            ++me->_resizeRenderCount;
+                            [me loadPatternImageForLayer:l];
+                          }
+                        }];
+    [NSRunLoop.currentRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+  }
+}
+
+- (void)setImage:(CGImageRef)image
+            size:(CGSize)size
+           scale:(CGFloat)scale
+         specKey:(NSString*)key
+         onLayer:(XNTiledPatternLayer*)layer
+            fade:(BOOL)fade {
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  if (fade && self.window &&
+      !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    CATransition* t = [CATransition animation];
+    t.type = kCATransitionFade;
+    t.duration = 0.2;
+    [layer addAnimation:t forKey:@"xnPatternImage"];
+  }
+  layer.contents = (__bridge id)image;
+  layer.contentsScale = scale;
+  layer.imageSize = size;
+  layer.imageScale = scale;
+  layer.imageSpecKey = key;
+  [self layoutPatternLayer:layer];
+  [CATransaction commit];
+}
+
+// Shows the layer's wanted picture: a cached image that covers the host at
+// the current scale at once; otherwise a cached one of another size scaled
+// meanwhile, and a background render.
+- (void)loadPatternImageForLayer:(XNTiledPatternLayer*)layer {
+  NSString* key = layer.specKey;
+  const CGSize need = _patternHost.bounds.size;
+  if (!layer.generated || !key || need.width <= 0 || need.height <= 0) {
+    return;
+  }
+  const CGFloat scale = [self patternScale];
+  CGSize size = CGSizeZero;
+  CGImageRef image = [XNSpaceGenerator cachedImageForSpecKey:key
+                                                    covering:need
+                                                       scale:scale
+                                                   imageSize:&size];
+  if (image) {
+    if (image != (__bridge CGImageRef)layer.contents) {
+      [self setImage:image size:size scale:scale specKey:key onLayer:layer fade:NO];
+    }
+    return;
+  }
+  if (![layer.imageSpecKey isEqualToString:key]) {
+    CGFloat otherScale = scale;
+    image = [XNSpaceGenerator anyCachedImageForSpecKey:key
+                                             imageSize:&size
+                                                 scale:&otherScale];
+    if (image) {
+      [self setImage:image size:size scale:otherScale specKey:key onLayer:layer fade:NO];
+    }
+  }
+  if ([layer.pendingKey isEqualToString:key]) {
+    return;
+  }
+  layer.pendingKey = key;
+  __weak XNSpaceBackgroundView* weakSelf = self;
+  __weak XNTiledPatternLayer* weakLayer = layer;
+  [XNSpaceGenerator
+      requestImageForStyle:layer.patternID
+                      seed:layer.seed
+                    points:layer.points
+                      dark:layer.dark
+                      size:need
+                     scale:scale
+                completion:^(CGImageRef img, CGSize imgSize, CGFloat imgScale) {
+                  XNSpaceBackgroundView* me = weakSelf;
+                  XNTiledPatternLayer* l = weakLayer;
+                  if (!me || !l || ![l.pendingKey isEqualToString:key]) {
+                    return;
+                  }
+                  l.pendingKey = nil;
+                  if (!img || !l.generated || ![l.specKey isEqualToString:key]) {
+                    return;
+                  }
+                  // A new picture (another seed / colours, or nothing yet)
+                  // fades in; a bigger render of the same one swaps in place.
+                  const BOOL fade = ![l.imageSpecKey isEqualToString:key];
+                  [me setImage:img
+                          size:imgSize
+                         scale:imgScale
+                       specKey:key
+                       onLayer:l
+                          fade:fade];
+                }];
 }
 
 // Light appearance washes the colour toward white, dark toward black, so the
@@ -862,22 +1107,68 @@ static void FadeLayer(CALayer* layer, NSString* key, float from, float to,
   [layer addAnimation:a forKey:key];
 }
 
-// Points |layer| at |pid| and draws it now, in the current transaction (a
-// late async draw shows as a flash). Hidden for none.
-- (void)showPattern:(NSString*)pid onLayer:(XNTiledPatternLayer*)layer {
-  NSColor* ink = XNIsDarkAppearance(self.effectiveAppearance) ? NSColor.whiteColor
-                                                              : NSColor.blackColor;
+// Points |layer| at |pid| / |seed| (colours |points|). Legacy tiles draw
+// now, in the current transaction (a late async draw shows as a flash).
+// Generated: a cached image shows at once, else it renders off the main
+// thread and fades in; |keepStale| keeps the image the layer shows meanwhile
+// when it is the same style (Shuffle, colour or appearance edits cross-fade
+// old -> new instead of blinking). Hidden for none.
+- (void)showPattern:(NSString*)pid
+               seed:(uint32_t)seed
+             points:(NSArray<NSColor*>*)points
+            onLayer:(XNTiledPatternLayer*)layer
+          keepStale:(BOOL)keepStale {
+  const BOOL dark = XNIsDarkAppearance(self.effectiveAppearance);
   const BOOL none = [pid isEqualToString:XNPatternNone];
-  if (!none && (![layer.patternID isEqualToString:pid] || ![layer.ink isEqual:ink])) {
-    layer.patternID = pid;
-    layer.ink = ink;
-    layer.contentsScale = self.window.backingScaleFactor ?: 2;
-    [layer setNeedsDisplay];
-    [layer displayIfNeeded];
-  } else if (none) {
+  const BOOL wasHidden = layer.hidden;
+  if (none) {
     layer.patternID = XNPatternNone;
+    layer.hidden = YES;
+    return;
   }
-  layer.hidden = none;
+  if (![XNSpaceGenerator usesGeneratorForStyle:pid seed:seed]) {
+    NSColor* ink = dark ? NSColor.whiteColor : NSColor.blackColor;
+    if (layer.generated) {
+      [layer removeAnimationForKey:@"xnPatternImage"];
+      layer.generated = NO;
+      layer.contents = nil;
+      layer.specKey = nil;
+      layer.imageSpecKey = nil;
+      layer.pendingKey = nil;
+      layer.patternID = XNPatternNone;
+      layer.frame = _patternHost.bounds;
+    }
+    if (![layer.patternID isEqualToString:pid] || ![layer.ink isEqual:ink]) {
+      layer.patternID = pid;
+      layer.ink = ink;
+      layer.contentsScale = self.window.backingScaleFactor ?: 2;
+      [layer setNeedsDisplay];
+      [layer displayIfNeeded];
+    }
+    layer.seed = seed;
+    layer.hidden = NO;
+    return;
+  }
+  NSString* key = [XNSpaceGenerator specKeyForStyle:pid seed:seed points:points dark:dark];
+  const BOOL sameStyle = layer.generated && [layer.patternID isEqualToString:pid];
+  if (!layer.generated) {
+    layer.generated = YES;
+    layer.contents = nil;
+    layer.imageSpecKey = nil;
+  }
+  if (!(keepStale && sameStyle && !wasHidden) && ![layer.imageSpecKey isEqualToString:key]) {
+    [layer removeAnimationForKey:@"xnPatternImage"];
+    layer.contents = nil;
+    layer.imageSpecKey = nil;
+  }
+  layer.patternID = pid;
+  layer.seed = seed;
+  layer.points = points ?: @[];
+  layer.dark = dark;
+  layer.specKey = key;
+  layer.hidden = NO;
+  [self loadPatternImageForLayer:layer];
+  [self layoutPatternLayer:layer];
 }
 
 // The partner layer carries the pattern that is not the current one.
@@ -904,13 +1195,35 @@ static void FadeLayer(CALayer* layer, NSString* key, float from, float to,
               patternID:(NSString*)pb
                 opacity:(CGFloat)ob
                progress:(CGFloat)p {
+  return [self blendFromPoints:fa
+                     patternID:pa
+                       opacity:oa
+                          seed:0
+                      toPoints:fb
+                     patternID:pb
+                       opacity:ob
+                          seed:0
+                      progress:p];
+}
+
+- (BOOL)blendFromPoints:(NSArray<NSColor*>*)fa
+              patternID:(NSString*)pa
+                opacity:(CGFloat)oa
+                   seed:(uint32_t)sa
+               toPoints:(NSArray<NSColor*>*)fb
+              patternID:(NSString*)pb
+                opacity:(CGFloat)ob
+                   seed:(uint32_t)sb
+               progress:(CGFloat)p {
   NSUInteger n = std::min<NSUInteger>(3, fa.count);
   NSString* ida = [XNSpacePattern isValidPatternID:pa ?: @""] ? pa : XNPatternNone;
   NSString* idb = [XNSpacePattern isValidPatternID:pb ?: @""] ? pb : XNPatternNone;
+  NSString* keyA = PatternIdentity(ida, sa);
+  NSString* keyB = PatternIdentity(idb, sb);
   // The colour structure must match; the patterns may differ (their layers
   // cross-fade by |progress| like the colours).
   if (self.hidden || n == 0 || n != std::min<NSUInteger>(3, fb.count) ||
-      n != _builtPointCount || ![ida isEqual:_builtPatternID]) {
+      n != _builtPointCount || ![keyA isEqual:PatternIdentity(_builtPatternID, _builtSeed)]) {
     return NO;
   }
   p = std::min<CGFloat>(1, std::max<CGFloat>(0, p));
@@ -925,13 +1238,13 @@ static void FadeLayer(CALayer* layer, NSString* key, float from, float to,
   [self setColorLayersForPoints:pts duration:0];
   [_patternLayer removeAnimationForKey:@"xnColor:opacity"];
   [_patternLayerB removeAnimationForKey:@"xnPattern"];
-  if ([ida isEqual:idb]) {
+  if ([keyA isEqual:keyB]) {
     _patternLayer.opacity = (oa + (ob - oa) * p) * kMaxPatternAlpha;
     [self clearPatternPartner];
   } else {
     // Old pattern out, new one in.
     _patternLayer.opacity = oa * (1 - p) * kMaxPatternAlpha;
-    [self showPattern:idb onLayer:_patternLayerB];
+    [self showPattern:idb seed:sb points:fb onLayer:_patternLayerB keepStale:NO];
     _patternLayerB.opacity = ob * p * kMaxPatternAlpha;
     _patternLayerB.hidden = _patternLayerB.hidden || p <= 0;
   }
@@ -942,25 +1255,34 @@ static void FadeLayer(CALayer* layer, NSString* key, float from, float to,
 // Same colour structure: interpolates the colours in place and moves the
 // pattern layers to the new pattern: same pattern, its strength; otherwise the
 // old pattern fades out on the partner layer while the new one fades in.
-- (void)interpolateToCurrentOver:(NSTimeInterval)d oldPattern:(NSString*)oldPattern {
+- (void)interpolateToCurrentOver:(NSTimeInterval)d
+                      oldPattern:(NSString*)oldPattern
+                         oldSeed:(uint32_t)oldSeed
+                       oldPoints:(NSArray<NSColor*>*)oldPoints {
   [self interpolateColorLayersOver:d];
   const float target = _patternOpacity * kMaxPatternAlpha;
   const float shown = OnScreenOpacity(_patternLayer);
-  if ([oldPattern isEqual:_patternID]) {
+  if ([PatternIdentity(oldPattern, oldSeed) isEqual:PatternIdentity(_patternID, _patternSeed)]) {
+    // Same picture (colours may differ: a generated one re-renders in place).
+    [self showPattern:_patternID
+                 seed:_patternSeed
+               points:_points
+              onLayer:_patternLayer
+            keepStale:YES];
     AnimateLayerValue(_patternLayer, @"opacity", @(target), d);
     return;
   }
   [_patternLayer removeAnimationForKey:@"xnColor:opacity"];
-  [self showPattern:oldPattern onLayer:_patternLayerB];
+  [self showPattern:oldPattern seed:oldSeed points:oldPoints onLayer:_patternLayerB keepStale:NO];
   FadeLayer(_patternLayerB, @"xnPattern", _patternLayerB.hidden ? 0 : shown, 0, d);
-  [self showPattern:_patternID onLayer:_patternLayer];
+  [self showPattern:_patternID seed:_patternSeed points:_points onLayer:_patternLayer keepStale:NO];
   FadeLayer(_patternLayer, @"xnColor:opacity", 0, target, d);
 }
 
 - (void)applyAnimated:(BOOL)animated {
   BOOL has = _points.count > 0;
-  NSString* key = [NSString stringWithFormat:@"%@|%@|%.3f|%d|%d", [self keyOfPoints],
-                                             _patternID, _patternOpacity,
+  NSString* key = [NSString stringWithFormat:@"%@|%@#%u|%.3f|%d|%d", [self keyOfPoints],
+                                             _patternID, _patternSeed, _patternOpacity,
                                              XNIsDarkAppearance(self.effectiveAppearance),
                                              (int)self.hidden];
   if ([key isEqualToString:_appliedKey]) {
@@ -969,6 +1291,8 @@ static void FadeLayer(CALayer* layer, NSString* key, float from, float to,
   const BOOL hadAny = _appliedKey != nil;
   const NSUInteger oldCount = _builtPointCount;
   NSString* oldPattern = _builtPatternID;
+  const uint32_t oldSeed = _builtSeed;
+  NSArray<NSColor*>* oldPoints = _builtPoints ?: @[];
   // On screen before this change (a fade-out in progress still shows it).
   const BOOL wasVisible = hadAny && !self.hidden && oldCount > 0;
   _appliedKey = key;
@@ -987,11 +1311,16 @@ static void FadeLayer(CALayer* layer, NSString* key, float from, float to,
     [self.layer removeAnimationForKey:kXNSpaceCrossfadeKey];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    [self interpolateToCurrentOver:d oldPattern:oldPattern];
+    [self interpolateToCurrentOver:d
+                        oldPattern:oldPattern
+                           oldSeed:oldSeed
+                         oldPoints:oldPoints];
     // A fade-out this interrupts comes back to full.
     FadeLayer(_fadeHost, kXNSpaceFadeKey, fadeWas, 1, d);
     [CATransaction commit];
     _builtPatternID = [_patternID copy];
+    _builtSeed = _patternSeed;
+    _builtPoints = [_points copy];
     return;
   }
   // Fading out to no background: the old one stays up and fades, then goes.
@@ -1017,6 +1346,8 @@ static void FadeLayer(CALayer* layer, NSString* key, float from, float to,
   }
   _builtPointCount = _points.count;
   _builtPatternID = [_patternID copy];
+  _builtSeed = _patternSeed;
+  _builtPoints = [_points copy];
   // Cross-fade old -> new when the colour structure changes (colour layers and
   // pattern together: a transition on the root layer blends the whole old
   // render into the new one, so nothing flashes). Not on the first set, not
@@ -1037,8 +1368,14 @@ static void FadeLayer(CALayer* layer, NSString* key, float from, float to,
   [self rebuildColorLayers];
   [self clearPatternPartner];
   [_patternLayer removeAnimationForKey:@"xnColor:opacity"];
-  _patternLayer.patternID = XNPatternNone;  // Forces the redraw below.
-  [self showPattern:has ? _patternID : XNPatternNone onLayer:_patternLayer];
+  if (!_patternLayer.generated) {
+    _patternLayer.patternID = XNPatternNone;  // Forces the redraw below.
+  }
+  [self showPattern:has ? _patternID : XNPatternNone
+               seed:_patternSeed
+             points:_points
+            onLayer:_patternLayer
+          keepStale:YES];
   _patternLayer.opacity = has ? _patternOpacity * kMaxPatternAlpha : 0;
   // Nothing before: the new background fades in from nothing.
   if (canAnimate && has && !wasVisible) {
@@ -1055,10 +1392,12 @@ static void FadeLayer(CALayer* layer, NSString* key, float from, float to,
   [self cancelBackgroundFade];
   _builtPointCount = 0;
   _builtPatternID = XNPatternNone;
+  _builtSeed = 0;
+  _builtPoints = @[];
   self.hidden = YES;
   [self rebuildColorLayers];
   [self clearPatternPartner];
-  [self showPattern:XNPatternNone onLayer:_patternLayer];
+  [self showPattern:XNPatternNone seed:0 points:@[] onLayer:_patternLayer keepStale:NO];
   _patternLayer.opacity = 0;
   [CATransaction commit];
 }

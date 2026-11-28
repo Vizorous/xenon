@@ -11,6 +11,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_generator.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
@@ -854,6 +855,8 @@ constexpr NSInteger kMaxPoints = 3;
   NSButton* _addButton;
   NSButton* _removeButton;
   NSArray<NSButton*>* _patternButtons;
+  NSButton* _shuffleButton;
+  uint32_t _seed;
   NSSlider* _slider;
   NSSlider* _glassSlider;
   NSSlider* _blurSlider;
@@ -869,6 +872,7 @@ constexpr NSInteger kMaxPoints = 3;
   _patternID = [XNSpacePattern isValidPatternID:space.patternID]
                    ? [space.patternID copy]
                    : @"none";
+  _seed = space.backgroundSeed;
   _colorTouched = space.backgroundPoints.count > 0;
   CGFloat contentWidth = kPanelWidth - 2 * kPanelPad;
   CGFloat y = kPanelPad;
@@ -931,9 +935,23 @@ constexpr NSInteger kMaxPoints = 3;
   NSTextField* patternLabel = XNLabel(
       @"Pattern", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
       XNTheme.secondaryText);
-  patternLabel.frame = NSMakeRect(kPanelPad, y, contentWidth, 16);
+  patternLabel.frame = NSMakeRect(kPanelPad, y, contentWidth - 90, 16);
   [self addSubview:patternLabel];
-  y += 20;
+  _shuffleButton = [NSButton buttonWithTitle:@"Shuffle" target:self action:@selector(shuffle)];
+  _shuffleButton.image = [NSImage imageWithSystemSymbolName:@"shuffle"
+                                   accessibilityDescription:nil];
+  _shuffleButton.imagePosition = NSImageLeading;
+  _shuffleButton.bezelStyle = NSBezelStyleInline;
+  _shuffleButton.controlSize = NSControlSizeSmall;
+  _shuffleButton.font = [XNTheme fontOfSize:11 weight:NSFontWeightMedium];
+  [_shuffleButton sizeToFit];
+  NSRect sf = _shuffleButton.frame;
+  _shuffleButton.frame = NSMakeRect(kPanelPad + contentWidth - sf.size.width, y - 3,
+                                    sf.size.width, 20);
+  _shuffleButton.toolTip = @"New random pattern";
+  _shuffleButton.accessibilityLabel = @"Shuffle pattern";
+  [self addSubview:_shuffleButton];
+  y += 22;
 
   NSArray<NSString*>* ids = [XNSpacePattern allPatternIDs];
   NSMutableArray<NSButton*>* patternButtons = [NSMutableArray array];
@@ -961,7 +979,7 @@ constexpr NSInteger kMaxPoints = 3;
     [patternButtons addObject:b];
   }
   _patternButtons = patternButtons;
-  y += 3 * (kCellH + 8) + 4;
+  y += ((ids.count + 3) / 4) * (kCellH + 8) + 4;
 
   NSTextField* intensityLabel = XNLabel(
       @"Intensity", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
@@ -1025,6 +1043,8 @@ constexpr NSInteger kMaxPoints = 3;
 - (NSSlider*)blurSlider { return _blurSlider; }
 - (CGFloat)panelBlur { return _blurSlider.doubleValue; }
 - (NSString*)patternID { return _patternID; }
+- (uint32_t)seed { return _seed; }
+- (NSButton*)shuffleButton { return _shuffleButton; }
 - (CGFloat)patternOpacity { return _slider.doubleValue; }
 
 - (NSArray<NSColor*>*)points {
@@ -1064,6 +1084,7 @@ constexpr NSInteger kMaxPoints = 3;
     b.accessibilityValue = on ? @"selected" : @"";
   }
   _slider.enabled = ![_patternID isEqualToString:@"none"];
+  _shuffleButton.enabled = ![_patternID isEqualToString:@"none"];
 }
 
 - (void)viewDidChangeEffectiveAppearance {
@@ -1073,7 +1094,7 @@ constexpr NSInteger kMaxPoints = 3;
 
 - (void)notify {
   if (_onBackgroundChanged) {
-    _onBackgroundChanged(self.points, _patternID, _slider.doubleValue);
+    _onBackgroundChanged(self.points, _patternID, _slider.doubleValue, _seed);
   }
 }
 
@@ -1117,10 +1138,29 @@ constexpr NSInteger kMaxPoints = 3;
   if (index < 0 || index >= (NSInteger)ids.count) {
     return;
   }
+  // A Space still on its old tiled look (seed 0) gets a seed with a new
+  // style: from here on it is generated.
+  if (_seed == 0 && ![ids[index] isEqualToString:_patternID] &&
+      ![ids[index] isEqualToString:@"none"]) {
+    _seed = [XNSpaceGenerator newSeed];
+  }
   _patternID = ids[index];
   if (![_patternID isEqualToString:@"none"] && _slider.doubleValue < 0.05) {
     _slider.doubleValue = XNSliderDefaultValue;
   }
+  [self refreshControls];
+  [self notify];
+}
+
+- (void)shuffle {
+  if ([_patternID isEqualToString:@"none"]) {
+    return;
+  }
+  uint32_t next = [XNSpaceGenerator newSeed];
+  while (next == _seed) {
+    next = [XNSpaceGenerator newSeed];
+  }
+  _seed = next;
   [self refreshControls];
   [self notify];
 }

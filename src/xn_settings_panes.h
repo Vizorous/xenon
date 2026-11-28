@@ -39,6 +39,11 @@ NS_ASSUME_NONNULL_BEGIN
 @interface XNAppearancePane : XNSettingsPaneBase
 @property(nonatomic, readonly, nullable) NSPopUpButton* schemePopup;
 @property(nonatomic, readonly) NSArray<NSTextField*>* spaceNameFields;
+// Per Space (same order as the model): pattern style popup, intensity and
+// Shuffle (new seed for the generated pattern).
+@property(nonatomic, readonly) NSArray<NSPopUpButton*>* spaceStylePopups;
+@property(nonatomic, readonly) NSArray<NSSlider*>* spaceIntensitySliders;
+@property(nonatomic, readonly) NSArray<NSButton*>* spaceShuffleButtons;
 @property(nonatomic, readonly, nullable) NSButton* addSpaceButton;
 @end
 

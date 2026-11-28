@@ -992,6 +992,36 @@ and never the desktop or other apps behind the window. Standalone
 `TestGlassIgnoresBehindWindow` checks the structure and, with
 `XN_TEST_SCREEN`, that the sidebar / strip glass pixels stay the same while a
 colour window right behind turns red -> blue.
+Procedural patterns (I9, `xn_space_generator.{h,mm}`): a Space's pattern is
+one non-repeating image generated from (style, seed `XNSpace.backgroundSeed`,
+persisted as `bg_seed`, colour points, appearance) instead of a repeating
+tile. Every style is a function of the world point in points from the
+window's top-left at a fixed feature scale, so a bigger window reveals more of
+the same picture and a smaller one crops it. Styles: grain, noise (layered
+clouds + ridges), dots, grid, lines, waves (per-row wavelength / amplitude +
+noise drift), topography (contours of a seeded fractal field, per-pixel
+distance to the nearest level, index line every 5th), blobs (soft shapes per
+300 pt cell, one colour point each), hexagons, checker, zigzag, plus, stars
+(scattered per 46 pt cell). The old lattice styles keep their tile shapes,
+laid from the top-left with a seed offset and an alpha modulated by
+low-frequency noise. Ink = a deep shade (light) / light tint (dark) of the
+colour points, spread by low-frequency noise; strength is still the layer
+opacity (intensity x 0.34), so the I4 blend is unchanged (a pattern's
+identity is now id + seed). Own hash (lowbias32) + PCG32 + Perlin, no
+`rand()`. Renders on a serial background queue (QoS user-initiated) at the
+view size rounded up to 128 pt buckets and the backing scale; results come
+back as a run-loop block in common modes. Main-thread LRU cache (192 MB) per
+(style, seed, colours, appearance, bucket, scale); a cached image that covers
+the view shows at once (second window, Space switch back), a resize inside the
+bucket only crops, a larger one scales the cached image to cover and
+re-renders after 0.15 s. A new picture fades in (0.2 s, none under Reduce
+Motion); the same style keeps its old image until the new one is ready.
+Seed 0 (Spaces saved before I9, no `bg_seed`): the old tiled path, pixel for
+pixel, until Shuffle or another style assigns a seed; noise / blobs use a
+fixed default seed. Controls: Customize popover (style grid, Shuffle,
+intensity) and Settings > Appearance (per Space: style popup, intensity,
+Shuffle). Tests: standalone `TestProceduralBackgrounds`; Helium persist-1 /
+persist-2 check `bg_seed`.
 Tests (also `TestGlassBatch`):
 standalone `TestCustomizeSpaceColor` (asserts the glass is present, shown and
 uncovered; window captures through the window server include the glass),

@@ -66,6 +66,8 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic, copy) NSArray<NSString*>* backgroundHexes;
 @property(nonatomic, copy) NSString* patternID;
 @property(nonatomic) CGFloat patternOpacity;
+// "bg_seed": the generated pattern's seed; 0 (missing) = the old tiled look.
+@property(nonatomic) uint32_t backgroundSeed;
 @property(nonatomic) CGFloat glassLevel;      // 0...1, default 0.75.
 @property(nonatomic) CGFloat panelBlur;       // 0...1, default 0.75.
 @property(nonatomic) BOOL pinnedCollapsed;

@@ -2,8 +2,10 @@
 // Use of this source code is governed by a BSD-style license.
 //
 // Per-space window background: a flat colour, a 2-point diagonal gradient or a
-// 3-point mesh-like blend, with an optional tileable pattern drawn natively
-// with CoreGraphics on top. No assets.
+// 3-point mesh-like blend, with an optional pattern on top. The pattern is one
+// non-repeating image per Space generated from the Space's seed
+// (xn_space_generator.h); Spaces saved before I9 (seed 0) keep their old
+// tileable pattern drawn natively with CoreGraphics. No assets.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_SPACE_PATTERN_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_XN_SPACE_PATTERN_H_
@@ -16,11 +18,13 @@ NS_ASSUME_NONNULL_BEGIN
 // Pattern ids.
 extern NSString* const XNPatternNone;
 extern NSString* const XNPatternGrain;
+extern NSString* const XNPatternNoise;  // Generated only (I9).
 extern NSString* const XNPatternDots;
 extern NSString* const XNPatternGrid;
 extern NSString* const XNPatternLines;
 extern NSString* const XNPatternWaves;
 extern NSString* const XNPatternTopography;
+extern NSString* const XNPatternBlobs;  // Generated only (I9).
 extern NSString* const XNPatternHexagons;
 extern NSString* const XNPatternChecker;
 extern NSString* const XNPatternZigzag;
@@ -32,9 +36,10 @@ extern NSString* const XNPatternStars;
 + (NSArray<NSString*>*)allPatternIDs;
 + (BOOL)isValidPatternID:(NSString*)patternID;
 + (NSString*)displayNameForPattern:(NSString*)patternID;
-// Preview of |patternID| over a neutral tile, |size| in points.
+// Preview of |patternID| over a neutral tile, |size| in points: the
+// generated style (fixed seed), what a pick or a Shuffle shows.
 + (NSImage*)thumbnailForPattern:(NSString*)patternID size:(NSSize)size;
-// Tile size in points (0 for none).
+// Legacy tile size in points (0 for none and generated-only styles).
 + (CGSize)tileSizeForPattern:(NSString*)patternID;
 // Tile image (cached per id / ink / scale) for tests and thumbnails.
 + (nullable CGImageRef)tileImageForPattern:(NSString*)patternID
@@ -59,6 +64,8 @@ static const NSTimeInterval kXNSpaceCrossfadeDuration = 0.25;
 @property(nonatomic, copy) NSString* patternID;
 // 0...1: pattern strength.
 @property(nonatomic) CGFloat patternOpacity;
+// The Space's pattern seed (0 = legacy tile for styles that had one).
+@property(nonatomic, readonly) uint32_t patternSeed;
 // 0...1: Liquid Glass strength, shapes -glassTintColor. Default 0.5.
 @property(nonatomic) CGFloat glassLevel;
 // 0...1 (default 1): multiplies the pattern layers' strength; the swipe
@@ -73,6 +80,16 @@ static const NSTimeInterval kXNSpaceCrossfadeDuration = 0.25;
 - (void)setPoints:(NSArray<NSColor*>*)points
         patternID:(NSString*)patternID
    patternOpacity:(CGFloat)opacity
+         animated:(BOOL)animated;
+// Same with the Space's seed (the call above keeps seed 0). A generated
+// pattern renders off the main thread at the view's size bucket (cached);
+// until it is ready the previous image stays (same style) or nothing shows,
+// then it fades in. Resizing crops / reveals the cached image (top-left
+// anchored) and only re-renders, debounced, when it no longer covers.
+- (void)setPoints:(NSArray<NSColor*>*)points
+        patternID:(NSString*)patternID
+   patternOpacity:(CGFloat)opacity
+             seed:(uint32_t)seed
          animated:(BOOL)animated;
 // Space-swipe blend: shows lerp(from, to, progress) in place, no animation
 // (the caller drives |progress| 0...1 every frame): colours lerp, patterns
@@ -89,6 +106,17 @@ static const NSTimeInterval kXNSpaceCrossfadeDuration = 0.25;
               patternID:(NSString*)toPattern
                 opacity:(CGFloat)toOpacity
                progress:(CGFloat)progress;
+// Same with seeds: a pattern is identified by (id, seed); two different ones
+// cross-fade.
+- (BOOL)blendFromPoints:(NSArray<NSColor*>*)fromPoints
+              patternID:(NSString*)fromPattern
+                opacity:(CGFloat)fromOpacity
+                   seed:(uint32_t)fromSeed
+               toPoints:(NSArray<NSColor*>*)toPoints
+              patternID:(NSString*)toPattern
+                opacity:(CGFloat)toOpacity
+                   seed:(uint32_t)toSeed
+               progress:(CGFloat)progress;
 // The glass tint for |points| at |level| (what -glassTintColor returns for a
 // view showing them), without needing a view.
 + (nullable NSColor*)glassTintForPoints:(NSArray<NSColor*>*)points
@@ -104,6 +132,13 @@ static const NSTimeInterval kXNSpaceCrossfadeDuration = 0.25;
 - (CGFloat)effectivePatternAlphaForPattern:(NSString*)patternID;
 // Tests: the cross-fade partner pattern layer.
 @property(nonatomic, readonly) CALayer* patternLayerB;
+// Tests: YES when the primary pattern layer shows a generated image; its
+// image (nil while rendering / legacy) and that image's size in points.
+@property(nonatomic, readonly) BOOL patternIsGenerated;
+@property(nonatomic, readonly, nullable) CGImageRef generatedPatternImage;
+@property(nonatomic, readonly) CGSize generatedPatternImageSize;
+// Tests: re-renders requested by resizes (after the debounce).
+@property(nonatomic, readonly) NSUInteger resizeRenderCount;
 // The background's average colour (washed like the background, per
 // appearance), faint: lightly tints the sidebar / strip Liquid Glass while
 // the space has a background. Nil without one. Same object until points

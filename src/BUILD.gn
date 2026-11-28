@@ -77,6 +77,8 @@ if (is_mac) {
       "xn_shortcuts.mm",
       "xn_sidebar_view.h",
       "xn_sidebar_view.mm",
+      "xn_space_generator.h",
+      "xn_space_generator.mm",
       "xn_space_pattern.h",
       "xn_space_pattern.mm",
       "xn_theme.h",

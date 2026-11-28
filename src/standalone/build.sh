@@ -16,6 +16,7 @@ mkdir -p "$OUT/obj" "$APP/Contents/MacOS"
 SOURCES=(
   "$XENON"/xn_theme.mm
   "$XENON"/xn_space_pattern.mm
+  "$XENON"/xn_space_generator.mm
   "$XENON"/xn_views.mm
   "$XENON"/xn_controls.mm
   "$XENON"/xn_pathfinder.mm

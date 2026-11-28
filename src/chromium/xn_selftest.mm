@@ -3296,10 +3296,12 @@ void RunPersist1() {
                                 XNColorFromHexString(@"#4DCB80") ]
                    patternID:@"waves"
               patternOpacity:0.6
+                        seed:13579
                     forSpace:model.currentSpace];
   Check(model.currentSpace.backgroundPoints.count == 3 &&
-            [model.currentSpace.patternID isEqualToString:@"waves"],
-        @"Work space background set (3 points + waves)");
+            [model.currentSpace.patternID isEqualToString:@"waves"] &&
+            model.currentSpace.backgroundSeed == 13579,
+        @"Work space background set (3 points + waves, bg_seed 13579)");
   [model navigateActiveTabTo:PageURL(@"W1", @"mistyrose")];
   WaitFor(^{ return ActiveTitle(strip) == "W1"; }, 10);
   Spin(0.2);
@@ -3463,12 +3465,14 @@ void RunPersist2() {
   Check(work.backgroundPoints.count == 3 &&
             [XNHexStringForColor(work.backgroundPoints[1]) isEqualToString:@"#4F8CF2"] &&
             [work.patternID isEqualToString:@"waves"] &&
-            fabs(work.patternOpacity - 0.6) < 0.001 &&
+            fabs(work.patternOpacity - 0.6) < 0.001 && work.backgroundSeed == 13579 &&
+            home.backgroundSeed == 0 &&
             home.backgroundPoints.count == 0 && [home.patternID isEqualToString:@"none"],
-        [NSString stringWithFormat:@"space backgrounds persisted (Home %lu, Work %lu %@)",
+        [NSString stringWithFormat:@"space backgrounds persisted incl. bg_seed (Home %lu, "
+                                   @"Work %lu %@ seed %u)",
                                    (unsigned long)home.backgroundPoints.count,
                                    (unsigned long)work.backgroundPoints.count,
-                                   work.patternID]);
+                                   work.patternID, work.backgroundSeed]);
   std::string fav = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
       kFaviconSwitch);
   NSString* homeSaved = SavedSummary(home);

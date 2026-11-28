@@ -101,8 +101,8 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 // Content of the Customize Space popover: name, emoji, colour disc with up to
-// 3 gradient points, pattern grid and intensity. Background edits are
-// reported live through |onBackgroundChanged|.
+// 3 gradient points, pattern (style) grid, Shuffle and intensity. Background
+// edits are reported live through |onBackgroundChanged|.
 @interface XNCustomizeSpacePanel : NSView
 - (instancetype)initWithSpace:(XNSpace*)space;
 @property(nonatomic, readonly) NSTextField* nameField;
@@ -111,15 +111,20 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSArray<NSButton*>* pointButtons;  // Per point.
 @property(nonatomic, readonly) NSButton* addPointButton;
 @property(nonatomic, readonly) NSButton* removePointButton;
-@property(nonatomic, readonly) NSArray<NSButton*>* patternButtons;  // 12.
+@property(nonatomic, readonly) NSArray<NSButton*>* patternButtons;  // 14.
+// New seed for the generated pattern (disabled for "none").
+@property(nonatomic, readonly) NSButton* shuffleButton;
 @property(nonatomic, readonly) NSSlider* intensitySlider;
 @property(nonatomic, readonly) NSString* resolvedEmoji;
 // Current background choice. Empty points until a colour is first touched.
 @property(nonatomic, readonly) NSArray<NSColor*>* points;
 @property(nonatomic, readonly) NSString* patternID;
 @property(nonatomic, readonly) CGFloat patternOpacity;
+// The pattern seed: the Space's, a new one after Shuffle, and a new one when
+// a legacy (seed 0) Space picks another style.
+@property(nonatomic, readonly) uint32_t seed;
 @property(nonatomic, copy, nullable) void (^onBackgroundChanged)(
-    NSArray<NSColor*>* points, NSString* patternID, CGFloat opacity);
+    NSArray<NSColor*>* points, NSString* patternID, CGFloat opacity, uint32_t seed);
 // "Glass" slider (0...1, Clear to Regular) and "Blur" slider (0...1, panel
 // backdrop blur); both reported live through |onLookChanged|.
 @property(nonatomic, readonly) NSSlider* glassSlider;
@@ -131,6 +136,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Esc / Return in the name field: close the popover (edits are kept).
 @property(nonatomic, copy, nullable) void (^onDismiss)(void);
 - (void)selectPatternAtIndex:(NSInteger)index;
+- (void)shuffle;
 - (void)addPoint;
 - (void)removeActivePoint;
 @end

@@ -972,6 +972,7 @@ base::DictValue SpaceToDict(XNStoredSpace* space) {
     d.Set("bg_points", std::move(points));
     d.Set("bg_pattern", Str(space.patternID));
     d.Set("bg_pattern_opacity", static_cast<double>(space.patternOpacity));
+    d.Set("bg_seed", static_cast<int>(space.backgroundSeed));
   }
   d.Set("glass_level", static_cast<double>(space.glassLevel));
   d.Set("panel_blur", static_cast<double>(space.panelBlur));
@@ -1010,6 +1011,9 @@ XNStoredSpace* SpaceFromDict(const base::DictValue& d) {
   space.patternID = XNCleanPatternID(NS(d.FindString("bg_pattern")));
   space.patternOpacity =
       XNCleanPatternOpacity(d.FindDouble("bg_pattern_opacity").value_or(0.75));
+  // Saved before I9 (no "bg_seed"): seed 0 keeps the old tiled pattern until
+  // the owner shuffles or picks another style.
+  space.backgroundSeed = XNCleanBackgroundSeed(d.FindInt("bg_seed").value_or(0));
   space.glassLevel = XNCleanGlassLevel(d.FindDouble("glass_level").value_or(0.75));
   // "panel_blur", not the retired "bg_blur" (which blurred the background
   // itself and stays ignored).

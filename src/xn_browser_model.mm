@@ -162,6 +162,56 @@ CGFloat XNCleanPatternOpacity(CGFloat opacity) {
   return std::min<CGFloat>(1, std::max<CGFloat>(0, opacity));
 }
 
+uint32_t XNCleanBackgroundSeed(long long seed) {
+  return seed > 0 && seed <= 0x7fffffffLL ? static_cast<uint32_t>(seed) : 0;
+}
+
+NSDictionary<NSString*, id>* XNSpaceLookDictionary(XNSpace* space) {
+  NSMutableDictionary<NSString*, id>* d = [NSMutableDictionary dictionary];
+  if (space.backgroundPoints.count) {
+    NSMutableArray<NSString*>* hexes = [NSMutableArray array];
+    for (NSColor* c in space.backgroundPoints) {
+      [hexes addObject:XNHexStringForColor(c)];
+    }
+    d[@"bg_points"] = hexes;
+    d[@"bg_pattern"] = space.patternID ?: @"none";
+    d[@"bg_pattern_opacity"] = @(space.patternOpacity);
+    d[@"bg_seed"] = @(space.backgroundSeed);
+  }
+  d[@"glass_level"] = @(space.glassLevel);
+  d[@"panel_blur"] = @(space.panelBlur);
+  return d;
+}
+
+void XNApplySpaceLookDictionary(XNSpace* space, NSDictionary<NSString*, id>* d) {
+  NSMutableArray<NSColor*>* points = [NSMutableArray array];
+  id list = d[@"bg_points"];
+  if ([list isKindOfClass:NSArray.class]) {
+    for (id hex in list) {
+      NSColor* c = [hex isKindOfClass:NSString.class] ? XNColorFromHexString(hex) : nil;
+      if (c) {
+        [points addObject:c];
+      }
+    }
+  }
+  space.backgroundPoints = XNCleanBackgroundPoints(points);
+  id pattern = d[@"bg_pattern"];
+  space.patternID = XNCleanPatternID([pattern isKindOfClass:NSString.class] ? pattern : nil);
+  id opacity = d[@"bg_pattern_opacity"];
+  space.patternOpacity = XNCleanPatternOpacity(
+      [opacity isKindOfClass:NSNumber.class] ? [opacity doubleValue] : 0.75);
+  // No "bg_seed": saved before seeds; 0 keeps the old tiled look.
+  id seed = d[@"bg_seed"];
+  space.backgroundSeed =
+      XNCleanBackgroundSeed([seed isKindOfClass:NSNumber.class] ? [seed longLongValue] : 0);
+  id glass = d[@"glass_level"];
+  space.glassLevel =
+      XNCleanGlassLevel([glass isKindOfClass:NSNumber.class] ? [glass doubleValue] : 0.75);
+  id blur = d[@"panel_blur"];
+  space.panelBlur =
+      XNCleanPanelBlur([blur isKindOfClass:NSNumber.class] ? [blur doubleValue] : 0.75);
+}
+
 CGFloat XNCleanGlassLevel(CGFloat level) {
   return std::min<CGFloat>(1, std::max<CGFloat>(0, level));
 }
@@ -877,12 +927,25 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
                   patternID:(NSString*)patternID
              patternOpacity:(CGFloat)opacity
                    forSpace:(XNSpace*)space {
+  [self setBackgroundPoints:points
+                  patternID:patternID
+             patternOpacity:opacity
+                       seed:space.backgroundSeed
+                   forSpace:space];
+}
+
+- (void)setBackgroundPoints:(NSArray<NSColor*>*)points
+                  patternID:(NSString*)patternID
+             patternOpacity:(CGFloat)opacity
+                       seed:(uint32_t)seed
+                   forSpace:(XNSpace*)space {
   if (![_spaces containsObject:space] || _privateWindow) {
     return;
   }
   space.backgroundPoints = XNCleanBackgroundPoints(points);
   space.patternID = XNCleanPatternID(patternID);
   space.patternOpacity = XNCleanPatternOpacity(opacity);
+  space.backgroundSeed = XNCleanBackgroundSeed(seed);
   [self notify];
 }
 

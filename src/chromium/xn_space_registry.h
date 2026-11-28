@@ -9,7 +9,7 @@
 //
 //   {"version": 1, "next_id": N,
 //    "spaces": [{"id", "name", "emoji", "profile", "bg_points",
-//                "bg_pattern", "bg_pattern_opacity", "glass_level",
+//                "bg_pattern", "bg_pattern_opacity", "bg_seed", "glass_level",
 //                "panel_blur", "pinned_collapsed"}, ...],
 //    "profiles": {"<profile dir>": {"name", "emoji"}, ...}}
 //

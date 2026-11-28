@@ -8,6 +8,8 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_support.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_generator.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 using namespace xnsettings;
@@ -188,6 +190,9 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 @implementation XNAppearancePane {
   NSPopUpButton* _scheme;
   NSMutableArray<NSTextField*>* _nameFields;
+  NSMutableArray<NSPopUpButton*>* _stylePopups;
+  NSMutableArray<NSSlider*>* _intensitySliders;
+  NSMutableArray<NSButton*>* _shuffleButtons;
   NSButton* _addSpace;
 }
 
@@ -197,6 +202,9 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 
 - (NSPopUpButton*)schemePopup { return _scheme; }
 - (NSArray<NSTextField*>*)spaceNameFields { return _nameFields ?: @[]; }
+- (NSArray<NSPopUpButton*>*)spaceStylePopups { return _stylePopups ?: @[]; }
+- (NSArray<NSSlider*>*)spaceIntensitySliders { return _intensitySliders ?: @[]; }
+- (NSArray<NSButton*>*)spaceShuffleButtons { return _shuffleButtons ?: @[]; }
 - (NSButton*)addSpaceButton { return _addSpace; }
 
 - (NSView*)buildView {
@@ -207,7 +215,8 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   _scheme.accessibilityLabel = @"Appearance";
   NSView* schemeRow = FormRow(@"Appearance", _scheme);
   NSTextField* look = Note(@"Each space has its own background, pattern, glass level and blur. "
-                           @"Use Customize Space in the sidebar to change them.");
+                           @"Use Customize Space in the sidebar to change them. Patterns are "
+                           @"generated per space; Shuffle draws a new one.");
 
   NSMutableArray* views = [NSMutableArray arrayWithArray:@[ schemeRow, look ]];
   NSMutableArray* wide = [NSMutableArray arrayWithObject:schemeRow];
@@ -216,6 +225,14 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   [views addObject:spacesTitle];
 
   _nameFields = [NSMutableArray array];
+  _stylePopups = [NSMutableArray array];
+  _intensitySliders = [NSMutableArray array];
+  _shuffleButtons = [NSMutableArray array];
+  NSArray<NSString*>* styleIDs = [XNSpacePattern allPatternIDs];
+  NSMutableArray<NSString*>* styleNames = [NSMutableArray array];
+  for (NSString* sid in styleIDs) {
+    [styleNames addObject:[XNSpacePattern displayNameForPattern:sid]];
+  }
   NSMutableArray<NSView*>* rows = [NSMutableArray array];
   NSInteger index = 0;
   for (XNSpace* space in model.spaces) {
@@ -229,9 +246,36 @@ constexpr NSInteger kMaxInlineSpaces = 6;
     name.target = self;
     name.action = @selector(spaceNameChanged:);
     name.accessibilityLabel = [NSString stringWithFormat:@"Name of space %@", space.name];
-    [name.widthAnchor constraintGreaterThanOrEqualToConstant:200].active = YES;
+    [name.widthAnchor constraintGreaterThanOrEqualToConstant:140].active = YES;
     [_nameFields addObject:name];
-    [rows addObject:HRow(@[ emoji, name ], 10)];
+    NSUInteger styleIndex = [styleIDs indexOfObject:space.patternID ?: @"none"];
+    NSPopUpButton* style =
+        XNCreateCombobox(styleNames, styleIndex == NSNotFound ? 0 : (NSInteger)styleIndex);
+    style.tag = name.tag;
+    style.target = self;
+    style.action = @selector(spaceStyleChanged:);
+    style.accessibilityLabel = [NSString stringWithFormat:@"Pattern of space %@", space.name];
+    [_stylePopups addObject:style];
+    NSSlider* intensity = XNCreateSlider(space.patternOpacity);
+    intensity.tag = name.tag;
+    intensity.target = self;
+    intensity.action = @selector(spaceIntensityChanged:);
+    intensity.enabled = ![space.patternID isEqualToString:@"none"];
+    intensity.accessibilityLabel =
+        [NSString stringWithFormat:@"Pattern intensity of space %@", space.name];
+    [intensity.widthAnchor constraintEqualToConstant:80].active = YES;
+    [_intensitySliders addObject:intensity];
+    NSButton* shuffle = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"shuffle"
+                                                         accessibilityDescription:@"Shuffle"]
+                                           target:self
+                                           action:@selector(spaceShuffle:)];
+    shuffle.tag = name.tag;
+    shuffle.bezelStyle = NSBezelStyleInline;
+    shuffle.enabled = ![space.patternID isEqualToString:@"none"];
+    shuffle.toolTip = @"New random pattern";
+    shuffle.accessibilityLabel = [NSString stringWithFormat:@"Shuffle pattern of space %@", space.name];
+    [_shuffleButtons addObject:shuffle];
+    [rows addObject:HRow(@[ emoji, name, style, intensity, shuffle ], 10)];
   }
   if (rows.count > (NSUInteger)kMaxInlineSpaces) {
     NSStackView* list = VStack(rows, 8);
@@ -279,6 +323,70 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 
 - (void)addSpace:(id)sender {
   [self.model addSpaceNamed:@"New Space"];
+}
+
+- (nullable XNSpace*)spaceForTag:(NSInteger)tag {
+  NSArray<XNSpace*>* spaces = self.model.spaces;
+  return tag >= 0 && tag < (NSInteger)spaces.count ? spaces[(NSUInteger)tag] : nil;
+}
+
+- (void)setSpace:(XNSpace*)space
+         pattern:(NSString*)pattern
+         opacity:(CGFloat)opacity
+            seed:(uint32_t)seed {
+  [self.model setBackgroundPoints:space.backgroundPoints
+                        patternID:pattern
+                   patternOpacity:opacity
+                             seed:seed
+                         forSpace:space];
+}
+
+// Same rules as the Customize popover: a Space on its old tiled look (seed 0)
+// gets a seed with another style.
+- (void)spaceStyleChanged:(NSPopUpButton*)sender {
+  XNSpace* space = [self spaceForTag:sender.tag];
+  NSArray<NSString*>* ids = [XNSpacePattern allPatternIDs];
+  NSInteger i = sender.indexOfSelectedItem;
+  if (!space || i < 0 || i >= (NSInteger)ids.count) {
+    return;
+  }
+  NSString* pattern = ids[(NSUInteger)i];
+  uint32_t seed = space.backgroundSeed;
+  if (seed == 0 && ![pattern isEqualToString:space.patternID] &&
+      ![pattern isEqualToString:@"none"]) {
+    seed = [XNSpaceGenerator newSeed];
+  }
+  CGFloat opacity = space.patternOpacity;
+  if (![pattern isEqualToString:@"none"] && opacity < 0.05) {
+    opacity = XNSliderDefaultValue;
+  }
+  [self setSpace:space pattern:pattern opacity:opacity seed:seed];
+  if ((NSUInteger)sender.tag < _shuffleButtons.count) {
+    _shuffleButtons[(NSUInteger)sender.tag].enabled = ![pattern isEqualToString:@"none"];
+    _intensitySliders[(NSUInteger)sender.tag].enabled = ![pattern isEqualToString:@"none"];
+  }
+}
+
+- (void)spaceIntensityChanged:(NSSlider*)sender {
+  XNSpace* space = [self spaceForTag:sender.tag];
+  if (space) {
+    [self setSpace:space
+           pattern:space.patternID
+           opacity:sender.doubleValue
+              seed:space.backgroundSeed];
+  }
+}
+
+- (void)spaceShuffle:(NSButton*)sender {
+  XNSpace* space = [self spaceForTag:sender.tag];
+  if (!space || [space.patternID isEqualToString:@"none"]) {
+    return;
+  }
+  uint32_t seed = [XNSpaceGenerator newSeed];
+  while (seed == space.backgroundSeed) {
+    seed = [XNSpaceGenerator newSeed];
+  }
+  [self setSpace:space pattern:space.patternID opacity:space.patternOpacity seed:seed];
 }
 
 @end

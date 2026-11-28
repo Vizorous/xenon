@@ -185,6 +185,10 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 @property(nonatomic, copy) NSArray<NSColor*>* backgroundPoints;
 @property(nonatomic, copy) NSString* patternID;
 @property(nonatomic) CGFloat patternOpacity;
+// The pattern's seed (persisted as `bg_seed`): the generated picture
+// (xn_space_generator.h). 0 = saved before seeds existed: the old tiled look
+// until Shuffle or another style assigns one. 1...0x7fffffff otherwise.
+@property(nonatomic) uint32_t backgroundSeed;
 // 0...1: Liquid Glass strength on the sidebar / strip, Clear (0) to Regular
 // (1), default 0.75. Set through -setGlassLevel:panelBlur:forSpace:.
 @property(nonatomic) CGFloat glassLevel;
@@ -222,6 +226,15 @@ NSString* XNSpaceColorNameForIndex(NSInteger index);
 NSArray<NSColor*>* XNCleanBackgroundPoints(NSArray<NSColor*>* points);
 NSString* XNCleanPatternID(NSString* _Nullable patternID);
 CGFloat XNCleanPatternOpacity(CGFloat opacity);
+// 0...0x7fffffff (anything else 0, the legacy look).
+uint32_t XNCleanBackgroundSeed(long long seed);
+// A Space's look as stored (the keys of the Chromium registry / profile
+// state: "bg_points" ["#RRGGBB"...], "bg_pattern", "bg_pattern_opacity",
+// "bg_seed", "glass_level", "panel_blur"), for the standalone store and
+// tests. Applying a dictionary without "bg_seed" sets seed 0 (migration: the
+// old tiled look stays).
+NSDictionary<NSString*, id>* XNSpaceLookDictionary(XNSpace* space);
+void XNApplySpaceLookDictionary(XNSpace* space, NSDictionary<NSString*, id>* dict);
 CGFloat XNCleanGlassLevel(CGFloat level);     // Clamped to 0...1.
 CGFloat XNCleanPanelBlur(CGFloat blur);       // Clamped to 0...1.
 
@@ -405,6 +418,12 @@ NSColor* XNFaviconColorForURL(NSString* url);
 - (void)setBackgroundPoints:(NSArray<NSColor*>*)points
                   patternID:(NSString*)patternID
              patternOpacity:(CGFloat)opacity
+                   forSpace:(XNSpace*)space;
+// Same with the pattern seed (the call above keeps the Space's seed).
+- (void)setBackgroundPoints:(NSArray<NSColor*>*)points
+                  patternID:(NSString*)patternID
+             patternOpacity:(CGFloat)opacity
+                       seed:(uint32_t)seed
                    forSpace:(XNSpace*)space;
 // Sets |space|'s Liquid Glass strength and panel backdrop blur (each clamped
 // to 0...1). Persisted by Chromium; posts XNBrowserModelDidChangeNotification.

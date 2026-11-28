@@ -195,6 +195,7 @@ void NameProfile(const base::FilePath& path, NSString* name) {
     space.backgroundHexes = own.backgroundHexes;
     space.patternID = own.patternID;
     space.patternOpacity = own.patternOpacity;
+    space.backgroundSeed = own.backgroundSeed;
     space.glassLevel = own.glassLevel;
     space.panelBlur = own.panelBlur;
     space.pinnedCollapsed = own.pinnedCollapsed;

@@ -32,6 +32,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_shortcuts.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_generator.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
@@ -2739,6 +2740,427 @@ static CGFloat EffPattern(XNBrowserWindowController* c, NSString* pid) {
 
 // Frame sampling of the pattern layer during a space swipe and a programmatic
 // switch: it blends with the colours, never cuts (I4).
+// --- I9: procedural, seeded backgrounds -------------------------------------
+
+// Premultiplied RGBA bytes of |image| (w x h, row 0 = top).
+static std::vector<uint8_t> PixelsOf(CGImageRef image) {
+  const size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  std::vector<uint8_t> px(w * h * 4);
+  CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate(px.data(), w, h, 8, w * 4, cs,
+                                           (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+  CGColorSpaceRelease(cs);
+  CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+  CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
+  CGContextRelease(ctx);
+  return px;
+}
+
+static uint64_t HashPixels(const std::vector<uint8_t>& px) {
+  uint64_t h = 1469598103934665603ULL;
+  for (uint8_t b : px) {
+    h = (h ^ b) * 1099511628211ULL;
+  }
+  return h;
+}
+
+static uint64_t HashImage(CGImageRef image) {
+  return image ? HashPixels(PixelsOf(image)) : 0;
+}
+
+// Normalised autocorrelation of the alpha channel at a horizontal and a
+// vertical shift of |period| pixels (the mean of both).
+static double AlphaAutocorrelation(CGImageRef image, size_t period) {
+  const size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  std::vector<uint8_t> px = PixelsOf(image);
+  double mean = 0;
+  for (size_t i = 0; i < w * h; ++i) mean += px[i * 4 + 3];
+  mean /= (double)(w * h);
+  auto a = [&](size_t x, size_t y) { return (double)px[(y * w + x) * 4 + 3] - mean; };
+  double var = 0, cx = 0, cy = 0;
+  for (size_t y = 0; y + period < h; ++y) {
+    for (size_t x = 0; x + period < w; ++x) {
+      const double v = a(x, y);
+      var += v * v;
+      cx += v * a(x + period, y);
+      cy += v * a(x, y + period);
+    }
+  }
+  return var > 0 ? (cx + cy) / (2 * var) : 1;
+}
+
+// The pre-I9 tiled render of |pid| (what XNTiledPatternLayer draws), 1x.
+static CGImageRef CreateLegacyTiled(NSString* pid, size_t w, size_t h) CF_RETURNS_RETAINED {
+  CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate(nullptr, w, h, 8, 0, cs,
+                                           (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+  CGColorSpaceRelease(cs);
+  CGImageRef tile = [XNSpacePattern tileImageForPattern:pid ink:NSColor.blackColor scale:1];
+  CGSize ts = [XNSpacePattern tileSizeForPattern:pid];
+  CGContextTranslateCTM(ctx, 0, fmod((double)h, ts.height));
+  CGContextDrawTiledImage(ctx, CGRectMake(0, 0, ts.width, ts.height), tile);
+  CGImageRef out = CGBitmapContextCreateImage(ctx);
+  CGContextRelease(ctx);
+  return out;
+}
+
+void TestProceduralBackgrounds(void) {
+  Note(@"scenario: I9 procedural, seeded Space backgrounds");
+  NSArray<NSColor*>* pts = @[ TC(0.95, 0.35, 0.45), TC(0.3, 0.45, 0.95), TC(0.3, 0.8, 0.5) ];
+  NSArray<NSString*>* styles = [[XNSpacePattern allPatternIDs]
+      filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != 'none'"]];
+  Check(styles.count == 13 && [styles containsObject:XNPatternNoise] &&
+            [styles containsObject:XNPatternBlobs] && ![XNSpaceGenerator styleHasLegacyTile:XNPatternNoise] &&
+            [XNSpaceGenerator styleHasLegacyTile:XNPatternTopography],
+        @"styles: 13 incl. noise + blobs (generated only); old ones keep a legacy tile");
+
+  // Determinism and seed sensitivity, every style.
+  const CGSize small = CGSizeMake(320, 200);
+  for (NSString* style in styles) {
+    CGImageRef a = [XNSpaceGenerator createImageForStyle:style seed:424242 points:pts dark:NO
+                                                     size:small scale:2];
+    CGImageRef b = [XNSpaceGenerator createImageForStyle:style seed:424242 points:pts dark:NO
+                                                     size:small scale:2];
+    CGImageRef c = [XNSpaceGenerator createImageForStyle:style seed:777 points:pts dark:NO
+                                                     size:small scale:2];
+    const uint64_t ha = HashImage(a), hb = HashImage(b), hc = HashImage(c);
+    double differing = 0;
+    if (a && c) {
+      std::vector<uint8_t> pa = PixelsOf(a), pc = PixelsOf(c);
+      // Of the inked pixels (either image), how many differ.
+      size_t n = 0, inked = 0;
+      for (size_t i = 0; i < pa.size(); i += 4) {
+        if (pa[i + 3] > 8 || pc[i + 3] > 8) {
+          ++inked;
+          n += std::abs((int)pa[i + 3] - (int)pc[i + 3]) > 8;
+        }
+      }
+      differing = inked ? (double)n / (double)inked : 0;
+    }
+    Check(a && CGImageGetWidth(a) == 640 && CGImageGetHeight(a) == 400 && ha == hb,
+          [NSString stringWithFormat:@"%@: same seed -> identical pixels (hash %016llx)", style,
+                                     (unsigned long long)ha]);
+    Check(ha != hc && differing > 0.3,
+          [NSString stringWithFormat:@"%@: another seed -> another image (%.1f%% of pixels differ)",
+                                     style, differing * 100]);
+    if (a) {
+      // For review: the style over a washed background colour.
+      NSImage* sheet = [NSImage imageWithSize:NSMakeSize(320, 200) flipped:NO
+                               drawingHandler:^BOOL(NSRect r) {
+        [[NSColor colorWithSRGBRed:0.86 green:0.84 blue:0.92 alpha:1] setFill];
+        NSRectFill(r);
+        CGContextRef g = NSGraphicsContext.currentContext.CGContext;
+        CGContextSetAlpha(g, 0.6 * 0.34 / 0.34 * 0.55);
+        CGContextDrawImage(g, NSRectToCGRect(r), a);
+        return YES;
+      }];
+      CGImageRef out = [sheet CGImageForProposedRect:nil context:nil hints:nil];
+      if (out) {
+        WritePNG(out, [gOutDir stringByAppendingPathComponent:
+                                   [NSString stringWithFormat:@"pattern-%@.png", style]]);
+      }
+      CGImageRelease(a);
+    }
+    if (b) CGImageRelease(b);
+    if (c) CGImageRelease(c);
+  }
+  // Colours and appearance drive the ink.
+  {
+    CGImageRef light = [XNSpaceGenerator createImageForStyle:XNPatternBlobs seed:9 points:pts
+                                                         dark:NO size:small scale:1];
+    CGImageRef dark = [XNSpaceGenerator createImageForStyle:XNPatternBlobs seed:9 points:pts
+                                                        dark:YES size:small scale:1];
+    CGImageRef other = [XNSpaceGenerator createImageForStyle:XNPatternBlobs seed:9
+                                                       points:@[ TC(0.1, 0.9, 0.2) ]
+                                                         dark:NO size:small scale:1];
+    Check(HashImage(light) != HashImage(dark) && HashImage(light) != HashImage(other),
+          @"colour points and appearance change the picture");
+    CGImageRelease(light);
+    CGImageRelease(dark);
+    CGImageRelease(other);
+  }
+
+  // Stable across window sizes: the overlap of two sizes is the same picture
+  // (top-left anchored world coordinates), away from the right / bottom
+  // edge of the smaller one (interpolation clamps there).
+  for (NSString* style in styles) {
+    CGImageRef s1 = [XNSpaceGenerator createImageForStyle:style seed:31337 points:pts dark:NO
+                                                      size:CGSizeMake(384, 256) scale:2];
+    CGImageRef s2 = [XNSpaceGenerator createImageForStyle:style seed:31337 points:pts dark:NO
+                                                      size:CGSizeMake(640, 512) scale:2];
+    std::vector<uint8_t> p1 = PixelsOf(s1), p2 = PixelsOf(s2);
+    const size_t w1 = CGImageGetWidth(s1), w2 = CGImageGetWidth(s2);
+    const size_t cw = w1 - 32, ch = CGImageGetHeight(s1) - 32;
+    int maxDiff = 0;
+    double sum = 0;
+    for (size_t y = 0; y < ch; ++y) {
+      for (size_t x = 0; x < cw; ++x) {
+        for (int k = 0; k < 4; ++k) {
+          const int d = std::abs((int)p1[(y * w1 + x) * 4 + k] - (int)p2[(y * w2 + x) * 4 + k]);
+          maxDiff = std::max(maxDiff, d);
+          sum += d;
+        }
+      }
+    }
+    const double mean = sum / (double)(cw * ch * 4);
+    Check(maxDiff <= 3 && mean < 0.05,
+          [NSString stringWithFormat:@"%@: resize keeps the picture (overlap max diff %d, mean %.4f)",
+                                     style, maxDiff, mean]);
+    CGImageRelease(s1);
+    CGImageRelease(s2);
+  }
+
+  // No visible tiling: autocorrelation at the old tile period.
+  for (NSString* style in @[ XNPatternTopography, XNPatternStars, XNPatternGrain, XNPatternWaves ]) {
+    const size_t period = (size_t)[XNSpacePattern tileSizeForPattern:style].width;
+    CGImageRef old = CreateLegacyTiled(style, 960, 640);
+    CGImageRef gen = [XNSpaceGenerator createImageForStyle:style seed:2024 points:@[ TC(0.2, 0.4, 0.8) ]
+                                                       dark:NO size:CGSizeMake(960, 640) scale:1];
+    const double co = AlphaAutocorrelation(old, period);
+    const double cg = AlphaAutocorrelation(gen, period);
+    Check(co > 0.9 && cg < 0.35,
+          [NSString stringWithFormat:@"%@: no repeat at the old %zupt period (autocorrelation old %.2f, "
+                                     @"generated %.2f)", style, period, co, cg]);
+    CGImageRelease(old);
+    CGImageRelease(gen);
+  }
+
+  // Render time: 1920x1080 at 2x off the main thread, every style.
+  {
+    __block double worst = 0;
+    __block NSString* worstStyle = @"";
+    dispatch_sync(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      for (NSString* style in styles) {
+        const CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+        CGImageRef img = [XNSpaceGenerator createImageForStyle:style seed:55 points:pts dark:NO
+                                                           size:CGSizeMake(1920, 1080) scale:2];
+        const double ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000;
+        if (ms > worst) {
+          worst = ms;
+          worstStyle = style;
+        }
+        printf("# render %s 1920x1080@2x: %.1f ms\n", style.UTF8String, ms);
+        if (img) CGImageRelease(img);
+      }
+    });
+    Check(worst < 150, [NSString stringWithFormat:@"render 1920x1080@2x off main < 150 ms "
+                                                  @"(worst %@ %.1f ms)", worstStyle, worst]);
+  }
+
+  // Persistence round-trip (the standalone store: the same keys as Chromium's
+  // registry), JSON in between; migration of a pre-I9 entry.
+  {
+    XNSpace* src = [[XNSpace alloc] init];
+    src.backgroundPoints = pts;
+    src.patternID = XNPatternTopography;
+    src.patternOpacity = 0.6;
+    src.backgroundSeed = 123456789;
+    NSData* json = [NSJSONSerialization dataWithJSONObject:XNSpaceLookDictionary(src) options:0 error:nil];
+    NSDictionary* back = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+    XNSpace* dst = [[XNSpace alloc] init];
+    XNApplySpaceLookDictionary(dst, back);
+    Check(dst.backgroundSeed == 123456789 && [dst.patternID isEqualToString:XNPatternTopography] &&
+              fabs(dst.patternOpacity - 0.6) < 1e-6 && dst.backgroundPoints.count == 3 &&
+              [back[@"bg_seed"] longLongValue] == 123456789,
+          @"bg_seed persists (look dictionary -> JSON -> look)");
+    NSMutableDictionary* legacy = [back mutableCopy];
+    [legacy removeObjectForKey:@"bg_seed"];
+    XNSpace* migrated = [[XNSpace alloc] init];
+    migrated.backgroundSeed = 5;
+    XNApplySpaceLookDictionary(migrated, legacy);
+    Check(migrated.backgroundSeed == 0 && [migrated.patternID isEqualToString:XNPatternTopography],
+          @"migration: no bg_seed -> seed 0 (old tiled look kept)");
+    Check(XNCleanBackgroundSeed(-4) == 0 && XNCleanBackgroundSeed(0x80000000LL) == 0 &&
+              XNCleanBackgroundSeed(7) == 7,
+          @"seed sanitised to 0...0x7fffffff");
+  }
+
+  // In a window: legacy look for seed 0, generated otherwise; Shuffle; cache
+  // hits; resize without regenerating.
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSpace* space = model.currentSpace;
+  XNSpaceBackgroundView* bg = c.spaceBackgroundView;
+  [model setBackgroundPoints:pts patternID:XNPatternDots patternOpacity:0.7 forSpace:space];
+  Spin(0.3);
+  Layout(w);
+  Check(space.backgroundSeed == 0 && !bg.patternIsGenerated && !bg.patternLayer.hidden,
+        @"seed 0 + an old style: the old tiled pattern (migrated Spaces look the same)");
+  [model setBackgroundPoints:pts patternID:XNPatternNoise patternOpacity:0.7 forSpace:space];
+  Spin(0.1);
+  [XNSpaceGenerator waitForRendersWithTimeout:3];
+  Layout(w);
+  Check(bg.patternIsGenerated && bg.generatedPatternImage,
+        @"seed 0 + a generated-only style renders with the default seed");
+
+  [XNSpaceGenerator resetCacheForTesting];
+  const uint32_t seed = 987654;
+  [model setBackgroundPoints:pts patternID:XNPatternTopography patternOpacity:0.7 seed:seed forSpace:space];
+  Spin(0.05);
+  Check([XNSpaceGenerator waitForRendersWithTimeout:3], @"generated render finished off the main thread");
+  Layout(w);
+  CGImageRef first = bg.generatedPatternImage;
+  const uint64_t firstHash = HashImage(first);
+  const NSSize viewSize = bg.bounds.size;
+  const CGSize imgSize = bg.generatedPatternImageSize;
+  Check(bg.patternIsGenerated && first && imgSize.width >= viewSize.width &&
+            imgSize.height >= viewSize.height &&
+            fmod(imgSize.width, kXNPatternSizeBucket) == 0,
+        [NSString stringWithFormat:@"one image covers the window (%@ in a %.0fx%.0f bucket); "
+                                   @"last render %.1f ms",
+                                   NSStringFromSize(viewSize), imgSize.width, imgSize.height,
+                                   XNSpaceGenerator.lastRenderMilliseconds]);
+  // The layer shows the image from the top-left, unscaled.
+  CGRect lf = bg.patternLayer.frame;
+  Check(fabs(lf.size.width - imgSize.width) < 0.5 &&
+            fabs(CGRectGetMaxY(lf) - bg.layer.bounds.size.height) < 0.5,
+        @"pattern image anchored at the window's top-left, unscaled");
+
+  // Same Space in a second window: straight from the cache.
+  const NSUInteger rendersBefore = XNSpaceGenerator.renderCount;
+  const NSUInteger hitsBefore = XNSpaceGenerator.cacheHits;
+  XNBrowserWindowController* c2 = MakeBrowser(model);
+  Layout(c2.window);
+  Spin(0.1);
+  Check(XNSpaceGenerator.cacheHits > hitsBefore && XNSpaceGenerator.renderCount == rendersBefore &&
+            c2.spaceBackgroundView.generatedPatternImage == first,
+        @"cache hit: a second window shows the cached image, no render");
+  Dispose(c2);
+
+  // Resize within the bucket: no render, same image (crop / reveal).
+  NSRect frame = w.frame;
+  [w setFrame:NSMakeRect(frame.origin.x, frame.origin.y, frame.size.width - 40,
+                         frame.size.height - 30)
+      display:YES];
+  Layout(w);
+  Spin(0.3);
+  Check(XNSpaceGenerator.renderCount == rendersBefore && bg.generatedPatternImage == first &&
+            bg.resizeRenderCount == 0,
+        @"resize smaller: same cached image, no re-render");
+  // Larger than the bucket: scaled at once, re-rendered once (debounced).
+  [w setFrame:NSMakeRect(frame.origin.x, frame.origin.y, imgSize.width + 200, imgSize.height + 150)
+      display:YES];
+  Layout(w);
+  Check(bg.generatedPatternImage == first &&
+            bg.patternLayer.frame.size.width >= bg.bounds.size.width - 0.5 &&
+            bg.patternLayer.frame.size.height >= bg.bounds.size.height - 0.5,
+        @"resize larger: the cached image is scaled to cover until the re-render");
+  Spin(0.35);
+  [XNSpaceGenerator waitForRendersWithTimeout:3];
+  Layout(w);
+  Check(bg.resizeRenderCount == 1 && bg.generatedPatternImage != first &&
+            bg.generatedPatternImageSize.width >= bg.bounds.size.width,
+        [NSString stringWithFormat:@"debounced re-render at the new size (%lu re-render(s), %.0fx%.0f)",
+                                   (unsigned long)bg.resizeRenderCount,
+                                   bg.generatedPatternImageSize.width,
+                                   bg.generatedPatternImageSize.height]);
+  // The bigger picture matches the smaller one where they overlap.
+  {
+    std::vector<uint8_t> pa = PixelsOf(first), pb = PixelsOf(bg.generatedPatternImage);
+    const size_t wa = CGImageGetWidth(first), wb = CGImageGetWidth(bg.generatedPatternImage);
+    const size_t cw = wa - 64, ch = CGImageGetHeight(first) - 64;
+    int maxDiff = 0;
+    for (size_t y = 0; y < ch; y += 3) {
+      for (size_t x = 0; x < cw; x += 3) {
+        maxDiff = std::max(maxDiff, std::abs((int)pa[(y * wa + x) * 4 + 3] -
+                                             (int)pb[(y * wb + x) * 4 + 3]));
+      }
+    }
+    Check(maxDiff <= 3, [NSString stringWithFormat:@"re-render reveals, never reshuffles "
+                                                   @"(overlap max alpha diff %d)", maxDiff]);
+  }
+  [w setFrame:frame display:YES];
+  Layout(w);
+  Spin(0.3);
+
+  // Shuffle (Customize popover): new seed, new image, persisted in the model.
+  [(NSButton*)c.sidebar.customizeButton performClick:nil];
+  Spin(0.3);
+  XNCustomizeSpacePanel* panel = c.customizePanel;
+  Check(panel && panel.shuffleButton.enabled && panel.seed == seed, @"popover: Shuffle enabled");
+  if (panel) {
+    [panel.shuffleButton performClick:nil];
+    Spin(0.05);
+    [XNSpaceGenerator waitForRendersWithTimeout:3];
+    Layout(w);
+    Check(space.backgroundSeed != seed && space.backgroundSeed != 0 &&
+              panel.seed == space.backgroundSeed && bg.patternSeed == space.backgroundSeed,
+          [NSString stringWithFormat:@"Shuffle: new seed %u", space.backgroundSeed]);
+    Check(bg.generatedPatternImage && HashImage(bg.generatedPatternImage) != firstHash,
+          @"Shuffle: new picture");
+    // A legacy Space that picks another style gets a seed.
+    [c closeCustomizePanel];
+    Spin(0.3);
+  }
+  [model setBackgroundPoints:pts patternID:XNPatternGrid patternOpacity:0.7 seed:0 forSpace:space];
+  Spin(0.1);
+  [(NSButton*)c.sidebar.customizeButton performClick:nil];
+  Spin(0.3);
+  panel = c.customizePanel;
+  if (panel) {
+    NSUInteger wavesIndex = [[XNSpacePattern allPatternIDs] indexOfObject:XNPatternWaves];
+    [panel selectPatternAtIndex:(NSInteger)wavesIndex];
+    Check([space.patternID isEqualToString:XNPatternWaves] && space.backgroundSeed != 0,
+          @"legacy Space picking another style gets a seed (generated from then on)");
+    [c closeCustomizePanel];
+    Spin(0.3);
+  }
+
+  // Settings > Appearance: style popup, intensity and Shuffle per Space.
+  {
+    XNAppearancePane* pane = [[XNAppearancePane alloc] init];
+    pane.model = model;
+    (void)pane.view;
+    const NSUInteger idx = [model.spaces indexOfObject:space];
+    Check(pane.spaceStylePopups.count == model.spaces.count &&
+              pane.spaceShuffleButtons.count == model.spaces.count &&
+              pane.spaceIntensitySliders.count == model.spaces.count &&
+              [pane.spaceStylePopups[idx].titleOfSelectedItem isEqualToString:@"Waves"] &&
+              pane.spaceShuffleButtons[idx].accessibilityLabel.length,
+          @"Settings Appearance: style popup / intensity / Shuffle per Space");
+    const uint32_t before = space.backgroundSeed;
+    [pane.spaceShuffleButtons[idx] performClick:nil];
+    Check(space.backgroundSeed != before && space.backgroundSeed != 0,
+          @"Settings Shuffle: new seed");
+    NSPopUpButton* popup = pane.spaceStylePopups[idx];
+    [popup selectItemAtIndex:(NSInteger)[[XNSpacePattern allPatternIDs] indexOfObject:XNPatternBlobs]];
+    [popup sendAction:popup.action to:popup.target];
+    Check([space.patternID isEqualToString:XNPatternBlobs], @"Settings style popup sets the style");
+    NSSlider* slider = pane.spaceIntensitySliders[idx];
+    slider.doubleValue = 0.3;
+    [slider sendAction:slider.action to:slider.target];
+    Check(fabs(space.patternOpacity - 0.3) < 0.01, @"Settings intensity sets the strength");
+  }
+
+  // I4 blend with generated patterns: two seeds of one style cross-fade.
+  Spin(0.1);
+  [XNSpaceGenerator waitForRendersWithTimeout:3];
+  Layout(w);
+  [model setBackgroundPoints:pts patternID:XNPatternWaves patternOpacity:0.8 seed:11 forSpace:space];
+  Spin(0.1);
+  [XNSpaceGenerator waitForRendersWithTimeout:3];
+  Layout(w);
+  BOOL blended = [bg blendFromPoints:pts patternID:XNPatternWaves opacity:0.8 seed:11
+                            toPoints:pts patternID:XNPatternWaves opacity:0.8 seed:22
+                            progress:0.5];
+  Spin(0.05);
+  [XNSpaceGenerator waitForRendersWithTimeout:3];
+  Check(blended && !bg.patternLayerB.hidden && bg.patternLayerB.contents != nil &&
+            fabs(bg.patternLayer.opacity - 0.4 * 0.34) < 0.01 &&
+            fabs(bg.patternLayerB.opacity - 0.4 * 0.34) < 0.01,
+        @"I4 blend: same style, other seed cross-fades two generated layers");
+  [bg blendFromPoints:pts patternID:XNPatternWaves opacity:0.8 seed:11
+             toPoints:pts patternID:XNPatternWaves opacity:0.8 seed:11
+             progress:0];
+  Check(bg.patternLayerB.hidden && fabs(bg.patternLayer.opacity - 0.8 * 0.34) < 0.01,
+        @"I4 blend: progress 0 restores exactly");
+
+  // Snapshot for review.
+  SnapshotSettle(w, @"procedural-background", c.sidebar, 0.3);
+  Dispose(c);
+}
+
 void TestPatternBlend(void) {
   Note(@"scenario: pattern fades with the space blend");
   struct Spec {
@@ -6613,13 +7035,13 @@ void TestCustomizeSpaceColor(void) {
   Check(panel != nil, @"customize popover open");
   if (panel) {
     Check([panel.nameField.stringValue isEqualToString:space.name] &&
-              panel.patternButtons.count == 12 &&
+              panel.patternButtons.count == 14 && panel.shuffleButton.accessibilityLabel.length &&
               panel.nameField.accessibilityLabel.length &&
               panel.disc.accessibilityLabel.length &&
               panel.addPointButton.accessibilityLabel.length &&
               panel.intensitySlider.accessibilityLabel.length &&
               [panel.patternButtons[3].accessibilityLabel hasPrefix:@"Pattern: "],
-          @"popover has name, disc, 12 patterns, slider, with VoiceOver labels");
+          @"popover has name, disc, 14 patterns, Shuffle, slider, with VoiceOver labels");
     Check(panel.disc.points.count == 1 && panel.points.count == 0,
           @"one default puck; no background until a colour is touched");
     Check(fabs(panel.glassSlider.doubleValue - 0.75) < 1e-6 &&
@@ -6837,16 +7259,16 @@ void TestCustomizeSpaceColor(void) {
             bg.colorLayer.sublayers.count == 1 &&
             [bg.colorLayer.sublayers.firstObject isKindOfClass:CAGradientLayer.class],
         @"2 points: linear gradient; unknown pattern becomes none");
-  Check([XNSpacePattern allPatternIDs].count == 12 &&
+  Check([XNSpacePattern allPatternIDs].count == 14 &&
             [[XNSpacePattern allPatternIDs].firstObject isEqualToString:@"none"],
-        @"12 pattern ids, none first");
+        @"14 pattern ids, none first");
   for (NSString* pid in [XNSpacePattern allPatternIDs]) {
     NSImage* thumb = [XNSpacePattern thumbnailForPattern:pid size:NSMakeSize(48, 32)];
     CGImageRef tile = [XNSpacePattern tileImageForPattern:pid
                                                       ink:NSColor.blackColor
                                                     scale:2];
     Check(thumb && [XNSpacePattern displayNameForPattern:pid].length &&
-              ([pid isEqualToString:@"none"] ? tile == NULL : tile != NULL),
+              ([XNSpaceGenerator styleHasLegacyTile:pid] ? tile != NULL : tile == NULL),
           [NSString stringWithFormat:@"pattern %@: name, thumbnail and tile", pid]);
   }
 
@@ -9871,6 +10293,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSpaceColorInterpolation);
   XN_RUN(TestSpaceSwipeBlend);
   XN_RUN(TestPatternBlend);
+  XN_RUN(TestProceduralBackgrounds);
   XN_RUN(TestSpaceSwipe);
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragSpaces);

@@ -891,6 +891,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     space.backgroundPoints = XNCleanBackgroundPoints(points);
     space.patternID = XNCleanPatternID(stored.patternID);
     space.patternOpacity = XNCleanPatternOpacity(stored.patternOpacity);
+    space.backgroundSeed = XNCleanBackgroundSeed(stored.backgroundSeed);
     space.glassLevel = XNCleanGlassLevel(stored.glassLevel);
     space.panelBlur = XNCleanPanelBlur(stored.panelBlur);
     space.pinnedCollapsed = stored.pinnedCollapsed;
@@ -1630,6 +1631,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
         componentsJoinedByString:@","] hash]);
     sig.push_back([space.patternID hash]);
     sig.push_back((uintptr_t)(space.patternOpacity * 1000));
+    sig.push_back((uintptr_t)space.backgroundSeed);
     sig.push_back((uintptr_t)(space.glassLevel * 1000));
     sig.push_back((uintptr_t)(space.panelBlur * 1000));
     sig.push_back((uintptr_t)space.pinnedCollapsed);
@@ -1649,6 +1651,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       sig.push_back([[stored.backgroundHexes componentsJoinedByString:@","] hash]);
       sig.push_back([stored.patternID hash]);
       sig.push_back((uintptr_t)(stored.patternOpacity * 1000));
+      sig.push_back((uintptr_t)stored.backgroundSeed);
       sig.push_back((uintptr_t)(stored.glassLevel * 1000));
       sig.push_back((uintptr_t)(stored.panelBlur * 1000));
       sig.push_back((uintptr_t)stored.pinnedCollapsed);
@@ -1740,12 +1743,13 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
                                               (long)_currentSpaceID,
                                               _trackedActive.itemID]];
   for (XNSpace* space in _spaces) {
-    [lines addObject:[NSString stringWithFormat:@"space %ld %@ %@ bg=%@ pat=%@/%.2f active=%ld coll=%d",
+    [lines addObject:[NSString stringWithFormat:@"space %ld %@ %@ bg=%@ pat=%@/%.2f seed=%u active=%ld coll=%d",
                                                 (long)space.identifier, space.name,
                                                 space.emoji,
                                                 [bgHexes(space) componentsJoinedByString:@","],
                                                 space.patternID,
                                                 space.patternOpacity,
+                                                space.backgroundSeed,
                                                 (long)space.activeIndex,
                                                 space.pinnedCollapsed]];
     for (XNTab* t in space.tabs) {
@@ -2316,6 +2320,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   space.backgroundPoints = XNCleanBackgroundPoints(points);
   space.patternID = XNCleanPatternID(stored.patternID);
   space.patternOpacity = XNCleanPatternOpacity(stored.patternOpacity);
+  space.backgroundSeed = XNCleanBackgroundSeed(stored.backgroundSeed);
   space.glassLevel = XNCleanGlassLevel(stored.glassLevel);
   space.panelBlur = XNCleanPanelBlur(stored.panelBlur);
   space.pinnedCollapsed = stored.pinnedCollapsed;
@@ -2997,10 +3002,23 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
                   patternID:(NSString*)patternID
              patternOpacity:(CGFloat)opacity
                    forSpace:(XNSpace*)space {
+  [self setBackgroundPoints:points
+                  patternID:patternID
+             patternOpacity:opacity
+                       seed:space.backgroundSeed
+                   forSpace:space];
+}
+
+- (void)setBackgroundPoints:(NSArray<NSColor*>*)points
+                  patternID:(NSString*)patternID
+             patternOpacity:(CGFloat)opacity
+                       seed:(uint32_t)seed
+                   forSpace:(XNSpace*)space {
   XNStoredSpace* stored = [self storedSpaceFor:space];
   if (!stored || _privateWindow) {
     return;
   }
+  stored.backgroundSeed = XNCleanBackgroundSeed(seed);
   NSMutableArray* hexes = [NSMutableArray array];
   for (NSColor* c in XNCleanBackgroundPoints(points)) {
     [hexes addObject:XNHexStringForColor(c)];
