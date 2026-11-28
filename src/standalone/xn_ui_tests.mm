@@ -9267,6 +9267,181 @@ void TestPinAnimation(void) {
   Dispose(c);
 }
 
+// I5: media controls on tab rows and favorite tiles.
+void TestMediaControls(void) {
+  Note(@"scenario: media controls on tabs");
+  NSInteger savedOverride = XNSidebarView.reduceMotionOverride;
+  XNSidebarView.reduceMotionOverride = 1;
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  XNSpace* work = model.currentSpace;
+  XNTab* active = model.activeTab;
+  XNTab* yt = TabTitled(work, @"YouTube");
+  auto Set = ^(XNTab* tab, BOOL audible, BOOL muted, XNMediaPlaybackState playback) {
+    [model setMediaForTab:tab audible:audible muted:muted playback:playback];
+    [XNBrowserWindowController flushAllPendingReloads];
+    Layout(c.window);
+  };
+  auto Shown = ^BOOL(NSButton* b) { return !b.hidden && b.alphaValue > 0.99; };
+  Layout(c.window);
+  XNSidebarTabRow* row = RowForTab(c, yt);
+  XNTabMediaControlsView* m = row.mediaControls;
+  Check(row && yt != active && m && !m.muteShown && !m.playPauseShown && m.muteButton.hidden &&
+            m.playPauseButton.hidden && m.contentWidth == 0,
+        @"media: no buttons on a tab without media");
+  NSRect titleBefore = NSZeroRect;
+  for (NSView* v in row.subviews) {
+    if ([v isKindOfClass:XNFadingLabel.class]) titleBefore = RectInWindow(v);
+  }
+
+  // State combinations.
+  Set(yt, YES, NO, XNMediaPlaybackStateNone);
+  Check(m.muteShown && Shown(m.muteButton) && !m.playPauseShown && m.playPauseButton.hidden &&
+            [m.muteButton.accessibilityLabel isEqualToString:@"Mute Tab"],
+        @"media: audible only -> mute button (\"Mute Tab\")");
+  Set(yt, YES, YES, XNMediaPlaybackStateNone);
+  Check(m.muteShown && [m.muteButton.accessibilityLabel isEqualToString:@"Unmute Tab"] &&
+            [m.muteButton.toolTip isEqualToString:@"Unmute Tab"],
+        @"media: muted -> the button shows the muted state (\"Unmute Tab\")");
+  Set(yt, NO, NO, XNMediaPlaybackStatePlaying);
+  Check(!m.muteShown && m.muteButton.hidden && m.playPauseShown && Shown(m.playPauseButton) &&
+            [m.playPauseButton.accessibilityLabel isEqualToString:@"Pause Media"],
+        @"media: playing, silent -> pause button only (\"Pause Media\")");
+  Set(yt, YES, NO, XNMediaPlaybackStatePlaying);
+  NSRect muteR = RectInWindow(m.muteButton);
+  NSRect playR = RectInWindow(m.playPauseButton);
+  NSRect titleR = NSZeroRect;
+  for (NSView* v in row.subviews) {
+    if ([v isKindOfClass:XNFadingLabel.class]) titleR = RectInWindow(v);
+  }
+  NSRect rowR = RectInWindow(row);
+  Check(Shown(m.muteButton) && Shown(m.playPauseButton) && NSMinX(muteR) >= NSMaxX(playR) &&
+            NSMaxX(muteR) <= NSMaxX(rowR) && NSMaxX(titleR) <= NSMinX(playR) + 0.5 &&
+            NSMaxX(titleR) < NSMaxX(titleBefore) && fabs(NSMidY(muteR) - NSMidY(rowR)) < 1,
+        [NSString stringWithFormat:@"media: both -> pause then mute, right of the title "
+                                   @"(title %@ play %@ mute %@ row %@)",
+                                   NSStringFromRect(titleR), NSStringFromRect(playR),
+                                   NSStringFromRect(muteR), NSStringFromRect(rowR)]);
+  Set(yt, NO, NO, XNMediaPlaybackStateNone);
+  Check(!m.muteShown && !m.playPauseShown && m.muteButton.hidden && m.playPauseButton.hidden,
+        @"media: back to none -> both buttons gone");
+
+  // Clicks run the model actions, never row selection.
+  Set(yt, YES, NO, XNMediaPlaybackStatePlaying);
+  NSInteger activeIndex = work.activeIndex;
+  Click(m.muteButton);
+  [XNBrowserWindowController flushAllPendingReloads];
+  Check(model.toggleMuteCount == 1 && yt.muted && model.activeTab == active &&
+            work.activeIndex == activeIndex &&
+            [m.muteButton.accessibilityLabel isEqualToString:@"Unmute Tab"],
+        @"media: clicking mute mutes the tab, the row is not selected");
+  Click(m.muteButton);
+  [XNBrowserWindowController flushAllPendingReloads];
+  Check(model.toggleMuteCount == 2 && !yt.muted && model.activeTab == active,
+        @"media: clicking again unmutes");
+  Click(m.playPauseButton);
+  [XNBrowserWindowController flushAllPendingReloads];
+  Layout(c.window);
+  Check(model.togglePlayPauseCount == 1 && yt.mediaPlaybackState == XNMediaPlaybackStatePausedByUser &&
+            model.activeTab == active && m.playPauseShown &&
+            [m.playPauseButton.accessibilityLabel isEqualToString:@"Play Media"] && !m.muteShown,
+        @"media: pause -> paused by the user shows \"Play Media\" (sound gone: no mute)");
+  Spin(0.3);
+  Check(yt.mediaPlaybackState == XNMediaPlaybackStatePausedByUser && Shown(m.playPauseButton),
+        @"media: a paused tab keeps showing play");
+  Click(m.playPauseButton);
+  [XNBrowserWindowController flushAllPendingReloads];
+  Check(model.togglePlayPauseCount == 2 && yt.mediaPlaybackState == XNMediaPlaybackStatePlaying &&
+            yt.audible && m.muteShown && model.activeTab == active,
+        @"media: play resumes (pause and mute buttons back)");
+  // The row body still selects.
+  ClickAt(c.window, NSMakePoint(NSMinX(RectInWindow(row)) + 40, NSMidY(RectInWindow(row))));
+  [XNBrowserWindowController flushAllPendingReloads];
+  Check(model.activeTab == yt && model.toggleMuteCount == 2 && model.togglePlayPauseCount == 2,
+        @"media: a click on the row body selects it and runs no media action");
+  // A navigation ends the page's media.
+  [model navigateActiveTabTo:@"https://example.com/"];
+  [XNBrowserWindowController flushAllPendingReloads];
+  Layout(c.window);
+  row = RowForTab(c, yt);
+  Check(yt.mediaPlaybackState == XNMediaPlaybackStateNone && !yt.audible &&
+            !row.mediaControls.muteShown && !row.mediaControls.playPauseShown,
+        @"media: navigating clears the media buttons");
+
+  // Animation: fade / scale in and out; Reduce Motion is instant.
+  XNSidebarView.reduceMotionOverride = 0;
+  XNTab* hn = TabTitled(work, @"Hacker");
+  XNTabMediaControlsView* hm = RowForTab(c, hn).mediaControls;
+  Set(hn, YES, NO, XNMediaPlaybackStateNone);
+  Check(hm.muteShown && !hm.muteButton.hidden &&
+            ([hm.muteButton.layer animationForKey:@"xn.mediaScale"] != nil ||
+             hm.muteButton.alphaValue < 1),
+        @"media anim: the mute button fades / scales in");
+  Spin(0.35);
+  Check(Shown(hm.muteButton) && [hm.muteButton.layer animationForKey:@"xn.mediaScale"] == nil,
+        @"media anim: fully shown afterwards");
+  Set(hn, NO, NO, XNMediaPlaybackStateNone);
+  Check(!hm.muteShown && !hm.muteButton.hidden, @"media anim: fading out (still on screen)");
+  Spin(0.35);
+  Check(hm.muteButton.hidden && hm.muteButton.alphaValue == 1 &&
+            CATransform3DIsIdentity(hm.muteButton.layer.transform),
+        [NSString stringWithFormat:@"media anim: hidden after the fade-out, no leftover transform "
+                                   @"(hidden %d alpha %.2f identity %d)",
+                                   hm.muteButton.hidden, hm.muteButton.alphaValue,
+                                   CATransform3DIsIdentity(hm.muteButton.layer.transform)]);
+  // Shown again mid fade-out: stays shown.
+  Set(hn, YES, NO, XNMediaPlaybackStateNone);
+  Spin(0.05);
+  Set(hn, NO, NO, XNMediaPlaybackStateNone);
+  Spin(0.03);
+  Set(hn, YES, NO, XNMediaPlaybackStateNone);
+  Spin(0.4);
+  Check(Shown(hm.muteButton), @"media anim: re-shown during a fade-out ends shown");
+  XNSidebarView.reduceMotionOverride = 1;
+  Set(hn, NO, NO, XNMediaPlaybackStateNone);
+  Check(hm.muteButton.hidden, @"media anim: Reduce Motion hides at once");
+
+  // Favorite tile variant: badges in the top corners.
+  XNTab* fav = model.favorites.firstObject;
+  XNTabMediaControlsView* fm = [c.sidebar mediaControlsForFavorite:fav];
+  Check(fm && fm.compact && fm.muteButton.hidden && fm.playPauseButton.hidden,
+        @"media tile: no badges without media");
+  Set(fav, YES, NO, XNMediaPlaybackStatePlaying);
+  fm = [c.sidebar mediaControlsForFavorite:fav];
+  NSView* tile = fm.superview;
+  NSRect tileR = RectInWindow(tile);
+  NSRect fMute = RectInWindow(fm.muteButton);
+  NSRect fPlay = RectInWindow(fm.playPauseButton);
+  Check(Shown(fm.muteButton) && Shown(fm.playPauseButton) && NSContainsRect(tileR, fMute) &&
+            NSContainsRect(tileR, fPlay) && NSMaxX(fPlay) < NSMidX(tileR) - 4 &&
+            NSMinX(fMute) > NSMidX(tileR) + 4 && fMute.size.width <= 14,
+        [NSString stringWithFormat:@"media tile: both badges in the top corners (tile %@ play %@ mute %@)",
+                                   NSStringFromRect(tileR), NSStringFromRect(fPlay),
+                                   NSStringFromRect(fMute)]);
+  XNTab* selectedBefore = model.selectedFavorite;
+  XNTab* activeBefore = model.activeTab;
+  NSInteger mutes = model.toggleMuteCount;
+  Click(fm.muteButton);
+  [XNBrowserWindowController flushAllPendingReloads];
+  Check(model.toggleMuteCount == mutes + 1 && fav.muted && model.selectedFavorite == selectedBefore &&
+            model.activeTab == activeBefore &&
+            [fm.muteButton.accessibilityLabel isEqualToString:@"Unmute Tab"],
+        @"media tile: the mute badge mutes, the favorite is not opened");
+  NSInteger plays = model.togglePlayPauseCount;
+  Click(fm.playPauseButton);
+  [XNBrowserWindowController flushAllPendingReloads];
+  Check(model.togglePlayPauseCount == plays + 1 &&
+            fav.mediaPlaybackState == XNMediaPlaybackStatePausedByUser &&
+            model.selectedFavorite == selectedBefore &&
+            [fm.playPauseButton.accessibilityLabel isEqualToString:@"Play Media"],
+        @"media tile: the pause badge pauses (shows play), the favorite is not opened");
+  Click(tile);
+  [XNBrowserWindowController flushAllPendingReloads];
+  Check(model.selectedFavorite == fav, @"media tile: the tile body still opens the favorite");
+  XNSidebarView.reduceMotionOverride = savedOverride;
+  Dispose(c);
+}
+
 }  // namespace
 
 
@@ -9337,6 +9512,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragSpaces);
   XN_RUN(TestPinAnimation);
+  XN_RUN(TestMediaControls);
   XN_RUN(TestTabDragAutoScrollAndPeek);
   XN_RUN(TestTabDragAcrossWindows);
   XN_RUN(TestTabListTable);

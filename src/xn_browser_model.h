@@ -100,6 +100,18 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 
 @class XNSpace;
 
+// Media playing in a tab, as its row's play / pause button shows it.
+typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
+  // No controllable media playing: no play / pause button.
+  XNMediaPlaybackStateNone = 0,
+  // Media is playing (Chromium: the tab's media session is playing): a pause
+  // button.
+  XNMediaPlaybackStatePlaying,
+  // Paused through the tab's pause button: a play button, until the media
+  // plays again (from the button or the page) or the tab navigates.
+  XNMediaPlaybackStatePausedByUser,
+};
+
 @interface XNTab : NSObject
 + (instancetype)tabWithTitle:(NSString*)title
                          url:(NSString*)url
@@ -147,6 +159,18 @@ typedef NS_ENUM(NSInteger, XNDownloadState) {
 @property(nonatomic) BOOL unloaded;
 // An archived tab: the space it was archived from (nil when unknown).
 @property(nonatomic, weak, nullable) XNSpace* archivedFromSpace;
+// Media controls. |audible|: the tab played sound recently (Chromium: the
+// tab alert state AUDIO_PLAYING or AUDIO_MUTING, i.e. RecentlyAudibleHelper),
+// muted or not: the row shows a mute button. |muted|: the tab's audio is
+// muted (WebContents::IsAudioMuted). |mediaPlaybackState|: the play / pause
+// button. All NO / None on unloaded rows.
+@property(nonatomic) BOOL audible;
+@property(nonatomic) BOOL muted;
+@property(nonatomic) XNMediaPlaybackState mediaPlaybackState;
+// YES when the row shows the mute button (|audible|) / the play-pause
+// button (|mediaPlaybackState| is not None).
+@property(nonatomic, readonly) BOOL showsMuteControl;
+@property(nonatomic, readonly) BOOL showsPlaybackControl;
 @end
 
 @interface XNSpace : NSObject
@@ -547,6 +571,16 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // private look (dark, violet-tinted glass). Not implemented = NO.
 @property(nonatomic, readonly, getter=isPrivateWindow) BOOL privateWindow;
 
+#pragma mark Media controls
+// The row's mute button: mutes / unmutes all of |tab|'s audio (Chromium:
+// SetTabAudioMuted, reason "audio indicator", as the tab strip's speaker).
+// Not implemented: the views show no media buttons.
+- (void)toggleMuteForTab:(XNTab*)tab;
+// The row's pause / play button: Playing -> suspends |tab|'s media session
+// (Chromium: MediaSession::Suspend(kUI)) and the tab shows "play"
+// (PausedByUser); PausedByUser -> resumes it.
+- (void)togglePlayPauseForTab:(XNTab*)tab;
+
 #pragma mark Moving tabs between windows
 // Whether |tab| (a space tab of this window, loaded or not) can move to
 // |target|'s window: another normal window of the same profile. Never for a
@@ -600,6 +634,16 @@ NSColor* XNFaviconColorForURL(NSString* url);
 @property(nonatomic) XNDefaultBrowserState mockDefaultBrowserState;
 @property(nonatomic, readonly) NSInteger makeDefaultBrowserCount;
 @property(nonatomic) BOOL mockStartupBehaviorManaged;
+// Tests / standalone: sets |tab|'s media state as a page would (posts the
+// tab change). Pausing through -togglePlayPauseForTab: silences the tab
+// (|audible| NO) and resuming restores it, as real audio would.
+- (void)setMediaForTab:(XNTab*)tab
+               audible:(BOOL)audible
+                 muted:(BOOL)muted
+              playback:(XNMediaPlaybackState)playback;
+// Tests: how many times the media buttons ran their model actions.
+@property(nonatomic, readonly) NSInteger toggleMuteCount;
+@property(nonatomic, readonly) NSInteger togglePlayPauseCount;
 // Tests: the profile -openSettingsPage:forProfile: last opened a page in.
 @property(nonatomic, readonly, nullable) NSString* lastOpenedSettingsProfile;
 // Tests: loading these profiles fails (the pane's inline error).

@@ -20,6 +20,35 @@ NS_ASSUME_NONNULL_BEGIN
 
 extern const CGFloat kXNSidebarWidth;  // 248
 
+// A tab's media buttons: play / pause (when media plays or was paused from
+// it) and mute (when the tab played sound recently; shows the muted state).
+// Each button is its own click target (the row / tile under it is not
+// selected), fades and scales in and out (instant with Reduce Motion) and
+// has an accessibility label ("Pause Media" / "Play Media", "Mute Tab" /
+// "Unmute Tab").
+// Rows: the buttons sit side by side, right-aligned (play / pause, then
+// mute). Favorite tiles (|compact|): smaller, in the top corners (play /
+// pause left, mute right) so the favicon stays clear.
+@interface XNTabMediaControlsView : NSView
+- (instancetype)initCompact:(BOOL)compact;
+@property(nonatomic, readonly) BOOL compact;
+// Shows |tab|'s state; |animated| fades / scales the buttons that appear or
+// go (ignored with Reduce Motion).
+- (void)updateForTab:(nullable XNTab*)tab animated:(BOOL)animated;
+@property(nonatomic, readonly) NSButton* muteButton;
+@property(nonatomic, readonly) NSButton* playPauseButton;
+// The target state (YES as soon as a button starts appearing, NO as soon as
+// it starts going).
+@property(nonatomic, readonly) BOOL muteShown;
+@property(nonatomic, readonly) BOOL playPauseShown;
+// Width the shown buttons take in a row (0 when none).
+@property(nonatomic, readonly) CGFloat contentWidth;
+@property(nonatomic, copy, nullable) void (^onToggleMute)(void);
+@property(nonatomic, copy, nullable) void (^onTogglePlayPause)(void);
+// Fired when |contentWidth| changes (the row moves its title).
+@property(nonatomic, copy, nullable) void (^onContentWidthChanged)(void);
+@end
+
 // One vertical tab row. Figma component "SidebarTab" (1:58):
 // 16pt favicon, 13pt fading title, 10pt radius, Liquid Glass when active.
 // Also used for the pinned section.
@@ -35,6 +64,10 @@ extern const CGFloat kXNSidebarWidth;  // 248
 // The hover close button (an X; a minus on pinned rows: closes the page, the
 // tab stays pinned). Tests.
 @property(nonatomic, readonly) NSButton* closeButton;
+// Play / pause and mute buttons (left of the close button).
+@property(nonatomic, readonly) XNTabMediaControlsView* mediaControls;
+@property(nonatomic, copy, nullable) void (^onToggleMute)(void);
+@property(nonatomic, copy, nullable) void (^onTogglePlayPause)(void);
 @property(nonatomic, copy, nullable) void (^onSelect)(void);
 @property(nonatomic, copy, nullable) void (^onClose)(void);
 @property(nonatomic, copy, nullable) NSMenu* _Nullable (^menuProvider)(void);
@@ -201,6 +234,8 @@ extern const CGFloat kXNSidebarWidth;  // 248
 + (void)setReduceMotionOverride:(NSInteger)override;
 // The visible row view of |tab| in the current space (nil = scrolled out).
 - (nullable XNSidebarTabRow*)visibleRowForTab:(XNTab*)tab;
+// The media buttons of |favorite|'s tile (nil when it has no tile).
+- (nullable XNTabMediaControlsView*)mediaControlsForFavorite:(XNTab*)favorite;
 // Right-click menus (tests): a favorite tile / a tab row of the current space.
 - (NSMenu*)contextMenuForFavorite:(XNTab*)favorite;
 - (NSMenu*)contextMenuForTabAtIndex:(NSInteger)index;

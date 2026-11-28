@@ -28,6 +28,7 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_window_host.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_tab_media.h"
 #include "base/callback_list.h"
 #include "base/command_line.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
@@ -611,6 +612,11 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
                                            selector:@selector(profileStateLoaded:)
                                                name:XNProfileStateDidLoadNotification
                                              object:_state];
+    // Audio / media session changes of any WebContents (xn_tab_media.h).
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(tabMediaChanged:)
+                                               name:XNTabMediaDidChangeNotification
+                                             object:nil];
     _observer = std::make_unique<XNTabStripObserver>(self);
     _tabStrip->AddObserver(_observer.get());
     xenon::EnsurePathfinder();
@@ -695,6 +701,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   [NSNotificationCenter.defaultCenter removeObserver:self
                                                 name:XNProfileStateDidLoadNotification
                                               object:_state];
+  [NSNotificationCenter.defaultCenter removeObserver:self
+                                                name:XNTabMediaDidChangeNotification
+                                              object:nil];
   _faviconTracker.reset();
   [_faviconWaiters removeAllObjects];
   _services.reset();
@@ -761,6 +770,16 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   _dirtyContents.insert(contents);
   [self scheduleIncrementalUpdate];
+}
+
+// A WebContents' audio / media session state changed: re-read its tab if it
+// is one of ours (the pointer is only compared).
+- (void)tabMediaChanged:(NSNotification*)note {
+  auto* contents = static_cast<content::WebContents*>(
+      [note.userInfo[XNTabMediaContentsKey] pointerValue]);
+  if (contents && _tabs.find(contents) != _tabs.end()) {
+    [self tabChangedForContents:contents];
+  }
 }
 
 // An icon for an unloaded row / favorite arrived: those rows refill from the
@@ -1195,6 +1214,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   tab.canGoBack = NO;
   tab.canGoForward = NO;
   tab.bookmarked = NO;
+  tab.audible = NO;
+  tab.muted = NO;
+  tab.mediaPlaybackState = XNMediaPlaybackStateNone;
   tab.faviconColor = ntp ? XNHex(0x8e8e93, 1) : XNFaviconColorForURL(item.url);
   NSImage* favicon = item.faviconImage;
   if (!favicon && !ntp) {
@@ -1276,6 +1298,12 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   tab.loadProgress = tab.loading ? contents->GetLoadProgress() : 0;
   tab.canGoBack = contents->GetController().CanGoBack();
   tab.canGoForward = contents->GetController().CanGoForward();
+  // Media buttons: audio alert state and the media session (watched from now
+  // on; changes come back through -tabMediaChanged:).
+  const xenon::TabMediaState media = xenon::GetTabMediaState(contents);
+  tab.audible = media.audible;
+  tab.muted = media.muted;
+  tab.mediaPlaybackState = media.playback;
   tab.unloaded = NO;
   if (urlChanged || !tab.faviconColor) {
     tab.faviconColor = ntp ? XNHex(0x8e8e93, 1) : XNFaviconColorForURL(url);
@@ -1831,6 +1859,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   tab.canGoBack = NO;
   tab.canGoForward = NO;
   tab.bookmarked = NO;
+  tab.audible = NO;
+  tab.muted = NO;
+  tab.mediaPlaybackState = XNMediaPlaybackStateNone;
   tab.unloaded = YES;
   tab.faviconColor = XNFaviconColorForURL(record.url);
   NSImage* favicon = record.faviconImage;
@@ -3520,6 +3551,30 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   // BookmarkModel observation refreshes the star.
   _services->ToggleBookmark(_tabStrip->GetActiveWebContents());
+}
+
+#pragma mark Media controls
+
+// |tab|'s page: this model's, or (one window for every Space) the member
+// model's that owns it.
+- (content::WebContents*)mediaContentsForTab:(XNTab*)tab {
+  content::WebContents* contents = [self contentsForTab:tab];
+  if (!contents && _ownSpaceID) {
+    XNChromiumBrowserModel* member = [self memberOwningTab:tab];
+    if (member && member != self) {
+      contents = [member contentsForTab:tab];
+    }
+  }
+  return contents;
+}
+
+- (void)toggleMuteForTab:(XNTab*)tab {
+  // The mute change comes back through -tabMediaChanged:.
+  xenon::ToggleTabMute([self mediaContentsForTab:tab]);
+}
+
+- (void)togglePlayPauseForTab:(XNTab*)tab {
+  xenon::ToggleTabPlayPause([self mediaContentsForTab:tab]);
 }
 
 - (void)togglePinOnActiveTab {

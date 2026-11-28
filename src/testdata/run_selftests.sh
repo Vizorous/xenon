@@ -58,7 +58,7 @@ run() { # phase, extra args...
 
 PHASES=("$@")
 [ ${#PHASES[@]} -eq 0 ] && PHASES=(full windows ${XN_FULLSCREEN:+fullscreen} app appearance loading prompts find \
-  settings crosswindow customize persist-1 persist-2 favorites archive permissions empty delspace pathfinder profiles shortcuts \
+  settings media crosswindow customize persist-1 persist-2 favorites archive permissions empty delspace pathfinder profiles shortcuts \
   text spaces-1 spaces-2 spaces-migrate spaces-migrate-2 shared shared-close shared-fs shared-frames shared-pointer shared-slide)
 for ph in "${PHASES[@]}"; do
   case $ph in
@@ -73,7 +73,7 @@ for ph in "${PHASES[@]}"; do
                --disable-features=DisableLoadExtensionCommandLineSwitch,$FS_FEATURES ;;
     fullscreen) run fullscreen --xenon-selftest-page-base=$BASE --disable-features=$FS_FEATURES ;;
     app) run app --app=${BASE}xn-app.html ;;
-    appearance|loading|prompts|pathfinder) run $ph --xenon-selftest-page-base=$BASE ;;
+    appearance|loading|prompts|pathfinder|media) run $ph --xenon-selftest-page-base=$BASE ;;
     spaces-1|spaces-migrate|spaces-migrate-2)
       run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE ;;
     spaces-2) run $ph --xenon-selftest-page-base=$BASE ;;   # Chromium picks the profile

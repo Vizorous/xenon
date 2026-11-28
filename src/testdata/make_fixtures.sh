@@ -71,6 +71,22 @@ page('xn-app.html', '<!doctype html><title>XNPopup</title><body style="backgroun
 for n in ('quokka', 'narwhal', 'pangolin', 'wombat'):
     page('ac-%s.html' % n, '<!doctype html><title>ac-%s</title><body>%s</body>' % (n, n))
 open(os.path.join(www, 'xenon-test.bin'), 'wb').write(bytes(range(256)) * 64)
+# Media controls (phase `media`): a looping 440 Hz tone at about -66 dBFS RMS,
+# just above Chromium's audible threshold (-72 dBFS) and barely audible; the
+# test mutes the tab before playing it. Title: AudioReady -> playing / paused.
+import math
+rate, amp = 44100, 24
+frames = b''.join(struct.pack('<h', int(round(amp * math.sin(2 * math.pi * 440 * i / rate))))
+                  for i in range(rate * 2))
+open(os.path.join(www, 'xn-tone.wav'), 'wb').write(
+    b'RIFF' + struct.pack('<I', 36 + len(frames)) + b'WAVE' +
+    b'fmt ' + struct.pack('<IHHIIHH', 16, 1, 1, rate, rate * 2, 2, 16) +
+    b'data' + struct.pack('<I', len(frames)) + frames)
+page('xn-audio.html', '<!doctype html><title>AudioReady</title><body style="background:#fff">'
+     '<audio id=a src="xn-tone.wav" loop preload=auto></audio><script>'
+     'const a=document.getElementById("a");'
+     'a.onplay=()=>document.title="playing";a.onpause=()=>document.title="paused";'
+     '</script></body>')
 PY
 echo "fixtures in $ROOT"
 echo "serve:  python3 $(dirname "$0")/../chromium/xn_slow_server.py 8799 $ROOT/www"

@@ -8552,6 +8552,114 @@ void RunShortcuts() {
   ResetXenon(e);
 }
 
+// I5: media controls on tab rows, against a real page playing a quiet tone
+// (testdata/make_fixtures.sh: xn-audio.html + xn-tone.wav at -66 dBFS, just
+// above Chromium's audible threshold). The tab is muted before it plays and
+// unmuted only for a moment.
+void RunMedia() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: media controls (mute, pause / play)");
+  ResetXenon(e);
+  XNBrowserWindowController* c = e.c;
+  XNChromiumBrowserModel* model = e.model;
+  TabStripModel* strip = e.strip;
+  const std::string base = PageBase();
+  Check(!base.empty(), @"media: page base given");
+  if (base.empty()) {
+    return;
+  }
+  NSString* audioURL = [base::SysUTF8ToNSString(base) stringByAppendingString:@"xn-audio.html"];
+  XNTab* audioTab = [model addNewTabWithURL:audioURL];
+  content::WebContents* audio = strip->GetActiveWebContents();
+  WaitFor(^{ return ActiveTitle(strip) == "AudioReady" && ActiveDoneLoading(strip); }, 10);
+  Check(audioTab && audio && ActiveTitle(strip) == "AudioReady", @"media: audio page loaded");
+  if (!audioTab || !audio) {
+    return;
+  }
+  // Muted before any sound.
+  [model toggleMuteForTab:audioTab];
+  Check(WaitFor(^{ return audio->IsAudioMuted() && audioTab.muted; }, 3),
+        @"media: toggleMuteForTab mutes the WebContents (model follows)");
+  Check(!audioTab.audible && audioTab.mediaPlaybackState == XNMediaPlaybackStateNone,
+        @"media: nothing audible or playing before play()");
+  RunJS(audio, @"document.getElementById('a').play()", true);
+  Check(WaitFor(^{
+          return std::string(base::UTF16ToUTF8(audio->GetTitle())) == "playing" &&
+                 audioTab.audible &&
+                 audioTab.mediaPlaybackState == XNMediaPlaybackStatePlaying;
+        }, 10),
+        [NSString stringWithFormat:@"media: playing -> audible (muted: AUDIO_MUTING) and the media "
+                                   @"session plays (audible %d state %ld)",
+                                   audioTab.audible, (long)audioTab.mediaPlaybackState]);
+
+  // Another tab in front: the audio tab's buttons must not select it.
+  NSString* other = [base::SysUTF8ToNSString(base) stringByAppendingString:@"xn-red.html"];
+  XNTab* front = [model addNewTabWithURL:other];
+  WaitFor(^{ return ActiveTitle(strip) == "xn-red.html"; }, 10);
+  [XNBrowserWindowController flushAllPendingReloads];
+  XNSidebarTabRow* row = [c.sidebar visibleRowForTab:audioTab];
+  XNTabMediaControlsView* m = row.mediaControls;
+  Check(row && m.muteShown && m.playPauseShown && !m.muteButton.hidden &&
+            [m.muteButton.accessibilityLabel isEqualToString:@"Unmute Tab"] &&
+            [m.playPauseButton.accessibilityLabel isEqualToString:@"Pause Media"],
+        @"media: the row shows pause and mute (muted state: \"Unmute Tab\")");
+  const int frontIndex = strip->active_index();
+  [m.muteButton performClick:nil];
+  Check(WaitFor(^{ return !audio->IsAudioMuted(); }, 3) && strip->active_index() == frontIndex &&
+            model.activeTab == front,
+        @"media: the mute button unmutes the WebContents, the row is not selected");
+  [m.muteButton performClick:nil];
+  Check(WaitFor(^{ return audio->IsAudioMuted(); }, 3), @"media: clicking again mutes it");
+  Check(WaitFor(^{
+          [XNBrowserWindowController flushAllPendingReloads];
+          return [m.muteButton.accessibilityLabel isEqualToString:@"Unmute Tab"];
+        }, 3),
+        @"media: the button follows the muted state");
+
+  // Pause through the media session.
+  [m.playPauseButton performClick:nil];
+  Check(WaitFor(^{
+          [XNBrowserWindowController flushAllPendingReloads];
+          return std::string(base::UTF16ToUTF8(audio->GetTitle())) == "paused" &&
+                 audioTab.mediaPlaybackState == XNMediaPlaybackStatePausedByUser &&
+                 [m.playPauseButton.accessibilityLabel isEqualToString:@"Play Media"];
+        }, 5),
+        @"media: pause suspends the media session (page paused), the button shows play");
+  Check(strip->active_index() == frontIndex, @"media: pausing did not select the row");
+  Spin(3);  // Longer than RecentlyAudibleHelper's 2 s.
+  [XNBrowserWindowController flushAllPendingReloads];
+  Check(audioTab.mediaPlaybackState == XNMediaPlaybackStatePausedByUser && m.playPauseShown &&
+            !audioTab.audible && !m.muteShown,
+        @"media: still \"play\" after the sound stopped; the mute button went with the sound");
+  [m.playPauseButton performClick:nil];
+  Check(WaitFor(^{
+          [XNBrowserWindowController flushAllPendingReloads];
+          return std::string(base::UTF16ToUTF8(audio->GetTitle())) == "playing" &&
+                 audioTab.mediaPlaybackState == XNMediaPlaybackStatePlaying &&
+                 [m.playPauseButton.accessibilityLabel isEqualToString:@"Pause Media"];
+        }, 5),
+        @"media: play resumes the media session");
+
+  // Paused, then the page navigates: the "play" state ends.
+  [m.playPauseButton performClick:nil];
+  WaitFor(^{ return audioTab.mediaPlaybackState == XNMediaPlaybackStatePausedByUser; }, 5);
+  RunJS(audio, @"location.href = 'xn-blue.html'", false);
+  Check(WaitFor(^{
+          [XNBrowserWindowController flushAllPendingReloads];
+          return std::string(base::UTF16ToUTF8(audio->GetTitle())) == "xn-blue.html" &&
+                 audioTab.mediaPlaybackState == XNMediaPlaybackStateNone && !audioTab.audible;
+        }, 10),
+        @"media: navigating ends paused-by-user (no media left)");
+  XNSidebarTabRow* after = [c.sidebar visibleRowForTab:audioTab];
+  Check(after && !after.mediaControls.muteShown && !after.mediaControls.playPauseShown,
+        @"media: no media buttons on the navigated tab");
+  Check(audio->IsAudioMuted() && audioTab.muted, @"media: the tab stays muted across navigation");
+  ResetXenon(e);
+}
+
 void RunPathfinder();
 void RunText();
 
@@ -8586,6 +8694,8 @@ void RunScenario() {
     RunSettingsNoWindow();
   } else if (g_scenario == "shortcuts") {
     RunShortcuts();
+  } else if (g_scenario == "media") {
+    RunMedia();
   } else if (g_scenario == "text") {
     RunText();
   } else if (g_scenario == "bench") {
@@ -11421,7 +11531,7 @@ void MaybeStartSelfTest() {
       out == "fullscreen" || out == "ubo" || out == "archive" ||
       out == "loading" || out == "appearance" || out == "bench" ||
       out == "find" || out == "permissions" || out == "prompts" ||
-      out == "settings" || out == "shortcuts" || out == "crosswindow" ||
+      out == "settings" || out == "shortcuts" || out == "media" || out == "crosswindow" ||
       out == "customize" || out == "onscreen" || out == "empty" ||
       out == "delspace" || out == "pathfinder" || out == "profiles" || out == "spaces-1" ||
       out == "spaces-2" || out == "spaces-migrate" || out == "spaces-migrate-2" ||

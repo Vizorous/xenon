@@ -515,6 +515,19 @@ Command bar suggestions are Chromium's autocomplete (see "Autocomplete").
 Spaces, pins, favorites and the archive persist: see "Persistence &
 favorites".
 
+### Media controls on tabs
+
+Rows (and favorite tiles, as corner badges) show a mute button while the
+tab is audible (Chromium: `RecentlyAudibleHelper`, the source of the
+AUDIO_PLAYING / AUDIO_MUTING tab alerts; muted state = "Unmute Tab") and a
+pause button while its media session plays; pausing from it
+(`MediaSession::Suspend(kUI)`) shows "play" until the media plays again or
+the tab navigates. `chromium/xn_tab_media.mm` watches each WebContents and
+posts `XNTabMediaDidChangeNotification`; the model re-reads that tab. Views:
+`XNTabMediaControlsView` (xn_sidebar_view.h): its own click targets, fade /
+scale in and out, instant with Reduce Motion. Tests: standalone
+`TestMediaControls`, selftest phase `media`. Decisions: docs/xenon-decisions.md (I5).
+
 ### Spaces are profiles
 
 Every Space is its own Chromium profile (own cookies, storage, logins,

@@ -238,6 +238,14 @@ NSColor* XNFaviconColorForURL(NSString* url) {
   return _canGoForward || _forwardStack.count > 0;
 }
 
+- (BOOL)showsMuteControl {
+  return _audible;
+}
+
+- (BOOL)showsPlaybackControl {
+  return _mediaPlaybackState != XNMediaPlaybackStateNone;
+}
+
 - (XNTab*)copyTab {
   XNTab* tab = [XNTab tabWithTitle:_title url:_url faviconColor:_faviconColor];
   tab.bookmarked = _bookmarked;  // A duplicate is never pinned.
@@ -383,6 +391,9 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 }
 
 @implementation XNBrowserModel {
+  // Tabs paused by -togglePlayPauseForTab: that were audible (resuming makes
+  // them audible again).
+  NSHashTable<XNTab*>* _silencedByPause;
   // Stand-in profiles: space profile id -> cookie name -> value.
   NSMutableDictionary<NSString*, NSMutableDictionary<NSString*, NSString*>*>* _cookieJars;
   NSInteger _currentSpaceIndex;
@@ -1380,6 +1391,11 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     tab.faviconColor = ColorForHost(host);
   }
   tab.bookmarked = NO;
+  // A navigation ends the page's media (the mute state stays, as Chromium's
+  // per-tab mute does).
+  tab.audible = NO;
+  tab.mediaPlaybackState = XNMediaPlaybackStateNone;
+  [_silencedByPause removeObject:tab];
   [self startFakeLoadForTab:tab];
 }
 
@@ -1456,6 +1472,64 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   }
   tab.bookmarked = !tab.bookmarked;
   [self notify];
+}
+
+#pragma mark Media controls (mock)
+
+// A content-only change of |tab|: its row refreshes (a favorite's tile goes
+// through the full reload).
+- (void)mediaChangedForTab:(XNTab*)tab {
+  if (tab.isFavorite) {
+    [self notify];
+    return;
+  }
+  [NSNotificationCenter.defaultCenter
+      postNotificationName:XNBrowserModelTabsDidChangeNotification
+                    object:self
+                  userInfo:@{@"tabs" : @[ tab ]}];
+}
+
+- (void)setMediaForTab:(XNTab*)tab
+               audible:(BOOL)audible
+                 muted:(BOOL)muted
+              playback:(XNMediaPlaybackState)playback {
+  tab.audible = audible;
+  tab.muted = muted;
+  tab.mediaPlaybackState = playback;
+  [_silencedByPause removeObject:tab];
+  [self mediaChangedForTab:tab];
+}
+
+- (void)toggleMuteForTab:(XNTab*)tab {
+  ++_toggleMuteCount;
+  tab.muted = !tab.muted;
+  [self mediaChangedForTab:tab];
+}
+
+- (void)togglePlayPauseForTab:(XNTab*)tab {
+  ++_togglePlayPauseCount;
+  if (!_silencedByPause) {
+    _silencedByPause = [NSHashTable weakObjectsHashTable];
+  }
+  switch (tab.mediaPlaybackState) {
+    case XNMediaPlaybackStatePlaying:
+      tab.mediaPlaybackState = XNMediaPlaybackStatePausedByUser;
+      if (tab.audible) {
+        tab.audible = NO;
+        [_silencedByPause addObject:tab];
+      }
+      break;
+    case XNMediaPlaybackStatePausedByUser:
+      tab.mediaPlaybackState = XNMediaPlaybackStatePlaying;
+      if ([_silencedByPause containsObject:tab]) {
+        tab.audible = YES;
+        [_silencedByPause removeObject:tab];
+      }
+      break;
+    case XNMediaPlaybackStateNone:
+      return;
+  }
+  [self mediaChangedForTab:tab];
 }
 
 #pragma mark Page info, extensions, downloads (mock)

@@ -106,6 +106,257 @@ BOOL gTestIgnoresOtherApps = NO;
 
 }  // namespace
 
+#pragma mark - XNTabMediaControlsView
+
+namespace {
+
+// Row buttons: 18pt targets with a 2pt gap; tile badges: 14pt in the top
+// corners, 2pt in.
+constexpr CGFloat kMediaRowDiameter = 18;
+constexpr CGFloat kMediaRowGap = 2;
+constexpr CGFloat kMediaTileDiameter = 14;
+constexpr CGFloat kMediaTileInset = 2;
+constexpr CFTimeInterval kMediaInDuration = 0.18;
+constexpr CFTimeInterval kMediaOutDuration = 0.14;
+constexpr CGFloat kMediaStartScale = 0.6;
+
+// A scale of |scale| about the centre of a |size| square layer (NSView
+// layers are anchored at their origin).
+CATransform3D MediaScale(CGFloat scale, CGFloat size) {
+  CATransform3D t = CATransform3DMakeTranslation(size / 2, size / 2, 0);
+  t = CATransform3DScale(t, scale, scale, 1);
+  return CATransform3DTranslate(t, -size / 2, -size / 2, 0);
+}
+
+}  // namespace
+
+@implementation XNTabMediaControlsView {
+  XNIconButton* _mute;
+  XNIconButton* _playPause;
+  NSLayoutConstraint* _width;          // Rows only.
+  NSLayoutConstraint* _playTrailing;   // Rows only.
+  NSUInteger _muteGeneration;
+  NSUInteger _playGeneration;
+}
+
+- (instancetype)initCompact:(BOOL)compact {
+  if ((self = [super initWithFrame:NSZeroRect])) {
+    _compact = compact;
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    const CGFloat d = compact ? kMediaTileDiameter : kMediaRowDiameter;
+    const CGFloat pt = compact ? 7.5 : 9.5;
+    _mute = [XNIconButton buttonWithSymbol:@"speaker.wave.2.fill"
+                                 pointSize:pt
+                                     alpha:0.6
+                                    target:self
+                                    action:@selector(muteClicked:)];
+    _playPause = [XNIconButton buttonWithSymbol:@"pause.fill"
+                                      pointSize:pt
+                                          alpha:0.6
+                                         target:self
+                                         action:@selector(playPauseClicked:)];
+    for (XNIconButton* b in @[ _playPause, _mute ]) {
+      b.diameter = d;
+      b.hidden = YES;
+      [self addSubview:b];
+    }
+    if (compact) {
+      XNActivate(@[
+        [_playPause.leadingAnchor constraintEqualToAnchor:self.leadingAnchor
+                                                 constant:kMediaTileInset],
+        [_playPause.topAnchor constraintEqualToAnchor:self.topAnchor
+                                             constant:kMediaTileInset],
+        [_mute.trailingAnchor constraintEqualToAnchor:self.trailingAnchor
+                                             constant:-kMediaTileInset],
+        [_mute.topAnchor constraintEqualToAnchor:self.topAnchor
+                                        constant:kMediaTileInset],
+      ]);
+    } else {
+      _width = [self.widthAnchor constraintEqualToConstant:0];
+      _playTrailing = [_playPause.trailingAnchor
+          constraintEqualToAnchor:self.trailingAnchor];
+      XNActivate(@[
+        _width,
+        _playTrailing,
+        [self.heightAnchor constraintEqualToConstant:d],
+        [_mute.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [_mute.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [_playPause.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+      ]);
+    }
+    [self applyMuted:NO];
+    [self applyPlayback:XNMediaPlaybackStatePlaying];
+  }
+  return self;
+}
+
+- (NSButton*)muteButton {
+  return _mute;
+}
+
+- (NSButton*)playPauseButton {
+  return _playPause;
+}
+
+- (CGFloat)contentWidth {
+  if (_compact) {
+    return 0;
+  }
+  const NSInteger n = (_muteShown ? 1 : 0) + (_playPauseShown ? 1 : 0);
+  return n ? n * kMediaRowDiameter + (n - 1) * kMediaRowGap : 0;
+}
+
+- (void)applyMuted:(BOOL)muted {
+  [_mute setSymbol:muted ? @"speaker.slash.fill" : @"speaker.wave.2.fill"
+         pointSize:_compact ? 7.5 : 9.5];
+  NSString* label = muted ? @"Unmute Tab" : @"Mute Tab";
+  if (![_mute.toolTip isEqualToString:label]) {
+    _mute.toolTip = label;
+    _mute.accessibilityLabel = label;
+  }
+}
+
+- (void)applyPlayback:(XNMediaPlaybackState)state {
+  const BOOL paused = state == XNMediaPlaybackStatePausedByUser;
+  [_playPause setSymbol:paused ? @"play.fill" : @"pause.fill"
+              pointSize:_compact ? 7.5 : 9.5];
+  NSString* label = paused ? @"Play Media" : @"Pause Media";
+  if (![_playPause.toolTip isEqualToString:label]) {
+    _playPause.toolTip = label;
+    _playPause.accessibilityLabel = label;
+  }
+}
+
+// Shows / hides |button|: a fade + scale from / to kMediaStartScale, or at
+// once. |generation| drops the completion of a superseded fade-out.
+- (void)setButton:(XNIconButton*)button
+            shown:(BOOL)shown
+         animated:(BOOL)animated
+       generation:(NSUInteger*)generation {
+  const NSUInteger gen = ++*generation;
+  CALayer* layer = button.layer;
+  [layer removeAnimationForKey:@"xn.mediaScale"];
+  const CGFloat d = button.diameter;
+  if (!animated) {
+    button.alphaValue = 1;
+    layer.transform = CATransform3DIdentity;
+    XNSetHiddenIfChanged(button, !shown);
+    return;
+  }
+  CABasicAnimation* scale = [CABasicAnimation animationWithKeyPath:@"transform"];
+  scale.fromValue = [NSValue
+      valueWithCATransform3D:shown ? MediaScale(kMediaStartScale, d) : CATransform3DIdentity];
+  scale.toValue = [NSValue
+      valueWithCATransform3D:shown ? CATransform3DIdentity : MediaScale(kMediaStartScale, d)];
+  scale.duration = shown ? kMediaInDuration : kMediaOutDuration;
+  scale.timingFunction =
+      [CAMediaTimingFunction functionWithName:shown ? kCAMediaTimingFunctionEaseOut
+                                                    : kCAMediaTimingFunctionEaseIn];
+  if (shown) {
+    if (button.hidden) {
+      button.alphaValue = 0;
+      button.hidden = NO;
+    }
+    layer.transform = CATransform3DIdentity;
+    [layer addAnimation:scale forKey:@"xn.mediaScale"];
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = kMediaInDuration;
+      button.animator.alphaValue = 1;
+    }];
+    return;
+  }
+  if (button.hidden) {
+    return;
+  }
+  scale.fillMode = kCAFillModeForwards;
+  scale.removedOnCompletion = NO;
+  [layer addAnimation:scale forKey:@"xn.mediaScale"];
+  __weak XNIconButton* weakButton = button;
+  __weak XNTabMediaControlsView* weakSelf = self;
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+    context.duration = kMediaOutDuration;
+    button.animator.alphaValue = 0;
+  }];
+  // A timer in the common modes, not the group's completion handler or
+  // dispatch_after: it also fires in nested run loops (event tracking, tests).
+  NSTimer* timer = [NSTimer
+      timerWithTimeInterval:kMediaOutDuration
+                    repeats:NO
+                      block:^(NSTimer*) {
+        XNTabMediaControlsView* strong = weakSelf;
+        XNIconButton* b = weakButton;
+        if (!strong || !b) return;
+        const NSUInteger now =
+            b == strong->_mute ? strong->_muteGeneration : strong->_playGeneration;
+        if (now != gen) return;  // Shown again since.
+        [b.layer removeAnimationForKey:@"xn.mediaScale"];
+        b.layer.transform = CATransform3DIdentity;
+        b.hidden = YES;
+        b.alphaValue = 1;
+      }];
+  [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+}
+
+- (void)updateForTab:(XNTab*)tab animated:(BOOL)animated {
+  animated = animated && ![XNSidebarView reduceMotion];
+  const BOOL mute = tab.showsMuteControl;
+  const BOOL play = tab.showsPlaybackControl;
+  if (mute) {
+    [self applyMuted:tab.muted];
+  }
+  if (play) {
+    [self applyPlayback:tab.mediaPlaybackState];
+  }
+  const CGFloat oldWidth = self.contentWidth;
+  if (mute != _muteShown) {
+    _muteShown = mute;
+    [self setButton:_mute shown:mute animated:animated generation:&_muteGeneration];
+  }
+  if (play != _playPauseShown) {
+    _playPauseShown = play;
+    [self setButton:_playPause shown:play animated:animated generation:&_playGeneration];
+  }
+  if (!_compact) {
+    XNSetConstantIfChanged(_playTrailing,
+                           _muteShown ? -(kMediaRowDiameter + kMediaRowGap) : 0);
+    XNSetConstantIfChanged(_width, self.contentWidth);
+  }
+  if (self.contentWidth != oldWidth && _onContentWidthChanged) {
+    _onContentWidthChanged();
+  }
+}
+
+// Only a shown button takes a click; the rest of the view is transparent
+// (the row / tile under it gets it).
+- (NSView*)hitTest:(NSPoint)point {
+  NSPoint p = [self convertPoint:point fromView:self.superview];
+  for (XNIconButton* b in @[ _mute, _playPause ]) {
+    const BOOL shown = b == _mute ? _muteShown : _playPauseShown;
+    if (shown && !b.hidden && NSPointInRect([b convertPoint:p fromView:self], b.bounds)) {
+      return b;
+    }
+  }
+  return nil;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+
+- (void)muteClicked:(id)sender {
+  if (_onToggleMute) {
+    _onToggleMute();
+  }
+}
+
+- (void)playPauseClicked:(id)sender {
+  if (_onTogglePlayPause) {
+    _onTogglePlayPause();
+  }
+}
+
+@end
+
 #pragma mark - XNSidebarTabRow
 
 @implementation XNSidebarTabRow {
@@ -114,6 +365,8 @@ BOOL gTestIgnoresOtherApps = NO;
   XNFadingLabel* _title;
   XNIconButton* _close;
   BOOL _closeIsMinus;  // Pinned rows: "close but keep pinned".
+  XNTabMediaControlsView* _media;
+  NSLayoutConstraint* _mediaTrailing;
   NSLayoutConstraint* _titleTrailing;
   NSLayoutConstraint* _heightConstraint;
   NSPoint _dragStart;
@@ -161,6 +414,24 @@ BOOL gTestIgnoresOtherApps = NO;
     _close.hidden = YES;
     [self addSubview:_close];
 
+    // Play / pause and mute, left of the close button.
+    _media = [[XNTabMediaControlsView alloc] initCompact:NO];
+    __weak XNSidebarTabRow* weakRow = self;
+    _media.onToggleMute = ^{
+      XNSidebarTabRow* row = weakRow;
+      if (row.onToggleMute) row.onToggleMute();
+    };
+    _media.onTogglePlayPause = ^{
+      XNSidebarTabRow* row = weakRow;
+      if (row.onTogglePlayPause) row.onTogglePlayPause();
+    };
+    _media.onContentWidthChanged = ^{
+      [weakRow xn_layoutTrailing];
+    };
+    [self addSubview:_media];
+    _mediaTrailing = [_media.trailingAnchor constraintEqualToAnchor:self.trailingAnchor
+                                                           constant:-6];
+
     _heightConstraint = [self.heightAnchor constraintEqualToConstant:kTabRowHeight];
     _heightConstraint.active = YES;
     XNActivate(@[
@@ -175,7 +446,10 @@ BOOL gTestIgnoresOtherApps = NO;
       [_close.trailingAnchor constraintEqualToAnchor:self.trailingAnchor
                                             constant:-6],
       [_close.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+      _mediaTrailing,
+      [_media.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
     ]);
+    [_media updateForTab:tab animated:NO];
     // The title always ends before the close button when it is visible
     // (6 + 18 + 4 from the edge), and gets the room back when it is hidden.
     _titleTrailing = [_title.trailingAnchor
@@ -213,7 +487,26 @@ BOOL gTestIgnoresOtherApps = NO;
   self.alphaValue = 1;
   [self setSelectedImmediately:NO];
   XNSetHiddenIfChanged(_close, YES);
+  [_media updateForTab:nil animated:NO];
   [self xn_setSpinning:NO];
+}
+
+- (XNTabMediaControlsView*)mediaControls {
+  return _media;
+}
+
+// The media buttons sit left of the close button when it shows (else at the
+// row's edge); the title ends before whatever is visible on the right.
+- (void)xn_layoutTrailing {
+  const BOOL closeVisible = !_close.hidden;
+  const CGFloat mediaWidth = _media.contentWidth;
+  const CGFloat mediaInset = closeVisible ? kTitleInsetWithClose - 2 : 6;
+  XNSetConstantIfChanged(_mediaTrailing, -mediaInset);
+  CGFloat titleInset = closeVisible ? kTitleInsetWithClose : kTitleInsetNoClose;
+  if (mediaWidth > 0) {
+    titleInset = mediaInset + mediaWidth + 4;
+  }
+  XNSetConstantIfChanged(_titleTrailing, -titleInset);
 }
 
 - (NSButton*)closeButton {
@@ -239,6 +532,7 @@ BOOL gTestIgnoresOtherApps = NO;
   XNSetToolTipIfChanged(self, tab.url);
   _title.stringValue = tab.title;
   ShowFavicon(_favicon, tab);
+  [_media updateForTab:tab animated:NO];
   _active = active;
   [self setSelectedImmediately:active];
   [self refreshState];
@@ -256,6 +550,7 @@ BOOL gTestIgnoresOtherApps = NO;
   XNSetToolTipIfChanged(self, _tab.url);
   _title.stringValue = _tab.title;
   ShowFavicon(_favicon, _tab);
+  [_media updateForTab:_tab animated:self.window != nil];
   [self refreshState];
 }
 
@@ -308,6 +603,7 @@ BOOL gTestIgnoresOtherApps = NO;
     self.fillColor = [XNTheme textWithAlpha:0.12];
     self.shadowColor = nil;
     XNSetHiddenIfChanged(_close, YES);
+    [self xn_layoutTrailing];
     return;
   }
   self.selected = _active;
@@ -339,8 +635,7 @@ BOOL gTestIgnoresOtherApps = NO;
   }
   BOOL closeVisible = (hovered || _active) && !closedPinned;
   XNSetHiddenIfChanged(_close, !closeVisible);
-  XNSetConstantIfChanged(_titleTrailing, -(closeVisible ? kTitleInsetWithClose
-                                                        : kTitleInsetNoClose));
+  [self xn_layoutTrailing];
   BOOL loading = _tab.loading;
   XNSetHiddenIfChanged(_favicon, loading);
   [self xn_setSpinning:loading];
@@ -378,6 +673,8 @@ BOOL gTestIgnoresOtherApps = NO;
 - (instancetype)initWithTab:(XNTab*)tab selected:(BOOL)selected;
 - (void)updateFromTab:(XNTab*)tab;
 @property(nonatomic, readonly) XNTab* tab;
+// Media badges in the top corners (play / pause left, mute right).
+@property(nonatomic, readonly) XNTabMediaControlsView* mediaControls;
 @property(nonatomic, copy, nullable) NSMenu* _Nullable (^menuProvider)(void);
 // Fired once when a press moves more than 4pt (reorder); no click follows.
 @property(nonatomic, copy, nullable) void (^onDragBegin)(NSEvent* event,
@@ -386,6 +683,7 @@ BOOL gTestIgnoresOtherApps = NO;
 
 @implementation XNFavoriteTile {
   XNBoxView* _icon;
+  XNTabMediaControlsView* _media;
   NSPoint _dragStart;
   BOOL _dragArmed;
 }
@@ -418,10 +716,19 @@ BOOL gTestIgnoresOtherApps = NO;
   [super mouseUp:event];
 }
 
-// The tile itself takes every click; its icon is decorative.
+// The tile itself takes every click (its icon is decorative), except on a
+// shown media badge.
 - (NSView*)hitTest:(NSPoint)point {
   NSPoint p = [self convertPoint:point fromView:self.superview];
-  return NSPointInRect(p, self.bounds) ? self : nil;
+  if (!NSPointInRect(p, self.bounds)) {
+    return nil;
+  }
+  NSView* badge = [_media hitTest:p];
+  return badge ?: self;
+}
+
+- (XNTabMediaControlsView*)mediaControls {
+  return _media;
 }
 
 - (void)setSelected:(BOOL)selected {
@@ -436,6 +743,7 @@ BOOL gTestIgnoresOtherApps = NO;
   _tab = tab;
   XNSetToolTipIfChanged(self, tab.title);
   ShowFavicon(_icon, tab);
+  [_media updateForTab:tab animated:self.window != nil];
 }
 
 - (instancetype)initWithTab:(XNTab*)tab selected:(BOOL)selected {
@@ -467,6 +775,10 @@ BOOL gTestIgnoresOtherApps = NO;
       [icon.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
       [icon.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
     ]);
+    _media = [[XNTabMediaControlsView alloc] initCompact:YES];
+    [self addSubview:_media];
+    XNPinEdges(_media, self, NSEdgeInsetsZero);
+    [_media updateForTab:tab animated:NO];
   }
   return self;
 }
@@ -2606,6 +2918,21 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
     NSInteger idx = indexOfTab();
     if (idx >= 0) [weakModel closeTabAtIndex:idx];  // Unpins pinned tabs.
   };
+  // Media buttons act on the row's tab and never select it.
+  row.onToggleMute = ^{
+    id<XNBrowserModelProtocol> model = weakModel;
+    XNTab* t = weakRow.tab;
+    if (t && [model respondsToSelector:@selector(toggleMuteForTab:)]) {
+      [model toggleMuteForTab:t];
+    }
+  };
+  row.onTogglePlayPause = ^{
+    id<XNBrowserModelProtocol> model = weakModel;
+    XNTab* t = weakRow.tab;
+    if (t && [model respondsToSelector:@selector(togglePlayPauseForTab:)]) {
+      [model togglePlayPauseForTab:t];
+    }
+  };
   row.menuProvider = ^NSMenu* {
     NSInteger idx = indexOfTab();
     return idx >= 0 ? [weakSelf contextMenuForTabAtIndex:idx] : nil;
@@ -2729,6 +3056,20 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
       tile.onDragBegin = ^(NSEvent* event, NSPoint start) {
         [weakSelf xn_beginFavoriteDrag:weakTile event:event start:start];
       };
+      tile.mediaControls.onToggleMute = ^{
+        id<XNBrowserModelProtocol> m = weakModel;
+        XNTab* f = weakFavorite;
+        if (f && [m respondsToSelector:@selector(toggleMuteForTab:)]) {
+          [m toggleMuteForTab:f];
+        }
+      };
+      tile.mediaControls.onTogglePlayPause = ^{
+        id<XNBrowserModelProtocol> m = weakModel;
+        XNTab* f = weakFavorite;
+        if (f && [m respondsToSelector:@selector(togglePlayPauseForTab:)]) {
+          [m togglePlayPauseForTab:f];
+        }
+      };
       [_tiles setObject:tile forKey:favorite];
     } else {
       [tile updateFromTab:favorite];
@@ -2789,6 +3130,15 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
       [row updateFromTab];
     }
   }
+  for (XNTab* tab in tabs) {
+    if (tab.isFavorite) {
+      [[_tiles objectForKey:tab] updateFromTab:tab];
+    }
+  }
+}
+
+- (XNTabMediaControlsView*)mediaControlsForFavorite:(XNTab*)favorite {
+  return [[_tiles objectForKey:favorite] mediaControls];
 }
 
 // Makes |stack|'s arranged views exactly |views|, in order, touching only
