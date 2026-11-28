@@ -24,6 +24,7 @@ source_set("feature") {
   ]
   deps = [
     "//base",
+    "//components/helium_services",
     "//components/pref_registry",
     "//components/prefs",
   ]
@@ -75,6 +76,7 @@ source_set("chromium") {
   deps = [
     "//base",
     "//components/find_in_page",
+    "//components/helium_services",
     "//net",
     "//net/traffic_annotation",
     "//services/network/public/cpp",

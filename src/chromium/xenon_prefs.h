@@ -40,6 +40,17 @@ inline constexpr char kPathfinder[] = "xenon.pathfinder";
 inline constexpr char kSpaces[] = "xenon.spaces";
 
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
+
+// Xenon has no Helium onboarding (chrome://setup). Called right after the
+// Helium profile prefs are registered: makes "onboarding completed", "Helium
+// services consented" and "current services schema accepted" the defaults, as
+// if the user had clicked through the onboarding with its defaults. Every
+// profile (one per Space) starts that way, so startup never opens the setup
+// tab and a new Space never does either. Values a profile stored explicitly
+// (an earlier Helium onboarding, or a settings toggle) still win; the services
+// stay switchable in chrome://settings.
+void OverrideHeliumOnboardingDefaults(
+    user_prefs::PrefRegistrySyncable* registry);
 void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
 
 }  // namespace xenon::xprefs

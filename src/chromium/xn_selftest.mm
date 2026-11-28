@@ -66,6 +66,8 @@
 #include "chrome/browser/ui/views/page_info/page_info_bubble_view_base.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
+#include "components/helium_services/pref_names.h"
+#include "components/helium_services/schema.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
@@ -3168,6 +3170,43 @@ void RunIncrementalScenarios() {
 }
 
 // Chromium's profile picker never appears under Xenon (Spaces are profiles).
+// No Helium onboarding (chrome://setup) anywhere: no tab of any window shows
+// it, and every loaded profile (the startup one and each Space's) reads the
+// Xenon defaults: onboarding completed, services consented, current services
+// schema accepted (xenon::xprefs::OverrideHeliumOnboardingDefaults).
+void CheckNoOnboarding(NSString* label) {
+  int setupTabs = 0;
+  for (BrowserWindowInterface* bw : GetAllBrowserWindowInterfaces()) {
+    TabStripModel* strip = bw->GetTabStripModel();
+    for (int i = 0; strip && i < strip->count(); ++i) {
+      content::WebContents* wc = strip->GetWebContentsAt(i);
+      const GURL url = wc ? wc->GetVisibleURL() : GURL();
+      if (url.SchemeIs("chrome") && url.host() == "setup") {
+        ++setupTabs;
+      }
+    }
+  }
+  Check(setupTabs == 0,
+        [NSString stringWithFormat:@"%@: no onboarding (chrome://setup) tab (%d found)",
+                                   label, setupTabs]);
+  for (Profile* p : g_browser_process->profile_manager()->GetLoadedProfiles()) {
+    if (p->IsOffTheRecord() || p->IsGuestSession() || p->IsSystemProfile()) {
+      continue;
+    }
+    PrefService* pr = p->GetPrefs();
+    NSString* name = base::SysUTF8ToNSString(p->GetBaseName().AsUTF8Unsafe());
+    Check(pr->GetBoolean(prefs::kHeliumDidOnboarding) &&
+              pr->GetBoolean(prefs::kHeliumServicesConsented) &&
+              !helium::ShouldShowSchemaNotification(*pr),
+          [NSString stringWithFormat:@"%@: profile %@ needs no onboarding (done %d, "
+                                     @"consent %d, schema %d)",
+                                     label, name,
+                                     pr->GetBoolean(prefs::kHeliumDidOnboarding),
+                                     pr->GetBoolean(prefs::kHeliumServicesConsented),
+                                     pr->GetInteger(prefs::kHeliumSchemaVersion)]);
+  }
+}
+
 // Needs 2+ profiles (call it after a Space made a second one): startup would
 // have shown the picker; none of the entry points opens it; the profile menu,
 // avatar menu, add/manage/guest commands are gone or disabled.
@@ -3220,6 +3259,7 @@ void RunPersist1() {
     return;
   }
   Note(@"scenario: persist-1 (fill Xenon State, then quit)");
+  CheckNoOnboarding(@"startup");
   SessionStartupPref::SetStartupPref(e.b->GetProfile(),
                                      SessionStartupPref(SessionStartupPref::LAST));
   ResetXenon(e);
@@ -3251,6 +3291,7 @@ void RunPersist1() {
   [model addSpaceNamed:@"Work" emoji:@"💼"];
   Check(FollowNewSpace(e, @"Work"), @"Work's window (its own profile) is shown");
   CheckNoProfilePicker(e);
+  CheckNoOnboarding(@"new Space (Work)");
   model = e.model;
   strip = e.strip;
   SessionStartupPref::SetStartupPref(e.b->GetProfile(),

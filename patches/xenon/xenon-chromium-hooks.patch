@@ -733,6 +733,17 @@
    registry->RegisterBooleanPref(prefs::kHomePageIsNewTabPage, true,
                                  pref_registration_flags);
    registry->RegisterBooleanPref(prefs::kShowHomeButton, false,
+@@ -271,6 +284,10 @@
+     registry->RegisterBooleanPref(prefs::kHeliumUpdateFetchingEnabled, true);
+     registry->RegisterBooleanPref(prefs::kHeliumUBlockAssetsEnabled, true);
+   }
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: no Helium onboarding (chrome://setup) at startup or per Space.
++  xenon::xprefs::OverrideHeliumOnboardingDefaults(registry);
++#endif
+ 
+   registry->RegisterBooleanPref(
+       prefs::kHttpsOnlyModeEnabled, false,
 --- a/chrome/browser/ui/webui/settings/BUILD.gn
 +++ b/chrome/browser/ui/webui/settings/BUILD.gn
 @@ -209,6 +209,7 @@
