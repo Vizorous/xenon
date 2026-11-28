@@ -2552,7 +2552,7 @@ static NSRect ScreenRectOf(NSView* view) {
   [root addSubview:_overlay];
   XNPinEdges(_overlay, root, NSEdgeInsetsZero);
   [root layoutSubtreeIfNeeded];
-  NSView* anchor = _toolbar.omnibox.starButton;
+  NSView* anchor = _toolbar.omnibox.pinButton;
   [_overlay anchorBelowRect:[_overlay convertRect:anchor.bounds fromView:anchor]];
 
   _overlay.alphaValue = 0;

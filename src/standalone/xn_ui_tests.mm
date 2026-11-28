@@ -1817,19 +1817,26 @@ void TestToolbarStrip(void) {
         @"cancel stops the download; popover and ring update live");
   [c.toolbar closePopover];
 
-  Note(@"scenario: star / pin toggles");
-  NSButton* star = c.toolbar.omnibox.starButton;
+  Note(@"scenario: pin toggle (no bookmark star in the top bar)");
   NSButton* pin = c.toolbar.omnibox.pinButton;
-  BOOL wasStarred = model.activeTab.bookmarked;
-  Click(star);
-  Check(model.activeTab.bookmarked != wasStarred &&
-            [star.layer animationForKey:@"xn.bounce"] != nil,
-        @"star click toggles the bookmark with a bounce");
-  if (!model.activeTab.bookmarked) {
-    Click(star);
+  {
+    BOOL starFound = NO;
+    NSMutableArray<NSView*>* stack = [NSMutableArray arrayWithObject:c.toolbar];
+    while (stack.count) {
+      NSView* v = stack.lastObject;
+      [stack removeLastObject];
+      NSString* tip = [v isKindOfClass:NSButton.class] ? v.toolTip : nil;
+      if ([tip hasPrefix:@"Bookmark"] || [tip hasPrefix:@"Remove bookmark"]) starFound = YES;
+      [stack addObjectsFromArray:v.subviews];
+    }
+    Check(!starFound, @"toolbar has no bookmark star button");
   }
-  Check(model.activeTab.bookmarked && SameColor(star.contentTintColor, XNTheme.primaryText, star),
-        @"filled star uses the primary text colour, not the accent");
+  {
+    BOOL before = model.activeTab.bookmarked;
+    [model toggleBookmarkOnActiveTab];
+    Check(model.activeTab.bookmarked != before, @"bookmarking still works through the model (Cmd+D / menu)");
+    [model toggleBookmarkOnActiveTab];
+  }
   BOOL wasPinned = model.activeTab.pinned;
   Click(pin);
   Check(model.activeTab.pinned != wasPinned && [pin.layer animationForKey:@"xn.bounce"] != nil,

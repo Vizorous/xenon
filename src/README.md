@@ -122,7 +122,7 @@ Run `pkill -f standalone/out/Xenon.app` before running the standalone suite (nev
 - Space switcher: small emojis, selection by opacity only, 16pt gaps that
   shrink to 4pt before collapsing to dots. `--spaces=N` sets the count.
 - Footer: gear (app menu, formerly the toolbar "..."), centred space
-  switcher, "+" new space. The pin button is next to the omnibox star.
+  switcher, "+" new space. The omnibox pill ends with the pin button (no bookmark star: bookmark with Cmd+D or the Bookmarks menu).
 - Selected tabs / tiles / space emojis are real `NSGlassEffectView`s on
   macOS 26+, flat fills below. Long titles fade (24pt mask), not "...".
 
@@ -200,10 +200,10 @@ corners / edges on a light window snapshot.
   `chrome_security_state::GetSecurityLevel`, refreshed on
   `DidChangeVisibleSecurityState`). Click = Chromium's `PageInfoBubbleView`
   anchored at the icon (standalone: a stand-in popover).
-- Star / pin: SF Symbol replace transition (Magic Replace on macOS 15+) and a
-  1.25x spring bounce; filled glyphs use `XNTheme.primaryText`. Chromium: the
-  star bookmarks / unbookmarks the URL in `BookmarkModel` and reflects its
-  real state; the pin is Xenon's per-space pin.
+- Pin: SF Symbol replace transition (Magic Replace on macOS 15+) and a
+  1.25x spring bounce; filled glyphs use `XNTheme.primaryText`. The pin is
+  Xenon's per-space pin. There is no bookmark star in the top bar; Cmd+D and
+  Bookmarks > Bookmark This Tab toggle the URL in `BookmarkModel`.
 - Extensions: `model.extensionActions` (Chromium: `ToolbarActionsModel` +
   one `ExtensionActionViewModel` per action with a Xenon
   `ExtensionActionDelegate`). Pinned actions get buttons (max 3); the puzzle
@@ -375,8 +375,8 @@ URL / title): layout (page rect = hole, traffic lights), hit testing, page
 click + wheel scroll (page title records them), Cmd+T / Cmd+L command bar,
 new tab, row select, Ctrl+Tab, drag reorder, back / forward / reload, row
 close and Cmd+W, toolbar strip geometry (on top of the hole, no overlap),
-lock icon + page info bubble anchored at it, star = BookmarkModel add /
-remove, test extension listed / pinned / popup anchored at its button,
+lock icon + page info bubble anchored at it, bookmark toggle = BookmarkModel add /
+remove (no star button), test extension listed / pinned / popup anchored at its button,
 download (into /tmp/xenon-selftest-downloads) listed in the popover, glass views, Cmd+N second window + close, never frontmost;
 then quits through IDC_EXIT. Same safety rules as the standalone test: events
 only via `-[NSWindow sendEvent:]` (the page click goes to the hit-tested view
@@ -696,7 +696,7 @@ meaning is kept unless Xenon needs the key.
 | ⌘⇧] / ⌘⇧[, ⌃PgDn / ⌃PgUp, ⌘⌥→ / ⌘⌥← | `IDC_SELECT_NEXT_TAB` / `PREVIOUS` | same (⌘⌥← / → stay Chromium's tab keys, so spaces use ⌃⌘←/→) |
 | ⌘1...8, ⌘9 | `IDC_SELECT_TAB_n`, `IDC_SELECT_LAST_TAB` | n-th / last tab of the current space in sidebar order |
 | ⌃⇧PgDn / ⌃⇧PgUp, Tab > Move... | `IDC_MOVE_TAB_NEXT` / `PREVIOUS` | moves the tab one place in the sidebar (within its pinned / unpinned section) |
-| ⌘D, Bookmarks > Bookmark This Tab | `IDC_BOOKMARK_THIS_TAB` | toggles the toolbar star (no Chromium bubble) |
+| ⌘D, Bookmarks > Bookmark This Tab | `IDC_BOOKMARK_THIS_TAB` | toggles the bookmark (no star, no Chromium bubble) |
 | ⌘⇧A, Tab > Search Tabs | `IDC_TAB_SEARCH` | command bar (it lists the open tabs) |
 | Tab > Pin Tab | `IDC_WINDOW_PIN_TAB` | pins / unpins the sidebar tab |
 | Tab > New Tab to the Right | `IDC_NEW_TAB_TO_RIGHT` | command bar |

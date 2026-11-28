@@ -1388,7 +1388,7 @@ void RunToolbarScenarios(XenonWindow* xw) {
     Spin(0.3);
   }
 
-  Note(@"scenario: bookmark star");
+  Note(@"scenario: bookmark via model (no star button)");
   {
     content::WebContents* contents = strip->GetActiveWebContents();
     GURL url = contents->GetLastCommittedURL();
@@ -1397,28 +1397,17 @@ void RunToolbarScenarios(XenonWindow* xw) {
       [model toggleBookmarkOnActiveTab];  // Start unbookmarked.
       Spin(0.3);
     }
-    ClickAt(c, CenterInWindow(c.toolbar.omnibox.starButton));
+    [model toggleBookmarkOnActiveTab];
     WaitFor(^{ return model.activeTab.bookmarked; }, 3);
     Check(services->IsBookmarked(url) && model.activeTab.bookmarked,
-          [NSString stringWithFormat:@"star click creates a bookmark in BookmarkModel (%s)",
+          [NSString stringWithFormat:@"bookmark toggle creates a bookmark in BookmarkModel (%s)",
                                      url.spec().c_str()]);
-    NSButton* star = c.toolbar.omnibox.starButton;
-    Check([star.layer animationForKey:@"xn.bounce"] != nil, @"star bounces on toggle");
-    __block BOOL primary = NO;
-    [star.effectiveAppearance performAsCurrentDrawingAppearance:^{
-      NSColor* a = [star.contentTintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-      NSColor* p = [XNTheme.primaryText colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-      primary = a && p && std::fabs(a.redComponent - p.redComponent) < 0.01 &&
-                std::fabs(a.blueComponent - p.blueComponent) < 0.01 &&
-                std::fabs(a.alphaComponent - p.alphaComponent) < 0.01;
-    }];
-    Check(primary, @"filled star uses the primary text colour");
     Spin(0.4);
     SnapshotAppearances(w, @"07-toolbar");
-    ClickAt(c, CenterInWindow(c.toolbar.omnibox.starButton));
+    [model toggleBookmarkOnActiveTab];
     WaitFor(^{ return !model.activeTab.bookmarked; }, 3);
     Check(!services->IsBookmarked(url) && !model.activeTab.bookmarked,
-          @"second star click removes the bookmark");
+          @"second toggle removes the bookmark");
   }
 
   Note(@"scenario: extensions");
@@ -5297,9 +5286,8 @@ void RunPromptsScenarios() {
     Check(e.model.activeTab.bookmarked != before, @"prompts: Cmd+D toggles the bookmark star");
     Check(BookmarkBubbleView::bookmark_bubble() == nullptr,
           @"prompts: no Chromium bookmark bubble (Xenon's star toggles directly)");
-    NSButton* star = c.toolbar.omnibox.starButton;
-    PromptLine(@"bookmark bubble (Cmd+D)", false, NSZeroRect, A11yOf(star),
-               @"star toggles, no edit bubble");
+    PromptLine(@"bookmark bubble (Cmd+D)", false, NSZeroRect, A11yOf(c.toolbar.omnibox.pinButton),
+               @"Cmd+D toggles, no edit bubble, no star");
     if (e.model.activeTab.bookmarked != before) {
       PressKey(w, @"d", 2, kCmd);
       Spin(0.3);
@@ -5308,7 +5296,7 @@ void RunPromptsScenarios() {
 
   // VoiceOver labels of Xenon's strip buttons: words, not SF Symbol names.
   {
-    for (NSButton* button : @[ (NSButton*)c.toolbar.omnibox.starButton,
+    for (NSButton* button : @[ (NSButton*)c.toolbar.omnibox.pinButton,
                                c.toolbar.downloadsButton, c.toolbar.puzzleButton,
                                c.toolbar.omnibox.securityButton ]) {
       NSString* label = button.accessibilityLabel;

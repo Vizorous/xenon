@@ -5,7 +5,7 @@
 // to the top of the browsing area. It spans the web contents' width, its top
 // corners are concentric with the window and its square bottom edge sits
 // flush on the page, so strip + page read as one rounded container. It holds
-// back / forward / reload, the omnibox (security icon, URL, pin, star),
+// back / forward / reload, the omnibox (security icon, URL, pin),
 // extension actions, share, downloads, settings (gear: opens chrome://settings)
 // and "more" (3 dots: the browser app menu, XNCreateBrowserAppMenu). The
 // sidebar's own gear keeps the Xenon menu.
@@ -64,9 +64,8 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 @property(nonatomic, readonly) NSButton* securityButton;
 // SF Symbol shown by |securityButton| (tests).
 @property(nonatomic, readonly, copy) NSString* securitySymbol;
-// The star button, used to anchor bubbles (bookmark / save password).
-@property(nonatomic, readonly) NSButton* starButton;
-// Toggles the active tab's pinned state; sits right next to the star.
+// Toggles the active tab's pinned state; the trailing button of the pill (also
+// anchors bubbles). There is no bookmark star: bookmarking is Cmd+D / the menu.
 @property(nonatomic, readonly) NSButton* pinButton;
 // Small chip between the lock and the URL for a quiet permission prompt
 // ("Notifications blocked"); hidden until set. |handler| runs on click.

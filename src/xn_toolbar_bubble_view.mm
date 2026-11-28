@@ -501,7 +501,6 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   NSTextField* _host;
   NSTextField* _path;
   NSTextField* _editor;
-  XNToggleSymbolButton* _star;
   XNToggleSymbolButton* _pin;
   NSString* _urlBeforeEditing;
   BOOL _selectingText;
@@ -512,7 +511,6 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   void (^_chipHandler)(void);
   // Last shown state, to animate only real toggles on the same tab.
   __weak XNTab* _shownTab;
-  BOOL _shownStarred;
   BOOL _shownPinned;
 }
 
@@ -578,15 +576,6 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     _editor.hidden = YES;
     [_pill addSubview:_editor];
 
-    _star = [XNToggleSymbolButton buttonWithSymbol:@"star"
-                                         pointSize:12
-                                             alpha:0.6
-                                            target:self
-                                            action:@selector(starClicked:)];
-    _star.diameter = 24;
-    _star.toolTip = @"Bookmark this tab";
-    [_pill addSubview:_star];
-
     _pin = [XNToggleSymbolButton buttonWithSymbol:@"pin"
                                         pointSize:12
                                             alpha:0.6
@@ -639,12 +628,10 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
       [_editor.leadingAnchor constraintEqualToAnchor:_host.leadingAnchor],
       [_editor.trailingAnchor constraintEqualToAnchor:_pin.leadingAnchor
                                              constant:-4],
-      [_pin.trailingAnchor constraintEqualToAnchor:_star.leadingAnchor],
+      [_pin.trailingAnchor constraintEqualToAnchor:_pill.trailingAnchor
+                                          constant:-3],
       [_pin.centerYAnchor constraintEqualToAnchor:_pill.centerYAnchor],
       [_editor.centerYAnchor constraintEqualToAnchor:_pill.centerYAnchor],
-      [_star.trailingAnchor constraintEqualToAnchor:_pill.trailingAnchor
-                                           constant:-3],
-      [_star.centerYAnchor constraintEqualToAnchor:_pill.centerYAnchor],
     ]);
     [self setContentHuggingPriority:1
                      forOrientation:NSLayoutConstraintOrientationHorizontal];
@@ -716,10 +703,6 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   if (_chipHandler) {
     _chipHandler();
   }
-}
-
-- (NSButton*)starButton {
-  return _star;
 }
 
 - (NSButton*)pinButton {
@@ -803,15 +786,6 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   // Toggled glyphs fill in the primary text colour (white / near-black),
   // never the accent.
   BOOL sameTab = tab != nil && tab == _shownTab;
-  BOOL starred = tab.bookmarked && !ntp;
-  BOOL animateStar = sameTab && starred != _shownStarred;
-  _star.enabled = !ntp;
-  [_star setSymbol:starred ? @"star.fill" : @"star"
-         pointSize:12
-          animated:animateStar];
-  _star.enabledTint = starred ? XNTheme.primaryText : [XNTheme textWithAlpha:0.6];
-  XNSetToolTipIfChanged(_star, starred ? @"Remove bookmark" : @"Bookmark this tab");
-
   _pin.enabled = tab != nil && !tab.isFavorite;  // Favorites can't be pinned.
   BOOL pinned = tab.pinned;
   BOOL animatePin = sameTab && pinned != _shownPinned;
@@ -819,14 +793,10 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   _pin.enabledTint = pinned ? XNTheme.primaryText : [XNTheme textWithAlpha:0.6];
   XNSetToolTipIfChanged(_pin, pinned ? @"Unpin tab" : @"Pin tab");
 
-  if (animateStar) {
-    [_star bounce];
-  }
   if (animatePin) {
     [_pin bounce];
   }
   _shownTab = tab;
-  _shownStarred = starred;
   _shownPinned = pinned;
 }
 
@@ -842,10 +812,6 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 
 - (void)pinClicked:(id)sender {
   [_model togglePinOnActiveTab];
-}
-
-- (void)starClicked:(id)sender {
-  [_model toggleBookmarkOnActiveTab];
 }
 
 #pragma mark Editing
