@@ -984,6 +984,14 @@ favorites, `favoritesDropBoxView` (under the tiles, never takes clicks)
 fades in 6pt past the tiles on every side. Switching spaces cross-fades the
 background 0.25s (`CATransition`, key `kCATransition`; none on the first set,
 without a previous background, in private windows, or under Reduce Motion).
+Colours only from the window (I8): the bottom of the backdrop is an opaque
+base (`XNTheme.windowBase`, also the window's own background; the window is
+non-opaque only for its rounded corners), never a behind-window blur, so the
+glass refracts only the window's own content (background, tint, wash, page)
+and never the desktop or other apps behind the window. Standalone
+`TestGlassIgnoresBehindWindow` checks the structure and, with
+`XN_TEST_SCREEN`, that the sidebar / strip glass pixels stay the same while a
+colour window right behind turns red -> blue.
 Tests (also `TestGlassBatch`):
 standalone `TestCustomizeSpaceColor` (asserts the glass is present, shown and
 uncovered; window captures through the window server include the glass),

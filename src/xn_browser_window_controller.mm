@@ -533,6 +533,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   BOOL _blendActive;  // A swipe blend is showing (progress > 0).
   NSString* _spaceBackgroundSpace;  // Space the background was last shown for.
   XNBackdropWashView* _wash;
+  NSView* _backdropBase;
   // Model notifications are merged into one reload per run-loop pass (see
   // -scheduleReload).
   BOOL _reloadPending;
@@ -589,7 +590,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   window.movableByWindowBackground = YES;
   window.releasedWhenClosed = NO;
   window.minSize = NSMakeSize(820, 560);
-  window.backgroundColor = NSColor.clearColor;
+  // Opaque background inside the rounded window shape (the window stays
+  // non-opaque for its corners): nothing behind the window shows through.
+  window.backgroundColor = XNTheme.windowBase;
   window.opaque = NO;
   window.tabbingMode = NSWindowTabbingModeDisallowed;
   window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
@@ -1044,13 +1047,17 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   }
   _root = root;
 
-  // Window backdrop: blurred desktop + Figma tint (1:61 / 1:134).
-  NSVisualEffectView* backdrop = [[NSVisualEffectView alloc] init];
-  backdrop.material = NSVisualEffectMaterialUnderWindowBackground;
-  backdrop.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-  backdrop.state = NSVisualEffectStateFollowsWindowActiveState;
+  // Window backdrop: an opaque base + Figma tint (1:61 / 1:134). Never a
+  // behind-window blur: the glass panels refract what the window composites
+  // under them, and anything see-through would let the desktop and other
+  // apps' windows colour the glass (I8). Colours come only from the Space
+  // background, the tint / wash and the page.
+  XNBoxView* backdrop = [[XNBoxView alloc] init];
+  backdrop.fillColor = XNTheme.windowBase;
+  backdrop.draggable = YES;
   [backdropParent addSubview:backdrop];
   XNPinEdges(backdrop, backdropParent, NSEdgeInsetsZero);
+  _backdropBase = backdrop;
 
   // The current space's background (colour / gradient / pattern), under the
   // tint; the tint is hidden while a space has one.
@@ -1302,6 +1309,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 - (NSView*)backdropWashView {
   return _wash;
+}
+
+- (NSView*)backdropBaseView {
+  return _backdropBase;
 }
 
 // Shows the current space's background behind the sidebar and the chrome;

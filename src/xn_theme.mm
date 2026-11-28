@@ -68,6 +68,17 @@ static NSColor* Ink(CGFloat a) {
   return color;
 }
 
++ (NSColor*)windowBase {
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    // Roughly the old behind-window blur (UnderWindowBackground) over a
+    // neutral desktop, so windowTint on top lands where it did.
+    color = XNDynamicColor(XNRGBA(226, 226, 232, 1), XNRGBA(24, 24, 27, 1));
+  });
+  return color;
+}
+
 + (NSColor*)windowTint {
   static NSColor* color;
   static dispatch_once_t once;

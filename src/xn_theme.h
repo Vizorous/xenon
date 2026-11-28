@@ -35,6 +35,10 @@ BOOL XNIsDarkAppearance(NSAppearance* _Nullable appearance);
 
 // Chrome surfaces.
 @property(class, readonly) NSColor* windowTint;       // backdrop tint
+// Opaque base at the bottom of the window backdrop (and the window's own
+// background): the chrome glass refracts only the window's content, never
+// the desktop or other apps behind the window.
+@property(class, readonly) NSColor* windowBase;
 @property(class, readonly) NSColor* sidebarHairline;  // tab list separator
 @property(class, readonly) NSColor* toolbarSeparator; // 1x18 dividers
 @property(class, readonly) NSColor* tabActiveFill;

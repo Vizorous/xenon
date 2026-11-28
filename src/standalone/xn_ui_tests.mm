@@ -7278,6 +7278,213 @@ void TestVisualVerify(void) {
   SetAppearanceNamed(NSAppearanceNameAqua);
 }
 
+// Pixels (sRGB RGBA8, top-left origin) of a capture.
+static NSData* CaptureRGBA(CGImageRef image, size_t* outW, size_t* outH) {
+  size_t iw = CGImageGetWidth(image), ih = CGImageGetHeight(image);
+  NSMutableData* data = [NSMutableData dataWithLength:iw * ih * 4];
+  CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate(data.mutableBytes, iw, ih, 8, iw * 4, cs,
+                                           (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+  CGContextDrawImage(ctx, CGRectMake(0, 0, iw, ih), image);
+  CGContextRelease(ctx);
+  CGColorSpaceRelease(cs);
+  *outW = iw;
+  *outH = ih;
+  return data;
+}
+
+struct XNRegionStats {
+  double r = 0, g = 0, b = 0;  // Mean colour of |a|, 0-255.
+  double meanDiff = 0;         // Mean |a - b| per channel, 0-255.
+  double maxDiff = 0;          // Largest per-pixel channel difference.
+};
+// Over |rect| (window points, y up) of captures of |w|; only pixels where
+// |mask| (a capture of the window alone) is fully opaque, i.e. inside the
+// window's shape.
+static XNRegionStats RegionStats(NSData* a, NSData* b, NSData* mask, size_t iw, size_t ih,
+                                 NSWindow* w, NSRect rect) {
+  XNRegionStats s;
+  const CGFloat scale = (CGFloat)iw / NSWidth(w.frame);
+  const CGFloat H = NSHeight(w.frame);
+  long x0 = std::max<long>(0, lround(NSMinX(rect) * scale));
+  long x1 = std::min<long>((long)iw, lround(NSMaxX(rect) * scale));
+  long y0 = std::max<long>(0, lround((H - NSMaxY(rect)) * scale));
+  long y1 = std::min<long>((long)ih, lround((H - NSMinY(rect)) * scale));
+  const uint8_t* pa = (const uint8_t*)a.bytes;
+  const uint8_t* pb = b ? (const uint8_t*)b.bytes : nullptr;
+  const uint8_t* pm = mask ? (const uint8_t*)mask.bytes : nullptr;
+  double n = 0;
+  for (long y = y0; y < y1; ++y) {
+    for (long x = x0; x < x1; ++x) {
+      const size_t i = ((size_t)y * iw + (size_t)x) * 4;
+      if (pm && pm[i + 3] < 255) {
+        continue;
+      }
+      s.r += pa[i];
+      s.g += pa[i + 1];
+      s.b += pa[i + 2];
+      if (pb) {
+        for (int k = 0; k < 3; ++k) {
+          double d = fabs((double)pa[i + k] - (double)pb[i + k]);
+          s.meanDiff += d;
+          s.maxDiff = std::max(s.maxDiff, d);
+        }
+      }
+      n += 1;
+    }
+  }
+  if (n > 0) {
+    s.r /= n;
+    s.g /= n;
+    s.b /= n;
+    s.meanDiff /= n * 3;
+  }
+  return s;
+}
+
+// I8: the glass panels take their colours only from the window's own content
+// (the Space background, the backdrop base / tint / wash, the page), never
+// from what lies behind the window. On "Testing Display" (XN_TEST_SCREEN) a
+// saturated colour window this test makes sits right behind the browser
+// window and turns red -> blue; captures of the browser window composited
+// over the windows below it must show the sidebar and strip glass (and a
+// 16pt band around them, where the rim refracts) unchanged. Off-screen runs
+// have nothing behind the window: only the structure is checked there.
+void TestGlassIgnoresBehindWindow(void) {
+  Note(@"scenario: glass samples only the window's own content");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Layout(w);
+  NSView* base = c.backdropBaseView;
+  Check(base && base.window == w && !base.hiddenOrHasHiddenAncestor &&
+            [base isKindOfClass:XNBoxView.class] &&
+            [[((XNBoxView*)base).fillColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace]
+                    alphaComponent] > 0.999 &&
+            NSContainsRect([base convertRect:base.bounds toView:nil],
+                           [c.sidebar convertRect:c.sidebar.bounds toView:nil]),
+        @"isolation: an opaque backdrop base lies under the chrome");
+  // Test windows are never key: show vibrancy as a key window does (an
+  // inactive behind-window blur would be a flat fill and hide a leak).
+  BOOL behindWindowBlur = NO;
+  NSMutableArray<NSView*>* stack =
+      [NSMutableArray arrayWithObject:w.contentView.superview ?: w.contentView];
+  while (stack.count) {
+    NSView* v = stack.lastObject;
+    [stack removeLastObject];
+    if ([v isKindOfClass:NSVisualEffectView.class]) {
+      ((NSVisualEffectView*)v).state = NSVisualEffectStateActive;
+      behindWindowBlur |= ((NSVisualEffectView*)v).blendingMode ==
+                              NSVisualEffectBlendingModeBehindWindow &&
+                          !v.hiddenOrHasHiddenAncestor;
+    }
+    [stack addObjectsFromArray:v.subviews];
+  }
+  Check(!behindWindowBlur, @"isolation: no behind-window visual effect view in the window");
+  Check([[w.backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] alphaComponent] >
+            0.999,
+        @"isolation: the window background is opaque");
+
+  NSScreen* screen = TestScreen();
+  if (!screen) {
+    Note(@"isolation: off-screen run; the behind-window colour check needs XN_TEST_SCREEN");
+    Dispose(c);
+    return;
+  }
+  NSRect cf = NSIntersectionRect(NSInsetRect(w.frame, -80, -80), screen.frame);
+  NSWindow* colour = [[NSWindow alloc] initWithContentRect:cf
+                                                 styleMask:NSWindowStyleMaskBorderless
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+  colour.releasedWhenClosed = NO;
+  colour.opaque = YES;
+  colour.hasShadow = NO;
+  colour.backgroundColor = NSColor.redColor;
+  [colour setFrame:cf display:YES];
+  Check(NSContainsRect(screen.frame, colour.frame), @"isolation: colour window on the test screen");
+  [colour orderWindow:NSWindowBelow relativeTo:w.windowNumber];  // Never activates.
+
+  void (^measure)(NSString*) = ^(NSString* label) {
+    NSData* px[2];
+    NSData* alone = nil;
+    size_t iw = 0, ih = 0;
+    NSColor* colours[2] = {NSColor.redColor, NSColor.blueColor};
+    const NSRect sf = w.frame;
+    const CGRect cg = CGRectMake(NSMinX(sf), NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(sf),
+                                 NSWidth(sf), NSHeight(sf));
+    for (int i = 0; i < 2; ++i) {
+      colour.backgroundColor = colours[i];
+      [colour display];
+      Layout(w);
+      Spin(0.8);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#pragma clang diagnostic ignored "-Wunguarded-availability"
+      // The browser window over everything below it (the colour window right
+      // under it), cropped to the browser window.
+      CGImageRef image = CGWindowListCreateImage(
+          cg, kCGWindowListOptionOnScreenBelowWindow | kCGWindowListOptionIncludingWindow,
+          (CGWindowID)w.windowNumber, kCGWindowImageDefault);
+#pragma clang diagnostic pop
+      if (!image) {
+        Check(NO, [NSString stringWithFormat:@"isolation %@: capture", label]);
+        return;
+      }
+      WritePNG(image, [gOutDir stringByAppendingPathComponent:
+                                   [NSString stringWithFormat:@"glass-isolation-%@-%@.png", label,
+                                                              i ? @"blue" : @"red"]]);
+      px[i] = CaptureRGBA(image, &iw, &ih);
+      CGImageRelease(image);
+    }
+    CGImageRef aloneImage = CaptureWindow(w);
+    if (aloneImage) {
+      size_t aw = 0, ah = 0;
+      NSData* d = CaptureRGBA(aloneImage, &aw, &ah);
+      alone = (aw == iw && ah == ih) ? d : nil;
+      CGImageRelease(aloneImage);
+    }
+    Check(alone != nil, [NSString stringWithFormat:@"isolation %@: window shape mask", label]);
+    {
+      // Outside the rounded top-left corner the colour window shows: it is
+      // behind the browser window and captured.
+      NSRect corner = NSMakeRect(0, NSHeight(sf) - 3, 3, 3);
+      XNRegionStats a = RegionStats(px[0], nil, nil, iw, ih, w, corner);
+      XNRegionStats b = RegionStats(px[1], nil, nil, iw, ih, w, corner);
+      Check(a.r > 150 && a.b < 80 && b.b > 150 && b.r < 80,
+            [NSString stringWithFormat:@"isolation %@: the colour window is right behind the "
+                                       @"browser window and turns red -> blue",
+                                       label]);
+    }
+    for (XNGlassView* g in @[ c.sidebar.glassView, c.toolbar.glassView ]) {
+      NSRect r = [g convertRect:g.bounds toView:nil];
+      XNRegionStats band = RegionStats(px[0], px[1], alone, iw, ih, w, NSInsetRect(r, -16, -16));
+      XNRegionStats red = RegionStats(px[0], nil, alone, iw, ih, w, r);
+      XNRegionStats blue = RegionStats(px[1], nil, alone, iw, ih, w, r);
+      NSString* name = g == c.sidebar.glassView ? @"sidebar" : @"strip";
+      Note([NSString stringWithFormat:
+                         @"isolation %@ %@: red behind (%.1f,%.1f,%.1f), blue behind "
+                         @"(%.1f,%.1f,%.1f), mean |diff| %.2f, max %.0f",
+                         label, name, red.r, red.g, red.b, blue.r, blue.g, blue.b, band.meanDiff,
+                         band.maxDiff]);
+      Check(band.meanDiff < 0.5 && band.maxDiff <= 8 && fabs(red.r - blue.r) < 0.5 &&
+                fabs(red.b - blue.b) < 0.5,
+            [NSString stringWithFormat:@"isolation %@: %@ glass colour unchanged when the "
+                                       @"window behind turns red -> blue",
+                                       label, name]);
+    }
+  };
+  measure(@"plain");
+  [model setBackgroundPoints:@[ TC(0.2, 0.7, 0.4) ]
+                   patternID:@"none"
+              patternOpacity:0
+                    forSpace:model.currentSpace];
+  Spin(0.5);
+  measure(@"background");
+  [colour orderOut:nil];
+  [colour close];
+  Dispose(c);
+}
+
 void TestGlassBatch(void) {
   Note(@"scenario: content above glass, click-through when hidden, subtle favorites");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
@@ -9688,6 +9895,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestCustomizeSpaceColor);
   XN_RUN(TestPermissionPrompt);
   XN_RUN(TestGlassBatch);
+  XN_RUN(TestGlassIgnoresBehindWindow);
   XN_RUN(TestVisualVerify);
   XN_RUN(TestMainMenuSettings);
   XN_RUN(TestPathfinderMatcher);

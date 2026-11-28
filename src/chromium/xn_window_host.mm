@@ -56,6 +56,7 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 namespace {
 
@@ -517,7 +518,10 @@ void InstallOnce() {
     window.releasedWhenClosed = NO;
     window.titlebarAppearsTransparent = YES;
     window.titleVisibility = NSWindowTitleHidden;
-    window.backgroundColor = NSColor.clearColor;
+    // Opaque inside the rounded shape (non-opaque only for the corners): a
+    // page hole without a frame yet, and the chrome glass, never show or
+    // refract the desktop / other apps behind the window (I8).
+    window.backgroundColor = XNTheme.windowBase;
     window.opaque = NO;
     window.hasShadow = YES;
     window.minSize = NSMakeSize(820, 560);

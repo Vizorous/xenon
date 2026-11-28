@@ -3,7 +3,7 @@
 //
 // Xenon browser window (Figma 1:60 light / 1:133 dark):
 //
-//   ┌ NSVisualEffectView (UnderWindowBackground, behind-window) + tint ───┐
+//   ┌ opaque base (windowBase) + space background / tint + wash ──────────┐
 //   │ ╭ sidebar glass ╮ ╭ toolbar strip (glass, 36pt, r=12 on top) ────╮ │
 //   │ │ ● ● ●         │ ├────────────────────────────────────────────────┤ │
 //   │ │ Work ⌄        │ │ web contents (r=12 at the bottom)            │ │
@@ -136,6 +136,10 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // Soft colour pools on the backdrop behind the glass, shown only without a
 // space background (and never in private windows). Tests.
 @property(nonatomic, readonly) NSView* backdropWashView;
+// The opaque base at the bottom of the window backdrop (under the space
+// background, tint and wash): the glass refracts only the window's own
+// content, never what lies behind the window. Tests.
+@property(nonatomic, readonly) NSView* backdropBaseView;
 // The open Customize Space popover's content, nil when closed. Tests.
 @property(nonatomic, readonly, nullable) XNCustomizeSpacePanel* customizePanel;
 - (void)closeCustomizePanel;
