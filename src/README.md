@@ -814,8 +814,8 @@ standalone app (no Chromium) still shows `XNSettingsWindowController` through
 | Setting | Pref | UI | Where it was |
 |---|---|---|---|
 | Archive inactive tabs after (12 h / 24 h / 7 d / 30 d / never) | `xenon.archive_after_seconds` (int, 43200) | Xenon card | NSUserDefaults `XNArchiveInterval` (migrated once, `xenon.defaults_migrated`) |
-| Show the sidebar | `xenon.sidebar_visible` (bool, true); the sidebar toggle writes it, all windows follow | Xenon card | window state |
-| Peek at the sidebar on hover | `xenon.sidebar_peek` (bool, true) | Xenon card | always on |
+| Show the sidebar | LOCAL STATE `xenon.browser_sidebar_visible` (bool, true): one setting for the whole browser, Space switches never flip it; the sidebar toggle writes it, all windows follow. Migrated once from the first Space's old profile pref `xenon.sidebar_visible` (left in place) | Xenon card | window state |
+| Peek at the sidebar on hover | LOCAL STATE `xenon.browser_sidebar_peek` (bool, true), migrated like the above from `xenon.sidebar_peek` | Xenon card | always on |
 | Mode (system / light / dark) | `browser.theme.color_scheme2` (Chromium's) | Xenon card | pref + NSUserDefaults `XNAppearanceChoice` mirror (kept as the in-process / standalone cache) |
 | Show progress bar | `helium.browser.show_progress_bar` (Helium's) = Xenon's loading bar | Xenon card | Helium layout page |
 

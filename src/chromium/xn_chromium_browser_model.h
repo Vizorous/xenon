@@ -44,10 +44,15 @@ class ChromiumServices;
 }
 
 class PrefService;
+class Profile;
 
 // Copies the old NSUserDefaults archive interval into the xenon.* prefs, once
 // per profile (xenon.defaults_migrated). Self-test hook.
 void XNMigrateDefaultsToPrefs(PrefService* prefs);
+// Copies the first Space's old per-profile sidebar show / peek prefs to local
+// state once (while local state has none). |attaching| is the profile of the
+// window being created. Safe to call repeatedly.
+void XNMigrateSidebarSettings(Profile* attaching);
 // The Chromium command (IDC_*) behind a toolbar menu command.
 int XNChromiumCommandForBrowserCommand(XNBrowserCommand command);
 

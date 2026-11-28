@@ -7425,13 +7425,16 @@ void RunSettingsScenarios() {
   TabStripModel* strip = e.strip;
 
   // Registered with the right defaults, and reachable from chrome://settings.
+  PrefService* local = g_browser_process->local_state();
   Check(prefs->FindPreference(xenon::xprefs::kArchiveAfterSeconds) &&
-            prefs->FindPreference(xenon::xprefs::kSidebarVisible) &&
-            prefs->FindPreference(xenon::xprefs::kSidebarPeek),
-        @"settings: xenon.* prefs are registered");
+            local->FindPreference(xenon::xprefs::kSidebarVisible) &&
+            local->FindPreference(xenon::xprefs::kSidebarPeek) &&
+            !prefs->FindPreference(xenon::xprefs::kSidebarVisible) &&
+            !prefs->FindPreference(xenon::xprefs::kSidebarPeek),
+        @"settings: archive-after is a profile pref, sidebar show / peek are local state");
   prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
-  prefs->ClearPref(xenon::xprefs::kSidebarVisible);
-  prefs->ClearPref(xenon::xprefs::kSidebarPeek);
+  local->ClearPref(xenon::xprefs::kSidebarVisible);
+  local->ClearPref(xenon::xprefs::kSidebarPeek);
   Spin(0.3);
   Check(model.archiveInterval == 12 * 60 * 60 && model.sidebarVisibleSetting &&
             model.sidebarPeekEnabled && c.sidebarVisible,
@@ -7459,30 +7462,30 @@ void RunSettingsScenarios() {
 
   // Live: sidebar visible / peek.
   NSWindow* w = c.window;
-  prefs->SetBoolean(xenon::xprefs::kSidebarVisible, false);
+  local->SetBoolean(xenon::xprefs::kSidebarVisible, false);
   Spin(0.6);
   Check(!c.sidebarVisible, @"settings: sidebar_visible=false hides the sidebar live");
-  prefs->SetBoolean(xenon::xprefs::kSidebarVisible, true);
+  local->SetBoolean(xenon::xprefs::kSidebarVisible, true);
   Spin(0.6);
   Check(c.sidebarVisible, @"settings: sidebar_visible=true docks it again");
   [c toggleSidebar:nil];
   Spin(0.5);
-  Check(!prefs->GetBoolean(xenon::xprefs::kSidebarVisible),
+  Check(!local->GetBoolean(xenon::xprefs::kSidebarVisible),
         @"settings: the sidebar toggle writes the pref");
-  prefs->SetBoolean(xenon::xprefs::kSidebarPeek, false);
+  local->SetBoolean(xenon::xprefs::kSidebarPeek, false);
   XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 300);
   [c updatePeekFromPointer];
   Spin(0.3);
   Check(!c.sidebarPeeking, @"settings: sidebar_peek=false: no hover peek");
-  prefs->SetBoolean(xenon::xprefs::kSidebarPeek, true);
+  local->SetBoolean(xenon::xprefs::kSidebarPeek, true);
   [c updatePeekFromPointer];
   Spin(0.3);
   Check(c.sidebarPeeking, @"settings: sidebar_peek=true: hover peek again");
   XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
   [c toggleSidebar:nil];  // Pin it open (also from peek).
   Spin(0.5);
-  prefs->ClearPref(xenon::xprefs::kSidebarVisible);
-  prefs->ClearPref(xenon::xprefs::kSidebarPeek);
+  local->ClearPref(xenon::xprefs::kSidebarVisible);
+  local->ClearPref(xenon::xprefs::kSidebarPeek);
   Spin(0.4);
   Check(c.sidebarVisible && !c.sidebarPeeking, @"settings: back to docked");
   (void)w;
@@ -7530,6 +7533,47 @@ void RunSettingsScenarios() {
     [d removeObjectForKey:@"XNArchiveInterval"];
   }
   prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
+
+  // Migration of the old per-profile sidebar prefs to local state (first
+  // Space's value wins; the profile prefs stay untouched).
+  {
+    prefs->SetBoolean(xenon::xprefs::kLegacyProfileSidebarVisible, false);
+    prefs->SetBoolean(xenon::xprefs::kLegacyProfileSidebarPeek, false);
+    local->ClearPref(xenon::xprefs::kSidebarVisible);
+    local->ClearPref(xenon::xprefs::kSidebarPeek);
+    Check(xenon::xprefs::MigrateSidebarPrefsToLocalState(local, prefs) &&
+              !local->GetBoolean(xenon::xprefs::kSidebarVisible) &&
+              !local->GetBoolean(xenon::xprefs::kSidebarPeek) &&
+              local->GetUserPrefValue(xenon::xprefs::kSidebarVisible) &&
+              !prefs->GetBoolean(xenon::xprefs::kLegacyProfileSidebarVisible),
+          @"settings: sidebar prefs migrate from the profile (hidden, no peek) to local state, "
+          @"profile prefs left as they were");
+    prefs->SetBoolean(xenon::xprefs::kLegacyProfileSidebarVisible, true);
+    Check(!xenon::xprefs::MigrateSidebarPrefsToLocalState(local, prefs) &&
+              !local->GetBoolean(xenon::xprefs::kSidebarVisible),
+          @"settings: a second migration never overwrites local state");
+    // The window path: this Space is the first one, so its profile is the source.
+    local->ClearPref(xenon::xprefs::kSidebarVisible);
+    local->ClearPref(xenon::xprefs::kSidebarPeek);
+    prefs->SetBoolean(xenon::xprefs::kLegacyProfileSidebarVisible, false);
+    XNMigrateSidebarSettings(profile);
+    Spin(0.5);
+    Check(!local->GetBoolean(xenon::xprefs::kSidebarVisible) && !model.sidebarVisibleSetting &&
+              !c.sidebarVisible,
+          @"settings: attaching the first Space's window migrates its hidden sidebar and applies it");
+    // An unset legacy value migrates the default (shown).
+    prefs->ClearPref(xenon::xprefs::kLegacyProfileSidebarVisible);
+    prefs->ClearPref(xenon::xprefs::kLegacyProfileSidebarPeek);
+    local->ClearPref(xenon::xprefs::kSidebarVisible);
+    local->ClearPref(xenon::xprefs::kSidebarPeek);
+    xenon::xprefs::MigrateSidebarPrefsToLocalState(local, prefs);
+    Spin(0.5);
+    Check(local->GetBoolean(xenon::xprefs::kSidebarVisible) &&
+              local->GetBoolean(xenon::xprefs::kSidebarPeek) && c.sidebarVisible,
+          @"settings: never-changed profile prefs migrate as shown + peek");
+    local->ClearPref(xenon::xprefs::kSidebarVisible);
+    local->ClearPref(xenon::xprefs::kSidebarPeek);
+  }
 
   // No gear in the toolbar; Settings… (Cmd+,) is in the app menu and opens
   // Xenon's native window; "Chromium Settings…" (no shortcut) opens chrome://settings.
@@ -9190,6 +9234,43 @@ void RunShared() {
   Check(SwitchToSpace(e, @"Third") && e.b == thirdB, @"shared: back to Third");
   CheckSharedShown(host, thirdB, {homeB, isoB}, @"shared (Third again)");
   Check(SwitchToSpace(e, @"Iso") && e.b == isoB, @"shared: back to Iso");
+
+  // The sidebar's shown / hidden state is browser-wide: one local-state
+  // setting, so switching Spaces never flips it.
+  {
+    PrefService* local = g_browser_process->local_state();
+    XNBrowserWindowController* shownC = XenonWindow::FromBrowser(isoB)->controller();
+    Check(local->GetBoolean(xenon::xprefs::kSidebarVisible) && shownC.sidebarVisible,
+          @"shared sidebar: shown to begin with");
+    [shownC toggleSidebar:nil];  // Hide it in Iso.
+    Spin(0.6);
+    Check(!local->GetBoolean(xenon::xprefs::kSidebarVisible) && !shownC.sidebarVisible,
+          @"shared sidebar: hiding it in Iso writes local state");
+    Check(SwitchToSpace(e, @"Home") && e.b == homeB, @"shared sidebar: switch to Home");
+    Spin(0.6);
+    XNBrowserWindowController* homeC = XenonWindow::FromBrowser(homeB)->controller();
+    Check(!homeC.sidebarVisible && !local->GetBoolean(xenon::xprefs::kSidebarVisible) &&
+              !isoB->GetProfile()->GetPrefs()->FindPreference(xenon::xprefs::kSidebarVisible) &&
+              !homeB->GetProfile()->GetPrefs()->FindPreference(xenon::xprefs::kSidebarVisible),
+          @"shared sidebar: Home shows it hidden too (same setting, no per-profile pref)");
+    Check(SwitchToSpace(e, @"Third") && e.b == thirdB, @"shared sidebar: switch to Third");
+    Spin(0.6);
+    Check(!XenonWindow::FromBrowser(thirdB)->controller().sidebarVisible,
+          @"shared sidebar: Third is hidden as well");
+    [XenonWindow::FromBrowser(thirdB)->controller() toggleSidebar:nil];  // Show it in Third.
+    Spin(0.6);
+    Check(local->GetBoolean(xenon::xprefs::kSidebarVisible), @"shared sidebar: shown again in Third");
+    Check(SwitchToSpace(e, @"Iso") && e.b == isoB, @"shared sidebar: back to Iso");
+    Spin(0.6);
+    Check(shownC.sidebarVisible && homeC.sidebarVisible &&
+              XenonWindow::FromBrowser(thirdB)->controller().sidebarVisible,
+          @"shared sidebar: every Space follows it (shown)");
+    // Peek is browser-wide too.
+    local->SetBoolean(xenon::xprefs::kSidebarPeek, false);
+    Spin(0.3);
+    Check(!e.model.sidebarPeekEnabled, @"shared sidebar: peek off applies in every Space");
+    local->ClearPref(xenon::xprefs::kSidebarPeek);
+  }
 
   // Prompts anchor to the window, for either Space.
   CheckSharedPrompts(e, host, @"shared prompts (Iso)");

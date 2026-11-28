@@ -846,12 +846,12 @@
 +    </settings-dropdown-menu>
 +  </div>
 +  <settings-toggle-button class="hr" id="xenonShowSidebar"
-+      pref-key="xenon.sidebar_visible"
++      pref-key="xenon.browser_sidebar_visible"
 +      label="$i18n{xenonShowSidebar}"
 +      sub-label="$i18n{xenonShowSidebarDescription}">
 +  </settings-toggle-button>
 +  <settings-toggle-button class="hr" id="xenonSidebarPeek"
-+      pref-key="xenon.sidebar_peek"
++      pref-key="xenon.browser_sidebar_peek"
 +      label="$i18n{xenonSidebarPeek}"
 +      sub-label="$i18n{xenonSidebarPeekDescription}">
 +  </settings-toggle-button>

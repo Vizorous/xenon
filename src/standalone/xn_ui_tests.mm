@@ -2092,6 +2092,40 @@ NSArray<NSButton*>* FullscreenLights(XNSidebarView* sidebar) {
   return out;
 }
 
+// The sidebar's shown / hidden state and peek setting are browser-wide:
+// switching Spaces never flips them, and a change shows in every window.
+void TestSidebarBrowserWide(void) {
+  Note(@"scenario: sidebar show/hide is browser-wide (Spaces and windows)");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  XNBrowserWindowController* c2 = MakeBrowser(model);
+  Check(model.spaces.count >= 2 && c.sidebarVisible && c2.sidebarVisible,
+        @"sidebar scope: two Spaces, sidebar shown in both windows");
+  [model selectSpaceAtIndex:0];
+  [c toggleSidebar:nil];
+  Spin(0.5);
+  Check(!c.sidebarVisible && !model.sidebarVisibleSetting && !c2.sidebarVisible,
+        @"sidebar scope: hiding it in Space 1 hides it in the other window too");
+  [model selectSpaceAtIndex:1];
+  Spin(0.5);
+  Check(!c.sidebarVisible && !model.sidebarVisibleSetting,
+        @"sidebar scope: switching to Space 2 keeps it hidden");
+  [model selectSpaceAtIndex:0];
+  Spin(0.5);
+  Check(!c.sidebarVisible && !model.sidebarVisibleSetting,
+        @"sidebar scope: and back to Space 1");
+  model.sidebarVisibleSetting = YES;  // What the settings window writes.
+  Spin(0.5);
+  Check(c.sidebarVisible && c2.sidebarVisible,
+        @"sidebar scope: the setting shows it in every window");
+  model.sidebarPeekEnabled = NO;
+  [model selectSpaceAtIndex:1];
+  Check(!model.sidebarPeekEnabled, @"sidebar scope: peek setting survives a Space switch");
+  model.sidebarPeekEnabled = YES;
+  Dispose(c2);
+  Dispose(c);
+}
+
 void TestPeekWatchAndFullscreenLights(void) {
   Note(@"scenario: pointer watch hides peek / reveal; fullscreen traffic lights");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
@@ -7972,6 +8006,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSelectionInPlace);
   XN_RUN(TestRowWidths);
   XN_RUN(TestSidebarToggleAndPeek);
+  XN_RUN(TestSidebarBrowserWide);
   XN_RUN(TestPeekWatchAndFullscreenLights);
   XN_RUN(TestPeekKeepOpenZone);
   XN_RUN(TestSidebarBackgroundFade);
