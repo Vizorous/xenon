@@ -653,6 +653,13 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     _windowObservers = [NSMutableArray array];
     [self captureTitlebarButtons];
     [self buildViews];
+    if (contentView) {
+      // A Space member of a shared window: hidden until its host shows it
+      // (else its backdrop showed through the shown Space's page hole for
+      // the frames between being built and joining the host).
+      _root.hidden = YES;
+      _memberHidden = YES;
+    }
     [self installAttachedObservers];
     [self setStandardWindowButtonsHidden:YES];
     [NSNotificationCenter.defaultCenter
@@ -718,6 +725,17 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
       window.nextResponder = self;
     }
   }
+}
+
+- (void)setPageHoleClosed:(BOOL)closed {
+  if (_pageHoleClosed == closed) {
+    return;
+  }
+  _pageHoleClosed = closed;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [self updateBackdropHole];
+  [CATransaction commit];
 }
 
 - (NSEdgeInsets)webContentsInsets {
@@ -968,7 +986,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 // The backdrop hole shows the page; closed while the empty state shows (the
 // window backdrop is the empty panel's background).
 - (void)updateBackdropHole {
-  _backdropHole.holeRect = _emptyShown ? NSZeroRect : _web.frame;
+  _backdropHole.holeRect = (_emptyShown || _pageHoleClosed) ? NSZeroRect : _web.frame;
   _backdropHole.holeRadius = self.contentsCornerRadius;
 }
 
@@ -1073,7 +1091,12 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     [weakSelf deleteSpace:nil];
   };
   _sidebar.onSpaceSwipeProgress = ^(NSInteger from, NSInteger to, CGFloat progress) {
-    [weakSelf blendSpaceFrom:from to:to progress:progress];
+    XNBrowserWindowController* me = weakSelf;
+    [me blendSpaceFrom:from to:to progress:progress];
+    id<XNBrowserModelProtocol> model = me.model;
+    if ([model respondsToSelector:@selector(spaceSlideFromIndex:toIndex:progress:)]) {
+      [model spaceSlideFromIndex:from toIndex:to progress:progress];
+    }
   };
   _sidebar.onSpaceSlideCommitted = ^(NSInteger index) {
     id<XNBrowserModelProtocol> model = weakSelf.model;

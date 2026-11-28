@@ -97,6 +97,11 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // window's events and leaves the responder chain (the shown Space's chrome
 // handles them).
 @property(nonatomic) BOOL memberHidden;
+// Attached: the window backdrop covers the page area (the Space's own
+// background and glass) instead of showing the page through its hole. Set
+// while the shown page has no frame yet (launch, a new window, a page that
+// was slow to wake), so the window never shows a see-through hole.
+@property(nonatomic) BOOL pageHoleClosed;
 // The Xenon chrome view (backdrop, sidebar, strip), a sibling above the
 // member's page view. Nil before the views are built.
 @property(nonatomic, readonly, nullable) NSView* chromeRootView;

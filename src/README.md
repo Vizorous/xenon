@@ -540,7 +540,15 @@ moves and cursor updates, sent as AppKit sends them for Chromium's tracking
 area, over sidebar, toolbar and page during and after switches, minimise,
 a Browser made again, Space deletes: `[contentView hitTest:]` never answers
 outside the host's content view, which looped AppKit's cursor-update
-forwarding until the stack ran out). Every member's content view and Xenon
+forwarding until the stack ran out), `shared-slide` (live slide: mid-gesture
+both pages sit side by side at the sidebar's progress and follow the finger,
+cancel puts the incoming page back to sleep, release rides the spring and
+swaps Chromium's state only on landing, a click slide moves the pages too;
+the window's first frame at launch and after Cmd+N has its chrome and a
+drawn or covered page area). A slide driven by the sidebar moves both
+Spaces' page views with it (`-slideFromSpace:toSpace:progress:side:`); a
+shown page without a frame is covered by its Space's backdrop
+(`pageHoleClosed`), never a see-through hole. Every member's content view and Xenon
 chrome live inside the host's content view (`XNHostContentView`), not beside
 it in the frame view.
 

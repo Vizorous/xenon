@@ -66,6 +66,9 @@ constexpr double kFadeSeconds = 0.15;
 // A woken page nobody asked to show (the slide never landed) is put back to
 // sleep after this long.
 constexpr double kHoldSeconds = 3;
+// The backdrop covers a shown page that has no frame yet for at most this
+// long (then the page shows, ready or not).
+constexpr double kCoverCapSeconds = 4;
 // Give up waiting for a Space's member after this long.
 constexpr double kSwitchTimeoutSeconds = 20;
 // A close the user asked for that leaves members behind (a beforeunload
@@ -467,6 +470,32 @@ void InstallOnce() {
   NSTimer* _fadeTimer;
   CFTimeInterval _fadeStart;
   BOOL _fadeOldAbove;
+  // The live slide: both Spaces' page views in the page area, moved with
+  // the sidebar's slide (layer sublayer transforms, clipped to the outgoing
+  // Space's page area).
+  BOOL _live;
+  NSInteger _liveFrom;
+  NSInteger _liveTo;
+  NSInteger _liveSide;
+  CGFloat _liveProgress;
+  CGFloat _livePitch;
+  __weak NSView* _liveOldContent;
+  __weak NSView* _liveNewContent;
+  __weak XNBrowserWindowController* _liveMaskChrome;
+  // The shown page has no frame yet: its Space's backdrop covers it.
+  NSUInteger _coverToken;
+  NSInteger _coveredSpace;
+  NSInteger _pageCoverCount;
+  NSTimer* _coverTimer;
+  std::unique_ptr<FrameWaiter> _coverWaiter;
+  // The window's first page is not on screen yet: other Spaces' members wait
+  // (making a Browser blocks the main thread, the page's frame behind it).
+  BOOL _deferMembers;
+  int _coverFrames;
+  double _lastRevealTime;
+  BOOL _firstShowRecorded;
+  BOOL _firstShowHadChrome;
+  BOOL _firstShowPageOk;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -607,6 +636,42 @@ void InstallOnce() {
   return _fading;
 }
 
+- (BOOL)liveSliding {
+  return _live;
+}
+
+- (NSInteger)liveSlideTarget {
+  return _live ? _liveTo : 0;
+}
+
+- (CGFloat)liveSlideProgress {
+  return _live ? _liveProgress : 0;
+}
+
+- (BOOL)pageCovered {
+  return _coveredSpace != 0;
+}
+
+- (NSInteger)pageCoverCount {
+  return _pageCoverCount;
+}
+
+- (double)lastRevealTime {
+  return _lastRevealTime;
+}
+
+- (BOOL)firstShowRecorded {
+  return _firstShowRecorded;
+}
+
+- (BOOL)firstShowHadChrome {
+  return _firstShowHadChrome;
+}
+
+- (BOOL)firstShowPageOk {
+  return _firstShowPageOk;
+}
+
 - (double)lastSwapWait {
   return _lastSwapWait;
 }
@@ -734,11 +799,15 @@ void InstallOnce() {
   if (proxy && xenon::SharedWindowIsProxy(proxy) && !host->_shown &&
       host->_members.size() == 1) {
     // The first member: the window comes on screen when Chromium shows it
-    // (an -orderRequest:), then every other Space gets its member.
+    // (an -orderRequest:), then every other Space gets its member once the
+    // shown page is on screen (-uncoverPage): making a Browser keeps the main
+    // thread busy for a second or more, and the first page's frame waited
+    // behind it (a see-through page area at launch). This is the fallback.
     __weak XNWindowHost* weak = host;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [weak ensureMembers];
-    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(),
+                   ^{
+                     [weak ensureMembers];
+                   });
   }
   [host pump];
 }
@@ -756,6 +825,10 @@ void InstallOnce() {
   auto it = _members.find(gone);
   if (it == _members.end()) {
     return;
+  }
+  [self endLiveSlide:YES];
+  if (_coveredSpace == gone) {
+    [self uncoverPage];
   }
   [self endFade];
   it = _members.find(gone);
@@ -879,7 +952,7 @@ void InstallOnce() {
 // Every Space gets its member (hidden), created from its profile.
 - (void)ensureMembers {
   XNSpaceRegistry* registry = XNSpaceRegistry.shared;
-  if (!registry || _closing || Quitting() || _members.empty()) {
+  if (!registry || _closing || Quitting() || _members.empty() || _deferMembers) {
     return;
   }
   for (XNStoredSpace* space in registry.spaces) {
@@ -1018,8 +1091,10 @@ void InstallOnce() {
   }
   if (!_shown) {
     // The first show: this Space is the window's, the window comes on screen.
-    [self orderHostFront:key];
+    // Its views are shown first, so the window's first frame on screen has
+    // its chrome (ordering it in displays it at once).
     [self revealSpace:sid];
+    [self orderHostFront:key];
     return;
   }
   __weak XNWindowHost* weakSelf = self;
@@ -1041,6 +1116,16 @@ void InstallOnce() {
     [window deminiaturize:nil];
   }
   const BOOL wasVisible = window.visible;
+  if (!wasVisible && !_firstShowRecorded) {
+    _firstShowRecorded = YES;
+    auto it = _members.find(_shown);
+    if (it != _members.end() && it->second.window) {
+      XNBrowserWindowController* c = it->second.window->controller();
+      NSView* root = c.chromeRootView;
+      _firstShowHadChrome = root && !root.hiddenOrHasHiddenAncestor && !c.memberHidden;
+      _firstShowPageOk = c.emptyStateVisible || c.pageHoleClosed || [self pageDrawnForSpace:_shown];
+    }
+  }
   if (key) {
     // As Chromium does for its own windows: key within the app (menus,
     // nil-targeted actions); this never activates the app.
@@ -1065,6 +1150,17 @@ void InstallOnce() {
 #pragma mark Switching
 
 - (void)showSpace:(NSInteger)spaceID {
+  if (_live && spaceID == _liveTo && _swapping && _incoming == spaceID) {
+    // The live slide landed: both pages are where the sidebar is, the
+    // chrome and Chromium's state swap now (an unready page stays covered by
+    // the backdrop until its first frame).
+    _wanted = 0;
+    _lastSwapWait = 0;
+    _lastSwapGotFrame = _heldReady;
+    _lastSwapPageReady = [self pageReadyForSpace:spaceID];
+    [self revealSpace:spaceID];
+    return;
+  }
   if (_swapping && _holdReveal) {
     // The slide landed. Its Space's page is awake: swap now, or as soon as
     // it has its frame.
@@ -1136,6 +1232,9 @@ void InstallOnce() {
 }
 
 - (void)slideNearlyLandedAtSpace:(NSInteger)sid {
+  if (_live) {
+    return;  // The pages move with the slide; they swap when it lands.
+  }
   if (_swapping && _holdReveal && sid == _incoming && HeldMouseButtons() == 0) {
     _wanted = 0;
     [self releaseHold];
@@ -1208,8 +1307,10 @@ void InstallOnce() {
                  dispatch_get_main_queue(), ^{
                    XNWindowHost* me = weakSelf;
                    if (me && token == me->_swapToken && me->_holdReveal) {
-                     [me cancelSwap];  // The slide never landed.
-                     return;
+                     if (!me->_live) {
+                       [me cancelSwap];  // The slide never landed.
+                     }
+                     return;  // A finger still holds the live slide.
                    }
                    [me finishSwap:token to:sid gotFrame:NO];
                  });
@@ -1284,7 +1385,26 @@ void InstallOnce() {
   return view && view->IsSurfaceAvailableForCopy();
 }
 
+// Stricter than -pageReadyForSpace: for the cover: the page area shows a
+// page only if the member shows its active tab's page (not its empty state)
+// and that page has a frame. A model whose tabs are not loaded yet (launch)
+// has no active tab but no empty state either: nothing is drawn there.
+- (BOOL)pageDrawnForSpace:(NSInteger)sid {
+  auto it = _members.find(sid);
+  if (it == _members.end() || !it->second.window || !it->second.browser) {
+    return NO;
+  }
+  if (it->second.window->controller().emptyStateVisible) {
+    return YES;  // The backdrop is the empty panel's background.
+  }
+  content::WebContents* contents =
+      it->second.browser->GetTabStripModel()->GetActiveWebContents();
+  content::RenderWidgetHostView* view = contents ? contents->GetRenderWidgetHostView() : nullptr;
+  return view && view->IsSurfaceAvailableForCopy();
+}
+
 - (void)cancelSwap {
+  [self endLiveSlide:YES];
   ++_swapToken;
   _frameWaiter.reset();
   _swapping = NO;
@@ -1315,8 +1435,15 @@ void InstallOnce() {
     return;
   }
   [self endFade];
+  // A live slide to |sid| landed: its pages are in place, nothing fades.
+  const BOOL landedLive = _live && _liveTo == sid;
+  [self endLiveSlide:!landedLive];
+  if (landedLive) {
+    animated = NO;
+  }
   ++_swapToken;
   _frameWaiter.reset();
+  _lastRevealTime = CACurrentMediaTime();
   const NSInteger from = _shown == sid ? 0 : _shown;
   _shown = sid;
   _swapping = NO;
@@ -1360,6 +1487,10 @@ void InstallOnce() {
     [self setMember:sid shown:YES];
     [oldModel spaceHidden];
   }
+  // No see-through hole: until its page has a frame, the shown Space's
+  // backdrop covers the page area. A window not on screen yet (launch, a new
+  // window) waits for the frame to be presented too.
+  [self coverPageUntilReady:sid force:!_hostWindow.visible];
   // Hidden members that were made visible for a cancelled swap.
   for (const auto& [space, member] : _members) {
     if (space != sid && xenon::SharedWindowIsProxy(member.proxy) &&
@@ -1473,6 +1604,9 @@ void InstallOnce() {
   const NSRect b = content.bounds;
   CALayer* mask = [CALayer layer];
   mask.backgroundColor = NSColor.whiteColor.CGColor;
+  // The page area's own corners (the bottom ones; layer y grows upwards).
+  mask.cornerRadius = controller.chromeCornerRadius;
+  mask.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
   mask.frame = NSMakeRect(NSMinX(b) + in.left, NSMinY(b) + in.bottom,
                           NSWidth(b) - in.left - in.right, NSHeight(b) - in.top - in.bottom);
   CALayer* holder = [CALayer layer];
@@ -1523,6 +1657,260 @@ void InstallOnce() {
       view.layer.mask = nil;
       view.alphaValue = 1;
     }
+  }
+}
+
+#pragma mark Live slide
+
+- (void)slideFromSpace:(NSInteger)from
+               toSpace:(NSInteger)to
+              progress:(CGFloat)progress
+                  side:(NSInteger)side {
+  if (_live && from != _liveFrom) {
+    return;  // Another member's sidebar (not the one sliding).
+  }
+  if (to <= 0 || to == from || progress <= 0 || from != _shown || side == 0) {
+    [self endLiveSlide:YES];  // At rest, cancelled, rubber band at the ends.
+    return;
+  }
+  if (_live && _liveTo != to) {
+    [self endLiveSlide:YES];  // The finger turned to the other neighbour.
+  }
+  if (!_live && ![self beginLiveSlideFrom:from to:to]) {
+    return;  // Not possible now: the old wake-and-crossfade path runs.
+  }
+  _liveSide = side > 0 ? 1 : -1;
+  _liveProgress = std::clamp(progress, (CGFloat)0, (CGFloat)1);
+  [self applyLiveSlide];
+}
+
+// Wakes |to|'s page (visible to Chromium, as -prewakeSpace:) and puts its
+// view beside the shown one in the page area. NO: not possible now.
+- (BOOL)beginLiveSlideFrom:(NSInteger)from to:(NSInteger)to {
+  if (_closing || Quitting() || HeldMouseButtons() != 0 || ![self isSpaceReady:to]) {
+    return NO;
+  }
+  NSWindow* window = _hostWindow;
+  auto oit = _members.find(from);
+  auto nit = _members.find(to);
+  if (!window.visible || window.miniaturized || oit == _members.end() ||
+      nit == _members.end() || !oit->second.window || !nit->second.window ||
+      !xenon::SharedWindowIsProxy(oit->second.proxy) ||
+      !xenon::SharedWindowIsProxy(nit->second.proxy)) {
+    return NO;
+  }
+  XNBrowserWindowController* oc = oit->second.window->controller();
+  XNBrowserWindowController* nc = nit->second.window->controller();
+  NSView* oldContent = xenon::SharedWindowContentOf(oit->second.proxy);
+  NSView* newContent = xenon::SharedWindowContentOf(nit->second.proxy);
+  // An empty state (no page, the backdrop is the panel) or a page still
+  // covered on either side: the pages cannot slide; the crossfade path runs.
+  if (!oldContent || !newContent || oldContent.hidden ||
+      oldContent.superview != newContent.superview || oc.emptyStateVisible ||
+      nc.emptyStateVisible || oc.pageHoleClosed || _coveredSpace ||
+      ![nit->second.window->model() activeTab] || ![oit->second.window->model() activeTab]) {
+    return NO;
+  }
+  [self endFade];
+  if (!(_swapping && _incoming == to)) {
+    if (_swapping) {
+      [self cancelSwap];
+    }
+    [self beginSwapTo:to hold:YES];
+  }
+  if (!_swapping || _incoming != to || !_holdReveal) {
+    return NO;
+  }
+  const NSEdgeInsets in = oc.webContentsInsets;
+  _livePitch = NSWidth(oldContent.bounds) - in.left - in.right;
+  if (_livePitch < 20) {
+    return NO;
+  }
+  newContent.alphaValue = 1;
+  newContent.hidden = NO;
+  // Both clipped to the shown Space's page area (each member's view is a
+  // whole Chromium view tree; only its page may show). After unhiding: a
+  // mask set on a hidden view's layer did not clip once it was shown (the
+  // incoming page covered the sidebar).
+  [self maskContent:oldContent usingChrome:oc];
+  [self maskContent:newContent usingChrome:oc];
+  _liveMaskChrome = oc;
+  _live = YES;
+  _liveFrom = from;
+  _liveTo = to;
+  _liveOldContent = oldContent;
+  _liveNewContent = newContent;
+  DVLOG(1) << "XENON-HOST live slide " << from << " -> " << to;
+  return YES;
+}
+
+- (void)applyLiveSlide {
+  const CGFloat p = _liveProgress;
+  const CGFloat w = _livePitch;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  for (NSView* view in @[ _liveOldContent ?: (NSView*)NSNull.null,
+                          _liveNewContent ?: (NSView*)NSNull.null ]) {
+    if ([view isKindOfClass:NSView.class] && !view.layer.mask && _liveMaskChrome) {
+      [self maskContent:view usingChrome:_liveMaskChrome];  // AppKit dropped it.
+    }
+  }
+  const CGFloat oldX = -_liveSide * p * w;
+  const CGFloat newX = _liveSide * (1 - p) * w;
+  _liveOldContent.layer.sublayerTransform = CATransform3DMakeTranslation(oldX, 0, 0);
+  _liveNewContent.layer.sublayerTransform = CATransform3DMakeTranslation(newX, 0, 0);
+  // The layer's sublayer transform moves its mask too (measured: the
+  // incoming page was drawn over the sidebar): the mask is moved back, so
+  // the page area stays where it is while the page moves.
+  for (NSView* view in @[ _liveOldContent ?: (NSView*)NSNull.null,
+                          _liveNewContent ?: (NSView*)NSNull.null ]) {
+    if ([view isKindOfClass:NSView.class]) {
+      const CGFloat x = view == _liveOldContent ? oldX : newX;
+      view.layer.mask.frame = NSOffsetRect(view.bounds, -x, 0);
+    }
+  }
+  [CATransaction commit];
+}
+
+// Puts both page views back. |cancelled|: the incoming Space was not shown,
+// its view hides and its page sleeps again.
+- (void)endLiveSlide:(BOOL)cancelled {
+  if (!_live) {
+    return;
+  }
+  _live = NO;
+  const NSInteger to = _liveTo;
+  NSView* oldContent = _liveOldContent;
+  NSView* newContent = _liveNewContent;
+  _liveOldContent = _liveNewContent = nil;
+  _liveTo = _liveFrom = 0;
+  _liveProgress = 0;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  for (NSView* view in @[ oldContent ?: (NSView*)NSNull.null, newContent ?: (NSView*)NSNull.null ]) {
+    if ([view isKindOfClass:NSView.class]) {
+      view.layer.sublayerTransform = CATransform3DIdentity;
+      view.layer.mask = nil;
+    }
+  }
+  [CATransaction commit];
+  if (cancelled) {
+    NSWindow* proxy = [self proxyForSpace:to];
+    if (newContent && to != _shown && !xenon::SharedWindowIsShown(proxy)) {
+      newContent.hidden = YES;
+    }
+    if (_swapping && _incoming == to) {
+      [self cancelSwap];
+    }
+  }
+  DVLOG(1) << "XENON-HOST live slide end to=" << to << " cancelled=" << cancelled;
+}
+
+#pragma mark Page cover
+
+// Until Space |sid|'s shown page has a frame (and the browser compositor has
+// presented it), its backdrop covers the page area.
+- (void)coverPageUntilReady:(NSInteger)sid force:(BOOL)force {
+  if (_coveredSpace && _coveredSpace != sid) {
+    [self uncoverPage];
+  }
+  const NSUInteger token = ++_coverToken;
+  auto it = _members.find(sid);
+  if (it == _members.end() || !it->second.window) {
+    return;
+  }
+  XNBrowserWindowController* controller = it->second.window->controller();
+  if (!force && _coveredSpace != sid && [self pageDrawnForSpace:sid]) {
+    controller.pageHoleClosed = NO;
+    return;
+  }
+  if (_coveredSpace != sid) {
+    ++_pageCoverCount;
+  }
+  _coveredSpace = sid;
+  _coverFrames = 0;
+  if (force) {
+    _deferMembers = YES;
+  }
+  controller.pageHoleClosed = YES;
+  DVLOG(1) << "XENON-HOST cover page of " << sid;
+  const CFTimeInterval start = CACurrentMediaTime();
+  [_coverTimer invalidate];
+  __weak XNWindowHost* weakSelf = self;
+  _coverTimer = [NSTimer
+      timerWithTimeInterval:1.0 / 60
+                    repeats:YES
+                      block:^(NSTimer* timer) {
+                        XNWindowHost* me = weakSelf;
+                        if (!me || me->_coverToken != token) {
+                          [timer invalidate];
+                          return;
+                        }
+                        if (CACurrentMediaTime() - start > kCoverCapSeconds) {
+                          [me uncoverPage];
+                          return;
+                        }
+                        if (me->_coverWaiter || ![me pageDrawnForSpace:sid]) {
+                          return;
+                        }
+                        // The page has its frame: open once the browser
+                        // compositor has presented it.
+                        auto mit = me->_members.find(sid);
+                        ui::Compositor* compositor =
+                            mit == me->_members.end() ? nullptr : CompositorOf(mit->second.window);
+                        if (!compositor) {
+                          [me uncoverPage];
+                          return;
+                        }
+                        // Two presented frames: the first one after a busy
+                        // main thread could still lack the page.
+                        me->_coverWaiter = std::make_unique<FrameWaiter>(
+                            compositor, base::BindOnce(^{
+                              XNWindowHost* again = weakSelf;
+                              if (!again || again->_coverToken != token) {
+                                return;
+                              }
+                              if (++again->_coverFrames < 2) {
+                                again->_coverWaiter.reset();
+                                return;  // The next tick waits for another.
+                              }
+                              // The page's layer reaches the window a
+                              // little after the compositor reports the
+                              // frame presented (one see-through frame
+                              // otherwise).
+                              dispatch_after(
+                                  dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC),
+                                  dispatch_get_main_queue(), ^{
+                                    XNWindowHost* last = weakSelf;
+                                    if (last && last->_coverToken == token) {
+                                      [last uncoverPage];
+                                    }
+                                  });
+                            }));
+                        compositor->ScheduleFullRedraw();
+                      }];
+  [NSRunLoop.mainRunLoop addTimer:_coverTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)uncoverPage {
+  ++_coverToken;
+  [_coverTimer invalidate];
+  _coverTimer = nil;
+  _coverWaiter.reset();
+  const NSInteger sid = _coveredSpace;
+  _coveredSpace = 0;
+  _deferMembers = NO;
+  auto it = _members.find(sid);
+  if (it != _members.end() && it->second.window) {
+    it->second.window->controller().pageHoleClosed = NO;
+    DVLOG(1) << "XENON-HOST uncover page of " << sid;
+  }
+  if (sid) {
+    // The shown page is on screen: the other Spaces' members may be made.
+    __weak XNWindowHost* weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf ensureMembers];
+    });
   }
 }
 

@@ -20,11 +20,12 @@
 //   is held (a tab drag may dwell at the sidebar's edge), the target's page
 //   starts drawing while still hidden, and as soon as its compositor has a
 //   frame (or 150 ms) the views swap in one run-loop turn. No window is
-//   ordered. The page wakes when the slide STARTS (-prewakeSpace:), so it is
-//   ready when the slide gets there; the views swap when the slide is nearly
-//   in place (its spring's slow end, -slideNearlyLandedAtSpace:) as a short
-//   ease-out crossfade (the upper Space's views fade), so sidebar, toolbar and
-//   page change as one. Chromium's state of the outgoing member changes only
+//   ordered. A slide driven by the sidebar (swipe, spring, click) moves the
+//   pages live (-slideFromSpace:toSpace:progress:side:): the incoming page
+//   wakes on the slide's first frame and both pages move side by side in the
+//   page area with the sidebar; the chrome and Chromium's state swap when it
+//   lands. Other switches wake the page at the start (-prewakeSpace:) and
+//   crossfade the page views near the end (-slideNearlyLandedAtSpace:). Chromium's state of the outgoing member changes only
 //   when the fade ends (a hidden member's page would blank mid-fade). Only
 //   the shown member is visible, key and last active for Chromium; hidden
 //   members' pages stop drawing.
@@ -125,6 +126,31 @@ NS_ASSUME_NONNULL_BEGIN
 // crossfade) when its page is ready, else as soon as it is. -showSpace: at the
 // slide's very end does the same when this did not.
 - (void)slideNearlyLandedAtSpace:(NSInteger)spaceID;
+// Live slide, every frame of the sidebar's Space slide (finger, spring,
+// click): the shown Space |from|'s page and Space |to|'s page move side by
+// side in the page area, |progress| (0 to 1) of a page width towards |to|,
+// which enters from the right (|side| 1) or the left (-1). The first call
+// wakes |to|'s page. |to| 0 or progress 0 ends it (cancel: |to| sleeps
+// again). The views and Chromium's key / active state swap only when the
+// slide lands (-showSpace:).
+- (void)slideFromSpace:(NSInteger)from
+               toSpace:(NSInteger)to
+              progress:(CGFloat)progress
+                  side:(NSInteger)side;
+// Self-test: a live slide is on, its target Space and progress.
+@property(nonatomic, readonly) BOOL liveSliding;
+@property(nonatomic, readonly) NSInteger liveSlideTarget;
+@property(nonatomic, readonly) CGFloat liveSlideProgress;
+// Self-test: the shown page has no frame yet, so the backdrop covers its
+// area (never a see-through hole). Counts reveals that had to cover it.
+@property(nonatomic, readonly) BOOL pageCovered;
+@property(nonatomic, readonly) NSInteger pageCoverCount;
+// Self-test: the window's state the first time it came on screen: whether
+// the shown Space's chrome was visible and its page area either had the
+// page's frame or was covered by the backdrop (no see-through hole).
+@property(nonatomic, readonly) BOOL firstShowRecorded;
+@property(nonatomic, readonly) BOOL firstShowHadChrome;
+@property(nonatomic, readonly) BOOL firstShowPageOk;
 // Swaps now (no frame wait) when the member is ready. NO otherwise.
 - (BOOL)showSpaceNow:(NSInteger)spaceID;
 // Opens |url| in a new foreground tab of Space |spaceID| and shows that Space
@@ -145,6 +171,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL lastSwapGotFrame;
 // Whether the incoming page had a frame of its own when the views swapped.
 @property(nonatomic, readonly) BOOL lastSwapPageReady;
+// Self-test: CACurrentMediaTime() of the last views swap (-revealSpace:).
+@property(nonatomic, readonly) double lastRevealTime;
 @end
 
 NS_ASSUME_NONNULL_END

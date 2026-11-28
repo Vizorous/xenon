@@ -365,6 +365,11 @@ NSColor* XNFaviconColorForURL(NSString* url);
 - (void)spaceSlideCommittedToIndex:(NSInteger)index;
 // The committed slide to |index| is nearly in place: the model may show it.
 - (void)spaceSlideNearlyLandedAtIndex:(NSInteger)index;
+// Every frame of a Space slide (trackpad swipe, its spring, a click or key
+// slide): how far (0 to 1) the sidebar has moved from the Space at |from|
+// towards the one at |to| (|to| == |from| or 0: at rest / cancelled).
+// Chromium moves the Spaces' pages with it.
+- (void)spaceSlideFromIndex:(NSInteger)from toIndex:(NSInteger)to progress:(CGFloat)progress;
 
 #pragma mark Settings
 // Xenon's settings. With Chromium they are the xenon.* profile prefs, edited

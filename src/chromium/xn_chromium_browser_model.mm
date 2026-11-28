@@ -2811,6 +2811,30 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
 }
 
+- (void)spaceSlideFromIndex:(NSInteger)from toIndex:(NSInteger)to progress:(CGFloat)progress {
+  XNWindowHost* host = _ownSpaceID ? [XNWindowHost hostOfModel:self] : nil;
+  if (!host) {
+    return;
+  }
+  if (self.displayedSpaceID != _ownSpaceID) {
+    // The slide has landed and this member displays the target until the
+    // host shows it (-showSpace: ends the live slide), or it displays another
+    // Space while that one's member is made: not a slide of its own page.
+    return;
+  }
+  NSArray<XNSpace*>* spaces = self.spaces;
+  const NSInteger count = (NSInteger)spaces.count;
+  if (from < 0 || from >= count || to < 0 || to >= count || from == to || progress <= 0 ||
+      spaces[from].identifier != _ownSpaceID) {
+    [host slideFromSpace:_ownSpaceID toSpace:0 progress:0 side:0];
+    return;
+  }
+  [host slideFromSpace:_ownSpaceID
+               toSpace:spaces[to].identifier
+              progress:MIN(1, progress)
+                  side:to > from ? 1 : -1];
+}
+
 - (void)selectSpaceAtIndex:(NSInteger)index {
   NSArray<XNSpace*>* spaces = self.spaces;
   if (index < 0 || index >= (NSInteger)spaces.count ||

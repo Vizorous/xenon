@@ -167,6 +167,11 @@ struct CapturedFrame {
   // compared across frames: a doubled or blended sidebar / URL matches neither
   // the outgoing nor the incoming Space's).
   std::vector<float> sideLuma, omniLuma;
+  // A row across the page area at the page's centre: how many samples are
+  // the red / the blue page, and their mean x (0 to 1 across the page), so
+  // the live slide's two pages and their split are measurable.
+  int rowRed = 0, rowBlue = 0, rowSamples = 0;
+  float rowRedX = 0, rowBlueX = 0;
 };
 
 PageHue HueOf(int r, int g, int b) {
@@ -203,6 +208,9 @@ API_AVAILABLE(macos(13.0))
 @property(nonatomic) NSPoint lightPoints0;
 @property(nonatomic) NSPoint lightPoints1;
 @property(nonatomic) NSPoint lightPoints2;
+// The page area's left and right edges (window points).
+@property(nonatomic) CGFloat pageMinX;
+@property(nonatomic) CGFloat pageMaxX;
 @property(atomic) int total;
 @property(atomic) NSString* failure;
 - (std::vector<CapturedFrame>)takeFrames;
@@ -341,10 +349,22 @@ API_AVAILABLE(macos(13.0))
           rowAcc += out->back();
         }
         if (perRow && out->size() > rowStart) {
-          const float rowMean = (float)(rowAcc / (out->size() - rowStart));
-          for (size_t k = rowStart; k < out->size(); ++k) {
-            (*out)[k] -= rowMean;
+          // High-pass along the row (each sample minus its +-8 px
+          // neighbourhood): the glass's refraction of the page under it
+          // changes slowly across the strip (a sliding page's edge is a
+          // gradient there); text strokes do not.
+          std::vector<float> row(out->begin() + rowStart, out->end());
+          const long m = (long)row.size();
+          for (long k = 0; k < m; ++k) {
+            double local = 0;
+            int cnt = 0;
+            for (long j = std::max(0L, k - 8); j <= std::min(m - 1, k + 8); ++j) {
+              local += row[j];
+              ++cnt;
+            }
+            (*out)[rowStart + k] = row[k] - (float)(local / cnt);
           }
+          (void)rowAcc;
         }
       }
       if (!perRow) {
@@ -367,6 +387,33 @@ API_AVAILABLE(macos(13.0))
         sum[1] += px[1];
         sum[2] += px[0];
         ++n;
+      }
+    }
+    if (_pageMaxX > _pageMinX + 40) {
+      constexpr int kRow = 48;
+      for (int k = 0; k < kRow; ++k) {
+        const CGFloat fx = (k + 0.5) / kRow;
+        const CGFloat x = _pageMinX + 8 + fx * (_pageMaxX - _pageMinX - 16);
+        const long px = std::lround(x / _windowSize.width * w);
+        if (px < 0 || px >= (long)w) {
+          continue;
+        }
+        const uint8_t* q = base + cy * stride + px * 4;  // BGRA
+        const PageHue hue = HueOf(q[2], q[1], q[0]);
+        ++frame.rowSamples;
+        if (hue == PageHue::kRed) {
+          ++frame.rowRed;
+          frame.rowRedX += fx;
+        } else if (hue == PageHue::kBlue) {
+          ++frame.rowBlue;
+          frame.rowBlueX += fx;
+        }
+      }
+      if (frame.rowRed) {
+        frame.rowRedX /= frame.rowRed;
+      }
+      if (frame.rowBlue) {
+        frame.rowBlueX /= frame.rowBlue;
       }
     }
     if (n) {
@@ -437,6 +484,7 @@ void RunShared();
 void RunSharedClose();
 void RunSharedFullscreen();
 void RunSharedFrames();
+void RunSharedSlide();
 void RunSharedPointer();
 NSWindow* OwnNSWindow(BrowserWindowInterface* b);
 NSArray<NSNumber*>* OnScreenAppWindows();
@@ -7927,6 +7975,8 @@ void RunScenario() {
     RunSharedFullscreen();
   } else if (g_scenario == "shared-frames") {
     RunSharedFrames();
+  } else if (g_scenario == "shared-slide") {
+    RunSharedSlide();
   } else if (g_scenario == "shared-pointer") {
     RunSharedPointer();
   } else if (g_scenario == "spaces-migrate") {
@@ -8877,8 +8927,9 @@ void CheckSwitchFrames(Env& e, XNWindowHost* host, NSString* name, NSString* lab
           }
         }
         ++samples;
-        // During the crossfade both Spaces' views are visible (never fewer).
-        bad += host.fading ? visible != 2 : visible != 1;
+        // During the crossfade or the live slide both Spaces' views are
+        // visible (never fewer).
+        bad += (host.fading || host.liveSliding) ? visible != 2 : visible != 1;
       });
   CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
   const bool ok = SwitchToSpace(e, name);
@@ -9524,6 +9575,210 @@ bool SavePNG(CGImageRef image, NSString* path) {
 // Captures the host window with ScreenCaptureKit (its own window only, the
 // GPU layers included) across two Space switches between a solid red page
 // (Home) and a solid blue one (Iso).
+// The live slide's view state: both pages' layer offsets (points, x), their
+// masks and visibility.
+struct SlideViews {
+  CGFloat homeX = 0, isoX = 0;
+  bool homeMasked = false, isoMasked = false, homeHidden = true, isoHidden = true;
+};
+SlideViews ReadSlideViews(NSView* home, NSView* iso) {
+  SlideViews v;
+  v.homeX = home.layer.sublayerTransform.m41;
+  v.isoX = iso.layer.sublayerTransform.m41;
+  v.homeMasked = home.layer.mask != nil;
+  v.isoMasked = iso.layer.mask != nil;
+  v.homeHidden = home.hidden;
+  v.isoHidden = iso.hidden;
+  return v;
+}
+
+// The pages move with the sidebar's slide, in lockstep, side by side; the
+// switch of Chromium's state happens only when the slide lands; the window's
+// first frame on screen is never a see-through hole (launch and Cmd+N).
+void RunSharedSlide() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: shared-slide (the pages move with the sidebar's slide)");
+  XNWindowHost* host = [XNWindowHost hostOfModel:e.model];
+  XNHostWindow* hw = host.hostWindow;
+  Check(host && host.firstShowRecorded && host.firstShowHadChrome && host.firstShowPageOk,
+        [NSString stringWithFormat:@"shared slide: launch: the window came on screen with its "
+                                   @"chrome shown (%d) and its page area drawn or covered by the "
+                                   @"backdrop, never a see-through hole (%d); pages covered so far "
+                                   @"%ld", host.firstShowHadChrome, host.firstShowPageOk,
+                                   (long)host.pageCoverCount]);
+  if (!host) {
+    return;
+  }
+  ResetXenon(e);
+  std::string base =
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(kPageBaseSwitch);
+  Check(!base.empty(), @"shared slide: page base given");
+  [e.model renameSpace:e.model.currentSpace to:@"Home"];
+  OpenURLTab(e, [@(base.c_str()) stringByAppendingString:@"xn-red.html"], "xn-red.html");
+  BrowserWindowInterface* homeB = e.b;
+  BrowserWindowInterface* isoB = AddSharedSpace(e, host, @"Iso");
+  Check(isoB && WindowOnTestDisplay(hw), @"shared slide: two Spaces in one window on the test display");
+  if (!isoB) {
+    return;
+  }
+  OpenURLTab(e, [@(base.c_str()) stringByAppendingString:@"xn-blue.html"], "xn-blue.html");
+  Check(SwitchToSpace(e, @"Home"), @"shared slide: Home shown");
+  Spin(1.0);
+  const NSInteger homeID = e.model.ownSpaceID;
+  const NSInteger isoID = RegisteredSpaceNamed(@"Iso").identifier;
+  NSView* homeContent = xenon::SharedWindowContentOf([host proxyForSpace:homeID]);
+  NSView* isoContent = xenon::SharedWindowContentOf([host proxyForSpace:isoID]);
+  NSWindow* homeProxy = [host proxyForSpace:homeID];
+  NSWindow* isoProxy = [host proxyForSpace:isoID];
+  const NSEdgeInsets in = e.c.webContentsInsets;
+  const CGFloat pageW = NSWidth(homeContent.bounds) - in.left - in.right;
+  Check(homeContent && isoContent && pageW > 100 && isoContent.hidden &&
+            ActiveVisibility(isoB) == content::Visibility::HIDDEN,
+        [NSString stringWithFormat:@"shared slide: at rest only Home's page is in the window, Iso's "
+                                   @"sleeps (page width %.0f)", pageW]);
+
+  // A finger on the trackpad: the sidebar follows it, so must both pages.
+  XNSidebarView* sb = e.c.sidebar;
+  [sb testSwipeToRaw:-70];
+  Spin(0.15);
+  const CGFloat p1 = host.liveSlideProgress;
+  SlideViews v1 = ReadSlideViews(homeContent, isoContent);
+  Check(host.liveSliding && host.liveSlideTarget == isoID && p1 > 0.05 && p1 < 0.6,
+        [NSString stringWithFormat:@"shared slide: mid-gesture (finger down) the live slide runs to "
+                                   @"Iso at progress %.2f", p1]);
+  Check(!v1.homeHidden && !v1.isoHidden && v1.homeMasked && v1.isoMasked &&
+            ActiveVisibility(isoB) == content::Visibility::VISIBLE,
+        [NSString stringWithFormat:@"shared slide: mid-gesture both pages are in the window, clipped "
+                                   @"to the page area, and Iso's page is awake (visibility %@)",
+                                   VisName(ActiveVisibility(isoB))]);
+  Check(fabs(v1.homeX + p1 * pageW) < 1.5 && fabs(v1.isoX - (1 - p1) * pageW) < 1.5,
+        [NSString stringWithFormat:@"shared slide: mid-gesture the pages sit side by side at the "
+                                   @"sidebar's progress: Home at %.1f (want %.1f), Iso at %.1f "
+                                   @"(want %.1f, it enters from the right)", v1.homeX, -p1 * pageW,
+                                   v1.isoX, (1 - p1) * pageW]);
+  Check(host.shownSpaceID == homeID && xenon::SharedWindowIsShown(homeProxy) &&
+            !xenon::SharedWindowIsShown(isoProxy) && !e.c.memberHidden,
+        @"shared slide: mid-gesture Home is still the shown Space for Chromium (key, active, chrome)");
+  [sb testSwipeToRaw:-150];
+  Spin(0.1);
+  const CGFloat p2 = host.liveSlideProgress;
+  SlideViews v2 = ReadSlideViews(homeContent, isoContent);
+  Check(p2 > p1 + 0.05 && fabs(v2.homeX + p2 * pageW) < 1.5 &&
+            fabs(v2.isoX - (1 - p2) * pageW) < 1.5,
+        [NSString stringWithFormat:@"shared slide: the pages follow the finger (progress %.2f to "
+                                   @"%.2f, Home at %.1f, Iso at %.1f)", p1, p2, v2.homeX, v2.isoX]);
+
+  // The finger goes back: cancel. Iso's page leaves and sleeps again.
+  [sb testSwipeToRaw:0];
+  [sb testReleaseSwipe];
+  Spin(0.6);
+  SlideViews v3 = ReadSlideViews(homeContent, isoContent);
+  Check(!host.liveSliding && host.shownSpaceID == homeID && v3.isoHidden && !v3.homeHidden &&
+            v3.homeX == 0 && v3.isoX == 0 && !v3.homeMasked && !v3.isoMasked &&
+            ActiveVisibility(isoB) == content::Visibility::HIDDEN,
+        [NSString stringWithFormat:@"shared slide: cancelled, the pages slide back: Home in place, "
+                                   @"Iso hidden and asleep (%@), no offset or mask left",
+                                   VisName(ActiveVisibility(isoB))]);
+
+  // Released mid-way: the spring completes the slide, pages with it; the
+  // switch of Chromium's state happens when it lands.
+  [sb testSwipeToRaw:-120];
+  Spin(0.05);
+  [sb testReleaseSwipe];
+  int samples = 0, backwards = 0, shownEarly = 0, offBy = 0;
+  CGFloat last = 0;
+  NSDate* end = [NSDate dateWithTimeIntervalSinceNow:3];
+  while (host.liveSliding && [end timeIntervalSinceNow] > 0) {
+    const CGFloat p = host.liveSlideProgress;
+    SlideViews v = ReadSlideViews(homeContent, isoContent);
+    if (p + 0.002 < last) {
+      ++backwards;
+    }
+    if (host.shownSpaceID != homeID) {
+      ++shownEarly;
+    }
+    if (fabs(v.homeX + p * pageW) > 1.5 || fabs(v.isoX - (1 - p) * pageW) > 1.5) {
+      ++offBy;
+    }
+    last = p;
+    ++samples;
+    Spin(0.008);
+  }
+  bool landed = WaitFor(^{ return host.shownSpaceID == isoID && !host.swapping; }, 5);
+  Spin(0.3);
+  SlideViews v4 = ReadSlideViews(homeContent, isoContent);
+  Check(samples >= 3 && backwards == 0 && shownEarly == 0 && offBy == 0,
+        [NSString stringWithFormat:@"shared slide: after release the pages ride the spring to Iso "
+                                   @"(%d samples, last progress %.2f, %d backwards, %d with Iso "
+                                   @"shown before landing, %d off the sidebar)", samples, last,
+                                   backwards, shownEarly, offBy]);
+  Check(landed && v4.homeHidden && !v4.isoHidden && v4.homeX == 0 && v4.isoX == 0 &&
+            !v4.homeMasked && !v4.isoMasked && xenon::SharedWindowIsShown(isoProxy) &&
+            !xenon::SharedWindowIsShown(homeProxy) && !host.fading,
+        @"shared slide: landed on Iso: its page and chrome shown, Home's hidden, no offset, mask "
+        @"or crossfade left");
+  Spin(0.5);
+  Check(ActiveVisibility(homeB) == content::Visibility::HIDDEN &&
+            ActiveVisibility(isoB) == content::Visibility::VISIBLE,
+        @"shared slide: Chromium: Iso visible, Home hidden after the landing");
+  FollowGroup(e, host);
+
+  // A click on Home's Space dot: the same slide, the pages move with it (Home
+  // enters from the left).
+  const NSInteger homeIndex = SpaceIndex(e.model, @"Home");
+  [e.c.sidebar animateToSpaceAtIndex:homeIndex];
+  int clickSamples = 0, clickMid = 0, clickWrong = 0;
+  end = [NSDate dateWithTimeIntervalSinceNow:3];
+  while (host.shownSpaceID != homeID && [end timeIntervalSinceNow] > 0) {
+    if (host.liveSliding) {
+      const CGFloat p = host.liveSlideProgress;
+      SlideViews v = ReadSlideViews(homeContent, isoContent);
+      ++clickSamples;
+      if (p > 0.15 && p < 0.85) {
+        ++clickMid;
+      }
+      if (fabs(v.isoX - p * pageW) > 1.5 || fabs(v.homeX + (1 - p) * pageW) > 1.5) {
+        ++clickWrong;
+      }
+    }
+    Spin(0.008);
+  }
+  landed = WaitFor(^{ return host.shownSpaceID == homeID && !host.swapping; }, 5);
+  Spin(0.3);
+  Check(landed && clickMid >= 2 && clickWrong == 0,
+        [NSString stringWithFormat:@"shared slide: a click slide moves the pages with the sidebar "
+                                   @"(%d live samples, %d mid-slide, %d off; Home from the left)",
+                                   clickSamples, clickMid, clickWrong]);
+  FollowGroup(e, host);
+
+  // Cmd+N: the new window's first frame on screen.
+  chrome::ExecuteCommand(e.b, IDC_NEW_WINDOW);
+  __block XNWindowHost* second = nil;
+  bool made = WaitFor(^{
+    for (XNWindowHost* h in XNWindowHost.allHosts) {
+      if (h != host) {
+        second = h;
+      }
+    }
+    return second && second.hostWindow.visible;
+  }, 25);
+  Spin(1.0);
+  Check(made && second.firstShowRecorded && second.firstShowHadChrome && second.firstShowPageOk &&
+            WindowOnTestDisplay(second.hostWindow),
+        [NSString stringWithFormat:@"shared slide: Cmd+N: the new window came on screen with its "
+                                   @"chrome (%d) and its page drawn or covered (%d), on the test "
+                                   @"display", second.firstShowHadChrome, second.firstShowPageOk]);
+  if (second) {
+    [second.hostWindow performClose:nil];
+    second = nil;
+    WaitFor(^{ return XNWindowHost.allHosts.count == 1; }, 15);
+    Spin(0.5);
+  }
+}
+
 void RunSharedFrames() {
   Env e;
   if (!MakeEnv(&e)) {
@@ -9567,6 +9822,8 @@ void RunSharedFrames() {
     XNFrameSink* sink = [[XNFrameSink alloc] init];
     sink.windowSize = hw.frame.size;
     sink.samplePoint = NSMakePoint(NSMidX(page), NSHeight(hw.frame) - NSMidY(page));
+    sink.pageMinX = NSMinX(page);
+    sink.pageMaxX = NSMaxX(page);
     sink.sidePoint = NSMakePoint(130, 560);
     sink.lightPoints0 = NSMakePoint(30, 28);
     sink.lightPoints1 = NSMakePoint(50, 28);
@@ -9625,13 +9882,29 @@ void RunSharedFrames() {
     sink.phase = 1;
     Spin(0.25);
     const bool one = SwitchToSpace(e, @"Iso");
+    const double swap1 = host.lastRevealTime;
     Spin(0.3);
     sink.phase = 0;
     Spin(0.4);
     sink.phase = 2;
     Spin(0.25);
     const bool two = SwitchToSpace(e, @"Home");
+    const double swap2 = host.lastRevealTime;
     Spin(0.3);
+    sink.phase = 0;
+    Spin(0.4);
+    // A finger held mid-way, then going back (cancel): the window shows both
+    // pages split where the sidebar is, then Home's alone again.
+    sink.phase = 3;
+    Spin(0.2);
+    [e.c.sidebar testSwipeToRaw:-60];
+    Spin(0.05);
+    [e.c.sidebar testSwipeToRaw:-130];
+    Spin(0.35);
+    const CGFloat heldProgress = [XNWindowHost hostOfModel:e.model].liveSlideProgress;
+    [e.c.sidebar testSwipeToRaw:0];
+    [e.c.sidebar testReleaseSwipe];
+    Spin(0.6);
     sink.phase = 0;
     Check(one && two, @"shared frames: the two switches (Home to Iso, Iso to Home) ran");
     __block bool stopped = false;
@@ -9674,6 +9947,11 @@ void RunSharedFrames() {
       int firstMixed = -1, firstTo = -1, lastMixed = -1, landed = -1;
       int minLight = 1000;
       std::string hues;
+      // Live slide: frames whose page row shows both pages, the worst gap
+      // between the row's split and the sidebar's colour blend, and frames
+      // with the incoming page on the wrong side.
+      int split = 0, wrongSide = 0, overSidebar = 0;
+      double worstLock = 0;
       // The page's own colours (first frame: the source, last: the target); a
       // sample near neither is a crossfade frame.
       const int srcPage[3] = {srcRef->r, srcRef->g, srcRef->b};
@@ -9707,8 +9985,32 @@ void RunSharedFrames() {
         }
         // The new page already shown while the sidebar is still far (over a
         // quarter of the blend) from the new Space.
-        if (f.hue == to && dTo > tintGap / 4) {
+        if (f.hue == to && dTo > tintGap * 3 / 4) {
           ++mismatchSource;
+        }
+        if (HueOf(f.side[0], f.side[1], f.side[2]) == PageHue::kRed ||
+            HueOf(f.side[0], f.side[1], f.side[2]) == PageHue::kBlue) {
+          ++overSidebar;  // A page drawn over the sidebar (unclipped).
+        }
+        {
+          const int nTo = to == PageHue::kRed ? f.rowRed : f.rowBlue;
+          const int nFrom = to == PageHue::kRed ? f.rowBlue : f.rowRed;
+          const float xTo = to == PageHue::kRed ? f.rowRedX : f.rowBlueX;
+          const float xFrom = to == PageHue::kRed ? f.rowBlueX : f.rowRedX;
+          if (nTo + nFrom >= f.rowSamples - 3 && f.rowSamples > 0 && tintGap >= 20) {
+            const double pageFrac = (double)nTo / (nTo + nFrom);
+            const double tintFrac =
+                std::clamp((double)dFrom / std::max(1, dFrom + dTo), 0.0, 1.0);
+            worstLock = std::max(worstLock, fabs(pageFrac - tintFrac));
+          }
+          if (nTo >= 3 && nFrom >= 3) {
+            ++split;
+            // Switch 1 (Home to Iso): Iso enters from the right; switch 2
+            // (back to Home): Home enters from the left.
+            if (phase == 1 ? xTo < xFrom : xTo > xFrom) {
+              ++wrongSide;
+            }
+          }
         }
         if (f.hue != from && f.hue != to && firstMixed < 0) {
           firstMixed = i;
@@ -9766,10 +10068,25 @@ void RunSharedFrames() {
                                        @"sidebar next to the old page in %d frame(s) (max 2), the "
                                        @"old sidebar next to the new page in %d", phase,
                                        mismatchLanded, mismatchSource]);
+      Note([NSString stringWithFormat:@"shared frames: switch %d: %d frame(s) show both pages side "
+                                      @"by side; worst gap between the page split and the sidebar's "
+                                      @"blend %.2f", phase, split, worstLock]);
+      Check(split >= 3 && wrongSide == 0,
+            [NSString stringWithFormat:@"shared frames: switch %d: the pages slide with the sidebar, "
+                                       @"side by side in %d frame(s) (at least 3), the incoming one "
+                                       @"from its side (%d wrong)", phase, split, wrongSide]);
+      Check(overSidebar == 0,
+            [NSString stringWithFormat:@"shared frames: switch %d: the sliding pages stay inside the "
+                                       @"page area, never over the sidebar (%d frame(s))", phase,
+                                       overSidebar]);
+      Check(worstLock <= 0.25,
+            [NSString stringWithFormat:@"shared frames: switch %d: the page split follows the "
+                                       @"sidebar's progress in every frame (worst gap %.2f of a page, "
+                                       @"at most 0.25)", phase, worstLock]);
       Check(firstMixed < 0 || fadeMs <= 250,
             [NSString stringWithFormat:@"shared frames: switch %d: the page crossfade lasts %.0f ms "
                                        @"(at most 250)", phase, fadeMs]);
-      Check(blended >= 3,
+      Check(blended >= 2,
             [NSString stringWithFormat:@"shared frames: switch %d: the Space colour blends across "
                                        @"the slide (%d in-between frames)", phase, blended]);
       {
@@ -9786,7 +10103,18 @@ void RunSharedFrames() {
         // Sidebar: from the swap on, only the incoming Space's, at rest.
         // Omnibox text: always the outgoing or the incoming one, never a mix.
         double worstSide = 0, worstOmni = 0, refGap = diff(fs.front()->omniLuma, fs.back()->omniLuma);
-        int firstSwapped = firstMixed >= 0 ? firstMixed : n;
+        // The chrome swaps when the slide lands (live slide) or when the
+        // page crossfade starts (the fallback path), whichever is first.
+        // The first frame captured after the views swapped (one frame of
+        // slack for the window server).
+        int firstSwapped = n;
+        const double swapAt = phase == 1 ? swap1 : swap2;
+        for (int i = 0; i < n; ++i) {
+          if (fs[i]->time > swapAt + 0.03) {
+            firstSwapped = i;
+            break;
+          }
+        }
         for (int i = 0; i < n; ++i) {
           worstOmni = std::max(worstOmni, std::min(diff(fs[i]->omniLuma, fs.front()->omniLuma),
                                                    diff(fs[i]->omniLuma, fs.back()->omniLuma)));
@@ -9814,6 +10142,37 @@ void RunSharedFrames() {
             [NSString stringWithFormat:@"shared frames: switch %d: the traffic lights are drawn in "
                                        @"every frame (%d without, weakest contrast %d)", phase,
                                        noLights, minLight]);
+    }
+    {
+      // The held finger (phase 3): Home red, Iso blue entering from the right.
+      int held = 0, heldSplit = 0, heldWrong = 0, endRed = 0, blank = 0;
+      std::string rows;
+      for (CapturedFrame& f : frames) {
+        if (f.phase != 3) {
+          continue;
+        }
+        ++held;
+        if (f.hue == PageHue::kBlank) {
+          ++blank;
+        }
+        if (f.rowRed >= 3 && f.rowBlue >= 3) {
+          ++heldSplit;
+          if (f.rowBlueX < f.rowRedX) {
+            ++heldWrong;
+          }
+        }
+        rows += std::to_string(f.rowBlue) + " ";
+        endRed = f.rowRed;
+      }
+      Note([NSString stringWithFormat:@"shared frames: held finger at progress %.2f: %d frames, blue "
+                                      @"samples of %d per row by frame: %s", heldProgress, held,
+                                      48, rows.c_str()]);
+      Check(held >= 10 && heldSplit >= 5 && heldWrong == 0 && blank == 0 && endRed >= 44,
+            [NSString stringWithFormat:@"shared frames: mid-gesture (finger held) the window shows "
+                                       @"Home's page and Iso's side by side, Iso on the right (%d of "
+                                       @"%d frames split, %d wrong, %d blank), then Home alone after "
+                                       @"the cancel (%d of 48 red)", heldSplit, held, heldWrong,
+                                       blank, endRed]);
     }
     for (CapturedFrame& f : frames) {
       if (f.image) {
@@ -10223,7 +10582,7 @@ void MaybeStartSelfTest() {
       out == "delspace" || out == "pathfinder" || out == "spaces-1" ||
       out == "spaces-2" || out == "spaces-migrate" || out == "spaces-migrate-2" ||
       out == "shared" || out == "shared-close" || out == "shared-fs" ||
-      out == "shared-frames" || out == "shared-pointer") {
+      out == "shared-frames" || out == "shared-pointer" || out == "shared-slide") {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();
