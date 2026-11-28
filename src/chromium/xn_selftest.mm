@@ -7786,6 +7786,34 @@ void RunSettingsScenarios() {
               advanced.resetButton && advanced.openDataFolderButton.enabled && advanced.dataFolderURL.isFileURL,
           @"settings: Advanced pane has the Chromium buttons, reset and the data folder");
   }
+  {
+    // General: default browser (the real shell_integration check answers) and
+    // On startup (session.restore_on_startup, written to the loaded profiles).
+    [nativeSettings showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
+    XNGeneralPane* general = (XNGeneralPane*)nativeSettings.currentPane;
+    Check([general isKindOfClass:XNGeneralPane.class] && general.defaultBrowserLabel && general.makeDefaultButton && general.startupPopup,
+          @"settings: General pane has default browser and On startup rows");
+    WaitFor(^{ return ![general.defaultBrowserLabel.stringValue hasPrefix:@"Checking"]; }, 10);
+    Check([general.defaultBrowserLabel.stringValue containsString:@"default browser"] &&
+              ![general.defaultBrowserLabel.stringValue hasPrefix:@"Checking"],
+          @"settings: General pane shows the real default-browser state");
+    const XNStartupBehavior startupBefore = model.startupBehavior;
+    [general.startupPopup selectItemAtIndex:1];
+    [general.startupPopup sendAction:general.startupPopup.action to:general.startupPopup.target];
+    Check(model.startupBehavior == XNStartupBehaviorContinue, @"settings: On startup 'Continue where you left off' sets session.restore_on_startup (Last)");
+    [general.startupPopup selectItemAtIndex:0];
+    [general.startupPopup sendAction:general.startupPopup.action to:general.startupPopup.target];
+    Check(model.startupBehavior == XNStartupBehaviorNewTab, @"settings: On startup 'Open a new tab' sets it back");
+    if (startupBefore == XNStartupBehaviorContinue) {
+      model.startupBehavior = XNStartupBehaviorContinue;
+    }
+    // The window's position and pane are stored in the user data dir.
+    [nativeSettings selectSection:XNSettingsSectionLinks];
+    NSString* folder = model.dataFolderURL.path;
+    Check([nativeSettings.stateFileURL.path hasPrefix:folder] && [nativeSettings.savedPaneIdentifier isEqualToString:@"links"],
+          @"settings: the Settings window stores its last pane in the user data dir");
+    [nativeSettings selectSection:XNSettingsSectionGeneral];
+  }
   [nativeSettings.window orderOut:nil];
   [NSApp sendAction:chromiumItem.action to:chromiumItem.target from:chromiumItem];
   WaitFor(^{ return ActiveURL(strip).find("chrome://settings") == 0; }, 10);

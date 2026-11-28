@@ -112,6 +112,13 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
 - (void)cancelOperation:(id)sender {
   [self performClose:nil];
 }
+
+// Tab / Shift-Tab (also from a text field's editor) walk the pane's controls
+// in reading order, rows of tables included.
+- (void)selectNextKeyView:(id)sender { [_owner moveKeyFocusFrom:nil delta:1]; }
+- (void)selectPreviousKeyView:(id)sender { [_owner moveKeyFocusFrom:nil delta:-1]; }
+- (void)selectKeyViewFollowingView:(NSView*)view { [_owner moveKeyFocusFrom:view delta:1]; }
+- (void)selectKeyViewPrecedingView:(NSView*)view { [_owner moveKeyFocusFrom:view delta:-1]; }
 @end
 
 #pragma mark - Controller
@@ -142,6 +149,10 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
   BOOL _customStore;
   id _modelObserver;
   id _resetObserver;
+  id _moveObserver;
+  NSURL* _stateFileURL;
+  // Our own -setFrame: calls are not the person moving the window.
+  BOOL _settingFrame;
 }
 
 + (instancetype)sharedController {
@@ -207,6 +218,110 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
          !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
+#pragma mark Saved state
+
+static NSString* const kStatePaneKey = @"pane";
+static NSString* const kStateTopLeftXKey = @"topLeftX";
+static NSString* const kStateTopLeftYKey = @"topLeftY";
+
+- (NSURL*)stateFileURL {
+  if (_stateFileURL) {
+    return _stateFileURL;
+  }
+  NSURL* folder = nil;
+  id<XNBrowserModelProtocol> model = _model;
+  if ([model respondsToSelector:@selector(dataFolderURL)]) {
+    folder = [model dataFolderURL];
+  }
+  if (!folder) {
+    NSString* bundle = NSBundle.mainBundle.bundleIdentifier;
+    NSURL* support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+                                                           inDomains:NSUserDomainMask].firstObject;
+    folder = bundle.length ? [support URLByAppendingPathComponent:bundle isDirectory:YES] : nil;
+  }
+  return [folder URLByAppendingPathComponent:@"Xenon Settings Window.plist"];
+}
+
+- (void)setStateFileURL:(NSURL*)url {
+  _stateFileURL = [url copy];
+}
+
+- (NSDictionary*)savedState {
+  NSURL* url = self.stateFileURL;
+  NSDictionary* d = url ? [NSDictionary dictionaryWithContentsOfURL:url] : nil;
+  return d ?: @{};
+}
+
+- (void)saveStateValue:(id)value forKey:(NSString*)key {
+  NSURL* url = self.stateFileURL;
+  if (!url) {
+    return;
+  }
+  NSMutableDictionary* d = [[self savedState] mutableCopy];
+  d[key] = value;
+  [NSFileManager.defaultManager createDirectoryAtURL:url.URLByDeletingLastPathComponent
+                         withIntermediateDirectories:YES
+                                          attributes:nil
+                                               error:nil];
+  [d writeToURL:url atomically:YES];
+}
+
+- (NSString*)savedPaneIdentifier {
+  NSString* ident = [self savedState][kStatePaneKey];
+  return [ident isKindOfClass:NSString.class] ? ident : nil;
+}
+
+- (BOOL)hasSavedOrigin {
+  NSDictionary* d = [self savedState];
+  return [d[kStateTopLeftXKey] isKindOfClass:NSNumber.class] && [d[kStateTopLeftYKey] isKindOfClass:NSNumber.class];
+}
+
+- (NSPoint)savedTopLeft {
+  NSDictionary* d = [self savedState];
+  return NSMakePoint([d[kStateTopLeftXKey] doubleValue], [d[kStateTopLeftYKey] doubleValue]);
+}
+
+- (void)windowMoved:(NSNotification*)note {
+  if (_settingFrame || !self.window.isVisible) {
+    return;
+  }
+  NSRect f = self.window.frame;
+  NSDictionary* d = [self savedState];
+  NSMutableDictionary* m = [d mutableCopy];
+  m[kStateTopLeftXKey] = @(NSMinX(f));
+  m[kStateTopLeftYKey] = @(NSMaxY(f));
+  NSURL* url = self.stateFileURL;
+  if (url) {
+    [NSFileManager.defaultManager createDirectoryAtURL:url.URLByDeletingLastPathComponent
+                           withIntermediateDirectories:YES
+                                            attributes:nil
+                                                 error:nil];
+    [m writeToURL:url atomically:YES];
+  }
+}
+
+// The frame (size of |f|) with its top-left at the saved corner, when that
+// corner is on a screen now (a display that went away is not trusted); kept
+// inside that screen's visible frame. Returns NO when there is none.
+- (BOOL)restoredFrameFor:(NSRect)f result:(NSRect*)result {
+  if (!self.hasSavedOrigin) {
+    return NO;
+  }
+  NSPoint tl = self.savedTopLeft;
+  for (NSScreen* s in NSScreen.screens) {
+    NSRect sf = s.frame;
+    if (tl.x >= NSMinX(sf) - 1 && tl.x < NSMaxX(sf) - 40 && tl.y > NSMinY(sf) + 40 && tl.y <= NSMaxY(sf) + 1) {
+      NSRect vf = s.visibleFrame;
+      f.origin = NSMakePoint(tl.x, tl.y - NSHeight(f));
+      f.origin.x = MAX(NSMinX(vf), MIN(f.origin.x, NSMaxX(vf) - NSWidth(f)));
+      f.origin.y = MAX(NSMinY(vf), MIN(f.origin.y, NSMaxY(vf) - NSHeight(f)));
+      *result = f;
+      return YES;
+    }
+  }
+  return NO;
+}
+
 #pragma mark Chrome
 
 - (void)buildChrome {
@@ -226,7 +341,9 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
   XNBoxView* host = [[XNBoxView alloc] init];
   host.translatesAutoresizingMaskIntoConstraints = NO;
   host.cornerRadius = 16;
-  host.fillColor = XNDynamicColor(XNRGBA(1, 1, 1, 0.62), XNRGBA(1, 1, 1, 0.06));
+  // Light: mostly opaque white, so the secondary text keeps its contrast over a
+  // dark backdrop (the glass behind is translucent). Dark: a faint shade.
+  host.fillColor = XNDynamicColor(XNRGBA(255, 255, 255, 0.8), XNRGBA(1, 1, 1, 0.06));
   host.borderColor = XNTheme.toolbarSeparator;
   host.borderWidth = 0.5;
   host.clipsContent = YES;
@@ -314,6 +431,16 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
              section:(XNSettingsSection)section
     relativeToWindow:(NSWindow*)parent {
   [self setModel:model];
+  if (section == XNSettingsSectionLastUsed) {
+    section = XNSettingsSectionGeneral;
+    NSString* saved = self.savedPaneIdentifier;
+    for (NSUInteger i = 0; saved && i < _panes.count; ++i) {
+      if ([_panes[i].identifier isEqualToString:saved]) {
+        section = (XNSettingsSection)i;
+      }
+    }
+  }
+  [self observeMoves];
   // The shared store may have been installed after this controller was made
   // (Chromium: local state's `xenon.pathfinder`, set up with the first window).
   if (!_customStore) {
@@ -323,7 +450,12 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
   [self observeChanges];
   // Built hidden: no animation; the frame is right before it is shown.
   [self showPaneAtIndex:section force:YES animated:NO];
-  if (parent && !self.window.isVisible) {
+  NSRect restored;
+  if (!self.window.isVisible && [self restoredFrameFor:self.window.frame result:&restored]) {
+    _settingFrame = YES;
+    [self.window setFrame:restored display:NO];
+    _settingFrame = NO;
+  } else if (parent && !self.window.isVisible) {
     NSRect pf = parent.frame;
     NSRect f = self.window.frame;
     f.origin.x = NSMidX(pf) - NSWidth(f) / 2;
@@ -338,14 +470,29 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
       f.origin.x = MAX(NSMinX(vf), MIN(f.origin.x, NSMaxX(vf) - NSWidth(f)));
       f.origin.y = MAX(NSMinY(vf), MIN(f.origin.y, NSMaxY(vf) - NSHeight(f)));
     }
+    _settingFrame = YES;
     [self.window setFrame:f display:NO];
+    _settingFrame = NO;
   } else if (!self.window.isVisible) {
+    _settingFrame = YES;
     [self.window center];
+    _settingFrame = NO;
   }
   // Ordered in, never made the active app: the caller (menu / Cmd+,) is
   // already running in the foreground, a test must not steal focus.
   [self.window orderFront:nil];
   [self.window makeKeyWindow];
+}
+
+- (void)observeMoves {
+  if (!_moveObserver) {
+    __weak XNSettingsWindowController* weakSelf = self;
+    _moveObserver = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSWindowDidMoveNotification
+                    object:self.window
+                     queue:nil
+                usingBlock:^(NSNotification* note) { [weakSelf windowMoved:note]; }];
+  }
 }
 
 - (void)observeChanges {
@@ -383,6 +530,9 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
 }
 
 - (void)dealloc {
+  if (_moveObserver) {
+    [NSNotificationCenter.defaultCenter removeObserver:_moveObserver];
+  }
   if (_modelObserver) {
     [NSNotificationCenter.defaultCenter removeObserver:_modelObserver];
   }
@@ -446,6 +596,9 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
   index = MAX(0, MIN(index, (NSInteger)_panes.count - 1));
   id<XNSettingsPane> pane = _panes[(NSUInteger)index];
   _current = index;
+  if (![pane.identifier isEqualToString:self.savedPaneIdentifier]) {
+    [self saveStateValue:pane.identifier forKey:kStatePaneKey];
+  }
   _toolbar.selectedItemIdentifier = pane.identifier;
   self.window.title = pane.title;
   if (!force && _currentView && pane == _currentPane) {
@@ -494,6 +647,81 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
     view.alphaValue = 1;
   }
   [self fitWindowToCurrentPaneAnimated:animated];
+  [self configureKeyLoop];
+}
+
+// Tab is handled by the window (see XNSettingsWindow), not AppKit's key view
+// loop: a loop would miss the controls inside table rows and go stale when
+// rows change. Nothing is forced to be the initial first responder, so a
+// fresh window keeps the keyboard on the toolbar and Left / Right still
+// switch panes until Tab moves into the pane.
+- (void)configureKeyLoop {
+  self.window.initialFirstResponder = nil;
+}
+
+static void CollectKeyViews(NSView* view, NSMutableArray<NSView*>* out) {
+  if (!view || view.isHidden || view.alphaValue == 0) {
+    return;
+  }
+  NSUInteger before = out.count;
+  for (NSView* sub in view.subviews) {
+    CollectKeyViews(sub, out);
+  }
+  BOOL control = [view isKindOfClass:NSControl.class] && ![view isKindOfClass:NSScroller.class] &&
+                 ![view isKindOfClass:NSImageView.class];
+  if (control && ((NSControl*)view).isEnabled && view.canBecomeKeyView) {
+    NSTextField* tf = [view isKindOfClass:NSTextField.class] ? (NSTextField*)view : nil;
+    BOOL staticText = tf && !tf.isEditable && !tf.isSelectable;
+    // A table with key-capable controls in its rows is skipped: the controls
+    // are the stops (a table without any stays one stop: arrows pick rows).
+    BOOL tableWithStops = [view isKindOfClass:NSTableView.class] && out.count > before;
+    if (!staticText && !tableWithStops) {
+      [out addObject:view];
+    }
+  }
+}
+
+- (NSArray<NSView*>*)keyViewOrder {
+  NSMutableArray<NSView*>* views = [NSMutableArray array];
+  CollectKeyViews(_currentView, views);
+  // Sorted in reading order; controls on one line (within 6 points) by x.
+  [views sortUsingComparator:^NSComparisonResult(NSView* a, NSView* b) {
+    NSRect ra = [a convertRect:a.bounds toView:nil], rb = [b convertRect:b.bounds toView:nil];
+    CGFloat ya = NSMidY(ra), yb = NSMidY(rb);
+    if (fabs(ya - yb) > 6) {
+      return ya > yb ? NSOrderedAscending : NSOrderedDescending;
+    }
+    return NSMinX(ra) < NSMinX(rb) ? NSOrderedAscending : NSOrderedDescending;
+  }];
+  return views;
+}
+
+- (NSView*)moveKeyFocusFrom:(NSView*)from delta:(NSInteger)delta {
+  NSArray<NSView*>* order = [self keyViewOrder];
+  if (order.count == 0) {
+    return nil;
+  }
+  if (!from) {
+    NSResponder* fr = self.window.firstResponder;
+    if ([fr isKindOfClass:NSText.class] && [((NSText*)fr).delegate isKindOfClass:NSView.class]) {
+      from = (NSView*)((NSText*)fr).delegate;
+    } else if ([fr isKindOfClass:NSView.class]) {
+      from = (NSView*)fr;
+    }
+  }
+  // |from| may be inside a stop (a cell's text view): the nearest ancestor stop.
+  NSInteger index = -1;
+  for (NSView* v = from; v && index < 0; v = v.superview) {
+    NSUInteger i = [order indexOfObjectIdenticalTo:v];
+    if (i != NSNotFound) {
+      index = (NSInteger)i;
+    }
+  }
+  NSInteger count = (NSInteger)order.count;
+  NSInteger next = index < 0 ? (delta > 0 ? 0 : count - 1) : ((index + delta) % count + count) % count;
+  NSView* target = order[(NSUInteger)next];
+  [self.window makeFirstResponder:target];
+  return target;
 }
 
 // Puts a pane's view in the host. The pane fills the host through a
@@ -540,7 +768,9 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
     return;
   }
   if (!(animated && [self shouldAnimate])) {
+    _settingFrame = YES;
     [self.window setFrame:f display:self.window.isVisible];
+    _settingFrame = NO;
     return;
   }
   // Driven by a timer, not -setFrame:animate: (its nested animation can stop a
@@ -568,7 +798,9 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
       NSMinY(_resizeFrom) + (NSMinY(_resizeTo) - NSMinY(_resizeFrom)) * e,
       NSWidth(_resizeFrom) + (NSWidth(_resizeTo) - NSWidth(_resizeFrom)) * e,
       NSHeight(_resizeFrom) + (NSHeight(_resizeTo) - NSHeight(_resizeFrom)) * e);
+  _settingFrame = YES;
   [self.window setFrame:f display:YES];
+  _settingFrame = NO;
   if (t >= 1.0) {
     [self stopResizeTimer];
   }

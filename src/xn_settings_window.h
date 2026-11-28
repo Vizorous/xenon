@@ -32,6 +32,9 @@ typedef NS_ENUM(NSInteger, XNSettingsSection) {
   XNSettingsSectionLinks = 3,
   XNSettingsSectionShortcuts = 4,
   XNSettingsSectionAdvanced = 5,
+  // Entry points that do not name a pane (Cmd+, the app menu): the pane shown
+  // when the window was last used (General the first time).
+  XNSettingsSectionLastUsed = -1,
   // Legacy ids (same panes as above).
   XNSettingsSectionSpaces = XNSettingsSectionAppearance,
   XNSettingsSectionPathfinder = XNSettingsSectionLinks,
@@ -131,6 +134,16 @@ extern NSNotificationName const XNSettingsDidResetNotification;
              section:(XNSettingsSection)section
       relativeToWindow:(nullable NSWindow*)parent;
 @property(nonatomic, readonly) XNSettingsSection currentSection;
+// Where the window remembers its position (top-left corner, set when the
+// person moves it) and its last pane, across opens and restarts: a plist.
+// nil: "Xenon Settings Window.plist" in the model's data folder (Chromium:
+// the user data dir), else the app's Application Support folder.
+@property(nonatomic, copy, nullable) NSURL* stateFileURL;
+// What is stored now (nil: nothing yet): the last pane's identifier and the
+// window's top-left corner.
+@property(nonatomic, readonly, nullable) NSString* savedPaneIdentifier;
+@property(nonatomic, readonly) BOOL hasSavedOrigin;
+@property(nonatomic, readonly) NSPoint savedTopLeft;
 // Shows a pane: cross-fades and animates the window height (no animation
 // while the window is hidden, with |animationsEnabled| off or under Reduce
 // Motion).
@@ -139,6 +152,14 @@ extern NSNotificationName const XNSettingsDidResetNotification;
 // The panes in toolbar order, and the visible one.
 @property(nonatomic, readonly) NSArray<id<XNSettingsPane>>* panes;
 @property(nonatomic, readonly) id<XNSettingsPane> currentPane;
+// Keyboard: the controls Tab reaches in the visible pane, in reading order
+// (top to bottom, left to right), including the controls inside table rows
+// (rule rows, shortcut capsules). The window's Tab / Shift-Tab walk this list,
+// wrapping around; Tab with nothing focused starts at the first (last) one.
+- (NSArray<NSView*>*)keyViewOrder;
+// Moves the keyboard focus to the next (|delta| > 0) or previous control of
+// |keyViewOrder| after |from| (nil: the current focus). Returns it.
+- (nullable NSView*)moveKeyFocusFrom:(nullable NSView*)from delta:(NSInteger)delta;
 // Moves the selection by |delta| panes (arrow keys), no wrap-around.
 - (void)selectPaneByOffset:(NSInteger)delta;
 // NO: no cross-fade and no height animation (tests). Default YES; Reduce

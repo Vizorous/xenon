@@ -264,6 +264,20 @@ typedef NS_ENUM(NSInteger, XNProfileSettingKey) {
   XNProfileSettingDownloadDirectory,    // NSString: a folder path.
 };
 
+// Whether this app is the system's default web browser.
+typedef NS_ENUM(NSInteger, XNDefaultBrowserState) {
+  XNDefaultBrowserStateUnknown = 0,  // Not checked yet, or the check failed.
+  XNDefaultBrowserStateNotDefault,
+  XNDefaultBrowserStateDefault,
+};
+
+// What the browser opens when it starts (Settings > General > On startup).
+typedef NS_ENUM(NSInteger, XNStartupBehavior) {
+  XNStartupBehaviorNewTab = 0,
+  XNStartupBehaviorContinue,  // Restore the last session.
+  XNStartupBehaviorOther,     // Specific pages (set in Chromium Settings); read-only.
+};
+
 // |settings| is nil exactly when |error| (user-visible text) is set.
 typedef void (^XNProfileSettingsCompletion)(XNProfileSettings* _Nullable settings,
                                             NSString* _Nullable error);
@@ -458,6 +472,21 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // Application Support folder.
 - (nullable NSURL*)dataFolderURL;
 
+#pragma mark Default browser and startup (Settings > General)
+// Checks whether this app is the default browser (Chromium:
+// shell_integration::DefaultBrowserWorker, off the main thread); |completion|
+// runs on the main thread, maybe at once.
+- (void)checkDefaultBrowser:(void (^)(XNDefaultBrowserState state))completion;
+// Asks the system to make this app the default browser (macOS may show its own
+// confirmation), then reports the state as it is afterwards.
+- (void)makeDefaultBrowser:(void (^)(XNDefaultBrowserState state))completion;
+// On startup: new tab or the last session. Setting XNStartupBehaviorOther is
+// ignored. Chromium: `session.restore_on_startup`, written to every loaded
+// profile (the one started with is not known in advance).
+@property(nonatomic) XNStartupBehavior startupBehavior;
+// The startup setting is set by a policy (the control is off).
+@property(nonatomic, readonly) BOOL startupBehaviorManaged;
+
 #pragma mark Profiles (Settings > Profiles)
 // Every profile, in the order of their first Space. Empty in private windows.
 @property(nonatomic, readonly) NSArray<XNProfileInfo*>* profiles;
@@ -567,6 +596,10 @@ NSColor* XNFaviconColorForURL(NSString* url);
 @property(nonatomic) NSInteger activeZoomPercent;
 // Standalone: shows the native settings window (nothing else to open).
 @property(nonatomic, copy, nullable) void (^onOpenSettings)(NSString* _Nullable subpage);
+// Tests: the mock's default-browser state and how many times Make Default ran.
+@property(nonatomic) XNDefaultBrowserState mockDefaultBrowserState;
+@property(nonatomic, readonly) NSInteger makeDefaultBrowserCount;
+@property(nonatomic) BOOL mockStartupBehaviorManaged;
 // Tests: the profile -openSettingsPage:forProfile: last opened a page in.
 @property(nonatomic, readonly, nullable) NSString* lastOpenedSettingsProfile;
 // Tests: loading these profiles fails (the pane's inline error).

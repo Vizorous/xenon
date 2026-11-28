@@ -7,6 +7,36 @@
 
 const CGFloat kXNSettingsPaneWidth = xnsettings::kPaneWidth;
 
+namespace {
+
+// Gives every control under |view| the accessibility data a pane author may
+// have skipped: a missing name falls back to the tooltip, a missing help text
+// to the tooltip (when it adds something), and decorative images stay out of
+// the accessibility tree.
+void ApplyAccessibilityDefaults(NSView* view) {
+  if ([view isKindOfClass:NSImageView.class]) {
+    if (!view.accessibilityLabel.length) {
+      view.accessibilityElement = NO;
+    }
+  } else if ([view isKindOfClass:NSControl.class] && ![view isKindOfClass:NSScroller.class]) {
+    NSString* tip = view.toolTip;
+    if (!view.accessibilityLabel.length && tip.length) {
+      NSButton* b = [view isKindOfClass:NSButton.class] ? (NSButton*)view : nil;
+      if (!b || !b.title.length) {
+        view.accessibilityLabel = tip;
+      }
+    }
+    if (!view.accessibilityHelp.length && tip.length && ![tip isEqualToString:view.accessibilityLabel]) {
+      view.accessibilityHelp = tip;
+    }
+  }
+  for (NSView* sub in view.subviews) {
+    ApplyAccessibilityDefaults(sub);
+  }
+}
+
+}  // namespace
+
 @implementation XNSettingsPaneBase {
   NSString* _identifier;
   NSString* _title;
@@ -48,6 +78,10 @@ const CGFloat kXNSettingsPaneWidth = xnsettings::kPaneWidth;
   if (!_view) {
     _view = [self buildView];
     _view.translatesAutoresizingMaskIntoConstraints = NO;
+    _view.accessibilityElement = YES;
+    _view.accessibilityRole = NSAccessibilityGroupRole;
+    _view.accessibilityLabel = [NSString stringWithFormat:@"%@ settings", _title];
+    ApplyAccessibilityDefaults(_view);
     _widthConstraint = [_view.widthAnchor constraintEqualToConstant:kXNSettingsPaneWidth];
     _widthConstraint.priority = NSLayoutPriorityDefaultHigh;
     _widthConstraint.active = YES;

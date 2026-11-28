@@ -116,7 +116,7 @@ void ShowSettingsWindowFor(XenonWindow* xw) {
     return;
   }
   [settings showForModel:xw->model()
-                 section:XNSettingsSectionGeneral
+                 section:XNSettingsSectionLastUsed
         relativeToWindow:reference];
 }
 

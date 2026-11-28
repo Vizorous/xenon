@@ -40,7 +40,9 @@
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
+#include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/shell_integration.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
@@ -3691,6 +3693,76 @@ gfx::Rect ScreenRectOfView(NSView* view) {
   } else {
     chrome::ShowSettings(_browser);
   }
+}
+
+#pragma mark Default browser and startup
+
+static XNDefaultBrowserState MapDefaultState(shell_integration::DefaultWebClientState state) {
+  switch (state) {
+    case shell_integration::IS_DEFAULT:
+      return XNDefaultBrowserStateDefault;
+    case shell_integration::NOT_DEFAULT:
+    case shell_integration::OTHER_MODE_IS_DEFAULT:
+      return XNDefaultBrowserStateNotDefault;
+    default:
+      return XNDefaultBrowserStateUnknown;
+  }
+}
+
+- (void)checkDefaultBrowser:(void (^)(XNDefaultBrowserState))completion {
+  auto worker = base::MakeRefCounted<shell_integration::DefaultBrowserWorker>();
+  worker->StartCheckIsDefault(base::BindOnce(
+      [](void (^done)(XNDefaultBrowserState), shell_integration::DefaultWebClientState state) {
+        done(MapDefaultState(state));
+      },
+      completion));
+}
+
+- (void)makeDefaultBrowser:(void (^)(XNDefaultBrowserState))completion {
+  auto worker = base::MakeRefCounted<shell_integration::DefaultBrowserWorker>();
+  worker->StartSetAsDefault(base::BindOnce(
+      [](void (^done)(XNDefaultBrowserState), shell_integration::DefaultWebClientState state) {
+        done(MapDefaultState(state));
+      },
+      completion));
+}
+
+- (XNStartupBehavior)startupBehavior {
+  PrefService* prefs = [self prefs];
+  if (!prefs) {
+    return XNStartupBehaviorNewTab;
+  }
+  switch (SessionStartupPref::GetStartupPref(prefs).type) {
+    case SessionStartupPref::LAST:
+      return XNStartupBehaviorContinue;
+    case SessionStartupPref::DEFAULT:
+      return XNStartupBehaviorNewTab;
+    default:
+      return XNStartupBehaviorOther;
+  }
+}
+
+- (void)setStartupBehavior:(XNStartupBehavior)behavior {
+  if (behavior == XNStartupBehaviorOther || [self startupBehaviorManaged]) {
+    return;
+  }
+  const SessionStartupPref pref(behavior == XNStartupBehaviorContinue ? SessionStartupPref::LAST
+                                                                      : SessionStartupPref::DEFAULT);
+  // The profile Xenon starts with is not known in advance: every loaded one.
+  if (g_browser_process && g_browser_process->profile_manager()) {
+    for (Profile* profile : g_browser_process->profile_manager()->GetLoadedProfiles()) {
+      if (!profile->IsOffTheRecord()) {
+        SessionStartupPref::SetStartupPref(profile, pref);
+      }
+    }
+  } else if (PrefService* prefs = [self prefs]) {
+    SessionStartupPref::SetStartupPref(prefs, pref);
+  }
+}
+
+- (BOOL)startupBehaviorManaged {
+  PrefService* prefs = [self prefs];
+  return prefs && SessionStartupPref::TypeIsManaged(prefs);
 }
 
 - (NSURL*)dataFolderURL {

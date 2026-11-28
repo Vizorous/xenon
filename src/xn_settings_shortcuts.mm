@@ -41,6 +41,8 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 // "⌘T" in a rounded key cap; "---" when unset; "Type shortcut…" while recording.
 @interface XNKeyCapsuleButton : NSButton
 @property(nonatomic, copy) NSString* commandID;
+// The command's name (read by VoiceOver with the keys).
+@property(nonatomic, copy) NSString* commandTitle;
 @property(nonatomic, copy) NSString* comboText;
 @property(nonatomic) BOOL recording;
 @property(nonatomic) BOOL readOnly;
@@ -55,6 +57,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
     self.title = @"";
     self.translatesAutoresizingMaskIntoConstraints = NO;
     self.focusRingType = NSFocusRingTypeNone;
+    self.accessibilityRole = NSAccessibilityButtonRole;
   }
   return self;
 }
@@ -78,8 +81,14 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 - (void)changed {
   [self invalidateIntrinsicContentSize];
   self.needsDisplay = YES;
-  self.accessibilityLabel = [NSString stringWithFormat:@"Shortcut: %@", self.shownText];
+  NSString* keys = _recording ? @"recording, press the new keys"
+                              : (_comboText.length ? _comboText : @"not set");
+  self.accessibilityLabel = _commandTitle.length
+                                ? [NSString stringWithFormat:@"%@ shortcut: %@", _commandTitle, keys]
+                                : [NSString stringWithFormat:@"Shortcut: %@", keys];
 }
+
+- (void)setCommandTitle:(NSString*)t { _commandTitle = [t copy]; [self changed]; }
 
 - (void)drawRect:(NSRect)dirty {
   NSRect r = NSInsetRect(self.bounds, 0.5, 0.5);
@@ -498,6 +507,9 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   NSTextField* l = XNLabel(section.title.uppercaseString, [XNTheme fontOfSize:11 weight:NSFontWeightSemibold],
                            XNTheme.secondaryText);
   l.translatesAutoresizingMaskIntoConstraints = NO;
+  v.accessibilityElement = YES;
+  v.accessibilityRole = NSAccessibilityStaticTextRole;
+  v.accessibilityLabel = section.title;
   [v addSubview:l];
   XNActivate(@[
     [l.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:6],
@@ -517,6 +529,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
                                  forOrientation:NSLayoutConstraintOrientationHorizontal];
   XNKeyCapsuleButton* capsule = [[XNKeyCapsuleButton alloc] initWithFrame:NSMakeRect(0, 0, 60, 22)];
   capsule.commandID = identifier;
+  capsule.commandTitle = row.title;
   capsule.comboText = row.combo.canonicalString ?: @"";
   capsule.readOnly = !row.command.editable;
   capsule.customized = row.customized;
@@ -525,6 +538,11 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   capsule.action = @selector(capsuleClicked:);
   capsule.toolTip = row.command.editable ? @"Click to record a new shortcut"
                                          : @"Chromium's shortcut (read-only)";
+  capsule.accessibilityHelp = capsule.toolTip;
+  // The row reads as one element: "New Tab, ⌘T", its controls inside.
+  v.accessibilityElement = YES;
+  v.accessibilityRole = NSAccessibilityGroupRole;
+  v.accessibilityLabel = row.title;
   [v addSubview:name];
   [v addSubview:capsule];
   NSMutableArray* constraints = [@[
@@ -546,7 +564,8 @@ XNGlassView* Card(NSView* content, CGFloat width) {
                                      action:@selector(priorityClicked:)];
     p.bordered = NO;
     p.toolTip = tip;
-    p.accessibilityLabel = tip;
+    p.accessibilityLabel = [NSString stringWithFormat:@"%@: %@", row.title, tip];
+    p.accessibilityHelp = @"Toggles who gets the keys first when a page uses them too";
     p.identifier = identifier;
     p.state = website ? NSControlStateValueOn : NSControlStateValueOff;
     p.contentTintColor = website ? NSColor.controlAccentColor : XNTheme.secondaryText;

@@ -25,6 +25,13 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 @implementation XNGeneralPane {
   NSSwitch* _sidebarSwitch;
   NSSwitch* _peekSwitch;
+  NSTextField* _defaultLabel;
+  NSButton* _makeDefault;
+  NSPopUpButton* _startup;
+  NSTextField* _startupManaged;
+  // Bumped when the view is rebuilt: a late default-browser answer for an old
+  // view is dropped.
+  NSUInteger _viewGeneration;
 }
 
 - (instancetype)init {
@@ -33,6 +40,53 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 
 - (NSSwitch*)sidebarSwitch { return _sidebarSwitch; }
 - (NSSwitch*)peekSwitch { return _peekSwitch; }
+- (NSTextField*)defaultBrowserLabel { return _defaultLabel; }
+- (NSButton*)makeDefaultButton { return _makeDefault; }
+- (NSPopUpButton*)startupPopup { return _startup; }
+- (NSTextField*)startupManagedLabel { return _startupManaged; }
+
+- (void)showDefaultBrowserState:(XNDefaultBrowserState)state {
+  NSString* app = @"Xenon";
+  switch (state) {
+    case XNDefaultBrowserStateDefault:
+      _defaultLabel.stringValue = [app stringByAppendingString:@" is your default browser"];
+      _makeDefault.enabled = NO;
+      break;
+    case XNDefaultBrowserStateNotDefault:
+      _defaultLabel.stringValue = [app stringByAppendingString:@" is not your default browser"];
+      _makeDefault.enabled = YES;
+      break;
+    case XNDefaultBrowserStateUnknown:
+      _defaultLabel.stringValue = @"Checking the default browser…";
+      _makeDefault.enabled = YES;
+      break;
+  }
+  _defaultLabel.accessibilityLabel = _defaultLabel.stringValue;
+}
+
+- (void)makeDefaultClicked:(id)sender {
+  id<XNBrowserModelProtocol> model = self.model;
+  if (![model respondsToSelector:@selector(makeDefaultBrowser:)]) {
+    return;
+  }
+  NSUInteger generation = _viewGeneration;
+  __weak XNGeneralPane* weakSelf = self;
+  [model makeDefaultBrowser:^(XNDefaultBrowserState state) {
+    XNGeneralPane* s = weakSelf;
+    if (s && s->_viewGeneration == generation) {
+      [s showDefaultBrowserState:state];
+    }
+  }];
+}
+
+- (void)startupChanged:(NSPopUpButton*)sender {
+  id<XNBrowserModelProtocol> model = self.model;
+  if ([model respondsToSelector:@selector(setStartupBehavior:)]) {
+    model.startupBehavior = sender.selectedItem.tag == XNStartupBehaviorContinue
+                                ? XNStartupBehaviorContinue
+                                : XNStartupBehaviorNewTab;
+  }
+}
 
 - (NSView*)buildView {
   id<XNBrowserModelProtocol> model = self.model;
@@ -40,6 +94,60 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   NSMutableArray* wide = [NSMutableArray array];
   _sidebarSwitch = nil;
   _peekSwitch = nil;
+  _defaultLabel = nil;
+  _makeDefault = nil;
+  _startup = nil;
+  _startupManaged = nil;
+  ++_viewGeneration;
+  if ([model respondsToSelector:@selector(checkDefaultBrowser:)] &&
+      [model respondsToSelector:@selector(makeDefaultBrowser:)]) {
+    _defaultLabel = Body(@"");
+    _makeDefault = XNCreateSecondaryButton(@"Make Default", self, @selector(makeDefaultClicked:));
+    _makeDefault.accessibilityLabel = @"Make Xenon the default browser";
+    _makeDefault.accessibilityHelp = @"Asks macOS to open web links in Xenon";
+    NSView* row = HRow(@[ _defaultLabel, XNFlexibleSpacer(), _makeDefault ], 12);
+    [views addObject:row];
+    [wide addObject:row];
+    [self showDefaultBrowserState:XNDefaultBrowserStateUnknown];
+    NSUInteger generation = _viewGeneration;
+    __weak XNGeneralPane* weakSelf = self;
+    [model checkDefaultBrowser:^(XNDefaultBrowserState state) {
+      XNGeneralPane* s = weakSelf;
+      if (s && s->_viewGeneration == generation) {
+        [s showDefaultBrowserState:state];
+      }
+    }];
+  }
+  if ([model respondsToSelector:@selector(startupBehavior)] &&
+      [model respondsToSelector:@selector(setStartupBehavior:)]) {
+    _startup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    _startup.translatesAutoresizingMaskIntoConstraints = NO;
+    [_startup addItemsWithTitles:@[ @"Open a new tab", @"Continue where you left off" ]];
+    _startup.itemArray[0].tag = XNStartupBehaviorNewTab;
+    _startup.itemArray[1].tag = XNStartupBehaviorContinue;
+    XNStartupBehavior current = model.startupBehavior;
+    if (current == XNStartupBehaviorOther) {
+      [_startup insertItemWithTitle:@"Open specific pages" atIndex:0];
+      _startup.itemArray[0].tag = XNStartupBehaviorOther;
+      _startup.itemArray[0].enabled = NO;
+    }
+    [_startup selectItemWithTag:current];
+    _startup.target = self;
+    _startup.action = @selector(startupChanged:);
+    _startup.accessibilityLabel = @"On startup";
+    _startup.accessibilityHelp = @"What Xenon opens when it starts";
+    BOOL managed = [model respondsToSelector:@selector(startupBehaviorManaged)] && model.startupBehaviorManaged;
+    _startup.enabled = !managed;
+    NSView* row = FormRow(@"On startup", _startup);
+    [views addObject:row];
+    [wide addObject:row];
+    if (managed) {
+      _startupManaged = Note(@"This setting is managed by your administrator.");
+      [views addObject:_startupManaged];
+    } else if (current == XNStartupBehaviorOther) {
+      [views addObject:Note(@"Specific startup pages are set in Chromium Settings (Advanced).")];
+    }
+  }
   if ([model respondsToSelector:@selector(sidebarVisibleSetting)]) {
     _sidebarSwitch = XNCreateToggle(model.sidebarVisibleSetting, self, @selector(sidebarChanged:));
     _sidebarSwitch.accessibilityLabel = @"Show the sidebar";

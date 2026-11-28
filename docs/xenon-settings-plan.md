@@ -1,6 +1,6 @@
 # Xenon Settings: Safari-style preferences window (development plan)
 
-Status: PLAN ONLY. Nothing here is implemented.
+Status: phases A to E and G are implemented (A `89b605a`, B `28ea1a5`, C `1ac5dd5`, D `03efc7d`, E `baa8ba4`, G see git log: accessibility, dark/light, window restore, default browser and startup, docs). Phase F (shared profiles across Spaces) is not started. The single rebuild and the Helium selftests are still to run.
 
 ## 1. Problem
 

@@ -385,6 +385,8 @@ NSTextField* SheetField(NSString* value, NSString* placeholder, CGFloat width) {
     b.imageHugsTitle = NO;
     b.contentTintColor = XNTheme.primaryText;
     b.accessibilityLabel = titles[i];
+    b.accessibilityRole = NSAccessibilityButtonRole;
+    b.accessibilityHelp = [NSString stringWithFormat:@"Opens %@ for this profile, in its Space", titles[i]];
     b.toolTip = [NSString stringWithFormat:@"Opens %@ for this profile, in its Space", titles[i]];
     NSImageView* icon = [NSImageView imageViewWithImage:
         [NSImage imageWithSystemSymbolName:symbols[i] accessibilityDescription:nil] ?: [[NSImage alloc] init]];
@@ -491,7 +493,10 @@ NSTextField* SheetField(NSString* value, NSString* placeholder, CGFloat width) {
   cell.emojiLabel.stringValue = p.emoji ?: @"👤";
   cell.nameLabel.stringValue = p.name;
   cell.countLabel.stringValue = p.spaceCountText;
+  cell.accessibilityElement = YES;
+  cell.accessibilityRole = NSAccessibilityRowRole;
   cell.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", p.name, p.spaceCountText];
+  cell.accessibilityHelp = @"Select to see and edit this profile's settings";
   return cell;
 }
 

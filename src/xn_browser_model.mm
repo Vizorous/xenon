@@ -399,6 +399,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   // Settings (in memory; the archive interval is in NSUserDefaults).
   BOOL _sidebarVisibleSetting;
   BOOL _sidebarPeekEnabled;
+  XNStartupBehavior _startupBehavior;
   NSMutableArray<NSNumber*>* _executedCommands;
   NSString* _lastOpenedSettingsPage;
   NSInteger _activeZoomPercent;
@@ -528,6 +529,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     _archivedTabs = [NSMutableArray array];
     _sidebarVisibleSetting = YES;
     _sidebarPeekEnabled = YES;
+    _mockDefaultBrowserState = XNDefaultBrowserStateNotDefault;
     _executedCommands = [NSMutableArray array];
     _activeZoomPercent = 100;
     _profileNames = [NSMutableDictionary dictionary];
@@ -1596,6 +1598,31 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   [NSNotificationCenter.defaultCenter
       postNotificationName:XNBrowserModelSettingsDidChangeNotification
                     object:self];
+}
+
+- (void)checkDefaultBrowser:(void (^)(XNDefaultBrowserState))completion {
+  completion(_mockDefaultBrowserState);
+}
+
+- (void)makeDefaultBrowser:(void (^)(XNDefaultBrowserState))completion {
+  ++_makeDefaultBrowserCount;
+  _mockDefaultBrowserState = XNDefaultBrowserStateDefault;
+  completion(_mockDefaultBrowserState);
+}
+
+- (XNStartupBehavior)startupBehavior {
+  return _startupBehavior;
+}
+
+- (void)setStartupBehavior:(XNStartupBehavior)behavior {
+  if (behavior != XNStartupBehaviorOther && behavior != _startupBehavior) {
+    _startupBehavior = behavior;
+    [self postSettingsChange];
+  }
+}
+
+- (BOOL)startupBehaviorManaged {
+  return _mockStartupBehaviorManaged;
 }
 
 - (void)openSettingsPage:(NSString*)subpage {

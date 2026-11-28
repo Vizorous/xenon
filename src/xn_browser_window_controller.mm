@@ -2922,7 +2922,7 @@ static NSRect ScreenRectOf(NSView* view) {
 // still reaches chrome://settings).
 - (void)showSettings:(id)sender {
   [[XNSettingsWindowController sharedController] showForModel:_model
-                                                      section:XNSettingsSectionGeneral
+                                                      section:XNSettingsSectionLastUsed
                                              relativeToWindow:self.window];
 }
 

@@ -7682,8 +7682,11 @@ void TestSettingsWindow() {
   [sw sendAction:sw.action to:sw.target];
   Check(model.sidebarVisibleSetting == !before, @"settings: General sidebar switch writes the model");
   model.sidebarVisibleSetting = before;
-  Check(ViewsOfClass(wc.sectionView, NSPopUpButton.class).count == 0,
-        @"settings: General has no archive popup (it is per profile, in Profiles)");
+  {
+    BOOL archive = NO;
+    for (NSPopUpButton* pu in ViewsOfClass(wc.sectionView, NSPopUpButton.class)) archive |= [pu.accessibilityLabel containsString:@"Archive"];
+    Check(!archive, @"settings: General has no archive popup (it is per profile, in Profiles)");
+  }
   [wc selectSection:XNSettingsSectionAppearance];
   NSTextField* nameField = nil;
   for (NSTextField* f in ViewsOfClass(wc.sectionView, NSTextField.class)) if (f.isEditable && !nameField) nameField = f;
@@ -8889,6 +8892,239 @@ void TestShortcutsPane() {
   XNShortcutStore.shared = savedShared;
 }
 
+#pragma mark Settings accessibility / appearance / restore (phase G)
+
+// The name VoiceOver reads for |v| (nil: none).
+NSString* AXName(NSView* v) {
+  if (v.accessibilityLabel.length) return v.accessibilityLabel;
+  if ([v isKindOfClass:NSButton.class]) {
+    NSButton* b = (NSButton*)v;
+    if (b.title.length) return b.title;
+    if (b.image.accessibilityDescription.length) return b.image.accessibilityDescription;
+  }
+  if ([v isKindOfClass:NSSegmentedControl.class]) {
+    NSSegmentedControl* sc = (NSSegmentedControl*)v;
+    for (NSInteger i = 0; i < sc.segmentCount; ++i)
+      if (![sc labelForSegment:i].length) return nil;
+    return sc.segmentCount ? @"segments" : nil;
+  }
+  if ([v isKindOfClass:NSTextField.class]) {
+    NSTextField* t = (NSTextField*)v;
+    if (!t.isEditable) return @"static text";  // reads its own text (empty: nothing to read)
+  }
+  return nil;
+}
+
+BOOL AXIsDecorative(NSView* v) {
+  return [v isKindOfClass:NSScroller.class] || ([v isKindOfClass:NSImageView.class] && !v.isAccessibilityElement);
+}
+
+// Every visible NSControl under |root| without an accessibility name (the
+// tree walk the plan asks for), plus icon-only buttons without help text.
+void AXProblems(NSView* root, NSMutableArray* out) {
+  if (root.isHidden) return;
+  if ([root isKindOfClass:NSControl.class] && !AXIsDecorative(root)) {
+    NSString* t = [root respondsToSelector:@selector(title)] ? [root valueForKey:@"title"] : @"";
+    if (!AXName(root)) {
+      [out addObject:[NSString stringWithFormat:@"%@ [%@] has no label", NSStringFromClass(root.class), t]];
+    }
+    if ([root isKindOfClass:NSButton.class] && !((NSButton*)root).title.length && !root.accessibilityHelp.length && !root.toolTip.length &&
+        !root.accessibilityLabel.length) {
+      [out addObject:[NSString stringWithFormat:@"%@ icon button has no help", NSStringFromClass(root.class)]];
+    }
+  }
+  for (NSView* sub in root.subviews) AXProblems(sub, out);
+}
+
+void TestSettingsAccessibility() {
+  Note(@"scenario: settings accessibility, keyboard loop, both appearances, restore");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  XNPathfinderStore* store = MakeStore();
+  XNPathfinderStore* savedShared = XNPathfinderStore.shared;
+  XNPathfinderStore.shared = store;
+  XNShortcutStore* savedShortcuts = XNShortcutStore.shared;
+  XNShortcutStore.shared = [[XNShortcutStore alloc] init];
+  XNSettingsWindowController* wc = [XNSettingsWindowController sharedController];
+  wc.store = store;
+  wc.animationsEnabled = NO;
+  [wc.window orderOut:nil];
+  [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
+  // A rule, so the Links pane has a row to read.
+  XNPathfinderRule* rule = [[XNPathfinderRule alloc] init];
+  rule.pattern = @"docs.google.com";
+  rule.targetProfileID = @"mock-profile-work";
+  [store addRule:rule];
+  XNAppearanceChoice savedChoice = XNCurrentAppearanceChoice();
+  NSArray* appearances = @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ];
+  for (NSAppearanceName name in appearances) {
+    XNApplyAppearanceFromHost([name isEqualToString:NSAppearanceNameDarkAqua] ? XNAppearanceChoiceDark : XNAppearanceChoiceLight);
+    Spin(0.3);
+    NSString* mode = [name isEqualToString:NSAppearanceNameDarkAqua] ? @"dark" : @"light";
+    for (NSInteger i = 0; i < kXNSettingsSectionCount; ++i) {
+      [wc selectSection:(XNSettingsSection)i];
+      Spin(0.2);
+      NSString* title = XNSettingsSectionTitle((XNSettingsSection)i);
+      if ([mode isEqualToString:@"light"]) {
+        NSMutableArray* bad = [NSMutableArray array];
+        AXProblems(wc.sectionView, bad);
+        NSString* label = [NSString stringWithFormat:@"a11y: pane %@ has no unlabelled control and no helpless icon button", title];
+        Check(bad.count == 0, bad.count ? [label stringByAppendingFormat:@" -- %@", [bad componentsJoinedByString:@"; "]] : label);
+        Check([wc.sectionView.accessibilityLabel isEqualToString:[title stringByAppendingString:@" settings"]] && wc.sectionView.isAccessibilityElement,
+              [NSString stringWithFormat:@"a11y: pane %@ is a labelled group", title]);
+        // Keyboard: Tab walks every reachable control in reading order and wraps.
+        NSArray<NSView*>* order = wc.keyViewOrder;
+        if (order.count) {
+          [wc.window makeFirstResponder:nil];
+          NSMutableArray* visited = [NSMutableArray array];
+          BOOL ok = YES;
+          for (NSUInteger n = 0; n < order.count; ++n) {
+            [wc.window selectNextKeyView:nil];
+            NSResponder* fr = wc.window.firstResponder;
+            NSView* focused = [fr isKindOfClass:NSText.class] ? (NSView*)((NSText*)fr).delegate : (NSView*)fr;
+            ok = ok && focused == order[n];
+            [visited addObject:focused ?: NSNull.null];
+          }
+          [wc.window selectNextKeyView:nil];
+          NSResponder* fr = wc.window.firstResponder;
+          NSView* wrapped = [fr isKindOfClass:NSText.class] ? (NSView*)((NSText*)fr).delegate : (NSView*)fr;
+          Check(ok && wrapped == order[0], [NSString stringWithFormat:@"keyboard: %@ Tab visits its %lu controls in reading order and wraps", title, (unsigned long)order.count]);
+          [wc.window selectPreviousKeyView:nil];
+          fr = wc.window.firstResponder;
+          NSView* back = [fr isKindOfClass:NSText.class] ? (NSView*)((NSText*)fr).delegate : (NSView*)fr;
+          Check(back == order.lastObject, [NSString stringWithFormat:@"keyboard: %@ Shift-Tab from the first goes to the last", title]);
+          [wc.window makeFirstResponder:nil];
+          [wc.window selectPreviousKeyView:nil];
+          fr = wc.window.firstResponder;
+          NSView* fromNothing = [fr isKindOfClass:NSText.class] ? (NSView*)((NSText*)fr).delegate : (NSView*)fr;
+          Check(fromNothing == order.lastObject, [NSString stringWithFormat:@"keyboard: %@ Shift-Tab with nothing focused starts at the last", title]);
+          [wc.window makeFirstResponder:nil];
+        } else {
+          Note([NSString stringWithFormat:@"keyboard: %@ has no key-view-capable control (Full Keyboard Access off)", title]);
+        }
+      }
+      Snapshot(wc.window, [NSString stringWithFormat:@"settings-g-%@-%@", [title lowercaseString], mode], nil);
+    }
+  }
+  XNApplyAppearanceFromHost(savedChoice);
+  // Row-level names: shortcut capsule, profile row, rule row.
+  [wc selectSection:XNSettingsSectionShortcuts];
+  XNShortcutsPane* sp = (XNShortcutsPane*)wc.currentPane;
+  NSButton* cap = [sp capsuleForCommand:@"tab.new"];
+  Check([cap.accessibilityLabel hasPrefix:@"New Tab shortcut: "] && cap.accessibilityHelp.length &&
+            [[cap superview].accessibilityLabel isEqualToString:@"New Tab"],
+        @"a11y: shortcut capsule names its command; the row is one element");
+  [sp beginRecordingForCommand:@"tab.new"];
+  Check([cap.accessibilityLabel containsString:@"recording"], @"a11y: a recording capsule says so");
+  [sp cancelRecording];
+  [wc selectSection:XNSettingsSectionProfiles];
+  NSTableView* pt = ((XNProfilesPane*)wc.currentPane).profileTable;
+  NSView* prow = [pt viewAtColumn:0 row:0 makeIfNecessary:YES];
+  Check(prow.isAccessibilityElement && [prow.accessibilityRole isEqual:NSAccessibilityRowRole] && prow.accessibilityLabel.length && prow.accessibilityHelp.length,
+        @"a11y: a profile row is a labelled row");
+  for (NSButton* data in ((XNProfilesPane*)wc.currentPane).dataRows) {
+    Check(data.accessibilityLabel.length && data.accessibilityHelp.length, [NSString stringWithFormat:@"a11y: data row %@ has label and help", data.title]);
+  }
+  [wc selectSection:XNSettingsSectionLinks];
+  XNPathfinderRuleRowView* rr = wc.pathfinderView.rowViews.firstObject;
+  {
+    // A real Tab key in a rule's pattern field (its editor) moves on in reading order.
+    [wc.window makeFirstResponder:rr.patternField];
+    NSArray<NSView*>* order = wc.keyViewOrder;
+    NSUInteger at = [order indexOfObject:rr.patternField];
+    Check(at != NSNotFound, @"keyboard: a rule row's pattern field is a Tab stop");
+    // What a text field asks its window for when Tab ends its editing.
+    [wc.window selectKeyViewFollowingView:rr.patternField];
+    NSResponder* fr = wc.window.firstResponder;
+    NSView* focused = [fr isKindOfClass:NSText.class] ? (NSView*)((NSText*)fr).delegate : (NSView*)fr;
+    Check(at != NSNotFound && focused == order[(at + 1) % order.count], @"keyboard: Tab in a text field moves to the next control");
+    [wc.window makeFirstResponder:rr.patternField];
+    [wc.window selectKeyViewPrecedingView:rr.patternField];
+    fr = wc.window.firstResponder;
+    focused = [fr isKindOfClass:NSText.class] ? (NSView*)((NSText*)fr).delegate : (NSView*)fr;
+    Check(at != NSNotFound && focused == order[(at + order.count - 1) % order.count], @"keyboard: Shift-Tab in a text field goes to the previous control");
+    [wc.window makeFirstResponder:nil];
+  }
+  Check(rr.isAccessibilityElement && [rr.accessibilityLabel hasPrefix:@"Rule docs.google.com"] && [rr.deleteButton.accessibilityLabel isEqualToString:@"Delete rule docs.google.com"],
+        @"a11y: a rule row is one element and its controls name the rule");
+
+  // General: default browser and startup.
+  [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
+  XNGeneralPane* gp = (XNGeneralPane*)wc.currentPane;
+  Check(gp.defaultBrowserLabel && [gp.defaultBrowserLabel.stringValue isEqualToString:@"Xenon is not your default browser"] && gp.makeDefaultButton.enabled,
+        @"general: shows that Xenon is not the default browser, Make Default enabled");
+  [gp.makeDefaultButton performClick:nil];
+  Check(model.makeDefaultBrowserCount == 1 && [gp.defaultBrowserLabel.stringValue isEqualToString:@"Xenon is your default browser"] && !gp.makeDefaultButton.enabled,
+        @"general: Make Default asks the model once, then shows the new state and turns off");
+  model.mockDefaultBrowserState = XNDefaultBrowserStateDefault;
+  [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
+  gp = (XNGeneralPane*)wc.currentPane;
+  Check([gp.defaultBrowserLabel.stringValue containsString:@"is your default"] && !gp.makeDefaultButton.enabled, @"general: a default Xenon shows it, button off");
+  Check(gp.startupPopup.numberOfItems == 2 && gp.startupPopup.indexOfSelectedItem == 0 && gp.startupPopup.enabled && gp.startupManagedLabel == nil,
+        @"general: On startup offers new tab / continue, new tab selected");
+  [gp.startupPopup selectItemAtIndex:1];
+  [gp.startupPopup sendAction:gp.startupPopup.action to:gp.startupPopup.target];
+  Check(model.startupBehavior == XNStartupBehaviorContinue, @"general: Continue where you left off writes the model");
+  [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
+  gp = (XNGeneralPane*)wc.currentPane;
+  Check(gp.startupPopup.indexOfSelectedItem == 1, @"general: the stored startup choice shows again");
+  model.mockStartupBehaviorManaged = YES;
+  [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
+  gp = (XNGeneralPane*)wc.currentPane;
+  Check(!gp.startupPopup.enabled && !gp.startupManagedLabel.hidden, @"general: a managed startup setting is read-only with a note");
+  model.mockStartupBehaviorManaged = NO;
+  model.startupBehavior = XNStartupBehaviorNewTab;
+
+  // Window restore: position and last pane, across opens and "restarts".
+  NSURL* stateURL = [NSURL fileURLWithPath:[gOutDir stringByAppendingPathComponent:@"settings-window-restore.plist"]];
+  [NSFileManager.defaultManager removeItemAtURL:stateURL error:nil];
+  NSURL* savedStateURL = wc.stateFileURL;
+  wc.stateFileURL = stateURL;
+  [wc.window orderOut:nil];
+  [wc showForModel:model section:XNSettingsSectionLastUsed relativeToWindow:c.window];
+  NSScreen* screen = TestScreen() ?: NSScreen.screens.firstObject;
+  NSRect vf = screen.visibleFrame;
+  if (!TestScreen() && c.window.screen) vf = c.window.screen.visibleFrame;
+  [wc selectSection:XNSettingsSectionShortcuts];
+  NSPoint wantTL = NSMakePoint(NSMinX(vf) + 137, NSMaxY(vf) - 61);
+  [wc.window setFrameTopLeftPoint:wantTL];
+  Check(wc.hasSavedOrigin && fabs(wc.savedTopLeft.x - wantTL.x) < 1 && fabs(wc.savedTopLeft.y - wantTL.y) < 1 &&
+            [wc.savedPaneIdentifier isEqualToString:@"shortcuts"],
+        @"restore: moving the window and picking a pane is stored");
+  [wc selectSection:XNSettingsSectionAdvanced];
+  Check(fabs(wc.savedTopLeft.x - wantTL.x) < 1 && fabs(wc.savedTopLeft.y - wantTL.y) < 1, @"restore: a height change does not move the stored top-left");
+  [wc.window orderOut:nil];
+  [wc showForModel:model section:XNSettingsSectionLastUsed relativeToWindow:c.window];
+  Check(wc.currentSection == XNSettingsSectionAdvanced && fabs(NSMinX(wc.window.frame) - wantTL.x) < 1 && fabs(NSMaxY(wc.window.frame) - wantTL.y) < 1,
+        @"restore: reopening shows the last pane at the same corner");
+  Check(fabs(NSHeight([wc.window contentRectForFrameRect:wc.window.frame]) - (wc.currentPane.fittingHeight + 16)) < 1.5, @"restore: height still follows the pane");
+  XNSettingsWindowController* fresh = [[XNSettingsWindowController alloc] init];
+  fresh.stateFileURL = stateURL;
+  fresh.animationsEnabled = NO;
+  fresh.store = store;
+  [wc.window orderOut:nil];
+  [fresh showForModel:model section:XNSettingsSectionLastUsed relativeToWindow:c.window];
+  Check(fresh.currentSection == XNSettingsSectionAdvanced && fabs(NSMinX(fresh.window.frame) - wantTL.x) < 1 && fabs(NSMaxY(fresh.window.frame) - wantTL.y) < 1,
+        @"restore: a new controller (a restart) restores pane and corner from the file");
+  [fresh.window orderOut:nil];
+  // A named pane wins over the remembered one.
+  [wc showForModel:model section:XNSettingsSectionProfiles relativeToWindow:c.window];
+  Check(wc.currentSection == XNSettingsSectionProfiles && [wc.savedPaneIdentifier isEqualToString:@"profiles"], @"restore: an explicit pane is shown and remembered");
+  [wc.window orderOut:nil];
+  // A corner that is on no screen is ignored (centred on the parent instead).
+  [@{@"pane" : @"general", @"topLeftX" : @(-90000), @"topLeftY" : @(-90000)} writeToURL:stateURL atomically:YES];
+  [wc showForModel:model section:XNSettingsSectionLastUsed relativeToWindow:c.window];
+  Check(wc.window.screen != nil || TestScreen() != nil, @"restore: an off-screen stored corner is ignored");
+  [wc.window orderOut:nil];
+  wc.stateFileURL = savedStateURL;
+  [NSFileManager.defaultManager removeItemAtURL:stateURL error:nil];
+
+  XNPathfinderStore.shared = savedShared;
+  XNShortcutStore.shared = savedShortcuts;
+  [wc.window orderOut:nil];
+  Dispose(c);
+}
+
 }  // namespace
 
 
@@ -8907,6 +9143,11 @@ extern "C" void XNRunUITests(void) {
   printf("TAP version 13\n");
   // Never the app's own NSUserDefaults shortcuts: an in-memory store.
   XNShortcutStore.shared = [[XNShortcutStore alloc] init];
+  // The Settings window's remembered position / pane never touch the app's real
+  // Application Support folder.
+  [XNSettingsWindowController sharedController].stateFileURL =
+      [NSURL fileURLWithPath:[out stringByAppendingPathComponent:@"settings-window-state.plist"]];
+  [NSFileManager.defaultManager removeItemAtPath:[out stringByAppendingPathComponent:@"settings-window-state.plist"] error:nil];
   NSString* only = nil;
   for (NSString* arg in NSProcessInfo.processInfo.arguments) {
     if ([arg hasPrefix:@"--only="]) only = [arg substringFromIndex:7];
@@ -8982,6 +9223,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestShortcutsModel);
   XN_RUN(TestShortcutsMenusAndKeys);
   XN_RUN(TestShortcutsPane);
+  XN_RUN(TestSettingsAccessibility);
 #undef XN_RUN
   Check(gStrayClicks == 0, [NSString stringWithFormat:@"no synthetic click landed on a window "
                                                       @"frame (%d dropped)", gStrayClicks]);

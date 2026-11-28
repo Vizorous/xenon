@@ -251,7 +251,38 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
   [self syncState];
 }
 
+// One element per rule ("Rule docs.google.com, Contains, to Work, Ask") with
+// its controls named after the rule, so VoiceOver reads rows, not bare fields.
+- (void)updateAccessibility {
+  NSString* name = _rule.pattern.length ? _rule.pattern : @"new rule";
+  NSString* error = _rule.validityError;
+  self.accessibilityElement = YES;
+  self.accessibilityRole = NSAccessibilityGroupRole;
+  self.accessibilityLabel = [NSString stringWithFormat:@"Rule %@, %@, %@%@%@", name,
+                                                       _mode.titleOfSelectedItem ?: @"",
+                                                       _action.titleOfSelectedItem ?: @"",
+                                                       _rule.enabled ? @"" : @", disabled",
+                                                       error ? @", invalid pattern" : @""];
+  _enabled.accessibilityLabel = [NSString stringWithFormat:@"Enable rule %@", name];
+  _enabled.accessibilityHelp = @"Turns this rule on or off";
+  _pattern.accessibilityLabel = @"Pattern";
+  _pattern.accessibilityHelp = error ?: @"The link or part of a link this rule matches";
+  _mode.accessibilityLabel = [NSString stringWithFormat:@"Match mode for %@", name];
+  _mode.accessibilityHelp = @"Contains, wildcard or regular expression";
+  _target.accessibilityLabel = [NSString stringWithFormat:@"Profile for %@", name];
+  _target.accessibilityHelp = @"The profile that opens matching links";
+  _action.accessibilityLabel = [NSString stringWithFormat:@"Action for %@", name];
+  _action.accessibilityHelp = @"Ask first, open automatically, or ignore matching links";
+  _always.accessibilityLabel = [NSString stringWithFormat:@"Always route %@, even if this profile can open it", name];
+  _always.accessibilityHelp = _always.toolTip;
+  _duplicate.accessibilityLabel = [NSString stringWithFormat:@"Duplicate rule %@", name];
+  _duplicate.accessibilityHelp = @"Adds a copy of this rule below it";
+  _delete.accessibilityLabel = [NSString stringWithFormat:@"Delete rule %@", name];
+  _delete.accessibilityHelp = @"Removes this rule";
+}
+
 - (void)syncState {
+  [self updateAccessibility];
   NSString* error = _rule.validityError;
   _pattern.textColor = error ? NSColor.systemRedColor : NSColor.labelColor;
   _pattern.toolTip = error;

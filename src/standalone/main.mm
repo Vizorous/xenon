@@ -168,7 +168,7 @@ extern "C" void XNRunUITests(void);
     }
   }
   [[XNSettingsWindowController sharedController] showForModel:browser.model
-                                                      section:XNSettingsSectionGeneral
+                                                      section:XNSettingsSectionLastUsed
                                              relativeToWindow:browser.window];
 }
 

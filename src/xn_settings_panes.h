@@ -18,10 +18,21 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Sidebar and peek (browser-wide; per-profile settings are in Profiles).
+// Default browser, startup, sidebar and peek (browser-wide; per-profile
+// settings are in Profiles).
 @interface XNGeneralPane : XNSettingsPaneBase
 @property(nonatomic, readonly, nullable) NSSwitch* sidebarSwitch;
 @property(nonatomic, readonly, nullable) NSSwitch* peekSwitch;
+// "Xenon is your default browser" / "...is not..." (the check may still be
+// running: "Checking...").
+@property(nonatomic, readonly, nullable) NSTextField* defaultBrowserLabel;
+// "Make Default" (off while Xenon is the default).
+@property(nonatomic, readonly, nullable) NSButton* makeDefaultButton;
+// "Open a new tab" / "Continue where you left off" (plus a read-only third
+// entry when pages are set in Chromium Settings).
+@property(nonatomic, readonly, nullable) NSPopUpButton* startupPopup;
+// "Set by your administrator" (hidden unless the startup setting is managed).
+@property(nonatomic, readonly, nullable) NSTextField* startupManagedLabel;
 @end
 
 // Colour scheme, and the Spaces list (rename, add).

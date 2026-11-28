@@ -829,6 +829,17 @@ chrome://settings pages, opened in its Space), through the model's profiles
 API (`xn_browser_model.h`; Chromium: `chromium/xn_chromium_profiles.mm`,
 names in the registry's `"profiles"` key). Writes go to the selected profile,
 loaded first if needed; failures show inline. Selftest phase `profiles`.
+General (`XNGeneralPane`): default browser (model `checkDefaultBrowser:` /
+`makeDefaultBrowser:`, Chromium `shell_integration::DefaultBrowserWorker`),
+On startup (`startupBehavior`, `session.restore_on_startup` on every loaded
+profile), sidebar and peek. Polish: every control, row and pane is
+labelled for VoiceOver (base pass in `xn_settings_pane.mm`; the standalone test
+`TestSettingsAccessibility` fails on an unlabelled control); Tab / Shift-Tab are
+handled by the window and walk the pane's controls in reading order, table
+rows included (`-keyViewOrder`); the window remembers its top-left corner and
+last pane in `Xenon Settings Window.plist` (user data dir; `stateFileURL`,
+`XNSettingsSectionLastUsed`). Summary: docs/xenon-settings-menu.md, decisions in
+docs/xenon-decisions.md ("Phase G").
 Pathfinder routes a link to another profile when the
 current profile could not open it (status other than 200, sign-in redirect,
 "You need access" title) unless the rule says "Always route". Model and
