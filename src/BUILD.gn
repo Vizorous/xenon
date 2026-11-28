@@ -68,6 +68,7 @@ if (is_mac) {
       "xn_settings_panes.h",
       "xn_settings_panes.mm",
       "xn_settings_pathfinder_view.mm",
+      "xn_settings_profiles.mm",
       "xn_settings_support.h",
       "xn_settings_window.h",
       "xn_settings_window.mm",

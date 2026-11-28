@@ -307,6 +307,74 @@ NSColor* XNFaviconColorForURL(NSString* url) {
 
 @end
 
+#pragma mark - Profiles
+
+NSString* const XNProfilePagePrivacy = @"privacy";
+NSString* const XNProfilePagePasswords = @"passwords";
+NSString* const XNProfilePagePayments = @"payments";
+NSString* const XNProfilePageNotifications = @"content/notifications";
+NSString* const XNProfilePageClearBrowsingData = @"clearBrowserData";
+NSString* const XNProfilePageSearchEngines = @"searchEngines";
+
+@implementation XNProfileInfo
+
+- (instancetype)init {
+  if ((self = [super init])) {
+    _identifier = @"";
+    _name = @"";
+    _spaceNames = @[];
+  }
+  return self;
+}
+
+- (NSInteger)spaceCount {
+  return (NSInteger)_spaceNames.count;
+}
+
+- (NSString*)spaceCountText {
+  NSInteger n = self.spaceCount;
+  return n == 1 ? @"1 Space" : [NSString stringWithFormat:@"%ld Spaces", (long)n];
+}
+
+@end
+
+@implementation XNSearchEngineInfo
+
++ (instancetype)engineWithIdentifier:(NSString*)identifier name:(NSString*)name {
+  XNSearchEngineInfo* e = [[XNSearchEngineInfo alloc] init];
+  e.identifier = identifier;
+  e.name = name;
+  return e;
+}
+
+@end
+
+@implementation XNProfileSettings
+
+- (instancetype)init {
+  if ((self = [super init])) {
+    _profileID = @"";
+    _searchEngines = @[];
+    _searchSuggestEnabled = YES;
+    _archiveInterval = XNArchiveIntervalDefault;
+  }
+  return self;
+}
+
+- (id)copyWithZone:(NSZone*)zone {
+  XNProfileSettings* c = [[XNProfileSettings alloc] init];
+  c.profileID = _profileID;
+  c.searchEngines = _searchEngines;
+  c.defaultSearchEngineID = _defaultSearchEngineID;
+  c.searchEngineManaged = _searchEngineManaged;
+  c.searchSuggestEnabled = _searchSuggestEnabled;
+  c.archiveInterval = _archiveInterval;
+  c.downloadDirectory = _downloadDirectory;
+  return c;
+}
+
+@end
+
 #pragma mark - XNBrowserModel
 
 BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
@@ -334,7 +402,16 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   NSMutableArray<NSNumber*>* _executedCommands;
   NSString* _lastOpenedSettingsPage;
   NSInteger _activeZoomPercent;
+  // Stand-in profiles (one per space): display names, emoji and settings,
+  // keyed by |profileIdentifier|.
+  NSMutableDictionary<NSString*, NSString*>* _profileNames;
+  NSMutableDictionary<NSString*, NSString*>* _profileEmojis;
+  NSMutableDictionary<NSString*, XNProfileSettings*>* _profileSettings;
+  NSString* _lastOpenedSettingsProfile;
 }
+
+@synthesize failingProfileIDs = _failingProfileIDs;
+@synthesize asyncProfileLoading = _asyncProfileLoading;
 
 + (instancetype)sampleModel {
   XNBrowserModel* model = [[XNBrowserModel alloc] init];
@@ -453,6 +530,9 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     _sidebarPeekEnabled = YES;
     _executedCommands = [NSMutableArray array];
     _activeZoomPercent = 100;
+    _profileNames = [NSMutableDictionary dictionary];
+    _profileEmojis = [NSMutableDictionary dictionary];
+    _profileSettings = [NSMutableDictionary dictionary];
     [self populateMockExtensionsAndDownloads];
     for (NSString* arg in NSProcessInfo.processInfo.arguments) {
       if ([arg hasPrefix:@"--archive-after="]) {
@@ -478,19 +558,33 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   return _archivedTabs;
 }
 
+// The persisted value (NSUserDefaults), shared by profiles that never set
+// their own.
+- (NSTimeInterval)storedArchiveInterval {
+  NSNumber* stored =
+      [NSUserDefaults.standardUserDefaults objectForKey:kArchiveIntervalDefaultsKey];
+  return stored ? stored.doubleValue : XNArchiveIntervalDefault;
+}
+
+// The current space's profile's value (each stand-in profile has its own once
+// set, as Chromium's per-profile pref).
 - (NSTimeInterval)archiveInterval {
   if (_hasArchiveOverride) {
     return _archiveOverride;
   }
-  NSNumber* stored =
-      [NSUserDefaults.standardUserDefaults objectForKey:kArchiveIntervalDefaultsKey];
-  return stored ? stored.doubleValue : XNArchiveIntervalDefault;
+  NSString* pid = _privateWindow ? nil : [self profileIDOfSpace:self.currentSpace];
+  XNProfileSettings* own = pid ? _profileSettings[pid] : nil;
+  return own ? own.archiveInterval : [self storedArchiveInterval];
 }
 
 - (void)setArchiveInterval:(NSTimeInterval)interval {
   _hasArchiveOverride = NO;
   [NSUserDefaults.standardUserDefaults setDouble:MAX(0, interval)
                                           forKey:kArchiveIntervalDefaultsKey];
+  NSString* pid = _privateWindow ? nil : [self profileIDOfSpace:self.currentSpace];
+  if (pid) {
+    [self settingsRecordForProfile:pid].archiveInterval = MAX(0, interval);
+  }
 }
 
 - (void)archiveInactiveTabs {
@@ -1513,6 +1607,220 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 
 - (NSString*)lastOpenedSettingsPage {
   return _lastOpenedSettingsPage;
+}
+
+#pragma mark Profiles
+
+// The stand-in profile of |space| (one per space; spaces made without one
+// get a stable id on first use).
+- (NSString*)profileIDOfSpace:(XNSpace*)space {
+  if (!space) {
+    return nil;
+  }
+  if (!space.profileIdentifier.length) {
+    space.profileIdentifier =
+        [NSString stringWithFormat:@"mock-profile-%@", NSUUID.UUID.UUIDString];
+  }
+  return space.profileIdentifier;
+}
+
+- (XNSpace*)spaceOfProfile:(NSString*)profileID {
+  for (XNSpace* space in _spaces) {
+    if ([[self profileIDOfSpace:space] isEqualToString:profileID]) {
+      return space;
+    }
+  }
+  return nil;
+}
+
+- (NSArray<XNProfileInfo*>*)profiles {
+  if (_privateWindow) {
+    return @[];
+  }
+  NSMutableArray<XNProfileInfo*>* out = [NSMutableArray array];
+  NSMutableDictionary<NSString*, XNProfileInfo*>* byID = [NSMutableDictionary dictionary];
+  for (XNSpace* space in _spaces) {
+    NSString* pid = [self profileIDOfSpace:space];
+    XNProfileInfo* info = byID[pid];
+    if (!info) {
+      info = [[XNProfileInfo alloc] init];
+      info.identifier = pid;
+      info.name = _profileNames[pid] ?: space.name ?: @"Profile";
+      info.emoji = _profileEmojis[pid] ?: space.emoji;
+      byID[pid] = info;
+      [out addObject:info];
+    }
+    info.spaceNames = [info.spaceNames arrayByAddingObject:space.name ?: @""];
+  }
+  return out;
+}
+
+- (XNProfileInfo*)addProfileNamed:(NSString*)name emoji:(NSString*)emoji {
+  if (_privateWindow) {
+    return nil;
+  }
+  NSString* trimmed =
+      [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  if (!trimmed.length) {
+    trimmed = @"Profile";
+  }
+  [self addSpaceNamed:trimmed emoji:emoji.length ? emoji : @"👤"];
+  NSString* pid = [self profileIDOfSpace:_spaces.lastObject];
+  _profileNames[pid] = trimmed;
+  if (emoji.length) {
+    _profileEmojis[pid] = emoji;
+  }
+  for (XNProfileInfo* info in self.profiles) {
+    if ([info.identifier isEqualToString:pid]) {
+      return info;
+    }
+  }
+  return nil;
+}
+
+- (BOOL)canRemoveProfile:(NSString*)profileID {
+  return !_privateWindow && self.profiles.count > 1 && [self spaceOfProfile:profileID] != nil;
+}
+
+- (id<XNBrowserModelProtocol>)removeProfile:(NSString*)profileID {
+  if (![self canRemoveProfile:profileID]) {
+    return self;
+  }
+  // Its spaces go through the Delete Space flow (one in phase 1).
+  NSMutableArray<XNSpace*>* doomed = [NSMutableArray array];
+  for (XNSpace* space in _spaces) {
+    if ([[self profileIDOfSpace:space] isEqualToString:profileID]) {
+      [doomed addObject:space];
+    }
+  }
+  for (XNSpace* space in doomed) {
+    if (_spaces.count > 1) {
+      [self deleteSpace:space];
+    }
+  }
+  [_profileNames removeObjectForKey:profileID];
+  [_profileEmojis removeObjectForKey:profileID];
+  [_profileSettings removeObjectForKey:profileID];
+  return self;
+}
+
+- (void)renameProfile:(NSString*)profileID to:(NSString*)name {
+  NSString* trimmed =
+      [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  if (!trimmed.length || ![self spaceOfProfile:profileID]) {
+    return;
+  }
+  _profileNames[profileID] = trimmed;
+  [self notify];
+}
+
+// The stored settings of |profileID| (created with the defaults).
+- (XNProfileSettings*)settingsRecordForProfile:(NSString*)profileID {
+  XNProfileSettings* s = _profileSettings[profileID];
+  if (!s) {
+    s = [[XNProfileSettings alloc] init];
+    s.profileID = profileID;
+    s.searchEngines = @[
+      [XNSearchEngineInfo engineWithIdentifier:@"google.com" name:@"Google"],
+      [XNSearchEngineInfo engineWithIdentifier:@"duckduckgo.com" name:@"DuckDuckGo"],
+      [XNSearchEngineInfo engineWithIdentifier:@"bing.com" name:@"Bing"],
+      [XNSearchEngineInfo engineWithIdentifier:@"search.brave.com" name:@"Brave"],
+      [XNSearchEngineInfo engineWithIdentifier:@"ecosia.org" name:@"Ecosia"],
+    ];
+    s.defaultSearchEngineID = @"duckduckgo.com";
+    s.searchSuggestEnabled = YES;
+    s.archiveInterval = [self storedArchiveInterval];
+    s.downloadDirectory = [NSSearchPathForDirectoriesInDomains(NSDownloadsDirectory,
+                                                               NSUserDomainMask, YES) firstObject];
+    _profileSettings[profileID] = s;
+  }
+  return s;
+}
+
+// Runs |block| with |profileID|'s settings record (nil + error when the
+// profile cannot be "loaded"), at once or on the next turn.
+- (void)withProfile:(NSString*)profileID
+                 do:(void (^)(XNProfileSettings* _Nullable record, NSString* _Nullable error))block {
+  __weak XNBrowserModel* weakSelf = self;
+  void (^run)(void) = ^{
+    XNBrowserModel* me = weakSelf;
+    if (!me || ![me spaceOfProfile:profileID] || [me.failingProfileIDs containsObject:profileID]) {
+      block(nil, @"This profile could not be loaded. Try again, or restart Xenon.");
+      return;
+    }
+    block([me settingsRecordForProfile:profileID], nil);
+  };
+  if (_asyncProfileLoading) {
+    // A run-loop turn, not the main queue (tests spin the run loop from
+    // inside a main-queue block).
+    [NSRunLoop.mainRunLoop performInModes:@[ NSRunLoopCommonModes ] block:run];
+  } else {
+    run();
+  }
+}
+
+- (void)loadSettingsForProfile:(NSString*)profileID
+                    completion:(XNProfileSettingsCompletion)completion {
+  [self withProfile:profileID
+                 do:^(XNProfileSettings* record, NSString* error) {
+                   completion([record copy], error);
+                 }];
+}
+
+- (void)setProfileSetting:(XNProfileSettingKey)key
+                    value:(id)value
+               forProfile:(NSString*)profileID
+               completion:(XNProfileSettingsCompletion)completion {
+  __weak XNBrowserModel* weakSelf = self;
+  [self withProfile:profileID
+                 do:^(XNProfileSettings* record, NSString* error) {
+                   if (record) {
+                     switch (key) {
+                       case XNProfileSettingDefaultSearchEngine:
+                         if ([value isKindOfClass:NSString.class]) {
+                           for (XNSearchEngineInfo* e in record.searchEngines) {
+                             if ([e.identifier isEqualToString:value]) {
+                               record.defaultSearchEngineID = value;
+                             }
+                           }
+                         }
+                         break;
+                       case XNProfileSettingSearchSuggest:
+                         record.searchSuggestEnabled = [value boolValue];
+                         break;
+                       case XNProfileSettingArchiveInterval:
+                         record.archiveInterval = MAX(0, [value doubleValue]);
+                         if (weakSelf && [[weakSelf profileIDOfSpace:weakSelf.currentSpace]
+                                             isEqualToString:profileID]) {
+                           [weakSelf postSettingsChange];
+                         }
+                         break;
+                       case XNProfileSettingDownloadDirectory:
+                         if ([value isKindOfClass:NSString.class] && [value length]) {
+                           record.downloadDirectory = value;
+                         }
+                         break;
+                     }
+                   }
+                   if (completion) {
+                     completion([record copy], error);
+                   }
+                 }];
+}
+
+- (void)openSettingsPage:(NSString*)subpage forProfile:(NSString*)profileID {
+  XNSpace* space = [self spaceOfProfile:profileID];
+  if (!space) {
+    return;
+  }
+  NSInteger index = (NSInteger)[_spaces indexOfObjectIdenticalTo:space];
+  [self selectSpaceAtIndex:index];
+  _lastOpenedSettingsProfile = [profileID copy];
+  [self openSettingsPage:subpage];
+}
+
+- (NSString*)lastOpenedSettingsProfile {
+  return _lastOpenedSettingsProfile;
 }
 
 - (NSArray<NSNumber*>*)executedBrowserCommands {

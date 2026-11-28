@@ -29,6 +29,7 @@ SOURCES=(
   "$XENON"/xn_settings_pane.mm
   "$XENON"/xn_settings_panes.mm
   "$XENON"/xn_settings_pathfinder_view.mm
+  "$XENON"/xn_settings_profiles.mm
   "$XENON"/xn_settings_window.mm
   "$XENON"/xn_find_bar_view.mm
   "$XENON"/xn_permission_prompt_view.mm

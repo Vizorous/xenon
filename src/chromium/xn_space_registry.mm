@@ -58,6 +58,8 @@ void NameProfile(const base::FilePath& path, NSString* name) {
   NSMutableArray<XNStoredSpace*>* _spaces;
   NSInteger _nextID;
   NSMutableArray<NSString*>* _deletedProfileDirs;
+  // Profile dir -> {"name", "emoji"} (see the header).
+  NSMutableDictionary<NSString*, NSDictionary<NSString*, NSString*>*>* _profileInfo;
 }
 
 + (XNSpaceRegistry*)shared {
@@ -80,6 +82,7 @@ void NameProfile(const base::FilePath& path, NSString* name) {
   if ((self = [super init])) {
     _spaces = [NSMutableArray array];
     _deletedProfileDirs = [NSMutableArray array];
+    _profileInfo = [NSMutableDictionary dictionary];
     const std::string json =
         g_browser_process->local_state()->GetString(xenon::xprefs::kSpaces);
     std::optional<base::DictValue> root =
@@ -99,6 +102,24 @@ void NameProfile(const base::FilePath& path, NSString* name) {
         }
       }
       _nextID = std::max<NSInteger>(_nextID, root->FindInt("next_id").value_or(0));
+      if (const base::DictValue* profiles = root->FindDict("profiles")) {
+        for (const auto [dir, value] : *profiles) {
+          const base::DictValue* d = value.GetIfDict();
+          if (!d || ![self spaceForProfileDir:base::SysUTF8ToNSString(dir)]) {
+            continue;
+          }
+          NSMutableDictionary* info = [NSMutableDictionary dictionary];
+          if (const std::string* name = d->FindString("name"); name && !name->empty()) {
+            info[@"name"] = base::SysUTF8ToNSString(*name);
+          }
+          if (const std::string* emoji = d->FindString("emoji"); emoji && !emoji->empty()) {
+            info[@"emoji"] = base::SysUTF8ToNSString(*emoji);
+          }
+          if (info.count) {
+            _profileInfo[base::SysUTF8ToNSString(dir)] = info;
+          }
+        }
+      }
     }
   }
   return self;
@@ -244,6 +265,9 @@ void NameProfile(const base::FilePath& path, NSString* name) {
     return NO;
   }
   [_spaces removeObjectIdenticalTo:space];
+  if (![self spaceForProfileDir:space.profileDir]) {
+    [_profileInfo removeObjectForKey:space.profileDir];
+  }
   [self changed];  // Windows leave the Space and close its browsers now.
   g_browser_process->local_state()->CommitPendingWrite();
   const base::FilePath path = [self profilePathForSpace:space];
@@ -272,6 +296,21 @@ void NameProfile(const base::FilePath& path, NSString* name) {
     list.Append(xenon::SpaceToDict(space));
   }
   root.Set("spaces", std::move(list));
+  if (_profileInfo.count) {
+    base::DictValue profiles;
+    for (NSString* dir in _profileInfo) {
+      base::DictValue d;
+      NSDictionary<NSString*, NSString*>* info = _profileInfo[dir];
+      if (info[@"name"].length) {
+        d.Set("name", Str(info[@"name"]));
+      }
+      if (info[@"emoji"].length) {
+        d.Set("emoji", Str(info[@"emoji"]));
+      }
+      profiles.Set(Str(dir), std::move(d));
+    }
+    root.Set("profiles", std::move(profiles));
+  }
   std::string json;
   base::JSONWriter::Write(root, &json);
   g_browser_process->local_state()->SetString(xenon::xprefs::kSpaces, json);
@@ -283,7 +322,8 @@ void NameProfile(const base::FilePath& path, NSString* name) {
   if (ProfileManager* pm = g_browser_process->profile_manager()) {
     for (XNStoredSpace* space in _spaces) {
       if (!space.provisional) {
-        NameProfile([self profilePathForSpace:space], space.name);
+        NameProfile([self profilePathForSpace:space],
+                    [self displayNameForProfileDir:space.profileDir]);
       }
     }
     (void)pm;
@@ -311,7 +351,7 @@ void NameProfile(const base::FilePath& path, NSString* name) {
     return;
   }
   const base::FilePath path = [self profilePathForSpace:space];
-  NSString* name = [space.name copy];
+  NSString* name = [[self displayNameForProfileDir:space.profileDir] copy];
   void (^done)(Profile*) = [completion copy];
   pm->CreateProfileAsync(path, base::BindOnce(^(Profile* profile) {
                            if (profile) {
@@ -319,6 +359,55 @@ void NameProfile(const base::FilePath& path, NSString* name) {
                            }
                            done(profile);
                          }));
+}
+
+#pragma mark Profiles
+
+- (NSArray<NSString*>*)profileDirs {
+  NSMutableArray<NSString*>* dirs = [NSMutableArray array];
+  for (XNStoredSpace* space in _spaces) {
+    if (space.profileDir.length && ![dirs containsObject:space.profileDir]) {
+      [dirs addObject:space.profileDir];
+    }
+  }
+  return dirs;
+}
+
+- (NSArray<XNStoredSpace*>*)spacesForProfileDir:(NSString*)dir {
+  NSMutableArray<XNStoredSpace*>* out = [NSMutableArray array];
+  for (XNStoredSpace* space in _spaces) {
+    if (dir.length && [space.profileDir isEqualToString:dir]) {
+      [out addObject:space];
+    }
+  }
+  return out;
+}
+
+- (NSString*)displayNameForProfileDir:(NSString*)dir {
+  NSString* own = dir.length ? _profileInfo[dir][@"name"] : nil;
+  return own.length ? own : [self spaceForProfileDir:dir].name;
+}
+
+- (NSString*)emojiForProfileDir:(NSString*)dir {
+  NSString* own = dir.length ? _profileInfo[dir][@"emoji"] : nil;
+  return own.length ? own : nil;
+}
+
+- (void)setDisplayName:(NSString*)name emoji:(NSString*)emoji forProfileDir:(NSString*)dir {
+  if (![self spaceForProfileDir:dir]) {
+    return;
+  }
+  NSMutableDictionary* info = [_profileInfo[dir] mutableCopy] ?: [NSMutableDictionary dictionary];
+  NSString* trimmed =
+      [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  if (trimmed.length) {
+    info[@"name"] = trimmed;
+  }
+  if (emoji.length) {
+    info[@"emoji"] = emoji;
+  }
+  _profileInfo[dir] = info;
+  [self changed];
 }
 
 @end

@@ -7621,12 +7621,12 @@ void TestSettingsWindow() {
   KeyPress(wc.window, @"", 124);
   Check(wc.currentSection == XNSettingsSectionProfiles, @"settings: arrows keep working after Cmd+N");
   // A focused control keeps the arrow keys.
-  [wc selectSection:XNSettingsSectionGeneral];
+  [wc selectSection:XNSettingsSectionAppearance];
   NSPopUpButton* focusPopup = ViewsOfClass(wc.sectionView, NSPopUpButton.class).firstObject;
   [wc.window makeFirstResponder:focusPopup];
   if (wc.window.firstResponder == focusPopup) {
     KeyPress(wc.window, @"", 124);
-    Check(wc.currentSection == XNSettingsSectionGeneral, @"settings: a focused control keeps the arrow keys");
+    Check(wc.currentSection == XNSettingsSectionAppearance, @"settings: a focused control keeps the arrow keys");
   }
   [wc.window makeFirstResponder:nil];
   // Cross-fade: both panes are in the host while it runs, then only the new one, opaque.
@@ -7676,11 +7676,8 @@ void TestSettingsWindow() {
   [sw sendAction:sw.action to:sw.target];
   Check(model.sidebarVisibleSetting == !before, @"settings: General sidebar switch writes the model");
   model.sidebarVisibleSetting = before;
-  NSPopUpButton* archive = ViewsOfClass(wc.sectionView, NSPopUpButton.class).firstObject;
-  [archive selectItemAtIndex:2];
-  [archive sendAction:archive.action to:archive.target];
-  Check(model.archiveInterval == 7 * 86400, @"settings: archive popup writes the model");
-  model.archiveInterval = XNArchiveIntervalDefault;
+  Check(ViewsOfClass(wc.sectionView, NSPopUpButton.class).count == 0,
+        @"settings: General has no archive popup (it is per profile, in Profiles)");
   [wc selectSection:XNSettingsSectionAppearance];
   NSTextField* nameField = nil;
   for (NSTextField* f in ViewsOfClass(wc.sectionView, NSTextField.class)) if (f.isEditable && !nameField) nameField = f;
@@ -7839,7 +7836,7 @@ void TestSettingsWindow() {
     [wc selectSection:XNSettingsSectionGeneral];
     BOOL hasChromiumButton = NO;
     for (NSButton* b in ViewsOfClass(wc.sectionView, NSButton.class)) hasChromiumButton |= [b.title hasPrefix:@"Chromium"];
-    Check(gen.sidebarSwitch && gen.peekSwitch && gen.archivePopup && !hasChromiumButton, @"general: sidebar, peek, archive; no Chromium button");
+    Check(gen.sidebarSwitch && gen.peekSwitch && !hasChromiumButton, @"general: sidebar, peek; no Chromium button");
   }
   // Light / dark both lay out.
   for (NSString* name : {NSAppearanceNameAqua, NSAppearanceNameDarkAqua}) {
@@ -7854,6 +7851,210 @@ void TestSettingsWindow() {
   Dispose(c);
 }
 
+
+// Settings > Profiles on the mock model: list, per-profile values that
+// follow the selection, data rows, add / rename / remove (never the last),
+// inline load errors, asynchronous loading, private windows.
+static NSString* LoadedArchive(XNBrowserModel* model, NSString* pid, XNProfileSettings* __strong* out) {
+  __block XNProfileSettings* got = nil;
+  [model loadSettingsForProfile:pid completion:^(XNProfileSettings* s, NSString* e) { got = s; }];
+  if (out) *out = got;
+  return got ? [NSString stringWithFormat:@"%.0f", got.archiveInterval] : @"error";
+}
+
+void TestProfilesPane() {
+  Note(@"scenario: settings profiles pane");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  XNSettingsWindowController* wc = [XNSettingsWindowController sharedController];
+  [wc.window orderOut:nil];
+  wc.animationsEnabled = NO;
+  model.archiveInterval = XNArchiveIntervalDefault;
+  [wc showForModel:model section:XNSettingsSectionProfiles relativeToWindow:c.window];
+  XNProfilesPane* pane = (XNProfilesPane*)wc.currentPane;
+  Check([pane isKindOfClass:XNProfilesPane.class] && [wc.window.title isEqualToString:@"Profiles"], @"profiles: pane shows");
+  NSView* root = wc.sectionView;
+  BOOL intro = NO, perProfile = NO, shared = NO;
+  for (NSTextField* f in ViewsOfClass(root, NSTextField.class)) {
+    intro |= [f.stringValue hasPrefix:@"Profiles keep your data separate across Spaces: history, logins, cookies and extensions."];
+    perProfile |= [f.stringValue isEqualToString:@"Per profile"];
+    shared |= [f.stringValue containsString:@"shared by every profile"];
+  }
+  Check(intro && perProfile && shared, @"profiles: intro text, per-profile badge, shared settings note");
+  Check(ViewsOfClass(root, XNGlassView.class).count >= 1 && pane.profileTable.window == wc.window, @"profiles: list sits on a glass card");
+  NSArray<NSString*>* ids = @[ @"mock-profile-work", @"mock-profile-personal", @"mock-profile-research" ];
+  BOOL listOk = pane.shownProfiles.count == 3 && pane.profileTable.numberOfRows == 3;
+  for (NSUInteger i = 0; listOk && i < 3; ++i) {
+    XNProfileInfo* p = pane.shownProfiles[i];
+    listOk = [p.identifier isEqualToString:ids[i]] && [p.spaceCountText isEqualToString:@"1 Space"];
+  }
+  Check(listOk, @"profiles: one row per profile, each \"1 Space\"");
+  NSTableCellView* cell0 = [pane.profileTable viewAtColumn:0 row:0 makeIfNecessary:YES];
+  BOOL cellText = NO;
+  for (NSTextField* f in ViewsOfClass(cell0, NSTextField.class)) cellText |= [f.stringValue isEqualToString:@"1 Space"];
+  Check([cell0.textField.stringValue isEqualToString:@"Work"] && cellText, @"profiles: a row shows the name and \"1 Space\"");
+  Check([pane.selectedProfileID isEqualToString:@"mock-profile-work"] && [pane.profileTitleLabel.stringValue containsString:@"Work"],
+        @"profiles: the current Space's profile is selected");
+  Check(pane.shownSettings && pane.archivePopup.enabled && pane.suggestSwitch.enabled && pane.searchEnginePopup.enabled &&
+            pane.downloadChooseButton.enabled && pane.errorLabel.hidden && pane.dataRows.count == 5,
+        @"profiles: the selected profile's settings are shown and editable");
+  Check(pane.searchEnginePopup.numberOfItems == 5 && [pane.searchEnginePopup.titleOfSelectedItem isEqualToString:@"DuckDuckGo"] &&
+            pane.archivePopup.indexOfSelectedItem == 0 && pane.suggestSwitch.state == NSControlStateValueOn,
+        @"profiles: engine, archive and suggestions show the profile's values");
+  NSArray* rowTitles = @[ @"Privacy and Security", @"Passwords", @"Credit Cards", @"Notifications", @"Clear Browsing Data" ];
+  BOOL rowsOk = YES;
+  for (NSUInteger i = 0; i < 5; ++i) rowsOk &= [pane.dataRows[i].title isEqualToString:rowTitles[i]] && pane.dataRows[i].image != nil;
+  Check(rowsOk, @"profiles: Your Data and Settings rows, with arrows");
+  Check(pane.removeButton.enabled && pane.addButton.enabled && pane.renameButton.enabled, @"profiles: + - edit enabled");
+
+  // Per-profile values: edit Personal while Work is the current Space.
+  [pane.profileTable selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+  Check([pane.selectedProfileID isEqualToString:@"mock-profile-personal"] && [pane.profileTitleLabel.stringValue containsString:@"Personal"],
+        @"profiles: clicking a row selects that profile");
+  [pane.archivePopup selectItemAtIndex:2];
+  [pane.archivePopup sendAction:pane.archivePopup.action to:pane.archivePopup.target];
+  pane.suggestSwitch.state = NSControlStateValueOff;
+  [pane.suggestSwitch sendAction:pane.suggestSwitch.action to:pane.suggestSwitch.target];
+  [pane.searchEnginePopup selectItemWithTitle:@"Bing"];
+  [pane.searchEnginePopup sendAction:pane.searchEnginePopup.action to:pane.searchEnginePopup.target];
+  pane.chooseFolderHandler = ^NSString* { return @"/tmp/xenon-personal-downloads"; };
+  [pane.downloadChooseButton performClick:nil];
+  XNProfileSettings* personal = nil;
+  XNProfileSettings* work = nil;
+  Check([LoadedArchive(model, @"mock-profile-personal", &personal) isEqualToString:@"604800"] && !personal.searchSuggestEnabled &&
+            [personal.defaultSearchEngineID isEqualToString:@"bing.com"] &&
+            [personal.downloadDirectory isEqualToString:@"/tmp/xenon-personal-downloads"],
+        @"profiles: archive, suggestions, engine and download folder land in the selected profile");
+  Check([LoadedArchive(model, @"mock-profile-work", &work) isEqualToString:@"43200"] && work.searchSuggestEnabled &&
+            [work.defaultSearchEngineID isEqualToString:@"duckduckgo.com"] && ![work.downloadDirectory isEqualToString:@"/tmp/xenon-personal-downloads"] &&
+            model.archiveInterval == XNArchiveIntervalDefault && model.currentSpace == model.spaces[0],
+        @"profiles: the current Space's profile is untouched");
+  [pane selectProfileWithID:@"mock-profile-work"];
+  Check(pane.archivePopup.indexOfSelectedItem == 0 && pane.suggestSwitch.state == NSControlStateValueOn &&
+            [pane.searchEnginePopup.titleOfSelectedItem isEqualToString:@"DuckDuckGo"] &&
+            ![pane.downloadPathLabel.stringValue containsString:@"xenon-personal-downloads"],
+        @"profiles: selecting Work shows Work's values");
+  [pane selectProfileWithID:@"mock-profile-personal"];
+  Check(pane.archivePopup.indexOfSelectedItem == 2 && pane.suggestSwitch.state == NSControlStateValueOff &&
+            [pane.searchEnginePopup.titleOfSelectedItem isEqualToString:@"Bing"] &&
+            [pane.downloadPathLabel.stringValue isEqualToString:@"/tmp/xenon-personal-downloads"],
+        @"profiles: selecting Personal again shows Personal's values");
+  [model selectSpaceAtIndex:1];
+  Check(model.archiveInterval == 7 * 86400, @"profiles: Personal's archive time applies in its Space");
+  [model selectSpaceAtIndex:0];
+
+  // Data rows and Search Settings open the profile's page in its Space.
+  [pane.dataRows[1] performClick:nil];
+  Check([model.lastOpenedSettingsPage isEqualToString:@"passwords"] && [model.lastOpenedSettingsProfile isEqualToString:@"mock-profile-personal"] &&
+            model.currentSpace == model.spaces[1],
+        @"profiles: Passwords opens chrome://settings/passwords in Personal's Space");
+  [model selectSpaceAtIndex:0];
+  NSArray* pages = @[ @"privacy", @"passwords", @"payments", @"content/notifications", @"clearBrowserData" ];
+  BOOL pagesOk = YES;
+  for (NSUInteger i = 0; i < 5; ++i) {
+    [pane.dataRows[i] performClick:nil];
+    pagesOk &= [model.lastOpenedSettingsPage isEqualToString:pages[i]];
+  }
+  Check(pagesOk, @"profiles: each data row opens its settings page");
+  [pane.searchSettingsButton performClick:nil];
+  Check([model.lastOpenedSettingsPage isEqualToString:@"searchEngines"], @"profiles: Search Settings… opens the search engines page");
+  [model selectSpaceAtIndex:0];
+
+  // Rename: display name only.
+  [pane.renameButton performClick:nil];
+  NSAlert* alert = pane.activeAlert;
+  Check(alert && wc.window.attachedSheet == alert.window && [pane.sheetNameField.stringValue isEqualToString:@"Personal"],
+        @"rename: sheet with the current name");
+  pane.sheetNameField.stringValue = @"Home Life";
+  [wc.window endSheet:alert.window returnCode:NSAlertFirstButtonReturn];
+  Spin(0.2);
+  Check([pane.shownProfiles[1].name isEqualToString:@"Home Life"] && [model.spaces[1].name isEqualToString:@"Personal"] &&
+            [pane.shownProfiles[1].identifier isEqualToString:@"mock-profile-personal"] && [pane.profileTitleLabel.stringValue containsString:@"Home Life"],
+        @"rename: the profile's name changes, its id and its Space's name do not");
+  [pane renameSelectedProfileTo:@"   "];
+  Check([pane.shownProfiles[1].name isEqualToString:@"Home Life"], @"rename: blank names are ignored");
+
+  // Add: name + emoji sheet; creates the profile and its first Space.
+  [pane.addButton performClick:nil];
+  alert = pane.activeAlert;
+  Check(alert && pane.sheetNameField && pane.sheetEmojiField && wc.window.attachedSheet == alert.window, @"add: sheet asks for a name and an emoji");
+  [wc.window endSheet:alert.window returnCode:NSAlertSecondButtonReturn];
+  Spin(0.2);
+  Check(pane.shownProfiles.count == 3 && model.spaces.count == 3, @"add: Cancel adds nothing");
+  [pane.addButton performClick:nil];
+  alert = pane.activeAlert;
+  pane.sheetNameField.stringValue = @"Side Project";
+  pane.sheetEmojiField.stringValue = @"🚀 rocket";
+  [wc.window endSheet:alert.window returnCode:NSAlertFirstButtonReturn];
+  Spin(0.2);
+  XNProfileInfo* added = pane.shownProfiles.lastObject;
+  Check(pane.shownProfiles.count == 4 && [added.name isEqualToString:@"Side Project"] && [added.emoji isEqualToString:@"🚀"] &&
+            [added.spaceCountText isEqualToString:@"1 Space"] && [pane.selectedProfileID isEqualToString:added.identifier],
+        @"add: the new profile is listed and selected");
+  Check(model.spaces.count == 4 && [model.spaces.lastObject.name isEqualToString:@"Side Project"] &&
+            [model.spaces.lastObject.emoji isEqualToString:@"🚀"] && [model.spaces.lastObject.profileIdentifier isEqualToString:added.identifier] &&
+            model.currentSpace == model.spaces.lastObject,
+        @"add: its first Space is created (New Space flow) and shown");
+  Check(pane.shownSettings && [pane.shownSettings.profileID isEqualToString:added.identifier], @"add: the new profile's settings are shown");
+
+  // Remove: confirm sheet with the plan's copy; Cancel keeps it.
+  [pane.removeButton performClick:nil];
+  alert = pane.activeAlert;
+  Check(alert && [alert.messageText isEqualToString:@"Remove “Side Project”?"] &&
+            [alert.informativeText hasPrefix:@"Cookies, logins, history, passwords and extensions of this profile will be erased, and its 1 Space removed."] &&
+            alert.buttons.firstObject.hasDestructiveAction,
+        @"remove: confirmation sheet says what is erased");
+  [wc.window endSheet:alert.window returnCode:NSAlertSecondButtonReturn];
+  Spin(0.2);
+  Check(pane.shownProfiles.count == 4 && model.spaces.count == 4, @"remove: Cancel keeps the profile");
+  [pane.removeButton performClick:nil];
+  [wc.window endSheet:pane.activeAlert.window returnCode:NSAlertFirstButtonReturn];
+  Spin(0.2);
+  Check(pane.shownProfiles.count == 3 && model.spaces.count == 3 && [pane.selectedProfileID isEqualToString:@"mock-profile-research"],
+        @"remove: the profile and its Space go; the previous profile is selected");
+  // Never the last profile.
+  [pane removeSelectedProfile];
+  [pane selectProfileWithID:@"mock-profile-personal"];
+  [pane removeSelectedProfile];
+  Check(pane.shownProfiles.count == 1 && model.spaces.count == 1, @"remove: down to one profile");
+  Check(!pane.removeButton.enabled && ![model canRemoveProfile:pane.selectedProfileID], @"remove: the last profile cannot be removed (button off)");
+  [pane removeSelectedProfile];
+  [pane.removeButton performClick:nil];
+  Check(pane.shownProfiles.count == 1 && model.spaces.count == 1 && !pane.activeAlert, @"remove: refuses the last profile");
+
+  // Inline error when a profile cannot be loaded, async loading.
+  XNBrowserModel* other = [XNBrowserModel sampleModel];
+  other.failingProfileIDs = [NSSet setWithObject:@"mock-profile-personal"];
+  [wc showForModel:other section:XNSettingsSectionProfiles relativeToWindow:c.window];
+  pane = (XNProfilesPane*)wc.currentPane;
+  [pane selectProfileWithID:@"mock-profile-personal"];
+  Check(!pane.errorLabel.hidden && [pane.errorLabel.stringValue containsString:@"could not be loaded"] && !pane.archivePopup.enabled &&
+            !pane.shownSettings,
+        @"error: a profile that cannot be loaded shows an inline error, controls off");
+  [pane selectProfileWithID:@"mock-profile-work"];
+  Check(pane.errorLabel.hidden && pane.archivePopup.enabled, @"error: another profile clears it");
+  other.failingProfileIDs = nil;
+  other.asyncProfileLoading = YES;
+  [pane selectProfileWithID:@"mock-profile-research"];
+  Check(pane.loadingSettings && !pane.archivePopup.enabled, @"async: controls wait while the profile loads");
+  Spin(0.2);
+  Check(!pane.loadingSettings && pane.archivePopup.enabled && [pane.shownSettings.profileID isEqualToString:@"mock-profile-research"],
+        @"async: the loaded profile's settings show");
+  // Fast switching: only the last selection's settings show.
+  [pane selectProfileWithID:@"mock-profile-work"];
+  [pane selectProfileWithID:@"mock-profile-personal"];
+  Spin(0.2);
+  Check([pane.shownSettings.profileID isEqualToString:@"mock-profile-personal"], @"async: a late answer for an older selection is dropped");
+  Snapshot(wc.window, @"settings-profiles", nil);
+
+  // Private window: no profile management.
+  XNBrowserModel* priv = [XNBrowserModel privateModel];
+  [wc showForModel:priv section:XNSettingsSectionProfiles relativeToWindow:c.window];
+  pane = (XNProfilesPane*)wc.currentPane;
+  Check(pane.profileTable == nil && priv.profiles.count == 0, @"private: no profile list");
+  [wc.window orderOut:nil];
+  Dispose(c);
+}
 
 #pragma mark Pathfinder popup and coordinator
 
@@ -8204,6 +8405,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPathfinderStoreAndGate);
   XN_RUN(TestPathfinderSmartCheck);
   XN_RUN(TestSettingsWindow);
+  XN_RUN(TestProfilesPane);
   XN_RUN(TestPathfinderPopup);
   XN_RUN(TestPathfinderCoordinator);
 #undef XN_RUN

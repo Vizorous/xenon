@@ -3,8 +3,6 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_panes.h"
 
-#include <iterator>
-
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
@@ -15,18 +13,6 @@
 using namespace xnsettings;
 
 namespace {
-
-// "Archive inactive tabs after" choices, in seconds (0 = never).
-constexpr NSTimeInterval kArchiveChoices[] = {12 * 3600, 24 * 3600, 7 * 86400, 30 * 86400, 0};
-
-NSInteger ArchiveIndexForInterval(NSTimeInterval interval) {
-  for (NSUInteger i = 0; i < std::size(kArchiveChoices); ++i) {
-    if (kArchiveChoices[i] == interval) {
-      return (NSInteger)i;
-    }
-  }
-  return -1;
-}
 
 // More Spaces than this scroll inside their own list instead of growing the
 // window.
@@ -39,7 +25,6 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 @implementation XNGeneralPane {
   NSSwitch* _sidebarSwitch;
   NSSwitch* _peekSwitch;
-  NSPopUpButton* _archive;
 }
 
 - (instancetype)init {
@@ -48,7 +33,6 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 
 - (NSSwitch*)sidebarSwitch { return _sidebarSwitch; }
 - (NSSwitch*)peekSwitch { return _peekSwitch; }
-- (NSPopUpButton*)archivePopup { return _archive; }
 
 - (NSView*)buildView {
   id<XNBrowserModelProtocol> model = self.model;
@@ -70,16 +54,8 @@ constexpr NSInteger kMaxInlineSpaces = 6;
     [views addObject:row];
     [wide addObject:row];
   }
-  _archive = XNCreateCombobox(
-      @[ @"12 hours", @"24 hours", @"7 days", @"30 days", @"Never" ],
-      ArchiveIndexForInterval(model ? model.archiveInterval : XNArchiveIntervalDefault));
-  _archive.target = self;
-  _archive.action = @selector(archiveChanged:);
-  _archive.accessibilityLabel = @"Archive inactive tabs after";
-  NSView* archiveRow = FormRow(@"Archive inactive tabs after", _archive);
-  NSTextField* note = Note(@"Pinned tabs, favorites and the tab you are on are never archived.");
-  [views addObjectsFromArray:@[ archiveRow, note ]];
-  [wide addObject:archiveRow];
+  [views addObject:Note(@"These settings apply to every profile and Space. Archive time, search "
+                        @"engine and download folder are set per profile, in Profiles.")];
   return WrapPane(views, wide);
 }
 
@@ -94,14 +70,6 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   id<XNBrowserModelProtocol> model = self.model;
   if ([model respondsToSelector:@selector(setSidebarPeekEnabled:)]) {
     model.sidebarPeekEnabled = sender.state == NSControlStateValueOn;
-  }
-}
-
-- (void)archiveChanged:(NSPopUpButton*)sender {
-  NSInteger i = sender.indexOfSelectedItem;
-  id<XNBrowserModelProtocol> model = self.model;
-  if (model && i >= 0 && i < (NSInteger)std::size(kArchiveChoices)) {
-    model.archiveInterval = kArchiveChoices[i];
   }
 }
 
@@ -203,24 +171,6 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 
 - (void)addSpace:(id)sender {
   [self.model addSpaceNamed:@"New Space"];
-}
-
-@end
-
-#pragma mark - Profiles (placeholder)
-
-@implementation XNProfilesPane
-
-- (instancetype)init {
-  return [super initWithIdentifier:@"profiles" title:@"Profiles" symbolName:@"person.2"];
-}
-
-- (NSView*)buildView {
-  NSTextField* intro = Note(@"Profiles keep your data separate across Spaces: history, logins, "
-                            @"cookies and extensions.");
-  NSTextField* soon = Note(@"Profile management (add, rename, remove, per-profile settings) will "
-                           @"appear here.");
-  return WrapPane(@[ intro, soon ], @[]);
 }
 
 @end

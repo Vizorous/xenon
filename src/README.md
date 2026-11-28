@@ -802,7 +802,14 @@ the window height follows the pane (timer-driven, top edge and width fixed,
 Reduce Motion: instant). Old section ids still work (`Spaces` is Appearance,
 `Pathfinder` is Links, `Privacy` is Advanced). New panes implement
 `XNSettingsPane` (identifier, title, SF Symbol, view, fittingHeight,
-willShow / didHide). Pathfinder routes a link to another profile when the
+willShow / didHide). Profiles pane (`xn_settings_profiles.mm`): the profiles (one Space each in
+phase 1; add, rename, remove) and the selected profile's own settings (search
+engine and suggestions, archive time, download folder, links to its
+chrome://settings pages, opened in its Space), through the model's profiles
+API (`xn_browser_model.h`; Chromium: `chromium/xn_chromium_profiles.mm`,
+names in the registry's `"profiles"` key). Writes go to the selected profile,
+loaded first if needed; failures show inline. Selftest phase `profiles`.
+Pathfinder routes a link to another profile when the
 current profile could not open it (status other than 200, sign-in redirect,
 "You need access" title) unless the rule says "Always route". Model and
 matcher: `xn_pathfinder.{h,mm}`; popup: `xn_pathfinder_popup.{h,mm}`; Chromium

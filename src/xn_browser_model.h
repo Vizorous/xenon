@@ -209,6 +209,74 @@ CGFloat XNCleanPanelBlur(CGFloat blur);       // Clamped to 0...1.
 @property(nonatomic, strong) NSColor* faviconColor;
 @end
 
+#pragma mark Profiles
+
+// A browser profile (Chromium: a profile directory with its own cookies,
+// logins, history, passwords and extensions) and the Spaces it backs. Phase 1
+// of the Profiles pane: every profile backs exactly one Space.
+@interface XNProfileInfo : NSObject
+// Stable id: Chromium's profile directory name ("Default", "Profile 3"); the
+// mock's stand-in id. Never changes (rename changes |name| only).
+@property(nonatomic, copy) NSString* identifier;
+// Display name (the profile list, Pathfinder). Defaults to its first Space's
+// name until renamed.
+@property(nonatomic, copy) NSString* name;
+// Optional avatar emoji (nil: its first Space's emoji is shown).
+@property(nonatomic, copy, nullable) NSString* emoji;
+// The Spaces this profile backs, in Space order.
+@property(nonatomic, copy) NSArray<NSString*>* spaceNames;
+@property(nonatomic, readonly) NSInteger spaceCount;
+// "1 Space" / "N Spaces".
+@property(nonatomic, readonly) NSString* spaceCountText;
+@end
+
+// A search engine a profile can make its default.
+@interface XNSearchEngineInfo : NSObject
+// Chromium: the engine's keyword. Unique within one profile.
+@property(nonatomic, copy) NSString* identifier;
+@property(nonatomic, copy) NSString* name;
++ (instancetype)engineWithIdentifier:(NSString*)identifier name:(NSString*)name;
+@end
+
+// The per-profile settings of one profile (the Profiles pane's right column).
+// Everything else in Settings is browser-wide (local state).
+@interface XNProfileSettings : NSObject <NSCopying>
+@property(nonatomic, copy) NSString* profileID;
+@property(nonatomic, copy) NSArray<XNSearchEngineInfo*>* searchEngines;
+// The default engine's identifier (nil: none / unknown).
+@property(nonatomic, copy, nullable) NSString* defaultSearchEngineID;
+// The default engine is set by policy or an extension: read only.
+@property(nonatomic) BOOL searchEngineManaged;
+// Chromium: `search.suggest_enabled`.
+@property(nonatomic) BOOL searchSuggestEnabled;
+// Chromium: `xenon.archive_after_seconds` (0 = never).
+@property(nonatomic) NSTimeInterval archiveInterval;
+// Chromium: `download.default_directory` (a folder path).
+@property(nonatomic, copy, nullable) NSString* downloadDirectory;
+@end
+
+// What -setProfileSetting:value:forProfile:completion: changes, and the type
+// of its value.
+typedef NS_ENUM(NSInteger, XNProfileSettingKey) {
+  XNProfileSettingDefaultSearchEngine,  // NSString: an XNSearchEngineInfo id.
+  XNProfileSettingSearchSuggest,        // NSNumber (BOOL).
+  XNProfileSettingArchiveInterval,      // NSNumber (seconds, 0 = never).
+  XNProfileSettingDownloadDirectory,    // NSString: a folder path.
+};
+
+// |settings| is nil exactly when |error| (user-visible text) is set.
+typedef void (^XNProfileSettingsCompletion)(XNProfileSettings* _Nullable settings,
+                                            NSString* _Nullable error);
+
+// The chrome://settings sub-pages the Profiles pane's "Your Data and
+// Settings" rows (and "Search Settings…") open in a profile's Space.
+extern NSString* const XNProfilePagePrivacy;            // "privacy"
+extern NSString* const XNProfilePagePasswords;          // "passwords"
+extern NSString* const XNProfilePagePayments;           // "payments"
+extern NSString* const XNProfilePageNotifications;      // "content/notifications"
+extern NSString* const XNProfilePageClearBrowsingData;  // "clearBrowserData"
+extern NSString* const XNProfilePageSearchEngines;      // "searchEngines"
+
 // YES when |input| reads as an address (has a scheme, or a dot and no space).
 BOOL XNInputLooksLikeURL(NSString* input);
 // The URL |input| navigates to (search URL for plain text); nil if blank.
@@ -390,6 +458,37 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // Application Support folder.
 - (nullable NSURL*)dataFolderURL;
 
+#pragma mark Profiles (Settings > Profiles)
+// Every profile, in the order of their first Space. Empty in private windows.
+@property(nonatomic, readonly) NSArray<XNProfileInfo*>* profiles;
+// A new profile named |name| (blank: "Profile") with an optional emoji, and
+// its first Space (same name and emoji): the New Space flow, so the window
+// switches to it. Returns it (nil: refused, e.g. a private window).
+- (nullable XNProfileInfo*)addProfileNamed:(NSString*)name emoji:(nullable NSString*)emoji;
+// Never the last profile, never in a private window.
+- (BOOL)canRemoveProfile:(NSString*)profileID;
+// Removes the profile's Spaces (the Delete Space flow: their tabs go) and
+// the profile with all its data. Returns the model Settings should edit from
+// now on: this one, or (Chromium, when this model's own Space went) another
+// Space's model of the same window; nil when none is left.
+- (nullable id<XNBrowserModelProtocol>)removeProfile:(NSString*)profileID;
+// Display name only; the directory never changes. Blank names are ignored.
+- (void)renameProfile:(NSString*)profileID to:(NSString*)name;
+// Reads |profileID|'s own settings, loading the profile first when it is not
+// loaded (Chromium). |completion| runs on the main thread, maybe at once.
+- (void)loadSettingsForProfile:(NSString*)profileID
+                    completion:(XNProfileSettingsCompletion)completion;
+// Writes one setting to |profileID|'s own prefs (never the key window's
+// profile unless it is that one), loading it first when needed, then
+// reports its settings as they are now (or an error).
+- (void)setProfileSetting:(XNProfileSettingKey)key
+                    value:(id)value
+               forProfile:(NSString*)profileID
+               completion:(nullable XNProfileSettingsCompletion)completion;
+// Opens chrome://settings/|subpage| in a tab of |profileID|'s Space and
+// switches the window to that Space.
+- (void)openSettingsPage:(NSString*)subpage forProfile:(NSString*)profileID;
+
 #pragma mark Browser menu commands
 // The toolbar's "more" menu (XNCreateBrowserAppMenu).
 - (BOOL)isBrowserCommandEnabled:(XNBrowserCommand)command;
@@ -468,6 +567,13 @@ NSColor* XNFaviconColorForURL(NSString* url);
 @property(nonatomic) NSInteger activeZoomPercent;
 // Standalone: shows the native settings window (nothing else to open).
 @property(nonatomic, copy, nullable) void (^onOpenSettings)(NSString* _Nullable subpage);
+// Tests: the profile -openSettingsPage:forProfile: last opened a page in.
+@property(nonatomic, readonly, nullable) NSString* lastOpenedSettingsProfile;
+// Tests: loading these profiles fails (the pane's inline error).
+@property(nonatomic, copy, nullable) NSSet<NSString*>* failingProfileIDs;
+// Tests: profile settings load asynchronously (next run-loop turn), as an
+// unloaded Chromium profile does.
+@property(nonatomic) BOOL asyncProfileLoading;
 @end
 
 // YES when |model| is a private (incognito / guest) window's model.

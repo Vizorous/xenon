@@ -10,7 +10,12 @@
 //   {"version": 1, "next_id": N,
 //    "spaces": [{"id", "name", "emoji", "profile", "bg_points",
 //                "bg_pattern", "bg_pattern_opacity", "glass_level",
-//                "panel_blur", "pinned_collapsed"}, ...]}
+//                "panel_blur", "pinned_collapsed"}, ...],
+//    "profiles": {"<profile dir>": {"name", "emoji"}, ...}}
+//
+// "profiles" (optional, Settings > Profiles) holds a profile's own display
+// name and emoji once set (renamed, or added from the Profiles pane);
+// without one a profile is shown under its first Space's name.
 //
 // Each profile's own `Xenon State` (xn_profile_state.h) holds that Space's
 // tabs, pins, folders, favorites and archive, bound to the registry id.
@@ -82,6 +87,21 @@ extern NSNotificationName const XNSpaceRegistryDidChangeNotification;
 // shows it under the Space's name.
 - (void)loadProfileForSpace:(XNStoredSpace*)space
                  completion:(void (^)(Profile* _Nullable profile))completion;
+
+// Profiles (Settings > Profiles). Profile directories in Space order, each
+// once.
+@property(nonatomic, readonly) NSArray<NSString*>* profileDirs;
+// The Spaces backed by profile |dir| (phase 1: one).
+- (NSArray<XNStoredSpace*>*)spacesForProfileDir:(NSString*)dir;
+// |dir|'s own display name, else its first Space's name.
+- (nullable NSString*)displayNameForProfileDir:(NSString*)dir;
+// |dir|'s own emoji (nil: none set).
+- (nullable NSString*)emojiForProfileDir:(NSString*)dir;
+// Sets |dir|'s display name and emoji (nil / blank: unchanged), saves, names
+// the profile in Chromium's profile list and posts the change notification.
+- (void)setDisplayName:(nullable NSString*)name
+                 emoji:(nullable NSString*)emoji
+         forProfileDir:(NSString*)dir;
 
 // Self-test: profile directories scheduled for deletion by -removeSpace:.
 @property(nonatomic, readonly) NSArray<NSString*>* deletedProfileDirs;

@@ -40,6 +40,8 @@
 #include "components/search_engines/template_url_service.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
@@ -489,6 +491,7 @@ void CheckNeverFrontmost();
 void RunSpaces1();
 struct Env;
 bool FollowNewSpace(Env& e, NSString* name);
+NSString* RegistrySummary();
 bool SwitchToSpace(Env& e, NSString* name);
 void FollowShownWindow(Env& e);
 void FollowGroup(Env& e, XNWindowHost* group);
@@ -8173,6 +8176,185 @@ void RunBench() {
   }
 }
 
+// Settings > Profiles on real profiles: the pane adds a profile (a new
+// profile directory and its first Space), writes profile B's own prefs
+// (archive time, download folder, search suggestions, default engine) while
+// Space A is the one shown, opens B's chrome://settings pages in B's Space,
+// renames B (display name only) and removes it (its directory is deleted).
+void RunProfiles() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: profiles (Settings > Profiles)");
+  ResetXenon(e);
+  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+  XNChromiumBrowserModel* home = e.model;
+  Profile* homeProfile = e.b->GetProfile();
+  PrefService* homePrefs = homeProfile->GetPrefs();
+  homePrefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
+  homePrefs->ClearPref(::prefs::kSearchSuggestEnabled);
+  const std::string homeDownloads =
+      DownloadPrefs::FromBrowserContext(homeProfile)->DownloadPath().value();
+  NSString* homeDir = base::SysUTF8ToNSString(homeProfile->GetPath().BaseName().AsUTF8Unsafe());
+  XNWindowHost* group = [XNWindowHost hostOfModel:home];
+  Check(home.profiles.count == 1 && home.profiles[0].spaceCount == 1 &&
+            [home.profiles[0].identifier isEqualToString:homeDir] &&
+            [home.profiles[0].name isEqualToString:@"Home"],
+        @"profiles: one profile (Home's directory) backing one Space");
+  Check(![home canRemoveProfile:homeDir], @"profiles: the last profile cannot be removed");
+
+  XNSettingsWindowController* wc = [XNSettingsWindowController sharedController];
+  wc.animationsEnabled = NO;
+  [wc showForModel:home section:XNSettingsSectionProfiles relativeToWindow:e.c.window];
+  XNProfilesPane* pane = (XNProfilesPane*)wc.currentPane;
+  Check([pane isKindOfClass:XNProfilesPane.class] && OnSelftestScreen(wc.window),
+        @"profiles: the pane shows on the test display");
+  WaitFor(^{ return pane.shownSettings != nil; }, 10);
+  Check(pane.shownSettings && [pane.shownSettings.profileID isEqualToString:homeDir] &&
+            pane.shownSettings.searchEngines.count > 0 && !pane.removeButton.enabled,
+        @"profiles: Home's settings and search engines are read; remove is off");
+
+  // Add: a profile directory and its first Space.
+  const size_t dirsBefore = registry.profileDirs.count;
+  [pane addProfileNamed:@"Beta" emoji:@"🅱️"];
+  NSString* betaDir = pane.selectedProfileID;
+  XNStoredSpace* betaSpace = [registry spaceForProfileDir:betaDir];
+  Check(registry.profileDirs.count == dirsBefore + 1 && betaDir.length && ![betaDir isEqualToString:homeDir] &&
+            [betaSpace.name isEqualToString:@"Beta"] && [[registry displayNameForProfileDir:betaDir] isEqualToString:@"Beta"],
+        [NSString stringWithFormat:@"profiles: Add makes profile %@ with its first Space (%@)", betaDir,
+                                   RegistrySummary()]);
+  const base::FilePath betaPath = [registry profilePathForSpace:betaSpace];
+  Check(WaitFor(^{ return [registry loadedProfileForSpace:betaSpace] != nullptr &&
+                          base::DirectoryExists(betaPath); }, 20),
+        @"profiles: the new profile's directory is created and loaded");
+  Check(FollowNewSpace(e, @"Beta"), @"profiles: the window shows the new Space (New Space flow)");
+  Check(SwitchToSpace(e, @"Home") && e.model == home, @"profiles: back on Home (Space A shown)");
+  Profile* beta = [registry loadedProfileForSpace:betaSpace];
+  WaitFor(^{ return [pane.shownSettings.profileID isEqualToString:betaDir]; }, 10);
+  Check([pane.selectedProfileID isEqualToString:betaDir] && pane.shownSettings && pane.archivePopup.enabled,
+        @"profiles: Beta is selected with its settings");
+
+  // Per-profile writes land in Beta's prefs, not Home's (Home is key).
+  [pane.archivePopup selectItemAtIndex:3];  // 30 days.
+  [pane.archivePopup sendAction:pane.archivePopup.action to:pane.archivePopup.target];
+  Check(WaitFor(^{ return beta->GetPrefs()->GetInteger(xenon::xprefs::kArchiveAfterSeconds) == 30 * 86400; }, 5) &&
+            homePrefs->GetInteger(xenon::xprefs::kArchiveAfterSeconds) == 12 * 3600 &&
+            home.archiveInterval == 12 * 3600,
+        @"profiles: Archive tabs after lands in Beta's prefs, Home keeps its own");
+  NSString* folder = @"/tmp/xenon-selftest-profile-b-downloads";
+  [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+  pane.chooseFolderHandler = ^NSString* { return folder; };
+  [pane.downloadChooseButton performClick:nil];
+  Check(WaitFor(^{ return DownloadPrefs::FromBrowserContext(beta)->DownloadPath().value() == folder.UTF8String; }, 5) &&
+            DownloadPrefs::FromBrowserContext(homeProfile)->DownloadPath().value() == homeDownloads &&
+            [pane.downloadPathLabel.stringValue isEqualToString:folder],
+        @"profiles: Download location lands in Beta's download.default_directory only");
+  pane.suggestSwitch.state = NSControlStateValueOff;
+  [pane.suggestSwitch sendAction:pane.suggestSwitch.action to:pane.suggestSwitch.target];
+  Check(!beta->GetPrefs()->GetBoolean(::prefs::kSearchSuggestEnabled) &&
+            homePrefs->GetBoolean(::prefs::kSearchSuggestEnabled),
+        @"profiles: suggestions switch writes Beta's search.suggest_enabled only");
+  {
+    TemplateURLService* betaTurls = ChromeAutocompleteProviderClient(beta).GetTemplateURLService();
+    TemplateURLService* homeTurls = ChromeAutocompleteProviderClient(homeProfile).GetTemplateURLService();
+    const TemplateURL* homeDsp = homeTurls ? homeTurls->GetDefaultSearchProvider() : nullptr;
+    std::u16string homeKeyword = homeDsp ? homeDsp->keyword() : std::u16string();
+    NSInteger other = -1;
+    for (NSInteger i = 0; i < pane.searchEnginePopup.numberOfItems; ++i) {
+      NSString* kw = [pane.searchEnginePopup itemAtIndex:i].representedObject;
+      if (kw && ![kw isEqualToString:pane.shownSettings.defaultSearchEngineID]) {
+        other = i;
+        break;
+      }
+    }
+    if (other < 0 || !betaTurls || pane.shownSettings.searchEngineManaged) {
+      Note(@"profiles: one search engine only (or managed); engine switch skipped");
+    } else {
+      NSString* wanted = [pane.searchEnginePopup itemAtIndex:other].representedObject;
+      [pane.searchEnginePopup selectItemAtIndex:other];
+      [pane.searchEnginePopup sendAction:pane.searchEnginePopup.action to:pane.searchEnginePopup.target];
+      const TemplateURL* dsp = betaTurls->GetDefaultSearchProvider();
+      const TemplateURL* homeNow = homeTurls ? homeTurls->GetDefaultSearchProvider() : nullptr;
+      Check(dsp && base::SysUTF16ToNSString(dsp->keyword()).length &&
+                [base::SysUTF16ToNSString(dsp->keyword()) isEqualToString:wanted] &&
+                (!homeNow || homeNow->keyword() == homeKeyword),
+            @"profiles: the search engine popup sets Beta's default engine, Home keeps its own");
+    }
+  }
+  // Selection switches the values shown.
+  [pane selectProfileWithID:homeDir];
+  WaitFor(^{ return [pane.shownSettings.profileID isEqualToString:homeDir]; }, 5);
+  Check(pane.archivePopup.indexOfSelectedItem == 0 && pane.suggestSwitch.state == NSControlStateValueOn,
+        @"profiles: selecting Home shows Home's values");
+  [pane selectProfileWithID:betaDir];
+  WaitFor(^{ return [pane.shownSettings.profileID isEqualToString:betaDir]; }, 5);
+  Check(pane.archivePopup.indexOfSelectedItem == 3 && pane.suggestSwitch.state == NSControlStateValueOff,
+        @"profiles: selecting Beta shows Beta's values");
+
+  // A data row opens Beta's page in Beta's Space and switches to it.
+  [pane.dataRows[1] performClick:nil];  // Passwords.
+  Check(WaitFor(^{ return group.shownSpaceID == betaSpace.identifier && !group.swapping; }, 20),
+        @"profiles: Passwords switches the window to Beta's Space");
+  XNChromiumBrowserModel* betaModel = [group modelForSpace:betaSpace.identifier];
+  TabStripModel* betaStrip = betaModel.browser ? betaModel.browser->GetTabStripModel() : nullptr;
+  __block std::string passwordsURL;
+  Check(betaStrip && WaitFor(^{
+          for (int i = 0; i < betaStrip->count(); ++i) {
+            const GURL& u = betaStrip->GetWebContentsAt(i)->GetVisibleURL();
+            if (u.SchemeIs("chrome") && (u.spec().find("passwords") != std::string::npos ||
+                                         u.host() == "password-manager")) {
+              passwordsURL = u.spec();
+              return true;
+            }
+          }
+          return false;
+        }, 10),
+        [NSString stringWithFormat:@"profiles: chrome://settings/passwords opens in Beta's browser (%s)",
+                                   passwordsURL.c_str()]);
+  bool homeHasIt = false;
+  for (int i = 0; i < home.browser->GetTabStripModel()->count(); ++i) {
+    homeHasIt |= home.browser->GetTabStripModel()->GetWebContentsAt(i)->GetVisibleURL().SchemeIs("chrome");
+  }
+  Check(!homeHasIt, @"profiles: nothing opened in Home's browser");
+  [pane.dataRows[0] performClick:nil];  // Privacy and Security.
+  Check(WaitFor(^{
+          for (int i = 0; i < betaStrip->count(); ++i) {
+            if (betaStrip->GetWebContentsAt(i)->GetVisibleURL().spec().find("chrome://settings/privacy") == 0) {
+              return true;
+            }
+          }
+          return false;
+        }, 10),
+        @"profiles: Privacy and Security opens chrome://settings/privacy in Beta's browser");
+  Check(SwitchToSpace(e, @"Home") && e.model == home, @"profiles: back on Home");
+
+  // Rename: the display name only.
+  [pane selectProfileWithID:betaDir];
+  [pane renameSelectedProfileTo:@"Beta Renamed"];
+  ProfileAttributesEntry* entry = g_browser_process->profile_manager()
+                                      ->GetProfileAttributesStorage()
+                                      .GetProfileAttributesWithPath(betaPath);
+  Check([[registry displayNameForProfileDir:betaDir] isEqualToString:@"Beta Renamed"] &&
+            [[registry spaceForProfileDir:betaDir].name isEqualToString:@"Beta"] &&
+            entry && entry->GetLocalProfileName() == u"Beta Renamed" &&
+            [pane.shownProfiles[1].name isEqualToString:@"Beta Renamed"] && base::DirectoryExists(betaPath),
+        @"profiles: rename changes the profile list name only (Space name and directory kept)");
+
+  // Remove: its Space goes and its directory is deleted; Home stays.
+  [pane selectProfileWithID:betaDir];
+  [pane removeSelectedProfile];
+  Check(WaitFor(^{ return registry.spaces.count == 1 && group.memberWindows.count == 1; }, 15) &&
+            ![registry spaceForProfileDir:betaDir] && home.profiles.count == 1,
+        @"profiles: Remove drops the profile and its Space");
+  Check(WaitFor(^{ return IsProfileDirectoryMarkedForDeletion(betaPath); }, 10),
+        @"profiles: the removed profile's directory is scheduled for deletion");
+  Check([pane.selectedProfileID isEqualToString:homeDir] && !pane.removeButton.enabled,
+        @"profiles: Home is selected and cannot be removed");
+  [wc.window orderOut:nil];
+  ResetXenon(e);
+}
+
 void RunPathfinder();
 void RunText();
 
@@ -8225,6 +8407,8 @@ void RunScenario() {
     RunDeleteSpace();
   } else if (g_scenario == "pathfinder") {
     RunPathfinder();
+  } else if (g_scenario == "profiles") {
+    RunProfiles();
   } else if (g_scenario == "spaces-1") {
     RunSpaces1();
   } else if (g_scenario == "spaces-2") {
@@ -11040,7 +11224,7 @@ void MaybeStartSelfTest() {
       out == "find" || out == "permissions" || out == "prompts" ||
       out == "settings" || out == "crosswindow" ||
       out == "customize" || out == "onscreen" || out == "empty" ||
-      out == "delspace" || out == "pathfinder" || out == "spaces-1" ||
+      out == "delspace" || out == "pathfinder" || out == "profiles" || out == "spaces-1" ||
       out == "spaces-2" || out == "spaces-migrate" || out == "spaces-migrate-2" ||
       out == "shared" || out == "shared-close" || out == "shared-fs" ||
       out == "shared-frames" || out == "shared-pointer" || out == "shared-slide") {
