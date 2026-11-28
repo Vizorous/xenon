@@ -990,6 +990,34 @@
    if (!profiles::IsMultipleProfilesEnabled()) {
      [mainMenu removeItem:profileMenu];
      return;
+@@ -2093,6 +2110,14 @@
+ // Show the preferences window, or bring it to the front if it's already
+ // visible.
+ - (IBAction)showPreferences:(id)sender {
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: "Settings…" and Cmd+, (this item's key equivalent) open Xenon's
++  // native Settings window, never chrome://settings ("Chromium Settings…"
++  // still opens it). No Xenon window yet: the profile is loaded below.
++  if (xenon::ShowNativeSettings(nullptr)) {
++    return;
++  }
++#endif
+   // Asynchronously load profile first if needed.
+   app_controller_mac::RunInLastProfileSafely(
+       base::BindOnce(^(Profile* profile) {
+@@ -2106,6 +2131,12 @@
+     // Failed to load profile, show Profile Picker instead.
+     return;
+   }
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: the native Settings window (opens a window first if none).
++  if (xenon::ShowNativeSettings(profile)) {
++    return;
++  }
++#endif
+   // Re-use an existing browser, or create a new one.
+   if (BrowserWindowInterface* browser = ActivateBrowser(profile)) {
+     chrome::ShowSettings(browser);
 --- a/chrome/browser/ui/profiles/BUILD.gn
 +++ b/chrome/browser/ui/profiles/BUILD.gn
 @@ -96,6 +96,7 @@

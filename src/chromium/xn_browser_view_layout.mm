@@ -94,7 +94,15 @@ bool HandleBrowserCommand(BrowserWindowInterface* browser, int command_id) {
     }
   }
   XenonWindow* window = XenonWindow::FromBrowser(browser);
-  return window && window->HandleCommand(command_id);
+  if (window) {
+    return window->HandleCommand(command_id);
+  }
+  // Settings from a window without Xenon chrome (DevTools, a popup): Xenon's
+  // native Settings window too, never chrome://settings.
+  if (command_id == IDC_OPTIONS) {
+    return ShowNativeSettings(browser->GetProfile());
+  }
+  return false;
 }
 
 XenonBrowserViewLayout::XenonBrowserViewLayout(

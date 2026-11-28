@@ -792,6 +792,9 @@ static NSString* Trim(NSString* s) {
   XNSettingsSection _current;
   NSView* _currentView;
   BOOL _selecting;
+  // -setStore: was called (tests): keep that store instead of following
+  // XNPathfinderStore.shared.
+  BOOL _customStore;
   id _modelObserver;
 }
 
@@ -829,7 +832,11 @@ static NSString* Trim(NSString* s) {
 - (id<XNBrowserModelProtocol>)model { return _model; }
 - (void)setModel:(id<XNBrowserModelProtocol>)model { _model = model; }
 - (XNPathfinderStore*)store { return _store; }
-- (void)setStore:(XNPathfinderStore*)store { _store = store; [_sections removeAllObjects]; }
+- (void)setStore:(XNPathfinderStore*)store {
+  _store = store;
+  _customStore = YES;
+  [_sections removeAllObjects];
+}
 - (XNSettingsSection)currentSection { return _current; }
 - (NSTableView*)sidebarTable { return _sidebarTable; }
 - (XNGlassView*)sidebarGlass { return _glass; }
@@ -909,6 +916,11 @@ static NSString* Trim(NSString* s) {
              section:(XNSettingsSection)section
     relativeToWindow:(NSWindow*)parent {
   [self setModel:model];
+  // The shared store may have been installed after this controller was made
+  // (Chromium: local state's `xenon.pathfinder`, set up with the first window).
+  if (!_customStore) {
+    _store = XNPathfinderStore.shared;
+  }
   [_sections removeAllObjects];
   [_currentView removeFromSuperview];
   _currentView = nil;
@@ -935,6 +947,16 @@ static NSString* Trim(NSString* s) {
     NSRect f = self.window.frame;
     f.origin.x = NSMidX(pf) - NSWidth(f) / 2;
     f.origin.y = NSMidY(pf) - NSHeight(f) / 2;
+    // Entirely on |parent|'s screen (a small or off-centre parent, e.g. a
+    // DevTools window, must not push it onto another display).
+    NSScreen* screen = parent.screen;
+    if (screen) {
+      NSRect vf = screen.visibleFrame;
+      f.size.width = MIN(NSWidth(f), NSWidth(vf));
+      f.size.height = MIN(NSHeight(f), NSHeight(vf));
+      f.origin.x = MAX(NSMinX(vf), MIN(f.origin.x, NSMaxX(vf) - NSWidth(f)));
+      f.origin.y = MAX(NSMinY(vf), MIN(f.origin.y, NSMaxY(vf) - NSHeight(f)));
+    }
     [self.window setFrame:f display:NO];
   } else if (!self.window.isVisible) {
     [self.window center];

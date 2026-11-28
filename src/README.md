@@ -433,6 +433,8 @@ Self-test scenarios (fixtures `xn-popup.html` / `xn-app.html` served from
     $S --xenon-selftest=fullscreen --disable-features=...same...
     $S --xenon-selftest=app --app=http://127.0.0.1:8765/xn-app.html
 
+`settings` (`$S --xenon-selftest=settings`): Xenon prefs, the 3-dot menu, and every Settings entry point (IDC_OPTIONS, app menu Settings…, Cmd+, key equivalent, AppController `-showPreferences:` / `-commandDispatch:`, DevTools in front) opens exactly one native Settings window on the test display and no chrome://settings tab; run alone it then closes every window and checks Settings… with no browser window.
+
 `text` (`$S --xenon-selftest=text`, no fixtures): no visible text says "Helium" (app and Dock menu, window titles, tooltips, `chrome://settings` subpages, About, flags, version, crashes, extensions; licence and credits lines are allowed). User-visible `.grd`/`.grdp` strings and flag texts are rebranded in `xenon-branding.patch`.
 
 `crosswindow` (`$S --xenon-selftest=crosswindow`, no fixtures): two (then
@@ -702,7 +704,7 @@ meaning is kept unless Xenon needs the key.
 | ⌘⌥L (and Downloads) | `IDC_SHOW_DOWNLOADS` | Xenon's downloads popover |
 | tab group keys, ⌘⇧L (zen), ⌘⇧M (avatar) | `IDC_*GROUP*`, `IDC_TOGGLE_ZEN_MODE_TOP_CHROME_PIN`, `IDC_SHOW_AVATAR_MENU` | swallowed (their UI is the hidden Chromium chrome) |
 | ⌘N, ⌘⇧N, ⌘⌥N | new window, incognito, split tab | Chromium's |
-| ⌘, | `IDC_OPTIONS` | `chrome://settings` (the gear menu's Settings… and the toolbar gear open `chrome://settings/appearance`, where the Xenon card is) |
+| ⌘, | app menu Settings… (AppController `-showPreferences:`, not a command) | Xenon's native Settings window (`xenon::ShowNativeSettings`); "Chromium Settings…" opens `chrome://settings` |
 | ⌃⌘S | Xenon | toggle sidebar (also View menu) |
 | ⌃1...⌃9 | Xenon | select space n |
 | ⌃⌘→ / ⌃⌘← | Xenon | next / previous space |
@@ -786,8 +788,11 @@ hooks cannot create a GN cycle (verified with `gn gen` + `gn check`).
 
 ## Pathfinder and the native Settings window
 
-Cmd+, (Chromium `IDC_OPTIONS`, handled in `XenonWindow::HandleCommand`), the
-sidebar gear and the toolbar gear open `XNSettingsWindowController`; the
+Every Settings entry opens `XNSettingsWindowController` (one instance, on the
+key window's screen): the app menu's Settings… and Cmd+, (AppController
+`-showPreferences:`, hooked: `xenon::ShowNativeSettings` in
+`xn_chromium_window.mm`; with no window one is opened first), `IDC_OPTIONS`
+(3-dot menu, DevTools, popups) and the sidebar menu; the
 Chromium page below is still there ("Open Chromium Settings…" and
 chrome://settings). Pathfinder routes a link to another profile when the
 current profile could not open it (status other than 200, sign-in redirect,
@@ -806,10 +811,9 @@ Helium's Layout card). Everything is a Chromium profile pref, observed live
 (`PrefChangeRegistrar` in `XNChromiumBrowserModel`; changes post
 `XNBrowserModelSettingsDidChangeNotification`, windows apply them at once).
 `Xenon State` keeps spaces / tabs / favorites / archive, not settings. The
-native Settings window is gone from Helium: the sidebar gear's Settings…, the
-toolbar gear and ⌘, all open chrome://settings (`-openSettingsPage:`); the
-standalone app (no Chromium) still shows `XNSettingsWindowController` through
-`XNBrowserModel.onOpenSettings`.
+native Settings window (see "Pathfinder and the native Settings window") is
+what Settings… / ⌘, open; chrome://settings is reached through "Chromium
+Settings…" and the window's own buttons (`-openSettingsPage:`).
 
 | Setting | Pref | UI | Where it was |
 |---|---|---|---|

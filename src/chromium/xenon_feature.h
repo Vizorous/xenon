@@ -11,6 +11,7 @@
 #include "base/feature_list.h"
 
 class BrowserWindowInterface;
+class Profile;
 namespace gfx {
 class NativeWindow;
 }
@@ -47,6 +48,20 @@ bool OwnsNormalWindowSessions();
 // every picker entry point (profile menu, avatar button, Cmd+Shift+M, Add
 // profile, guest, profile deleted, last window closed) does nothing.
 bool SuppressesProfilePicker();
+
+// Hook in AppController -showPreferences: / -showPreferencesForProfile: (the
+// app menu's "Settings…", Cmd+, (a menu key equivalent, it never becomes
+// IDC_OPTIONS), AppController's IDC_OPTIONS when no browser window is key)
+// and xenon::HandleBrowserCommand(IDC_OPTIONS) for windows without Xenon
+// chrome (DevTools, popups). With Xenon on, shows Xenon's native Settings
+// window (one instance, brought front, placed on the key window's screen) for
+// the frontmost Xenon window and returns true; chrome://settings is never
+// opened ("Chromium Settings…" still opens it). With no Xenon window: a null
+// |profile| returns false (AppController loads the last profile and calls
+// again); otherwise a window of |profile| is opened and Settings shows once it
+// is attached. Returns false when Xenon is off. Defined in the Xenon bridge
+// (chromium/xn_chromium_window.mm).
+bool ShowNativeSettings(Profile* profile);
 
 }  // namespace xenon
 

@@ -7411,6 +7411,96 @@ void RunAppearance() {
 
 // ---- Settings: xenon.* prefs, gear, 3-dot menu ---------------------------
 
+// Settings entry points (phase A of docs/xenon-settings-plan.md): tabs
+// showing chrome://settings in every browser, and visible native Settings
+// windows (XNSettingsWindowController's, identifier XenonSettingsWindow).
+int ChromiumSettingsTabCount() {
+  int n = 0;
+  for (BrowserWindowInterface* bw : GetAllBrowserWindowInterfaces()) {
+    TabStripModel* s = bw->GetTabStripModel();
+    for (int i = 0; s && i < s->count(); ++i) {
+      n += s->GetWebContentsAt(i)->GetVisibleURL().spec().rfind("chrome://settings", 0) == 0;
+    }
+  }
+  return n;
+}
+
+int NativeSettingsWindowCount() {
+  int n = 0;
+  for (NSWindow* w in NSApp.windows) {
+    n += w.visible && [w.identifier isEqualToString:@"XenonSettingsWindow"];
+  }
+  return n;
+}
+
+// |w|'s centre is on the display named by --xenon-selftest-screen.
+bool OnSelftestScreen(NSWindow* w) {
+  std::string name =
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("xenon-selftest-screen");
+  for (NSScreen* sc in NSScreen.screens) {
+    if ([sc.localizedName isEqualToString:@(name.c_str())]) {
+      NSRect f = w.frame;
+      return NSPointInRect(NSMakePoint(NSMidX(f), NSMidY(f)), sc.frame);
+    }
+  }
+  return false;
+}
+
+// One entry point: with the native window closed, |open| must show exactly
+// one native Settings window for |model| on the test display, and no
+// chrome://settings tab may appear. Then it runs again with the window open:
+// still one window (brought front, not a second one).
+void CheckSettingsEntry(NSString* name, id model, void (^open)(void)) {
+  XNSettingsWindowController* settings = [XNSettingsWindowController sharedController];
+  [settings.window orderOut:nil];
+  const int tabs = ChromiumSettingsTabCount();
+  open();
+  WaitFor(^{ return settings.window.isVisible; }, 10);
+  Spin(0.5);
+  Check(settings.window.isVisible && NativeSettingsWindowCount() == 1 &&
+            (!model || settings.model == model),
+        [NSString stringWithFormat:@"settings entry %@: opens one native Settings window", name]);
+  Check(ChromiumSettingsTabCount() == tabs,
+        [NSString stringWithFormat:@"settings entry %@: no chrome://settings tab", name]);
+  Check(OnSelftestScreen(settings.window),
+        [NSString stringWithFormat:@"settings entry %@: window on the test display", name]);
+  open();
+  Spin(0.5);
+  Check(settings.window.isVisible && NativeSettingsWindowCount() == 1 &&
+            ChromiumSettingsTabCount() == tabs,
+        [NSString stringWithFormat:@"settings entry %@: again keeps one window", name]);
+}
+
+// `--xenon-selftest=settings` only (it closes every window): Settings… with
+// no browser window opens a window, then the native Settings window for it.
+void RunSettingsNoWindow() {
+  Note(@"scenario: settings with no browser window");
+  XNSettingsWindowController* settings = [XNSettingsWindowController sharedController];
+  [settings.window orderOut:nil];
+  for (XNWindowHost* host in [XNWindowHost.allHosts copy]) {
+    [host closeWindow];
+  }
+  for (XenonWindow* xw : XenonWindow::All()) {
+    if (!xw->shared_member()) {
+      xw->browser()->GetWindow()->Close();
+    }
+  }
+  WaitFor(^{ return XenonWindow::All().empty(); }, 15);
+  Check(XenonWindow::All().empty(), @"settings/no window: every window closed");
+  if (!XenonWindow::All().empty()) {
+    return;
+  }
+  Spin(0.5);
+  CheckSettingsEntry(@"Settings… with no window", nil, ^{
+    [NSApp sendAction:NSSelectorFromString(@"showPreferences:") to:NSApp.delegate from:nil];
+    WaitFor(^{ return !XenonWindow::All().empty(); }, 15);
+  });
+  std::vector<XenonWindow*> all = XenonWindow::All();
+  Check(!all.empty() && OnSelftestScreen(all.front()->controller().window),
+        @"settings/no window: the window opened for Settings is on the test display");
+  [settings.window orderOut:nil];
+}
+
 void RunSettingsScenarios() {
   Env e;
   if (!MakeEnv(&e)) {
@@ -7592,21 +7682,77 @@ void RunSettingsScenarios() {
             chromiumItem.keyEquivalent.length == 0,
         @"settings: app menu has one 'Settings…' (Cmd+,) and one 'Chromium Settings…' (no shortcut)");
   XNSettingsWindowController* nativeSettings = [XNSettingsWindowController sharedController];
-  [nativeSettings.window orderOut:nil];
-  chrome::ExecuteCommand(e.b, IDC_OPTIONS);  // What Cmd+, / the menu item send.
-  Check(nativeSettings.window.isVisible && nativeSettings.model == model,
-        @"settings: Cmd+, (IDC_OPTIONS) opens the native Settings window");
-  {
-    std::string name = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-        "xenon-selftest-screen");
-    NSScreen* want = nil;
-    for (NSScreen* sc in NSScreen.screens) {
-      if ([sc.localizedName isEqualToString:@(name.c_str())]) want = sc;
+  // Every Settings entry point opens the one native window, never
+  // chrome://settings. The app menu's item is AppController's
+  // -showPreferences: (Cmd+, is its key equivalent: Chromium never turns it
+  // into IDC_OPTIONS), hooked by xenon::ShowNativeSettings().
+  Check(nativeItem.action == NSSelectorFromString(@"showPreferences:") &&
+            nativeItem.target == NSApp.delegate,
+        @"settings: the app menu's Settings… is AppController -showPreferences:");
+  BrowserWindowInterface* browser = e.b;
+  CheckSettingsEntry(@"IDC_OPTIONS (3-dot menu)", model, ^{
+    chrome::ExecuteCommand(browser, IDC_OPTIONS);
+  });
+  CheckSettingsEntry(@"app menu Settings…", model, ^{
+    [NSApp sendAction:nativeItem.action to:nativeItem.target from:nativeItem];
+  });
+  CheckSettingsEntry(@"Cmd+, (key equivalent)", model, ^{
+    // The window's key-equivalent path first, then the main menu (what
+    // -[NSApplication sendEvent:] does), all in process.
+    NSEvent* ev = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                   location:NSZeroPoint
+                              modifierFlags:NSEventModifierFlagCommand
+                                  timestamp:NSProcessInfo.processInfo.systemUptime
+                               windowNumber:c.window.windowNumber
+                                    context:nil
+                                 characters:@","
+                charactersIgnoringModifiers:@","
+                                  isARepeat:NO
+                                    keyCode:43 /* kVK_ANSI_Comma */];
+    if (![c.window performKeyEquivalent:ev]) {
+      [NSApp.mainMenu performKeyEquivalent:ev];
     }
-    NSRect f = nativeSettings.window.frame;
-    Check(want && NSPointInRect(NSMakePoint(NSMidX(f), NSMidY(f)), want.frame),
-          @"settings: the native window is on the test display");
+  });
+  CheckSettingsEntry(@"AppController -showPreferences:", model, ^{
+    [NSApp sendAction:NSSelectorFromString(@"showPreferences:") to:NSApp.delegate from:nil];
+  });
+  CheckSettingsEntry(@"AppController IDC_OPTIONS (no key browser window)", model, ^{
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"Settings…"
+                                                  action:NSSelectorFromString(@"commandDispatch:")
+                                           keyEquivalent:@""];
+    item.tag = IDC_OPTIONS;
+    [NSApp sendAction:item.action to:NSApp.delegate from:item];
+  });
+  {
+    // A window without Xenon chrome (undocked DevTools) in front.
+    PrefService* p = e.b->GetProfile()->GetPrefs();
+    base::DictValue dict = p->GetDict(prefs::kDevToolsPreferences).Clone();
+    dict.Set("currentDockState", "\"undocked\"");
+    p->SetDict(prefs::kDevToolsPreferences, std::move(dict));
+    chrome::ExecuteCommand(e.b, IDC_DEV_TOOLS);
+    WaitFor(^{ return BrowserOfType(BrowserWindowInterface::TYPE_DEVTOOLS) != nullptr; }, 10);
+    BrowserWindowInterface* devtools = BrowserOfType(BrowserWindowInterface::TYPE_DEVTOOLS);
+    Check(devtools != nullptr, @"settings: undocked DevTools opened");
+    if (devtools) {
+      Spin(1);
+      CheckSettingsEntry(@"IDC_OPTIONS in DevTools", model, ^{
+        chrome::ExecuteCommand(devtools, IDC_OPTIONS);
+      });
+      CheckSettingsEntry(@"Settings… with DevTools in front", model, ^{
+        [NSApp sendAction:nativeItem.action to:nativeItem.target from:nativeItem];
+      });
+      devtools->GetWindow()->Close();
+      WaitFor(^{ return BrowserOfType(BrowserWindowInterface::TYPE_DEVTOOLS) == nullptr; }, 10);
+    }
+    dict = p->GetDict(prefs::kDevToolsPreferences).Clone();
+    dict.Remove("currentDockState");
+    p->SetDict(prefs::kDevToolsPreferences, std::move(dict));
   }
+  // The Links (Pathfinder) section is there, on the shared store.
+  [nativeSettings showForModel:model section:XNSettingsSectionPathfinder relativeToWindow:c.window];
+  Check(nativeSettings.pathfinderView != nil && nativeSettings.pathfinderView.window == nativeSettings.window &&
+            nativeSettings.store == XNPathfinderStore.shared,
+        @"settings: the Pathfinder section shows (shared local-state store)");
   [nativeSettings.window orderOut:nil];
   [NSApp sendAction:chromiumItem.action to:chromiumItem.target from:chromiumItem];
   WaitFor(^{ return ActiveURL(strip).find("chrome://settings") == 0; }, 10);
@@ -8042,6 +8188,7 @@ void RunScenario() {
     RunPromptsScenarios();
   } else if (g_scenario == "settings") {
     RunSettingsScenarios();
+    RunSettingsNoWindow();
   } else if (g_scenario == "text") {
     RunText();
   } else if (g_scenario == "bench") {

@@ -12,13 +12,19 @@
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
+#include "base/location.h"
 #include "base/no_destructor.h"
 #include "base/strings/sys_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/fullscreen_util_mac.h"
@@ -27,6 +33,7 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
@@ -35,21 +42,133 @@
 #include "ui/gfx/mac/coordinate_conversion.h"
 #include "ui/views/view.h"
 
+namespace xenon {
+namespace {
+
+// The Xenon window Settings (and "Chromium Settings…") act for: the key
+// window's, else the main window's, else the frontmost one's in window order
+// (a host window stands for its shown Space). Normal windows beat private
+// ones. Nothing on screen (all minimised, app hidden): any shown member, else
+// any Xenon window. Nullptr when there is none.
+XenonWindow* FrontmostXenonWindow() {
+  const std::vector<XenonWindow*> all = XenonWindow::All();
+  if (all.empty()) {
+    return nullptr;
+  }
+  auto window_for = [&all](NSWindow* w) -> XenonWindow* {
+    if ([w isKindOfClass:XNHostWindow.class]) {
+      return ((XNHostWindow*)w).owner.shownWindow;
+    }
+    for (XenonWindow* xw : all) {
+      if (!xw->shared_member() && xw->controller().window == w) {
+        return xw;
+      }
+    }
+    return nullptr;
+  };
+  NSMutableArray<NSWindow*>* order = [NSMutableArray array];
+  if (NSApp.keyWindow) {
+    [order addObject:NSApp.keyWindow];
+  }
+  if (NSApp.mainWindow) {
+    [order addObject:NSApp.mainWindow];
+  }
+  [order addObjectsFromArray:NSApp.orderedWindows];
+  XenonWindow* private_window = nullptr;
+  for (NSWindow* w in order) {
+    XenonWindow* xw = window_for(w);
+    if (!xw) {
+      continue;
+    }
+    if (!xw->model().privateWindow) {
+      return xw;
+    }
+    private_window = private_window ? private_window : xw;
+  }
+  if (private_window) {
+    return private_window;
+  }
+  for (XNWindowHost* host in XNWindowHost.allHosts) {
+    if (host.shownWindow) {
+      return host.shownWindow;
+    }
+  }
+  return all.front();
+}
+
+// Xenon's native Settings window for |xw|'s model: one instance; brought
+// front when it is already open for that model (its pane kept), else built for
+// the model and, when it was closed, centred on the key window (its screen),
+// else on |xw|'s window. Never activates the app.
+void ShowSettingsWindowFor(XenonWindow* xw) {
+  EnsurePathfinder();
+  XNSettingsWindowController* settings = [XNSettingsWindowController sharedController];
+  NSWindow* reference = NSApp.keyWindow;
+  if (!reference || reference == settings.window || !reference.visible) {
+    reference = xw->controller().window;
+  }
+  if (settings.window.visible && settings.model == (id)xw->model()) {
+    [settings.window orderFront:nil];
+    [settings.window makeKeyWindow];
+    return;
+  }
+  [settings showForModel:xw->model()
+                 section:XNSettingsSectionGeneral
+        relativeToWindow:reference];
+}
+
+// A window was opened for Settings (none existed): shows Settings once its
+// Xenon window is attached (polls for up to 10 s).
+bool g_settings_waiting_for_window = false;
+
+void ShowSettingsWhenAttached(int tries_left) {
+  if (XenonWindow* xw = FrontmostXenonWindow()) {
+    g_settings_waiting_for_window = false;
+    ShowSettingsWindowFor(xw);
+    return;
+  }
+  if (tries_left <= 0) {
+    g_settings_waiting_for_window = false;
+    return;
+  }
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce(&ShowSettingsWhenAttached, tries_left - 1),
+      base::Milliseconds(50));
+}
+
+}  // namespace
+
+bool ShowNativeSettings(Profile* profile) {
+  if (!IsEnabled()) {
+    return false;
+  }
+  if (XenonWindow* xw = FrontmostXenonWindow()) {
+    ShowSettingsWindowFor(xw);
+    return true;
+  }
+  if (!profile) {
+    return false;
+  }
+  if (!g_settings_waiting_for_window) {
+    // Chromium opens a window for chrome://settings too; Xenon's Settings
+    // edit a window's model, so one is opened first.
+    g_settings_waiting_for_window = true;
+    chrome::NewEmptyWindow(profile);
+    ShowSettingsWhenAttached(200);
+  }
+  return true;
+}
+
+}  // namespace xenon
+
 @interface XNChromiumSettingsMenuTarget : NSObject
 - (void)openChromiumSettings:(id)sender;
 @end
 
 @implementation XNChromiumSettingsMenuTarget
 - (void)openChromiumSettings:(id)sender {
-  // The key (else main, else any) Xenon window's browser shows chrome://settings.
-  xenon::XenonWindow* chosen = nullptr;
-  for (xenon::XenonWindow* xw : xenon::XenonWindow::All()) {
-    NSWindow* w = xw->controller().window;
-    if (!chosen || w.isKeyWindow || (w.isMainWindow && !chosen->controller().window.isKeyWindow)) {
-      chosen = xw;
-    }
-  }
-  if (chosen) {
+  // The frontmost Xenon window's browser shows chrome://settings.
+  if (xenon::XenonWindow* chosen = xenon::FrontmostXenonWindow()) {
     [chosen->model() openSettingsPage:nil];
   }
 }
@@ -437,8 +556,9 @@ bool XenonWindow::HandleCommand(int command_id) {
     case IDC_WINDOW_CLOSE_TABS_TO_RIGHT:
       [controller closeTabsToTheRightOfActive];
       return true;
-    case IDC_OPTIONS:  // Cmd+,: Xenon's native Settings window
-      [controller showSettings:nil];
+    case IDC_OPTIONS:  // Xenon's native Settings window (the 3-dot menu's
+                       // Settings…; Cmd+, goes through ShowNativeSettings())
+      ShowSettingsWindowFor(this);
       return true;
     case IDC_SHOW_DOWNLOADS:  // Cmd+Opt+L: Xenon's downloads popover
       [controller.toolbar showDownloads:nil];
