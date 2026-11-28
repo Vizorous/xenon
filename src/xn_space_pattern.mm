@@ -13,6 +13,8 @@
 
 // A CATransition is always stored under this key, whatever key it is added with.
 NSString* const kXNSpaceCrossfadeKey = kCATransition;
+// The fade of a whole background in or out (plain <-> patterned).
+static NSString* const kXNSpaceFadeKey = @"xnSpaceFade";
 NSString* const XNPatternNone = @"none";
 NSString* const XNPatternGrain = @"grain";
 NSString* const XNPatternDots = @"dots";
@@ -473,8 +475,13 @@ static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
 
 @implementation XNSpaceBackgroundView {
   CALayer* _root;
+  CALayer* _fadeHost;   // Colour + pattern layers: fades a whole background in / out.
   CALayer* _colorLayer;
-  XNTiledPatternLayer* _patternLayer;
+  CALayer* _patternHost;  // The pattern layers: |patternFade| (swipe overlay blend).
+  XNTiledPatternLayer* _patternLayer;   // The current pattern.
+  XNTiledPatternLayer* _patternLayerB;  // The cross-fade partner: the other pattern.
+  CGFloat _patternFade;
+  NSUInteger _fadeToken;
   NSArray<NSColor*>* _points;
   NSString* _patternID;
   CGFloat _patternOpacity;
@@ -496,10 +503,18 @@ static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
     self.wantsLayer = YES;
     self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
     self.layer.masksToBounds = YES;
+    _patternFade = 1;
+    _fadeHost = [CALayer layer];
     _colorLayer = [CALayer layer];
+    _patternHost = [CALayer layer];
     _patternLayer = [[XNTiledPatternLayer alloc] init];
-    [self.layer addSublayer:_colorLayer];
-    [self.layer addSublayer:_patternLayer];
+    _patternLayerB = [[XNTiledPatternLayer alloc] init];
+    _patternLayerB.hidden = YES;
+    [self.layer addSublayer:_fadeHost];
+    [_fadeHost addSublayer:_colorLayer];
+    [_fadeHost addSublayer:_patternHost];
+    [_patternHost addSublayer:_patternLayer];
+    [_patternHost addSublayer:_patternLayerB];
     self.hidden = YES;
     self.translatesAutoresizingMaskIntoConstraints = NO;
   }
@@ -522,8 +537,42 @@ static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
   return _patternLayer;
 }
 
+- (CALayer*)patternLayerB {
+  return _patternLayerB;
+}
+
 - (BOOL)hasBackground {
   return _points.count > 0;
+}
+
+- (CGFloat)effectivePatternAlphaForPattern:(NSString*)patternID {
+  if (self.hidden) {
+    return 0;
+  }
+  CGFloat sum = 0;
+  for (XNTiledPatternLayer* l in @[ _patternLayer, _patternLayerB ]) {
+    CALayer* pres = l.presentationLayer ?: l;
+    if (!l.hidden && [l.patternID isEqualToString:patternID]) {
+      sum += pres.opacity / kMaxPatternAlpha;
+    }
+  }
+  // -alphaValue is the root layer's opacity.
+  CALayer* rootPres = self.layer.presentationLayer ?: self.layer;
+  CALayer* hostPres = _patternHost.presentationLayer ?: _patternHost;
+  CALayer* fadePres = _fadeHost.presentationLayer ?: _fadeHost;
+  return sum * rootPres.opacity * hostPres.opacity * fadePres.opacity;
+}
+
+- (CGFloat)patternFade {
+  return _patternFade;
+}
+
+- (void)setPatternFade:(CGFloat)fade {
+  _patternFade = std::min<CGFloat>(1, std::max<CGFloat>(0, fade));
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _patternHost.opacity = _patternFade;
+  [CATransaction commit];
 }
 
 - (CGFloat)glassLevel {
@@ -625,8 +674,10 @@ static CGFloat GlassTintAlphaForLevel(CGFloat level) {
   [super viewDidChangeBackingProperties];
   CGFloat s = self.window.backingScaleFactor ?: 2;
   _patternLayer.contentsScale = s;
+  _patternLayerB.contentsScale = s;
   _colorLayer.contentsScale = s;
   [_patternLayer setNeedsDisplay];
+  [_patternLayerB setNeedsDisplay];
 }
 
 - (void)layout {
@@ -634,8 +685,11 @@ static CGFloat GlassTintAlphaForLevel(CGFloat level) {
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   CGRect b = self.layer.bounds;
+  _fadeHost.frame = b;
   _colorLayer.frame = b;
+  _patternHost.frame = b;
   _patternLayer.frame = b;
+  _patternLayerB.frame = b;
   for (CALayer* l in _colorLayer.sublayers) {
     l.frame = _colorLayer.bounds;
   }
@@ -783,6 +837,66 @@ static NSColor* LerpSRGB(NSColor* a, NSColor* b, CGFloat t) {
                              alpha:x.alphaComponent + (y.alphaComponent - x.alphaComponent) * t];
 }
 
+// Opacity of |layer| as it is on screen now (a running animation counts).
+static float OnScreenOpacity(CALayer* layer) {
+  return layer.animationKeys.count && layer.presentationLayer
+             ? layer.presentationLayer.opacity
+             : layer.opacity;
+}
+
+// Opacity |from| -> |to| over |duration| (the model value is |to| at once).
+// Callers run inside a disabled-actions transaction.
+static void FadeLayer(CALayer* layer, NSString* key, float from, float to,
+                      NSTimeInterval duration) {
+  [layer removeAnimationForKey:key];
+  layer.opacity = to;
+  if (duration <= 0 || from == to) {
+    return;
+  }
+  CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  a.fromValue = @(from);
+  a.toValue = @(to);
+  a.duration = duration;
+  a.timingFunction =
+      [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+  [layer addAnimation:a forKey:key];
+}
+
+// Points |layer| at |pid| and draws it now, in the current transaction (a
+// late async draw shows as a flash). Hidden for none.
+- (void)showPattern:(NSString*)pid onLayer:(XNTiledPatternLayer*)layer {
+  NSColor* ink = XNIsDarkAppearance(self.effectiveAppearance) ? NSColor.whiteColor
+                                                              : NSColor.blackColor;
+  const BOOL none = [pid isEqualToString:XNPatternNone];
+  if (!none && (![layer.patternID isEqualToString:pid] || ![layer.ink isEqual:ink])) {
+    layer.patternID = pid;
+    layer.ink = ink;
+    layer.contentsScale = self.window.backingScaleFactor ?: 2;
+    [layer setNeedsDisplay];
+    [layer displayIfNeeded];
+  } else if (none) {
+    layer.patternID = XNPatternNone;
+  }
+  layer.hidden = none;
+}
+
+// The partner layer carries the pattern that is not the current one.
+- (void)clearPatternPartner {
+  [_patternLayerB removeAnimationForKey:@"xnPattern"];
+  _patternLayerB.hidden = YES;
+  _patternLayerB.opacity = 0;
+}
+
+// Bring the whole background to full strength again; returns the on-screen
+// fade it had (1 when none was running). Stops a pending hide.
+- (float)cancelBackgroundFade {
+  ++_fadeToken;
+  const float current = OnScreenOpacity(_fadeHost);
+  [_fadeHost removeAnimationForKey:kXNSpaceFadeKey];
+  _fadeHost.opacity = 1;
+  return current;
+}
+
 - (BOOL)blendFromPoints:(NSArray<NSColor*>*)fa
               patternID:(NSString*)pa
                 opacity:(CGFloat)oa
@@ -793,8 +907,10 @@ static NSColor* LerpSRGB(NSColor* a, NSColor* b, CGFloat t) {
   NSUInteger n = std::min<NSUInteger>(3, fa.count);
   NSString* ida = [XNSpacePattern isValidPatternID:pa ?: @""] ? pa : XNPatternNone;
   NSString* idb = [XNSpacePattern isValidPatternID:pb ?: @""] ? pb : XNPatternNone;
+  // The colour structure must match; the patterns may differ (their layers
+  // cross-fade by |progress| like the colours).
   if (self.hidden || n == 0 || n != std::min<NSUInteger>(3, fb.count) ||
-      n != _builtPointCount || ![ida isEqual:idb] || ![ida isEqual:_builtPatternID]) {
+      n != _builtPointCount || ![ida isEqual:_builtPatternID]) {
     return NO;
   }
   p = std::min<CGFloat>(1, std::max<CGFloat>(0, p));
@@ -805,10 +921,40 @@ static NSColor* LerpSRGB(NSColor* a, NSColor* b, CGFloat t) {
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   [self.layer removeAnimationForKey:kXNSpaceCrossfadeKey];
+  [self cancelBackgroundFade];
   [self setColorLayersForPoints:pts duration:0];
-  _patternLayer.opacity = (oa + (ob - oa) * p) * kMaxPatternAlpha;
+  [_patternLayer removeAnimationForKey:@"xnColor:opacity"];
+  [_patternLayerB removeAnimationForKey:@"xnPattern"];
+  if ([ida isEqual:idb]) {
+    _patternLayer.opacity = (oa + (ob - oa) * p) * kMaxPatternAlpha;
+    [self clearPatternPartner];
+  } else {
+    // Old pattern out, new one in.
+    _patternLayer.opacity = oa * (1 - p) * kMaxPatternAlpha;
+    [self showPattern:idb onLayer:_patternLayerB];
+    _patternLayerB.opacity = ob * p * kMaxPatternAlpha;
+    _patternLayerB.hidden = _patternLayerB.hidden || p <= 0;
+  }
   [CATransaction commit];
   return YES;
+}
+
+// Same colour structure: interpolates the colours in place and moves the
+// pattern layers to the new pattern: same pattern, its strength; otherwise the
+// old pattern fades out on the partner layer while the new one fades in.
+- (void)interpolateToCurrentOver:(NSTimeInterval)d oldPattern:(NSString*)oldPattern {
+  [self interpolateColorLayersOver:d];
+  const float target = _patternOpacity * kMaxPatternAlpha;
+  const float shown = OnScreenOpacity(_patternLayer);
+  if ([oldPattern isEqual:_patternID]) {
+    AnimateLayerValue(_patternLayer, @"opacity", @(target), d);
+    return;
+  }
+  [_patternLayer removeAnimationForKey:@"xnColor:opacity"];
+  [self showPattern:oldPattern onLayer:_patternLayerB];
+  FadeLayer(_patternLayerB, @"xnPattern", _patternLayerB.hidden ? 0 : shown, 0, d);
+  [self showPattern:_patternID onLayer:_patternLayer];
+  FadeLayer(_patternLayer, @"xnColor:opacity", 0, target, d);
 }
 
 - (void)applyAnimated:(BOOL)animated {
@@ -820,39 +966,65 @@ static NSColor* LerpSRGB(NSColor* a, NSColor* b, CGFloat t) {
   if ([key isEqualToString:_appliedKey]) {
     return;
   }
-  const BOOL hadBackground = _appliedKey != nil && _shownBackground;
+  const BOOL hadAny = _appliedKey != nil;
   const NSUInteger oldCount = _builtPointCount;
   NSString* oldPattern = _builtPatternID;
+  // On screen before this change (a fade-out in progress still shows it).
+  const BOOL wasVisible = hadAny && !self.hidden && oldCount > 0;
   _appliedKey = key;
   _shownBackground = has;
-  const BOOL motionOK =
-      animated && has && hadBackground && !self.hidden && self.window &&
+  const BOOL canAnimate =
+      animated && hadAny && self.window &&
       !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-  // Same structure: interpolate the colours (and the pattern opacity) in
+  const NSTimeInterval d = kXNSpaceCrossfadeDuration;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  const float fadeWas = [self cancelBackgroundFade];
+  [CATransaction commit];
+  // Same structure: interpolate the colours (and cross-fade the patterns) in
   // place instead of cross-fading two renders.
-  if (motionOK && oldCount == _points.count && [oldPattern isEqual:_patternID]) {
+  if (canAnimate && has && wasVisible && oldCount == _points.count) {
     [self.layer removeAnimationForKey:kXNSpaceCrossfadeKey];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    [self interpolateColorLayersOver:kXNSpaceCrossfadeDuration];
-    AnimateLayerValue(_patternLayer, @"opacity",
-                      @((float)(_patternOpacity * kMaxPatternAlpha)),
-                      kXNSpaceCrossfadeDuration);
+    [self interpolateToCurrentOver:d oldPattern:oldPattern];
+    // A fade-out this interrupts comes back to full.
+    FadeLayer(_fadeHost, kXNSpaceFadeKey, fadeWas, 1, d);
     [CATransaction commit];
+    _builtPatternID = [_patternID copy];
+    return;
+  }
+  // Fading out to no background: the old one stays up and fades, then goes.
+  if (canAnimate && !has && wasVisible) {
+    [self.layer removeAnimationForKey:kXNSpaceCrossfadeKey];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    FadeLayer(_fadeHost, kXNSpaceFadeKey, fadeWas, 0, d);
+    [CATransaction commit];
+    const NSUInteger token = _fadeToken;
+    __weak XNSpaceBackgroundView* weakSelf = self;
+    // A timer (not a main-queue block): it also fires in nested run loops.
+    [NSTimer scheduledTimerWithTimeInterval:d + 0.03
+                                    repeats:NO
+                                      block:^(NSTimer*) {
+                                        XNSpaceBackgroundView* me = weakSelf;
+                                        if (me && me->_fadeToken == token &&
+                                            me->_points.count == 0) {
+                                          [me finishFadeOut];
+                                        }
+                                      }];
     return;
   }
   _builtPointCount = _points.count;
   _builtPatternID = [_patternID copy];
-  // Cross-fade old -> new (colour layers and pattern together: a transition
-  // on the root layer blends the whole old render into the new one, so
-  // nothing flashes). Not on the first set, not when there was nothing to
-  // fade from or to (private windows never have a background), and not
-  // under Reduce Motion.
-  if (animated && has && hadBackground && !self.hidden && self.window &&
-      !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+  // Cross-fade old -> new when the colour structure changes (colour layers and
+  // pattern together: a transition on the root layer blends the whole old
+  // render into the new one, so nothing flashes). Not on the first set, not
+  // when there was nothing to fade from or to, and not under Reduce Motion.
+  if (canAnimate && has && wasVisible) {
     CATransition* fade = [CATransition animation];
     fade.type = kCATransitionFade;
-    fade.duration = kXNSpaceCrossfadeDuration;
+    fade.duration = d;
     fade.timingFunction =
         [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
     [self.layer addAnimation:fade forKey:kXNSpaceCrossfadeKey];
@@ -863,18 +1035,32 @@ static NSColor* LerpSRGB(NSColor* a, NSColor* b, CGFloat t) {
   [CATransaction setDisableActions:YES];
   self.hidden = !has;
   [self rebuildColorLayers];
-  BOOL dark = XNIsDarkAppearance(self.effectiveAppearance);
-  _patternLayer.patternID = _patternID;
-  _patternLayer.ink = dark ? NSColor.whiteColor : NSColor.blackColor;
+  [self clearPatternPartner];
+  [_patternLayer removeAnimationForKey:@"xnColor:opacity"];
+  _patternLayer.patternID = XNPatternNone;  // Forces the redraw below.
+  [self showPattern:has ? _patternID : XNPatternNone onLayer:_patternLayer];
   _patternLayer.opacity = has ? _patternOpacity * kMaxPatternAlpha : 0;
-  _patternLayer.hidden = !has || [_patternID isEqualToString:XNPatternNone];
-  _patternLayer.contentsScale = self.window.backingScaleFactor ?: 2;
-  [_patternLayer setNeedsDisplay];
-  // Draw the new pattern now, in this transaction: the fade must start from
-  // a complete frame (a late async draw shows as a flash).
-  [_patternLayer displayIfNeeded];
+  // Nothing before: the new background fades in from nothing.
+  if (canAnimate && has && !wasVisible) {
+    FadeLayer(_fadeHost, kXNSpaceFadeKey, 0, 1, d);
+  }
   [CATransaction commit];
   [self setNeedsLayout:YES];
+}
+
+// End of a fade-out to nothing: hides the view and clears the layers.
+- (void)finishFadeOut {
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [self cancelBackgroundFade];
+  _builtPointCount = 0;
+  _builtPatternID = XNPatternNone;
+  self.hidden = YES;
+  [self rebuildColorLayers];
+  [self clearPatternPartner];
+  [self showPattern:XNPatternNone onLayer:_patternLayer];
+  _patternLayer.opacity = 0;
+  [CATransaction commit];
 }
 
 - (NSString*)keyOfPoints {

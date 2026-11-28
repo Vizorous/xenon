@@ -45,6 +45,7 @@ static int gStrayClicks = 0;
 
 // Test-only window: always "key" (the app is never active) and never moved
 // back on-screen by AppKit.
+
 // Window-level hit test, the way Chromium's RenderWidgetHostViewCocoa decides
 // whether a mouse event belongs to it (shouldIgnoreMouseEvent:).
 static NSView* XNTestWindowHit(NSWindow* w, NSPoint pInWindow) {
@@ -2725,6 +2726,160 @@ void TestSpaceSwipeBlend(void) {
             fabs(glass.strength - 0.25) < 0.001 && fabs(glass.blur - 0.5) < 0.001,
         @"release: settles exactly on the new space's colours");
   Dispose(c);
+}
+
+// Visible strength of |pid| in the whole space backdrop (base + swipe overlay).
+static CGFloat EffPattern(XNBrowserWindowController* c, NSString* pid) {
+  CGFloat e = [c.spaceBackgroundView effectivePatternAlphaForPattern:pid];
+  if (c.blendOverlayView) {
+    e += [c.blendOverlayView effectivePatternAlphaForPattern:pid];
+  }
+  return e;
+}
+
+// Frame sampling of the pattern layer during a space swipe and a programmatic
+// switch: it blends with the colours, never cuts (I4).
+void TestPatternBlend(void) {
+  Note(@"scenario: pattern fades with the space blend");
+  struct Spec {
+    const char* name;
+    NSArray<NSColor*>* pts;
+    NSString* pat;
+    CGFloat op;
+  };
+  NSArray<NSColor*>* one = @[ TC(0.2, 0.6, 0.9) ];
+  NSArray<NSColor*>* one2 = @[ TC(0.9, 0.4, 0.2) ];
+  NSArray<NSColor*>* three =
+      @[ TC(0.9, 0.1, 0.1), TC(0.9, 0.5, 0.1), TC(0.9, 0.9, 0.1) ];
+  struct Case {
+    const char* name;
+    Spec from, to;
+  };
+  Case cases[] = {
+      {"patterned->plain", {"a", one, @"dots", 0.8}, {"b", one2, @"none", 0.8}},
+      {"plain->patterned", {"a", one, @"none", 0.8}, {"b", one2, @"grid", 0.6}},
+      {"pattern A->B", {"a", one, @"dots", 0.8}, {"b", one2, @"grid", 0.6}},
+      {"patterned->no background", {"a", one, @"dots", 0.8}, {"b", @[], @"none", 0}},
+      {"no background->patterned", {"a", @[], @"none", 0}, {"b", one2, @"grid", 0.6}},
+      {"patterned->plain (other structure)", {"a", one, @"dots", 0.8},
+       {"b", three, @"none", 0.8}},
+      {"same pattern, opacity", {"a", one, @"dots", 0.8}, {"b", one2, @"dots", 0.2}},
+  };
+  const CGFloat kK = 0.34;
+  const CGFloat tol = 0.06;
+  BOOL reduceMotion = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  for (const Case& cs : cases) {
+    NSString* label = [NSString stringWithUTF8String:cs.name];
+    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNBrowserWindowController* c = MakeBrowser(model);
+    NSWindow* w = c.window;
+    [model addSpaceNamed:@"Second" emoji:@"🌊"];
+    XNSpace* second = model.currentSpace;
+    XNSpace* first = model.spaces[model.spaces.count - 2];
+    [model setBackgroundPoints:cs.from.pts
+                     patternID:cs.from.pat
+                patternOpacity:cs.from.op
+                      forSpace:first];
+    [model setBackgroundPoints:cs.to.pts
+                     patternID:cs.to.pat
+                patternOpacity:cs.to.op
+                      forSpace:second];
+    [model selectSpaceAtIndex:(NSInteger)[model.spaces indexOfObject:first]];
+    Spin(0.6);
+    Layout(w);
+    XNSidebarView* sb = c.sidebar;
+    NSString* pa = cs.from.pat;
+    NSString* pb = cs.to.pat;
+    CGFloat oa = cs.from.pts.count && ![pa isEqualToString:@"none"] ? cs.from.op : 0;
+    CGFloat ob = cs.to.pts.count && ![pb isEqualToString:@"none"] ? cs.to.op : 0;
+    // Expected visible strength of each pattern at progress p.
+    auto expectA = [&](CGFloat p) {
+      if ([pa isEqualToString:@"none"]) return (CGFloat)0;
+      if ([pa isEqualToString:pb]) return oa + (ob - oa) * p;
+      return oa * (1 - p);
+    };
+    auto expectB = [&](CGFloat p) {
+      if ([pb isEqualToString:@"none"] || [pa isEqualToString:pb]) return (CGFloat)0;
+      return ob * p;
+    };
+    // The overlay path (other colour structure) layers the neighbour over the
+    // current background, so the old pattern is covered by (about) the
+    // overlay's opacity rather than fading itself.
+    const BOOL overlay = cs.from.pts.count != cs.to.pts.count || cs.from.pts.count == 0;
+    [sb testSwipeToRaw:-100000];
+    CGFloat pitch = fabs(sb.spaceSwipeOffset);
+    NSMutableString* frames = [NSMutableString string];
+    for (NSNumber* pn in @[ @0.0, @0.25, @0.5, @0.75, @1.0 ]) {
+      CGFloat p = pn.doubleValue;
+      [sb testSwipeToRaw:-pitch * (p == 0 ? 0.001 : p)];
+      Spin(0.02);
+      CGFloat ea = EffPattern(c, pa), eb = EffPattern(c, pb);
+      if ([pa isEqualToString:pb]) eb = 0;
+      if (![pa isEqualToString:pb]) {
+        [frames appendFormat:@" p=%.2f %@=%.2f %@=%.2f;", p, pa, ea, pb, eb];
+      } else {
+        [frames appendFormat:@" p=%.2f %@=%.2f;", p, pa, ea];
+      }
+      CGFloat wantA = expectA(p), wantB = expectB(p);
+      BOOL ok;
+      if (overlay) {
+        // The overlay (other colour structure) fades in over the current
+        // background: the old pattern layer fades by (1 - p) under it, the
+        // new pattern comes in by p. No background on the other side: the
+        // base fades out by (1 - p).
+        CGFloat covered = oa * (1 - p);
+        CGFloat wantNew = cs.to.pts.count ? ob * p : 0;
+        if ([pa isEqualToString:pb]) wantNew = 0;
+        ok = fabs(ea - covered) < tol && (fabs(eb - wantNew) < tol ||
+                                          [pa isEqualToString:pb]);
+      } else {
+        ok = fabs(ea - wantA) < tol && fabs(eb - wantB) < tol;
+      }
+      Check(ok, [NSString stringWithFormat:@"%@ swipe p=%.2f: pattern strength blends (%@ %.2f/%.2f, %@ %.2f/%.2f)",
+                                           label, p, pa, ea, wantA, pb, eb, wantB]);
+    }
+    Note([NSString stringWithFormat:@"frames %@:%@", label, frames]);
+    // Cancel: swipe back, release: exactly the old space again.
+    [sb testSwipeToRaw:-pitch * 0.5];
+    Spin(0.02);
+    [sb testSwipeToRaw:-1];
+    [sb testReleaseSwipe];
+    Spin(0.8);
+    Check(model.currentSpace == first && fabs(EffPattern(c, pa) - oa) < 0.01 &&
+              ([pa isEqualToString:pb] || EffPattern(c, pb) < 0.01),
+          [label stringByAppendingString:@": cancel restores the old pattern exactly"]);
+    // Settle on the new space: exactly its pattern, nothing of the old.
+    [sb testSwipeToRaw:-pitch * 0.5];
+    [sb testReleaseSwipe];
+    Spin(0.9);
+    Check(model.currentSpace == second && fabs(EffPattern(c, pb) - ob) < 0.01 &&
+              ([pa isEqualToString:pb] || EffPattern(c, pa) < 0.01),
+          [label stringByAppendingString:@": settle ends exactly on the new pattern"]);
+    // Programmatic switch back (first): sampled mid-way.
+    [model selectSpaceAtIndex:(NSInteger)[model.spaces indexOfObject:first]];
+    Spin(0.12);
+    CGFloat midNew = EffPattern(c, pa), midOld = EffPattern(c, pb);
+    const BOOL structureChange = cs.from.pts.count && cs.to.pts.count &&
+                                 cs.from.pts.count != cs.to.pts.count;
+    if (!reduceMotion && structureChange) {
+      // Another colour structure: the renders cross-fade (a transition).
+      Check([c.spaceBackgroundView.layer animationForKey:kXNSpaceCrossfadeKey] != nil,
+            [label stringByAppendingString:@" switch: renders cross-fade"]);
+    } else if (!reduceMotion) {
+      BOOL aMoves = [pa isEqualToString:pb] ? fabs(midNew - ob) > 0.01 && fabs(midNew - oa) > 0.01
+                                            : (oa == 0 || (midNew > 0.02 && midNew < oa - 0.02));
+      BOOL bMoves = [pa isEqualToString:pb] || ob == 0 || (midOld > 0.02 && midOld < ob - 0.02);
+      Check(aMoves && bMoves,
+            [NSString stringWithFormat:@"%@ switch mid-way: both patterns part-faded (%@ %.2f of %.2f, %@ %.2f of %.2f)",
+                                       label, pa, midNew, oa, pb, midOld, ob]);
+    }
+    Spin(0.5);
+    Check(model.currentSpace == first && fabs(EffPattern(c, pa) - oa) < 0.01 &&
+              ([pa isEqualToString:pb] || EffPattern(c, pb) < 0.01),
+          [label stringByAppendingString:@": switch ends exactly on the new pattern"]);
+    (void)kK;
+    Dispose(c);
+  }
 }
 
 // Window-level hit test, the way Chromium's RenderWidgetHostViewCocoa decides
@@ -6697,7 +6852,7 @@ void TestCustomizeSpaceColor(void) {
 
   // Switching spaces switches the background.
   [model addSpaceNamed:@"Second" emoji:@"🌊"];
-  Spin(0.3);
+  Spin(0.6);  // The old background fades out (0.25s), then hides.
   Check(!bg.hasBackground && bg.hidden, @"new space has no background");
   Check(SurfacesAreGlass(c, NO) && BackdropBehindGlass(c, NO),
         @"new space: sidebar and strip back to untinted glass over the wash");
@@ -9508,6 +9663,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSidebarSwallowsPointer);
   XN_RUN(TestSpaceColorInterpolation);
   XN_RUN(TestSpaceSwipeBlend);
+  XN_RUN(TestPatternBlend);
   XN_RUN(TestSpaceSwipe);
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragSpaces);

@@ -528,6 +528,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNPeekHotZoneView* _topHotZone;
   XNBoxView* _tint;
   XNSpaceBackgroundView* _spaceBackground;
+  NSUInteger _washHideToken;
   XNSpaceBackgroundView* _blendOverlay;  // Swipe blend: the neighbour's background.
   BOOL _blendActive;  // A swipe blend is showing (progress > 0).
   NSString* _spaceBackgroundSpace;  // Space the background was last shown for.
@@ -1291,6 +1292,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [self applySpaceBackground];
 }
 
+- (XNSpaceBackgroundView*)blendOverlayView {
+  return _blendOverlay;
+}
+
 - (XNSpaceBackgroundView*)spaceBackgroundView {
   return _spaceBackground;
 }
@@ -1319,19 +1324,37 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                      animated:spaceChanged && !blended];
   _spaceBackground.glassLevel = show ? space.glassLevel : 0.75;
   if (!self.privateWindow) {
-    _tint.hidden = _spaceBackground.hasBackground;
-    _wash.hidden = _spaceBackground.hasBackground;
+    // Direct switches (no slide: a model change, or no window yet) still blend
+    // over the cross-fade duration; a slide blends live from its progress.
+    const NSTimeInterval d = (spaceChanged && !blended && self.window.visible)
+                                 ? kXNSpaceCrossfadeDuration
+                                 : 0;
+    // The wash under a background that fades in stays until the fade is over
+    // (so plain -> patterned blends, not cuts); it shows at once when the
+    // background goes away (the background fades out over it).
+    const NSUInteger washToken = ++_washHideToken;
+    if (_spaceBackground.hasBackground && d > 0 && !_wash.hidden &&
+        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+      __weak XNBrowserWindowController* weakSelf = self;
+      [NSTimer scheduledTimerWithTimeInterval:d + 0.05
+                                      repeats:NO
+                                        block:^(NSTimer*) {
+                                          XNBrowserWindowController* me = weakSelf;
+                                          if (me && me->_washHideToken == washToken) {
+                                            me->_tint.hidden = me->_spaceBackground.hasBackground;
+                                            me->_wash.hidden = me->_spaceBackground.hasBackground;
+                                          }
+                                        }];
+    } else {
+      _tint.hidden = _spaceBackground.hasBackground;
+      _wash.hidden = _spaceBackground.hasBackground;
+    }
     // Arc: the background tints the whole chrome. The sidebar and the strip
     // stay Liquid Glass over it (blurring and refracting its colours and
     // pattern), lightly tinted with its average colour. No background: the
     // plain glass over the wash.
     // Blur slider: backdrop blur under the glass (page and background).
     CGFloat blur = show ? space.panelBlur : 0;
-    // Direct switches (no slide: a model change, or no window yet) still blend
-    // over the cross-fade duration; a slide blends live from its progress.
-    const NSTimeInterval d = (spaceChanged && !blended && self.window.visible)
-                                 ? kXNSpaceCrossfadeDuration
-                                 : 0;
     for (XNGlassView* glass in [self chromeGlassViews]) {
       [glass animateTintColor:_spaceBackground.glassTintColor
                      strength:_spaceBackground.glassLevel
@@ -1364,6 +1387,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 - (void)endSpaceBlend {
   _blendActive = NO;
   _spaceBackground.alphaValue = 1;
+  _spaceBackground.patternFade = 1;
   _blendOverlay.hidden = YES;
   _blendOverlay.alphaValue = 1;
 }
@@ -1384,6 +1408,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   }
   progress = MIN(1, progress);
   _blendActive = YES;
+  ++_washHideToken;
   NSArray<NSColor*>*ptsA, *ptsB;
   NSString *patA, *patB;
   CGFloat opA, opB, lvA, lvB, blA, blB;
@@ -1412,6 +1437,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                                progress:progress]) {
     _blendOverlay.hidden = YES;
     _spaceBackground.alphaValue = 1;
+    _spaceBackground.patternFade = 1;
     return;
   }
   // Different structure: the neighbour's background fades in over the
@@ -1427,6 +1453,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _blendOverlay.glassLevel = lvB;
   _blendOverlay.alphaValue = toHas ? progress : 1;
   _spaceBackground.alphaValue = toHas ? 1 : 1 - progress;
+  // The overlay (almost opaque) covers the current background's pattern: fade
+  // that pattern out with the blend too, so it ends at nothing, not at 6%.
+  _spaceBackground.patternFade = toHas ? 1 - progress : 1;
 }
 
 // The current space's own values, no animation.

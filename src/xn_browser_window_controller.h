@@ -131,6 +131,8 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // The current space's background view (behind the sidebar and the page
 // hole; hidden while the space has none). Tests.
 @property(nonatomic, readonly) XNSpaceBackgroundView* spaceBackgroundView;
+// Tests: the neighbour background shown during a swipe blend (nil until one).
+@property(nonatomic, readonly, nullable) XNSpaceBackgroundView* blendOverlayView;
 // Soft colour pools on the backdrop behind the glass, shown only without a
 // space background (and never in private windows). Tests.
 @property(nonatomic, readonly) NSView* backdropWashView;

@@ -61,18 +61,27 @@ static const NSTimeInterval kXNSpaceCrossfadeDuration = 0.25;
 @property(nonatomic) CGFloat patternOpacity;
 // 0...1: Liquid Glass strength, shapes -glassTintColor. Default 0.5.
 @property(nonatomic) CGFloat glassLevel;
-// Re-applies everything; the swap cross-fades (0.25s) when |animated|, there
-// was a background before, and Reduce Motion is off. The first set never
+// 0...1 (default 1): multiplies the pattern layers' strength; the swipe
+// overlay blend uses it to fade the covered background's pattern out.
+@property(nonatomic) CGFloat patternFade;
+// Re-applies everything; the change animates (0.25s) when |animated|, there
+// was a background before, and Reduce Motion is off: same colour structure
+// interpolates the colours and cross-fades the patterns (old out, new in);
+// another structure cross-fades the renders; a background appearing or going
+// away fades in / out (patterned <-> plain never cuts). The first set never
 // animates.
 - (void)setPoints:(NSArray<NSColor*>*)points
         patternID:(NSString*)patternID
    patternOpacity:(CGFloat)opacity
          animated:(BOOL)animated;
 // Space-swipe blend: shows lerp(from, to, progress) in place, no animation
-// (the caller drives |progress| 0...1 every frame). Only when both specs have
-// the layer structure currently built (same point count, same pattern id, a
-// background shown); returns NO and changes nothing otherwise. progress 0
-// shows |from| exactly. The next setPoints: re-applies the real values.
+// (the caller drives |progress| 0...1 every frame): colours lerp, patterns
+// of the same id lerp their strength, different patterns cross-fade (old
+// strength * (1 - progress) out, new * progress in). Only when both specs have
+// the colour structure currently built (same point count, a background shown,
+// |fromPattern| is the pattern shown); returns NO and changes nothing
+// otherwise. progress 0 shows |from| exactly. The next setPoints: re-applies
+// the real values.
 - (BOOL)blendFromPoints:(NSArray<NSColor*>*)fromPoints
               patternID:(NSString*)fromPattern
                 opacity:(CGFloat)fromOpacity
@@ -88,6 +97,13 @@ static const NSTimeInterval kXNSpaceCrossfadeDuration = 0.25;
 @property(nonatomic, readonly) CALayer* colorLayer;    // Flat / gradient host.
 @property(nonatomic, readonly) CALayer* patternLayer;  // Nil-contents when none.
 @property(nonatomic, readonly) BOOL hasBackground;
+// Tests: the visible strength of |patternID| (0...1 of the layer opacity,
+// times this view's alpha and fade; 0 while hidden): what a frame sample of
+// the pattern would show. Reads the presentation values, so a running
+// animation counts. Sums the primary and the cross-fade pattern layer.
+- (CGFloat)effectivePatternAlphaForPattern:(NSString*)patternID;
+// Tests: the cross-fade partner pattern layer.
+@property(nonatomic, readonly) CALayer* patternLayerB;
 // The background's average colour (washed like the background, per
 // appearance), faint: lightly tints the sidebar / strip Liquid Glass while
 // the space has a background. Nil without one. Same object until points
