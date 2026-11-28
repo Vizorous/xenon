@@ -121,6 +121,8 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_panes.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_shortcuts.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_shortcuts.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
@@ -8416,6 +8418,124 @@ void RunProfiles() {
   ResetXenon(e);
 }
 
+
+// Settings > Shortcuts under Chromium: a rebinding reaches the main menu
+// (Xenon's own item and a Chromium IDC item), runs from the window's key
+// handling, is kept in local state, and the old keys stop working.
+NSEvent* ShortcutKey(NSWindow* w, NSEventModifierFlags mods, NSString* chars, unsigned short code) {
+  return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                          location:NSZeroPoint
+                     modifierFlags:mods
+                         timestamp:NSProcessInfo.processInfo.systemUptime
+                      windowNumber:w.windowNumber
+                           context:nil
+                        characters:chars
+       charactersIgnoringModifiers:chars
+                         isARepeat:NO
+                           keyCode:code];
+}
+
+NSMenuItem* MainMenuItem(NSMenu* menu, BOOL (^match)(NSMenuItem*)) {
+  for (NSMenuItem* item in menu.itemArray) {
+    if (match(item)) return item;
+    if (item.submenu) {
+      if (NSMenuItem* found = MainMenuItem(item.submenu, match)) return found;
+    }
+  }
+  return nil;
+}
+
+void RunShortcuts() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: shortcuts (rebinding, main menu, key handling, local state)");
+  ResetXenon(e);
+  XNBrowserWindowController* c = e.c;
+  NSWindow* w = c.window;
+  xenon::EnsureShortcuts();
+  XNShortcutStore* store = XNShortcutStore.shared;
+  PrefService* local = g_browser_process->local_state();
+  Check(local->FindPreference(xenon::xprefs::kShortcuts) && store.hostDispatchedCommandIDs.count > 0 &&
+            xenon::ChromiumCommandForShortcut("tab.new") == IDC_NEW_TAB,
+        @"shortcuts: local state pref registered, Chromium commands mapped");
+  [store resetAll];
+  NSMenuItem* toggle = MainMenuItem(NSApp.mainMenu, ^BOOL(NSMenuItem* i) { return i.action == @selector(toggleSidebar:); });
+  NSMenuItem* newTab = MainMenuItem(NSApp.mainMenu, ^BOOL(NSMenuItem* i) {
+    return i.tag == IDC_NEW_TAB && i.action == NSSelectorFromString(@"commandDispatch:");
+  });
+  NSMenuItem* settings = MainMenuItem(NSApp.mainMenu, ^BOOL(NSMenuItem* i) {
+    return i.tag == IDC_OPTIONS && i.action == NSSelectorFromString(@"showPreferences:");
+  });
+  Check(toggle && newTab && settings && [toggle.keyEquivalent isEqualToString:@"s"] &&
+            [newTab.keyEquivalent isEqualToString:@"t"] && [settings.keyEquivalent isEqualToString:@","],
+        @"shortcuts: default key equivalents (⌃⌘S, ⌘T, ⌘,)");
+
+  // Xenon's own command: Toggle Sidebar to ⌥⌘S.
+  const NSEventModifierFlags optCmd = NSEventModifierFlagOption | NSEventModifierFlagCommand;
+  Check([store setCombo:[XNKeyCombo comboFromString:@"⌥⌘S"] forCommand:@"sidebar.toggle"].ok &&
+            toggle.keyEquivalentModifierMask == optCmd,
+        @"shortcuts: rebinding Toggle Sidebar updates the View menu item (⌥⌘S)");
+  BOOL before = c.sidebarVisible;
+  Send(c, ShortcutKey(w, NSEventModifierFlagControl | NSEventModifierFlagCommand, @"s", 1));
+  Spin(0.4);
+  Check(c.sidebarVisible == before, @"shortcuts: the old ⌃⌘S no longer toggles the sidebar");
+  Send(c, ShortcutKey(w, optCmd, @"s", 1));
+  Check(WaitFor(^{ return c.sidebarVisible != before; }, 3), @"shortcuts: ⌥⌘S toggles the sidebar (window key handling)");
+  Send(c, ShortcutKey(w, optCmd, @"s", 1));
+  WaitFor(^{ return c.sidebarVisible == before; }, 3);
+
+  // A Chromium accelerator Xenon owns: New Tab to ⌥⌘T (Chromium's menu item).
+  Check([store setCombo:[XNKeyCombo comboFromString:@"⌥⌘T"] forCommand:@"tab.new"].ok &&
+            [newTab.keyEquivalent isEqualToString:@"t"] && newTab.keyEquivalentModifierMask == optCmd,
+        @"shortcuts: rebinding New Tab updates Chromium's File > New Tab item (⌥⌘T)");
+  // Helium re-applies its accelerators on activation: the next key puts it back.
+  newTab.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+  Send(c, ShortcutKey(w, optCmd, @"t", 17));
+  Check(newTab.keyEquivalentModifierMask == optCmd, @"shortcuts: a rewritten Chromium item is restored before keys run");
+  Check(WaitFor(^{ return c.commandBar != nil; }, 3) &&
+            [XNShortcutLastPerformedCommandID() isEqualToString:@"tab.new"],
+        @"shortcuts: ⌥⌘T opens the command bar (new tab)");
+  [c dismissCommandBar];
+  Spin(0.3);
+  // Settings (AppController item) to ⌥⌘,.
+  Check([store setCombo:[XNKeyCombo comboFromString:@"⌥⌘,"] forCommand:@"window.settings"].ok &&
+            settings.keyEquivalentModifierMask == optCmd,
+        @"shortcuts: Settings… follows the map (⌥⌘,)");
+
+  // Persisted in local state.
+  std::string json = local->GetString(xenon::xprefs::kShortcuts);
+  Check(json.find("sidebar.toggle") != std::string::npos && json.find("tab.new") != std::string::npos &&
+            json.find("\"version\":1") != std::string::npos,
+        [NSString stringWithFormat:@"shortcuts: saved in local state xenon.shortcuts (%s)", json.c_str()]);
+  XNShortcutStore* reread = [[XNShortcutStore alloc] initWithLoader:^NSDictionary* {
+    NSData* d = [NSData dataWithBytes:json.data() length:json.size()];
+    return [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+  } saver:nil];
+  Check([[reread comboForCommand:@"tab.new"].canonicalString isEqualToString:@"⌥⌘T"],
+        @"shortcuts: the saved map reads back");
+
+  // The Shortcuts pane edits the same store.
+  XNSettingsWindowController* wc = [XNSettingsWindowController sharedController];
+  wc.animationsEnabled = NO;
+  [wc showForModel:e.model section:XNSettingsSectionShortcuts relativeToWindow:w];
+  XNShortcutsPane* pane = (XNShortcutsPane*)wc.currentPane;
+  Check([pane isKindOfClass:XNShortcutsPane.class] && pane.shortcutStore == store &&
+            [pane.shownSections.firstObject.title isEqualToString:kXNShortcutCustomizedSectionTitle],
+        @"shortcuts: the Settings pane lists the customized shortcuts first");
+  [wc.window orderOut:nil];
+
+  // Reset: defaults back on the menu items.
+  [store resetAll];
+  Check(newTab.keyEquivalentModifierMask == NSEventModifierFlagCommand && [settings.keyEquivalent isEqualToString:@","] &&
+            settings.keyEquivalentModifierMask == NSEventModifierFlagCommand &&
+            toggle.keyEquivalentModifierMask == (NSEventModifierFlagControl | NSEventModifierFlagCommand) &&
+            local->GetString(xenon::xprefs::kShortcuts).find("tab.new") == std::string::npos,
+        @"shortcuts: Reset All restores the menu keys and clears local state");
+  ResetXenon(e);
+}
+
 void RunPathfinder();
 void RunText();
 
@@ -8448,6 +8568,8 @@ void RunScenario() {
   } else if (g_scenario == "settings") {
     RunSettingsScenarios();
     RunSettingsNoWindow();
+  } else if (g_scenario == "shortcuts") {
+    RunShortcuts();
   } else if (g_scenario == "text") {
     RunText();
   } else if (g_scenario == "bench") {
@@ -11283,7 +11405,7 @@ void MaybeStartSelfTest() {
       out == "fullscreen" || out == "ubo" || out == "archive" ||
       out == "loading" || out == "appearance" || out == "bench" ||
       out == "find" || out == "permissions" || out == "prompts" ||
-      out == "settings" || out == "crosswindow" ||
+      out == "settings" || out == "shortcuts" || out == "crosswindow" ||
       out == "customize" || out == "onscreen" || out == "empty" ||
       out == "delspace" || out == "pathfinder" || out == "profiles" || out == "spaces-1" ||
       out == "spaces-2" || out == "spaces-migrate" || out == "spaces-migrate-2" ||

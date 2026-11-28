@@ -73,6 +73,11 @@ typedef NS_ENUM(NSInteger, XNAppearanceChoice) {
 - (void)showSavePasswordBubble:(nullable id)sender;
 - (void)showControlsGallery:(nullable id)sender;
 - (void)showSettings:(nullable id)sender;        // ⌘,
+- (void)showProfilesSettings:(nullable id)sender;  // Settings > Profiles
+- (void)showLinksSettings:(nullable id)sender;     // Settings > Links
+// Pathfinder's suggestion popup: Switch / Not now (no-op when none is up).
+- (void)pathfinderSwitchProfile:(nullable id)sender;
+- (void)pathfinderDismissSuggestion:(nullable id)sender;
 - (void)chooseAppearance:(nullable id)sender;    // tag = XNAppearanceChoice
 // "Recently Archived" submenu: filled on demand by the responder that owns
 // the model, and reopening an item (tag = index into model.archivedTabs).

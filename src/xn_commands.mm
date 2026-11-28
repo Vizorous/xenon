@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_shortcuts.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
@@ -39,6 +40,16 @@ NSMenuItem* Submenu(NSString* title, NSMenu* menu) {
                                          keyEquivalent:@""];
   menu.title = title;
   item.submenu = menu;
+  return item;
+}
+
+// The user's shortcut for the commands of |item| (a lone item: applied
+// through a throwaway menu).
+NSMenuItem* WithShortcut(NSMenuItem* item) {
+  NSMenu* temp = [[NSMenu alloc] initWithTitle:@""];
+  [temp addItem:item];
+  XNShortcutApplyToMenu(temp);
+  [temp removeItem:item];
   return item;
 }
 
@@ -112,12 +123,14 @@ NSMenu* SpacesMenu(void) {
 }  // namespace
 
 NSMenuItem* XNCreateSpacesMenuItem(void) {
-  return Submenu(@"Spaces", SpacesMenu());
+  NSMenu* menu = SpacesMenu();
+  XNShortcutApplyToMenu(menu);
+  return Submenu(@"Spaces", menu);
 }
 
 NSMenuItem* XNCreateToggleSidebarMenuItem(void) {
-  return Item(@"Toggle Sidebar", @selector(toggleSidebar:), @"s",
-              kSpaceModifiers);
+  return WithShortcut(Item(@"Toggle Sidebar", @selector(toggleSidebar:), @"s",
+                           kSpaceModifiers));
 }
 
 NSMenuItem* XNCreateRecentlyArchivedMenuItem(void) {
@@ -125,7 +138,7 @@ NSMenuItem* XNCreateRecentlyArchivedMenuItem(void) {
 }
 
 NSMenuItem* XNCreateArchiveTabMenuItem(void) {
-  return Item(@"Archive Tab", @selector(archiveTab:), @"");
+  return WithShortcut(Item(@"Archive Tab", @selector(archiveTab:), @""));
 }
 
 NSMenu* XNCreateAppMenu(void) {
@@ -144,6 +157,7 @@ NSMenu* XNCreateAppMenu(void) {
   [menu addItem:Submenu(@"Appearance", AppearanceMenu())];
   [menu addItem:Item(@"Native Controls Gallery",
                      @selector(showControlsGallery:), @"")];
+  XNShortcutApplyToMenu(menu);
   return menu;
 }
 
@@ -237,6 +251,7 @@ NSMenu* XNCreateMainMenu(NSString* appName) {
                        @"")];
   NSApp.windowsMenu = window;
   [bar addItem:Submenu(@"Window", window)];
+  XNShortcutApplyToMenu(bar);
   return bar;
 }
 
@@ -418,6 +433,16 @@ NSMenuItem* BrowserItem(XNAppMenuHandler* handler,
   if (!key.length) {
     DefaultKeyFor(command, &key, &modifiers);
   }
+  // A shortcut the user rebound in Settings > Shortcuts.
+  NSString* shortcutID = command == XNBrowserCommandNewTab        ? @"tab.new"
+                         : command == XNBrowserCommandNewWindow   ? @"window.new"
+                         : command == XNBrowserCommandSettings    ? @"window.settings"
+                                                                  : nil;
+  if (shortcutID && [XNShortcutStore.shared isCustomized:shortcutID]) {
+    XNKeyCombo* combo = [XNShortcutStore.shared comboForCommand:shortcutID];
+    key = combo ? combo.menuKeyEquivalent : @"";
+    modifiers = combo ? combo.menuModifierMask : 0;
+  }
   if (key.length) {
     item.keyEquivalent = key;
     item.keyEquivalentModifierMask = modifiers;
@@ -547,6 +572,7 @@ NSMenu* XNCreateBrowserAppMenu(id<XNBrowserModelProtocol> model,
   [menu addItem:Submenu(@"Help", help)];
   [menu addItem:NSMenuItem.separatorItem];
   add(@"Quit", XNBrowserCommandQuit);
+  XNShortcutApplyToMenu(menu);
   return menu;
 }
 

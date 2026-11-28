@@ -12,6 +12,7 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_pane.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_shortcuts.h"
 
 @class XNPathfinderSettingsView;
 
@@ -80,8 +81,63 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly, nullable) XNPathfinderSettingsView* pathfinderView;
 @end
 
-// Placeholder: the shortcut editor (phase E); shows today's fixed list.
+// The shortcut editor (xn_settings_shortcuts.mm): a "Start with the basics"
+// banner with the essentials cheat sheet; a glass card with the search field
+// (record button inside), the Name / Shortcut / Both control and the grouped
+// list (row: name, priority toggle for combos pages use, key capsule); an
+// explainer card with Reset All Shortcuts and a "…" menu (export, import,
+// restore a category). Bindings live in |shortcutStore| (default: the shared
+// store); conflicts show in |warningLabel|.
 @interface XNShortcutsPane : XNSettingsPaneBase
+// nil: XNShortcutStore.shared.
+@property(nonatomic, strong, null_resettable) XNShortcutStore* shortcutStore;
+@property(nonatomic, readonly, nullable) NSSearchField* searchField;
+@property(nonatomic, readonly, nullable) NSButton* recordSearchButton;
+@property(nonatomic, readonly, nullable) NSSegmentedControl* modeControl;
+@property(nonatomic, readonly, nullable) NSTableView* tableView;
+// What the list shows now (after the search).
+@property(nonatomic, readonly) NSArray<XNShortcutSection*>* shownSections;
+// "No shortcuts match" (hidden while there are rows).
+@property(nonatomic, readonly, nullable) NSTextField* emptyLabel;
+// Inline conflict / refusal / import message (hidden when empty).
+@property(nonatomic, readonly, nullable) NSTextField* warningLabel;
+@property(nonatomic, readonly, nullable) NSButton* essentialsButton;
+// The cheat sheet while it is up, and its rows ("name<TAB>keys").
+@property(nonatomic, readonly, nullable) NSWindow* essentialsSheet;
+@property(nonatomic, readonly) NSArray<NSString*>* essentialsLines;
+@property(nonatomic, readonly, nullable) NSButton* resetAllButton;
+@property(nonatomic, readonly, nullable) NSButton* moreButton;
+@property(nonatomic, readonly, nullable) NSMenu* moreMenu;
+// Banner, list card, explainer card.
+@property(nonatomic, readonly) NSArray<NSView*>* cards;
+// The command whose capsule is recording (nil: none).
+@property(nonatomic, readonly, nullable) NSString* recordingCommandID;
+@property(nonatomic, readonly, getter=isRecordingSearch) BOOL recordingSearch;
+
+- (void)setSearchText:(NSString*)text mode:(XNShortcutSearchMode)mode;
+// The visible row's controls (nil when the row is filtered out).
+- (nullable NSButton*)capsuleForCommand:(NSString*)commandID;
+- (nullable NSButton*)priorityButtonForCommand:(NSString*)commandID;
+- (nullable NSString*)titleForCommand:(NSString*)commandID;
+// Recording: a capsule click / the search field's record button. The next
+// key press binds (or, for the search, filters); Esc cancels; Delete (no
+// modifiers) clears the command's shortcut.
+- (void)beginRecordingForCommand:(NSString*)commandID;
+- (void)beginRecordingSearch;
+// What the recorder does with a key-down (YES: consumed).
+- (BOOL)handleRecordingKeyEvent:(NSEvent*)event;
+- (void)cancelRecording;
+- (void)togglePriorityForCommand:(NSString*)commandID;
+- (void)showEssentials:(nullable id)sender;
+- (void)closeEssentials;
+// The confirmed actions (the button and menu ask first / pick a file).
+- (void)resetAllShortcuts;
+- (void)restoreCategory:(XNShortcutCategory)category;
+- (BOOL)exportShortcutsToURL:(NSURL*)url;
+- (BOOL)importShortcutsFromURL:(NSURL*)url;
+// Tests: replace the save / open panels (return nil to cancel).
+@property(nonatomic, copy, nullable) NSURL* _Nullable (^exportURLHandler)(void);
+@property(nonatomic, copy, nullable) NSURL* _Nullable (^importURLHandler)(void);
 @end
 
 // Chromium Settings / Privacy buttons, developer options, reset, data folder.

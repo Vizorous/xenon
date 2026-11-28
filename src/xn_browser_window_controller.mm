@@ -20,6 +20,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_mock_page_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_shortcuts.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
@@ -609,7 +610,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
           return [sb handleSpaceSwipeScrollEvent:e];
         };
     ((XNBrowserWindow*)self.window).eventInterceptor = ^BOOL(NSEvent* e) {
-      return [weakSelf.sidebar handleTabDragEvent:e];
+      if ([weakSelf.sidebar handleTabDragEvent:e]) {
+        return YES;
+      }
+      // Settings > Shortcuts (same as the attached event monitor).
+      return e.type == NSEventTypeKeyDown && XNShortcutPerformKeyEvent(e);
     };
   }
     [self setStandardWindowButtonsHidden:YES];
@@ -853,17 +858,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
       return YES;
     }
   }
-  // ⌃⌘S: Chromium's main menu has no Toggle Sidebar item.
-  const NSEventModifierFlags kMods =
-      NSEventModifierFlagCommand | NSEventModifierFlagControl |
-      NSEventModifierFlagOption | NSEventModifierFlagShift;
-  if (event.type == NSEventTypeKeyDown &&
-      (event.modifierFlags & kMods) ==
-          (NSEventModifierFlagCommand | NSEventModifierFlagControl) &&
-      [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"s"]) {
-    if (!event.ARepeat) {
-      [self toggleSidebar:nil];
-    }
+  // Settings > Shortcuts: a binding with Xenon priority runs before the
+  // page sees the keys (Toggle Sidebar, Spaces, rebound commands...).
+  if (event.type == NSEventTypeKeyDown && XNShortcutPerformKeyEvent(event)) {
     return YES;
   }
   if (event.type == NSEventTypeScrollWheel && !_sidebar.hidden &&
@@ -2929,6 +2926,26 @@ static NSRect ScreenRectOf(NSView* view) {
                                              relativeToWindow:self.window];
 }
 
+- (void)showProfilesSettings:(id)sender {
+  [[XNSettingsWindowController sharedController] showForModel:_model
+                                                      section:XNSettingsSectionProfiles
+                                             relativeToWindow:self.window];
+}
+
+- (void)showLinksSettings:(id)sender {
+  [[XNSettingsWindowController sharedController] showForModel:_model
+                                                      section:XNSettingsSectionLinks
+                                             relativeToWindow:self.window];
+}
+
+- (void)pathfinderSwitchProfile:(id)sender {
+  [_pfPopup performSwitch];
+}
+
+- (void)pathfinderDismissSuggestion:(id)sender {
+  [_pfPopup performNotNow];
+}
+
 #pragma mark Validation
 
 - (BOOL)validateMenuItem:(NSMenuItem*)item {
@@ -2981,6 +2998,15 @@ static NSRect ScreenRectOf(NSView* view) {
   }
   if (action == @selector(toggleSidebar:)) {
     item.title = _sidebarVisible ? @"Hide Sidebar" : @"Show Sidebar";
+  }
+  if (action == @selector(pathfinderSwitchProfile:)) {
+    return _pfPopup != nil && _pfPopup.switchButton != nil;
+  }
+  if (action == @selector(pathfinderDismissSuggestion:)) {
+    return _pfPopup != nil;
+  }
+  if (action == @selector(showProfilesSettings:)) {
+    return !self.privateWindow;
   }
   return YES;
 }

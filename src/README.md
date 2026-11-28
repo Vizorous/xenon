@@ -710,6 +710,26 @@ meaning is kept unless Xenon needs the key.
 | ⌃⌘→ / ⌃⌘← | Xenon | next / previous space |
 | ⌃⌘N | Xenon | new space (⌘⇧N is incognito) |
 
+User shortcuts (Settings > Shortcuts): the table above lists the defaults.
+`xn_shortcuts.{h,mm}` is the model (registry of the commands Xenon owns,
+canonical combos ⌃⌥⇧⌘ + key, parsing of any typed form, conflict / reserved
+checks, search, persistence). Bindings live in local state `xenon.shortcuts`
+(JSON, only customized commands; standalone: NSUserDefaults `XNShortcuts`),
+installed by `chromium/xn_chromium_shortcuts.mm` (`EnsureShortcuts`, which also
+maps command ids to `IDC_*` menu tags). They take effect in two places:
+`XNShortcutApplyToMenu` rewrites the key equivalents of matching main-menu items
+(Xenon's by action + tag, Chromium's by `commandDispatch:` + IDC tag, Settings…
+by `IDC_OPTIONS`; items at their default are never touched unless Xenon changed
+them before), and `XNShortcutPerformKeyEvent` (the attached event monitor /
+`XNBrowserWindow` interceptor) runs a Xenon-priority binding before the page.
+Website-priority bindings (default for combos pages use: ⌘K, ⌘/, ⌘F, ⌘L...)
+are left to the page and then reach the menu. Chromium accelerators at their
+default stay on Chromium's own path; Helium rewrites menu accelerators on window
+activation, so the bindings are re-synced on every modified key-down and on
+`NSWindowDidBecomeKey`. Chromium accelerators Xenon does not own (⌘W, ⌘1...9,
+⌘P, ⌘F...) are a read-only list and count as conflicts. Selftest:
+`--xenon-selftest=shortcuts`.
+
 Menu bar: `XenonWindow` installs Xenon's items into Chromium's main menu once
 (`InstallMainMenuItems`, first window): a **Spaces** menu after Tab (New
 Space, Rename Space, Next / Previous Space, Select Space 1...9; items past the

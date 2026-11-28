@@ -66,8 +66,14 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (NSTimeInterval)animationResizeTime:(NSRect)newFrame { return 0.18; }
 
-// Cmd+1...6 pick a pane, Cmd+W closes.
+// Cmd+1...6 pick a pane, Cmd+W closes. A key recorder (Shortcuts pane) that
+// has the keyboard gets every key equivalent first.
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
+  id fr = self.firstResponder;
+  if ([fr conformsToProtocol:@protocol(XNSettingsKeyCapturing)] &&
+      [(id<XNSettingsKeyCapturing>)fr xn_captureKeyEvent:event]) {
+    return YES;
+  }
   const NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
   if (mods == NSEventModifierFlagCommand && event.charactersIgnoringModifiers.length == 1) {
     unichar c = [event.charactersIgnoringModifiers characterAtIndex:0];

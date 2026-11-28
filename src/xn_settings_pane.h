@@ -63,6 +63,14 @@ extern const CGFloat kXNSettingsPaneWidth;
 @property(nonatomic, readonly) BOOL viewLoaded;
 @end
 
+// A responder that records key presses (the Shortcuts pane's recorder). While
+// it is the Settings window's first responder the window offers it every key
+// equivalent first (Cmd+1...6, Cmd+W and the menus never see a key being
+// recorded). Returns YES when it took the event.
+@protocol XNSettingsKeyCapturing <NSObject>
+- (BOOL)xn_captureKeyEvent:(NSEvent*)event;
+@end
+
 NS_ASSUME_NONNULL_END
 
 #endif  // CHROME_BROWSER_UI_COCOA_XENON_XN_SETTINGS_PANE_H_

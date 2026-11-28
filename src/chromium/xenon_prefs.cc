@@ -34,6 +34,7 @@ void OverrideHeliumOnboardingDefaults(
 void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kPathfinder, std::string());
   registry->RegisterStringPref(kSpaces, std::string());
+  registry->RegisterStringPref(kShortcuts, std::string());
   registry->RegisterBooleanPref(kSidebarVisible, true);
   registry->RegisterBooleanPref(kSidebarPeek, true);
 }

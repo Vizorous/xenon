@@ -37,6 +37,8 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_shortcuts.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_shortcuts.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_window_host.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_shared_window.h"
 #include "ui/gfx/mac/coordinate_conversion.h"
@@ -102,6 +104,7 @@ XenonWindow* FrontmostXenonWindow() {
 // else on |xw|'s window. Never activates the app.
 void ShowSettingsWindowFor(XenonWindow* xw) {
   EnsurePathfinder();
+  EnsureShortcuts();
   XNSettingsWindowController* settings = [XNSettingsWindowController sharedController];
   NSWindow* reference = NSApp.keyWindow;
   if (!reference || reference == settings.window || !reference.visible) {
@@ -379,7 +382,12 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
   Registry()[browser] = this;
   KeepStartupWindowInBackground(window);
   InstallAppearanceHandler();
+  // Before Xenon's menu items exist: they are built with the user's shortcuts.
+  EnsureShortcuts();
   InstallMainMenuItems();
+  if (NSApp.mainMenu) {
+    XNShortcutApplyToMenu(NSApp.mainMenu);
+  }
   SyncAppearanceFromProfile(browser->GetProfile());
   model_ = [[XNChromiumBrowserModel alloc] initWithBrowser:browser
                                              browserView:browser_view];

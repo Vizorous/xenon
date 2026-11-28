@@ -206,43 +206,6 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 
 @end
 
-#pragma mark - Shortcuts (placeholder)
-
-@implementation XNShortcutsPane
-
-- (instancetype)init {
-  return [super initWithIdentifier:@"shortcuts" title:@"Shortcuts" symbolName:@"keyboard"];
-}
-
-- (NSView*)buildView {
-  NSArray<NSArray<NSString*>*>* shortcuts = @[
-    @[ @"New Tab / Command Bar", @"⌘T" ],
-    @[ @"Focus Address", @"⌘L" ],
-    @[ @"Close Tab", @"⌘W" ],
-    @[ @"Find in Page", @"⌘F" ],
-    @[ @"Bookmark This Page", @"⌘D" ],
-    @[ @"Search Tabs", @"⇧⌘A" ],
-    @[ @"Tab 1…8 / Last Tab", @"⌘1…⌘9" ],
-    @[ @"Toggle Sidebar", @"⌃⌘S" ],
-    @[ @"Next / Previous Space", @"⌃⌘→ / ⌃⌘←" ],
-    @[ @"Space 1…9", @"⌃1…⌃9" ],
-    @[ @"Settings", @"⌘," ],
-  ];
-  NSMutableArray* views = [NSMutableArray array];
-  NSMutableArray* wide = [NSMutableArray array];
-  for (NSArray* s in shortcuts) {
-    NSTextField* keys = XNLabel(s[1], [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular],
-                                XNTheme.secondaryText);
-    NSView* row = HRow(@[ Body(s[0]), XNFlexibleSpacer(), keys ], 12);
-    [views addObject:row];
-    [wide addObject:row];
-  }
-  [views addObject:Note(@"In this window: ⌘1…⌘6 switch panes, ⌘W closes. Editing shortcuts will "
-                        @"appear here.")];
-  return WrapPane(views, wide);
-}
-
-@end
 
 #pragma mark - Advanced
 

@@ -21,6 +21,7 @@ SOURCES=(
   "$XENON"/xn_pathfinder.mm
   "$XENON"/xn_pathfinder_popup.mm
   "$XENON"/xn_browser_model.mm
+  "$XENON"/xn_shortcuts.mm
   "$XENON"/xn_commands.mm
   "$XENON"/xn_sidebar_view.mm
   "$XENON"/xn_toolbar_bubble_view.mm
@@ -30,6 +31,7 @@ SOURCES=(
   "$XENON"/xn_settings_panes.mm
   "$XENON"/xn_settings_pathfinder_view.mm
   "$XENON"/xn_settings_profiles.mm
+  "$XENON"/xn_settings_shortcuts.mm
   "$XENON"/xn_settings_window.mm
   "$XENON"/xn_find_bar_view.mm
   "$XENON"/xn_permission_prompt_view.mm

@@ -46,6 +46,10 @@ inline constexpr char kPathfinder[] = "xenon.pathfinder";
 // is its own profile, so the list itself belongs to no profile.
 inline constexpr char kSpaces[] = "xenon.spaces";
 
+// Settings > Shortcuts: the user's key bindings (a JSON string, schema in
+// xn_shortcuts.h). Local state: one set of shortcuts for every profile.
+inline constexpr char kShortcuts[] = "xenon.shortcuts";
+
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
 
 // Xenon has no Helium onboarding (chrome://setup). Called right after the

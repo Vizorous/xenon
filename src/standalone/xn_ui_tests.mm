@@ -30,6 +30,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_panes.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_shortcuts.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
@@ -8440,6 +8441,454 @@ void TestPathfinderCoordinator() {
         @"smart: 'Don't ask again' (Ignore rule) stops the smart check for the site");
 }
 
+// ---- Settings > Shortcuts (phase E) ----
+
+NSEvent* KeyEvent(NSWindow* w, NSEventModifierFlags mods, NSString* chars, unsigned short keyCode,
+                  BOOL repeat = NO) {
+  return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                          location:NSZeroPoint
+                     modifierFlags:mods
+                         timestamp:NSProcessInfo.processInfo.systemUptime
+                      windowNumber:w.windowNumber
+                           context:nil
+                        characters:chars
+       charactersIgnoringModifiers:chars
+                         isARepeat:repeat
+                           keyCode:keyCode];
+}
+
+NSString* Canon(NSString* text) {
+  return [XNKeyCombo comboFromString:text].canonicalString;
+}
+
+NSArray<NSString*>* RowIDs(NSArray<XNShortcutSection*>* sections) {
+  NSMutableArray* ids = [NSMutableArray array];
+  for (XNShortcutSection* s in sections)
+    for (XNShortcutRow* r in s.rows) [ids addObject:r.command.identifier];
+  return ids;
+}
+
+XNShortcutSection* SectionNamed(NSArray<XNShortcutSection*>* sections, NSString* title) {
+  for (XNShortcutSection* s in sections)
+    if ([s.title isEqualToString:title]) return s;
+  return nil;
+}
+
+void TestShortcutsModel() {
+  Note(@"scenario: shortcut model (parsing, search, conflicts, storage)");
+  const NSEventModifierFlags cmd = NSEventModifierFlagCommand, shift = NSEventModifierFlagShift,
+                             ctrl = NSEventModifierFlagControl, opt = NSEventModifierFlagOption;
+  // Parsing: every typed form normalizes to one canonical string.
+  BOOL same = YES;
+  for (NSString* t in @[ @"cmd shift p", @"⌘⇧P", @"command+shift+p", @"Command + Shift + P", @"⇧⌘p",
+                         @"shift-cmd-p", @"meta shift P" ]) {
+    same = same && [Canon(t) isEqualToString:@"⇧⌘P"];
+    if (![Canon(t) isEqualToString:@"⇧⌘P"]) Note([NSString stringWithFormat:@"%@ -> %@", t, Canon(t)]);
+  }
+  Check(same, @"shortcuts: cmd shift p, ⌘⇧P, command+shift+p ... all normalize to ⇧⌘P");
+  Check([Canon(@"ctrl-alt-del") isEqualToString:@"⌃⌥⌫"] && [Canon(@"⌃⌘→") isEqualToString:@"⌃⌘→"] &&
+            [Canon(@"ctrl cmd right") isEqualToString:@"⌃⌘→"] && [Canon(@"cmd ,") isEqualToString:@"⌘,"] &&
+            [Canon(@"cmd +") isEqualToString:@"⇧⌘="] && [Canon(@"⌘-") isEqualToString:@"⌘-"] &&
+            [Canon(@"opt 2") isEqualToString:@"⌥2"] && [Canon(@"f5") isEqualToString:@"F5"] &&
+            [Canon(@"cmd shift {") isEqualToString:@"⇧⌘["] && [Canon(@"ctrl tab") isEqualToString:@"⌃⇥"] &&
+            [Canon(@"alt space") isEqualToString:@"⌥Space"] && [Canon(@"^c") isEqualToString:@"⌃C"],
+        @"shortcuts: named keys, arrows, punctuation, plus / minus, function keys, ^ for control");
+  Check(!Canon(@"cmd foo") && !Canon(@"cmd a b") && !Canon(@"") && !Canon(@"cmd shift") &&
+            [[XNKeyCombo queryFromString:@"cmd shift"].canonicalString isEqualToString:@"⇧⌘"] &&
+            [[XNKeyCombo queryFromString:@"k"].canonicalString isEqualToString:@"K"] &&
+            ![XNKeyCombo queryFromString:@"new tab"],
+        @"shortcuts: junk and two keys refused; a search may be modifiers-only or key-only");
+  // Events (synthesized, like the window gets them).
+  NSWindow* none = nil;
+  XNKeyCombo* e1 = [XNKeyCombo comboWithEvent:KeyEvent(none, cmd | shift, @"}", 30)];
+  XNKeyCombo* e2 = [XNKeyCombo comboWithEvent:KeyEvent(none, ctrl, @"\t", 48)];
+  XNKeyCombo* e3 = [XNKeyCombo comboWithEvent:KeyEvent(none, ctrl | cmd, [NSString stringWithFormat:@"%C", (unichar)NSRightArrowFunctionKey], 124)];
+  XNKeyCombo* e4 = [XNKeyCombo comboWithEvent:KeyEvent(none, opt, @"2", 19)];
+  Check([e1.canonicalString isEqualToString:@"⇧⌘]"] && [e2.canonicalString isEqualToString:@"⌃⇥"] &&
+            [e3.canonicalString isEqualToString:@"⌃⌘→"] && [e4.canonicalString isEqualToString:@"⌥2"],
+        @"shortcuts: key events map to canonical combos (shifted punctuation back to its key)");
+  XNKeyCombo* t = [XNKeyCombo comboFromString:@"⌘T"];
+  XNKeyCombo* right = [XNKeyCombo comboFromString:@"⌃⌘→"];
+  Check([t.menuKeyEquivalent isEqualToString:@"t"] && t.menuModifierMask == cmd &&
+            [right.menuKeyEquivalent characterAtIndex:0] == NSRightArrowFunctionKey &&
+            [[XNKeyCombo comboWithKeyEquivalent:@"T" modifierMask:cmd].canonicalString isEqualToString:@"⇧⌘T"] &&
+            [[XNKeyCombo comboWithKeyEquivalent:@"," modifierMask:cmd].canonicalString isEqualToString:@"⌘,"],
+        @"shortcuts: menu key equivalents both ways (upper-case letter implies ⇧)");
+  Check([XNKeyCombo comboFromString:@"⌘K"].commonlyUsedByWebsites && ![XNKeyCombo comboFromString:@"⌃⌘S"].commonlyUsedByWebsites &&
+            ![XNKeyCombo comboFromString:@"shift k"].usableAsShortcut && [XNKeyCombo comboFromString:@"F5"].usableAsShortcut,
+        @"shortcuts: website-common combos; ⇧ alone is not a shortcut, a function key is");
+
+  // Registry.
+  XNShortcutCommand* go2 = [XNShortcutRegistry commandWithIdentifier:@"space.go.2"];
+  Check(XNShortcutRegistry.commands.count >= 30 && [go2.defaultCombo.canonicalString isEqualToString:@"⌃2"] &&
+            [[XNShortcutRegistry displayNameForCommand:go2 spaceNames:@[ @"Work", @"Café" ]] isEqualToString:@"Go to Café"] &&
+            [[XNShortcutRegistry displayNameForCommand:go2 spaceNames:nil] isEqualToString:@"Go to Space 2"] &&
+            XNShortcutRegistry.essentialCommandIDs.count == 10,
+        @"shortcuts: registry, Go to <Space> names, ten essentials");
+
+  // Name search: case, diacritics, word starts, any order.
+  Check(XNShortcutNameMatches(@"Go to Café", @"cafe") && XNShortcutNameMatches(@"Go to Café", @"CAF") &&
+            XNShortcutNameMatches(@"New Tab", @"tab new") && !XNShortcutNameMatches(@"New Tab", @"ab") &&
+            !XNShortcutNameMatches(@"New Tab", @"tab x"),
+        @"shortcuts: name match is case- and diacritic-insensitive, by word start, any order");
+
+  XNShortcutStore* store = [[XNShortcutStore alloc] init];
+  NSArray<XNShortcutSection*>* all = XNShortcutSearch(store, nil, @"", XNShortcutSearchModeBoth);
+  NSMutableArray* titles = [NSMutableArray array];
+  for (XNShortcutSection* s in all) [titles addObject:s.title];
+  Check([titles isEqualToArray:@[ @"Tabs", @"Spaces and Profiles", @"Sidebar", @"Navigation", @"Page", @"Window",
+                                   @"Pathfinder", kXNShortcutChromiumSectionTitle ]] && all.lastObject.readOnly,
+        [NSString stringWithFormat:@"shortcuts: sections in order, Chromium's read-only last (%@)", titles]);
+  NSArray* two = RowIDs(XNShortcutSearch(store, @[ @"Work", @"Café" ], @"go", XNShortcutSearchModeName));
+  Check([two isEqualToArray:@[ @"space.go.1", @"space.go.2" ]], @"shortcuts: one Go to row per existing Space");
+  Check([RowIDs(XNShortcutSearch(store, @[ @"Work", @"Café" ], @"cafe", XNShortcutSearchModeName)) isEqualToArray:@[ @"space.go.2" ]],
+        @"shortcuts: Space names are searchable");
+  BOOL shortcutForms = YES;
+  for (NSString* q in @[ @"cmd shift a", @"⌘⇧A", @"command+shift+a" ]) {
+    shortcutForms = shortcutForms && [RowIDs(XNShortcutSearch(store, nil, q, XNShortcutSearchModeShortcut)) isEqualToArray:@[ @"tab.search" ]];
+  }
+  Check(shortcutForms, @"shortcuts: Shortcut search finds Search Tabs for every typed form of ⇧⌘A");
+  NSArray* partial = RowIDs(XNShortcutSearch(store, nil, @"ctrl cmd", XNShortcutSearchModeShortcut));
+  Check([partial containsObject:@"sidebar.toggle"] && [partial containsObject:@"space.next"] && ![partial containsObject:@"tab.new"],
+        @"shortcuts: a modifiers-only query lists every combo with those modifiers");
+  Check(XNShortcutSearch(store, nil, @"zzzz", XNShortcutSearchModeBoth).count == 0 &&
+            XNShortcutSearch(store, nil, @"⌘T", XNShortcutSearchModeName).count == 0,
+        @"shortcuts: no match gives no sections; Name mode ignores combos");
+  // Both = union, name matches first inside a section.
+  [store setCombo:[XNKeyCombo comboFromString:@"⌃⌥R"] forCommand:@"tab.archive"];
+  [store setCombo:[XNKeyCombo comboFromString:@"⌃⌥⌘E"] forCommand:@"space.rename"];
+  NSArray<XNShortcutSection*>* both = XNShortcutSearch(store, nil, @"r", XNShortcutSearchModeBoth);
+  XNShortcutSection* cust = SectionNamed(both, kXNShortcutCustomizedSectionTitle);
+  Check(both.firstObject == cust && cust.rows.count == 2 && [cust.rows[0].command.identifier isEqualToString:@"space.rename"] &&
+            cust.rows[0].nameMatch && [cust.rows[1].command.identifier isEqualToString:@"tab.archive"] && !cust.rows[1].nameMatch,
+        @"shortcuts: Both is the union, Customized first, name matches before shortcut matches");
+  Check([RowIDs(XNShortcutSearch(store, nil, @"r", XNShortcutSearchModeName)) containsObject:@"space.rename"] &&
+            ![RowIDs(XNShortcutSearch(store, nil, @"r", XNShortcutSearchModeName)) containsObject:@"tab.archive"] &&
+            [RowIDs(XNShortcutSearch(store, nil, @"r", XNShortcutSearchModeShortcut)) containsObject:@"tab.archive"] &&
+            ![RowIDs(XNShortcutSearch(store, nil, @"r", XNShortcutSearchModeShortcut)) containsObject:@"space.rename"],
+        @"shortcuts: Name and Shortcut modes each keep only their own matches");
+  [store resetAll];
+
+  // Conflicts and reserved combos.
+  XNShortcutCheck* dup = [store setCombo:[XNKeyCombo comboFromString:@"⌘T"] forCommand:@"tab.search"];
+  Check(dup.result == XNShortcutCheckDuplicate && [dup.message containsString:@"New Tab"] &&
+            [dup.conflictingCommand.identifier isEqualToString:@"tab.new"] &&
+            [[store comboForCommand:@"tab.search"].canonicalString isEqualToString:@"⇧⌘A"],
+        @"shortcuts: a duplicate of another Xenon command is refused with its name");
+  XNShortcutCheck* copy = [store checkCombo:[XNKeyCombo comboFromString:@"⌘C"] forCommand:@"tab.search"];
+  XNShortcutCheck* print = [store checkCombo:[XNKeyCombo comboFromString:@"⌘P"] forCommand:@"tab.search"];
+  Check(copy.result == XNShortcutCheckStandard && [copy.message containsString:@"Copy"] &&
+            print.result == XNShortcutCheckStandard && [print.message containsString:@"Print"],
+        @"shortcuts: standard macOS and Chromium shortcuts are refused");
+  BOOL reservedOK = YES;
+  for (NSString* r in @[ @"⌘Tab", @"cmd space", @"⌘⌥Esc", @"ctrl up", @"ctrl left", @"cmd shift 4" ]) {
+    XNShortcutCheck* ch = [store checkCombo:[XNKeyCombo comboFromString:r] forCommand:@"tab.search"];
+    reservedOK = reservedOK && ch.result == XNShortcutCheckSystemReserved && [ch.message containsString:@"reserved by macOS"];
+  }
+  Check(reservedOK, @"shortcuts: system-reserved combos (⌘Tab, ⌘Space, ⌘⌥Esc, ⌃↑, ⌃←, ⇧⌘4) refused with an explanation");
+  Check([store checkCombo:[XNKeyCombo comboFromString:@"shift k"] forCommand:@"tab.search"].result == XNShortcutCheckNotUsable &&
+            [store checkCombo:[XNKeyCombo comboFromString:@"⌘K"] forCommand:@"chromium.Print"].result == XNShortcutCheckReadOnly,
+        @"shortcuts: keys without ⌘/⌃/⌥ and read-only Chromium commands refused");
+  // Bind, priority, clear, reset.
+  Check([store setCombo:[XNKeyCombo comboFromString:@"⌘K"] forCommand:@"tab.search"].ok &&
+            [store isCustomized:@"tab.search"] && [store offersPriorityForCommand:@"tab.search"] &&
+            [store priorityForCommand:@"tab.search"] == XNShortcutPriorityWebsite,
+        @"shortcuts: ⌘K binds; pages use it, so the website gets it first by default");
+  [store setPriority:XNShortcutPriorityXenon forCommand:@"tab.search"];
+  Check([store priorityForCommand:@"tab.search"] == XNShortcutPriorityXenon, @"shortcuts: priority switches to Xenon");
+  [store clearCommand:@"tab.new"];
+  Check(![store comboForCommand:@"tab.new"] && [store isCustomized:@"tab.new"], @"shortcuts: clear leaves no shortcut (---)");
+  [store resetCommand:@"tab.new"];
+  Check([[store comboForCommand:@"tab.new"].canonicalString isEqualToString:@"⌘T"] && ![store isCustomized:@"tab.new"],
+        @"shortcuts: reset one command restores its default");
+  // Restoring a category clears a command elsewhere that took a default.
+  [store clearCommand:@"space.new"];
+  Check([store setCombo:[XNKeyCombo comboFromString:@"⌃⌘N"] forCommand:@"window.new"].ok, @"shortcuts: a freed default can be taken");
+  NSArray* lost = [store resetCategory:XNShortcutCategorySpaces];
+  Check([[store comboForCommand:@"space.new"].canonicalString isEqualToString:@"⌃⌘N"] && [lost isEqualToArray:@[ @"window.new" ]] &&
+            ![store comboForCommand:@"window.new"],
+        @"shortcuts: Restore category brings defaults back and clears the command that held one");
+  [store resetAll];
+  Check(store.customizedCommandIDs.count == 0, @"shortcuts: Reset All");
+
+  // Persistence and export / import round trip.
+  __block NSDictionary* saved = nil;
+  XNShortcutStore* a = [[XNShortcutStore alloc] initWithLoader:^NSDictionary* { return saved; }
+                                                          saver:^(NSDictionary* d) { saved = d; }];
+  [a setCombo:[XNKeyCombo comboFromString:@"⌥⌘S"] forCommand:@"sidebar.toggle"];
+  [a setCombo:[XNKeyCombo comboFromString:@"⌘K"] forCommand:@"tab.search"];
+  [a setPriority:XNShortcutPriorityXenon forCommand:@"tab.search"];
+  [a clearCommand:@"space.go.9"];
+  XNShortcutStore* b = [[XNShortcutStore alloc] initWithLoader:^NSDictionary* { return saved; } saver:nil];
+  Check([saved[@"version"] integerValue] == 1 && [saved[@"shortcuts"][@"sidebar.toggle"][@"key"] isEqualToString:@"⌥⌘S"] &&
+            [[b comboForCommand:@"sidebar.toggle"].canonicalString isEqualToString:@"⌥⌘S"] &&
+            [b priorityForCommand:@"tab.search"] == XNShortcutPriorityXenon && ![b comboForCommand:@"space.go.9"],
+        @"shortcuts: saved as {version, shortcuts: {id: {key, priority}}} and read back");
+  XNShortcutStore* c = [[XNShortcutStore alloc] init];
+  NSString* err = nil;
+  Check([c importJSON:[a exportJSON] error:&err] && [c.customizedCommandIDs isEqualToArray:a.customizedCommandIDs] &&
+            [[c dictionaryRepresentation] isEqualToDictionary:[a dictionaryRepresentation]],
+        @"shortcuts: export / import round trip");
+  NSData* bad = [@"{\"version\":1,\"shortcuts\":{\"tab.new\":{\"key\":\"⌘C\"}}}" dataUsingEncoding:NSUTF8StringEncoding];
+  NSData* dupData = [@"{\"version\":1,\"shortcuts\":{\"tab.new\":{\"key\":\"⌘K\"},\"tab.search\":{\"key\":\"cmd k\"}}}" dataUsingEncoding:NSUTF8StringEncoding];
+  NSData* takesDefault = [@"{\"version\":1,\"shortcuts\":{\"tab.search\":{\"key\":\"⌘T\"}}}" dataUsingEncoding:NSUTF8StringEncoding];
+  NSData* newer = [@"{\"version\":9,\"shortcuts\":{}}" dataUsingEncoding:NSUTF8StringEncoding];
+  NSString* e1s = nil; NSString* e2s = nil; NSString* e3s = nil; NSString* e4s = nil; NSString* e5s = nil;
+  BOOL refused = ![c importJSON:bad error:&e1s] && ![c importJSON:dupData error:&e2s] && ![c importJSON:takesDefault error:&e3s] &&
+                 ![c importJSON:newer error:&e4s] && ![c importJSON:[@"nope" dataUsingEncoding:NSUTF8StringEncoding] error:&e5s];
+  Check(refused && [e1s containsString:@"Copy"] && [e2s containsString:@"already used"] && [e3s containsString:@"New Tab"] &&
+            e4s.length && e5s.length && [[c dictionaryRepresentation] isEqualToDictionary:[a dictionaryRepresentation]],
+        [NSString stringWithFormat:@"shortcuts: bad imports refused with a reason, nothing changed (%@ | %@ | %@)", e1s, e2s, e3s]);
+}
+
+void TestShortcutsMenusAndKeys() {
+  Note(@"scenario: shortcuts applied to menus and window key handling");
+  XNShortcutStore* savedShared = XNShortcutStore.shared;
+  XNShortcutStore* store = [[XNShortcutStore alloc] init];
+  NSMenu* savedMenu = NSApp.mainMenu;
+  NSApp.mainMenu = XNCreateMainMenu(@"Xenon");
+  XNShortcutStore.shared = store;
+  NSMenu* bar = NSApp.mainMenu;
+  NSMenuItem* settings = [[bar itemAtIndex:0].submenu itemWithTitle:@"Settings…"];
+  NSMenuItem* toggle = nil;
+  for (NSMenuItem* i in [bar itemWithTitle:@"View"].submenu.itemArray)
+    if (i.action == @selector(toggleSidebar:)) toggle = i;
+  Check([settings.keyEquivalent isEqualToString:@","] && settings.keyEquivalentModifierMask == NSEventModifierFlagCommand &&
+            [toggle.keyEquivalent isEqualToString:@"s"],
+        @"menus: defaults before any rebinding");
+  [store setCombo:[XNKeyCombo comboFromString:@"⌥⌘,"] forCommand:@"window.settings"];
+  [store setCombo:[XNKeyCombo comboFromString:@"⌥⌘S"] forCommand:@"sidebar.toggle"];
+  Check([settings.keyEquivalent isEqualToString:@","] &&
+            settings.keyEquivalentModifierMask == (NSEventModifierFlagCommand | NSEventModifierFlagOption) &&
+            toggle.keyEquivalentModifierMask == (NSEventModifierFlagCommand | NSEventModifierFlagOption),
+        @"menus: rebinding updates the main menu's key equivalents (Settings… ⌥⌘, , Toggle Sidebar ⌥⌘S)");
+  [store clearCommand:@"window.settings"];
+  Check(settings.keyEquivalent.length == 0, @"menus: a cleared shortcut leaves the item without a key");
+  // Something else rewrites the item: the next key event puts it back.
+  [store resetCommand:@"window.settings"];
+  Check([settings.keyEquivalent isEqualToString:@","] && settings.keyEquivalentModifierMask == NSEventModifierFlagCommand,
+        @"menus: reset restores ⌘,");
+  toggle.keyEquivalent = @"x";
+  XNShortcutApplyToMainMenu();
+  Check([toggle.keyEquivalent isEqualToString:@"s"], @"menus: a rewritten item is fixed on the next sync");
+  [store setCombo:[XNKeyCombo comboFromString:@"⌥2"] forCommand:@"space.go.2"];
+  NSMenuItem* spaces = XNCreateSpacesMenuItem();
+  NSMenuItem* go2 = [spaces.submenu itemWithTag:2];
+  Check([go2.keyEquivalent isEqualToString:@"2"] && go2.keyEquivalentModifierMask == NSEventModifierFlagOption,
+        @"menus: Spaces menu built after a rebinding shows it (⌥2)");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  [store setCombo:[XNKeyCombo comboFromString:@"⌃⌥⌘,"] forCommand:@"window.settings"];
+  NSMenu* more = XNCreateBrowserAppMenu(model, nil);
+  NSMenuItem* moreSettings = nil;
+  for (NSMenuItem* i in more.itemArray) if (i.tag == XNBrowserCommandSettings) moreSettings = i;
+  Check(moreSettings == nil || moreSettings.keyEquivalentModifierMask ==
+                                   (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl),
+        @"menus: the 3-dot menu shows a rebound shortcut");
+  [store resetCommand:@"window.settings"];
+
+  // Window key handling (synthesized events through the window).
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  BOOL before = c.sidebarVisible;
+  [w sendEvent:KeyEvent(w, NSEventModifierFlagCommand | NSEventModifierFlagControl, @"s", 1)];
+  Layout(w);
+  Check(c.sidebarVisible == before, @"keys: the old ⌃⌘S does nothing after rebinding Toggle Sidebar");
+  [w sendEvent:KeyEvent(w, NSEventModifierFlagCommand | NSEventModifierFlagOption, @"s", 1)];
+  Spin(0.5);
+  Layout(w);
+  Check(c.sidebarVisible != before && [XNShortcutLastPerformedCommandID() isEqualToString:@"sidebar.toggle"],
+        @"keys: ⌥⌘S toggles the sidebar (rebinding takes effect in window key handling)");
+  BOOL now = c.sidebarVisible;
+  [w sendEvent:KeyEvent(w, NSEventModifierFlagCommand | NSEventModifierFlagOption, @"s", 1, YES)];
+  Spin(0.3);
+  Check(c.sidebarVisible == now, @"keys: a held (repeating) key does not toggle again");
+  [w sendEvent:KeyEvent(w, NSEventModifierFlagCommand | NSEventModifierFlagOption, @"s", 1)];
+  Spin(0.5);
+  Layout(w);
+  // Go to Space 2 with ⌥2.
+  [model selectSpaceAtIndex:0];
+  Layout(w);
+  [w sendEvent:KeyEvent(w, NSEventModifierFlagOption, @"2", 19)];
+  Spin(0.8);
+  Layout(w);
+  Check(model.currentSpaceIndex == 1, [NSString stringWithFormat:@"keys: ⌥2 goes to Space 2 (index %ld)", (long)model.currentSpaceIndex]);
+  // Website priority: the window leaves the keys to the page.
+  [store setCombo:[XNKeyCombo comboFromString:@"⌘K"] forCommand:@"tab.search"];
+  NSEvent* k = KeyEvent(w, NSEventModifierFlagCommand, @"k", 40);
+  Check(!XNShortcutPerformKeyEvent(k) && c.commandBar == nil, @"keys: a website-priority ⌘K goes to the page first");
+  [store setPriority:XNShortcutPriorityXenon forCommand:@"tab.search"];
+  [w sendEvent:k];
+  Spin(0.3);
+  Check(c.commandBar != nil && [XNShortcutLastPerformedCommandID() isEqualToString:@"tab.search"],
+        @"keys: with Xenon priority ⌘K opens Search Tabs (command bar)");
+  [c dismissCommandBar];
+  // Host-dispatched defaults are left to the host.
+  store.hostDispatchedCommandIDs = [NSSet setWithObject:@"tab.new"];
+  Check(!XNShortcutPerformKeyEvent(KeyEvent(w, NSEventModifierFlagCommand, @"t", 17)),
+        @"keys: a host-dispatched command at its default is left to the host");
+  store.hostDispatchedCommandIDs = nil;
+  Spin(0.3);
+  Dispose(c);
+  [store resetAll];
+  NSApp.mainMenu = savedMenu;
+  XNShortcutStore.shared = savedShared;
+}
+
+void TestShortcutsPane() {
+  Note(@"scenario: settings shortcuts pane");
+  XNShortcutStore* savedShared = XNShortcutStore.shared;
+  XNShortcutStore* store = [[XNShortcutStore alloc] init];
+  XNShortcutStore.shared = store;
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  XNSettingsWindowController* wc = [XNSettingsWindowController sharedController];
+  [wc.window orderOut:nil];
+  wc.animationsEnabled = NO;
+  [wc showForModel:model section:XNSettingsSectionShortcuts relativeToWindow:c.window];
+  XNShortcutsPane* pane = (XNShortcutsPane*)wc.currentPane;
+  NSWindow* sw = wc.window;
+  Check([pane isKindOfClass:XNShortcutsPane.class] && [sw.title isEqualToString:@"Shortcuts"] && pane.shortcutStore == store,
+        @"shortcuts pane: shows on the shared store");
+  [sw.contentView layoutSubtreeIfNeeded];
+  Check(pane.cards.count == 3 && [pane.cards[0] isKindOfClass:XNGlassView.class] && [pane.cards[1] isKindOfClass:XNGlassView.class] &&
+            [pane.cards[2] isKindOfClass:XNGlassView.class] && pane.cards[1].window == sw &&
+            NSMaxX([pane.cards[2] convertRect:pane.cards[2].bounds toView:nil]) <= NSWidth(sw.contentView.frame) + 1,
+        @"shortcuts pane: banner, list and explainer are glass cards inside the window");
+  Check([pane.essentialsButton.title isEqualToString:@"Learn the Essential Shortcuts"] && pane.searchField &&
+            pane.recordSearchButton.superview == pane.searchField && pane.modeControl.segmentCount == 3 &&
+            pane.modeControl.selectedSegment == XNShortcutSearchModeBoth && [pane.resetAllButton.title isEqualToString:@"Reset All Shortcuts"] &&
+            pane.moreButton,
+        @"shortcuts pane: banner button, search with record button, Name/Shortcut/Both (Both), Reset All, … menu");
+  CGFloat fit = pane.fittingHeight;
+  Check(fit > 380 && fit < 760, [NSString stringWithFormat:@"shortcuts pane: fitting height %.0f", fit]);
+  Check([pane.shownSections.firstObject.title isEqualToString:@"Tabs"] &&
+            [[pane capsuleForCommand:@"tab.new"] valueForKey:@"comboText"] &&
+            [[[pane capsuleForCommand:@"tab.new"] valueForKey:@"comboText"] isEqualToString:@"⌘T"] &&
+            [pane.shownSections.lastObject.title isEqualToString:kXNShortcutChromiumSectionTitle] &&
+            ![pane capsuleForCommand:@"chromium.Print"].enabled,
+        @"shortcuts pane: grouped list with capsules; Chromium's list is read-only");
+  // Space rows follow the Space list.
+  NSString* first = model.spaces[0].name;
+  NSInteger count = (NSInteger)model.spaces.count;
+  Check([[pane titleForCommand:@"space.go.1"] isEqualToString:[@"Go to " stringByAppendingString:first]] &&
+            [pane capsuleForCommand:[NSString stringWithFormat:@"space.go.%ld", (long)count]] != nil &&
+            (count >= 9 || [pane capsuleForCommand:[NSString stringWithFormat:@"space.go.%ld", (long)count + 1]] == nil),
+        @"shortcuts pane: Go to <Space> rows, one per Space");
+  [model renameSpace:model.spaces[0] to:@"Écrits"];
+  Check([[pane titleForCommand:@"space.go.1"] isEqualToString:@"Go to Écrits"], @"shortcuts pane: renaming a Space renames its row");
+  [pane setSearchText:@"ecrits" mode:XNShortcutSearchModeName];
+  Check([RowIDs(pane.shownSections) isEqualToArray:@[ @"space.go.1" ]], @"shortcuts pane: diacritic-insensitive name search");
+  [pane setSearchText:@"command+shift+a" mode:XNShortcutSearchModeShortcut];
+  Check([RowIDs(pane.shownSections) isEqualToArray:@[ @"tab.search" ]] && [pane.shownSections[0].title isEqualToString:@"Tabs"],
+        @"shortcuts pane: Shortcut search keeps the section header");
+  [pane setSearchText:@"zzzz" mode:XNShortcutSearchModeBoth];
+  Check(!pane.emptyLabel.hidden && [pane.emptyLabel.stringValue isEqualToString:@"No shortcuts match"] && pane.tableView.numberOfRows == 0,
+        @"shortcuts pane: \"No shortcuts match\"");
+  [pane setSearchText:@"" mode:XNShortcutSearchModeBoth];
+  Check(pane.emptyLabel.hidden && pane.tableView.numberOfRows > 40, @"shortcuts pane: clearing the search shows everything");
+
+  // Record a combo into the search field.
+  [pane beginRecordingSearch];
+  Check(pane.recordingSearch && sw.firstResponder != nil, @"shortcuts pane: record button starts listening");
+  [sw performKeyEquivalent:KeyEvent(sw, NSEventModifierFlagCommand | NSEventModifierFlagControl, @"s", 1)];
+  Check(!pane.recordingSearch && [pane.searchField.stringValue isEqualToString:@"⌃⌘S"] &&
+            [RowIDs(pane.shownSections) isEqualToArray:@[ @"sidebar.toggle" ]],
+        @"shortcuts pane: a recorded combo filters to the command bound to it");
+  [pane setSearchText:@"" mode:XNShortcutSearchModeBoth];
+
+  // Record a capsule: Esc cancels.
+  [pane beginRecordingForCommand:@"tab.search"];
+  Check([pane.recordingCommandID isEqualToString:@"tab.search"] && [[[pane capsuleForCommand:@"tab.search"] valueForKey:@"recording"] boolValue],
+        @"shortcuts pane: clicking a capsule records");
+  [sw sendEvent:KeyEvent(sw, 0, @"\x1b", 53)];
+  Check(!pane.recordingCommandID && [[store comboForCommand:@"tab.search"].canonicalString isEqualToString:@"⇧⌘A"],
+        @"shortcuts pane: Esc cancels and keeps the shortcut");
+  // ⌘K binds (the window's Cmd+1...6 / Cmd+W never see a recorded key).
+  [pane beginRecordingForCommand:@"tab.search"];
+  [sw performKeyEquivalent:KeyEvent(sw, NSEventModifierFlagCommand, @"k", 40)];
+  Check([[store comboForCommand:@"tab.search"].canonicalString isEqualToString:@"⌘K"] &&
+            [[[pane capsuleForCommand:@"tab.search"] valueForKey:@"comboText"] isEqualToString:@"⌘K"] &&
+            [pane.shownSections[0].title isEqualToString:kXNShortcutCustomizedSectionTitle] && pane.warningLabel.hidden,
+        @"shortcuts pane: recording ⌘K binds it; Customized Shortcuts comes first");
+  NSButton* prio = [pane priorityButtonForCommand:@"tab.search"];
+  Check(prio != nil && [prio.toolTip containsString:@"website"] && [pane priorityButtonForCommand:@"tab.new"] == nil,
+        @"shortcuts pane: ⌘K offers the website / Xenon priority toggle (⌘T does not)");
+  [prio performClick:nil];
+  Check([store priorityForCommand:@"tab.search"] == XNShortcutPriorityXenon &&
+            [[pane priorityButtonForCommand:@"tab.search"].toolTip containsString:@"Xenon takes priority"],
+        @"shortcuts pane: the toggle gives Xenon priority");
+  [pane beginRecordingForCommand:@"tab.search"];
+  [sw performKeyEquivalent:KeyEvent(sw, NSEventModifierFlagCommand, @"1", 18)];
+  Check(wc.currentSection == XNSettingsSectionShortcuts && !pane.warningLabel.hidden &&
+            [pane.warningLabel.stringValue containsString:@"Select Tab 1"] &&
+            [[store comboForCommand:@"tab.search"].canonicalString isEqualToString:@"⌘K"],
+        @"shortcuts pane: ⌘1 while recording is refused inline (not a pane switch)");
+  [pane beginRecordingForCommand:@"tab.search"];
+  [sw performKeyEquivalent:KeyEvent(sw, NSEventModifierFlagCommand, @"t", 17)];
+  Check([pane.warningLabel.stringValue containsString:@"New Tab"] && [[store comboForCommand:@"tab.search"].canonicalString isEqualToString:@"⌘K"],
+        @"shortcuts pane: a duplicate shows an inline warning and is refused");
+  [pane beginRecordingForCommand:@"tab.search"];
+  [sw performKeyEquivalent:KeyEvent(sw, NSEventModifierFlagCommand, @" ", 49)];
+  Check([pane.warningLabel.stringValue containsString:@"reserved by macOS"], @"shortcuts pane: ⌘Space refused as reserved by macOS");
+  // Delete clears.
+  [pane beginRecordingForCommand:@"tab.pin"];
+  [pane beginRecordingForCommand:@"tab.search"];
+  Check([pane.recordingCommandID isEqualToString:@"tab.search"] && ![[[pane capsuleForCommand:@"tab.pin"] valueForKey:@"recording"] boolValue],
+        @"shortcuts pane: one capsule records at a time");
+  [sw sendEvent:KeyEvent(sw, 0, @"\x7f", 51)];
+  Check(![store comboForCommand:@"tab.search"] && [[[pane capsuleForCommand:@"tab.search"] valueForKey:@"shownText"] isEqualToString:@"---"],
+        @"shortcuts pane: Delete clears the shortcut (---)");
+  Snapshot(sw, @"settings-shortcuts", nil);
+
+  // Essentials cheat sheet.
+  [pane showEssentials:nil];
+  Check(pane.essentialsLines.count == 10 && [pane.essentialsLines[0] isEqualToString:@"New Tab\t⌘T"] &&
+            pane.essentialsSheet.sheetParent == sw,
+        @"shortcuts pane: the essentials sheet lists ten commands with their keys");
+  [pane closeEssentials];
+  Spin(0.2);
+  Check(pane.essentialsSheet == nil && sw.attachedSheet == nil, @"shortcuts pane: the sheet closes");
+
+  // … menu: export, import, restore.
+  NSArray* moreTitles = [pane.moreMenu.itemArray valueForKey:@"title"];
+  Check([moreTitles containsObject:@"Export Shortcuts…"] && [moreTitles containsObject:@"Import Shortcuts…"] &&
+            [pane.moreMenu itemWithTitle:@"Restore Defaults For"].submenu.numberOfItems == XNShortcutCategoryCount,
+        @"shortcuts pane: … menu has export, import and one restore per category");
+  [store setCombo:[XNKeyCombo comboFromString:@"⌥⌘S"] forCommand:@"sidebar.toggle"];
+  NSURL* file = [NSURL fileURLWithPath:[gOutDir stringByAppendingPathComponent:@"shortcuts-export.json"]];
+  pane.exportURLHandler = ^NSURL* { return file; };
+  pane.importURLHandler = ^NSURL* { return file; };
+  NSMenuItem* exp = [pane.moreMenu itemWithTitle:@"Export Shortcuts…"];
+  [NSApp sendAction:exp.action to:exp.target from:exp];
+  NSDictionary* exported = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:file] options:0 error:nil];
+  Check([exported[@"shortcuts"][@"sidebar.toggle"][@"key"] isEqualToString:@"⌥⌘S"], @"shortcuts pane: export writes the JSON");
+  [pane resetAllShortcuts];
+  Check(store.customizedCommandIDs.count == 0 && [pane.shownSections[0].title isEqualToString:@"Tabs"], @"shortcuts pane: Reset All");
+  NSMenuItem* imp = [pane.moreMenu itemWithTitle:@"Import Shortcuts…"];
+  [NSApp sendAction:imp.action to:imp.target from:imp];
+  Check([[store comboForCommand:@"sidebar.toggle"].canonicalString isEqualToString:@"⌥⌘S"] && ![store comboForCommand:@"tab.search"] &&
+            pane.warningLabel.hidden,
+        @"shortcuts pane: import restores the exported shortcuts");
+  NSURL* badFile = [NSURL fileURLWithPath:[gOutDir stringByAppendingPathComponent:@"shortcuts-bad.json"]];
+  [[@"{\"version\":1,\"shortcuts\":{\"tab.new\":{\"key\":\"cmd c\"}}}" dataUsingEncoding:NSUTF8StringEncoding] writeToURL:badFile atomically:YES];
+  Check(![pane importShortcutsFromURL:badFile] && [pane.warningLabel.stringValue containsString:@"Copy"],
+        @"shortcuts pane: a bad import is refused inline");
+  [pane restoreCategory:XNShortcutCategoryTabs];
+  Check([[store comboForCommand:@"tab.search"].canonicalString isEqualToString:@"⇧⌘A"] &&
+            [[store comboForCommand:@"sidebar.toggle"].canonicalString isEqualToString:@"⌥⌘S"],
+        @"shortcuts pane: Restore Tabs restores only that category");
+  NSAppearance* savedAppearance = sw.appearance;
+  sw.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  Layout(sw);
+  Snapshot(sw, @"settings-shortcuts-dark", nil);
+  sw.appearance = savedAppearance;
+  [pane resetAllShortcuts];
+  [sw orderOut:nil];
+  wc.animationsEnabled = YES;
+  Dispose(c);
+  XNShortcutStore.shared = savedShared;
+}
+
 }  // namespace
 
 
@@ -8456,6 +8905,8 @@ extern "C" void XNRunUITests(void) {
                                            attributes:nil
                                                 error:nil];
   printf("TAP version 13\n");
+  // Never the app's own NSUserDefaults shortcuts: an in-memory store.
+  XNShortcutStore.shared = [[XNShortcutStore alloc] init];
   NSString* only = nil;
   for (NSString* arg in NSProcessInfo.processInfo.arguments) {
     if ([arg hasPrefix:@"--only="]) only = [arg substringFromIndex:7];
@@ -8528,6 +8979,9 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestProfilesPane);
   XN_RUN(TestPathfinderPopup);
   XN_RUN(TestPathfinderCoordinator);
+  XN_RUN(TestShortcutsModel);
+  XN_RUN(TestShortcutsMenusAndKeys);
+  XN_RUN(TestShortcutsPane);
 #undef XN_RUN
   Check(gStrayClicks == 0, [NSString stringWithFormat:@"no synthetic click landed on a window "
                                                       @"frame (%d dropped)", gStrayClicks]);
