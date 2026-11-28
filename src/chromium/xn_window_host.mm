@@ -470,15 +470,18 @@ void InstallOnce() {
   NSTimer* _fadeTimer;
   CFTimeInterval _fadeStart;
   BOOL _fadeOldAbove;
-  // The live slide: both Spaces' page views in the page area, moved with
-  // the sidebar's slide (layer sublayer transforms, clipped to the outgoing
-  // Space's page area).
+  // The live slide: both Spaces' page views stacked in the page area
+  // (clipped to the outgoing Space's page area), blended by the sidebar's
+  // slide progress.
   BOOL _live;
   NSInteger _liveFrom;
   NSInteger _liveTo;
-  NSInteger _liveSide;
   CGFloat _liveProgress;
-  CGFloat _livePitch;
+  // The incoming page's view is above the outgoing one in the window (the
+  // members' views are never reordered): it fades in; else the outgoing one
+  // fades out over it. Either way the page area shows
+  // (1 - p) outgoing + p incoming.
+  BOOL _liveNewAbove;
   __weak NSView* _liveOldContent;
   __weak NSView* _liveNewContent;
   __weak XNBrowserWindowController* _liveMaskChrome;
@@ -1151,7 +1154,7 @@ void InstallOnce() {
 
 - (void)showSpace:(NSInteger)spaceID {
   if (_live && spaceID == _liveTo && _swapping && _incoming == spaceID) {
-    // The live slide landed: both pages are where the sidebar is, the
+    // The live slide landed: the incoming page is fully blended in, the
     // chrome and Chromium's state swap now (an unready page stays covered by
     // the backdrop until its first frame).
     _wanted = 0;
@@ -1233,7 +1236,7 @@ void InstallOnce() {
 
 - (void)slideNearlyLandedAtSpace:(NSInteger)sid {
   if (_live) {
-    return;  // The pages move with the slide; they swap when it lands.
+    return;  // The pages blend with the slide; they swap when it lands.
   }
   if (_swapping && _holdReveal && sid == _incoming && HeldMouseButtons() == 0) {
     _wanted = 0;
@@ -1679,7 +1682,6 @@ void InstallOnce() {
   if (!_live && ![self beginLiveSlideFrom:from to:to]) {
     return;  // Not possible now: the old wake-and-crossfade path runs.
   }
-  _liveSide = side > 0 ? 1 : -1;
   _liveProgress = std::clamp(progress, (CGFloat)0, (CGFloat)1);
   [self applyLiveSlide];
 }
@@ -1721,12 +1723,11 @@ void InstallOnce() {
   if (!_swapping || _incoming != to || !_holdReveal) {
     return NO;
   }
-  const NSEdgeInsets in = oc.webContentsInsets;
-  _livePitch = NSWidth(oldContent.bounds) - in.left - in.right;
-  if (_livePitch < 20) {
-    return NO;
-  }
-  newContent.alphaValue = 1;
+  NSArray<NSView*>* order = oldContent.superview.subviews;
+  _liveNewAbove = [order indexOfObject:newContent] > [order indexOfObject:oldContent];
+  // Fully transparent first when it fades in, so it never flashes.
+  newContent.alphaValue = _liveNewAbove ? 0 : 1;
+  oldContent.alphaValue = 1;
   newContent.hidden = NO;
   // Both clipped to the shown Space's page area (each member's view is a
   // whole Chromium view tree; only its page may show). After unhiding: a
@@ -1746,7 +1747,6 @@ void InstallOnce() {
 
 - (void)applyLiveSlide {
   const CGFloat p = _liveProgress;
-  const CGFloat w = _livePitch;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   for (NSView* view in @[ _liveOldContent ?: (NSView*)NSNull.null,
@@ -1755,19 +1755,13 @@ void InstallOnce() {
       [self maskContent:view usingChrome:_liveMaskChrome];  // AppKit dropped it.
     }
   }
-  const CGFloat oldX = -_liveSide * p * w;
-  const CGFloat newX = _liveSide * (1 - p) * w;
-  _liveOldContent.layer.sublayerTransform = CATransform3DMakeTranslation(oldX, 0, 0);
-  _liveNewContent.layer.sublayerTransform = CATransform3DMakeTranslation(newX, 0, 0);
-  // The layer's sublayer transform moves its mask too (measured: the
-  // incoming page was drawn over the sidebar): the mask is moved back, so
-  // the page area stays where it is while the page moves.
-  for (NSView* view in @[ _liveOldContent ?: (NSView*)NSNull.null,
-                          _liveNewContent ?: (NSView*)NSNull.null ]) {
-    if ([view isKindOfClass:NSView.class]) {
-      const CGFloat x = view == _liveOldContent ? oldX : newX;
-      view.layer.mask.frame = NSOffsetRect(view.bounds, -x, 0);
-    }
+  // The pages stay in place; the upper one's opacity carries the blend.
+  if (_liveNewAbove) {
+    _liveOldContent.alphaValue = 1;
+    _liveNewContent.alphaValue = p;
+  } else {
+    _liveNewContent.alphaValue = 1;
+    _liveOldContent.alphaValue = 1 - p;
   }
   [CATransaction commit];
 }
@@ -1789,8 +1783,8 @@ void InstallOnce() {
   [CATransaction setDisableActions:YES];
   for (NSView* view in @[ oldContent ?: (NSView*)NSNull.null, newContent ?: (NSView*)NSNull.null ]) {
     if ([view isKindOfClass:NSView.class]) {
-      view.layer.sublayerTransform = CATransform3DIdentity;
       view.layer.mask = nil;
+      view.alphaValue = 1;
     }
   }
   [CATransaction commit];

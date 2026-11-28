@@ -171,6 +171,9 @@ struct CapturedFrame {
   // the red / the blue page, and their mean x (0 to 1 across the page), so
   // the live slide's two pages and their split are measurable.
   int rowRed = 0, rowBlue = 0, rowSamples = 0;
+  // The row's colour range (sum over R, G, B of max - min): a page blend in
+  // place is uniform across the row; pages side by side or moved are not.
+  int rowSpread = 0;
   float rowRedX = 0, rowBlueX = 0;
 };
 
@@ -391,6 +394,7 @@ API_AVAILABLE(macos(13.0))
     }
     if (_pageMaxX > _pageMinX + 40) {
       constexpr int kRow = 48;
+      int rowLo[3] = {255, 255, 255}, rowHi[3] = {0, 0, 0};
       for (int k = 0; k < kRow; ++k) {
         const CGFloat fx = (k + 0.5) / kRow;
         const CGFloat x = _pageMinX + 8 + fx * (_pageMaxX - _pageMinX - 16);
@@ -400,6 +404,10 @@ API_AVAILABLE(macos(13.0))
         }
         const uint8_t* q = base + cy * stride + px * 4;  // BGRA
         const PageHue hue = HueOf(q[2], q[1], q[0]);
+        for (int c = 0; c < 3; ++c) {
+          rowLo[c] = std::min(rowLo[c], (int)q[2 - c]);
+          rowHi[c] = std::max(rowHi[c], (int)q[2 - c]);
+        }
         ++frame.rowSamples;
         if (hue == PageHue::kRed) {
           ++frame.rowRed;
@@ -414,6 +422,9 @@ API_AVAILABLE(macos(13.0))
       }
       if (frame.rowBlue) {
         frame.rowBlueX /= frame.rowBlue;
+      }
+      if (frame.rowSamples) {
+        frame.rowSpread = (rowHi[0] - rowLo[0]) + (rowHi[1] - rowLo[1]) + (rowHi[2] - rowLo[2]);
       }
     }
     if (n) {
@@ -9575,16 +9586,27 @@ bool SavePNG(CGImageRef image, NSString* path) {
 // Captures the host window with ScreenCaptureKit (its own window only, the
 // GPU layers included) across two Space switches between a solid red page
 // (Home) and a solid blue one (Iso).
-// The live slide's view state: both pages' layer offsets (points, x), their
-// masks and visibility.
+// The live slide's view state: both pages' horizontal offsets (layer
+// transforms and frames; the blend never moves them), opacities, masks and
+// visibility.
 struct SlideViews {
   CGFloat homeX = 0, isoX = 0;
+  CGFloat homeAlpha = 1, isoAlpha = 1;
+  bool isoAbove = false;
   bool homeMasked = false, isoMasked = false, homeHidden = true, isoHidden = true;
+  // How much of the page area is Iso's page (0: Home's only, 1: Iso's only).
+  CGFloat IsoWeight() const { return isoAbove ? isoAlpha : 1 - homeAlpha; }
+  // The lower page is opaque (only the upper one carries the blend).
+  bool LowerOpaque() const { return isoAbove ? homeAlpha == 1 : isoAlpha == 1; }
 };
 SlideViews ReadSlideViews(NSView* home, NSView* iso) {
   SlideViews v;
-  v.homeX = home.layer.sublayerTransform.m41;
-  v.isoX = iso.layer.sublayerTransform.m41;
+  v.homeX = home.layer.sublayerTransform.m41 + home.layer.transform.m41 + NSMinX(home.frame);
+  v.isoX = iso.layer.sublayerTransform.m41 + iso.layer.transform.m41 + NSMinX(iso.frame);
+  v.homeAlpha = home.alphaValue;
+  v.isoAlpha = iso.alphaValue;
+  NSArray<NSView*>* order = home.superview.subviews;
+  v.isoAbove = [order indexOfObject:iso] > [order indexOfObject:home];
   v.homeMasked = home.layer.mask != nil;
   v.isoMasked = iso.layer.mask != nil;
   v.homeHidden = home.hidden;
@@ -9592,7 +9614,7 @@ SlideViews ReadSlideViews(NSView* home, NSView* iso) {
   return v;
 }
 
-// The pages move with the sidebar's slide, in lockstep, side by side; the
+// The pages blend with the sidebar's slide, in lockstep, in place; the
 // switch of Chromium's state happens only when the slide lands; the window's
 // first frame on screen is never a see-through hole (launch and Cmd+N).
 void RunSharedSlide() {
@@ -9654,11 +9676,12 @@ void RunSharedSlide() {
         [NSString stringWithFormat:@"shared slide: mid-gesture both pages are in the window, clipped "
                                    @"to the page area, and Iso's page is awake (visibility %@)",
                                    VisName(ActiveVisibility(isoB))]);
-  Check(fabs(v1.homeX + p1 * pageW) < 1.5 && fabs(v1.isoX - (1 - p1) * pageW) < 1.5,
-        [NSString stringWithFormat:@"shared slide: mid-gesture the pages sit side by side at the "
-                                   @"sidebar's progress: Home at %.1f (want %.1f), Iso at %.1f "
-                                   @"(want %.1f, it enters from the right)", v1.homeX, -p1 * pageW,
-                                   v1.isoX, (1 - p1) * pageW]);
+  Check(v1.homeX == 0 && v1.isoX == 0 && fabs(v1.IsoWeight() - p1) < 0.01 && v1.LowerOpaque(),
+        [NSString stringWithFormat:@"shared slide: mid-gesture the pages stay in place (offsets "
+                                   @"%.1f / %.1f) and blend at the sidebar's progress: Iso %.2f "
+                                   @"(want %.2f; Iso %@, alphas Home %.2f Iso %.2f)", v1.homeX,
+                                   v1.isoX, v1.IsoWeight(), p1, v1.isoAbove ? @"above" : @"below",
+                                   v1.homeAlpha, v1.isoAlpha]);
   Check(host.shownSpaceID == homeID && xenon::SharedWindowIsShown(homeProxy) &&
             !xenon::SharedWindowIsShown(isoProxy) && !e.c.memberHidden,
         @"shared slide: mid-gesture Home is still the shown Space for Chromium (key, active, chrome)");
@@ -9666,10 +9689,9 @@ void RunSharedSlide() {
   Spin(0.1);
   const CGFloat p2 = host.liveSlideProgress;
   SlideViews v2 = ReadSlideViews(homeContent, isoContent);
-  Check(p2 > p1 + 0.05 && fabs(v2.homeX + p2 * pageW) < 1.5 &&
-            fabs(v2.isoX - (1 - p2) * pageW) < 1.5,
-        [NSString stringWithFormat:@"shared slide: the pages follow the finger (progress %.2f to "
-                                   @"%.2f, Home at %.1f, Iso at %.1f)", p1, p2, v2.homeX, v2.isoX]);
+  Check(p2 > p1 + 0.05 && v2.homeX == 0 && v2.isoX == 0 && fabs(v2.IsoWeight() - p2) < 0.01,
+        [NSString stringWithFormat:@"shared slide: the blend follows the finger (progress %.2f to "
+                                   @"%.2f, Iso %.2f, no offset)", p1, p2, v2.IsoWeight()]);
 
   // The finger goes back: cancel. Iso's page leaves and sleeps again.
   [sb testSwipeToRaw:0];
@@ -9678,9 +9700,10 @@ void RunSharedSlide() {
   SlideViews v3 = ReadSlideViews(homeContent, isoContent);
   Check(!host.liveSliding && host.shownSpaceID == homeID && v3.isoHidden && !v3.homeHidden &&
             v3.homeX == 0 && v3.isoX == 0 && !v3.homeMasked && !v3.isoMasked &&
+            v3.homeAlpha == 1 && v3.isoAlpha == 1 &&
             ActiveVisibility(isoB) == content::Visibility::HIDDEN,
-        [NSString stringWithFormat:@"shared slide: cancelled, the pages slide back: Home in place, "
-                                   @"Iso hidden and asleep (%@), no offset or mask left",
+        [NSString stringWithFormat:@"shared slide: cancelled, the blend goes back: Home alone and "
+                                   @"opaque, Iso hidden and asleep (%@), no mask or alpha left",
                                    VisName(ActiveVisibility(isoB))]);
 
   // Released mid-way: the spring completes the slide, pages with it; the
@@ -9700,7 +9723,7 @@ void RunSharedSlide() {
     if (host.shownSpaceID != homeID) {
       ++shownEarly;
     }
-    if (fabs(v.homeX + p * pageW) > 1.5 || fabs(v.isoX - (1 - p) * pageW) > 1.5) {
+    if (v.homeX != 0 || v.isoX != 0 || fabs(v.IsoWeight() - p) > 0.01 || !v.LowerOpaque()) {
       ++offBy;
     }
     last = p;
@@ -9711,23 +9734,23 @@ void RunSharedSlide() {
   Spin(0.3);
   SlideViews v4 = ReadSlideViews(homeContent, isoContent);
   Check(samples >= 3 && backwards == 0 && shownEarly == 0 && offBy == 0,
-        [NSString stringWithFormat:@"shared slide: after release the pages ride the spring to Iso "
+        [NSString stringWithFormat:@"shared slide: after release the blend rides the spring to Iso "
                                    @"(%d samples, last progress %.2f, %d backwards, %d with Iso "
                                    @"shown before landing, %d off the sidebar)", samples, last,
                                    backwards, shownEarly, offBy]);
   Check(landed && v4.homeHidden && !v4.isoHidden && v4.homeX == 0 && v4.isoX == 0 &&
-            !v4.homeMasked && !v4.isoMasked && xenon::SharedWindowIsShown(isoProxy) &&
+            !v4.homeMasked && !v4.isoMasked && v4.isoAlpha == 1 && v4.homeAlpha == 1 &&
+            xenon::SharedWindowIsShown(isoProxy) &&
             !xenon::SharedWindowIsShown(homeProxy) && !host.fading,
-        @"shared slide: landed on Iso: its page and chrome shown, Home's hidden, no offset, mask "
-        @"or crossfade left");
+        @"shared slide: landed on Iso: its page and chrome shown, Home's hidden, no offset, mask, "
+        @"alpha or crossfade left");
   Spin(0.5);
   Check(ActiveVisibility(homeB) == content::Visibility::HIDDEN &&
             ActiveVisibility(isoB) == content::Visibility::VISIBLE,
         @"shared slide: Chromium: Iso visible, Home hidden after the landing");
   FollowGroup(e, host);
 
-  // A click on Home's Space dot: the same slide, the pages move with it (Home
-  // enters from the left).
+  // A click on Home's Space dot: the same slide, the pages blend with it.
   const NSInteger homeIndex = SpaceIndex(e.model, @"Home");
   [e.c.sidebar animateToSpaceAtIndex:homeIndex];
   int clickSamples = 0, clickMid = 0, clickWrong = 0;
@@ -9740,7 +9763,9 @@ void RunSharedSlide() {
       if (p > 0.15 && p < 0.85) {
         ++clickMid;
       }
-      if (fabs(v.isoX - p * pageW) > 1.5 || fabs(v.homeX + (1 - p) * pageW) > 1.5) {
+      // Home is the incoming page now.
+      if (v.homeX != 0 || v.isoX != 0 || fabs((1 - v.IsoWeight()) - p) > 0.01 ||
+          !v.LowerOpaque()) {
         ++clickWrong;
       }
     }
@@ -9749,8 +9774,8 @@ void RunSharedSlide() {
   landed = WaitFor(^{ return host.shownSpaceID == homeID && !host.swapping; }, 5);
   Spin(0.3);
   Check(landed && clickMid >= 2 && clickWrong == 0,
-        [NSString stringWithFormat:@"shared slide: a click slide moves the pages with the sidebar "
-                                   @"(%d live samples, %d mid-slide, %d off; Home from the left)",
+        [NSString stringWithFormat:@"shared slide: a click slide blends the pages with the sidebar "
+                                   @"(%d live samples, %d mid-slide, %d off)",
                                    clickSamples, clickMid, clickWrong]);
   FollowGroup(e, host);
 
@@ -9950,7 +9975,10 @@ void RunSharedFrames() {
       // Live slide: frames whose page row shows both pages, the worst gap
       // between the row's split and the sidebar's colour blend, and frames
       // with the incoming page on the wrong side.
-      int split = 0, wrongSide = 0, overSidebar = 0;
+      // Live blend: frames whose page is a mix of the two (in place), the
+      // worst gap between the page's mix and the sidebar's colour blend,
+      // frames where the page row is not uniform (a page moved or split).
+      int blendFrames = 0, offsetFrames = 0, overSidebar = 0, worstSpread = 0;
       double worstLock = 0;
       // The page's own colours (first frame: the source, last: the target); a
       // sample near neither is a crossfade frame.
@@ -9992,25 +10020,20 @@ void RunSharedFrames() {
             HueOf(f.side[0], f.side[1], f.side[2]) == PageHue::kBlue) {
           ++overSidebar;  // A page drawn over the sidebar (unclipped).
         }
-        {
-          const int nTo = to == PageHue::kRed ? f.rowRed : f.rowBlue;
-          const int nFrom = to == PageHue::kRed ? f.rowBlue : f.rowRed;
-          const float xTo = to == PageHue::kRed ? f.rowRedX : f.rowBlueX;
-          const float xFrom = to == PageHue::kRed ? f.rowBlueX : f.rowRedX;
-          if (nTo + nFrom >= f.rowSamples - 3 && f.rowSamples > 0 && tintGap >= 20) {
-            const double pageFrac = (double)nTo / (nTo + nFrom);
-            const double tintFrac =
-                std::clamp((double)dFrom / std::max(1, dFrom + dTo), 0.0, 1.0);
-            worstLock = std::max(worstLock, fabs(pageFrac - tintFrac));
+        if (f.hue != PageHue::kBlank && tintGap >= 20) {
+          const int dSrc = dist(pageRgb, srcPage);
+          const int dDst = dist(pageRgb, dstPage);
+          const double pageFrac = (double)dSrc / std::max(1, dSrc + dDst);
+          const double tintFrac =
+              std::clamp((double)dFrom / std::max(1, dFrom + dTo), 0.0, 1.0);
+          worstLock = std::max(worstLock, fabs(pageFrac - tintFrac));
+          if (pageFrac > 0.1 && pageFrac < 0.9) {
+            ++blendFrames;
           }
-          if (nTo >= 3 && nFrom >= 3) {
-            ++split;
-            // Switch 1 (Home to Iso): Iso enters from the right; switch 2
-            // (back to Home): Home enters from the left.
-            if (phase == 1 ? xTo < xFrom : xTo > xFrom) {
-              ++wrongSide;
-            }
-          }
+        }
+        worstSpread = std::max(worstSpread, f.rowSpread);
+        if (f.rowSpread > 24) {
+          ++offsetFrames;
         }
         if (f.hue != from && f.hue != to && firstMixed < 0) {
           firstMixed = i;
@@ -10068,25 +10091,35 @@ void RunSharedFrames() {
                                        @"sidebar next to the old page in %d frame(s) (max 2), the "
                                        @"old sidebar next to the new page in %d", phase,
                                        mismatchLanded, mismatchSource]);
-      Note([NSString stringWithFormat:@"shared frames: switch %d: %d frame(s) show both pages side "
-                                      @"by side; worst gap between the page split and the sidebar's "
-                                      @"blend %.2f", phase, split, worstLock]);
-      Check(split >= 3 && wrongSide == 0,
-            [NSString stringWithFormat:@"shared frames: switch %d: the pages slide with the sidebar, "
-                                       @"side by side in %d frame(s) (at least 3), the incoming one "
-                                       @"from its side (%d wrong)", phase, split, wrongSide]);
+      Note([NSString stringWithFormat:@"shared frames: switch %d: %d frame(s) show the two pages "
+                                      @"blended; worst gap between the page's mix and the sidebar's "
+                                      @"colour blend %.2f; widest page row range %d", phase,
+                                      blendFrames, worstLock, worstSpread]);
+      Check(blendFrames >= 2,
+            [NSString stringWithFormat:@"shared frames: switch %d: the pages blend with the sidebar's "
+                                       @"slide (%d mixed frame(s), at least 2)", phase, blendFrames]);
+      Check(offsetFrames == 0,
+            [NSString stringWithFormat:@"shared frames: switch %d: the pages stay in place: the page "
+                                       @"row is uniform in every frame, no offset or seam (%d "
+                                       @"frame(s) not, widest range %d, at most 24)", phase,
+                                       offsetFrames, worstSpread]);
       Check(overSidebar == 0,
-            [NSString stringWithFormat:@"shared frames: switch %d: the sliding pages stay inside the "
+            [NSString stringWithFormat:@"shared frames: switch %d: the blended pages stay inside the "
                                        @"page area, never over the sidebar (%d frame(s))", phase,
                                        overSidebar]);
       Check(worstLock <= 0.25,
-            [NSString stringWithFormat:@"shared frames: switch %d: the page split follows the "
-                                       @"sidebar's progress in every frame (worst gap %.2f of a page, "
-                                       @"at most 0.25)", phase, worstLock]);
-      Check(firstMixed < 0 || fadeMs <= 250,
+            [NSString stringWithFormat:@"shared frames: switch %d: the page's mix follows the "
+                                       @"sidebar's progress in every frame (worst gap %.2f, at most "
+                                       @"0.25)", phase, worstLock]);
+      // The live blend spans the slide (its mixed frames are checked above);
+      // the fallback crossfade must stay short.
+      Check(blendFrames > 0 || firstMixed < 0 || fadeMs <= 250,
             [NSString stringWithFormat:@"shared frames: switch %d: the page crossfade lasts %.0f ms "
                                        @"(at most 250)", phase, fadeMs]);
-      Check(blended >= 2,
+      // The spring's first half takes about 3 display frames and the
+      // capture runs at 43 to 55 fps, so few in-between frames are caught
+      // here; the held finger below checks the blend at rest mid-way.
+      Check(blended >= 1,
             [NSString stringWithFormat:@"shared frames: switch %d: the Space colour blends across "
                                        @"the slide (%d in-between frames)", phase, blended]);
       {
@@ -10105,12 +10138,14 @@ void RunSharedFrames() {
         double worstSide = 0, worstOmni = 0, refGap = diff(fs.front()->omniLuma, fs.back()->omniLuma);
         // The chrome swaps when the slide lands (live slide) or when the
         // page crossfade starts (the fallback path), whichever is first.
-        // The first frame captured after the views swapped (one frame of
-        // slack for the window server).
+        // The first frame captured after the views swapped (three display
+        // frames of slack: the window server and the new chrome's glass
+        // backdrop settle a frame or two after the swap; measured up to 2.2
+        // at +30 ms, 0 to 1.4 after).
         int firstSwapped = n;
         const double swapAt = phase == 1 ? swap1 : swap2;
         for (int i = 0; i < n; ++i) {
-          if (fs[i]->time > swapAt + 0.03) {
+          if (fs[i]->time > swapAt + 0.05) {
             firstSwapped = i;
             break;
           }
@@ -10144,9 +10179,17 @@ void RunSharedFrames() {
                                        noLights, minLight]);
     }
     {
-      // The held finger (phase 3): Home red, Iso blue entering from the right.
-      int held = 0, heldSplit = 0, heldWrong = 0, endRed = 0, blank = 0;
-      std::string rows;
+      // The held finger (phase 3): Home red, Iso blue blended in at the
+      // held progress, the page uniform across its row (no offset).
+      int held = 0, heldMixed = 0, heldOff = 0, heldSpread = 0, blank = 0;
+      int endRed = 0, tintMoved = 0;
+      const int* restTint = nullptr;
+      double heldMix = 0;
+      std::string mixes;
+      const int red[3] = {220, 40, 40}, blue[3] = {41, 79, 219};
+      auto dist = [](const int* a, const int* b) {
+        return abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2]);
+      };
       for (CapturedFrame& f : frames) {
         if (f.phase != 3) {
           continue;
@@ -10155,24 +10198,42 @@ void RunSharedFrames() {
         if (f.hue == PageHue::kBlank) {
           ++blank;
         }
-        if (f.rowRed >= 3 && f.rowBlue >= 3) {
-          ++heldSplit;
-          if (f.rowBlueX < f.rowRedX) {
-            ++heldWrong;
+        const int rgb[3] = {f.r, f.g, f.b};
+        const double mix = (double)dist(rgb, red) / std::max(1, dist(rgb, red) + dist(rgb, blue));
+        if (!restTint) {
+          restTint = f.side;
+        }
+        if (mix > 0.25 && mix < 0.75) {
+          if (dist(f.side, restTint) >= 10) {
+            ++tintMoved;  // The sidebar's colour blend held mid-way too.
+          }
+          ++heldMixed;
+          heldMix = mix;
+          if (fabs(mix - heldProgress) > 0.15) {
+            ++heldOff;
           }
         }
-        rows += std::to_string(f.rowBlue) + " ";
+        heldSpread = std::max(heldSpread, f.rowSpread);
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%.2f ", mix);
+        mixes += buf;
         endRed = f.rowRed;
       }
-      Note([NSString stringWithFormat:@"shared frames: held finger at progress %.2f: %d frames, blue "
-                                      @"samples of %d per row by frame: %s", heldProgress, held,
-                                      48, rows.c_str()]);
-      Check(held >= 10 && heldSplit >= 5 && heldWrong == 0 && blank == 0 && endRed >= 44,
-            [NSString stringWithFormat:@"shared frames: mid-gesture (finger held) the window shows "
-                                       @"Home's page and Iso's side by side, Iso on the right (%d of "
-                                       @"%d frames split, %d wrong, %d blank), then Home alone after "
-                                       @"the cancel (%d of 48 red)", heldSplit, held, heldWrong,
-                                       blank, endRed]);
+      Note([NSString stringWithFormat:@"shared frames: held finger at progress %.2f: %d frames, "
+                                      @"Iso's share of the page by frame: %s", heldProgress, held,
+                                      mixes.c_str()]);
+      Check(tintMoved >= 5,
+            [NSString stringWithFormat:@"shared frames: mid-gesture the Space colour is blended "
+                                       @"with the page (%d of %d mixed frames)", tintMoved,
+                                       heldMixed]);
+      Check(held >= 10 && heldMixed >= 5 && heldOff == 0 && heldSpread <= 24 && blank == 0 &&
+                endRed >= 44,
+            [NSString stringWithFormat:@"shared frames: mid-gesture (finger held) the page area shows "
+                                       @"Home's page and Iso's blended at the sidebar's progress "
+                                       @"(%d of %d frames mixed, last %.2f, %d off), in place (row "
+                                       @"range %d), then Home alone after the cancel (%d of 48 red, "
+                                       @"%d blank)", heldMixed, held, heldMix, heldOff, heldSpread,
+                                       endRed, blank]);
     }
     for (CapturedFrame& f : frames) {
       if (f.image) {

@@ -20,11 +20,11 @@
 //   is held (a tab drag may dwell at the sidebar's edge), the target's page
 //   starts drawing while still hidden, and as soon as its compositor has a
 //   frame (or 150 ms) the views swap in one run-loop turn. No window is
-//   ordered. A slide driven by the sidebar (swipe, spring, click) moves the
+//   ordered. A slide driven by the sidebar (swipe, spring, click) blends the
 //   pages live (-slideFromSpace:toSpace:progress:side:): the incoming page
-//   wakes on the slide's first frame and both pages move side by side in the
-//   page area with the sidebar; the chrome and Chromium's state swap when it
-//   lands. Other switches wake the page at the start (-prewakeSpace:) and
+//   wakes on the slide's first frame and fades in over the outgoing one in
+//   the page area with the sidebar's progress; the chrome and Chromium's
+//   state swap when it lands. Other switches wake the page at the start (-prewakeSpace:) and
 //   crossfade the page views near the end (-slideNearlyLandedAtSpace:). Chromium's state of the outgoing member changes only
 //   when the fade ends (a hidden member's page would blank mid-fade). Only
 //   the shown member is visible, key and last active for Chromium; hidden
@@ -127,12 +127,13 @@ NS_ASSUME_NONNULL_BEGIN
 // slide's very end does the same when this did not.
 - (void)slideNearlyLandedAtSpace:(NSInteger)spaceID;
 // Live slide, every frame of the sidebar's Space slide (finger, spring,
-// click): the shown Space |from|'s page and Space |to|'s page move side by
-// side in the page area, |progress| (0 to 1) of a page width towards |to|,
-// which enters from the right (|side| 1) or the left (-1). The first call
-// wakes |to|'s page. |to| 0 or progress 0 ends it (cancel: |to| sleeps
-// again). The views and Chromium's key / active state swap only when the
-// slide lands (-showSpace:).
+// click): the shown Space |from|'s page and Space |to|'s page stay in place,
+// stacked in the page area, and blend: the page area shows |progress| (0 to
+// 1) of |to|'s page over |from|'s. |side| is the slide's direction (1: |to|
+// is after |from|), unused by the blend. The first call wakes |to|'s page.
+// |to| 0 or progress 0 ends it (cancel: |to| sleeps again). The views and
+// Chromium's key / active state swap only when the slide lands
+// (-showSpace:).
 - (void)slideFromSpace:(NSInteger)from
                toSpace:(NSInteger)to
               progress:(CGFloat)progress
