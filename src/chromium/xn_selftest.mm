@@ -7765,6 +7765,18 @@ void RunSettingsScenarios() {
             [nativeSettings.window.title isEqualToString:@"Links"],
         @"settings: the old Pathfinder section id opens the Links pane");
   {
+    // The Links pane is global and its picker lists the model's profiles.
+    XNPathfinderSettingsView* links = nativeSettings.pathfinderView;
+    NSArray<XNProfileInfo*>* infos = model.profiles;
+    BOOL same = links.pickerProfiles.count == infos.count && infos.count > 0;
+    for (NSUInteger i = 0; same && i < infos.count; ++i) {
+      same = [links.pickerProfiles[i].identifier isEqualToString:infos[i].identifier] &&
+             [links.pickerProfiles[i].name isEqualToString:infos[i].name];
+    }
+    Check(same && links.cards.count == 2 && [links.scopeLabel.stringValue containsString:@"shared by all profiles"],
+          @"settings: Links pane lists the model's profiles in the picker and says it is shared by all profiles");
+  }
+  {
     // Advanced: the Chromium buttons and the data folder (the user data dir).
     [nativeSettings showForModel:model section:XNSettingsSectionAdvanced relativeToWindow:c.window];
     XNAdvancedPane* advanced = (XNAdvancedPane*)nativeSettings.currentPane;
@@ -8235,6 +8247,37 @@ void RunProfiles() {
   Check([pane.selectedProfileID isEqualToString:betaDir] && pane.shownSettings && pane.archivePopup.enabled,
         @"profiles: Beta is selected with its settings");
 
+  // The Links pane's rule picker follows the profile list: add, rename, remove.
+  XNPathfinderRule* betaRule = [XNPathfinderRule ruleWithPattern:@"beta-selftest.example" mode:XNPathfinderMatchModeText
+                                                   targetProfile:betaDir
+                                                          action:XNPathfinderActionAsk];
+  betaRule.targetProfileName = @"Beta";
+  [XNPathfinderStore.shared addRule:betaRule];
+  XNPathfinderRuleRowView* (^betaRow)(void) = ^XNPathfinderRuleRowView* {
+    [wc selectSection:XNSettingsSectionLinks];
+    for (XNPathfinderRuleRowView* r in wc.pathfinderView.rowViews) {
+      if (r.rule == betaRule) {
+        return r;
+      }
+    }
+    return nil;
+  };
+  BOOL (^pickerMatchesProfiles)(XNPathfinderRuleRowView*) = ^BOOL(XNPathfinderRuleRowView* row) {
+    NSArray<XNProfileInfo*>* infos = home.profiles;
+    BOOL ok = row && !row.missingProfile && row.targetPopup.numberOfItems == (NSInteger)infos.count && infos.count == 2;
+    for (NSUInteger i = 0; ok && i < infos.count; ++i) {
+      ok = [row.targetPopup.itemArray[i].title containsString:infos[i].name] &&
+           [row.targetPopup.itemArray[i].representedObject isEqual:infos[i].identifier];
+    }
+    return ok && [row.targetPopup.titleOfSelectedItem containsString:@"Beta"];
+  };
+  {
+    XNPathfinderRuleRowView* row = betaRow();
+    Check(pickerMatchesProfiles(row) && [wc.window.title isEqualToString:@"Links"],
+          @"links: the picker lists both profiles (Home, Beta) and selects Beta");
+    [wc selectSection:XNSettingsSectionProfiles];
+  }
+
   // Per-profile writes land in Beta's prefs, not Home's (Home is key).
   [pane.archivePopup selectItemAtIndex:3];  // 30 days.
   [pane.archivePopup sendAction:pane.archivePopup.action to:pane.archivePopup.target];
@@ -8340,6 +8383,14 @@ void RunProfiles() {
             entry && entry->GetLocalProfileName() == u"Beta Renamed" &&
             [pane.shownProfiles[1].name isEqualToString:@"Beta Renamed"] && base::DirectoryExists(betaPath),
         @"profiles: rename changes the profile list name only (Space name and directory kept)");
+  {
+    XNPathfinderRuleRowView* row = betaRow();
+    Check(WaitFor(^{ return [betaRow().targetPopup.titleOfSelectedItem containsString:@"Beta Renamed"]; }, 5) &&
+              pickerMatchesProfiles(betaRow()),
+          @"links: renaming the profile updates the rule picker");
+    (void)row;
+    [wc selectSection:XNSettingsSectionProfiles];
+  }
 
   // Remove: its Space goes and its directory is deleted; Home stays.
   [pane selectProfileWithID:betaDir];
@@ -8351,6 +8402,16 @@ void RunProfiles() {
         @"profiles: the removed profile's directory is scheduled for deletion");
   Check([pane.selectedProfileID isEqualToString:homeDir] && !pane.removeButton.enabled,
         @"profiles: Home is selected and cannot be removed");
+  {
+    // The rule keeps its (now missing) profile: the picker says so, nothing crashes.
+    XNPathfinderRuleRowView* row = betaRow();
+    Check(WaitFor(^{ return betaRow().missingProfile; }, 5) && row.targetPopup.numberOfItems == 2 &&
+              [betaRow().targetPopup.titleOfSelectedItem hasPrefix:@"Missing profile"] &&
+              !wc.pathfinderView.missingProfileBanner.hidden,
+          @"links: a rule on the removed profile shows the missing-profile state");
+    [XNPathfinderStore.shared removeRuleAtIndex:[XNPathfinderStore.shared.rules indexOfObjectIdenticalTo:betaRule]];
+    [wc selectSection:XNSettingsSectionProfiles];
+  }
   [wc.window orderOut:nil];
   ResetXenon(e);
 }

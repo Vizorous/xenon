@@ -7580,6 +7580,11 @@ void TestSettingsWindow() {
         @"settings: window is on the test display");
   Check(!NSApp.isActive, @"settings: showing it never activated the app");
   // Every pane shows, titles the window, selects its toolbar item and fits its height (top edge fixed).
+  // Top edge near the top of its screen, so growing panes are never clamped by the screen bottom.
+  if (wc.window.screen) {
+    NSRect vf = wc.window.screen.visibleFrame;
+    [wc.window setFrameTopLeftPoint:NSMakePoint(NSMinX(vf) + 20, NSMaxY(vf) - 20)];
+  }
   const CGFloat fixedWidth = NSWidth(wc.window.frame);
   BOOL heightsDiffer = NO;
   CGFloat firstHeight = NSHeight(wc.window.frame);
@@ -7593,7 +7598,7 @@ void TestSettingsWindow() {
           [label stringByAppendingString:@" shows, titles the window, selects its toolbar item"]);
     Check(fabs(NSHeight(content) - (wc.panes[(NSUInteger)i].fittingHeight + 16)) < 1.5 && fabs(NSMaxY(wc.window.frame) - topBefore) < 1.5 &&
               NSWidth(wc.window.frame) == fixedWidth,
-          [label stringByAppendingString:@": window height fits the pane, top edge and width fixed"]);
+          [label stringByAppendingFormat:@": window height fits the pane, top edge and width fixed (content %.0f fit %.0f top %.1f width %.0f/%.0f win %@ vf %@)", NSHeight(content), wc.panes[(NSUInteger)i].fittingHeight, NSMaxY(wc.window.frame) - topBefore, NSWidth(wc.window.frame), fixedWidth, NSStringFromRect(wc.window.frame), NSStringFromRect(wc.window.screen.visibleFrame)]);
     heightsDiffer |= fabs(NSHeight(wc.window.frame) - firstHeight) > 20;
   }
   Check(heightsDiffer, @"settings: the window height changes between panes");
@@ -7632,7 +7637,7 @@ void TestSettingsWindow() {
   // Cross-fade: both panes are in the host while it runs, then only the new one, opaque.
   {
     CGFloat gh = wc.panes[0].fittingHeight, lh = wc.panes[3].fittingHeight;
-    Check(gh > 120 && gh < 420 && lh == 600, @"settings: pane fitting heights are sane (General compact, Links fixed)");
+    Check(gh > 120 && gh < 420 && lh > 400 && lh < 760, @"settings: pane fitting heights are sane (General compact, Links fits its content)");
   }
   for (NSInteger i = 0; i < kXNSettingsSectionCount; ++i) {
     [wc selectSection:(XNSettingsSection)i];
@@ -7718,7 +7723,7 @@ void TestSettingsWindow() {
   [row.actionPopup sendAction:row.actionPopup.action to:row.actionPopup.target];
   row.alwaysCheckbox.state = NSControlStateValueOn;
   [row.alwaysCheckbox sendAction:row.alwaysCheckbox.action to:row.alwaysCheckbox.target];
-  Check([store.rules[0].targetProfileID isEqualToString:@"Profile 2"] && store.rules[0].action == XNPathfinderActionAuto && store.rules[0].alwaysRoute &&
+  Check([store.rules[0].targetProfileID isEqualToString:@"mock-profile-personal"] && store.rules[0].action == XNPathfinderActionAuto && store.rules[0].alwaysRoute &&
             !row.alwaysCheckbox.state == NO,
         @"rules: profile popup, action popup and the Always switch write the rule");
   Check(!row.alwaysCheckbox.state == NO && [row.alwaysCheckbox.toolTip containsString:@"even if this profile can open it"], @"rules: Always switch is labelled");
@@ -7845,6 +7850,120 @@ void TestSettingsWindow() {
     [wc.window.contentView layoutSubtreeIfNeeded];
     Check(NSWidth(wc.sectionView.frame) > 400 && NSHeight(wc.sectionView.frame) > 300, [NSString stringWithFormat:@"settings: lays out under %@", name]);
   }
+  wc.window.appearance = nil;
+  [wc.window orderOut:nil];
+  XNPathfinderStore.shared = savedShared;
+  Dispose(c);
+}
+
+
+// Settings > Links: the Pathfinder editor on glass cards, shared by all
+// profiles; the rule editor's profile picker follows the model's profiles.
+void TestLinksPane() {
+  Note(@"scenario: settings links pane");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  XNPathfinderStore* store = MakeStore();
+  XNPathfinderStore* savedShared = XNPathfinderStore.shared;
+  XNPathfinderStore.shared = store;
+  XNSettingsWindowController* wc = [XNSettingsWindowController sharedController];
+  wc.store = store;
+  [wc.window orderOut:nil];
+  wc.animationsEnabled = NO;
+  [wc showForModel:model section:XNSettingsSectionLinks relativeToWindow:c.window];
+  XNLinksPane* pane = (XNLinksPane*)wc.currentPane;
+  Check([pane isKindOfClass:XNLinksPane.class] && [wc.window.title isEqualToString:@"Links"], @"links: pane shows, window title Links");
+  XNPathfinderSettingsView* pv = wc.pathfinderView;
+  Check(pv != nil && pv.store == store, @"links: pane hosts the Pathfinder editor on the store");
+  Check([pv.scopeLabel.stringValue containsString:@"shared by all profiles"], @"links: labelled as shared by all profiles");
+  Check(pv.cards.count == 2 && pv.cards[0].window == wc.window && pv.cards[1].window == wc.window, @"links: switches and rules sit on two glass cards");
+  [wc.window.contentView layoutSubtreeIfNeeded];
+  Check(NSHeight(pv.cards[1].frame) > 200 && NSWidth(pv.cards[0].frame) > 600 && NSWidth(pv.cards[0].frame) <= kXNSettingsPaneWidth,
+        [NSString stringWithFormat:@"links: cards lay out inside the pane width (%@ %@)", NSStringFromRect(pv.cards[0].frame), NSStringFromRect(pv.cards[1].frame)]);
+  CGFloat fit = pane.fittingHeight;
+  Check(fit > 400 && fit < 760 && fabs(NSHeight(wc.window.contentView.frame) - fit) < 80,
+        [NSString stringWithFormat:@"links: pane height is the fitting height (%.0f)", fit]);
+  Check(pv.tableView.window == wc.window && NSHeight(pv.tableView.enclosingScrollView.frame) > 150, @"links: rules table is visible and scrolls in its card");
+
+  // The picker lists the model's profiles (name, colour dot, emoji or initial).
+  NSArray<NSString*>* ids = @[ @"mock-profile-work", @"mock-profile-personal", @"mock-profile-research" ];
+  BOOL listOk = pv.pickerProfiles.count == 3;
+  for (NSUInteger i = 0; listOk && i < 3; ++i) listOk = [pv.pickerProfiles[i].identifier isEqualToString:ids[i]];
+  Check(listOk, @"links: picker profiles come from the model, not the store");
+  XNPathfinderRule* r = [pv addRule];
+  Check([r.targetProfileID isEqualToString:@"mock-profile-work"], @"links: a new rule targets the first model profile");
+  XNPathfinderRuleRowView* row = pv.rowViews.lastObject;
+  NSArray<NSMenuItem*>* items = row.targetPopup.itemArray;
+  BOOL itemsOk = items.count == 3;
+  for (NSUInteger i = 0; itemsOk && i < 3; ++i) {
+    XNProfileInfo* info = model.profiles[i];
+    itemsOk = [items[i].title containsString:info.name] && [items[i].representedObject isEqual:ids[i]] && items[i].image != nil &&
+              (!info.emoji.length || [items[i].title containsString:info.emoji]);
+  }
+  Check(itemsOk && !row.missingProfile, @"links: picker rows show name, emoji and a colour dot");
+  Check([row.targetPopup.titleOfSelectedItem containsString:@"Work"], @"links: the rule's profile is selected");
+  [row.targetPopup selectItemAtIndex:1];
+  [row.targetPopup sendAction:row.targetPopup.action to:row.targetPopup.target];
+  Check([r.targetProfileID isEqualToString:@"mock-profile-personal"], @"links: choosing a profile writes the rule");
+
+  // Rename reflects in the picker and the test result.
+  [model renameProfile:@"mock-profile-personal" to:@"Home Base"];
+  row = pv.rowViews.lastObject;
+  Check([row.targetPopup.titleOfSelectedItem containsString:@"Home Base"] && ![row.targetPopup.titleOfSelectedItem containsString:@"Personal"] &&
+            [pv.pickerProfiles[1].name isEqualToString:@"Home Base"],
+        @"links: renaming a profile updates the picker");
+  r.pattern = @"home.example";
+  [store ruleDidChange:r];
+  pv.testField.stringValue = @"https://home.example/x";
+  [pv updateTestResult];
+  Check([pv.testResultLabel.stringValue containsString:@"Home Base"], @"links: test result uses the new name");
+
+  // Add reflects.
+  XNProfileInfo* added = [model addProfileNamed:@"Studio" emoji:@"🎨"];
+  row = pv.rowViews.lastObject;
+  BOOL hasStudio = NO;
+  for (NSMenuItem* it in row.targetPopup.itemArray) hasStudio |= [it.title containsString:@"Studio"] && [it.title containsString:@"🎨"];
+  Check(added && row.targetPopup.numberOfItems == 4 && hasStudio, @"links: adding a profile adds it to the picker");
+
+  // Remove: a rule on a removed profile shows the missing state, nothing crashes.
+  XNPathfinderRule* onStudio = [XNPathfinderRule ruleWithPattern:@"studio.example" mode:XNPathfinderMatchModeText targetProfile:added.identifier action:XNPathfinderActionAsk];
+  onStudio.targetProfileName = @"Studio";
+  [store addRule:onStudio];
+  Check(!pv.rowViews.lastObject.missingProfile && pv.missingProfileBanner.hidden, @"links: no missing state while the profile exists");
+  [model removeProfile:added.identifier];
+  row = pv.rowViews.lastObject;
+  Check(row.rule == onStudio && row.missingProfile && [row.targetPopup.titleOfSelectedItem hasPrefix:@"Missing profile"] &&
+            [row.targetPopup.titleOfSelectedItem containsString:@"Studio"] && row.targetPopup.toolTip.length > 20,
+        @"links: removed profile shows \"Missing profile (Studio)\" with a hint");
+  Check(!pv.missingProfileBanner.hidden && [pv.missingProfileBanner.stringValue hasPrefix:@"1 rule points at a profile"], @"links: banner counts rules with a missing profile");
+  Check([onStudio.targetProfileID isEqualToString:added.identifier] && row.targetPopup.numberOfItems == 3 + 1, @"links: the rule keeps its profile id, picker offers the live profiles");
+  pv.testField.stringValue = @"https://studio.example/";
+  [pv updateTestResult];
+  Check([pv.testResultLabel.stringValue containsString:@"Studio"] || [pv.testResultLabel.stringValue containsString:@"missing"], @"links: test result names the missing profile");
+  Snapshot(wc.window, @"settings-links-missing", nil);
+  [row.targetPopup selectItemAtIndex:1];
+  [row.targetPopup sendAction:row.targetPopup.action to:row.targetPopup.target];
+  row = pv.rowViews.lastObject;
+  Check(!row.missingProfile && pv.missingProfileBanner.hidden && [row.rule.targetProfileID isEqualToString:ids[0]],
+        @"links: picking a live profile clears the missing state");
+  pv.testField.stringValue = @"";
+  [pv updateTestResult];
+
+  Snapshot(wc.window, @"settings-links", nil);
+  // Ignore rules need no profile: never "missing".
+  XNPathfinderRule* ign = [XNPathfinderRule ruleWithPattern:@"ign.example" mode:XNPathfinderMatchModeText targetProfile:nil action:XNPathfinderActionIgnore];
+  [store addRule:ign];
+  Check(!pv.rowViews.lastObject.missingProfile && pv.missingProfileBanner.hidden, @"links: an Ignore rule is never missing a profile");
+
+  // A model without the API (nil) falls back to the store's provider.
+  XNPathfinderSettingsView* plain = [[XNPathfinderSettingsView alloc] initWithStore:store];
+  Check(plain.pickerProfiles.count == 3 && [plain.pickerProfiles[1].identifier isEqualToString:@"Profile 2"], @"links: without a model the store's profiles are used");
+
+  // Storage unchanged: still the store (xenon.pathfinder), no per-profile copy.
+  Check(pv.store == XNPathfinderStore.shared, @"links: rules live in the shared store");
+  wc.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  [wc.window.contentView layoutSubtreeIfNeeded];
+  Check(NSHeight(pv.frame) > 300, @"links: lays out in dark mode");
   wc.window.appearance = nil;
   [wc.window orderOut:nil];
   XNPathfinderStore.shared = savedShared;
@@ -8405,6 +8524,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPathfinderStoreAndGate);
   XN_RUN(TestPathfinderSmartCheck);
   XN_RUN(TestSettingsWindow);
+  XN_RUN(TestLinksPane);
   XN_RUN(TestProfilesPane);
   XN_RUN(TestPathfinderPopup);
   XN_RUN(TestPathfinderCoordinator);

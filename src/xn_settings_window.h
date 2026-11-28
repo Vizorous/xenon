@@ -62,11 +62,31 @@ extern NSNotificationName const XNSettingsDidResetNotification;
 @property(nonatomic, readonly, getter=isInvalid) BOOL invalid;
 // The "test a URL" field matched this rule.
 @property(nonatomic, readonly, getter=isMatchHighlighted) BOOL matchHighlighted;
+// The rule points at a profile that is not in the profile list any more: the
+// picker shows "Missing profile (name)" with a warning, selected.
+@property(nonatomic, readonly, getter=isMissingProfile) BOOL missingProfile;
 @end
 
-// The Pathfinder section.
+// The Pathfinder section (the Links pane's content): a "shared by all profiles"
+// note, a glass card with the switches and a glass card with the rules table.
+// The rule editor's profile picker lists |model|'s profiles (name, colour,
+// emoji) and follows XNBrowserModelDidChangeNotification (add, rename,
+// remove); a model without the profiles API (or nil) falls back to the
+// store's own provider.
 @interface XNPathfinderSettingsView : NSView
 - (instancetype)initWithStore:(XNPathfinderStore*)store;
+- (instancetype)initWithStore:(XNPathfinderStore*)store
+                        model:(nullable id<XNBrowserModelProtocol>)model;
+// The profiles the picker offers, in order.
+@property(nonatomic, readonly) NSArray<XNPathfinderProfile*>* pickerProfiles;
+// "Shared by all profiles" note under the title text.
+@property(nonatomic, readonly) NSTextField* scopeLabel;
+// "N rules point at a profile that no longer exists" (hidden when none).
+@property(nonatomic, readonly) NSTextField* missingProfileBanner;
+// The glass cards (switches, rules).
+@property(nonatomic, readonly) NSArray<XNGlassView*>* cards;
+// Re-reads the profile list now (the model changed).
+- (void)reloadProfiles;
 @property(nonatomic, readonly) XNPathfinderStore* store;
 @property(nonatomic, readonly) NSSwitch* enabledSwitch;
 @property(nonatomic, readonly) NSSwitch* autoRoutingSwitch;

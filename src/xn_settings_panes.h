@@ -74,8 +74,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy, nullable) NSString* _Nullable (^chooseFolderHandler)(void);
 @end
 
-// The existing Pathfinder editor, moved as-is (phase D wires the profile
-// picker).
+// The Pathfinder editor (global: shared by all profiles). Its profile picker
+// lists the window model's profiles.
 @interface XNLinksPane : XNSettingsPaneBase
 @property(nonatomic, readonly, nullable) XNPathfinderSettingsView* pathfinderView;
 @end

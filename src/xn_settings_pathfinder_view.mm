@@ -25,6 +25,70 @@ NSString* ProfileTitle(XNPathfinderProfile* p) {
   return [NSString stringWithFormat:@"%@  %@", p.glyph ?: @"", p.name];
 }
 
+// The same colour Pathfinder's own profile list gives a profile directory
+// (chromium/xn_chromium_pathfinder.mm), so a profile looks the same in the
+// route popup and here.
+NSColor* ColorForProfileID(NSString* identifier) {
+  NSUInteger h = identifier.hash;
+  return [NSColor colorWithHue:(h % 360) / 360.0 saturation:0.55 brightness:0.78 alpha:1];
+}
+
+NSString* GlyphForName(NSString* name) {
+  return name.length ? [[name substringToIndex:1] uppercaseString] : @"?";
+}
+
+XNPathfinderProfile* PathfinderProfileFromInfo(XNProfileInfo* info) {
+  NSString* glyph = info.emoji.length ? info.emoji : GlyphForName(info.name);
+  return [XNPathfinderProfile profileWithID:info.identifier
+                                       name:info.name
+                                      glyph:glyph
+                                      color:ColorForProfileID(info.identifier)
+                                     loaded:YES];
+}
+
+// A round colour dot (the profile's colour) for a popup item.
+NSImage* DotImage(NSColor* color) {
+  NSImage* image = [NSImage imageWithSize:NSMakeSize(10, 10)
+                                  flipped:NO
+                           drawingHandler:^BOOL(NSRect r) {
+                             [color setFill];
+                             [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(r, 0.5, 0.5)] fill];
+                             return YES;
+                           }];
+  return image;
+}
+
+// A signature of a profile list (id, name, glyph), to tell whether it changed.
+NSString* ProfilesSignature(NSArray<XNPathfinderProfile*>* profiles) {
+  NSMutableString* sig = [NSMutableString string];
+  for (XNPathfinderProfile* p in profiles) {
+    [sig appendFormat:@"%@|%@|%@;", p.identifier, p.name, p.glyph];
+  }
+  return sig;
+}
+
+// Height of the rules table inside its card (it scrolls beyond that).
+constexpr CGFloat kRulesHeight = 190;
+
+NSTextField* CardHeading(NSString* text) {
+  return XNLabel(text, [XNTheme fontOfSize:15 weight:NSFontWeightSemibold], XNTheme.primaryText);
+}
+
+// |content| (a vertical stack with insets) on a glass card whose height
+// follows the content, like the Profiles list card.
+XNGlassView* GlassCard(NSStackView* content) {
+  NSView* host = [[NSView alloc] init];
+  host.translatesAutoresizingMaskIntoConstraints = NO;
+  [host addSubview:content];
+  XNPinEdges(content, host, NSEdgeInsetsZero);
+  XNGlassView* card = [[XNGlassView alloc] initWithFrame:NSMakeRect(0, 0, kPaneWidth, 100)];
+  card.translatesAutoresizingMaskIntoConstraints = NO;
+  card.cornerRadius = 12;
+  card.contentView = host;
+  [card.heightAnchor constraintEqualToAnchor:content.heightAnchor].active = YES;
+  return card;
+}
+
 NSString* const kRuleDragType = @"net.imput.xenon.pathfinder-rule";
 
 }  // namespace
@@ -33,7 +97,10 @@ NSString* const kRuleDragType = @"net.imput.xenon.pathfinder-rule";
 #pragma mark - Rule row
 
 @interface XNPathfinderRuleRowView () <NSTextFieldDelegate>
-- (instancetype)initWithRule:(XNPathfinderRule*)rule store:(XNPathfinderStore*)store;
+- (instancetype)initWithRule:(XNPathfinderRule*)rule
+                       store:(XNPathfinderStore*)store
+                    profiles:(NSArray<XNPathfinderProfile*>* (^)(void))profiles;
+- (void)reloadTargets;
 @property(nonatomic) BOOL matchHighlighted;
 @property(nonatomic, copy, nullable) void (^onEdited)(void);
 @property(nonatomic, copy, nullable) void (^onDuplicate)(void);
@@ -41,12 +108,14 @@ NSString* const kRuleDragType = @"net.imput.xenon.pathfinder-rule";
 @end
 
 namespace {
-const CGFloat kEnabledW = 22, kModeW = 108, kTargetW = 150, kActionW = 82, kAlwaysW = 40, kIconW = 26;
+const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlwaysW = 40, kIconW = 26;
 }
 
 @implementation XNPathfinderRuleRowView {
   XNPathfinderRule* _rule;
   __weak XNPathfinderStore* _store;
+  NSArray<XNPathfinderProfile*>* (^_profiles)(void);
+  BOOL _missing;
   NSButton* _enabled;
   NSTextField* _pattern;
   NSPopUpButton* _mode;
@@ -58,10 +127,13 @@ const CGFloat kEnabledW = 22, kModeW = 108, kTargetW = 150, kActionW = 82, kAlwa
   XNBoxView* _highlight;
 }
 
-- (instancetype)initWithRule:(XNPathfinderRule*)rule store:(XNPathfinderStore*)store {
+- (instancetype)initWithRule:(XNPathfinderRule*)rule
+                       store:(XNPathfinderStore*)store
+                    profiles:(NSArray<XNPathfinderProfile*>* (^)(void))profiles {
   if ((self = [super initWithFrame:NSMakeRect(0, 0, 600, 40)])) {
     _rule = rule;
     _store = store;
+    _profiles = [profiles copy];
     _highlight = [[XNBoxView alloc] init];
     _highlight.translatesAutoresizingMaskIntoConstraints = NO;
     _highlight.cornerRadius = 8;
@@ -140,6 +212,7 @@ const CGFloat kEnabledW = 22, kModeW = 108, kTargetW = 150, kActionW = 82, kAlwa
 - (NSButton*)deleteButton { return _delete; }
 - (BOOL)isInvalid { return _rule.validityError != nil; }
 - (BOOL)isMatchHighlighted { return !_highlight.hidden; }
+- (BOOL)isMissingProfile { return _missing; }
 
 - (void)setMatchHighlighted:(BOOL)on {
   _highlight.hidden = !on;
@@ -149,17 +222,23 @@ const CGFloat kEnabledW = 22, kModeW = 108, kTargetW = 150, kActionW = 82, kAlwa
 
 - (void)reloadTargets {
   [_target removeAllItems];
-  NSArray<XNPathfinderProfile*>* profiles = _store.profiles;
+  NSArray<XNPathfinderProfile*>* profiles = _profiles ? _profiles() : _store.profiles;
   BOOL found = NO;
   for (XNPathfinderProfile* p in profiles) {
     [_target addItemWithTitle:ProfileTitle(p)];
     _target.lastItem.representedObject = p.identifier;
+    _target.lastItem.image = DotImage(p.color);
     found |= [p.identifier isEqualToString:_rule.targetProfileID ?: @""];
   }
-  if (_rule.targetProfileID && !found) {
+  // A rule whose profile is gone keeps pointing at it (nothing is rewritten
+  // behind the user's back) and says so.
+  _missing = _rule.targetProfileID && !found;
+  if (_missing) {
     NSString* name = _rule.targetProfileName ?: _rule.targetProfileID;
     [_target insertItemWithTitle:[NSString stringWithFormat:@"Missing profile (%@)", name] atIndex:0];
-    _target.itemArray.firstObject.representedObject = _rule.targetProfileID;
+    NSMenuItem* first = _target.itemArray.firstObject;
+    first.representedObject = _rule.targetProfileID;
+    first.image = [XNTheme symbol:@"exclamationmark.triangle.fill" pointSize:11 weight:NSFontWeightRegular];
   }
   if (_target.numberOfItems == 0) {
     [_target addItemWithTitle:@"No profiles"];
@@ -169,6 +248,7 @@ const CGFloat kEnabledW = 22, kModeW = 108, kTargetW = 150, kActionW = 82, kAlwa
       [_target selectItem:item];
     }
   }
+  [self syncState];
 }
 
 - (void)syncState {
@@ -176,6 +256,9 @@ const CGFloat kEnabledW = 22, kModeW = 108, kTargetW = 150, kActionW = 82, kAlwa
   _pattern.textColor = error ? NSColor.systemRedColor : NSColor.labelColor;
   _pattern.toolTip = error;
   _target.enabled = _rule.action != XNPathfinderActionIgnore;
+  _target.toolTip = _missing && _rule.action != XNPathfinderActionIgnore
+                        ? @"This profile no longer exists, so the rule does nothing. Pick another profile."
+                        : nil;
 }
 
 - (void)commit {
@@ -217,7 +300,8 @@ const CGFloat kEnabledW = 22, kModeW = 108, kTargetW = 150, kActionW = 82, kAlwa
 - (void)actionChanged:(NSPopUpButton*)sender {
   _rule.action = (XNPathfinderAction)sender.indexOfSelectedItem;
   if (_rule.action != XNPathfinderActionIgnore && !_rule.targetProfileID) {
-    _rule.targetProfileID = _store.profiles.firstObject.identifier;
+    NSArray<XNPathfinderProfile*>* profiles = _profiles ? _profiles() : _store.profiles;
+    _rule.targetProfileID = profiles.firstObject.identifier;
     [self reloadTargets];
   }
   [self commit];
@@ -241,6 +325,14 @@ const CGFloat kEnabledW = 22, kModeW = 108, kTargetW = 150, kActionW = 82, kAlwa
 
 @implementation XNPathfinderSettingsView {
   XNPathfinderStore* _store;
+  __weak id<XNBrowserModelProtocol> _model;
+  NSArray<XNPathfinderProfile*>* _profiles;
+  NSString* _profilesSignature;
+  NSArray<XNGlassView*>* _cards;
+  NSTextField* _scope;
+  NSTextField* _missingBanner;
+  id _modelObserver;
+  id _registryObserver;
   NSSwitch* _enabledSwitch;
   NSSwitch* _autoSwitch;
   NSSwitch* _closeSwitch;
@@ -262,11 +354,38 @@ const CGFloat kEnabledW = 22, kModeW = 108, kTargetW = 150, kActionW = 82, kAlwa
 }
 
 - (instancetype)initWithStore:(XNPathfinderStore*)store {
-  if ((self = [super initWithFrame:NSMakeRect(0, 0, 640, 560)])) {
+  return [self initWithStore:store model:nil];
+}
+
+- (instancetype)initWithStore:(XNPathfinderStore*)store model:(id<XNBrowserModelProtocol>)model {
+  if ((self = [super initWithFrame:NSMakeRect(0, 0, kPaneWidth, 640)])) {
     _store = store;
+    _model = model;
     _rows = [NSMutableArray array];
+    _profiles = [self currentProfiles];
+    _profilesSignature = ProfilesSignature(_profiles);
     [self build];
     __weak XNPathfinderSettingsView* weakSelf = self;
+    if (model) {
+      _modelObserver = [NSNotificationCenter.defaultCenter
+          addObserverForName:XNBrowserModelDidChangeNotification
+                      object:nil
+                       queue:nil
+                  usingBlock:^(NSNotification* note) {
+                    // Any Space of the window may post; only the profile list matters.
+                    [weakSelf reloadProfiles];
+                  }];
+      // Chromium: the Space registry posts this for a profile rename, which
+      // does not change the model's structure (so no model notification).
+      // Named by string: the registry lives in the Chromium-only part.
+      _registryObserver = [NSNotificationCenter.defaultCenter
+          addObserverForName:@"XNSpaceRegistryDidChangeNotification"
+                      object:nil
+                       queue:nil
+                  usingBlock:^(NSNotification*) {
+                    [weakSelf reloadProfiles];
+                  }];
+    }
     _observer = [NSNotificationCenter.defaultCenter
         addObserverForName:XNPathfinderStoreDidChangeNotification
                     object:store
@@ -285,6 +404,72 @@ const CGFloat kEnabledW = 22, kModeW = 108, kTargetW = 150, kActionW = 82, kAlwa
   if (_observer) {
     [NSNotificationCenter.defaultCenter removeObserver:_observer];
   }
+  if (_modelObserver) {
+    [NSNotificationCenter.defaultCenter removeObserver:_modelObserver];
+  }
+  if (_registryObserver) {
+    [NSNotificationCenter.defaultCenter removeObserver:_registryObserver];
+  }
+}
+
+#pragma mark Profiles
+
+// The model's profiles when it has the API and any (not a private window),
+// else the store's provider (Chromium: every profile of the profile manager).
+- (NSArray<XNPathfinderProfile*>*)currentProfiles {
+  id<XNBrowserModelProtocol> model = _model;
+  if ([model respondsToSelector:@selector(profiles)]) {
+    NSArray<XNProfileInfo*>* infos = model.profiles;
+    if (infos.count > 0) {
+      NSMutableArray* out = [NSMutableArray array];
+      for (XNProfileInfo* info in infos) {
+        [out addObject:PathfinderProfileFromInfo(info)];
+      }
+      return out;
+    }
+  }
+  return _store.profiles ?: @[];
+}
+
+- (NSArray<XNPathfinderProfile*>*)pickerProfiles { return _profiles; }
+
+- (XNPathfinderProfile*)profileWithID:(NSString*)identifier {
+  if (!identifier) {
+    return nil;
+  }
+  for (XNPathfinderProfile* p in _profiles) {
+    if ([p.identifier isEqualToString:identifier]) {
+      return p;
+    }
+  }
+  return nil;
+}
+
+- (void)reloadProfiles {
+  NSArray<XNPathfinderProfile*>* now = [self currentProfiles];
+  NSString* sig = ProfilesSignature(now);
+  if ([sig isEqualToString:_profilesSignature]) {
+    return;
+  }
+  _profiles = now;
+  _profilesSignature = sig;
+  // Only the pickers change; the rows (and any text being edited) stay.
+  for (XNPathfinderRuleRowView* row in _rows) {
+    [row reloadTargets];
+  }
+  [self updateMissingBanner];
+  [self updateTestResult];
+}
+
+- (void)updateMissingBanner {
+  NSInteger n = 0;
+  for (XNPathfinderRule* r in _store.rules) {
+    n += r.targetProfileID && r.action != XNPathfinderActionIgnore && ![self profileWithID:r.targetProfileID];
+  }
+  _missingBanner.hidden = n == 0;
+  _missingBanner.stringValue =
+      n == 1 ? @"1 rule points at a profile that no longer exists. It does nothing until you pick another profile."
+             : [NSString stringWithFormat:@"%ld rules point at a profile that no longer exists. They do nothing until you pick another profile.", (long)n];
 }
 
 - (XNPathfinderStore*)store { return _store; }
@@ -303,6 +488,9 @@ const CGFloat kEnabledW = 22, kModeW = 108, kTargetW = 150, kActionW = 82, kAlwa
 - (NSTextField*)emptyLabel { return _empty; }
 - (NSArray<XNPathfinderRule*>*)visibleRules { return _visible; }
 - (NSArray<XNPathfinderRuleRowView*>*)rowViews { return _rows; }
+- (NSTextField*)scopeLabel { return _scope; }
+- (NSTextField*)missingProfileBanner { return _missingBanner; }
+- (NSArray<XNGlassView*>*)cards { return _cards; }
 
 - (void)build {
   _enabledSwitch = XNCreateToggle(_store.enabled, self, @selector(switchChanged:));
@@ -335,6 +523,8 @@ const CGFloat kEnabledW = 22, kModeW = 108, kTargetW = 150, kActionW = 82, kAlwa
   for (int i = 0; i < 6; ++i) {
     hdr[i] = XNLabel(titles[i], [XNTheme fontOfSize:11 weight:NSFontWeightMedium], XNTheme.secondaryText);
   }
+  // The pattern column takes the slack, as the row's pattern field does.
+  [hdr[1] setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
   XNActivate(@[
     [hdr[0].widthAnchor constraintEqualToConstant:kEnabledW],
     [hdr[2].widthAnchor constraintEqualToConstant:kModeW],
@@ -389,11 +579,18 @@ const CGFloat kEnabledW = 22, kModeW = 108, kTargetW = 150, kActionW = 82, kAlwa
   _import = XNCreateTextButton(@"Import…", self, @selector(importClicked:));
   _export = XNCreateTextButton(@"Export…", self, @selector(exportClicked:));
 
-  NSTextField* title = Title(@"Pathfinder");
   NSTextField* subtitle = Note(@"Send links to the profile they belong to. The first matching rule wins; "
                                @"rules apply to the top-level page only, never in private windows, "
                                @"and only when this profile could not open the page (not a normal "
                                @"200), unless the rule's Always box is ticked.");
+  _scope = Note(@"Links rules are shared by all profiles: they are kept once for the whole app, "
+                @"not per profile.");
+  _scope.font = [XNTheme fontOfSize:12 weight:NSFontWeightMedium];
+  _missingBanner = Note(@"");
+  _missingBanner.textColor = NSColor.systemOrangeColor;
+  _missingBanner.hidden = YES;
+  _missingBanner.accessibilityLabel = @"Rules with a missing profile";
+
   NSStackView* r1 = FormRow(@"Enable Pathfinder", _enabledSwitch);
   NSStackView* r2 = FormRow(@"Auto routing (Auto rules open the link without asking)", _autoSwitch);
   NSStackView* r3 = FormRow(@"Close the original tab after switching, if it was opened for the link", _closeSwitch);
@@ -402,16 +599,36 @@ const CGFloat kEnabledW = 22, kModeW = 108, kTargetW = 150, kActionW = 82, kAlwa
   NSStackView* test = HRow(@[ _testField ], 8);
   NSStackView* bottom = HRow(@[ _testResult, XNFlexibleSpacer(), _import, _export ], 8);
 
-  [_scroll.heightAnchor constraintGreaterThanOrEqualToConstant:120].active = YES;
-  NSStackView* stack = VStack(@[ title, subtitle, r1, r2, r3, r4, _privacyNotice, toolbar, header,
-                                 _scroll, test, bottom ], 10);
-  stack.edgeInsets = NSEdgeInsetsMake(24, 24, 18, 24);
-  [stack setCustomSpacing:4 afterView:title];
-  [stack setCustomSpacing:6 afterView:r4];
-  [stack setCustomSpacing:4 afterView:toolbar];
+  // Card 1: the switches. Card 2: the rules.
+  NSTextField* routingTitle = CardHeading(@"Routing");
+  NSStackView* routing = VStack(@[ routingTitle, r1, r2, r3, r4, _privacyNotice ], 8);
+  routing.edgeInsets = NSEdgeInsetsMake(12, 14, 14, 14);
+  [routing setCustomSpacing:4 afterView:routingTitle];
+  FillWidth(routing, @[ r1, r2, r3, r4, _privacyNotice ]);
+  XNGlassView* routingCard = GlassCard(routing);
+
+  NSTextField* rulesTitle = CardHeading(@"Rules");
+  [_scroll.heightAnchor constraintEqualToConstant:kRulesHeight].active = YES;
+  NSStackView* rules = VStack(@[ rulesTitle, toolbar, _missingBanner, header, _scroll, test, bottom ], 8);
+  rules.edgeInsets = NSEdgeInsetsMake(12, 14, 14, 14);
+  [rules setCustomSpacing:4 afterView:rulesTitle];
+  [rules setCustomSpacing:2 afterView:header];
+  FillWidth(rules, @[ toolbar, _missingBanner, header, _scroll, test, bottom ]);
+  XNGlassView* rulesCard = GlassCard(rules);
+  _cards = @[ routingCard, rulesCard ];
+
+  NSStackView* stack = VStack(@[ subtitle, _scope, routingCard, rulesCard ], 10);
+  stack.edgeInsets = NSEdgeInsetsMake(20, 16, 20, 16);
+  [stack setCustomSpacing:4 afterView:subtitle];
+  [stack setCustomSpacing:14 afterView:_scope];
   [self addSubview:stack];
-  XNPinEdges(stack, self, NSEdgeInsetsZero);
-  FillWidth(stack, @[ subtitle, r1, r2, r3, r4, _privacyNotice, toolbar, header, _scroll, test, bottom ]);
+  // Pinned top and sides; the bottom follows the content, so the view's fitting
+  // height is the stack's (the pane's height).
+  [stack.topAnchor constraintEqualToAnchor:self.topAnchor].active = YES;
+  [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor].active = YES;
+  [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor].active = YES;
+  [stack.bottomAnchor constraintLessThanOrEqualToAnchor:self.bottomAnchor].active = YES;
+  FillWidth(stack, @[ subtitle, _scope, routingCard, rulesCard ]);
   [self addSubview:_empty];
   XNActivate(@[
     [_empty.centerXAnchor constraintEqualToAnchor:_scroll.centerXAnchor],
@@ -441,6 +658,7 @@ static NSString* Trim(NSString* s) {
 }
 
 - (void)reloadRules {
+  [self reloadProfiles];
   _enabledSwitch.state = _store.enabled ? NSControlStateValueOn : NSControlStateValueOff;
   _autoSwitch.state = _store.autoRoutingEnabled ? NSControlStateValueOn : NSControlStateValueOff;
   _closeSwitch.state = _store.closeOriginalTab ? NSControlStateValueOn : NSControlStateValueOff;
@@ -452,7 +670,7 @@ static NSString* Trim(NSString* s) {
       [visible addObject:r];
       continue;
     }
-    XNPathfinderProfile* p = [_store profileWithID:r.targetProfileID];
+    XNPathfinderProfile* p = [self profileWithID:r.targetProfileID];
     NSString* hay = [NSString stringWithFormat:@"%@ %@", r.pattern, p.name ?: r.targetProfileName ?: @""];
     if ([hay rangeOfString:q options:NSCaseInsensitiveSearch].location != NSNotFound) {
       [visible addObject:r];
@@ -469,6 +687,7 @@ static NSString* Trim(NSString* s) {
     }
   }
   _empty.hidden = visible.count > 0;
+  [self updateMissingBanner];
   _empty.stringValue = [self filtering] ? @"No rules match the search."
                                         : @"No rules yet. A rule sends links that match it to another profile.";
   [self updateTestResult];
@@ -484,7 +703,7 @@ static NSString* Trim(NSString* s) {
 - (XNPathfinderRule*)addRule {
   XNPathfinderRule* r = [XNPathfinderRule ruleWithPattern:@""
                                                      mode:XNPathfinderMatchModeText
-                                            targetProfile:_store.profiles.firstObject.identifier
+                                            targetProfile:_profiles.firstObject.identifier
                                                    action:XNPathfinderActionAsk];
   if ([self filtering]) {
     _search.stringValue = @"";
@@ -540,7 +759,7 @@ static NSString* Trim(NSString* s) {
     return;
   }
   XNPathfinderRule* rule = _store.rules[(NSUInteger)i];
-  XNPathfinderProfile* p = [_store profileWithID:rule.targetProfileID];
+  XNPathfinderProfile* p = [self profileWithID:rule.targetProfileID];
   NSString* what;
   switch (rule.action) {
     case XNPathfinderActionIgnore: what = @"ignored (never routed)"; break;
@@ -606,8 +825,13 @@ static NSString* Trim(NSString* s) {
 
 - (NSView*)tableView:(NSTableView*)tableView viewForTableColumn:(NSTableColumn*)column row:(NSInteger)row {
   XNPathfinderRule* rule = _visible[(NSUInteger)row];
-  XNPathfinderRuleRowView* v = [[XNPathfinderRuleRowView alloc] initWithRule:rule store:_store];
   __weak XNPathfinderSettingsView* weakSelf = self;
+  XNPathfinderRuleRowView* v = [[XNPathfinderRuleRowView alloc]
+      initWithRule:rule
+             store:_store
+          profiles:^NSArray<XNPathfinderProfile*>* {
+            return weakSelf.pickerProfiles ?: @[];
+          }];
   __weak XNPathfinderRule* weakRule = rule;
   v.onEdited = ^{
     XNPathfinderSettingsView* s = weakSelf;

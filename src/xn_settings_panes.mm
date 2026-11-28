@@ -182,18 +182,21 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 }
 
 - (instancetype)init {
-  if ((self = [super initWithIdentifier:@"links" title:@"Links" symbolName:@"signpost.right.and.left"])) {
-    // The rules table scrolls, so the pane has one height.
-    self.fixedHeight = 600;
-  }
-  return self;
+  // No fixed height: the pane's height is the Auto Layout fitting height (the
+  // rules table inside its card has its own fixed, scrolling height).
+  return [super initWithIdentifier:@"links" title:@"Links" symbolName:@"signpost.right.and.left"];
 }
 
 - (XNPathfinderSettingsView*)pathfinderView { return _pathfinder; }
 
 - (NSView*)buildView {
-  _pathfinder = [[XNPathfinderSettingsView alloc] initWithStore:self.store ?: XNPathfinderStore.shared];
+  _pathfinder = [[XNPathfinderSettingsView alloc] initWithStore:self.store ?: XNPathfinderStore.shared
+                                                         model:self.model];
   return _pathfinder;
+}
+
+- (void)willShow {
+  [_pathfinder reloadProfiles];
 }
 
 - (void)invalidate {
