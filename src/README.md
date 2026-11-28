@@ -433,6 +433,8 @@ Self-test scenarios (fixtures `xn-popup.html` / `xn-app.html` served from
     $S --xenon-selftest=fullscreen --disable-features=...same...
     $S --xenon-selftest=app --app=http://127.0.0.1:8765/xn-app.html
 
+`text` (`$S --xenon-selftest=text`, no fixtures): no visible text says "Helium" (app and Dock menu, window titles, tooltips, `chrome://settings` subpages, About, flags, version, crashes, extensions; licence and credits lines are allowed). User-visible `.grd`/`.grdp` strings and flag texts are rebranded in `xenon-branding.patch`.
+
 `crosswindow` (`$S --xenon-selftest=crosswindow`, no fixtures): two (then
 three) real windows side by side, never activated; rows dragged between
 their sidebars move the same WebContents and item (gap, active tab, strip

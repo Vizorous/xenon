@@ -59,7 +59,7 @@ run() { # phase, extra args...
 PHASES=("$@")
 [ ${#PHASES[@]} -eq 0 ] && PHASES=(full windows ${XN_FULLSCREEN:+fullscreen} app appearance loading prompts find \
   settings crosswindow customize persist-1 persist-2 favorites archive permissions empty delspace pathfinder \
-  spaces-1 spaces-2 spaces-migrate spaces-migrate-2 shared shared-close shared-fs shared-frames shared-pointer shared-slide)
+  text spaces-1 spaces-2 spaces-migrate spaces-migrate-2 shared shared-close shared-fs shared-frames shared-pointer shared-slide)
 for ph in "${PHASES[@]}"; do
   case $ph in
     full) run full --load-extension="$EXTS" \

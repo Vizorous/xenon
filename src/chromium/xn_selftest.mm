@@ -1284,7 +1284,7 @@ void CheckPageGeometry(XenonWindow* xw,
     Check(mcv && !mcv->ShouldUseRoundedFrame() &&
               mcv->GetBackgroundRadii() == gfx::RoundedCornersF(0, 0, r, r),
           [NSString stringWithFormat:@"%@: Chromium's page corners: square top, "
-                                     @"r=%g bottom, no Helium rounded frame (%s)",
+                                     @"r=%g bottom, no rounded frame (%s)",
                                      label, r,
                                      mcv ? mcv->GetBackgroundRadii().ToString().c_str()
                                          : "no MultiContentsView"]);
@@ -1719,7 +1719,7 @@ void RunIconScenarios(XenonWindow* xw) {
   NSWindow* w = c.window;
 
   Note(@"scenario: command bar / sidebar icons");
-  Check(XNTheme.symbolPlaceholders, @"Helium mode uses symbol placeholders");
+  Check(XNTheme.symbolPlaceholders, @"Xenon mode uses symbol placeholders");
   // Typed search / URL with nothing known yet.
   chrome::ExecuteCommand(b, IDC_NEW_TAB);
   Spin(0.3);
@@ -7531,7 +7531,7 @@ void RunSettingsScenarios() {
   }
   prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
 
-  // No gear in the toolbar; Settings… (Cmd+,) is in the Helium menu and opens
+  // No gear in the toolbar; Settings… (Cmd+,) is in the app menu and opens
   // Xenon's native window; "Chromium Settings…" (no shortcut) opens chrome://settings.
   XNToolbarBubbleView* tb = c.toolbar;
   Check(tb.moreButton && ![tb respondsToSelector:NSSelectorFromString(@"settingsButton")],
@@ -7546,7 +7546,7 @@ void RunSettingsScenarios() {
   NSMenuItem* chromiumItem = [appMenu itemWithTitle:@"Chromium Settings…"];
   Check(nativeCount == 1 && chromiumCount == 1 && [nativeItem.keyEquivalent isEqualToString:@","] &&
             chromiumItem.keyEquivalent.length == 0,
-        @"settings: Helium menu has one 'Settings…' (Cmd+,) and one 'Chromium Settings…' (no shortcut)");
+        @"settings: app menu has one 'Settings…' (Cmd+,) and one 'Chromium Settings…' (no shortcut)");
   XNSettingsWindowController* nativeSettings = [XNSettingsWindowController sharedController];
   [nativeSettings.window orderOut:nil];
   chrome::ExecuteCommand(e.b, IDC_OPTIONS);  // What Cmd+, / the menu item send.
@@ -7968,6 +7968,7 @@ void RunBench() {
 }
 
 void RunPathfinder();
+void RunText();
 
 void RunScenario() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
@@ -7997,6 +7998,8 @@ void RunScenario() {
     RunPromptsScenarios();
   } else if (g_scenario == "settings") {
     RunSettingsScenarios();
+  } else if (g_scenario == "text") {
+    RunText();
   } else if (g_scenario == "bench") {
     RunBench();
   } else if (g_scenario == "loading") {
@@ -8087,6 +8090,118 @@ bool WindowOnTestDisplay(NSWindow* w) {
     }
   }
   return false;
+}
+
+#pragma mark Text audit
+
+NSString* EvalJS(content::WebContents* contents, NSString* js);
+
+// `--xenon-selftest=text`: no user-visible text says "Helium" (the product is
+// Xenon). Walks the app menu, the Dock menu, window titles, native tooltips,
+// and the rendered text of chrome://settings (several subpages), the About
+// page (chrome://settings/help), chrome://flags, chrome://version,
+// chrome://crashes and chrome://extensions. Allowlist: the open-source licence
+// text and credits (chrome://credits is not visited; a line that mentions a
+// licence or credits is skipped).
+bool HeliumAllowed(NSString* line) {
+  NSString* l = line.lowercaseString;
+  return [l containsString:@"licen"] || [l containsString:@"credits"] ||
+         [l containsString:@"gpl"] || [l containsString:@"helium authors"];
+}
+
+// First visible line containing "Helium" (case-insensitive) in |text|, or nil.
+NSString* FirstHeliumLine(NSString* text) {
+  for (NSString* line in [text componentsSeparatedByString:@"\n"]) {
+    if ([line rangeOfString:@"helium" options:NSCaseInsensitiveSearch].location != NSNotFound &&
+        !HeliumAllowed(line)) {
+      return line;
+    }
+  }
+  return nil;
+}
+
+void CollectMenuTitles(NSMenu* menu, NSMutableArray<NSString*>* out) {
+  [out addObject:menu.title ?: @""];
+  for (NSMenuItem* item in menu.itemArray) {
+    [out addObject:item.title ?: @""];
+    [out addObject:item.toolTip ?: @""];
+    if (item.submenu) {
+      CollectMenuTitles(item.submenu, out);
+    }
+  }
+}
+
+void CollectViewText(NSView* v, NSMutableArray<NSString*>* out) {
+  [out addObject:v.toolTip ?: @""];
+  [out addObject:v.accessibilityLabel ?: @""];
+  if ([v isKindOfClass:NSButton.class]) {
+    [out addObject:((NSButton*)v).title ?: @""];
+  }
+  if ([v isKindOfClass:NSTextField.class]) {
+    [out addObject:((NSTextField*)v).stringValue ?: @""];
+  }
+  for (NSView* sub in v.subviews) {
+    CollectViewText(sub, out);
+  }
+}
+
+// All text of the page, descending into open shadow roots, plus the aria-label,
+// title, placeholder and label attributes.
+NSString* const kPageTextJS =
+    @"(function(){var o=[];function w(n){if(n.nodeType==3){o.push(n.nodeValue);return;}"
+    @"if(n.nodeType==1){var t=n.tagName;if(t=='SCRIPT'||t=='STYLE')return;"
+    @"['aria-label','title','placeholder','label','alt'].forEach(function(k){"
+    @"var a=n.getAttribute&&n.getAttribute(k);if(a)o.push(a);});"
+    @"if(n.shadowRoot)w(n.shadowRoot);}"
+    @"for(var c=n.firstChild;c;c=c.nextSibling)w(c);}"
+    @"w(document.documentElement);return o.join('\\n');})()";
+
+void RunText() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: text (no \"Helium\" in visible text)");
+  ResetXenon(e);
+
+  NSMutableArray<NSString*>* native = [NSMutableArray array];
+  CollectMenuTitles(NSApp.mainMenu, native);
+  NSMenu* dock = [NSApp.delegate respondsToSelector:@selector(applicationDockMenu:)]
+                     ? [NSApp.delegate applicationDockMenu:NSApp]
+                     : nil;
+  if (dock) {
+    CollectMenuTitles(dock, native);
+  }
+  for (NSWindow* w in NSApp.windows) {
+    [native addObject:w.title ?: @""];
+    if (w.contentView) {
+      CollectViewText(w.contentView, native);
+    }
+  }
+  NSString* bad = FirstHeliumLine([native componentsJoinedByString:@"\n"]);
+  Check(bad == nil, [NSString stringWithFormat:@"text: app menu, Dock menu, window titles and "
+                                               @"native tooltips say no Helium (%@)",
+                                               bad ?: @"ok"]);
+
+  NSArray<NSString*>* urls = @[
+    @"chrome://settings/", @"chrome://settings/help", @"chrome://settings/privacy",
+    @"chrome://settings/privacy/services", @"chrome://settings/privacy/noise",
+    @"chrome://settings/appearance", @"chrome://settings/search", @"chrome://settings/onStartup",
+    @"chrome://settings/downloads", @"chrome://settings/system", @"chrome://settings/people",
+    @"chrome://flags/", @"chrome://version/", @"chrome://crashes/", @"chrome://extensions/"
+  ];
+  for (NSString* url in urls) {
+    NSString* needle = [url substringFromIndex:[url rangeOfString:@"://"].location + 3];
+    needle = [needle hasSuffix:@"/"] ? [needle substringToIndex:needle.length - 1] : needle;
+    OpenURLTab(e, url, needle.UTF8String);
+    Spin(1.5);  // Lit pages render after load.
+    NSString* text = EvalJS(e.strip->GetActiveWebContents(), kPageTextJS);
+    Check(text.length > 20, [NSString stringWithFormat:@"text: %@ rendered text (%lu chars)", url,
+                                                       (unsigned long)text.length]);
+    NSString* line = FirstHeliumLine(text ?: @"");
+    Check(line == nil, [NSString stringWithFormat:@"text: %@ says no Helium (%@)", url,
+                                                  line ? [line substringToIndex:MIN(line.length, 80)] : @"ok"]);
+  }
 }
 
 void RunPathfinder() {
