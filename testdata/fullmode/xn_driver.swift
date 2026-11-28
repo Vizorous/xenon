@@ -1,0 +1,647 @@
+// xn_driver: the input and state driver for Xenon full-mode tests
+// (testdata/run_fullmode.sh, docs/xenon-test-suite.md).
+//
+// Real input (CGEvent mouse, keyboard, scroll / swipe) is posted ONLY when
+// all of these hold, otherwise the command refuses with a non-zero exit:
+//   - not --dry-run,
+//   - XN_FULLMODE=1 in the environment,
+//   - every point lies inside the "Testing Display" bounds (global, top-left
+//     origin, points), never clamped silently: a point outside is refused,
+//   - the frontmost application is --pid (the test browser), checked right
+//     before every event,
+//   - for pointer events: the topmost window under the point belongs to --pid
+//     (or is the menu bar of the frontmost app on that display).
+// Every event that is sent (or would be sent, in --dry-run) is appended to
+// --log as one line: time, mode, kind, coordinates / key, pid.
+//
+// Build: swiftc -O testdata/fullmode/xn_driver.swift -o build/fullmode/xn_driver
+// Usage: xn_driver [--dry-run] [--log F] [--display NAME] [--pid PID] [--seed N] <command> ...
+// Commands:
+//   display | displays | selfcheck | check-point X Y
+//   move X Y | click X Y [right|double] | drag X1 Y1 X2 Y2 | scroll X Y DX DY
+//   swipe X Y left|right | key COMBO (e.g. cmd+t, ctrl+cmd+right, escape) | type TEXT
+//   activate | frontmost | ax-trusted | windows | wait-window TIMEOUT_S
+//   ax-find LABEL [ROLE] | ax-value LABEL | ax-press LABEL   (LABEL "^x" = prefix match)
+//   cdp-list PORT | cdp-eval PORT TARGET_ID EXPR
+//   imgdiff A.png B.png [X Y W H]   (fraction of pixels whose RGB differs by > 8)
+//   rss                             (browser process resident MB)
+// Exit codes: 0 ok, 2 usage, 3 display missing, 4 point outside display,
+//   5 not found, 6 focus / ownership check failed, 7 full mode not authorised,
+//   8 timeout, 9 other error.
+
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import Foundation
+
+// MARK: - Options
+
+struct Options {
+  var dryRun = false
+  var log: String? = nil
+  var displayName = "Testing Display"
+  var pid: pid_t = 0
+  var seed: UInt64 = 0x5eed
+  var args: [String] = []
+}
+
+func parseOptions() -> Options {
+  var o = Options()
+  var a = Array(CommandLine.arguments.dropFirst())
+  while let first = a.first, first.hasPrefix("--") {
+    a.removeFirst()
+    switch first {
+    case "--dry-run": o.dryRun = true
+    case "--log": o.log = a.isEmpty ? nil : a.removeFirst()
+    case "--display": if !a.isEmpty { o.displayName = a.removeFirst() }
+    case "--pid": if !a.isEmpty { o.pid = pid_t(a.removeFirst()) ?? 0 }
+    case "--seed": if !a.isEmpty { o.seed = UInt64(a.removeFirst()) ?? o.seed }
+    default: die(2, "unknown option \(first)")
+    }
+  }
+  o.args = a
+  return o
+}
+
+func die(_ code: Int32, _ msg: String) -> Never {
+  FileHandle.standardError.write(("xn_driver: " + msg + "\n").data(using: .utf8)!)
+  exit(code)
+}
+
+let opt = parseOptions()
+
+// Deterministic jitter (xorshift) so a run can be replayed.
+var rng = opt.seed == 0 ? 1 : opt.seed
+func rand01() -> Double {
+  rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17
+  return Double(rng % 10_000) / 10_000.0
+}
+func jitter(_ lo: Double, _ hi: Double) -> Double { lo + (hi - lo) * rand01() }
+func pause(ms: Double) { if !opt.dryRun { usleep(useconds_t(max(0, ms) * 1000)) } }
+
+// MARK: - Display
+
+struct DisplayInfo {
+  let name: String
+  let id: CGDirectDisplayID
+  let bounds: CGRect  // global, top-left origin, points
+  let scale: CGFloat
+}
+
+func allDisplays() -> [DisplayInfo] {
+  var out: [DisplayInfo] = []
+  for s in NSScreen.screens {
+    guard let n = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+    else { continue }
+    let id = CGDirectDisplayID(n.uint32Value)
+    out.append(DisplayInfo(name: s.localizedName, id: id, bounds: CGDisplayBounds(id),
+                           scale: s.backingScaleFactor))
+  }
+  return out
+}
+
+func testDisplay() -> DisplayInfo {
+  let matches = allDisplays().filter { $0.name == opt.displayName }
+  if matches.count != 1 {
+    die(3, matches.isEmpty ? "display \"\(opt.displayName)\" not found"
+                           : "display name \"\(opt.displayName)\" is ambiguous")
+  }
+  return matches[0]
+}
+
+// A point is accepted only strictly inside the display (1 pt margin), never
+// moved onto it.
+func inside(_ p: CGPoint, _ r: CGRect) -> Bool {
+  return p.x >= r.minX + 1 && p.x <= r.maxX - 1 && p.y >= r.minY + 1 && p.y <= r.maxY - 1
+}
+
+func requirePoint(_ p: CGPoint, _ d: DisplayInfo) {
+  if !inside(p, d.bounds) {
+    logLine("REFUSED", "point \(fmt(p)) outside \(d.name) \(fmt(d.bounds))")
+    die(4, "point \(fmt(p)) is outside \"\(d.name)\" \(fmt(d.bounds)); refused")
+  }
+}
+
+func fmt(_ p: CGPoint) -> String { String(format: "%.0f,%.0f", p.x, p.y) }
+func fmt(_ r: CGRect) -> String {
+  String(format: "%.0f,%.0f %.0fx%.0f", r.minX, r.minY, r.width, r.height)
+}
+
+// MARK: - Log
+
+func logLine(_ kind: String, _ detail: String) {
+  let ts = ISO8601DateFormatter.string(from: Date(), timeZone: .current,
+                                       formatOptions: [.withInternetDateTime,
+                                                       .withFractionalSeconds])
+  let line = "\(ts)\t\(opt.dryRun ? "dry" : "real")\t\(kind)\t\(detail)\tpid=\(opt.pid)\n"
+  if let path = opt.log {
+    if !FileManager.default.fileExists(atPath: path) {
+      FileManager.default.createFile(atPath: path, contents: nil)
+    }
+    if let h = FileHandle(forWritingAtPath: path) {
+      h.seekToEndOfFile()
+      h.write(line.data(using: .utf8)!)
+      h.closeFile()
+    }
+  }
+}
+
+// MARK: - Safety gates for real input
+
+func requireRealInputAllowed() {
+  if opt.dryRun { return }
+  if ProcessInfo.processInfo.environment["XN_FULLMODE"] != "1" {
+    die(7, "real input needs XN_FULLMODE=1 (owner said they are away for this run)")
+  }
+  if opt.pid <= 0 { die(2, "real input needs --pid of the test browser") }
+}
+
+func frontmostPid() -> pid_t {
+  return NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
+}
+
+func requireFrontmost() {
+  if opt.dryRun { return }
+  let f = frontmostPid()
+  if f != opt.pid {
+    logLine("REFUSED", "frontmost pid \(f) is not the test browser")
+    die(6, "frontmost app (pid \(f)) is not the test browser (pid \(opt.pid)); refused")
+  }
+}
+
+// The window that would receive a click at p must be ours (any layer: menus,
+// popovers, bubbles), or the menu bar while we are frontmost.
+func requireOwnWindow(at p: CGPoint) {
+  if opt.dryRun { return }
+  guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                              kCGNullWindowID) as? [[String: Any]]
+  else { die(6, "cannot list windows") }
+  for w in list {
+    guard let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+          let owner = w[kCGWindowOwnerPID as String] as? pid_t else { continue }
+    let alpha = (w[kCGWindowAlpha as String] as? CGFloat) ?? 1
+    if alpha <= 0.01 { continue }
+    let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+    if !r.contains(p) { continue }
+    if owner == opt.pid { return }
+    let ownerName = (w[kCGWindowOwnerName as String] as? String) ?? ""
+    let layer = (w[kCGWindowLayer as String] as? Int) ?? 0
+    // Menu bar (layer 24/25) belongs to the WindowServer / Control Center.
+    if (layer == 24 || layer == 25) && frontmostPid() == opt.pid { return }
+    logLine("REFUSED", "window under \(fmt(p)) owned by \(ownerName) pid \(owner)")
+    die(6, "window under \(fmt(p)) belongs to \(ownerName) (pid \(owner)), not the test browser")
+  }
+  die(6, "no window under \(fmt(p))")
+}
+
+// MARK: - Mouse
+
+var cursor: CGPoint = {
+  CGEvent(source: nil)?.location ?? .zero
+}()
+
+func postMouse(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton, clicks: Int64 = 1) {
+  if opt.dryRun { return }
+  guard let e = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState),
+                        mouseType: type, mouseCursorPosition: p, mouseButton: button)
+  else { die(9, "cannot create mouse event") }
+  e.setIntegerValueField(.mouseEventClickState, value: clicks)
+  e.post(tap: .cghidEventTap)
+}
+
+// Human-like path: eased, slightly curved, 8-14 ms per step.
+func movePath(to p: CGPoint, d: DisplayInfo, dragging: CGMouseButton? = nil) {
+  var from = cursor
+  if !inside(from, d.bounds) {
+    // Start the visible path at the display edge nearest to the target; the
+    // first event lands inside the display (no event is posted elsewhere).
+    from = CGPoint(x: min(max(p.x, d.bounds.minX + 2), d.bounds.maxX - 2),
+                   y: min(max(p.y, d.bounds.minY + 2), d.bounds.maxY - 2))
+  }
+  let dist = hypot(p.x - from.x, p.y - from.y)
+  let steps = max(6, min(60, Int(dist / 18)))
+  let bend = jitter(-0.08, 0.08) * dist
+  let nx = dist > 0 ? -(p.y - from.y) / dist : 0, ny = dist > 0 ? (p.x - from.x) / dist : 0
+  for i in 1...steps {
+    let t = Double(i) / Double(steps)
+    let e = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+    let arc = sin(t * .pi) * bend
+    let q = CGPoint(x: from.x + (p.x - from.x) * e + nx * arc,
+                    y: from.y + (p.y - from.y) * e + ny * arc)
+    let qq = i == steps ? p : q
+    requirePoint(qq, d)
+    if let b = dragging {
+      postMouse(b == .left ? .leftMouseDragged : .rightMouseDragged, qq, b)
+    } else {
+      postMouse(.mouseMoved, qq, .left)
+    }
+    pause(ms: jitter(8, 14))
+  }
+  cursor = p
+}
+
+func click(_ p: CGPoint, d: DisplayInfo, kind: String) {
+  requirePoint(p, d)
+  requireRealInputAllowed()
+  requireFrontmost()
+  requireOwnWindow(at: p)
+  logLine("click", "\(fmt(p)) \(kind)")
+  movePath(to: p, d: d)
+  pause(ms: jitter(60, 140))
+  let right = kind == "right"
+  let b: CGMouseButton = right ? .right : .left
+  let n = kind == "double" ? 2 : 1
+  for c in 1...n {
+    postMouse(right ? .rightMouseDown : .leftMouseDown, p, b, clicks: Int64(c))
+    pause(ms: jitter(55, 110))
+    postMouse(right ? .rightMouseUp : .leftMouseUp, p, b, clicks: Int64(c))
+    if c < n { pause(ms: jitter(70, 120)) }
+  }
+}
+
+func drag(_ a: CGPoint, _ b: CGPoint, d: DisplayInfo) {
+  requirePoint(a, d); requirePoint(b, d)
+  requireRealInputAllowed()
+  requireFrontmost()
+  requireOwnWindow(at: a)
+  logLine("drag", "\(fmt(a)) -> \(fmt(b))")
+  movePath(to: a, d: d)
+  pause(ms: jitter(80, 150))
+  postMouse(.leftMouseDown, a, .left)
+  pause(ms: jitter(150, 250))
+  movePath(to: b, d: d, dragging: .left)
+  pause(ms: jitter(120, 200))
+  postMouse(.leftMouseUp, b, .left)
+}
+
+// MARK: - Scroll and swipe (trackpad-style: continuous, with phases)
+
+let kPhaseField = CGEventField(rawValue: 99)!     // kCGScrollWheelEventScrollPhase
+let kMomentumField = CGEventField(rawValue: 123)! // kCGScrollWheelEventMomentumPhase
+
+func postScroll(dx: Int32, dy: Int32, phase: Int64, momentum: Int64 = 0) {
+  if opt.dryRun { return }
+  guard let e = CGEvent(scrollWheelEvent2Source: CGEventSource(stateID: .hidSystemState),
+                        units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)
+  else { die(9, "cannot create scroll event") }
+  e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+  e.setIntegerValueField(kPhaseField, value: phase)
+  e.setIntegerValueField(kMomentumField, value: momentum)
+  e.post(tap: .cghidEventTap)
+}
+
+func scroll(_ p: CGPoint, dx: Int32, dy: Int32, d: DisplayInfo, kind: String = "scroll") {
+  requirePoint(p, d)
+  requireRealInputAllowed()
+  requireFrontmost()
+  requireOwnWindow(at: p)
+  logLine(kind, "\(fmt(p)) dx=\(dx) dy=\(dy)")
+  movePath(to: p, d: d)
+  pause(ms: jitter(80, 140))
+  let steps = 14
+  postScroll(dx: 0, dy: 0, phase: 1)  // began
+  for i in 0..<steps {
+    let t = Double(i + 1) / Double(steps)
+    let w = sin(t * .pi)  // accelerate then decelerate
+    let sx = Int32(Double(dx) * w * 2 / Double(steps)), sy = Int32(Double(dy) * w * 2 / Double(steps))
+    postScroll(dx: sx, dy: sy, phase: 2)  // changed
+    pause(ms: jitter(12, 18))
+  }
+  postScroll(dx: 0, dy: 0, phase: 4)  // ended
+}
+
+// MARK: - Keyboard
+
+let keyCodes: [String: CGKeyCode] = [
+  "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11,
+  "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21,
+  "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31,
+  "u": 32, "[": 33, "i": 34, "p": 35, "return": 36, "l": 37, "j": 38, "'": 39, "k": 40,
+  ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49,
+  "`": 50, "delete": 51, "escape": 53, "left": 123, "right": 124, "down": 125, "up": 126,
+  "enter": 36, "esc": 53, "backspace": 51, "pageup": 116, "pagedown": 121,
+  "home": 115, "end": 119,
+]
+
+func parseCombo(_ s: String) -> (CGKeyCode, CGEventFlags)? {
+  var flags = CGEventFlags()
+  var key: CGKeyCode? = nil
+  for part in s.lowercased().split(separator: "+").map(String.init) {
+    switch part {
+    case "cmd", "command": flags.insert(.maskCommand)
+    case "ctrl", "control": flags.insert(.maskControl)
+    case "opt", "alt", "option": flags.insert(.maskAlternate)
+    case "shift": flags.insert(.maskShift)
+    case "fn": flags.insert(.maskSecondaryFn)
+    default: key = keyCodes[part]
+    }
+  }
+  guard let k = key else { return nil }
+  return (k, flags)
+}
+
+func postKey(_ code: CGKeyCode, _ flags: CGEventFlags, down: Bool) {
+  if opt.dryRun { return }
+  guard let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
+                        virtualKey: code, keyDown: down)
+  else { die(9, "cannot create key event") }
+  e.flags = flags
+  e.post(tap: .cghidEventTap)
+}
+
+func key(_ combo: String) {
+  guard let (code, flags) = parseCombo(combo) else { die(2, "unknown key combo \(combo)") }
+  requireRealInputAllowed()
+  requireFrontmost()
+  logLine("key", combo)
+  postKey(code, flags, down: true)
+  pause(ms: jitter(45, 95))
+  postKey(code, flags, down: false)
+  pause(ms: jitter(80, 160))
+}
+
+func typeText(_ text: String) {
+  requireRealInputAllowed()
+  requireFrontmost()
+  logLine("type", text.replacingOccurrences(of: "\t", with: " "))
+  for ch in text {
+    if !opt.dryRun { requireFrontmost() }
+    var u = Array(String(ch).utf16)
+    for down in [true, false] {
+      if opt.dryRun { continue }
+      guard let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
+                            virtualKey: 0, keyDown: down) else { die(9, "key event") }
+      e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: &u)
+      e.post(tap: .cghidEventTap)
+      pause(ms: down ? jitter(35, 80) : jitter(40, 140))
+    }
+  }
+}
+
+// MARK: - Windows and activation
+
+func ownWindows() -> [[String: Any]] {
+  guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                              kCGNullWindowID) as? [[String: Any]] else { return [] }
+  return list.filter { ($0[kCGWindowOwnerPID as String] as? pid_t) == opt.pid &&
+                       (($0[kCGWindowLayer as String] as? Int) ?? 0) == 0 }
+}
+
+func rect(of w: [String: Any]) -> CGRect {
+  let b = w[kCGWindowBounds as String] as? [String: CGFloat] ?? [:]
+  return CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+}
+
+// MARK: - Accessibility
+
+func axAttr(_ e: AXUIElement, _ a: String) -> AnyObject? {
+  var v: AnyObject?
+  return AXUIElementCopyAttributeValue(e, a as CFString, &v) == .success ? v : nil
+}
+
+func axFind(_ label: String, role: String?) -> AXUIElement? {
+  let app = AXUIElementCreateApplication(opt.pid)
+  var queue: [AXUIElement] = [app]
+  var seen = 0
+  while !queue.isEmpty && seen < 20000 {
+    let e = queue.removeFirst()
+    seen += 1
+    let texts = [kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute, kAXHelpAttribute]
+      .compactMap { axAttr(e, $0) as? String }
+    let r = axAttr(e, kAXRoleAttribute) as? String
+    // "^Prefix" matches the start of a label (e.g. "^Pin or Unpin Tab shortcut").
+    let hit = label.hasPrefix("^") ? texts.contains { $0.hasPrefix(String(label.dropFirst())) }
+                                   : texts.contains(label)
+    if hit && (role == nil || r == role) { return e }
+    if let kids = axAttr(e, kAXChildrenAttribute) as? [AXUIElement] { queue.append(contentsOf: kids) }
+  }
+  return nil
+}
+
+func axCenter(_ e: AXUIElement) -> CGPoint? {
+  guard let pv = axAttr(e, kAXPositionAttribute), let sv = axAttr(e, kAXSizeAttribute) else {
+    return nil
+  }
+  var p = CGPoint.zero, s = CGSize.zero
+  AXValueGetValue(pv as! AXValue, .cgPoint, &p)
+  AXValueGetValue(sv as! AXValue, .cgSize, &s)
+  return CGPoint(x: p.x + s.width / 2, y: p.y + s.height / 2)
+}
+
+// MARK: - CDP (Chromium remote debugging on 127.0.0.1 only)
+
+func httpGet(_ url: URL, timeout: Double = 5) -> Data? {
+  let sem = DispatchSemaphore(value: 0)
+  var out: Data?
+  URLSession.shared.dataTask(with: url) { d, _, _ in out = d; sem.signal() }.resume()
+  _ = sem.wait(timeout: .now() + timeout)
+  return out
+}
+
+func cdpEval(port: Int, target: String, expr: String) -> String? {
+  guard let url = URL(string: "ws://127.0.0.1:\(port)/devtools/page/\(target)") else { return nil }
+  let task = URLSession.shared.webSocketTask(with: url)
+  task.resume()
+  let msg: [String: Any] = ["id": 1, "method": "Runtime.evaluate",
+                            "params": ["expression": expr, "returnByValue": true]]
+  let body = String(data: try! JSONSerialization.data(withJSONObject: msg), encoding: .utf8)!
+  let sem = DispatchSemaphore(value: 0)
+  var result: String?
+  task.send(.string(body)) { _ in
+    task.receive { r in
+      if case .success(.string(let s)) = r { result = s }
+      sem.signal()
+    }
+  }
+  _ = sem.wait(timeout: .now() + 5)
+  task.cancel(with: .normalClosure, reason: nil)
+  guard let s = result, let d = s.data(using: .utf8),
+        let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+        let res = j["result"] as? [String: Any], let inner = res["result"] as? [String: Any]
+  else { return result }
+  if let v = inner["value"] {
+    if let str = v as? String { return str }
+    if let data = try? JSONSerialization.data(withJSONObject: v, options: [.fragmentsAllowed]) {
+      return String(data: data, encoding: .utf8)
+    }
+  }
+  return "undefined"
+}
+
+// MARK: - Images
+
+func loadImage(_ path: String) -> CGImage? {
+  guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else {
+    return nil
+  }
+  return CGImageSourceCreateImageAtIndex(src, 0, nil)
+}
+
+func rgba(_ img: CGImage, crop: CGRect?) -> (Int, Int, [UInt8]) {
+  let i = crop.flatMap { img.cropping(to: $0) } ?? img
+  let w = i.width, h = i.height
+  var buf = [UInt8](repeating: 0, count: w * h * 4)
+  let ctx = CGContext(data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                      space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+  ctx.draw(i, in: CGRect(x: 0, y: 0, width: w, height: h))
+  return (w, h, buf)
+}
+
+func imgDiff(_ a: String, _ b: String, crop: CGRect?) -> Double {
+  guard let ia = loadImage(a), let ib = loadImage(b) else { die(9, "cannot read images") }
+  let (wa, ha, pa) = rgba(ia, crop: crop), (wb, hb, pb) = rgba(ib, crop: crop)
+  if wa != wb || ha != hb { return 1 }
+  var diff = 0
+  for i in stride(from: 0, to: pa.count, by: 4) {
+    let m = max(abs(Int(pa[i]) - Int(pb[i])), abs(Int(pa[i + 1]) - Int(pb[i + 1])),
+                abs(Int(pa[i + 2]) - Int(pb[i + 2])))
+    if m > 8 { diff += 1 }
+  }
+  return Double(diff) / Double(max(1, wa * ha))
+}
+
+// MARK: - Self check (dry run): gate and clamp logic, no events
+
+func selfcheck() {
+  var fails = 0
+  func expect(_ ok: Bool, _ what: String) {
+    print("\(ok ? "ok  " : "FAIL") \(what)")
+    if !ok { fails += 1 }
+  }
+  let d = testDisplay()
+  let b = d.bounds
+  expect(b.width >= 800 && b.height >= 600, "display \(d.name) \(fmt(b)) is usable")
+  expect(inside(CGPoint(x: b.midX, y: b.midY), b), "centre accepted")
+  expect(inside(CGPoint(x: b.minX + 2, y: b.minY + 2), b), "top-left corner +2 accepted")
+  expect(!inside(CGPoint(x: b.minX - 1, y: b.midY), b), "1 pt left of display refused")
+  expect(!inside(CGPoint(x: b.maxX, y: b.midY), b), "right edge refused")
+  expect(!inside(CGPoint(x: b.midX, y: b.maxY + 50), b), "below display refused")
+  for other in allDisplays() where other.id != d.id {
+    let c = CGPoint(x: other.bounds.midX, y: other.bounds.midY)
+    expect(!inside(c, b), "centre of other display \"\(other.name)\" refused")
+  }
+  for combo in ["cmd+t", "cmd+l", "ctrl+cmd+right", "ctrl+cmd+n", "ctrl+1", "cmd+,", "cmd+f",
+                "escape", "return", "cmd+q", "shift+cmd+t", "ctrl+cmd+f", "cmd+w", "cmd+opt+p"] {
+    expect(parseCombo(combo) != nil, "key combo \(combo) parses")
+  }
+  expect(parseCombo("cmd+nosuchkey") == nil, "unknown key refused")
+  print(fails == 0 ? "selfcheck PASS" : "selfcheck FAIL (\(fails))")
+  exit(fails == 0 ? 0 : 9)
+}
+
+// MARK: - Main
+
+func num(_ i: Int) -> Double {
+  guard opt.args.count > i, let v = Double(opt.args[i]) else { die(2, "argument \(i) must be a number") }
+  return v
+}
+
+let cmd = opt.args.first ?? ""
+switch cmd {
+case "display":
+  let d = testDisplay()
+  print(String(format: "{\"name\":\"%@\",\"id\":%u,\"x\":%.0f,\"y\":%.0f,\"w\":%.0f,\"h\":%.0f,\"scale\":%.1f}",
+               d.name, d.id, d.bounds.minX, d.bounds.minY, d.bounds.width, d.bounds.height, d.scale))
+case "displays":
+  for d in allDisplays() { print("\(d.name)\t\(d.id)\t\(fmt(d.bounds))\t@\(d.scale)x") }
+case "selfcheck":
+  selfcheck()
+case "check-point":
+  let d = testDisplay()
+  requirePoint(CGPoint(x: num(1), y: num(2)), d)
+  print("inside")
+case "move":
+  let d = testDisplay(); let p = CGPoint(x: num(1), y: num(2))
+  requirePoint(p, d); requireRealInputAllowed(); requireFrontmost()
+  logLine("move", fmt(p)); movePath(to: p, d: d)
+case "click":
+  click(CGPoint(x: num(1), y: num(2)), d: testDisplay(), kind: opt.args.count > 3 ? opt.args[3] : "left")
+case "drag":
+  drag(CGPoint(x: num(1), y: num(2)), CGPoint(x: num(3), y: num(4)), d: testDisplay())
+case "scroll":
+  scroll(CGPoint(x: num(1), y: num(2)), dx: Int32(num(3)), dy: Int32(num(4)), d: testDisplay())
+case "swipe":
+  let dir = opt.args.count > 3 ? opt.args[3] : "left"
+  // Two-finger horizontal swipe: content moves with the fingers.
+  scroll(CGPoint(x: num(1), y: num(2)), dx: dir == "left" ? -600 : 600, dy: 0, d: testDisplay(),
+         kind: "swipe-\(dir)")
+case "key":
+  guard opt.args.count > 1 else { die(2, "key COMBO") }
+  key(opt.args[1])
+case "type":
+  guard opt.args.count > 1 else { die(2, "type TEXT") }
+  typeText(opt.args[1])
+case "activate":
+  requireRealInputAllowed()
+  logLine("activate", "pid \(opt.pid)")
+  if !opt.dryRun {
+    guard let app = NSRunningApplication(processIdentifier: opt.pid) else { die(5, "no such app") }
+    app.activate(options: [])
+    for _ in 0..<50 where frontmostPid() != opt.pid { usleep(100_000) }
+    if frontmostPid() != opt.pid { die(6, "activation failed") }
+  }
+case "ax-trusted":
+  // Accessibility (CGEvent posting and AX reads) for the process running the driver.
+  print(AXIsProcessTrusted() ? "yes" : "no")
+case "frontmost":
+  print(frontmostPid())
+case "windows":
+  let d = testDisplay()
+  for w in ownWindows() {
+    let r = rect(of: w)
+    let c = CGPoint(x: r.midX, y: r.midY)
+    print("\(w[kCGWindowNumber as String] ?? 0)\t\(fmt(r))\t\(inside(c, d.bounds) ? "on-test-display" : "OFF-TEST-DISPLAY")")
+  }
+case "wait-window":
+  let d = testDisplay(); let limit = num(1); let t0 = Date()
+  while Date().timeIntervalSince(t0) < limit {
+    if let w = ownWindows().first(where: { rect(of: $0).width > 200 }) {
+      let r = rect(of: w)
+      if !inside(CGPoint(x: r.midX, y: r.midY), d.bounds) { die(6, "window \(fmt(r)) is off the test display") }
+      print(Int(Date().timeIntervalSince(t0) * 1000)); exit(0)
+    }
+    usleep(5_000)
+  }
+  die(8, "no window within \(limit) s")
+case "ax-find", "ax-press", "ax-value":
+  guard opt.args.count > 1 else { die(2, "\(cmd) LABEL") }
+  if opt.dryRun { let d = testDisplay(); print(fmt(CGPoint(x: d.bounds.midX, y: d.bounds.midY)).replacingOccurrences(of: ",", with: " ")); exit(0) }
+  if !AXIsProcessTrusted() { die(6, "accessibility access not granted to this terminal") }
+  guard let e = axFind(opt.args[1], role: opt.args.count > 2 ? opt.args[2] : nil) else {
+    die(5, "no AX element \"\(opt.args[1])\"")
+  }
+  if cmd == "ax-press" {
+    requireRealInputAllowed(); logLine("ax-press", opt.args[1])
+    AXUIElementPerformAction(e, kAXPressAction as CFString)
+  } else if cmd == "ax-value" {
+    print((axAttr(e, kAXValueAttribute) as? String) ?? (axAttr(e, kAXValueAttribute).map { "\($0)" } ?? ""))
+  } else {
+    guard let c = axCenter(e) else { die(5, "element has no frame") }
+    let d = testDisplay()
+    if !inside(c, d.bounds) { die(4, "element centre \(fmt(c)) is outside the test display") }
+    print(String(format: "%.0f %.0f", c.x, c.y))
+  }
+case "cdp-list":
+  guard let data = httpGet(URL(string: "http://127.0.0.1:\(Int(num(1)))/json/list")!) else {
+    die(5, "no CDP endpoint")
+  }
+  FileHandle.standardOutput.write(data)
+case "cdp-eval":
+  guard opt.args.count > 3 else { die(2, "cdp-eval PORT TARGET EXPR") }
+  guard let r = cdpEval(port: Int(num(1)), target: opt.args[2], expr: opt.args[3]) else {
+    die(5, "CDP eval failed")
+  }
+  print(r)
+case "imgdiff":
+  guard opt.args.count > 2 else { die(2, "imgdiff A B [X Y W H]") }
+  let crop = opt.args.count > 6 ? CGRect(x: num(3), y: num(4), width: num(5), height: num(6)) : nil
+  print(String(format: "%.4f", imgDiff(opt.args[1], opt.args[2], crop: crop)))
+case "rss":
+  var info = proc_taskinfo()
+  let n = proc_pidinfo(opt.pid, PROC_PIDTASKINFO, 0, &info, Int32(MemoryLayout<proc_taskinfo>.size))
+  if n <= 0 { die(5, "no such process") }
+  print(info.pti_resident_size / 1_048_576)
+default:
+  die(2, "unknown command \"\(cmd)\"; see the header of xn_driver.swift")
+}

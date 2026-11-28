@@ -14,4 +14,15 @@ Always run UI tests inside the virtual display named "Testing Display".
   ```
   Then set it to 1920x1080 (`set -nameLike="Testing Display" -resolution=1920x1080`). Needs BetterDisplay running with CLI integration enabled. If creation fails, report it and stop.
 - Do not discard or alter any other display.
-- Launch with `open -g -n`. No real input, no CGEvent/osascript, no app activation, no display sleep or lock.
+- Launch with `open -g -n`. No real input, no CGEvent/osascript, no app activation, no display sleep or lock (quiet mode, below).
+
+### Two test modes
+
+Design: `docs/xenon-test-suite.md`.
+
+- **Quiet mode (default, always):** standalone `--uitest`, Helium `--xenon-selftest` phases, `run_selftests.sh`, `run_onscreen.sh`. All rules above apply: in-process synthesized events only, never frontmost, Testing Display only. Use it any time, also while the owner works.
+- **Full mode (exception, owner away):** `testdata/run_fullmode.sh` uses real mouse and keyboard (CGEvent), activates the test browser, captures and records the Testing Display region, keeps the Mac awake with `caffeinate`.
+  - Start it only after the owner said in chat that they are away for that run. Never from a schedule, a hook or another suite. One go-ahead covers one run.
+  - Then set `XN_FULLMODE=1`; without it the runner and the driver refuse real input. `testdata/run_fullmode.sh --dry-run` (no input, no launch) is always allowed.
+  - Still Testing Display only: windows on it, every input point inside it (the driver refuses any other point and any event while another app is frontmost). Throwaway user-data-dirs, `--use-mock-keychain`, local fixture server only, no real accounts, no other app driven or quit, no files touched outside the project and the throwaway folders.
+  - Report: `docs/xenon-verify/fullmode-<date>.md`. If the owner comes back mid-run, stop it (Ctrl+C or kill the runner; the trap and watchdog kill the test browser and restore appearance).
