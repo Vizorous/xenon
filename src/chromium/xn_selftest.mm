@@ -117,6 +117,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_settings_panes.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
@@ -7462,6 +7463,10 @@ void CheckSettingsEntry(NSString* name, id model, void (^open)(void)) {
         [NSString stringWithFormat:@"settings entry %@: opens one native Settings window", name]);
   Check(ChromiumSettingsTabCount() == tabs,
         [NSString stringWithFormat:@"settings entry %@: no chrome://settings tab", name]);
+  Check(settings.window.toolbarStyle == NSWindowToolbarStylePreference && settings.window.toolbar.items.count == 6 &&
+            settings.panes.count == 6 && [settings.window.title isEqualToString:settings.currentPane.title] &&
+            [settings.window.toolbar.selectedItemIdentifier isEqualToString:settings.currentPane.identifier],
+        [NSString stringWithFormat:@"settings entry %@: toolbar-tab window (six panes, title = pane)", name]);
   Check(OnSelftestScreen(settings.window),
         [NSString stringWithFormat:@"settings entry %@: window on the test display", name]);
   open();
@@ -7753,6 +7758,17 @@ void RunSettingsScenarios() {
   Check(nativeSettings.pathfinderView != nil && nativeSettings.pathfinderView.window == nativeSettings.window &&
             nativeSettings.store == XNPathfinderStore.shared,
         @"settings: the Pathfinder section shows (shared local-state store)");
+  Check([nativeSettings.currentPane.identifier isEqualToString:@"links"] &&
+            [nativeSettings.window.title isEqualToString:@"Links"],
+        @"settings: the old Pathfinder section id opens the Links pane");
+  {
+    // Advanced: the Chromium buttons and the data folder (the user data dir).
+    [nativeSettings showForModel:model section:XNSettingsSectionAdvanced relativeToWindow:c.window];
+    XNAdvancedPane* advanced = (XNAdvancedPane*)nativeSettings.currentPane;
+    Check([advanced isKindOfClass:XNAdvancedPane.class] && advanced.chromiumSettingsButton && advanced.chromiumPrivacyButton &&
+              advanced.resetButton && advanced.openDataFolderButton.enabled && advanced.dataFolderURL.isFileURL,
+          @"settings: Advanced pane has the Chromium buttons, reset and the data folder");
+  }
   [nativeSettings.window orderOut:nil];
   [NSApp sendAction:chromiumItem.action to:chromiumItem.target from:chromiumItem];
   WaitFor(^{ return ActiveURL(strip).find("chrome://settings") == 0; }, 10);

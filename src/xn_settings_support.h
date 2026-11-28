@@ -1,0 +1,92 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+//
+// Small layout helpers shared by the Settings window's panes (labels, form
+// rows, stacks). Header-only; `using namespace xnsettings;` in a .mm.
+
+#ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_SETTINGS_SUPPORT_H_
+#define CHROME_BROWSER_UI_COCOA_XENON_XN_SETTINGS_SUPPORT_H_
+
+#import <AppKit/AppKit.h>
+
+#import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_views.h"
+
+namespace xnsettings {
+
+// Fixed content width of every pane (the window never changes width).
+inline constexpr CGFloat kPaneWidth = 720;
+// Width a wrapped note may use inside a pane's insets.
+inline constexpr CGFloat kNoteWidth = 640;
+
+inline NSFont* BodyFont() { return [XNTheme fontOfSize:13 weight:NSFontWeightRegular]; }
+inline NSFont* SmallFont() { return [XNTheme fontOfSize:12 weight:NSFontWeightRegular]; }
+
+inline NSTextField* Body(NSString* text) { return XNLabel(text, BodyFont(), XNTheme.primaryText); }
+
+inline NSTextField* Note(NSString* text) {
+  NSTextField* f = XNLabel(text, SmallFont(), XNTheme.secondaryText);
+  f.lineBreakMode = NSLineBreakByWordWrapping;
+  f.maximumNumberOfLines = 0;
+  f.preferredMaxLayoutWidth = kNoteWidth;
+  [f setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                              forOrientation:NSLayoutConstraintOrientationHorizontal];
+  return f;
+}
+
+inline NSTextField* Title(NSString* text) {
+  return XNLabel(text, [XNTheme fontOfSize:22 weight:NSFontWeightSemibold], XNTheme.primaryText);
+}
+
+inline NSStackView* HRow(NSArray<NSView*>* views, CGFloat spacing) {
+  NSStackView* s = [NSStackView stackViewWithViews:views];
+  s.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+  s.alignment = NSLayoutAttributeCenterY;
+  s.spacing = spacing;
+  s.translatesAutoresizingMaskIntoConstraints = NO;
+  return s;
+}
+
+// "label ............ control".
+inline NSStackView* FormRow(NSString* title, NSView* control) {
+  return HRow(@[ Body(title), XNFlexibleSpacer(), control ], 12);
+}
+
+inline NSStackView* VStack(NSArray<NSView*>* views, CGFloat spacing) {
+  NSStackView* s = [NSStackView stackViewWithViews:views];
+  s.orientation = NSUserInterfaceLayoutOrientationVertical;
+  s.alignment = NSLayoutAttributeLeading;
+  s.spacing = spacing;
+  s.translatesAutoresizingMaskIntoConstraints = NO;
+  return s;
+}
+
+// Stretches |rows| to the width of |stack| (minus its insets).
+inline void FillWidth(NSStackView* stack, NSArray<NSView*>* rows) {
+  for (NSView* v in rows) {
+    [v.widthAnchor constraintEqualToAnchor:stack.widthAnchor
+                                  constant:-(stack.edgeInsets.left + stack.edgeInsets.right)]
+        .active = YES;
+  }
+}
+
+// A pane body: |views| stacked under a title, pinned to the top; the container
+// is at least as tall as the stack, so its fitting height is the stack's.
+inline NSView* WrapPane(NSArray<NSView*>* views, NSArray<NSView*>* wide) {
+  NSView* container = [[NSView alloc] init];
+  container.translatesAutoresizingMaskIntoConstraints = NO;
+  NSStackView* stack = VStack(views, 14);
+  stack.edgeInsets = NSEdgeInsetsMake(24, 28, 28, 28);
+  [container addSubview:stack];
+  [stack.topAnchor constraintEqualToAnchor:container.topAnchor].active = YES;
+  [stack.leadingAnchor constraintEqualToAnchor:container.leadingAnchor].active = YES;
+  [stack.trailingAnchor constraintEqualToAnchor:container.trailingAnchor].active = YES;
+  [stack.bottomAnchor constraintLessThanOrEqualToAnchor:container.bottomAnchor].active = YES;
+  FillWidth(stack, wide);
+  return container;
+}
+
+}  // namespace xnsettings
+
+#endif  // CHROME_BROWSER_UI_COCOA_XENON_XN_SETTINGS_SUPPORT_H_

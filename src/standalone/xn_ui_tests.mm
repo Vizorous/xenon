@@ -28,6 +28,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_settings_panes.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
@@ -7545,31 +7546,127 @@ void TestSettingsWindow() {
   XNSettingsWindowController* wc = [XNSettingsWindowController sharedController];
   wc.store = store;
   [wc.window orderOut:nil];
+  wc.animationsEnabled = NO;
   [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
-  Check(wc.window.isVisible && wc.sidebarTable.numberOfRows == kXNSettingsSectionCount && wc.currentSection == XNSettingsSectionGeneral,
-        @"settings: window shows with six sections");
+  Check(wc.window.isVisible && wc.panes.count == (NSUInteger)kXNSettingsSectionCount && kXNSettingsSectionCount == 6 &&
+            wc.currentSection == XNSettingsSectionGeneral,
+        @"settings: window shows with six panes");
+  NSArray* expectedTitles = @[ @"General", @"Appearance", @"Profiles", @"Links", @"Shortcuts", @"Advanced" ];
   NSMutableArray* titles = [NSMutableArray array];
   for (NSInteger i = 0; i < kXNSettingsSectionCount; ++i) [titles addObject:XNSettingsSectionTitle((XNSettingsSection)i)];
-  Check([titles isEqualToArray:@[ @"General", @"Appearance", @"Spaces", @"Pathfinder", @"Shortcuts", @"Privacy" ]], @"settings: section names");
-  Check(GlassStructureOk(wc.sidebarGlass) && wc.sidebarGlass.window == wc.window, @"settings: sidebar is real glass (structure ok)");
+  Check([titles isEqualToArray:expectedTitles], @"settings: section names");
+  NSMutableArray* paneTitles = [NSMutableArray array];
+  for (id<XNSettingsPane> p in wc.panes) [paneTitles addObject:p.title];
+  Check([paneTitles isEqualToArray:expectedTitles], @"settings: pane order and titles");
+  Check(XNSettingsSectionSpaces == XNSettingsSectionAppearance && XNSettingsSectionPathfinder == XNSettingsSectionLinks &&
+            XNSettingsSectionPrivacy == XNSettingsSectionAdvanced,
+        @"settings: old section ids map to the new panes");
+  // Toolbar: preference style, six selectable items with icon and label.
+  NSToolbar* tb = wc.window.toolbar;
+  Check(tb && wc.window.toolbarStyle == NSWindowToolbarStylePreference && tb.items.count == 6, @"settings: preference-style toolbar with six items");
+  BOOL itemsOk = tb.items.count == 6;
+  for (NSUInteger i = 0; itemsOk && i < tb.items.count; ++i) {
+    NSToolbarItem* it = tb.items[i];
+    itemsOk = [it.label isEqualToString:expectedTitles[i]] && it.image != nil && it.target && it.action &&
+              [tb.delegate toolbarSelectableItemIdentifiers:tb].count == 6 && [it.itemIdentifier isEqualToString:wc.panes[i].identifier];
+  }
+  Check(itemsOk, @"settings: toolbar items are labelled, have an SF Symbol and an action");
+  Check([tb.selectedItemIdentifier isEqualToString:@"general"] && [wc.window.title isEqualToString:@"General"],
+        @"settings: General is selected and names the window");
+  Check(GlassStructureOk(wc.glassView) && wc.glassView.window == wc.window, @"settings: card is real glass (structure ok)");
+  Check(!(wc.window.styleMask & NSWindowStyleMaskResizable), @"settings: width is fixed (not resizable)");
   NSScreen* screen = TestScreen();
   Check(!screen || (NSContainsRect(screen.frame, NSIntersectionRect(wc.window.frame, screen.frame)) && NSIntersectsRect(wc.window.frame, screen.frame)),
         @"settings: window is on the test display");
   Check(!NSApp.isActive, @"settings: showing it never activated the app");
+  // Every pane shows, titles the window, selects its toolbar item and fits its height (top edge fixed).
+  const CGFloat fixedWidth = NSWidth(wc.window.frame);
+  BOOL heightsDiffer = NO;
+  CGFloat firstHeight = NSHeight(wc.window.frame);
+  for (NSInteger i = 0; i < kXNSettingsSectionCount; ++i) {
+    CGFloat topBefore = NSMaxY(wc.window.frame);
+    [wc selectSection:(XNSettingsSection)i];
+    NSRect content = [wc.window contentRectForFrameRect:wc.window.frame];
+    NSString* label = [NSString stringWithFormat:@"settings: pane %ld", (long)i];
+    Check(wc.currentSection == i && wc.sectionView.superview && [tb.selectedItemIdentifier isEqualToString:wc.panes[(NSUInteger)i].identifier] &&
+              [wc.window.title isEqualToString:expectedTitles[(NSUInteger)i]],
+          [label stringByAppendingString:@" shows, titles the window, selects its toolbar item"]);
+    Check(fabs(NSHeight(content) - (wc.panes[(NSUInteger)i].fittingHeight + 16)) < 1.5 && fabs(NSMaxY(wc.window.frame) - topBefore) < 1.5 &&
+              NSWidth(wc.window.frame) == fixedWidth,
+          [label stringByAppendingString:@": window height fits the pane, top edge and width fixed"]);
+    heightsDiffer |= fabs(NSHeight(wc.window.frame) - firstHeight) > 20;
+  }
+  Check(heightsDiffer, @"settings: the window height changes between panes");
+  [wc selectSection:XNSettingsSectionGeneral];
+  // Toolbar item click picks the pane.
+  NSToolbarItem* linksItem = tb.items[3];
+  [NSApp sendAction:linksItem.action to:linksItem.target from:linksItem];
+  Check(wc.currentSection == XNSettingsSectionLinks, @"settings: clicking a toolbar item selects its pane");
+  [wc selectSection:XNSettingsSectionGeneral];
+  // Keyboard: Left / Right move between panes (nothing focused), Cmd+N picks a pane, Cmd+W closes.
+  [wc.window makeFirstResponder:nil];
+  KeyPress(wc.window, @"", 124);  // Right arrow.
+  Check(wc.currentSection == XNSettingsSectionAppearance && [wc.window.title isEqualToString:@"Appearance"], @"settings: Right arrow moves to the next pane");
+  KeyPress(wc.window, @"", 123);  // Left arrow.
+  Check(wc.currentSection == XNSettingsSectionGeneral, @"settings: Left arrow moves to the previous pane");
+  KeyPress(wc.window, @"", 123);
+  Check(wc.currentSection == XNSettingsSectionGeneral, @"settings: Left arrow stops at the first pane");
+  for (int n = 1; n <= 6; ++n) {
+    NSString* ch = [NSString stringWithFormat:@"%d", n];
+    NSEvent* cmdN = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:0
+                                 windowNumber:wc.window.windowNumber context:nil characters:ch charactersIgnoringModifiers:ch isARepeat:NO keyCode:18];
+    Check([wc.window performKeyEquivalent:cmdN] && wc.currentSection == n - 1, [NSString stringWithFormat:@"settings: Cmd+%d opens pane %d", n, n]);
+  }
+  [wc selectSection:XNSettingsSectionAppearance];
+  KeyPress(wc.window, @"", 124);
+  Check(wc.currentSection == XNSettingsSectionProfiles, @"settings: arrows keep working after Cmd+N");
+  // A focused control keeps the arrow keys.
+  [wc selectSection:XNSettingsSectionGeneral];
+  NSPopUpButton* focusPopup = ViewsOfClass(wc.sectionView, NSPopUpButton.class).firstObject;
+  [wc.window makeFirstResponder:focusPopup];
+  if (wc.window.firstResponder == focusPopup) {
+    KeyPress(wc.window, @"", 124);
+    Check(wc.currentSection == XNSettingsSectionGeneral, @"settings: a focused control keeps the arrow keys");
+  }
+  [wc.window makeFirstResponder:nil];
+  // Cross-fade: both panes are in the host while it runs, then only the new one, opaque.
+  {
+    CGFloat gh = wc.panes[0].fittingHeight, lh = wc.panes[3].fittingHeight;
+    Check(gh > 120 && gh < 420 && lh == 600, @"settings: pane fitting heights are sane (General compact, Links fixed)");
+  }
   for (NSInteger i = 0; i < kXNSettingsSectionCount; ++i) {
     [wc selectSection:(XNSettingsSection)i];
-    Check(wc.currentSection == i && wc.sectionView.superview && wc.sidebarTable.selectedRow == i, [NSString stringWithFormat:@"settings: section %ld shows", (long)i]);
+    Snapshot(wc.window, [NSString stringWithFormat:@"settings-pane-%ld-%@", (long)i, [expectedTitles[(NSUInteger)i] lowercaseString]], nil);
   }
   [wc selectSection:XNSettingsSectionGeneral];
-  // Keyboard: arrows move the sidebar selection; Cmd+N picks a section.
-  [wc.window makeFirstResponder:wc.sidebarTable];
-  [wc.sidebarTable selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
-  KeyPress(wc.window, @"", 0);  // Down arrow.
-  Check(wc.sidebarTable.selectedRow == 1 && wc.currentSection == XNSettingsSectionAppearance, @"settings: Down arrow moves to the next section");
-  NSEvent* cmd4 = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:0
-                               windowNumber:wc.window.windowNumber context:nil characters:@"4" charactersIgnoringModifiers:@"4" isARepeat:NO keyCode:21];
-  [wc.window performKeyEquivalent:cmd4];
-  Check(wc.currentSection == XNSettingsSectionPathfinder, @"settings: Cmd+4 opens Pathfinder");
+  wc.animationsEnabled = YES;
+  [wc selectSection:XNSettingsSectionGeneral];
+  [wc selectSection:XNSettingsSectionShortcuts];
+  BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  Check(reduce || (wc.transitionRunning && wc.sectionView.superview.subviews.count == 2), @"settings: pane change cross-fades (two panes while it runs)");
+  Spin(0.7);
+  Check(!wc.transitionRunning && wc.sectionView.superview.subviews.count == 1 && wc.sectionView.alphaValue == 1, @"settings: cross-fade ends with one opaque pane");
+  // Rapid switches snap the running fade: only the last pane stays.
+  [wc selectSection:XNSettingsSectionAppearance];
+  [wc selectSection:XNSettingsSectionLinks];
+  [wc selectSection:XNSettingsSectionAdvanced];
+  Spin(0.7);
+  Check(wc.sectionView.superview.subviews.count == 1 && wc.currentSection == XNSettingsSectionAdvanced && wc.sectionView.alphaValue == 1,
+        @"settings: rapid pane changes end on the last pane");
+  {
+    NSRect content = [wc.window contentRectForFrameRect:wc.window.frame];
+    Check(fabs(NSHeight(content) - (wc.currentPane.fittingHeight + 16)) < 1.5, @"settings: window height follows the last pane after a fade");
+  }
+  wc.animationsEnabled = NO;
+  // Cmd+W closes (and a new show brings it back).
+  {
+    NSEvent* cmdW = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:0
+                                 windowNumber:wc.window.windowNumber context:nil characters:@"w" charactersIgnoringModifiers:@"w" isARepeat:NO keyCode:13];
+    [wc.window performKeyEquivalent:cmdW];
+    Check(!wc.window.isVisible, @"settings: Cmd+W closes the window");
+    [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
+    Check(wc.window.isVisible && wc.currentSection == XNSettingsSectionGeneral, @"settings: shows again after closing");
+  }
   // General edits the model.
   [wc selectSection:XNSettingsSectionGeneral];
   NSMutableArray* switches = [NSMutableArray arrayWithArray:ViewsOfClass(wc.sectionView, NSSwitch.class)];
@@ -7584,15 +7681,15 @@ void TestSettingsWindow() {
   [archive sendAction:archive.action to:archive.target];
   Check(model.archiveInterval == 7 * 86400, @"settings: archive popup writes the model");
   model.archiveInterval = XNArchiveIntervalDefault;
-  [wc selectSection:XNSettingsSectionSpaces];
+  [wc selectSection:XNSettingsSectionAppearance];
   NSTextField* nameField = nil;
   for (NSTextField* f in ViewsOfClass(wc.sectionView, NSTextField.class)) if (f.isEditable && !nameField) nameField = f;
   nameField.stringValue = @"Renamed";
   [nameField sendAction:nameField.action to:nameField.target];
-  Check([model.spaces[0].name isEqualToString:@"Renamed"], @"settings: Spaces rename writes the model");
+  Check([model.spaces[0].name isEqualToString:@"Renamed"], @"settings: Appearance pane renames a Space in the model");
 
-  // Pathfinder rules editor.
-  [wc selectSection:XNSettingsSectionPathfinder];
+  // Pathfinder rules editor (the Links pane).
+  [wc selectSection:XNSettingsSectionLinks];
   XNPathfinderSettingsView* pv = wc.pathfinderView;
   Check(pv && pv.store == store && !pv.emptyLabel.hidden && pv.rowViews.count == 0, @"rules: empty state");
   Check(!pv.smartCheckSwitch.state && pv.privacyNoticeLabel.stringValue.length > 40 && pv.enabledSwitch.state == NSControlStateValueOn,
@@ -7682,14 +7779,72 @@ void TestSettingsWindow() {
   [store addRule:gone];
   Check([pv.rowViews.lastObject.targetPopup.titleOfSelectedItem containsString:@"Old Profile"], @"rules: missing profile shown by its saved name");
   // Appearance / Shortcuts / Privacy build.
-  for (XNSettingsSection s : {XNSettingsSectionAppearance, XNSettingsSectionShortcuts, XNSettingsSectionPrivacy}) {
+  for (XNSettingsSection s : {XNSettingsSectionAppearance, XNSettingsSectionProfiles, XNSettingsSectionShortcuts, XNSettingsSectionAdvanced}) {
     [wc selectSection:s];
     Check(wc.sectionView.subviews.count > 0, [NSString stringWithFormat:@"settings: %@ has content", XNSettingsSectionTitle(s)]);
+  }
+  // Advanced: Chromium pages, developer tools, reset, data folder.
+  {
+    XNAdvancedPane* adv = (XNAdvancedPane*)wc.panes[XNSettingsSectionAdvanced];
+    __block NSURL* openedFolder = nil;
+    adv.openFolderHandler = ^(NSURL* url) { openedFolder = url; };
+    [wc showForModel:model section:XNSettingsSectionAdvanced relativeToWindow:c.window];
+    Check(adv.chromiumSettingsButton && adv.chromiumPrivacyButton && adv.developerToolsButton && adv.resetButton && adv.openDataFolderButton,
+          @"advanced: Chromium Settings, Chromium Privacy Settings, Developer Tools, Reset and Open data folder buttons exist");
+    Check([adv.chromiumSettingsButton.title isEqualToString:@"Chromium Settings…"] &&
+              [adv.chromiumPrivacyButton.title isEqualToString:@"Chromium Privacy Settings…"] &&
+              [adv.resetButton.title isEqualToString:@"Reset Xenon state…"] && [adv.openDataFolderButton.title isEqualToString:@"Open data folder"],
+          @"advanced: button titles");
+    [adv.chromiumSettingsButton performClick:nil];
+    Check(model.lastOpenedSettingsPage == nil && model.lastOpenedSettingsPage.length == 0, @"advanced: Chromium Settings… opens the settings home");
+    [adv.chromiumPrivacyButton performClick:nil];
+    Check([model.lastOpenedSettingsPage isEqualToString:@"privacy"], @"advanced: Chromium Privacy Settings… opens privacy");
+    NSUInteger ran = model.executedBrowserCommands.count;
+    if (adv.developerToolsButton.enabled) {
+      [adv.developerToolsButton performClick:nil];
+      Check(model.executedBrowserCommands.count == ran + 1 && [model.executedBrowserCommands.lastObject integerValue] == XNBrowserCommandDeveloperTools,
+            @"advanced: Developer Tools runs the command");
+    }
+    [adv.openDataFolderButton performClick:nil];
+    Check(openedFolder != nil, @"advanced: Open data folder opens a folder");
+    // Reset asks first: Cancel changes nothing, Reset restores the defaults.
+    model.sidebarVisibleSetting = NO;
+    model.sidebarPeekEnabled = NO;
+    model.archiveInterval = 7 * 86400;
+    XNApplyAppearance(XNAppearanceChoiceDark);
+    [adv.resetButton performClick:nil];
+    NSWindow* sheet = wc.window.attachedSheet;
+    Check(sheet != nil, @"advanced: Reset Xenon state… asks for confirmation in a sheet");
+    if (sheet) {
+      [wc.window endSheet:sheet returnCode:NSAlertSecondButtonReturn];
+    }
+    Spin(0.2);
+    Check(!model.sidebarVisibleSetting && !model.sidebarPeekEnabled && model.archiveInterval == 7 * 86400 && XNCurrentAppearanceChoice() == XNAppearanceChoiceDark,
+          @"advanced: Cancel leaves the settings alone");
+    [adv.resetButton performClick:nil];
+    sheet = wc.window.attachedSheet;
+    if (sheet) {
+      [wc.window endSheet:sheet returnCode:NSAlertFirstButtonReturn];
+    }
+    Spin(0.2);
+    Check(model.sidebarVisibleSetting && model.sidebarPeekEnabled && model.archiveInterval == XNArchiveIntervalDefault &&
+              XNCurrentAppearanceChoice() == XNAppearanceChoiceSystem,
+          @"advanced: Reset puts sidebar, peek, archive time and colour scheme back");
+    Check(model.spaces.count > 0, @"advanced: Reset keeps the Spaces");
+    adv.openFolderHandler = nil;
+  }
+  // General: the Chromium button moved to Advanced.
+  {
+    XNGeneralPane* gen = (XNGeneralPane*)wc.panes[XNSettingsSectionGeneral];
+    [wc selectSection:XNSettingsSectionGeneral];
+    BOOL hasChromiumButton = NO;
+    for (NSButton* b in ViewsOfClass(wc.sectionView, NSButton.class)) hasChromiumButton |= [b.title hasPrefix:@"Chromium"];
+    Check(gen.sidebarSwitch && gen.peekSwitch && gen.archivePopup && !hasChromiumButton, @"general: sidebar, peek, archive; no Chromium button");
   }
   // Light / dark both lay out.
   for (NSString* name : {NSAppearanceNameAqua, NSAppearanceNameDarkAqua}) {
     wc.window.appearance = [NSAppearance appearanceNamed:name];
-    [wc selectSection:XNSettingsSectionPathfinder];
+    [wc selectSection:XNSettingsSectionLinks];
     [wc.window.contentView layoutSubtreeIfNeeded];
     Check(NSWidth(wc.sectionView.frame) > 400 && NSHeight(wc.sectionView.frame) > 300, [NSString stringWithFormat:@"settings: lays out under %@", name]);
   }

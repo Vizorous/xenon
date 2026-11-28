@@ -1,11 +1,14 @@
 // Copyright 2026 The Lithium Authors
 // Use of this source code is governed by a BSD-style license.
 //
-// Xenon's native Settings window (Cmd+, / the gear): a glass sidebar of
-// sections on the left, the section on the right. It edits the model's Xenon
-// settings (sidebar, peek, archive, spaces, appearance) and Pathfinder's
-// store. The Chromium settings page stays reachable ("Open Chromium
-// Settings…"), nothing there was removed.
+// Xenon's native Settings window (Cmd+, / the gear): a Safari-style
+// preferences window. A toolbar of selectable tabs (icon above label,
+// NSWindowToolbarStylePreference) picks one pane at a time (General,
+// Appearance, Profiles, Links, Shortcuts, Advanced); panes cross-fade and the
+// window height follows the pane (top edge fixed, width fixed). The window
+// title is the pane's name. It edits the model's Xenon settings and
+// Pathfinder's store. The Chromium settings page stays reachable (Advanced >
+// "Chromium Settings…"), nothing there was removed.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_SETTINGS_WINDOW_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_XN_SETTINGS_WINDOW_H_
@@ -13,22 +16,34 @@
 #import <AppKit/AppKit.h>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_settings_pane.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
 @protocol XNBrowserModelProtocol;
 
 NS_ASSUME_NONNULL_BEGIN
 
+// The panes, in toolbar order. The old section ids map onto them: Spaces is
+// now part of Appearance, Pathfinder is Links, Privacy is Advanced.
 typedef NS_ENUM(NSInteger, XNSettingsSection) {
-  XNSettingsSectionGeneral,
-  XNSettingsSectionAppearance,
-  XNSettingsSectionSpaces,
-  XNSettingsSectionPathfinder,
-  XNSettingsSectionShortcuts,
-  XNSettingsSectionPrivacy,
+  XNSettingsSectionGeneral = 0,
+  XNSettingsSectionAppearance = 1,
+  XNSettingsSectionProfiles = 2,
+  XNSettingsSectionLinks = 3,
+  XNSettingsSectionShortcuts = 4,
+  XNSettingsSectionAdvanced = 5,
+  // Legacy ids (same panes as above).
+  XNSettingsSectionSpaces = XNSettingsSectionAppearance,
+  XNSettingsSectionPathfinder = XNSettingsSectionLinks,
+  XNSettingsSectionPrivacy = XNSettingsSectionAdvanced,
 };
 extern const NSInteger kXNSettingsSectionCount;
 NSString* XNSettingsSectionTitle(XNSettingsSection section);
+// Toolbar item identifier of |section|'s pane.
+NSString* XNSettingsSectionIdentifier(XNSettingsSection section);
+
+// Posted (object: the Advanced pane) after "Reset Xenon state" ran.
+extern NSNotificationName const XNSettingsDidResetNotification;
 
 // One row of the rules table: [on] [pattern] [match mode] [profile] [action]
 // [duplicate] [delete]. Edits write to the rule and the store at once.
@@ -90,17 +105,30 @@ NSString* XNSettingsSectionTitle(XNSettingsSection section);
 // by default).
 @property(nonatomic, weak, nullable) id<XNBrowserModelProtocol> model;
 @property(nonatomic, strong) XNPathfinderStore* store;
-// Rebuilds the sections for |model|, selects |section|, centres the window on
+// Rebuilds the panes for |model|, selects |section|, centres the window on
 // |parent| (when it has one) and shows it without activating the app.
 - (void)showForModel:(nullable id<XNBrowserModelProtocol>)model
              section:(XNSettingsSection)section
       relativeToWindow:(nullable NSWindow*)parent;
 @property(nonatomic, readonly) XNSettingsSection currentSection;
+// Shows a pane: cross-fades and animates the window height (no animation
+// while the window is hidden, with |animationsEnabled| off or under Reduce
+// Motion).
 - (void)selectSection:(XNSettingsSection)section;
-// The sidebar list (arrow keys move the selection) and the glass behind it.
-@property(nonatomic, readonly) NSTableView* sidebarTable;
-@property(nonatomic, readonly) XNGlassView* sidebarGlass;
-// The visible section's view (nil before the first show).
+- (void)selectPaneWithIdentifier:(NSString*)identifier;
+// The panes in toolbar order, and the visible one.
+@property(nonatomic, readonly) NSArray<id<XNSettingsPane>>* panes;
+@property(nonatomic, readonly) id<XNSettingsPane> currentPane;
+// Moves the selection by |delta| panes (arrow keys), no wrap-around.
+- (void)selectPaneByOffset:(NSInteger)delta;
+// NO: no cross-fade and no height animation (tests). Default YES; Reduce
+// Motion also turns them off.
+@property(nonatomic) BOOL animationsEnabled;
+// YES while a cross-fade or height animation is still running.
+@property(nonatomic, readonly) BOOL transitionRunning;
+// The glass behind the pane.
+@property(nonatomic, readonly) XNGlassView* glassView;
+// The visible pane's view (nil before the first show).
 @property(nonatomic, readonly, nullable) NSView* sectionView;
 @property(nonatomic, readonly, nullable) XNPathfinderSettingsView* pathfinderView;
 @end

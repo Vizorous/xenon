@@ -385,6 +385,10 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // Opens the settings page (Chromium: chrome://settings/|subpage|; the Xenon
 // card is on "appearance"; nil = the settings home).
 - (void)openSettingsPage:(nullable NSString*)subpage;
+// The folder Xenon's data lives in (Chromium: the user data dir), for the
+// Settings window's "Open data folder"; nil / not implemented: the app's
+// Application Support folder.
+- (nullable NSURL*)dataFolderURL;
 
 #pragma mark Browser menu commands
 // The toolbar's "more" menu (XNCreateBrowserAppMenu).

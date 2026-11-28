@@ -54,6 +54,7 @@
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
 #include "chrome/common/pref_names.h"
@@ -3690,6 +3691,15 @@ gfx::Rect ScreenRectOfView(NSView* view) {
   } else {
     chrome::ShowSettings(_browser);
   }
+}
+
+- (NSURL*)dataFolderURL {
+  if (!g_browser_process || !g_browser_process->profile_manager()) {
+    return nil;
+  }
+  return [NSURL fileURLWithPath:base::SysUTF8ToNSString(
+                                    g_browser_process->profile_manager()->user_data_dir().value())
+                    isDirectory:YES];
 }
 
 #pragma mark Browser menu commands

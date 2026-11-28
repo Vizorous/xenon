@@ -19,7 +19,7 @@ integration").
 | Space switcher (emoji, collapses to dots) | `XNSpaceSwitcherView` |
 | Selected-state Liquid Glass | `XNSelectableBoxView` |
 | Fading title label | `XNFadingLabel` |
-| Settings window (Cmd+, / gear; sections General, Appearance, Spaces, Pathfinder, Shortcuts, Privacy) | `XNSettingsWindowController` (`xn_settings_window.{h,mm}`) |
+| Settings window (Cmd+, / gear; Safari-style toolbar tabs General, Appearance, Profiles, Links, Shortcuts, Advanced) | `XNSettingsWindowController` (`xn_settings_window.{h,mm}`); panes: `XNSettingsPane` protocol / `XNSettingsPaneBase` (`xn_settings_pane.{h,mm}`), `XNGeneralPane`... `XNAdvancedPane` (`xn_settings_panes.{h,mm}`), Pathfinder editor (`xn_settings_pathfinder_view.mm`), layout helpers (`xn_settings_support.h`) |
 | Pathfinder suggestion pill under the omnibox | `XNPathfinderPopupView` (`xn_pathfinder_popup.{h,mm}`) |
 | Web contents (radius = window radius - 8, bottom corners only) | `XNMockPageView` in `webContentsContainer` (standalone); Chromium's contents through the backdrop hole (attached) |
 | Command bar (Cmd+T / Cmd+L) | `XNCommandBar` |
@@ -793,8 +793,16 @@ key window's screen): the app menu's Settings… and Cmd+, (AppController
 `-showPreferences:`, hooked: `xenon::ShowNativeSettings` in
 `xn_chromium_window.mm`; with no window one is opened first), `IDC_OPTIONS`
 (3-dot menu, DevTools, popups) and the sidebar menu; the
-Chromium page below is still there ("Open Chromium Settings…" and
-chrome://settings). Pathfinder routes a link to another profile when the
+Chromium page is still there (Advanced pane: "Chromium Settings…", "Chromium
+Privacy Settings…", and chrome://settings). The window is a Safari-style
+preferences window: an `NSToolbar` (`NSWindowToolbarStylePreference`) of six
+selectable items picks one pane (General, Appearance, Profiles, Links,
+Shortcuts, Advanced; the window title is the pane name), panes cross-fade and
+the window height follows the pane (timer-driven, top edge and width fixed,
+Reduce Motion: instant). Old section ids still work (`Spaces` is Appearance,
+`Pathfinder` is Links, `Privacy` is Advanced). New panes implement
+`XNSettingsPane` (identifier, title, SF Symbol, view, fittingHeight,
+willShow / didHide). Pathfinder routes a link to another profile when the
 current profile could not open it (status other than 200, sign-in redirect,
 "You need access" title) unless the rule says "Always route". Model and
 matcher: `xn_pathfinder.{h,mm}`; popup: `xn_pathfinder_popup.{h,mm}`; Chromium
