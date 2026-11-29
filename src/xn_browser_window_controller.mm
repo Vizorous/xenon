@@ -456,6 +456,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNCustomizeSpacePanel* _customizePanel;
   XNSpace* _customizeSpace;  // The space the popover edits.
   NSAlert* _deleteSpaceAlert;  // The confirmation sheet while it is up.
+  NSAlert* _spaceCreationAlert;     // The New Space sheet while it is up.
+  XNNewSpaceForm* _spaceCreationForm;
   BOOL _attached;
   __weak NSWindow* _hostWindow;
   __weak NSView* _chromiumContent;  // Shared window member; else nil.
@@ -1873,18 +1875,49 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
       initWithDefaultEmoji:defaultEmoji
            placeholderName:[NSString stringWithFormat:@"Space %lu",
                                                       _model.spaces.count + 1]];
+  // Shared profiles: the new Space joins a profile (default: the current
+  // Space's) or gets a new one.
+  const BOOL pickProfile = [_model respondsToSelector:@selector(profiles)] &&
+                           [_model respondsToSelector:@selector(addSpaceNamed:emoji:profile:)];
+  if (pickProfile) {
+    [form setProfileChoices:_model.profiles selected:_model.currentSpace.profileIdentifier];
+  }
   [form installInAlert:alert];
+  _spaceCreationAlert = alert;
+  _spaceCreationForm = form;
   __weak XNBrowserWindowController* weakSelf = self;
   [alert beginSheetModalForWindow:self.window
                 completionHandler:^(NSModalResponse response) {
+                  XNBrowserWindowController* me = weakSelf;
+                  if (me) {
+                    me->_spaceCreationAlert = nil;
+                    me->_spaceCreationForm = nil;
+                  }
                   if (response != NSAlertFirstButtonReturn) {
                     return;
                   }
-                  [weakSelf.model addSpaceNamed:form.resolvedName
-                                emoji:form.resolvedEmoji];
-                  [weakSelf.toolbar.omnibox beginEditing];
+                  if (pickProfile) {
+                    [me.model addSpaceNamed:form.resolvedName
+                                      emoji:form.resolvedEmoji
+                                    profile:form.resolvedProfileID];
+                  } else {
+                    [me.model addSpaceNamed:form.resolvedName emoji:form.resolvedEmoji];
+                  }
+                  [me.toolbar.omnibox beginEditing];
                 }];
   [alert.window makeFirstResponder:form.nameField];
+}
+
+// Keyboard navigation of the sidebar: shows it when hidden, then puts the
+// focus ring on the active tab.
+- (void)focusSidebar:(id)sender {
+  if (_mode == XNChromeModeContentFullscreen) {
+    return;
+  }
+  if (!_sidebarVisible && !_peeking) {
+    [self toggleSidebar:nil];
+  }
+  [_sidebar focusKeyboard];
 }
 
 - (void)closeTab:(id)sender {
@@ -1894,6 +1927,11 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   }
   if (_overlay) {
     [self dismissBubble];
+    return;
+  }
+  // The sidebar has keyboard focus on another tab: Cmd+W closes that one.
+  XNTab* keyboardTab = _sidebar.keyboardFocusedTab;
+  if (keyboardTab && keyboardTab != _model.activeTab && [_sidebar closeKeyboardFocusedTab]) {
     return;
   }
   if (_model.selectedFavorite) {
@@ -1964,7 +2002,12 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   [_sidebar animateToSpaceAtIndex:n == 9 ? count - 1 : n - 1];
 }
 
+// Cmd+D / "Bookmark This Tab…": adds the bookmark. The star is gone, so a
+// second press must not silently delete the bookmark it cannot show.
 - (void)bookmarkPage:(id)sender {
+  if (_model.activeTab.bookmarked) {
+    return;
+  }
   [_model toggleBookmarkOnActiveTab];
 }
 
@@ -1993,8 +2036,25 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
     [self closeCustomizePanel];
     return;
   }
-  XNCustomizeSpacePanel* panel =
-      [[XNCustomizeSpacePanel alloc] initWithSpace:space];
+  // The Space's profile, read-only (a Space never changes profile).
+  NSString* profileText = nil;
+  NSString* profileNote = nil;
+  XNProfileInfo* profile = nil;
+  NSArray<NSString*>* others = OtherSpacesOfProfile(_model, space, &profile);
+  if (profile) {
+    profileText = [NSString stringWithFormat:@"%@ %@", profile.emoji ?: @"👤", profile.name];
+    NSString* shared =
+        others.count == 0   ? @"Used by this Space only."
+        : others.count == 1 ? [NSString stringWithFormat:@"Shared with “%@”.", others.firstObject]
+                            : [NSString stringWithFormat:@"Shared with %lu other Spaces.",
+                                                         (unsigned long)others.count];
+    profileNote = [shared
+        stringByAppendingString:@" A Space keeps its profile; for another profile, make a "
+                                @"New Space in it."];
+  }
+  XNCustomizeSpacePanel* panel = [[XNCustomizeSpacePanel alloc] initWithSpace:space
+                                                                  profileText:profileText
+                                                                  profileNote:profileNote];
   __weak XNBrowserWindowController* weakSelf = self;
   // Background and look apply (and persist) as they are edited; the name and
   // emoji are committed on every close (-closeCustomizePanel). No revert.
@@ -2106,6 +2166,47 @@ NSString* const XNDeleteSpaceWarning =
     @"Its tabs, pinned tabs, archived tabs and favorites will be removed, and "
     @"its cookies, logins, history, passwords, extensions and other site data "
     @"will be erased. This cannot be undone.";
+// A Space whose profile backs other Spaces: the profile's data stays.
+NSString* const XNDeleteSharedSpaceWarningFormat =
+    @"Its tabs, pinned tabs, archived tabs and favorites will be removed. "
+    @"Cookies, logins and history stay with the profile “%@”, which %@ keep "
+    @"using. This cannot be undone.";
+
+// The other Spaces of |space|'s profile (shared profiles), and the profile.
+static NSArray<NSString*>* OtherSpacesOfProfile(id<XNBrowserModelProtocol> model,
+                                                XNSpace* space,
+                                                XNProfileInfo* __strong* profileOut) {
+  if (!space.profileIdentifier.length || ![model respondsToSelector:@selector(profiles)]) {
+    return @[];
+  }
+  for (XNProfileInfo* p in model.profiles) {
+    if ([p.identifier isEqualToString:space.profileIdentifier]) {
+      if (profileOut) {
+        *profileOut = p;
+      }
+      NSMutableArray<NSString*>* others = [p.spaceNames mutableCopy];
+      NSUInteger i = [others indexOfObject:space.name ?: @""];
+      if (i != NSNotFound) {
+        [others removeObjectAtIndex:i];
+      }
+      return others;
+    }
+  }
+  return @[];
+}
+
+NSString* XNDeleteSpaceWarningFor(id<XNBrowserModelProtocol> model, XNSpace* space) {
+  XNProfileInfo* profile = nil;
+  NSArray<NSString*>* others = OtherSpacesOfProfile(model, space, &profile);
+  if (!others.count || !profile) {
+    return XNDeleteSpaceWarning;
+  }
+  NSString* who = others.count == 1
+                      ? [NSString stringWithFormat:@"“%@” will", others.firstObject]
+                      : [NSString stringWithFormat:@"%lu other Spaces will",
+                                                   (unsigned long)others.count];
+  return [NSString stringWithFormat:XNDeleteSharedSpaceWarningFormat, profile.name, who];
+}
 
 // Delete Space…: confirms (Delete is the destructive button), then slides to
 // the neighbour space (previous, else next) and deletes the space once the
@@ -2117,8 +2218,9 @@ NSString* const XNDeleteSpaceWarning =
   }
   NSAlert* alert = [[NSAlert alloc] init];
   alert.messageText = [NSString stringWithFormat:@"Delete “%@”?", space.name];
-  // Every Space is its own browser profile: deleting it erases its data.
-  alert.informativeText = XNDeleteSpaceWarning;
+  // Deleting a profile's last Space erases the profile's data; a Space
+  // sharing its profile leaves the profile's data to the others.
+  alert.informativeText = XNDeleteSpaceWarningFor(_model, space);
   alert.alertStyle = NSAlertStyleWarning;
   NSButton* del = [alert addButtonWithTitle:@"Delete"];
   del.hasDestructiveAction = YES;
@@ -2156,6 +2258,14 @@ NSString* const XNDeleteSpaceWarning =
 
 - (NSAlert*)deleteSpaceAlert {
   return _deleteSpaceAlert;
+}
+
+- (NSAlert*)spaceCreationAlert {
+  return _spaceCreationAlert;
+}
+
+- (XNNewSpaceForm*)spaceCreationForm {
+  return _spaceCreationForm;
 }
 
 - (void)renameSpace:(id)sender {

@@ -153,15 +153,24 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
   NSURL* _stateFileURL;
   // Our own -setFrame: calls are not the person moving the window.
   BOOL _settingFrame;
+  // A moved window's corner not written yet (debounced: a drag posts many
+  // move notifications). Reads of the saved state already include it.
+  NSDictionary* _pendingMove;
+  NSTimer* _moveFlushTimer;
 }
 
+static XNSettingsWindowController* gSharedSettingsController;
+
 + (instancetype)sharedController {
-  static XNSettingsWindowController* controller;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    controller = [[XNSettingsWindowController alloc] init];
+    gSharedSettingsController = [[XNSettingsWindowController alloc] init];
   });
-  return controller;
+  return gSharedSettingsController;
+}
+
++ (instancetype)existingSharedController {
+  return gSharedSettingsController;
 }
 
 - (instancetype)init {
@@ -243,13 +252,40 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
 }
 
 - (void)setStateFileURL:(NSURL*)url {
+  [self flushPendingMove];  // To the file it was meant for.
   _stateFileURL = [url copy];
 }
 
 - (NSDictionary*)savedState {
   NSURL* url = self.stateFileURL;
   NSDictionary* d = url ? [NSDictionary dictionaryWithContentsOfURL:url] : nil;
+  if (_pendingMove) {
+    NSMutableDictionary* m = [(d ?: @{}) mutableCopy];
+    [m addEntriesFromDictionary:_pendingMove];
+    return m;
+  }
   return d ?: @{};
+}
+
+- (void)flushPendingMove {
+  [_moveFlushTimer invalidate];
+  _moveFlushTimer = nil;
+  if (!_pendingMove) {
+    return;
+  }
+  NSDictionary* pending = _pendingMove;
+  _pendingMove = nil;
+  NSURL* url = self.stateFileURL;
+  if (!url) {
+    return;
+  }
+  NSMutableDictionary* m = [[self savedState] mutableCopy];
+  [m addEntriesFromDictionary:pending];
+  [NSFileManager.defaultManager createDirectoryAtURL:url.URLByDeletingLastPathComponent
+                         withIntermediateDirectories:YES
+                                          attributes:nil
+                                               error:nil];
+  [m writeToURL:url atomically:YES];
 }
 
 - (void)saveStateValue:(id)value forKey:(NSString*)key {
@@ -257,6 +293,7 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   if (!url) {
     return;
   }
+  [self flushPendingMove];
   NSMutableDictionary* d = [[self savedState] mutableCopy];
   d[key] = value;
   [NSFileManager.defaultManager createDirectoryAtURL:url.URLByDeletingLastPathComponent
@@ -286,18 +323,12 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
     return;
   }
   NSRect f = self.window.frame;
-  NSDictionary* d = [self savedState];
-  NSMutableDictionary* m = [d mutableCopy];
-  m[kStateTopLeftXKey] = @(NSMinX(f));
-  m[kStateTopLeftYKey] = @(NSMaxY(f));
-  NSURL* url = self.stateFileURL;
-  if (url) {
-    [NSFileManager.defaultManager createDirectoryAtURL:url.URLByDeletingLastPathComponent
-                           withIntermediateDirectories:YES
-                                            attributes:nil
-                                                 error:nil];
-    [m writeToURL:url atomically:YES];
-  }
+  _pendingMove = @{kStateTopLeftXKey : @(NSMinX(f)), kStateTopLeftYKey : @(NSMaxY(f))};
+  [_moveFlushTimer invalidate];
+  __weak XNSettingsWindowController* weakSelf = self;
+  _moveFlushTimer = [NSTimer scheduledTimerWithTimeInterval:0.3
+                                                    repeats:NO
+                                                      block:^(NSTimer* t) { [weakSelf flushPendingMove]; }];
 }
 
 // The frame (size of |f|) with its top-left at the saved corner, when that
@@ -484,6 +515,22 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   [self.window makeKeyWindow];
 }
 
+- (void)modelWillGo:(id<XNBrowserModelProtocol>)gone
+        replacement:(id<XNBrowserModelProtocol>)replacement {
+  if (!gone || _model != gone) {
+    return;
+  }
+  if (!replacement) {
+    [self setModel:nil];
+    [self.window orderOut:nil];
+    return;
+  }
+  [self setModel:replacement];
+  [self configurePanes];
+  [self observeChanges];
+  [self showPaneAtIndex:_current force:YES animated:NO];
+}
+
 - (void)observeMoves {
   if (!_moveObserver) {
     __weak XNSettingsWindowController* weakSelf = self;
@@ -530,6 +577,7 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
 }
 
 - (void)dealloc {
+  [_moveFlushTimer invalidate];
   if (_moveObserver) {
     [NSNotificationCenter.defaultCenter removeObserver:_moveObserver];
   }

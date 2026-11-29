@@ -65,6 +65,11 @@ source_set("chromium") {
     "xn_profile_state.mm",
     "xn_selftest.h",
     "xn_selftest.mm",
+    "xn_selftest_day.h",  # Xenon phase T
+    "xn_selftest_day.inc",  # Xenon phase T
+    "xn_test_hooks.h",  # Xenon phase T
+    "xn_test_hooks.mm",  # Xenon phase T
+    "xn_selftest_gaps.inc",
     "xn_shared_window.h",
     "xn_shared_window.mm",
     "xn_space_registry.h",

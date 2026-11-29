@@ -1,12 +1,15 @@
 // Copyright 2026 The Lithium Authors
 // Use of this source code is governed by a BSD-style license.
 //
-// One Xenon window: ONE native window holding every Space, each Space its
-// own Chromium profile.
+// One Xenon window: ONE native window holding every Space, each Space backed
+// by a Chromium profile (several Spaces may share one: same cookies, own
+// tabs).
 //
 // A Chromium Browser (TabStripModel, WebContents, BrowserView) belongs to
 // exactly one Profile, so a Xenon window is a host owning one Browser per
-// Space ("members"). The host's NSWindow (XNHostWindow) is Xenon's own: no
+// Space ("members", keyed by Space id). Two Spaces of one profile are two
+// Browsers of that Profile (Chromium's normal multi-window case): cookies
+// and storage are the profile's, each Browser's tab strip is its Space's. The host's NSWindow (XNHostWindow) is Xenon's own: no
 // Browser owns its lifetime, so deleting or closing any Space never closes
 // the window. Every member's content view and Xenon chrome live in it; each
 // member's own Chromium NSWindow is a never-shown proxy (xn_shared_window.h).
@@ -86,6 +89,11 @@ NS_ASSUME_NONNULL_BEGIN
 // private windows.
 + (nullable NSWindow*)hostWindowForNewBrowser:(BrowserWindowInterface*)browser
                                     ownWindow:(NSWindow*)own;
+// The Space a host made |browser| for (it is being created or waits for
+// its Xenon window), else 0 (a Browser Chromium made by itself: its model
+// picks a Space of its profile). Spaces may share a profile, so a member is
+// keyed by its Space, never by its profile.
++ (NSInteger)spaceIDForNewBrowser:(BrowserWindowInterface*)browser;
 // |window| (just attached to its browser) joins its host.
 + (void)attachWindow:(xenon::XenonWindow*)window;
 // |window| is going away.

@@ -130,6 +130,65 @@ CATransform3D MediaScale(CGFloat scale, CGFloat size) {
 
 }  // namespace
 
+// Keyboard focus ring: a 2pt accent outline over a row / tile. It never takes
+// the pointer.
+@interface XNFocusRingView : NSView
+@property(nonatomic) CGFloat radius;
+@end
+@implementation XNFocusRingView
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+- (BOOL)isAccessibilityElement {
+  return NO;
+}
+- (BOOL)wantsUpdateLayer {
+  return YES;
+}
+- (void)updateLayer {
+  [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    self.layer.borderColor = NSColor.keyboardFocusIndicatorColor.CGColor;
+  }];
+  self.layer.borderWidth = 2;
+  self.layer.cornerRadius = _radius;
+}
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  self.needsDisplay = YES;
+}
+@end
+
+static XNFocusRingView* FocusRingOf(NSView* host) {
+  for (NSView* v in host.subviews) {
+    if ([v isKindOfClass:XNFocusRingView.class]) return (XNFocusRingView*)v;
+  }
+  return nil;
+}
+
+static void XNSetFocusRing(NSView* host, BOOL on, CGFloat radius) {
+  XNFocusRingView* ring = FocusRingOf(host);
+  if (!on) {
+    ring.hidden = YES;
+    return;
+  }
+  if (!ring) {
+    ring = [[XNFocusRingView alloc] initWithFrame:host.bounds];
+    ring.wantsLayer = YES;
+    ring.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    ring.translatesAutoresizingMaskIntoConstraints = YES;
+    [host addSubview:ring];
+  }
+  ring.radius = radius;
+  ring.hidden = NO;
+  ring.frame = host.bounds;
+  ring.needsDisplay = YES;
+}
+
+static BOOL XNHasFocusRing(NSView* host) {
+  XNFocusRingView* ring = FocusRingOf(host);
+  return ring && !ring.hidden;
+}
+
 @implementation XNTabMediaControlsView {
   XNIconButton* _mute;
   XNIconButton* _playPause;
@@ -513,6 +572,103 @@ CATransform3D MediaScale(CGFloat scale, CGFloat size) {
   return _close;
 }
 
+#pragma mark Accessibility
+
+- (BOOL)isAccessibilityElement {
+  return YES;
+}
+
+- (NSAccessibilityRole)accessibilityRole {
+  return NSAccessibilityRowRole;
+}
+
+- (NSString*)accessibilityLabel {
+  return _tab.title ?: @"";
+}
+
+- (NSString*)accessibilityHelp {
+  return _tab.url;
+}
+
+- (id)accessibilityValue {
+  NSMutableArray* state = [NSMutableArray array];
+  if (_active) [state addObject:@"selected"];
+  if (_tab.pinned) [state addObject:@"pinned"];
+  if (_tab.muted) {
+    [state addObject:@"muted"];
+  } else if (_tab.audible) {
+    [state addObject:@"playing audio"];
+  }
+  return [state componentsJoinedByString:@", "];
+}
+
+- (BOOL)isAccessibilitySelected {
+  return _active;
+}
+
+// One element: the favicon, title and buttons are not walked separately.
+- (NSArray*)accessibilityChildren {
+  return @[];
+}
+
+- (BOOL)accessibilityPerformPress {
+  if (!_onSelect) {
+    return NO;
+  }
+  _onSelect();
+  return YES;
+}
+
+- (BOOL)accessibilityPerformDelete {
+  if (!_onClose) {
+    return NO;
+  }
+  _onClose();
+  return YES;
+}
+
+- (NSArray<NSAccessibilityCustomAction*>*)accessibilityCustomActions {
+  NSMutableArray* actions = [NSMutableArray array];
+  __weak XNSidebarTabRow* weakSelf = self;
+  [actions addObject:[[NSAccessibilityCustomAction alloc]
+                         initWithName:@"Close Tab"
+                              handler:^BOOL {
+                                XNSidebarTabRow* row = weakSelf;
+                                if (row.onClose) row.onClose();
+                                return row.onClose != nil;
+                              }]];
+  if (_tab.showsMuteControl) {
+    [actions addObject:[[NSAccessibilityCustomAction alloc]
+                           initWithName:_tab.muted ? @"Unmute Tab" : @"Mute Tab"
+                                handler:^BOOL {
+                                  XNSidebarTabRow* row = weakSelf;
+                                  if (row.onToggleMute) row.onToggleMute();
+                                  return row.onToggleMute != nil;
+                                }]];
+  }
+  if (_tab.showsPlaybackControl) {
+    BOOL playing = _tab.mediaPlaybackState == XNMediaPlaybackStatePlaying;
+    [actions addObject:[[NSAccessibilityCustomAction alloc]
+                           initWithName:playing ? @"Pause Media" : @"Play Media"
+                                handler:^BOOL {
+                                  XNSidebarTabRow* row = weakSelf;
+                                  if (row.onTogglePlayPause) row.onTogglePlayPause();
+                                  return row.onTogglePlayPause != nil;
+                                }]];
+  }
+  return actions;
+}
+
+#pragma mark Keyboard focus ring
+
+- (void)setKeyFocused:(BOOL)keyFocused {
+  XNSetFocusRing(self, keyFocused, 10);
+}
+
+- (BOOL)keyFocused {
+  return XNHasFocusRing(self);
+}
+
 - (void)xn_setSpinning:(BOOL)spinning {
   if (_spinning == spinning) {
     return;
@@ -528,6 +684,7 @@ CATransform3D MediaScale(CGFloat scale, CGFloat size) {
 // Re-targets a recycled row at |tab|, with no fade (it is a different tab).
 - (void)configureWithTab:(XNTab*)tab active:(BOOL)active {
   [self prepareForReuse];
+  self.keyFocused = NO;
   _tab = tab;
   XNSetToolTipIfChanged(self, tab.url);
   _title.stringValue = tab.title;
@@ -676,6 +833,7 @@ CATransform3D MediaScale(CGFloat scale, CGFloat size) {
 // Media badges in the top corners (play / pause left, mute right).
 @property(nonatomic, readonly) XNTabMediaControlsView* mediaControls;
 @property(nonatomic, copy, nullable) NSMenu* _Nullable (^menuProvider)(void);
+@property(nonatomic) BOOL keyFocused;
 // Fired once when a press moves more than 4pt (reorder); no click follows.
 @property(nonatomic, copy, nullable) void (^onDragBegin)(NSEvent* event,
                                                          NSPoint startInWindow);
@@ -729,6 +887,42 @@ CATransform3D MediaScale(CGFloat scale, CGFloat size) {
 
 - (XNTabMediaControlsView*)mediaControls {
   return _media;
+}
+
+- (BOOL)isAccessibilityElement {
+  return YES;
+}
+
+- (NSAccessibilityRole)accessibilityRole {
+  return NSAccessibilityButtonRole;
+}
+
+- (NSString*)accessibilityLabel {
+  return _tab.title.length ? _tab.title : (_tab.homeTitle ?: @"");
+}
+
+- (id)accessibilityValue {
+  return self.selected ? @"selected" : @"";
+}
+
+- (NSArray*)accessibilityChildren {
+  return @[];
+}
+
+- (BOOL)accessibilityPerformPress {
+  if (!self.onClick) {
+    return NO;
+  }
+  self.onClick((NSEvent* _Nonnull)NSApp.currentEvent);  // The handlers ignore the event.
+  return YES;
+}
+
+- (void)setKeyFocused:(BOOL)keyFocused {
+  XNSetFocusRing(self, keyFocused, 10);
+}
+
+- (BOOL)keyFocused {
+  return XNHasFocusRing(self);
 }
 
 - (void)setSelected:(BOOL)selected {
@@ -795,11 +989,53 @@ CATransform3D MediaScale(CGFloat scale, CGFloat size) {
 @property(nonatomic) BOOL current;
 // 0...1 emphasis (1 = current); setCurrent: snaps it. Used for live swipes.
 @property(nonatomic) CGFloat emphasis;
+// Drag to reorder: fired once when a press moves more than 4pt (the click is
+// cancelled), then with each drag / the mouse-up (|ended|).
+@property(nonatomic, copy, nullable) void (^onReorderDrag)(NSEvent* event, BOOL ended);
+@property(nonatomic, readonly) BOOL reordering;
 @end
 
 @implementation XNSpaceItemView {
   NSTextField* _emoji;
   XNBoxView* _dot;
+  NSPoint _pressStart;
+  BOOL _pressArmed;
+  BOOL _reordering;
+}
+
+- (BOOL)reordering {
+  return _reordering;
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  _pressStart = event.locationInWindow;
+  _pressArmed = _onReorderDrag != nil;
+  [super mouseDown:event];
+}
+
+- (void)mouseDragged:(NSEvent*)event {
+  if (_reordering) {
+    _onReorderDrag(event, NO);
+    return;
+  }
+  [super mouseDragged:event];
+  NSPoint p = event.locationInWindow;
+  if (_pressArmed && hypot(p.x - _pressStart.x, p.y - _pressStart.y) > kDragThreshold) {
+    _pressArmed = NO;
+    _reordering = YES;
+    [self cancelMouseTracking];
+    _onReorderDrag(event, NO);
+  }
+}
+
+- (void)mouseUp:(NSEvent*)event {
+  _pressArmed = NO;
+  if (_reordering) {
+    _reordering = NO;
+    _onReorderDrag(event, YES);
+    return;
+  }
+  [super mouseUp:event];
 }
 
 - (instancetype)initWithSpace:(XNSpace*)space {
@@ -872,6 +1108,8 @@ CATransform3D MediaScale(CGFloat scale, CGFloat size) {
 @interface XNSpaceSwitcherView : NSView
 - (void)setSpaces:(NSArray<XNSpace*>*)spaces selectedIndex:(NSInteger)selected;
 @property(nonatomic, copy, nullable) void (^onSelect)(NSInteger index);
+// A dragged item was dropped: |from| moves to |to| (never equal).
+@property(nonatomic, copy, nullable) void (^onMove)(NSInteger from, NSInteger to);
 @property(nonatomic, readonly) BOOL collapsed;
 // Live swipe: cross-fades the emphasis from |from| to |to| by |fraction|.
 - (void)setSwipeFrom:(NSInteger)from to:(NSInteger)to fraction:(CGFloat)fraction;
@@ -881,6 +1119,46 @@ CATransform3D MediaScale(CGFloat scale, CGFloat size) {
   NSArray<XNSpaceItemView*>* _items;
   NSString* _signature;
   NSInteger _selected;
+  // Reorder drag: the dragged item follows the pointer, the others open a
+  // gap at |_dragTarget|.
+  XNSpaceItemView* _dragItem;
+  NSInteger _dragFrom, _dragTarget;
+  CGFloat _dragX;  // Pointer x in this view's coordinates.
+  NSArray<NSNumber*>* _dragMids;  // Item centres (x) when the drag began.
+}
+
+- (void)xn_reorderItem:(XNSpaceItemView*)item index:(NSInteger)index event:(NSEvent*)event ended:(BOOL)ended {
+  if (!_dragItem) {
+    _dragItem = item;
+    _dragFrom = _dragTarget = index;
+    item.alphaValue = 0.75;
+    NSMutableArray* mids = [NSMutableArray array];
+    for (XNSpaceItemView* v in _items) {
+      [mids addObject:@(NSMidX(v.frame))];
+    }
+    _dragMids = mids;
+  }
+  _dragX = [self convertPoint:event.locationInWindow fromView:nil].x;
+  // The slot under the pointer: the number of other items left of it.
+  NSInteger slot = 0;
+  for (NSUInteger i = 0; i < _items.count; ++i) {
+    if (_items[i] != item && _dragMids[i].doubleValue < _dragX) {
+      ++slot;
+    }
+  }
+  _dragTarget = slot;
+  if (ended) {
+    NSInteger from = _dragFrom, to = _dragTarget;
+    _dragItem.alphaValue = 1;
+    _dragItem = nil;
+    self.needsLayout = YES;
+    if (to != from && _onMove) {
+      _onMove(from, to);
+    }
+    return;
+  }
+  self.needsLayout = YES;
+  [self layoutSubtreeIfNeeded];
 }
 
 - (BOOL)isFlipped {
@@ -910,6 +1188,13 @@ CATransform3D MediaScale(CGFloat scale, CGFloat size) {
           weakSelf.onSelect(index);
         }
       };
+      __weak XNSpaceItemView* weakItem = item;
+      item.onReorderDrag = ^(NSEvent* event, BOOL ended) {
+        XNSpaceItemView* strongItem = weakItem;
+        if (strongItem) {
+          [weakSelf xn_reorderItem:strongItem index:index event:event ended:ended];
+        }
+      };
       [self addSubview:item];
       [items addObject:item];
     }
@@ -936,7 +1221,15 @@ CATransform3D MediaScale(CGFloat scale, CGFloat size) {
 
 - (void)layout {
   [super layout];
-  CGFloat n = _items.count;
+  NSArray<XNSpaceItemView*>* items = _items;
+  if (_dragItem) {
+    // Preview order: the dragged item at its target slot.
+    NSMutableArray* order = [_items mutableCopy];
+    [order removeObjectIdenticalTo:_dragItem];
+    [order insertObject:_dragItem atIndex:MIN((NSUInteger)_dragTarget, order.count)];
+    items = order;
+  }
+  CGFloat n = items.count;
   CGFloat width = NSWidth(self.bounds);
   CGFloat height = NSHeight(self.bounds);
   // Emojis at the comfortable gap; the gap shrinks to the minimum first, and
@@ -948,12 +1241,13 @@ CATransform3D MediaScale(CGFloat scale, CGFloat size) {
     CGFloat emojiPitch = kEmojiTarget + emojiGap;
     CGFloat emojiTotal = n * emojiPitch - emojiGap;
     CGFloat x = round((width - emojiTotal) / 2);
-    for (XNSpaceItemView* item in _items) {
+    for (XNSpaceItemView* item in items) {
       item.dotMode = NO;
       item.frame = NSMakeRect(round(x), round((height - kEmojiTarget) / 2),
                               kEmojiTarget, kEmojiTarget);
       x += emojiPitch;
     }
+    [self xn_placeDraggedItem];
     return;
   }
   // Dots: 10pt gap when it fits, shrinking to 4pt for many spaces.
@@ -961,13 +1255,25 @@ CATransform3D MediaScale(CGFloat scale, CGFloat size) {
                       : kDotGap;
   CGFloat total = n * kDot + (n - 1) * gap;
   CGFloat x = (width - total) / 2 - gap / 2;
-  for (XNSpaceItemView* item in _items) {
+  for (XNSpaceItemView* item in items) {
     item.dotMode = YES;
     item.frame = NSMakeRect(round(x), round((height - kEmojiTarget) / 2),
                             kDot + gap, kEmojiTarget);
     x += kDot + gap;
   }
+  [self xn_placeDraggedItem];
 }
+
+// The dragged item sits under the pointer, whatever slot it will land in.
+- (void)xn_placeDraggedItem {
+  if (!_dragItem) {
+    return;
+  }
+  NSRect f = _dragItem.frame;
+  f.origin.x = round(MAX(0, MIN(_dragX - NSWidth(f) / 2, NSWidth(self.bounds) - NSWidth(f))));
+  _dragItem.frame = f;
+}
+
 
 @end
 
@@ -1696,14 +2002,43 @@ enum XNListKind {
 }
 @end
 
-// Never selects, never takes focus; Xenon draws its own highlight.
+@interface XNSidebarView (XNKeyboard)
+- (void)xn_keyboardFocusChanged:(BOOL)focused;
+- (BOOL)xn_handleKeyDown:(NSEvent*)event;
+- (BOOL)xn_mayTakeKeyboardFocus;
+@end
+
+// Never selects; Xenon draws its own highlight. The interactive list takes
+// the keyboard focus (Tab into it, the Focus Sidebar shortcut) and hands
+// the keys to the sidebar, which moves a focus ring.
 @interface XNTabTable : NSTableView
+@property(nonatomic, weak, nullable) XNSidebarView* keyboardSidebar;
 @end
 @implementation XNTabTable
 - (void)mouseDown:(NSEvent*)event {
 }
 - (BOOL)acceptsFirstResponder {
-  return NO;
+  return _keyboardSidebar != nil;
+}
+- (BOOL)becomeFirstResponder {
+  // Not the window's automatic first responder: only on request or Tab.
+  if (![_keyboardSidebar xn_mayTakeKeyboardFocus]) return NO;
+  BOOL ok = [super becomeFirstResponder];
+  if (ok) [_keyboardSidebar xn_keyboardFocusChanged:YES];
+  return ok;
+}
+- (BOOL)resignFirstResponder {
+  BOOL ok = [super resignFirstResponder];
+  if (ok) [_keyboardSidebar xn_keyboardFocusChanged:NO];
+  return ok;
+}
+- (void)keyDown:(NSEvent*)event {
+  if (![_keyboardSidebar xn_handleKeyDown:event]) {
+    [self.nextResponder keyDown:event];
+  }
+}
+- (NSAccessibilityRole)accessibilityRole {
+  return NSAccessibilityTableRole;
 }
 - (BOOL)isOpaque {
   return NO;
@@ -1760,6 +2095,7 @@ enum XNListKind {
 - (BOOL)xn_pinAnimationAllowed;
 - (void)xn_setUpTabRow:(XNSidebarTabRow*)row;
 - (void)xn_applyDragStateToRow:(XNSidebarTabRow*)row;
+- (void)xn_applyKeyFocusToRow:(XNSidebarTabRow*)row;
 - (XNBoxView*)makeNewTabRow;
 @end
 
@@ -1940,6 +2276,10 @@ CATransform3D PinCentredScale(NSRect bounds, CGFloat scale) {
     _items = [NSMutableArray array];
 
     _table = [[XNTabTable alloc] init];
+    if (interactive) {
+      _table.keyboardSidebar = sidebar;
+      _table.accessibilityLabel = @"Tabs";
+    }
     _table.headerView = nil;
     _table.style = NSTableViewStylePlain;
     _table.backgroundColor = NSColor.clearColor;
@@ -2368,7 +2708,10 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
       } else {
         [v configureWithTab:item.tab active:active];
       }
-      if (_interactive) [_sidebar xn_applyDragStateToRow:v];
+      if (_interactive) {
+        [_sidebar xn_applyDragStateToRow:v];
+        [_sidebar xn_applyKeyFocusToRow:v];
+      }
       return v;
     }
     case XNListKindSeparator: {
@@ -2414,6 +2757,9 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   XNFavoritesEmptyView* _favoritesEmpty;  // Placeholder when there are none.
   XNTabList* _list;
   XNTabList* _neighbourList;
+  XNTab* _kbFocus;  // Keyboard focus ring target (valid while |_kbActive|).
+  BOOL _kbActive;
+  BOOL _kbRequested;
   BOOL _animateNextListUpdate;
   BOOL _hoverRefreshQueued;
   BOOL _hoverReloadQueued;
@@ -2964,6 +3310,15 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   _switcher = [[XNSpaceSwitcherView alloc] init];
   _switcher.translatesAutoresizingMaskIntoConstraints = NO;
   __weak XNSidebarView* weakSelf = self;
+  _switcher.onMove = ^(NSInteger from, NSInteger to) {
+    XNSidebarView* strongSelf = weakSelf;
+    if (!strongSelf) return;
+    id<XNBrowserModelProtocol> m = strongSelf.model;
+    NSArray<XNSpace*>* spaces = m.spaces;
+    if (from >= 0 && from < (NSInteger)spaces.count) {
+      [m moveSpace:spaces[from] toIndex:to];
+    }
+  };
   _switcher.onSelect = ^(NSInteger index) {
     [weakSelf animateToSpaceAtIndex:index];
   };
@@ -3100,6 +3455,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   [_list updateWithSpace:space selectedFavorite:selectedFavorite animated:animate];
 
   [(XNSpaceHeaderView*)_spaceHeader configureForSpace:space];
+  [self xn_syncKeyFocus];
 
   [_switcher setSpaces:model.spaces selectedIndex:model.currentSpaceIndex];
   // Private windows have one space: no switcher, no "+" (new space).
@@ -4859,6 +5215,13 @@ struct XNDropGap {
   add(@"Close Other Tabs", ^{
     [model closeOtherTabsExceptIndex:index];
   });
+  // Below = later in the list: only unpinned tabs go (pinned rows are above
+  // the unpinned ones, favorites are not in the list).
+  __weak XNSidebarView* weakSelf = self;
+  add(@"Close Tabs Below", ^{
+    [weakSelf xn_closeTabsBelowIndex:index];
+  });
+  menu.itemArray.lastObject.enabled = [self xn_hasClosableTabsBelowIndex:index];
   return menu;
 }
 
@@ -4927,6 +5290,19 @@ struct XNDropGap {
     [menu addItem:item];
   }
   [menu addItem:NSMenuItem.separatorItem];
+  NSMenuItem* moveLeft = [[NSMenuItem alloc] initWithTitle:@"Move Space Left"
+                                                    action:@selector(moveSpaceLeft:)
+                                             keyEquivalent:@""];
+  moveLeft.target = self;
+  moveLeft.enabled = [_model canMoveSpace:_model.currentSpace by:-1];
+  [menu addItem:moveLeft];
+  NSMenuItem* moveRight = [[NSMenuItem alloc] initWithTitle:@"Move Space Right"
+                                                     action:@selector(moveSpaceRight:)
+                                              keyEquivalent:@""];
+  moveRight.target = self;
+  moveRight.enabled = [_model canMoveSpace:_model.currentSpace by:1];
+  [menu addItem:moveRight];
+  [menu addItem:NSMenuItem.separatorItem];
   NSMenuItem* add = [[NSMenuItem alloc] initWithTitle:@"New Space…"
                                                action:@selector(newSpace:)
                                         keyEquivalent:@""];
@@ -4940,6 +5316,41 @@ struct XNDropGap {
   [menu addItem:del];
   menu.autoenablesItems = NO;
   return menu;
+}
+
+- (BOOL)xn_hasClosableTabsBelowIndex:(NSInteger)index {
+  NSArray<XNTab*>* tabs = _model.currentSpace.tabs;
+  for (NSInteger i = index + 1; i < (NSInteger)tabs.count; ++i) {
+    if (!tabs[i].pinned) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+// Closes every unpinned tab after |index| (last first, so indexes hold).
+- (void)xn_closeTabsBelowIndex:(NSInteger)index {
+  for (NSInteger i = (NSInteger)_model.currentSpace.tabs.count - 1; i > index; --i) {
+    if (i < (NSInteger)_model.currentSpace.tabs.count && !_model.currentSpace.tabs[i].pinned) {
+      [_model closeTabAtIndex:i];
+    }
+  }
+}
+
+- (void)moveSpaceLeft:(id)sender {
+  [self xn_moveCurrentSpaceBy:-1];
+}
+
+- (void)moveSpaceRight:(id)sender {
+  [self xn_moveCurrentSpaceBy:1];
+}
+
+- (void)xn_moveCurrentSpaceBy:(NSInteger)delta {
+  XNSpace* space = _model.currentSpace;
+  if (![_model canMoveSpace:space by:delta]) {
+    return;
+  }
+  [_model moveSpace:space toIndex:_model.currentSpaceIndex + delta];
 }
 
 - (void)deleteSpace:(id)sender {
@@ -4965,6 +5376,196 @@ struct XNDropGap {
   }
   [_model addSpaceNamed:[NSString stringWithFormat:@"Space %lu",
                                                    _model.spaces.count + 1]];
+}
+
+#pragma mark Keyboard navigation
+
+- (NSView*)keyboardTarget {
+  return _list.table;
+}
+
+- (XNTab*)keyboardFocusedTab {
+  return _kbActive ? _kbFocus : nil;
+}
+
+- (BOOL)showsKeyboardFocusRingForTab:(XNTab*)tab {
+  if (tab.isFavorite) {
+    return [_tiles objectForKey:tab].keyFocused;
+  }
+  return [_list visibleRowForTab:tab].keyFocused;
+}
+
+// Focusable tabs in order: favorites, then the visible rows (pinned, then
+// unpinned; a collapsed pinned section is not in the list).
+- (NSArray<XNTab*>*)xn_keyboardTabs {
+  NSMutableArray* tabs = [NSMutableArray arrayWithArray:_model.favorites];
+  for (XNListItem* item in _list.items) {
+    if (item.tab && (item.kind == XNListKindTab || item.kind == XNListKindPinnedTab)) {
+      [tabs addObject:item.tab];
+    }
+  }
+  return tabs;
+}
+
+// 0 favorites, 1 pinned, 2 tabs.
+- (NSInteger)xn_sectionOfTab:(XNTab*)tab {
+  return tab.isFavorite ? 0 : (tab.pinned ? 1 : 2);
+}
+
+- (void)focusKeyboard {
+  if (!self.window || self.hidden) {
+    return;
+  }
+  _kbRequested = YES;
+  [self.window makeFirstResponder:_list.table];
+  _kbRequested = NO;
+}
+
+- (BOOL)xn_mayTakeKeyboardFocus {
+  NSEvent* e = NSApp.currentEvent;
+  return _kbRequested || (e.type == NSEventTypeKeyDown && e.keyCode == 48);
+}
+
+- (void)xn_keyboardFocusChanged:(BOOL)focused {
+  _kbActive = focused;
+  if (focused) {
+    XNTab* start = _model.selectedFavorite ?: _model.activeTab;
+    NSArray<XNTab*>* tabs = [self xn_keyboardTabs];
+    _kbFocus = [tabs containsObject:start] ? start : tabs.firstObject;
+  }
+  [self xn_syncKeyFocus];
+}
+
+- (void)xn_applyKeyFocusToRow:(XNSidebarTabRow*)row {
+  row.keyFocused = _kbActive && row.tab && row.tab == _kbFocus;
+}
+
+// Puts the ring on the focused tab's row / tile (and nowhere else); repairs
+// the focus when its tab went away.
+- (void)xn_syncKeyFocus {
+  if (_kbActive) {
+    NSArray<XNTab*>* tabs = [self xn_keyboardTabs];
+    if (![tabs containsObject:_kbFocus]) {
+      XNTab* active = _model.selectedFavorite ?: _model.activeTab;
+      _kbFocus = [tabs containsObject:active] ? active : tabs.firstObject;
+    }
+  }
+  for (XNTab* key in [[_tiles keyEnumerator] allObjects]) {
+    [_tiles objectForKey:key].keyFocused = _kbActive && key == _kbFocus;
+  }
+  for (XNSidebarTabRow* row in [_list visibleTabRows]) {
+    [self xn_applyKeyFocusToRow:row];
+  }
+}
+
+- (void)xn_moveKeyFocusTo:(XNTab*)tab {
+  if (!tab) {
+    return;
+  }
+  _kbFocus = tab;
+  NSInteger row = tab.isFavorite ? -1 : [_list rowForTab:tab];
+  if (row >= 0) {
+    [_list.table scrollRowToVisible:row];
+  }
+  [self xn_syncKeyFocus];
+}
+
+- (void)xn_activateKeyFocus {
+  XNTab* tab = _kbFocus;
+  if (!tab) {
+    return;
+  }
+  if (tab.isFavorite) {
+    [_model selectFavorite:tab];
+    return;
+  }
+  NSUInteger index = [_model.currentSpace.tabs indexOfObjectIdenticalTo:tab];
+  if (index != NSNotFound) {
+    [_model selectTabAtIndex:(NSInteger)index];
+  }
+}
+
+- (BOOL)closeKeyboardFocusedTab {
+  XNTab* tab = _kbActive ? _kbFocus : nil;
+  if (!tab || tab.isFavorite) {
+    return NO;
+  }
+  NSUInteger index = [_model.currentSpace.tabs indexOfObjectIdenticalTo:tab];
+  if (index == NSNotFound) {
+    return NO;
+  }
+  // The ring moves to the next row (else the previous one) first.
+  NSArray<XNTab*>* tabs = [self xn_keyboardTabs];
+  NSUInteger at = [tabs indexOfObjectIdenticalTo:tab];
+  XNTab* next = at + 1 < tabs.count ? tabs[at + 1] : (at > 0 ? tabs[at - 1] : nil);
+  [_model closeTabAtIndex:(NSInteger)index];
+  if (self.flushModelChanges) {
+    self.flushModelChanges();
+  }
+  // Closing the active tab may hand the first responder to the page.
+  if (self.window.firstResponder != _list.table) {
+    [self focusKeyboard];
+  }
+  [self xn_moveKeyFocusTo:next];
+  return YES;
+}
+
+- (BOOL)xn_handleKeyDown:(NSEvent*)event {
+  const NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask &
+                                    (NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                                     NSEventModifierFlagOption | NSEventModifierFlagShift);
+  const BOOL shift = mods == NSEventModifierFlagShift;
+  NSArray<XNTab*>* tabs = [self xn_keyboardTabs];
+  NSUInteger at = _kbFocus ? [tabs indexOfObjectIdenticalTo:_kbFocus] : NSNotFound;
+  switch (event.keyCode) {
+    case 126:  // Up.
+    case 125: {  // Down.
+      if (mods) return NO;
+      if (!tabs.count) return YES;
+      NSInteger delta = event.keyCode == 126 ? -1 : 1;
+      NSInteger to = at == NSNotFound ? 0 : (NSInteger)at + delta;
+      to = MAX(0, MIN(to, (NSInteger)tabs.count - 1));
+      [self xn_moveKeyFocusTo:tabs[to]];
+      return YES;
+    }
+    case 36:
+    case 76:  // Return / Enter.
+      if (mods) return NO;
+      [self xn_activateKeyFocus];
+      return YES;
+    case 51:
+    case 117:  // Delete / forward delete.
+      if (mods) return NO;
+      [self closeKeyboardFocusedTab];
+      return YES;
+    case 53:  // Esc: give the focus back.
+      if (mods) return NO;
+      [self.window makeFirstResponder:nil];
+      return YES;
+    case 48: {  // Tab / Shift-Tab: next / previous section.
+      if (mods && !shift) return NO;
+      NSInteger section = at == NSNotFound ? -1 : [self xn_sectionOfTab:tabs[at]];
+      NSInteger step = shift ? -1 : 1;
+      for (NSInteger s = section + step; s >= 0 && s <= 2; s += step) {
+        for (XNTab* t in tabs) {
+          if ([self xn_sectionOfTab:t] == s) {
+            // Backwards: the section's first row, like forwards.
+            [self xn_moveKeyFocusTo:t];
+            return YES;
+          }
+        }
+      }
+      // No section left that way: leave the sidebar.
+      if (shift) {
+        [self.window selectPreviousKeyView:nil];
+      } else {
+        [self.window selectNextKeyView:nil];
+      }
+      return YES;
+    }
+    default:
+      return NO;
+  }
 }
 
 - (void)xn_runBlock:(NSMenuItem*)item {

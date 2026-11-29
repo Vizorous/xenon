@@ -14,12 +14,15 @@
 #include <vector>
 
 #include "base/base64.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/json/json_reader.h"
+#include "base/logging.h"
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
+#include "base/strings/stringprintf.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/supports_user_data.h"
 #include "base/task/sequenced_task_runner.h"
@@ -57,10 +60,52 @@ NSString* NS(const std::string* s) {
   return s ? base::SysUTF8ToNSString(*s) : nil;
 }
 
+// An unparsable `Xenon State` is copied to `Xenon State.corrupt-<timestamp>`
+// before the next save overwrites it (at most kMaxCorruptBackups are kept, the
+// newest). Runs on the state's own sequence, so it is done before any write.
+constexpr size_t kMaxCorruptBackups = 3;
+constexpr base::FilePath::CharType kCorruptPrefix[] =
+    FILE_PATH_LITERAL("Xenon State.corrupt-");
+
+void KeepCorruptStateFile(const base::FilePath& path) {
+  const base::Time::Exploded t = [] {
+    base::Time::Exploded e;
+    base::Time::Now().UTCExplode(&e);
+    return e;
+  }();
+  const std::string stamp = base::StringPrintf(
+      "%04d%02d%02d-%02d%02d%02d-%03d", t.year, t.month, t.day_of_month,
+      t.hour, t.minute, t.second, t.millisecond);
+  const base::FilePath dir = path.DirName();
+  const base::FilePath backup =
+      dir.Append(std::string(base::FilePath(kCorruptPrefix).AsUTF8Unsafe()) + stamp);
+  if (!base::CopyFile(path, backup)) {
+    LOG(WARNING) << "Xenon: could not back up the unreadable state file " << path;
+    return;
+  }
+  LOG(WARNING) << "Xenon: " << path.BaseName()
+               << " is unreadable; kept a copy as " << backup.BaseName();
+  // Newest three only (the time stamp sorts by age).
+  std::vector<base::FilePath> backups;
+  base::FileEnumerator files(dir, false, base::FileEnumerator::FILES,
+                             std::string(base::FilePath(kCorruptPrefix).AsUTF8Unsafe()) + "*");
+  for (base::FilePath f = files.Next(); !f.empty(); f = files.Next()) {
+    backups.push_back(f);
+  }
+  std::sort(backups.begin(), backups.end());
+  while (backups.size() > kMaxCorruptBackups) {
+    base::DeleteFile(backups.front());
+    backups.erase(backups.begin());
+  }
+}
+
 std::string ReadStateFile(const base::FilePath& path) {
   std::string data;
   if (!base::ReadFileToString(path, &data)) {
     return std::string();
+  }
+  if (!data.empty() && !base::JSONReader::ReadDict(data, base::JSON_PARSE_RFC)) {
+    KeepCorruptStateFile(path);
   }
   return data;
 }
@@ -112,6 +157,19 @@ void WriteSeedState(const base::FilePath& dir, const std::string& json) {
   if (!base::PathExists(file)) {
     base::WriteFile(file, json);
   }
+}
+
+// A moved Space's seed (see -writeSeedOfSpace:...): true when the directory
+// now holds a state file of its own and it is ours.
+bool WriteNewSeedState(const base::FilePath& dir, const std::string& json) {
+  if (!base::CreateDirectory(dir)) {
+    return false;
+  }
+  const base::FilePath file = dir.Append(kStateFileName);
+  if (base::PathExists(file)) {
+    return false;  // Never someone else's state.
+  }
+  return base::WriteFile(file, json);
 }
 
 XNProfileStateLoadHook g_load_hook = nil;
@@ -253,6 +311,11 @@ const char kStateUserDataKey[] = "XenonProfileState";
   NSMutableArray<XNStoredSpace*>* _migratedSpaces;
   // Set while -loadSerializedForTesting: applies data: never split.
   BOOL _noSplit;
+  // Registry ids of the Spaces this profile backs (xn_space_registry.h).
+  NSArray<NSNumber*>* _boundSpaceIDs;
+  // The spaces carry registry ids already: the file was marked "bound", or
+  // the state was bound in this run (see -rebind).
+  BOOL _bound;
 }
 
 + (void)setLoadHook:(XNProfileStateLoadHook)hook {
@@ -340,54 +403,159 @@ const char kStateUserDataKey[] = "XenonProfileState";
   }
 }
 
+- (NSInteger)boundSpaceID {
+  return _boundSpaceIDs.count ? _boundSpaceIDs.firstObject.integerValue : 0;
+}
+
 - (void)setBoundSpaceID:(NSInteger)boundSpaceID {
-  _boundSpaceID = boundSpaceID;
-  if (boundSpaceID > 0) {
+  self.boundSpaceIDs = boundSpaceID > 0 ? @[ @(boundSpaceID) ] : @[];
+}
+
+- (NSArray<NSNumber*>*)boundSpaceIDs {
+  return _boundSpaceIDs ?: @[];
+}
+
+- (void)setBoundSpaceIDs:(NSArray<NSNumber*>*)ids {
+  NSMutableArray<NSNumber*>* clean = [NSMutableArray array];
+  for (NSNumber* n in ids) {
+    if (n.integerValue > 0 && ![clean containsObject:n]) {
+      [clean addObject:@(n.integerValue)];
+    }
+  }
+  _boundSpaceIDs = [clean copy];
+  if (_boundSpaceIDs.count) {
     [self rebind];
   }
 }
 
-// The state's (first) space becomes |_boundSpaceID|, with everything that
-// belonged to it. Records of a space the state does not know (or none) are
-// the bound space's too: a profile backs one space.
+// Makes the state's spaces the registry's Spaces of this profile
+// (|_boundSpaceIDs|, see the header), moving or dropping every record with
+// its space.
 - (void)rebind {
-  XNStoredSpace* only = _spaces.firstObject;
-  if (!only || _boundSpaceID <= 0) {
+  NSArray<NSNumber*>* ids = _boundSpaceIDs;
+  if (!ids.count || !_spaces.count) {
     return;
   }
-  const NSInteger from = only.identifier;
-  const NSInteger to = _boundSpaceID;
-  BOOL changed = from != to;
-  auto mine = ^BOOL(NSInteger spaceID) {
-    return spaceID == from || ![self spaceWithID:spaceID];
+  const NSInteger primary = ids.firstObject.integerValue;
+  NSMutableArray<XNStoredSpace*>* strays = [NSMutableArray array];
+  NSMutableSet<NSNumber*>* present = [NSMutableSet set];
+  for (XNStoredSpace* space in _spaces) {
+    if ([ids containsObject:@(space.identifier)]) {
+      [present addObject:@(space.identifier)];
+    } else {
+      [strays addObject:space];
+    }
+  }
+  NSMutableArray<NSNumber*>* missing = [NSMutableArray array];
+  for (NSNumber* sid in ids) {
+    if (![present containsObject:sid]) {
+      [missing addObject:sid];
+    }
+  }
+  // Old space id -> new space id; dropped space ids.
+  NSMutableDictionary<NSNumber*, NSNumber*>* remap = [NSMutableDictionary dictionary];
+  NSMutableSet<NSNumber*>* dropped = [NSMutableSet set];
+  NSMutableDictionary<NSNumber*, XNStoredSpace*>* renamed = [NSMutableDictionary dictionary];
+  if (_bound && present.count) {
+    // Removed from this profile while it was not loaded (or just now).
+    for (XNStoredSpace* stray in strays) {
+      [dropped addObject:@(stray.identifier)];
+    }
+  } else {
+    for (NSUInteger i = 0; i < strays.count; ++i) {
+      if (i < missing.count) {
+        remap[@(strays[i].identifier)] = missing[i];
+        renamed[missing[i]] = strays[i];
+      } else {
+        remap[@(strays[i].identifier)] = @(primary);
+      }
+    }
+  }
+  // Where a record of space |sid| goes: -1 = dropped.
+  NSInteger (^target)(NSInteger) = ^NSInteger(NSInteger sid) {
+    if ([dropped containsObject:@(sid)]) {
+      return -1;
+    }
+    if (NSNumber* to = remap[@(sid)]) {
+      return to.integerValue;
+    }
+    return [ids containsObject:@(sid)] ? sid : primary;
   };
-  for (NSArray<XNStoredItem*>* list in @[ _favorites, _tabs ]) {
-    for (XNStoredItem* item in list) {
-      if (item.spaceID != to && mine(item.spaceID)) {
+  BOOL changed = NO;
+  if (dropped.count && !_removedItemIDs) {
+    _removedItemIDs = [NSMutableSet set];
+  }
+  for (NSMutableArray<XNStoredItem*>* list in @[ _favorites, _tabs ]) {
+    for (XNStoredItem* item in [list copy]) {
+      const NSInteger to = target(item.spaceID);
+      if (to < 0) {
+        [_removedItemIDs addObject:item.identifier];
+        [list removeObjectIdenticalTo:item];
+        changed = YES;
+      } else if (to != item.spaceID) {
         item.spaceID = to;
         changed = YES;
       }
     }
   }
-  for (XNStoredFolder* folder in _folders) {
-    if (folder.spaceID && folder.spaceID != to && mine(folder.spaceID)) {
+  for (XNStoredFolder* folder in [_folders copy]) {
+    if (!folder.spaceID) {
+      continue;  // The favorites area.
+    }
+    const NSInteger to = target(folder.spaceID);
+    if (to < 0) {
+      [_folders removeObjectIdenticalTo:folder];
+      changed = YES;
+    } else if (to != folder.spaceID) {
       folder.spaceID = to;
       changed = YES;
     }
   }
-  for (XNStoredArchivedTab* tab in _archive) {
-    if (tab.spaceID && tab.spaceID != to && mine(tab.spaceID)) {
+  for (XNStoredArchivedTab* tab in [_archive copy]) {
+    if (!tab.spaceID) {
+      continue;  // Unknown space: kept.
+    }
+    const NSInteger to = target(tab.spaceID);
+    if (to < 0) {
+      [_archive removeObjectIdenticalTo:tab];
+      changed = YES;
+    } else if (to != tab.spaceID) {
       tab.spaceID = to;
       changed = YES;
     }
   }
-  only.identifier = to;
-  if (_currentSpaceID == from || ![self spaceWithID:_currentSpaceID]) {
-    _currentSpaceID = to;
+  // The spaces, in registry order.
+  NSMutableArray<XNStoredSpace*>* spaces = [NSMutableArray array];
+  for (NSNumber* sid in ids) {
+    XNStoredSpace* space = [self spaceWithID:sid.integerValue];
+    if (![present containsObject:sid]) {
+      space = renamed[sid];
+      if (!space) {
+        space = [[XNStoredSpace alloc] init];
+        space.name = @"Space";
+        space.emoji = @"✨";
+      }
+      space.identifier = sid.integerValue;
+      changed = YES;
+    }
+    [spaces addObject:space];
   }
-  _nextSpaceID = std::max(_nextSpaceID, to);
+  if (![spaces isEqualToArray:_spaces]) {
+    changed = YES;
+  }
+  [_spaces setArray:spaces];
+  const NSInteger current = target(_currentSpaceID);
+  _currentSpaceID = current > 0 && [self spaceWithID:current] ? current : primary;
+  for (NSNumber* sid in ids) {
+    _nextSpaceID = std::max(_nextSpaceID, sid.integerValue);
+  }
+  _bound = YES;
   if (changed && _loaded) {
-    [self setNeedsSave];
+    if (dropped.count) {
+      [self changed];  // Windows of the profile close the dropped pages.
+    } else {
+      [self setNeedsSave];
+    }
   }
 }
 
@@ -452,6 +620,48 @@ const char kStateUserDataKey[] = "XenonProfileState";
   [_spaces removeObjectsInRange:NSMakeRange(1, _spaces.count - 1)];
   _currentSpaceID = _spaces.firstObject.identifier;
   [self setNeedsSave];  // Queued after the backup and the seeds.
+}
+
+- (void)writeSeedOfSpace:(NSInteger)spaceID
+            toProfileDir:(NSString*)dir
+              completion:(void (^)(BOOL written))completion {
+  void (^done)(BOOL) = [completion copy];
+  XNStoredSpace* space = [self spaceWithID:spaceID];
+  if (!_persistent || !_loaded || !space || !dir.length || !_holder || !_holder->runner()) {
+    done(NO);
+    return;
+  }
+  XNProfileState* seed = [[XNProfileState alloc] initPersistent:NO];
+  [seed->_spaces setArray:@[ space ]];
+  seed->_currentSpaceID = spaceID;
+  seed->_nextSpaceID = spaceID;
+  for (XNStoredItem* item in _favorites) {
+    if (item.spaceID == spaceID) {
+      [seed->_favorites addObject:item];
+    }
+  }
+  for (XNStoredItem* item in _tabs) {
+    if (item.spaceID == spaceID) {
+      [seed->_tabs addObject:item];
+    }
+  }
+  for (XNStoredFolder* folder in _folders) {
+    if (folder.spaceID == spaceID) {
+      [seed->_folders addObject:folder];
+    }
+  }
+  for (XNStoredArchivedTab* tab in _archive) {
+    if (tab.spaceID == spaceID) {
+      [seed->_archive addObject:tab];
+    }
+  }
+  const base::FilePath target =
+      _holder->path().DirName().DirName().Append(base::FilePath::FromUTF8Unsafe(Str(dir)));
+  _holder->runner()->PostTaskAndReplyWithResult(
+      FROM_HERE, base::BindOnce(&WriteNewSeedState, target, [seed serialized]),
+      base::BindOnce(^(bool written) {
+        done(written);
+      }));
 }
 
 - (NSArray<XNStoredSpace*>*)spaces {
@@ -597,7 +807,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
   [_archive removeAllObjects];
   [_migratedSpaces removeAllObjects];
   [self addDefaultSpace];
-  if (_boundSpaceID > 0) {
+  if (_boundSpaceIDs.count) {
     [self rebind];
   }
   [self changed];
@@ -654,6 +864,9 @@ const char kStateUserDataKey[] = "XenonProfileState";
     spaces.Append(xenon::SpaceToDict(space));
   }
   root.Set("spaces", std::move(spaces));
+  if (_bound && _persistent) {
+    root.Set("bound", true);  // Registry ids: never split (see the header).
+  }
   if (_migratedSpaces.count) {
     base::ListValue migrated;
     for (XNStoredSpace* space in _migratedSpaces) {
@@ -787,8 +1000,10 @@ const char kStateUserDataKey[] = "XenonProfileState";
         maxID = std::max(maxID, space.identifier);
       }
     }
+    const BOOL fileBound = root->FindBool("bound").value_or(false);
     if (spaces.count) {
       [_spaces setArray:spaces];
+      _bound = fileBound;
       _nextSpaceID = std::max<NSInteger>(
           maxID, root->FindInt("next_space_id").value_or(0));
       NSInteger current = root->FindInt("current_space_id").value_or(0);
@@ -881,10 +1096,16 @@ const char kStateUserDataKey[] = "XenonProfileState";
       [kept addObject:item];
     }
     for (XNStoredItem* item in _tabs) {
-      // Opened before the file was read: this profile's own space (the first
-      // one: any other is split off below).
-      item.spaceID = _persistent && !_noSplit ? _spaces.firstObject.identifier
-                                              : _currentSpaceID;
+      // Opened before the file was read: the Space whose window opened it
+      // (bound already), else this profile's own space (the first one: any
+      // other is split off below).
+      if (_persistent && !_noSplit) {
+        if (![_boundSpaceIDs containsObject:@(item.spaceID)]) {
+          item.spaceID = _spaces.firstObject.identifier;
+        }
+      } else {
+        item.spaceID = _currentSpaceID;
+      }
     }
     [kept addObjectsFromArray:_tabs];
     [_tabs setArray:kept];
@@ -919,14 +1140,14 @@ const char kStateUserDataKey[] = "XenonProfileState";
     if (version < 3) {
       [self setNeedsSave];  // Rewrite as version 3.
     }
-    if (_persistent && !_noSplit && _spaces.count > 1) {
+    if (_persistent && !_noSplit && !fileBound && _spaces.count > 1) {
       [self splitExtraSpaces];
     }
   }
   if (_persistent && g_load_hook && !_noSplit) {
     g_load_hook(self);
   }
-  if (_boundSpaceID > 0 && !_noSplit) {
+  if (_boundSpaceIDs.count && !_noSplit) {
     [self rebind];
   }
   [NSNotificationCenter.defaultCenter
@@ -953,6 +1174,10 @@ void PrepareProfileState(Profile* profile) {
   if (profile) {
     [XNProfileState stateForProfile:profile];
   }
+}
+
+std::string ReadStateFileForTesting(const base::FilePath& path) {
+  return ReadStateFile(path);
 }
 
 std::string NewItemID() {

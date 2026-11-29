@@ -611,3 +611,175 @@ Helium selftest `persist-1`: `CheckNoOnboarding()` at the start and after the ne
 - Thresholds (DEV / REL) from BENCHMARKS.md with headroom (cold window 2614 ms -> 3500 ms limit; RSS 345 MB at 1 tab -> 450 MB for 1 Space). REL numbers are targets until the first release-build run; adjust with a note here.
 - Video: rolling 20 s `screencapture -v -V` chunks of the display region, last two kept on failure only. Unverified until the first real run, as are `-R` with negative coordinates, swipe-as-scroll-phases and the selectors marked UNVERIFIED in `scenarios.sh`.
 - Dry run verified: driver compiles, selfcheck PASS, display found at -1920,-1080 1920x1080, refusals (exit 4 outside, exit 7 without XN_FULLMODE), fixtures served, 26/26 scenarios planned, 0 real input lines, no browser launched. Real full mode not run.
+
+
+# Merged phases F, R (review fixes), T part 2, G (gaps) (2026-11-29)
+
+## Phase F: shared profiles across Spaces (2026-11-28)
+
+Several Spaces can share one Chromium profile: same cookies, logins, history, passwords and extensions; each Space keeps its own tabs, pins, folders, favorites and archived tabs.
+
+### Host: one Browser per Space, several Browsers per profile
+- Options: (a) one Browser per profile holding several Spaces' tab sets (the hidden tab strip filtered per Space, the host swapping the visible set); (b) one Browser per Space, two Spaces of a profile = two Browsers of the same Profile.
+- Picked (b). It is Chromium's ordinary multi-window case (Cmd+N gives the same), so cookies and storage are shared by construction and tabs are separate by construction (each Browser has its own TabStripModel). The shared-window host already keys members by Space id; nothing in the swap, proxy, frame-wait or crossfade code knows profiles. (a) would have turned a Space switch inside one profile into a tab-strip operation with a different visual path (no member swap), broken the "only the shown member is visible / active" invariants the selftests assert, and mixed two Spaces' WebContents in one strip (find, permission prompts, extensions and commands resolve the Browser from the WebContents). Cost of (b): one more Browser (about 30 MB in the browser process plus the New Tab page) per extra Space, the same as a Space with its own profile.
+- What did change in the host: a member's Space is known when the host creates it (`+[XNWindowHost spaceIDForNewBrowser:]`); the model no longer derives its Space from its profile. A Browser Chromium makes by itself (startup, Cmd+N, a link for a profile, a tab dragged out) takes the Space of its first tab's item when that is one of the profile's Spaces, else the profile's most recently shown Space.
+
+### Model / data
+- Registry (`xenon.spaces`): several Spaces may name one `profile`; new optional `"recent"` (Space ids, most recently shown first, updated when the host shows a Space). APIs: Spaces / ids / count per profile, profile of a Space, most recent Space of a profile (`spaceForProfileDir:` now means that), `addSpaceNamed:emoji:profileDir:`, `removeSpacesOfProfileDir:`, `moveSpaceToNewProfile:`.
+- Profile state (`Xenon State`): holds one space record per registry Space of the profile (`boundSpaceIDs`), every record carries its Space id (already the case). The registry binds every loaded state on every change. A bound file is marked `"bound": true` and is never split by the pre-spaces migration. Binding rules: listed spaces stay; an unbound state (in-memory default, a 1:1 file, a pre-spaces file after its split) gives its first unknown space the first missing id (the old 1:1 binding) and merges any other unknown space into the first Space (never drops data); a bound state with at least one listed space drops an unlisted space with its records (it was deleted or moved while the profile was not loaded). Assumption: if local state was lost and the registry re-registers a profile, none of the file's spaces is listed, so nothing is dropped (unbound path).
+- Each window adopts only its own Space's unowned tab items; "the profile's last window keeps its tabs on close" became "the Space's last window"; the archive menu lists the Space's own archived tabs; the state's `currentSpaceID` is no longer written by Space windows (the start Space is the registry's most recent one).
+- Migration: 1:1 data (one Space per directory, no `"recent"`, no `"bound"`) reads unchanged; the first write adds `"bound"`. Downgrade risk: a 1:1 build would split a bound file with two spaces into a new profile (no loss: the split keeps its records, cookies stay).
+
+### UI
+- Profiles pane: rows say "N Spaces". Add Profile: "First Space" = a new Space (default) or an existing Space moved into the new profile; only a Space whose profile has another Space can move (a profile never loses its last Space that way; others are disabled with a tooltip). Remove Profile: the confirmation names its Spaces ("its 2 Spaces (“Work” and “Mail”) removed with their tabs") and removes all of them at once; never the last profile, even with several Spaces.
+- New Space: a "Profile" popup (every profile with its count, then "New Profile"), default the current Space's profile, with a one-line note on what sharing means. Note: this changes the default of the New Space sheet from "new profile" to "the current Space's profile", as the task asked; the model call `addSpaceNamed:emoji:` (command bar, Add Profile) still makes a new profile.
+- Delete Space: a Space whose profile backs other Spaces says the profile's cookies and logins stay ("…stay with the profile “Work”, which “Mail” will keep using"); only the profile's last Space gets the erase copy and deletes the directory.
+- Customize Space: the profile is shown read-only ("Profile 💼 Work", "Shared with “Mail”. A Space keeps its profile; for another profile, make a New Space in it.").
+
+### Decision: no "move Space to another profile" in Customize Space
+- Moving a Space between existing profiles would leave its sign-ins and cookies behind and merge its records into a live state of another profile (two windows' item ownership, removed-item bookkeeping) while both profiles are loaded. Not safe enough for a settings toggle; read-only with the explanation above.
+- The one move that is offered (Add Profile with an existing Space) goes to a NEW profile through the proven seed path of the pre-spaces split: the Space's records are written as the new directory's `Xenon State` (never overwriting one), then the registry points the Space at it, the old state drops the records (bound rebind), the host closes the old member and makes one of the new profile, and the window returns to the Space when it is ready. Cookies, logins and history stay with the old profile; the sheet says so.
+
+### Pathfinder
+- A route names a profile; it opens in that profile's most recently shown Space of the window (registry `"recent"`). Settings pages opened for a profile do the same.
+
+### Tests
+- Standalone `TestSharedProfiles` (mock model + Cocoa): 1:1 data reads unchanged, New Space profile popup and layout, counts, shared cookie jar both ways, separate tabs, MRU Space for profile-only targets, Customize read-only row, Delete Space copy and that deleting a shared Space keeps the jar, pane "3 Spaces", Add with a moved Space (popup enabling, note, result, cookies stay), refusing to move a profile's only Space, Remove listing both Spaces and removing them, never the last profile. `TestProfilesPane` remove copy updated.
+- Helium `sharedprofiles` / `sharedprofiles-2` (written, not yet run: needs the rebuild): two Spaces in Default share cookies (set in each, seen in the other), tabs stay per Space (rows and state items), switches checked with `CheckSwitchFrames` (shared-frames' in-process sampler: never blank or doubled, incoming page ready), counts, state bound and marked, Pathfinder Auto route to a 2-Space profile opens in Docs then in Work after Work was shown, move Notes to a new profile (tab kept, Work's cookie not copied, old state dropped its records), removing a profile removes both its Spaces and schedules its directory, deleting one shared Space keeps the profile; after restart: Spaces and profiles back, Mail (shown at quit) reopens, Home is another Browser of the same profile, state read whole (not split), tabs per Space, shared cookies survived, moved Space in its own profile.
+# Review-fix decisions (R)
+- F1: Cmd+D / menu path (bookmarkPage:) is add-only. Model toggle API kept (tests, no other caller).
+- F2/F3/F4/F5/F6/F7/F8/F9/F10 fixed as in MERGE.md.
+- F3/F4: browser-wide local-state prefs (-1 = never chosen); a profile adopts them when it gets its first Xenon window. Not applied to profiles that never get a window (no need).
+- F5: Option-only combos are no longer valid bindings (existing stored ones are not migrated; menu items still show them).
+- F7: Reset still resets only the current Space's archive time; dialog reworded instead of looping all profiles. Writes now go to the original profile (private window overlay no longer drops them).
+- F9: after pause, 1.5 s later "paused by user" is cleared if the session still reports playing.
+- F11: ui/views hunks NOT guarded: ui/ cannot depend on chrome/ buildflags (layering); hook is a no-op while resolver is null. Branding stays unguarded by design.
+- F12: left as is, deliberate I2 decision (docs/xenon-decisions.md).
+- No selftests added for F3/F4/F6-Chromium side (cannot compile Chromium objects during the rebuild); standalone coverage for F1, F5, F6, F8, F10.
+# Phase T part 2 (quiet-mode coverage): decisions
+
+Copy these into `docs/xenon-decisions.md` under "Phase T part 2" at merge time.
+
+## Structure
+
+- New Helium phases live in `chromium/xn_selftest_day.inc`, textually included inside
+  xn_selftest.mm's anonymous namespace (not a separate .mm + header): every helper they
+  need (Check, WaitFor, Env, MakeEnv, ResetXenon, OpenPage, SwitchToSpace, ...) is
+  file-local there, and exporting them would touch hundreds of lines and collide with the
+  parallel Phase F edits. Same for the standalone tests (`standalone/xn_ui_tests_day.inc`).
+  Touched existing lines: MERGE.md.
+- Phase names follow docs/xenon-test-suite.md 2.2: `perf`, `soak`, `nav`, `tabs-extra`,
+  `pagefeat`, `downloads`, `datasafety-*`; `a11y`, `visual-a11y`, `golden` are standalone
+  tests (`TestDayBrowserAccessibility`, `TestDayAccessibilityDisplay`,
+  `TestDaySettingsGoldens`; `--only=TestDay` runs all three). Extra names for areas the
+  doc did not name: `spaces-extra`, `window-extra`, `settings-persist-1/2`.
+- Restart pairs (`settings-persist`, `datasafety-kill`, `datasafety-purge`) share the
+  first phase's throw-away profile, like `persist-1/2`; phase 2 checks a marker file the
+  first phase wrote and fails clearly if phase 1 did not run.
+
+## Not duplicated (already covered)
+
+Archive after N hours with a fake clock (`archive`: lastActiveDate + `--archive-after`),
+Recently Archived (`archive`, `shortcuts`), cookie isolation between Spaces of different
+profiles (`spaces-1/2`, so no separate `cookies` phase), migration of legacy-spaces-state.json
+(`spaces-migrate/-2`), find (`find`), zoom (`settings` menu checks), permission prompts
+(`permissions`, `prompts`), toolbar back / forward / reload (`full`), popup windows
+(`full`), minimise in the shared window (`shared`), Settings entry points opening one
+window (`settings`), settings a11y + keyboard loop (`TestSettingsAccessibility`),
+light / dark (`appearance`, `TestAppearanceSwitch`), "Helium" text (`text`).
+
+## Choices
+
+- Crashed tab: the default `tabs-extra` kills the renderer with `chrome://kill` (typed
+  navigation). Same sad-tab path (`WebContents::IsCrashed`), but no crash dump: the real
+  `chrome://crash` may make macOS write a "Xenon Helper (Renderer)" report, which the
+  shared end-of-run "no new crash reports" check would count. `chrome://crash` is the
+  opt-in phase `tabs-crash`.
+- Offline / error page: `http://127.0.0.1:1/` (connection refused), no
+  `--host-resolver-rules` needed. HTTPS warning: the runner makes a 2-day self-signed
+  cert with openssl and `xn_day_server.py` serves TLS on 8800; skipped (Note) when
+  openssl fails. Interstitial asserted as committed `PAGE_TYPE_ERROR` +
+  `XNSecurityStateDangerous` (no new GN dep on security_interstitials).
+- Downloads pause / resume through Chromium's `DownloadItem` (found by the model item's
+  GUID); the model (`XNDownloadItem.paused`) must follow. The Xenon UI has no pause
+  button (no gap logged: not in the plan).
+- Spaces: switch by shortcut sends Ctrl+1 to the controller's key path
+  (`interceptEvent:` then `performKeyEquivalent:`); by menu sends Spaces > Next Space's
+  action to the window's controller (the test app is never key, so a nil-targeted send
+  could reach no window).
+- Kill during save: the phase itself sends SIGKILL right after 40 flushed state writes
+  (ImportantFileWriter writes on a background sequence, so the kill lands during or
+  between writes); phase 2 requires valid JSON and the tabs saved before the burst.
+- Corrupt state: the runner writes truncated JSON + 512 random bytes into
+  `Default/Xenon State`.
+- Perf: thresholds read from `testdata/fullmode/thresholds.env` (DEV / REL by app path,
+  `--xenon-perf-thresholds`, `--xenon-perf-column`), falling back to the doc's DEV
+  numbers. Startup = process start -> first Xenon window attached (where the self-test
+  starts). Tab open = `addNewTabWithURL` -> local page loaded (`TAB_OPEN_COMMIT_MS`).
+  Space switch frames: a 120 Hz main-thread timer during 9 switches between 3 Spaces;
+  the self-test forces Reduce Motion, so this measures the swap, not the slide (the
+  full-mode `--xenon-perf-log` measures the animation). Memory: browser = own RSS,
+  total = physical footprint of the browser and its child processes (libproc).
+  Results: `docs/xenon-verify/perf-<date>.md` and `perf-history.tsv`, written by
+  `testdata/xn_perf_report.py` from `XENON-PERF key value limit unit` lines.
+- Soak: opt-in only, `XN_SOAK_MIN` (default `SOAK_MIN`=30); browser RSS once a minute,
+  growth / slope after `SOAK_WARMUP_MIN`, extra windows, crash reports.
+- Goldens: Settings panes only (mock model, deterministic). Tolerance 40/255 per channel,
+  1.5 % pixels, mask on the window buttons (docs/xenon-verify/golden/README.md). A missing
+  golden is created and logged; `XN_UPDATE_GOLDEN=1` re-approves. The 12 goldens were made
+  on "Testing Display" (2x); a different scale fails with a size message. Phase F changes
+  the Profiles pane: re-approve its two goldens after the merge if intended.
+- Reduce Motion / Transparency / Increase Contrast: in-process swizzle of the
+  `NSWorkspace accessibilityDisplayShould*` getters plus the change notification; the
+  system settings are never touched. Measured: AppKit's glass in the sidebar does react
+  to both (about 97 % of sidebar pixels change, 0.00 % noise), so those checks pass.
+- `--xenon-perf-log` / `--xenon-test-state` live in `chromium/xn_test_hooks.mm`, started
+  from `MaybeStartSelfTest()` (called when the first Xenon window attaches) so no new
+  Chromium hook is needed. Perf log is JSON lines (orchestrator's spec), which needs the
+  parser change in full mode's `sc_perf_space_frames` noted in MERGE.md. The state file
+  is diffed and only rewritten when its content changes.
+
+## Known gaps (quarantined as GAP, not FAIL; `--xenon-selftest-strict-gaps` /
+`XN_STRICT_GAPS=1` turns them into failures)
+
+1. Sidebar tab table (`XNTabTable`, an NSTableView) has no accessibility label.
+2. A sidebar row is not one VoiceOver element (title, favicon, close are read separately).
+3. No keyboard navigation of the sidebar list (table refuses first responder; Ctrl+Tab and
+   Cmd+1...9 work and are checked).
+4. No way to reorder Spaces (no UI, no model API).
+5. Sidebar tab menu has no "Close Tabs Below / to the Right" (Chromium's command works
+   and its result in the sidebar is checked).
+6. A corrupt `Xenon State` is dropped and overwritten at the next save; no backup copy.
+
+## Not done (left for later)
+
+`extensions` (install / enable / disable / remove per profile), `bg-seed-1/2` (I9 seed
+stable across restart and resize; standalone `TestProceduralBackgrounds` covers the
+generator), copy / paste and text selection, print preview / save page beyond `prompts`,
+links from other apps (`application:openURLs:`). Helium phases are compile-checked only;
+they run for the first time after the rebuild, so expect a first round of fixes there.
+# Phase G (product gaps from the quiet-mode suite): decisions
+
+Copy into `docs/xenon-decisions.md` under "Phase G" at merge time.
+
+## Accessibility
+- A sidebar row is ONE accessibility element (`isAccessibilityElement` YES, `accessibilityChildren` empty): role Row (it lives in a table named "Tabs", role Table), label = tab title, help = URL, value = "selected, pinned, playing audio | muted" (only what applies; muted replaces audible), `accessibilitySelected` = active. Actions: press = select, delete = close, custom actions "Close Tab", "Mute / Unmute Tab" (when the tab shows the mute control), "Pause / Play Media" (when it shows playback). Favorite tiles: one Button element with the title (or home title), value "selected".
+- Only the interactive table is named "Tabs" and takes focus; the swipe neighbour page's table does not.
+
+## Keyboard navigation
+- The tab table (`XNTabTable`) accepts first responder only when interactive. Becoming first responder rings the selected favorite / active tab; keys go to `XNSidebarView -xn_handleKeyDown:`. No selection API is used (Xenon draws its own highlight): the focus is the sidebar's `_kbFocus` tab plus a 2pt `keyboardFocusIndicatorColor` ring subview (`XNFocusRingView`, never hit-tested).
+- Keys (no modifiers): Up / Down move through favorites, then pinned, then unpinned rows (linear, stop at the ends; collapsed pinned rows are skipped because they are not in the list); Return / Enter selects (the ring stays); Delete / Forward Delete close the focused tab and move the ring to the next row (else the previous); Esc gives focus up (`makeFirstResponder:nil`); Tab / Shift-Tab jump to the first row of the next / previous non-empty section (favorites, pinned, tabs), past the last section they hand over with `selectNextKeyView:` / `selectPreviousKeyView:`. Delete on a favorite does nothing (a favorite is not closed).
+- Cmd+W: `-closeTab:` first asks the sidebar: when it has keyboard focus on a tab that is NOT the active one it closes that tab; otherwise the normal Close Tab (so the last-tab / window-close logic stays in one place).
+- Shortcut: `sidebar.focus` "Focus Sidebar", default ⌃⌘T, action `focusSidebar:`. Taken: ⌃⌘S (Toggle Sidebar), ⌃⌘N, ⌃⌘F, ⌃⌘←/→, ⌃1...9; ⌃⌘T is not a system or Chromium shortcut (checked against the registry and the read-only list: a standalone test asserts no other default uses it). The command shows a hidden docked sidebar first (`toggleSidebar:`), then focuses; in content-fullscreen it does nothing. No View-menu item (no Chromium hook for it); it works through the shortcut registry and Settings > Shortcuts like every command.
+
+## Reorder Spaces
+- API: protocol `-canMoveSpace:by:` / `-moveSpace:toIndex:` (index clamped, current Space stays current, no-op in private windows). Chromium: `XNSpaceRegistry -moveSpace:toIndex:` reorders `_spaces` and calls `-changed` (saves `xenon.spaces` in its order, posts the notification; windows rebuild from it; the model's state signature already contains the Space ids in order). "Go to Space n" / Next / Previous read `model.spaces`, so they follow at once.
+- UI: switcher drag (4pt threshold like tab drags; the dragged emoji follows the pointer, the others open a gap at the slot found from the item centres at drag start; a drop moves it; a drag never switches Space, a click still does); Space menu "Move Space Left" / "Move Space Right" (acts on the current Space, disabled at the ends); Settings > Appearance: chevron up / down per Space row. Spaces menu in the menu bar: no change.
+
+## Close Tabs Below
+- Named "Close Tabs Below" (vertical list; Chromium's "to the Right" would be wrong). Closes every later UNPINNED tab of the Space (last first), never pinned tabs or favorites; from a pinned tab it closes all unpinned tabs. Disabled when no unpinned tab is below. Appended after "Close Other Tabs".
+
+## Corrupt Xenon State
+- On the state file's own sequence (before any write can replace it): an existing, non-empty file that is not a JSON dict is copied to `Xenon State.corrupt-<UTC yyyymmdd-hhmmss-mmm>`; the newest three are kept (names sort by age); a WARNING is logged with the file name. Empty / missing files are not "corrupt". The original is left alone (the next save replaces it atomically).
+- Focus is on request only (focusKeyboard / Tab key): the window's automatic first-responder pick must not ring the sidebar at launch.
+

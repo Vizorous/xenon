@@ -10,6 +10,8 @@
 #include "base/callback_list.h"
 #include "base/containers/flat_map.h"
 #include "base/functional/bind.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
 #include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "content/public/browser/media_session.h"
@@ -75,6 +77,18 @@ class TabMediaWatcher
     paused_by_user_ = true;
     session->Suspend(content::MediaSession::SuspendType::kUI);
     Notify();
+    // A session that refuses the suspend never reports "paused": do not keep
+    // showing "play" over media that still plays.
+    verify_timer_.Start(FROM_HERE, base::Seconds(1.5),
+                        base::BindOnce(&TabMediaWatcher::VerifyPaused,
+                                       base::Unretained(this)));
+  }
+
+  void VerifyPaused() {
+    if (paused_by_user_ && playing_) {
+      paused_by_user_ = false;
+      Notify();
+    }
   }
 
   // content::WebContentsObserver:
@@ -184,6 +198,7 @@ class TabMediaWatcher
 
   bool playing_ = false;
   bool paused_by_user_ = false;
+  base::OneShotTimer verify_timer_;
   base::CallbackListSubscription audible_subscription_;
   mojo::Receiver<media_session::mojom::MediaSessionObserver> receiver_{this};
 

@@ -3,8 +3,8 @@
 //
 // Settings > Profiles for the Chromium model (XNBrowserModelProtocol's
 // profiles API). A profile is a Chromium profile directory; the Space
-// registry (xn_space_registry.h) knows which Spaces it backs (phase 1: one)
-// and its display name / emoji. Per-profile settings are read from and
+// registry (xn_space_registry.h) knows which Spaces it backs (one or more:
+// shared profiles) and its display name / emoji. Per-profile settings are read from and
 // written to THAT profile's prefs, never the key window's: the profile is
 // loaded first when it is not (as Pathfinder's profile switch does), and a
 // failure is reported to the pane as an inline error.
@@ -180,6 +180,9 @@ void WhenTemplateURLsLoaded(const base::FilePath& path,
     return self;
   }
   NSArray<XNStoredSpace*>* doomed = [registry spacesForProfileDir:profileID];
+  if (doomed.count >= registry.spaces.count) {
+    return self;  // Never every Space.
+  }
   BOOL ownGoes = NO;
   for (XNStoredSpace* space in doomed) {
     ownGoes |= space.identifier == self.ownSpaceID;
@@ -204,12 +207,75 @@ void WhenTemplateURLsLoaded(const base::FilePath& path,
       }
     }
   }
-  for (XNStoredSpace* space in doomed) {
-    if (registry.spaces.count > 1) {
-      [registry removeSpace:space.identifier];
+  // Every Space of the profile at once (one change: windows leave and close
+  // them), then the profile directory is deleted.
+  [registry removeSpacesOfProfileDir:profileID];
+  return next;
+}
+
+- (BOOL)canMoveSpaceToNewProfile:(XNSpace*)space {
+  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+  return !self.privateWindow && self.ownSpaceID && registry && space &&
+         [registry canMoveSpaceToNewProfile:space.identifier];
+}
+
+// The Space moves to a new profile directory (the registry writes its
+// records as the new profile's seed state, then points the Space at it; the
+// window host replaces the Space's Browser with one of the new profile).
+- (void)addProfileNamed:(NSString*)name
+                  emoji:(NSString*)emoji
+            movingSpace:(XNSpace*)space
+             completion:(void (^)(XNProfileInfo*))completion {
+  void (^done)(XNProfileInfo*) = [completion copy];
+  if (!done) {
+    done = ^(XNProfileInfo*) {
+    };
+  }
+  if (!space) {
+    done([self addProfileNamed:name emoji:emoji]);
+    return;
+  }
+  if (![self canMoveSpaceToNewProfile:space]) {
+    done(nil);
+    return;
+  }
+  NSString* trimmed =
+      [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  if (!trimmed.length) {
+    trimmed = @"Profile";
+  }
+  NSString* glyph = [emoji copy];
+  __weak XNChromiumBrowserModel* weakSelf = self;
+  [XNSpaceRegistry.shared
+      moveSpaceToNewProfile:space.identifier
+                 completion:^(NSString* dir) {
+                   XNChromiumBrowserModel* me = weakSelf;
+                   if (!dir || !me) {
+                     done(nil);
+                     return;
+                   }
+                   [XNSpaceRegistry.shared setDisplayName:trimmed
+                                                    emoji:glyph
+                                            forProfileDir:dir];
+                   XNProfileInfo* added = nil;
+                   for (XNProfileInfo* info in me.profiles) {
+                     if ([info.identifier isEqualToString:dir]) {
+                       added = info;
+                     }
+                   }
+                   done(added);
+                 }];
+}
+
+- (NSInteger)mostRecentSpaceIndexForProfile:(NSString*)profileID {
+  XNStoredSpace* space = [XNSpaceRegistry.shared spaceForProfileDir:profileID];
+  NSArray<XNSpace*>* spaces = self.spaces;
+  for (NSUInteger i = 0; space && i < spaces.count; ++i) {
+    if (spaces[i].identifier == space.identifier) {
+      return (NSInteger)i;
     }
   }
-  return next;
+  return -1;
 }
 
 - (void)renameProfile:(NSString*)profileID to:(NSString*)name {
@@ -323,8 +389,8 @@ void WhenTemplateURLsLoaded(const base::FilePath& path,
                  }];
 }
 
-// The page opens in the profile's Space's own Browser (a member of this
-// window), and the window switches to that Space. A profile with no member
+// The page opens in the profile's most recently shown Space's own Browser (a
+// member of this window), and the window switches to that Space. A profile with no member
 // here (another window, a private window) uses Chromium's own lookup.
 - (void)openSettingsPage:(NSString*)subpage forProfile:(NSString*)profileID {
   XNSpaceRegistry* registry = XNSpaceRegistry.shared;

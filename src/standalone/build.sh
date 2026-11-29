@@ -53,7 +53,7 @@ CFLAGS=(
 OBJS=()
 for src in "${SOURCES[@]}"; do
   obj="$OUT/obj/$(basename "${src%.*}").o"
-  if [[ ! -f "$obj" || "$src" -nt "$obj" || -n "$(find "$XENON" -name '*.h' -newer "$obj" -print -quit)" ]]; then
+  if [[ ! -f "$obj" || "$src" -nt "$obj" || -n "$(find "$XENON" \( -name '*.h' -o -name '*.inc' \) -newer "$obj" -print -quit)" ]]; then
     echo "  CXX $(basename "$src")"
     xcrun clang++ "${CFLAGS[@]}" -c "$src" -o "$obj"
   fi

@@ -17,7 +17,10 @@
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "chrome/browser/browser_process.h"
+#include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/profiles/profile.h"
+#include "components/prefs/pref_service.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_commands.h"
@@ -25,6 +28,7 @@
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/fullscreen_util_mac.h"
@@ -289,6 +293,10 @@ void InstallAppearanceHandler() {
   }
   installed = true;
   XNSetAppearanceChangeHandler(^(XNAppearanceChoice choice) {
+    if (g_browser_process && g_browser_process->local_state()) {
+      g_browser_process->local_state()->SetInteger(
+          xenon::xprefs::kAppearanceChoice, static_cast<int>(choice));
+    }
     for (XenonWindow* window : XenonWindow::All()) {
       Profile* profile = window->browser()->GetProfile();
       if (ThemeService* theme =
@@ -303,7 +311,34 @@ void InstallAppearanceHandler() {
 void SyncAppearanceFromProfile(Profile* profile) {
   if (ThemeService* theme =
           ThemeServiceFactory::GetForProfile(profile->GetOriginalProfile())) {
+    // The browser-wide choice wins over a profile that never saw it (a new
+    // Space): the profile adopts it instead of resetting Xenon to System.
+    PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+    const int chosen = local ? local->GetInteger(xenon::xprefs::kAppearanceChoice) : -1;
+    if (chosen >= 0) {
+      const BrowserColorScheme want = SchemeFor(static_cast<XNAppearanceChoice>(chosen));
+      if (theme->GetBrowserColorScheme() != want) {
+        theme->SetBrowserColorScheme(want);
+      }
+    }
     XNApplyAppearanceFromHost(ChoiceFor(theme->GetBrowserColorScheme()));
+  }
+}
+
+// "On startup" is browser-wide too (local state): a profile that gets its first
+// Xenon window after the choice was made adopts it.
+void ApplyStartupChoiceToProfile(Profile* profile) {
+  PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  profile = profile ? profile->GetOriginalProfile() : nullptr;
+  const int chosen = local ? local->GetInteger(xenon::xprefs::kStartupChoice) : -1;
+  if (chosen < 0 || !profile || profile->IsSystemProfile() || profile->IsGuestSession() ||
+      SessionStartupPref::TypeIsManaged(profile->GetPrefs())) {
+    return;
+  }
+  const SessionStartupPref::Type want =
+      chosen == 1 ? SessionStartupPref::LAST : SessionStartupPref::DEFAULT;
+  if (SessionStartupPref::GetStartupPref(profile).type != want) {
+    SessionStartupPref::SetStartupPref(profile, SessionStartupPref(want));
   }
 }
 
@@ -389,6 +424,7 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
     XNShortcutApplyToMenu(NSApp.mainMenu);
   }
   SyncAppearanceFromProfile(browser->GetProfile());
+  ApplyStartupChoiceToProfile(browser->GetProfile());
   model_ = [[XNChromiumBrowserModel alloc] initWithBrowser:browser
                                              browserView:browser_view];
   controller_ = [[XNBrowserWindowController alloc] initWithModel:model_
@@ -420,6 +456,17 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
 }
 
 XenonWindow::~XenonWindow() {
+  // Settings edits this window's model: retarget it to a live one (or close).
+  if (XNSettingsWindowController* settings = XNSettingsWindowController.existingSharedController) {
+    XenonWindow* other = nullptr;
+    for (XenonWindow* xw : All()) {
+      if (xw != this && xw->model() && !xw->model().privateWindow) {
+        other = xw;
+        break;
+      }
+    }
+    [settings modelWillGo:model_ replacement:other ? other->model() : nil];
+  }
   Detach();
   auto it = Registry().find(browser_);
   if (it != Registry().end() && it->second == this) {

@@ -45,6 +45,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSArray<NSSlider*>* spaceIntensitySliders;
 @property(nonatomic, readonly) NSArray<NSButton*>* spaceShuffleButtons;
 @property(nonatomic, readonly, nullable) NSButton* addSpaceButton;
+// Reorder (one per Space row, in order): move the Space up / down the list.
+@property(nonatomic, readonly) NSArray<NSButton*>* spaceMoveUpButtons;
+@property(nonatomic, readonly) NSArray<NSButton*>* spaceMoveDownButtons;
 @end
 
 // Profiles (xn_settings_profiles.mm): the list of profiles ("Your
@@ -54,6 +57,9 @@ NS_ASSUME_NONNULL_BEGIN
 // chrome://settings pages in its Space. Everything here is per profile and
 // written to the selected profile (loaded first when needed); a failure shows
 // in |errorLabel|.
+// The Remove Profile confirmation text: what is erased and which Spaces go.
+NSString* XNRemoveProfileText(XNProfileInfo* profile);
+
 @interface XNProfilesPane : XNSettingsPaneBase
 @property(nonatomic, readonly, nullable) NSTableView* profileTable;
 // The profiles the list shows (the model's, refreshed on every change).
@@ -83,8 +89,17 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly, nullable) NSAlert* activeAlert;
 @property(nonatomic, readonly, nullable) NSTextField* sheetNameField;
 @property(nonatomic, readonly, nullable) NSTextField* sheetEmojiField;
+// Add sheet: "First Space" popup (item 0 "New Space", then every Space; a
+// Space that is the only one of its profile is disabled) and its note.
+@property(nonatomic, readonly, nullable) NSPopUpButton* sheetSpacePopup;
+@property(nonatomic, readonly, nullable) NSTextField* sheetSpaceNote;
 // The confirmed actions (the sheets call these; tests too).
 - (void)addProfileNamed:(NSString*)name emoji:(nullable NSString*)emoji;
+// The same with an existing Space moved into the new profile (nil: a new
+// Space). The list reloads when the model answers (Chromium: once moved).
+- (void)addProfileNamed:(NSString*)name
+                  emoji:(nullable NSString*)emoji
+            movingSpace:(nullable XNSpace*)space;
 - (void)removeSelectedProfile;
 - (void)renameSelectedProfileTo:(NSString*)name;
 // Tests: replaces the folder panel ("Choose…"); returns a path or nil.

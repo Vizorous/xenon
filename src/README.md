@@ -530,12 +530,19 @@ scale in and out, instant with Reduce Motion. Tests: standalone
 
 ### Spaces are profiles
 
-Every Space is its own Chromium profile (own cookies, storage, logins,
-history, passwords, extensions): Spaces never share a cookie jar. The Space
-list is browser-wide (`XNSpaceRegistry`, local state `xenon.spaces`); each
-profile's `Xenon State` holds that Space's tabs / pins / folders / favorites /
-archive. A Browser belongs to one profile, so a Xenon window is a host
-(`XNWindowHost`) with one Browser per Space, all in ONE native window
+Every Space is backed by a Chromium profile (own cookies, storage, logins,
+history, passwords, extensions). Several Spaces may share one profile
+(phase F, shared profiles): they share its cookie jar and keep their own
+tabs; Spaces of different profiles never share a cookie jar. The Space
+list is browser-wide (`XNSpaceRegistry`, local state `xenon.spaces`, one
+profile directory per Space, `"recent"` = most recently shown Spaces); each
+profile's `Xenon State` holds its Spaces' tabs / pins / folders / favorites /
+archive under their registry ids (`boundSpaceIDs`, file marked `"bound"`).
+Anything that names only a profile (Pathfinder routes, Settings pages, a
+window Chromium makes for the profile, the next start) goes to its most
+recently shown Space. A Browser belongs to one profile, so a Xenon window is a host
+(`XNWindowHost`) with one Browser per Space (two Spaces of one profile = two
+Browsers of that Profile; members are keyed by Space id), all in ONE native window
 (`XNHostWindow`, owned by no Browser): each Space's content view and Xenon
 chrome live in it, its own Chromium NSWindow is a never-shown proxy.
 Switching first displays the target Space's live rows in the shown chrome
@@ -544,11 +551,20 @@ incoming page's first frame (no window is ordered). Every Space's Browser
 is created up front (about 80 MB per Space; lazy creation decided against,
 see docs/xenon-decisions.md). Closing a Space's last tab keeps the window on
 that Space with its empty state; a hidden Space's dialogs wait for it. Moving a tab
-to another Space reopens its URL there. New Space = new profile; Delete Space
-= confirm ("cookies ... erased"), then the profile is deleted. A legacy
+to another Space reopens its URL there. New Space = a new profile or an
+existing one (the sheet's Profile popup, default the current Space's); Delete
+Space = confirm, then its records leave the profile's state, and when it was
+the profile's last Space the profile is deleted ("cookies ... erased"). A
+Space never changes profile from Customize Space (read-only row); Settings >
+Profiles > Add can move a Space (whose profile has another Space) into a new
+profile: its tabs / pins / favorites move (seed state), its cookies stay. A legacy
 multi-space `Xenon State` is split into profiles on first read (backup
 `Xenon State.pre-spaces-backup`, cookies not copied). Details and reasoning:
-docs/xenon-decisions.md ("Spaces are profiles"). Selftests: `spaces-1`,
+docs/xenon-decisions.md ("Spaces are profiles", "Phase F"). Selftests:
+`sharedprofiles`, `sharedprofiles-2` (two Spaces in one profile: shared
+cookies, own tabs, flash-free switch, Pathfinder to the most recent Space,
+move to a new profile, remove a profile with its Spaces, restart);
+standalone `TestSharedProfiles`. `spaces-1`,
 `spaces-2` (cookie isolation across a restart), `spaces-migrate`,
 `spaces-migrate-2`, `shared`, `shared-close` (one window: visibility,
 routing, geometry, delete, Cmd+N, close), `shared-fs` (fullscreen without
@@ -841,8 +857,9 @@ the window height follows the pane (timer-driven, top edge and width fixed,
 Reduce Motion: instant). Old section ids still work (`Spaces` is Appearance,
 `Pathfinder` is Links, `Privacy` is Advanced). New panes implement
 `XNSettingsPane` (identifier, title, SF Symbol, view, fittingHeight,
-willShow / didHide). Profiles pane (`xn_settings_profiles.mm`): the profiles (one Space each in
-phase 1; add, rename, remove) and the selected profile's own settings (search
+willShow / didHide). Profiles pane (`xn_settings_profiles.mm`): the profiles ("N Spaces" each;
+add with a new Space or moving an existing one, rename, remove with all its
+Spaces) and the selected profile's own settings (search
 engine and suggestions, archive time, download folder, links to its
 chrome://settings pages, opened in its Space), through the model's profiles
 API (`xn_browser_model.h`; Chromium: `chromium/xn_chromium_profiles.mm`,

@@ -28,6 +28,12 @@ inline constexpr int kArchiveAfterSecondsDefault = 12 * 60 * 60;
 inline constexpr char kSidebarVisible[] = "xenon.browser_sidebar_visible";
 // Hover the left edge of a hidden sidebar to slide it in. Local state too.
 inline constexpr char kSidebarPeek[] = "xenon.browser_sidebar_peek";
+// The chosen colour scheme (XNAppearanceChoice: 0 system, 1 light, 2 dark; -1 = never chosen) and
+// "On startup" (0 new tab, 1 continue; -1 = never chosen). LOCAL STATE: one
+// browser-wide value, applied to every profile that gets a window later, so a
+// new Space never reverts the choice.
+inline constexpr char kAppearanceChoice[] = "xenon.appearance_choice";
+inline constexpr char kStartupChoice[] = "xenon.startup_choice";
 // The old per-profile prefs of the two above. Still registered (profile
 // prefs) so the first Space's value can be migrated to local state; nothing
 // else reads or writes them (the old values stay in the profiles).

@@ -37,6 +37,8 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kShortcuts, std::string());
   registry->RegisterBooleanPref(kSidebarVisible, true);
   registry->RegisterBooleanPref(kSidebarPeek, true);
+  registry->RegisterIntegerPref(kAppearanceChoice, -1);
+  registry->RegisterIntegerPref(kStartupChoice, -1);
 }
 
 bool MigrateSidebarPrefsToLocalState(PrefService* local_state,

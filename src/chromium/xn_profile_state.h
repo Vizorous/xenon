@@ -23,9 +23,16 @@
 // unowned and the next window adopts them); quitting keeps everything.
 //
 // Spaces are profiles (see xn_space_registry.h): a persistent state holds
-// exactly one space, the one its profile backs, bound to the registry's id
-// (|boundSpaceID|). A file written before that (several spaces in one
-// profile) is split when it is read: the first space stays, every other one
+// the spaces its profile backs (one, or several when Spaces share the
+// profile), bound to the registry's ids (|boundSpaceIDs|). Every item,
+// favorite, folder and archived tab carries its space's id, so the windows
+// of the profile (one per Space in a Xenon window) each list their own
+// space's records. A bound file is marked ("bound": true) and is never
+// split; a space it holds that the registry no longer lists for this
+// profile (deleted while the profile was not loaded) is dropped with its
+// records when the state is bound.
+// A file written before that (several spaces in one profile, not marked)
+// is split when it is read: the first space stays, every other one
 // is written as the seed `Xenon State` of a new profile directory (its tab
 // items, pins, folders, favorites and archive; never cookies), listed in
 // |migratedSpaces| until the registry has saved them, and the original file
@@ -46,6 +53,7 @@
 
 #include <string>
 
+#include "base/files/file_path.h"
 #include "base/values.h"
 
 class Profile;
@@ -138,14 +146,36 @@ typedef void (^XNProfileStateLoadHook)(XNProfileState* state);
 @property(nonatomic, readonly) BOOL persistent;
 // The profile directory's base name (nil for an in-memory state).
 @property(nonatomic, readonly, copy, nullable) NSString* profileDir;
-// The registry id of the one space this profile backs. Setting it rewrites
-// the state's space id and every item / favorite / folder / archive record
-// of that space (0 = not bound: private windows).
+// The registry ids of the Spaces this profile backs, in registry order
+// (empty = not bound: private windows). Setting it rebinds the state:
+// - a space whose id is listed stays;
+// - not bound before (the in-memory default, a 1:1 or pre-spaces file): the
+//   first unlisted space takes the first listed id that has no space yet
+//   (with all its records: the 1:1 binding), records of any other unknown
+//   space go to the first listed Space;
+// - bound before (a marked file, or bound in this run) and at least one
+//   space still listed: an unlisted space was removed from this profile, so
+//   it goes with its tabs, favorites, folders and archived tabs (their ids
+//   land in |removedItemIDs|; windows close their pages);
+// - a listed id without a space gets an empty one.
+// The current space falls back to the first listed id.
+@property(nonatomic, copy) NSArray<NSNumber*>* boundSpaceIDs;
+// The first of |boundSpaceIDs| (0 = not bound). Setting it binds that one
+// Space (= @[id]).
 @property(nonatomic) NSInteger boundSpaceID;
 // Spaces split off this profile's file (see the top of this file), with
 // |profileDir| set, until -clearMigratedSpaces (the registry saved them).
 @property(nonatomic, readonly) NSArray<XNStoredSpace*>* migratedSpaces;
 - (void)clearMigratedSpaces;
+// Space |spaceID|'s records (its space, tabs, pins, folders, favorites and
+// archived tabs; never cookies) written as the seed `Xenon State` of profile
+// directory |dir| (next to this profile's; created when missing, an existing
+// state file is never overwritten), then |completion| on the UI thread (NO:
+// not written). This state keeps the records until it is rebound without
+// the space. Moving a Space to a new profile (xn_space_registry.h).
+- (void)writeSeedOfSpace:(NSInteger)spaceID
+            toProfileDir:(NSString*)dir
+              completion:(void (^)(BOOL written))completion;
 
 // Always at least one space.
 @property(nonatomic, readonly) NSArray<XNStoredSpace*>* spaces;
@@ -206,6 +236,11 @@ std::string NewItemID();
 // |profileDir| when set). Nil for a dict without a positive id.
 base::DictValue SpaceToDict(XNStoredSpace* space);
 XNStoredSpace* _Nullable SpaceFromDict(const base::DictValue& dict);
+
+// Test: reads |path| exactly like the profile's own load does. An unparsable
+// file is first copied to `Xenon State.corrupt-<timestamp>` next to it (the
+// newest three are kept) so the next save does not destroy it.
+std::string ReadStateFileForTesting(const base::FilePath& path);
 
 }  // namespace xenon
 

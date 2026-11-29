@@ -124,6 +124,8 @@ extern NSNotificationName const XNSettingsDidResetNotification;
 
 @interface XNSettingsWindowController : NSWindowController
 + (instancetype)sharedController;
+// The shared controller when it was ever made, else nil (never creates it).
++ (nullable instancetype)existingSharedController;
 // The model the window edits (weak), and the Pathfinder store (the shared one
 // by default).
 @property(nonatomic, weak, nullable) id<XNBrowserModelProtocol> model;
@@ -133,6 +135,10 @@ extern NSNotificationName const XNSettingsDidResetNotification;
 - (void)showForModel:(nullable id<XNBrowserModelProtocol>)model
              section:(XNSettingsSection)section
       relativeToWindow:(nullable NSWindow*)parent;
+// |gone|'s window or Space is going away: when the window edits it, it moves to
+// |replacement| (keeping the pane), or closes when there is none.
+- (void)modelWillGo:(id<XNBrowserModelProtocol>)gone
+        replacement:(nullable id<XNBrowserModelProtocol>)replacement;
 @property(nonatomic, readonly) XNSettingsSection currentSection;
 // Where the window remembers its position (top-left corner, set when the
 // person moves it) and its last pane, across opens and restarts: a plist.

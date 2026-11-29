@@ -77,6 +77,11 @@ extern const CGFloat kXNSidebarWidth;  // 248
                                                          NSPoint startInWindow);
 // The "shadow" left in a dragged tab's slot: ~30% opacity, no glass.
 @property(nonatomic) BOOL ghost;
+// Keyboard focus ring (sidebar keyboard navigation): a 2pt accent outline.
+@property(nonatomic) BOOL keyFocused;
+// Accessibility: the row is ONE VoiceOver element: label = tab title, role =
+// row, value = "selected, pinned, playing audio, muted" (what applies),
+// press = select, custom actions = Close Tab (+ Mute / Pause when shown).
 @end
 
 @class XNGlassView;
@@ -121,6 +126,21 @@ extern const CGFloat kXNSidebarWidth;  // 248
 - (void)reloadTabs:(NSArray<XNTab*>*)tabs;
 // Called by the window controller to request a new tab (focuses omnibox).
 @property(nonatomic, copy, nullable) void (^onNewTab)(void);
+// Keyboard navigation. Focusing the sidebar (|-focusKeyboard|, Tab into it,
+// the "Focus Sidebar" shortcut) puts a focus ring on the active tab (or
+// selected favorite). Up / Down move it through favorites, pinned and
+// unpinned tabs; Return selects; Delete / Cmd+W close the focused tab;
+// Tab / Shift-Tab jump between the favorites, pinned and tabs sections;
+// Esc gives the focus back. Nil focus = the sidebar is not keyboard-focused.
+@property(nonatomic, readonly, nullable) XNTab* keyboardFocusedTab;
+- (void)focusKeyboard;
+// Cmd+W while the sidebar has keyboard focus: closes the focused tab (YES), or
+// NO when the focus is on a favorite / not in the sidebar (normal Close Tab).
+- (BOOL)closeKeyboardFocusedTab;
+// Tests: does |tab|'s row or tile show the focus ring?
+- (BOOL)showsKeyboardFocusRingForTab:(XNTab*)tab;
+// Tests: the table view that takes the keyboard focus.
+@property(nonatomic, readonly) NSView* keyboardTarget;
 // Runs the window's pending (coalesced) reload now. The sidebar calls it right
 // after it mutates the model itself and then needs the reloaded rows (drag
 // landing, space swipe commit, pinned collapse).
@@ -239,6 +259,9 @@ extern const CGFloat kXNSidebarWidth;  // 248
 // Right-click menus (tests): a favorite tile / a tab row of the current space.
 - (NSMenu*)contextMenuForFavorite:(XNTab*)favorite;
 - (NSMenu*)contextMenuForTabAtIndex:(NSInteger)index;
+// The Spaces context menu (switcher / header): spaces, Move Space Left / Right,
+// New Space, Delete Space; nil in a private window.
+- (nullable NSMenu*)spaceMenu;
 // The window offers every event here first; YES = consumed (drags, mouse-up
 // and Esc while a tab or favorite drag runs).
 - (BOOL)handleTabDragEvent:(NSEvent*)event;

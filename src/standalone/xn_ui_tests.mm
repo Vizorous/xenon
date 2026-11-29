@@ -1431,10 +1431,10 @@ void TestPinnedHeader(void) {
         @"header click expands again");
 
   NSMenu* menu = [(id)header menuForEvent:MouseEvent(w, NSEventTypeRightMouseDown, CenterInWindow(header))];
-  Check(menu && menu.itemArray.count == model.spaces.count + 3 &&
+  Check(menu && menu.itemArray.count == model.spaces.count + 6 &&  // + Move Left / Right, 2 separators, New, Delete
             [menu.itemArray.lastObject.title isEqualToString:@"Delete Space…"] &&
             menu.itemArray.lastObject.enabled,
-        @"right-click menu lists the spaces + New Space + Delete Space");
+        @"right-click menu lists the spaces + Move Space Left / Right + New Space + Delete Space");
   Dispose(c);
 }
 
@@ -3653,7 +3653,7 @@ void TestCustomizeDismiss(void) {
   CGFloat lowest = 0;
   for (NSView* v in panel.subviews) lowest = MAX(lowest, NSMaxY(v.frame));
   Check(heightNow - lowest <= 20 && heightNow - lowest >= 0,
-        @"no empty button row: the footer space is reclaimed");
+        [NSString stringWithFormat:@"no empty button row: the footer space is reclaimed (%.0f / %.0f)", heightNow, lowest]);
   // Outside click: name, emoji and live edits stay.
   panel.nameField.stringValue = @"Outside";
   [panel.emojiButton selectEmoji:@"🧪"];
@@ -8915,7 +8915,7 @@ void TestProfilesPane() {
   [pane.removeButton performClick:nil];
   alert = pane.activeAlert;
   Check(alert && [alert.messageText isEqualToString:@"Remove “Side Project”?"] &&
-            [alert.informativeText hasPrefix:@"Cookies, logins, history, passwords and extensions of this profile will be erased, and its 1 Space removed."] &&
+            [alert.informativeText isEqualToString:@"Cookies, logins, history, passwords and extensions of this profile will be erased, and its Space “Side Project” removed with its tabs. This cannot be undone."] &&
             alert.buttons.firstObject.hasDestructiveAction,
         @"remove: confirmation sheet says what is erased");
   [wc.window endSheet:alert.window returnCode:NSAlertSecondButtonReturn];
@@ -8966,6 +8966,210 @@ void TestProfilesPane() {
   [wc showForModel:priv section:XNSettingsSectionProfiles relativeToWindow:c.window];
   pane = (XNProfilesPane*)wc.currentPane;
   Check(pane.profileTable == nil && priv.profiles.count == 0, @"private: no profile list");
+  [wc.window orderOut:nil];
+  Dispose(c);
+}
+
+// Phase F: several Spaces share one profile (same cookie jar, own tabs).
+// Mock model and the Cocoa flows: New Space profile choice, counts, MRU
+// Space of a profile, Customize Space's read-only profile row, Delete Space
+// copy, Profiles pane add-with-move and remove-all.
+void TestSharedProfiles() {
+  Note(@"scenario: shared profiles across spaces");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSpace* work = model.spaces[0];
+  XNSpace* personal = model.spaces[1];
+  const NSUInteger workTabs = work.tabs.count;
+  BOOL oneEach = model.profiles.count == 3;
+  for (XNProfileInfo* p in model.profiles) {
+    oneEach &= p.spaceCount == 1 && [p.spaceCountText isEqualToString:@"1 Space"];
+  }
+  Check(oneEach, @"shared: 1:1 data stays valid (three profiles, one Space each)");
+
+  // New Space sheet: a profile popup, the current Space's profile chosen.
+  [model selectSpaceAtIndex:0];
+  Layout(w);
+  [c newSpace:nil];
+  Spin(0.2);
+  XNNewSpaceForm* form = c.spaceCreationForm;
+  NSPopUpButton* popup = form.profilePopup;
+  Check(c.spaceCreationAlert && w.attachedSheet == c.spaceCreationAlert.window && popup &&
+            popup.numberOfItems == 5 && [form.resolvedProfileID isEqualToString:work.profileIdentifier] &&
+            [popup.titleOfSelectedItem containsString:@"Work"] && [popup.titleOfSelectedItem containsString:@"1 Space"] &&
+            [popup.lastItem.title isEqualToString:@"New Profile"] &&
+            [form.profileNote.stringValue containsString:@"Shares this profile's cookies"],
+        @"new space: profile popup, default the current Space's profile");
+  Check(NSMinY(form.nameField.frame) >= NSMaxY(popup.frame) && NSContainsRect(form.bounds, popup.frame) &&
+            NSContainsRect(form.bounds, form.profileNote.frame) && NSContainsRect(form.bounds, form.nameField.frame),
+        @"new space: name row on top, profile row and note below, inside the form");
+  Snapshot(c.spaceCreationAlert.window, @"new-space-profile", nil);
+  [popup selectItemAtIndex:popup.numberOfItems - 1];
+  [popup sendAction:popup.action to:popup.target];
+  Check(form.resolvedProfileID == nil && [form.profileNote.stringValue containsString:@"new profile"],
+        @"new space: New Profile means its own cookies");
+  [popup selectItemAtIndex:0];
+  [popup sendAction:popup.action to:popup.target];
+  form.nameField.stringValue = @"Mail";
+  [w endSheet:c.spaceCreationAlert.window returnCode:NSAlertFirstButtonReturn];
+  Spin(0.3);
+  XNSpace* mail = model.spaces.lastObject;
+  Check(model.spaces.count == 4 && [mail.name isEqualToString:@"Mail"] &&
+            [mail.profileIdentifier isEqualToString:work.profileIdentifier] && model.currentSpace == mail &&
+            c.spaceCreationAlert == nil,
+        @"new space: joins the chosen profile and is shown");
+  XNProfileInfo* workInfo = nil;
+  for (XNProfileInfo* p in model.profiles) {
+    if ([p.identifier isEqualToString:work.profileIdentifier]) workInfo = p;
+  }
+  Check(model.profiles.count == 3 && workInfo.spaceCount == 2 && [workInfo.spaceCountText isEqualToString:@"2 Spaces"] &&
+            [workInfo.spaceNames isEqualToArray:(@[ @"Work", @"Mail" ])],
+        @"counts: the profile backs 2 Spaces, still 3 profiles");
+
+  // Same cookie jar, separate tabs, across switches.
+  [model setCookie:@"sid" value:@"work-login" inSpace:work];
+  Check([[model cookiesForSpace:mail][@"sid"] isEqualToString:@"work-login"] && [model cookiesForSpace:personal][@"sid"] == nil,
+        @"cookies: set in Work, seen in Mail (same profile), not in Personal");
+  Check(work.tabs.count == workTabs && mail.tabs.count == 1 && ![work.tabs containsObject:mail.tabs.firstObject],
+        @"tabs: each Space keeps its own");
+  [model selectSpaceAtIndex:0];
+  [model selectSpaceAtIndex:3];
+  [model setCookie:@"theme" value:@"dark" inSpace:mail];
+  Check(model.currentSpace == mail && work.tabs.count == workTabs && mail.tabs.count == 1 &&
+            [[model cookiesForSpace:work][@"theme"] isEqualToString:@"dark"],
+        @"switching Work <-> Mail keeps tabs apart and cookies shared both ways");
+
+  // The profile's most recently shown Space is where profile-only targets go.
+  Check([model mostRecentSpaceIndexForProfile:work.profileIdentifier] == 3, @"mru: Mail was shown last");
+  [model selectSpaceAtIndex:0];
+  [model selectSpaceAtIndex:1];
+  Check([model mostRecentSpaceIndexForProfile:work.profileIdentifier] == 0 &&
+            [model mostRecentSpaceIndexForProfile:personal.profileIdentifier] == 1 &&
+            [model mostRecentSpaceIndexForProfile:@"no-such-profile"] == -1,
+        @"mru: Work after it was shown; unknown profile -1");
+  [model openSettingsPage:@"passwords" forProfile:work.profileIdentifier];
+  Check(model.currentSpace == work && [model.lastOpenedSettingsProfile isEqualToString:work.profileIdentifier],
+        @"mru: a profile's settings page opens in its most recent Space (Work)");
+  [model selectSpaceAtIndex:3];
+  [model selectSpaceAtIndex:1];
+  [model openSettingsPage:@"privacy" forProfile:work.profileIdentifier];
+  Check(model.currentSpace == mail, @"mru: ... and in Mail once Mail was shown later");
+
+  // Customize Space: the profile is shown, read-only.
+  [model selectSpaceAtIndex:0];
+  Layout(w);
+  [c customizeCurrentSpace];
+  XNCustomizeSpacePanel* panel = c.customizePanel;
+  Check(panel.profileLabel && [panel.profileLabel.stringValue containsString:@"Work"] && !panel.profileLabel.editable &&
+            [panel.profileNoteLabel.stringValue hasPrefix:@"Shared with “Mail”."] &&
+            [panel.profileNoteLabel.stringValue containsString:@"keeps its profile"] &&
+            NSMaxY(panel.profileNoteLabel.frame) <= NSHeight(panel.bounds),
+        @"customize: profile row (read-only) says who shares it");
+  Snapshot(panel.window, @"customize-space-profile", nil);
+  [c closeCustomizePanel];
+  Spin(0.2);
+  [model selectSpaceAtIndex:1];
+  Layout(w);
+  [c customizeCurrentSpace];
+  Check([c.customizePanel.profileNoteLabel.stringValue hasPrefix:@"Used by this Space only."],
+        @"customize: a 1-Space profile says so");
+  [c closeCustomizePanel];
+  Spin(0.2);
+
+  // Delete Space: a shared Space leaves the profile's data to the others.
+  NSString* sharedText = XNDeleteSpaceWarningFor(model, mail);
+  Check([sharedText containsString:@"stay with the profile “Work”"] && [sharedText containsString:@"“Work” will keep using"] &&
+            ![sharedText containsString:@"erased"],
+        @"delete: shared Space copy keeps the profile's cookies");
+  Check([XNDeleteSpaceWarningFor(model, personal) isEqualToString:XNDeleteSpaceWarning],
+        @"delete: a profile's only Space keeps the erase copy");
+  [model deleteSpace:mail];
+  Check(model.spaces.count == 3 && [[model cookiesForSpace:work][@"sid"] isEqualToString:@"work-login"] &&
+            work.tabs.count == workTabs,
+        @"delete: deleting Mail keeps Work's cookies and tabs");
+
+  // Profiles pane: "N Spaces", Add moving an existing Space, Remove all.
+  [model selectSpaceAtIndex:0];
+  [model addSpaceNamed:@"Mail" emoji:@"📮" profile:work.profileIdentifier];
+  mail = model.spaces.lastObject;
+  [model addSpaceNamed:@"Docs" emoji:@"📄" profile:work.profileIdentifier];
+  XNSpace* docs = model.spaces.lastObject;
+  [model selectSpaceAtIndex:0];
+  XNSettingsWindowController* wc = [XNSettingsWindowController sharedController];
+  [wc.window orderOut:nil];
+  wc.animationsEnabled = NO;
+  [wc showForModel:model section:XNSettingsSectionProfiles relativeToWindow:w];
+  XNProfilesPane* pane = (XNProfilesPane*)wc.currentPane;
+  NSTableCellView* cell0 = [pane.profileTable viewAtColumn:0 row:0 makeIfNecessary:YES];
+  BOOL three = NO;
+  for (NSTextField* f in ViewsOfClass(cell0, NSTextField.class)) three |= [f.stringValue isEqualToString:@"3 Spaces"];
+  Check(pane.shownProfiles.count == 3 && [pane.shownProfiles[0].spaceCountText isEqualToString:@"3 Spaces"] && three &&
+            [cell0.accessibilityLabel containsString:@"3 Spaces"],
+        @"pane: the shared profile's row says \"3 Spaces\"");
+  [pane.addButton performClick:nil];
+  NSAlert* alert = pane.activeAlert;
+  NSPopUpButton* sp = pane.sheetSpacePopup;
+  const NSUInteger docsIndex = [model.spaces indexOfObjectIdenticalTo:docs];
+  Check(alert && sp && sp.numberOfItems == (NSInteger)(1 + model.spaces.count) &&
+            [sp.titleOfSelectedItem isEqualToString:@"New Space"] && [pane.sheetSpaceNote.stringValue containsString:@"new, empty Space"],
+        @"add: First Space popup, New Space by default");
+  Check([sp itemAtIndex:1].enabled && ![sp itemAtIndex:2].enabled && ![sp itemAtIndex:3].enabled &&
+            [sp itemAtIndex:(NSInteger)docsIndex + 1].enabled,
+        @"add: only Spaces whose profile has another Space can move");
+  [sp selectItemAtIndex:2];
+  [sp sendAction:sp.action to:sp.target];
+  Check(sp.indexOfSelectedItem == 0, @"add: a disabled choice falls back to New Space");
+  [sp selectItemAtIndex:(NSInteger)docsIndex + 1];
+  [sp sendAction:sp.action to:sp.target];
+  Check([pane.sheetSpaceNote.stringValue containsString:@"“Docs” moves"] &&
+            [pane.sheetSpaceNote.stringValue containsString:@"stay with its old profile"],
+        @"add: the note says what moves and what stays");
+  Snapshot(alert.window, @"add-profile-move-space", nil);
+  pane.sheetNameField.stringValue = @"Writing";
+  pane.sheetEmojiField.stringValue = @"✍️";
+  const NSUInteger docsTabs = docs.tabs.count;
+  [wc.window endSheet:alert.window returnCode:NSAlertFirstButtonReturn];
+  Spin(0.2);
+  XNProfileInfo* writing = pane.shownProfiles.lastObject;
+  Check(pane.shownProfiles.count == 4 && [writing.name isEqualToString:@"Writing"] && writing.spaceCount == 1 &&
+            [writing.spaceNames.firstObject isEqualToString:@"Docs"] && [pane.selectedProfileID isEqualToString:writing.identifier] &&
+            [pane.shownProfiles[0].spaceCountText isEqualToString:@"2 Spaces"] && model.spaces.count == 5 &&
+            docs.tabs.count == docsTabs && [docs.profileIdentifier isEqualToString:writing.identifier],
+        @"add: Docs moved into the new profile with its tabs; Work now 2 Spaces");
+  Check([model cookiesForSpace:docs].count == 0 && [[model cookiesForSpace:mail][@"sid"] isEqualToString:@"work-login"],
+        @"add: the moved Space's cookies stay with its old profile");
+  Check(![model canMoveSpaceToNewProfile:docs] && ![model canMoveSpaceToNewProfile:personal] &&
+            [model canMoveSpaceToNewProfile:mail],
+        @"add: a profile never loses its last Space by a move");
+  __block XNProfileInfo* refused = (XNProfileInfo*)@"unset";
+  [model addProfileNamed:@"X" emoji:nil movingSpace:personal completion:^(XNProfileInfo* p) { refused = p; }];
+  Check(refused == nil && model.profiles.count == 4, @"add: moving a profile's only Space is refused");
+
+  [pane selectProfileWithID:work.profileIdentifier];
+  [pane.removeButton performClick:nil];
+  alert = pane.activeAlert;
+  Check(alert && [alert.messageText isEqualToString:@"Remove “Work”?"] &&
+            [alert.informativeText containsString:@"and its 2 Spaces (“Work” and “Mail”) removed with their tabs. This cannot be undone."],
+        @"remove: the confirmation names both Spaces");
+  [wc.window endSheet:alert.window returnCode:NSAlertSecondButtonReturn];
+  Spin(0.2);
+  Check(model.spaces.count == 5, @"remove: Cancel keeps them");
+  [pane.removeButton performClick:nil];
+  [wc.window endSheet:pane.activeAlert.window returnCode:NSAlertFirstButtonReturn];
+  Spin(0.2);
+  Check(model.spaces.count == 3 && ![model.spaces containsObject:work] && ![model.spaces containsObject:mail] &&
+            pane.shownProfiles.count == 3 && [model cookiesForSpace:work].count == 0,
+        @"remove: both Spaces and the profile's data go");
+
+  // Never the last profile, even when it backs several Spaces.
+  XNBrowserModel* single = [XNBrowserModel emptyModel];
+  [single addSpaceNamed:@"Two" emoji:@"🌗" profile:single.spaces[0].profileIdentifier];
+  NSString* only = single.profiles.firstObject.identifier;
+  [single removeProfile:only];
+  Check(single.profiles.count == 1 && single.profiles[0].spaceCount == 2 && ![single canRemoveProfile:only] &&
+            single.spaces.count == 2,
+        @"remove: never the last profile (2 Spaces)");
   [wc.window orderOut:nil];
   Dispose(c);
 }
@@ -9465,11 +9669,11 @@ void TestShortcutsMenusAndKeys() {
   toggle.keyEquivalent = @"x";
   XNShortcutApplyToMainMenu();
   Check([toggle.keyEquivalent isEqualToString:@"s"], @"menus: a rewritten item is fixed on the next sync");
-  [store setCombo:[XNKeyCombo comboFromString:@"⌥2"] forCommand:@"space.go.2"];
+  [store setCombo:[XNKeyCombo comboFromString:@"⌃⌥2"] forCommand:@"space.go.2"];
   NSMenuItem* spaces = XNCreateSpacesMenuItem();
   NSMenuItem* go2 = [spaces.submenu itemWithTag:2];
-  Check([go2.keyEquivalent isEqualToString:@"2"] && go2.keyEquivalentModifierMask == NSEventModifierFlagOption,
-        @"menus: Spaces menu built after a rebinding shows it (⌥2)");
+  Check([go2.keyEquivalent isEqualToString:@"2"] && go2.keyEquivalentModifierMask == (NSEventModifierFlagOption | NSEventModifierFlagControl),
+        @"menus: Spaces menu built after a rebinding shows it (⌃⌥2)");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
   [store setCombo:[XNKeyCombo comboFromString:@"⌃⌥⌘,"] forCommand:@"window.settings"];
   NSMenu* more = XNCreateBrowserAppMenu(model, nil);
@@ -9499,13 +9703,13 @@ void TestShortcutsMenusAndKeys() {
   [w sendEvent:KeyEvent(w, NSEventModifierFlagCommand | NSEventModifierFlagOption, @"s", 1)];
   Spin(0.5);
   Layout(w);
-  // Go to Space 2 with ⌥2.
+  // Go to Space 2 with ⌃⌥2.
   [model selectSpaceAtIndex:0];
   Layout(w);
-  [w sendEvent:KeyEvent(w, NSEventModifierFlagOption, @"2", 19)];
+  [w sendEvent:KeyEvent(w, NSEventModifierFlagOption | NSEventModifierFlagControl, @"2", 19)];
   Spin(0.8);
   Layout(w);
-  Check(model.currentSpaceIndex == 1, [NSString stringWithFormat:@"keys: ⌥2 goes to Space 2 (index %ld)", (long)model.currentSpaceIndex]);
+  Check(model.currentSpaceIndex == 1, [NSString stringWithFormat:@"keys: ⌃⌥2 goes to Space 2 (index %ld)", (long)model.currentSpaceIndex]);
   // Website priority: the window leaves the keys to the page.
   [store setCombo:[XNKeyCombo comboFromString:@"⌘K"] forCommand:@"tab.search"];
   NSEvent* k = KeyEvent(w, NSEventModifierFlagCommand, @"k", 40);
@@ -9725,6 +9929,56 @@ void AXProblems(NSView* root, NSMutableArray* out) {
     }
   }
   for (NSView* sub in root.subviews) AXProblems(sub, out);
+}
+
+void TestReviewFixes(void) {
+  Note(@"scenario: code-review fixes (bookmark shortcut, option-only bindings, settings retarget, move debounce)");
+  // F1: Cmd+D adds; a second press never deletes the bookmark.
+  {
+    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNBrowserWindowController* c = MakeBrowser(model);
+    if (model.activeTab.bookmarked) [model toggleBookmarkOnActiveTab];
+    [c bookmarkPage:nil];
+    Check(model.activeTab.bookmarked, @"review: Bookmark This Tab adds the bookmark");
+    [c bookmarkPage:nil];
+    Check(model.activeTab.bookmarked, @"review: a second Cmd+D keeps the bookmark (no silent delete)");
+  }
+  // F5: Option alone (or with Shift) is no shortcut: it would swallow typing.
+  Check(![XNKeyCombo comboFromString:@"⌥E"].usableAsShortcut && ![XNKeyCombo comboFromString:@"⌥⇧→"].usableAsShortcut &&
+            [XNKeyCombo comboFromString:@"⌥⌘E"].usableAsShortcut && [XNKeyCombo comboFromString:@"⌃⌥E"].usableAsShortcut &&
+            [XNKeyCombo comboFromString:@"F5"].usableAsShortcut,
+        @"review: option-only combos are not usable; cmd / ctrl / function keys are");
+  // F6 + F8: the settings window follows a model that goes away; moves are debounced.
+  {
+    XNBrowserModel* m1 = [XNBrowserModel sampleModel];
+    XNBrowserModel* m2 = [XNBrowserModel sampleModel];
+    XNBrowserWindowController* c = MakeBrowser(m1);
+    XNSettingsWindowController* wc = [[XNSettingsWindowController alloc] init];
+    NSURL* stateURL = [NSURL fileURLWithPath:[gOutDir stringByAppendingPathComponent:@"review-settings-move.plist"]];
+    [NSFileManager.defaultManager removeItemAtURL:stateURL error:nil];
+    wc.stateFileURL = stateURL;
+    wc.animationsEnabled = NO;
+    wc.store = MakeStore();
+    [wc showForModel:m1 section:XNSettingsSectionAdvanced relativeToWindow:c.window];
+    NSScreen* screen = TestScreen() ?: NSScreen.screens.firstObject;
+    NSRect vf = screen.visibleFrame;
+    for (int i = 0; i < 5; ++i) {
+      [wc.window setFrameTopLeftPoint:NSMakePoint(NSMinX(vf) + 100 + i * 7, NSMaxY(vf) - 80)];
+    }
+    Check(wc.hasSavedOrigin && [NSDictionary dictionaryWithContentsOfURL:stateURL][@"topLeftX"] == nil,
+          @"review: dragging the settings window does not write the file per move");
+    Spin(0.6);
+    NSDictionary* saved = [NSDictionary dictionaryWithContentsOfURL:stateURL];
+    Check([saved[@"topLeftX"] doubleValue] == NSMinX(wc.window.frame), @"review: the last position is written after the drag settles");
+    [wc modelWillGo:m2 replacement:nil];
+    Check(wc.model == m1 && wc.window.isVisible, @"review: an unrelated model going away leaves settings alone");
+    [wc modelWillGo:m1 replacement:m2];
+    Check(wc.model == m2 && wc.window.isVisible && wc.currentSection == XNSettingsSectionAdvanced,
+          @"review: settings moves to another live model, keeping its pane");
+    [wc modelWillGo:m2 replacement:nil];
+    Check(wc.model == nil && !wc.window.isVisible, @"review: settings closes when no model is left");
+    [NSFileManager.defaultManager removeItemAtURL:stateURL error:nil];
+  }
 }
 
 void TestSettingsAccessibility() {
@@ -10109,6 +10363,10 @@ void TestMediaControls(void) {
   Set(yt, NO, NO, XNMediaPlaybackStateNone);
   Check(!m.muteShown && !m.playPauseShown && m.muteButton.hidden && m.playPauseButton.hidden,
         @"media: back to none -> both buttons gone");
+  Set(yt, NO, YES, XNMediaPlaybackStateNone);
+  Check(m.muteShown && [m.muteButton.accessibilityLabel isEqualToString:@"Unmute Tab"],
+        @"media: a muted tab keeps its mute button after the sound stopped");
+  Set(yt, NO, NO, XNMediaPlaybackStateNone);
 
   // Clicks run the model actions, never row selection.
   Set(yt, YES, NO, XNMediaPlaybackStatePlaying);
@@ -10226,6 +10484,9 @@ void TestMediaControls(void) {
   Dispose(c);
 }
 
+#include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_day.inc"  // Xenon phase T
+#include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_gaps.inc"  // Xenon phase G
+
 }  // namespace
 
 
@@ -10299,6 +10560,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestTabDragSpaces);
   XN_RUN(TestPinAnimation);
   XN_RUN(TestMediaControls);
+  XN_RUN(TestGapsAccessibility); XN_RUN(TestGapsKeyboard); XN_RUN(TestGapsSpaces); XN_RUN(TestGapsCloseBelow);  // Xenon phase G
   XN_RUN(TestTabDragAutoScrollAndPeek);
   XN_RUN(TestTabDragAcrossWindows);
   XN_RUN(TestTabListTable);
@@ -10327,12 +10589,15 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSettingsWindow);
   XN_RUN(TestLinksPane);
   XN_RUN(TestProfilesPane);
+  XN_RUN(TestSharedProfiles);
   XN_RUN(TestPathfinderPopup);
   XN_RUN(TestPathfinderCoordinator);
   XN_RUN(TestShortcutsModel);
   XN_RUN(TestShortcutsMenusAndKeys);
   XN_RUN(TestShortcutsPane);
+  XN_RUN(TestReviewFixes);
   XN_RUN(TestSettingsAccessibility);
+  XN_RUN(TestDayBrowserAccessibility); XN_RUN(TestDayAccessibilityDisplay); XN_RUN(TestDaySettingsGoldens); XN_RUN(TestDaySummary);  // Xenon phase T
 #undef XN_RUN
   Check(gStrayClicks == 0, [NSString stringWithFormat:@"no synthetic click landed on a window "
                                                       @"frame (%d dropped)", gStrayClicks]);

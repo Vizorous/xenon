@@ -419,7 +419,9 @@ NSSet<NSString*>* WebsiteCombos() {
   if (!_key) {
     return NO;
   }
-  return (_modifiers & (kCmd | kCtrl | kOpt)) != 0 || IsFunctionKeyToken(_key);
+  // Option alone types characters and moves by word in every text field, so a
+  // Xenon binding on it would swallow text input: Cmd or Ctrl is required.
+  return (_modifiers & (kCmd | kCtrl)) != 0 || IsFunctionKeyToken(_key);
 }
 
 - (BOOL)commonlyUsedByWebsites {
@@ -533,6 +535,8 @@ XNShortcutCommand* ReadOnly(NSString* name, NSString* combo) {
     [a addObject:Cmd(@"profiles.manage", @"Manage Profiles", spaces, nil,
                      @selector(showProfilesSettings:))];
     [a addObject:Cmd(@"sidebar.toggle", @"Toggle Sidebar", sidebar, @"⌃⌘S", @selector(toggleSidebar:))];
+    // Free combo (⌃⌘S is Toggle Sidebar, ⌃⌘N New Space, ⌃⌘F full screen): ⌃⌘T for Tabs.
+    [a addObject:Cmd(@"sidebar.focus", @"Focus Sidebar", sidebar, @"⌃⌘T", @selector(focusSidebar:))];
     [a addObject:Cmd(@"nav.location", @"Open Location", nav, @"⌘L", @selector(focusLocation:))];
     [a addObject:Cmd(@"nav.back", @"Back", nav, @"⌘[", @selector(goBack:))];
     [a addObject:Cmd(@"nav.forward", @"Forward", nav, @"⌘]", @selector(goForward:))];
@@ -910,7 +914,7 @@ NSString* PriorityString(XNShortcutPriority p) {
   if (!combo.usableAsShortcut) {
     return [XNShortcutCheck
         result:XNShortcutCheckNotUsable
-       message:[NSString stringWithFormat:@"%@ can't be a shortcut: add ⌘, ⌃ or ⌥ (or use a "
+       message:[NSString stringWithFormat:@"%@ can't be a shortcut: add ⌘ or ⌃ (or use a "
                                           @"function key).",
                                           shown.length ? shown : @"This key"]];
   }

@@ -193,6 +193,8 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   NSMutableArray<NSPopUpButton*>* _stylePopups;
   NSMutableArray<NSSlider*>* _intensitySliders;
   NSMutableArray<NSButton*>* _shuffleButtons;
+  NSMutableArray<NSButton*>* _moveUpButtons;
+  NSMutableArray<NSButton*>* _moveDownButtons;
   NSButton* _addSpace;
 }
 
@@ -206,6 +208,8 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 - (NSArray<NSSlider*>*)spaceIntensitySliders { return _intensitySliders ?: @[]; }
 - (NSArray<NSButton*>*)spaceShuffleButtons { return _shuffleButtons ?: @[]; }
 - (NSButton*)addSpaceButton { return _addSpace; }
+- (NSArray<NSButton*>*)spaceMoveUpButtons { return _moveUpButtons ?: @[]; }
+- (NSArray<NSButton*>*)spaceMoveDownButtons { return _moveDownButtons ?: @[]; }
 
 - (NSView*)buildView {
   id<XNBrowserModelProtocol> model = self.model;
@@ -228,6 +232,8 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   _stylePopups = [NSMutableArray array];
   _intensitySliders = [NSMutableArray array];
   _shuffleButtons = [NSMutableArray array];
+  _moveUpButtons = [NSMutableArray array];
+  _moveDownButtons = [NSMutableArray array];
   NSArray<NSString*>* styleIDs = [XNSpacePattern allPatternIDs];
   NSMutableArray<NSString*>* styleNames = [NSMutableArray array];
   for (NSString* sid in styleIDs) {
@@ -275,7 +281,24 @@ constexpr NSInteger kMaxInlineSpaces = 6;
     shuffle.toolTip = @"New random pattern";
     shuffle.accessibilityLabel = [NSString stringWithFormat:@"Shuffle pattern of space %@", space.name];
     [_shuffleButtons addObject:shuffle];
-    [rows addObject:HRow(@[ emoji, name, style, intensity, shuffle ], 10)];
+    NSButton* (^moveButton)(NSString*, NSString*, SEL) = ^NSButton*(NSString* symbol, NSString* verb, SEL action) {
+      NSButton* b = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:symbol
+                                                         accessibilityDescription:verb]
+                                       target:self
+                                       action:action];
+      b.tag = name.tag;
+      b.bezelStyle = NSBezelStyleInline;
+      b.toolTip = verb;
+      b.accessibilityLabel = [NSString stringWithFormat:@"%@ space %@", verb, space.name];
+      return b;
+    };
+    NSButton* up = moveButton(@"chevron.up", @"Move up", @selector(spaceMoveUp:));
+    up.enabled = [model canMoveSpace:space by:-1];
+    NSButton* down = moveButton(@"chevron.down", @"Move down", @selector(spaceMoveDown:));
+    down.enabled = [model canMoveSpace:space by:1];
+    [_moveUpButtons addObject:up];
+    [_moveDownButtons addObject:down];
+    [rows addObject:HRow(@[ emoji, name, style, intensity, shuffle, up, down ], 10)];
   }
   if (rows.count > (NSUInteger)kMaxInlineSpaces) {
     NSStackView* list = VStack(rows, 8);
@@ -303,7 +326,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
     }
   }
   _addSpace = XNCreateSecondaryButton(@"Add Space", self, @selector(addSpace:));
-  NSTextField* note = Note(@"Rename a space here. Change its emoji, background and glass with "
+  NSTextField* note = Note(@"Rename a space or move it up or down here. Change its emoji, background and glass with "
                            @"Customize Space, and delete it from the sidebar's space menu.");
   [views addObjectsFromArray:@[ _addSpace, note ]];
   return WrapPane(views, wide);
@@ -323,6 +346,23 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 
 - (void)addSpace:(id)sender {
   [self.model addSpaceNamed:@"New Space"];
+}
+
+- (void)spaceMoveUp:(NSButton*)sender {
+  [self xn_moveSpaceWithTag:sender.tag by:-1];
+}
+
+- (void)spaceMoveDown:(NSButton*)sender {
+  [self xn_moveSpaceWithTag:sender.tag by:1];
+}
+
+// The Spaces list reloads from the model's change notification.
+- (void)xn_moveSpaceWithTag:(NSInteger)tag by:(NSInteger)delta {
+  id<XNBrowserModelProtocol> model = self.model;
+  XNSpace* space = [self spaceForTag:tag];
+  if (space && [model canMoveSpace:space by:delta]) {
+    [model moveSpace:space toIndex:tag + delta];
+  }
 }
 
 - (nullable XNSpace*)spaceForTag:(NSInteger)tag {
@@ -528,7 +568,7 @@ static NSTextField* SectionHeading(NSString* text) {
   }
   NSAlert* alert = [[NSAlert alloc] init];
   alert.messageText = @"Reset Xenon state?";
-  alert.informativeText = @"Sidebar, peek, archive time and colour scheme go back to their defaults. "
+  alert.informativeText = @"Sidebar, peek, colour scheme and this Space's archive time go back to their defaults. "
                           @"Your Spaces, tabs, favorites, profiles and link rules are not touched.";
   [alert addButtonWithTitle:@"Reset"];
   [alert addButtonWithTitle:@"Cancel"];

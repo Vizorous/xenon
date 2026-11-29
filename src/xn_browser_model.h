@@ -209,10 +209,11 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 @property(nonatomic, readonly) NSMutableArray<XNTab*>* tabHistory;
 // Whether the pinned section under the space header is collapsed.
 @property(nonatomic) BOOL pinnedCollapsed;
-// The browser profile that backs this space: every space is its own profile
-// (own cookies, storage, logins, history, passwords, extensions), so spaces
-// never share a cookie jar. Chromium: the profile directory's name; the mock:
-// a stand-in id. Nil in private windows.
+// The browser profile that backs this space (cookies, storage, logins,
+// history, passwords, extensions). Several spaces may share one profile
+// (and so its cookie jar); spaces of different profiles never do. Chromium:
+// the profile directory's name; the mock: a stand-in id. Nil in private
+// windows.
 @property(nonatomic, copy, nullable) NSString* profileIdentifier;
 @end
 
@@ -249,8 +250,8 @@ CGFloat XNCleanPanelBlur(CGFloat blur);       // Clamped to 0...1.
 #pragma mark Profiles
 
 // A browser profile (Chromium: a profile directory with its own cookies,
-// logins, history, passwords and extensions) and the Spaces it backs. Phase 1
-// of the Profiles pane: every profile backs exactly one Space.
+// logins, history, passwords and extensions) and the Spaces it backs (one or
+// more: Spaces of one profile share its cookies, each keeps its own tabs).
 @interface XNProfileInfo : NSObject
 // Stable id: Chromium's profile directory name ("Default", "Profile 3"); the
 // mock's stand-in id. Never changes (rename changes |name| only).
@@ -403,11 +404,19 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // YES when |space| can be deleted: a normal window with more than one space.
 - (BOOL)canDeleteSpace:(XNSpace*)space;
 // Deletes |space| for good: its tabs (pinned included), the archived tabs it
-// came from and its favorites go, and so does its profile with all its data
-// (cookies, logins, history; Chromium: the profile directory is deleted). If
+// came from and its favorites go; when it was its profile's last Space the
+// profile goes too, with all its data (cookies, logins, history; Chromium:
+// the profile directory is deleted), else the profile's other Spaces keep it. If
 // it was the current space, the previous one (else the next) becomes current.
 // No-op when -canDeleteSpace: is NO. The UI confirms first.
 - (void)deleteSpace:(XNSpace*)space;
+// Reordering Spaces (switcher drag, Space menu "Move Space Left / Right",
+// Settings > Appearance). YES when |space| can move |delta| places (-1 left /
+// up, +1 right / down) without leaving the list; always NO in a private window.
+- (BOOL)canMoveSpace:(XNSpace*)space by:(NSInteger)delta;
+// Moves |space| to |index| (clamped); the current Space stays current. The
+// order persists (Chromium: xenon.spaces) and "Go to Space n" follows it.
+- (void)moveSpace:(XNSpace*)space toIndex:(NSInteger)index;
 // Sets name (blank ignored) and emoji (blank ignored); persisted by Chromium.
 - (void)customizeSpace:(XNSpace*)space
                   name:(NSString*)name
@@ -446,8 +455,8 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // Moves |tab| (from whichever space holds it) into space |spaceIndex| at
 // |index| of that space's tab array counted without |tab|, pinned or
 // unpinned; |index| is clamped to that section. Within one space the active
-// tab stays active (same tab object). Across spaces the tab is REOPENED: each
-// space is its own profile, so a live page cannot move; the destination gets
+// tab stays active (same tab object). Across spaces the tab is REOPENED: the
+// other space may be another profile, so a live page never moves; the destination gets
 // a new tab with the same URL, title and favicon (no back / forward history,
 // a fresh page in that profile) and |tab| goes from the source, which picks a
 // neighbour if it was its active tab. The new tab becomes the destination's
@@ -560,6 +569,29 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // Opens chrome://settings/|subpage| in a tab of |profileID|'s Space and
 // switches the window to that Space.
 - (void)openSettingsPage:(NSString*)subpage forProfile:(NSString*)profileID;
+// Shared profiles (several Spaces per profile).
+// A new Space in profile |profileID| (shares its cookies, logins, history and
+// extensions; its own tabs), or in a new profile when nil (as
+// -addSpaceNamed:emoji:). The window switches to it.
+- (void)addSpaceNamed:(NSString*)name
+                emoji:(NSString*)emoji
+              profile:(nullable NSString*)profileID;
+// Whether |space| can become the first Space of a new profile: its profile
+// has another Space (a profile never loses its last Space this way).
+- (BOOL)canMoveSpaceToNewProfile:(XNSpace*)space;
+// A new profile named |name| with |space| (existing) as its first Space:
+// its tabs, pinned tabs, favorites and archived tabs move with it, its
+// cookies, logins and history stay with its old profile. Nil |space| = the
+// -addProfileNamed:emoji: flow. |completion| gets the new profile (nil:
+// refused / failed); Chromium answers once the Space has moved.
+- (void)addProfileNamed:(NSString*)name
+                  emoji:(nullable NSString*)emoji
+            movingSpace:(nullable XNSpace*)space
+             completion:(nullable void (^)(XNProfileInfo* _Nullable profile))completion;
+// The index (in -spaces) of |profileID|'s most recently shown Space: where
+// anything that names only a profile goes (Pathfinder routes, Settings
+// pages). -1 when the profile backs no Space.
+- (NSInteger)mostRecentSpaceIndexForProfile:(NSString*)profileID;
 
 #pragma mark Browser menu commands
 // The toolbar's "more" menu (XNCreateBrowserAppMenu).

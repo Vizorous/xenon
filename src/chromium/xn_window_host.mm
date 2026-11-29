@@ -740,6 +740,19 @@ void InstallOnce() {
 
 #pragma mark Attach / detach
 
++ (NSInteger)spaceIDForNewBrowser:(BrowserWindowInterface*)browser {
+  auto& pending = PendingBrowsers();
+  auto it = browser ? pending.find(browser) : pending.end();
+  if (it != pending.end()) {
+    return it->second.second;
+  }
+  Creating& creating = CurrentCreation();
+  if (browser && creating.host && creating.profile == browser->GetProfile()) {
+    return creating.space;
+  }
+  return 0;
+}
+
 + (NSWindow*)hostWindowForNewBrowser:(BrowserWindowInterface*)browser
                            ownWindow:(NSWindow*)own {
   if (!browser || !own || !xenon::IsEnabled()) {
@@ -1017,10 +1030,17 @@ void InstallOnce() {
     return;
   }
   // A deleted Space: leave it first if it is shown, then close its member.
+  // A Space moved to another profile: the same, then a member of its new
+  // profile is made (-ensureMembers) and the window goes back to it.
   std::vector<NSInteger> doomed;
+  std::set<NSInteger> moved;
   for (const auto& [sid, member] : _members) {
     if (![registry spaceWithID:sid]) {
       doomed.push_back(sid);
+    } else if (member.browser &&
+               ![registry space:sid isBackedByProfile:member.browser->GetProfile()]) {
+      doomed.push_back(sid);
+      moved.insert(sid);
     }
   }
   for (NSInteger sid : doomed) {
@@ -1028,6 +1048,14 @@ void InstallOnce() {
       const NSInteger next = [self nextReadySpaceAfter:sid];
       if (!next || ![self showSpaceNow:next]) {
         continue;  // Nothing to show instead (never the last Space).
+      }
+      if (moved.count(sid)) {
+        // Back to it once its new browser is ready (its empty state shows
+        // through the shown member meanwhile).
+        [[self modelForSpace:next] displaySpace:sid];
+        _emptyOnArrival.insert(sid);
+        _wanted = sid;
+        _wantedSince = [NSDate date];
       }
     }
     auto it = _members.find(sid);
@@ -1453,6 +1481,9 @@ void InstallOnce() {
   _lastRevealTime = CACurrentMediaTime();
   const NSInteger from = _shown == sid ? 0 : _shown;
   _shown = sid;
+  // The profile's "own" Space from now on (Pathfinder, Settings, a window
+  // Chromium makes for the profile, the next start).
+  [XNSpaceRegistry.shared noteSpaceShown:sid];
   _swapping = NO;
   _holdReveal = NO;
   _heldReady = NO;

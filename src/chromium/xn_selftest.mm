@@ -144,6 +144,8 @@
 #include "url/gurl.h"
 #include "ui/base/page_transition_types.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_day.h"  // Xenon phase T
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_test_hooks.h"  // Xenon phase T
 
 // Private routing of the attached controller (its local event monitor);
 // [NSWindow sendEvent:] bypasses monitors, so the test offers events itself.
@@ -505,6 +507,8 @@ void RunSharedFullscreen();
 void RunSharedFrames();
 void RunSharedSlide();
 void RunSharedPointer();
+void RunSharedProfiles();
+void RunSharedProfiles2();
 NSWindow* OwnNSWindow(BrowserWindowInterface* b);
 NSArray<NSNumber*>* OnScreenAppWindows();
 void CheckOnlyShownVisible(Env& e, NSString* label);
@@ -8667,6 +8671,9 @@ void RunMedia() {
 void RunPathfinder();
 void RunText();
 
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_day.inc"  // Xenon phase T
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_gaps.inc"  // Xenon phase G
+
 void RunScenario() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
   [NSFileManager.defaultManager createDirectoryAtPath:g_out_dir
@@ -8738,6 +8745,10 @@ void RunScenario() {
     RunSharedSlide();
   } else if (g_scenario == "shared-pointer") {
     RunSharedPointer();
+  } else if (g_scenario == "sharedprofiles") {
+    RunSharedProfiles();
+  } else if (g_scenario == "sharedprofiles-2") {
+    RunSharedProfiles2();
   } else if (g_scenario == "spaces-migrate") {
     RunSpacesMigrate(false);
   } else if (g_scenario == "spaces-migrate-2") {
@@ -8749,6 +8760,8 @@ void RunScenario() {
       ResetXenon(e);
     }
   }
+  RunDayScenario(g_scenario);  // Xenon phase T (no-op for other scenarios)
+  RunGapsScenario(g_scenario);  // Xenon phase G (no-op for other scenarios)
   NSArray* crashes = NewCrashReports();
   Check(crashes.count == 0,
         [NSString stringWithFormat:@"no new crash reports (%@)",
@@ -11475,6 +11488,289 @@ void RunSharedClose() {
         @"shared close: no window left on screen");
 }
 
+// ---- Shared profiles (phase F) ----------------------------------------------
+
+// The Browser of Space |sid| in |host| once it is ready (nullptr: timed out).
+BrowserWindowInterface* SpaceBrowser(XNWindowHost* host, NSInteger sid, NSTimeInterval timeout) {
+  WaitFor(^{ return [host isSpaceReady:sid]; }, timeout);
+  XNChromiumBrowserModel* model = [host modelForSpace:sid];
+  return [host isSpaceReady:sid] ? model.browser : nullptr;
+}
+
+NSString* DirOfBrowser(BrowserWindowInterface* b) {
+  return b ? @(b->GetProfile()->GetPath().BaseName().AsUTF8Unsafe().c_str()) : nil;
+}
+
+// Adds Space |name| in profile |dir| (nil: a new profile) from the shown
+// model, waits until the window shows it and follows it.
+XNStoredSpace* AddSpaceInProfile(Env& e, XNWindowHost* host, NSString* name, NSString* dir) {
+  [e.model addSpaceNamed:name emoji:@"🧩" profile:dir];
+  XNStoredSpace* space = RegisteredSpaceNamed(name);
+  bool shown = WaitFor(^{ return space && host.shownSpaceID == space.identifier && !host.swapping; }, 25);
+  Spin(0.6);
+  FollowGroup(e, host);
+  Check(shown && e.model.ownSpaceID == space.identifier,
+        [NSString stringWithFormat:@"sharedprofiles: New Space %@ is shown (%@)", name, RegistrySummary()]);
+  return space;
+}
+
+// Phase 1 of 2 (same user data dir): two Spaces of one profile share its
+// cookies and keep their own tabs, switch without a blank or doubled frame;
+// Pathfinder routes to a profile's most recently shown Space; a Space moves
+// to a new profile with its tabs; removing a profile removes all its Spaces.
+void RunSharedProfiles() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: sharedprofiles (several Spaces share a profile)");
+  ResetXenon(e);
+  std::string base =
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(kPageBaseSwitch);
+  if (base.empty()) {
+    Check(false, @"sharedprofiles: pass --xenon-selftest-page-base");
+    return;
+  }
+  NSString* B = @(base.c_str());
+  NSString* page = [B stringByAppendingString:@"xn-popup.html"];
+  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+  XNWindowHost* host = [XNWindowHost hostOfModel:e.model];
+  Check(registry.spaces.count == 1 && host, @"sharedprofiles: one Space to begin with");
+  [e.model renameSpace:e.model.currentSpace to:@"Home"];
+  XNStoredSpace* home = RegisteredSpaceNamed(@"Home");
+  BrowserWindowInterface* homeB = e.b;
+  Profile* homeProfile = homeB->GetProfile();
+  NSString* homeDir = DirOfBrowser(homeB);
+  SessionStartupPref::SetStartupPref(homeProfile, SessionStartupPref(SessionStartupPref::LAST));
+  OpenPage(e, @"HomeOnly", @"#cc4444");
+  OpenURLTab(e, page, "xn-popup.html");
+  EvalJS(e.strip->GetActiveWebContents(),
+         @"document.cookie = 'xnshared=home; max-age=86400; path=/'; document.cookie");
+  Check(WaitFor(^{ return [CookieJar(homeProfile) containsString:@"xnshared=home"]; }, 5),
+        @"sharedprofiles: Home set a cookie");
+
+  // New Space in the same profile: another Browser of the same Profile.
+  XNStoredSpace* mail = AddSpaceInProfile(e, host, @"Mail", homeDir);
+  BrowserWindowInterface* mailB = e.b;
+  Check(mail && [mail.profileDir isEqualToString:homeDir] && mailB != homeB &&
+            mailB->GetProfile() == homeProfile && e.c.window == host.hostWindow &&
+            xenon::SharedWindowHostOf(OwnNSWindow(mailB)) == host.hostWindow,
+        @"sharedprofiles: Mail is a second Browser of Home's profile in the same window");
+  Check([registry spaceCountForProfileDir:homeDir] == 2 && registry.profileDirs.count == 1 &&
+            e.model.profiles.count == 1 && e.model.profiles.firstObject.spaceCount == 2 &&
+            [e.model.profiles.firstObject.spaceCountText isEqualToString:@"2 Spaces"],
+        [NSString stringWithFormat:@"sharedprofiles: counts: one profile, 2 Spaces (%@)", RegistrySummary()]);
+  NSArray* boundWanted = @[ @(home.identifier), @(mail.identifier) ];
+  Check([e.state.boundSpaceIDs isEqualToArray:boundWanted] &&
+            [[e.state serializedForTesting] containsString:@"\"bound\":true"],
+        @"sharedprofiles: the profile's state is bound to both Spaces (marked bound)");
+  Check(e.strip->count() == 1 && e.model.activeTab.isNewTabPage && !TabTitled(e.model.currentSpace, @"HomeOnly"),
+        @"sharedprofiles: Mail starts with its own New Tab page, none of Home's tabs");
+
+  // Same cookie jar both ways.
+  OpenURLTab(e, page, "xn-popup.html");
+  NSString* seen = EvalJS(e.strip->GetActiveWebContents(), @"document.cookie");
+  Check([seen containsString:@"xnshared=home"],
+        [NSString stringWithFormat:@"sharedprofiles: Mail's page sees Home's cookie (\"%@\")", seen]);
+  EvalJS(e.strip->GetActiveWebContents(),
+         @"document.cookie = 'xnmail=1; max-age=86400; path=/'; document.cookie");
+  WaitFor(^{ return [CookieJar(homeProfile) containsString:@"xnmail=1"]; }, 5);
+  OpenPage(e, @"MailOnly", @"#4444cc");
+
+  // Switching between the two Spaces of one profile: no blank / doubled
+  // frame (shared-frames' in-process sampler), tabs stay apart.
+  CheckSwitchFrames(e, host, @"Home", @"sharedprofiles frames (Mail to Home)");
+  Check(e.b == homeB, @"sharedprofiles: Home's Browser is shown");
+  CheckOnlyShownVisible(e, @"sharedprofiles: Home shown");
+  NSString* homeSees = EvalJS(e.strip->GetActiveWebContents(), @"document.cookie");
+  Check([homeSees containsString:@"xnmail=1"] && [homeSees containsString:@"xnshared=home"],
+        [NSString stringWithFormat:@"sharedprofiles: Home's page sees Mail's cookie (\"%@\")", homeSees]);
+  XNSpace* homeSpace = SpaceNamed(e.model, @"Home");
+  XNSpace* mailSpace = SpaceNamed(e.model, @"Mail");
+  Check(TabTitled(homeSpace, @"HomeOnly") && !TabTitled(homeSpace, @"MailOnly") &&
+            TabTitled(mailSpace, @"MailOnly") && !TabTitled(mailSpace, @"HomeOnly"),
+        [NSString stringWithFormat:@"sharedprofiles: tabs stay with their Space (Home: %@ / Mail: %@)",
+                                   SpaceSummary(homeSpace), SpaceSummary(mailSpace)]);
+  BOOL itemsOk = YES;
+  for (XNStoredItem* item in e.state.tabs) {
+    NSString* name = PageNameOfTitle(item.title ?: @"");
+    if ([name isEqualToString:@"MailOnly"]) itemsOk &= item.spaceID == mail.identifier;
+    if ([name isEqualToString:@"HomeOnly"]) itemsOk &= item.spaceID == home.identifier;
+  }
+  Check(itemsOk, @"sharedprofiles: the profile's state keeps each tab under its Space's id");
+  CheckSwitchFrames(e, host, @"Mail", @"sharedprofiles frames (Home to Mail)");
+  Check(e.b == mailB && TabTitled(e.model.currentSpace, @"MailOnly"),
+        @"sharedprofiles: back in Mail with its own tab");
+  Check(SwitchToSpace(e, @"Home"), @"sharedprofiles: back to Home");
+
+  // Pathfinder: routing to a profile with two Spaces picks the most recently
+  // shown one.
+  XNStoredSpace* work = AddSpaceInProfile(e, host, @"Work", nil);
+  NSString* workDir = work.profileDir;
+  BrowserWindowInterface* workB = e.b;
+  OpenURLTab(e, page, "xn-popup.html");
+  EvalJS(e.strip->GetActiveWebContents(),
+         @"document.cookie = 'xnwork=1; max-age=86400; path=/'; document.cookie");
+  XNStoredSpace* docs = AddSpaceInProfile(e, host, @"Docs", workDir);
+  BrowserWindowInterface* docsB = e.b;
+  Check(workB && docsB && workB != docsB && workB->GetProfile() == docsB->GetProfile() &&
+            workB->GetProfile() != homeProfile && [registry spaceCountForProfileDir:workDir] == 2,
+        @"sharedprofiles: Work and Docs share a second profile");
+  Check(SwitchToSpace(e, @"Home"), @"sharedprofiles: Home again (Docs was shown last of Work's profile)");
+  Check([registry spaceForProfileDir:workDir] == docs &&
+            registry.recentSpaceIDs.firstObject.integerValue == home.identifier,
+        @"sharedprofiles: registry: Docs is Work's profile's most recent Space");
+  xenon::EnsurePathfinder();
+  XNPathfinderStore* store = XNPathfinderStore.shared;
+  XNPathfinderPopupView.reduceMotionOverride = 1;
+  while (store.rules.count) [store removeRuleAtIndex:0];
+  XNPathfinderRule* rule = [XNPathfinderRule ruleWithPattern:@"/pf/ok"
+                                                        mode:XNPathfinderMatchModeText
+                                               targetProfile:workDir
+                                                      action:XNPathfinderActionAuto];
+  rule.alwaysRoute = YES;
+  [store addRule:rule];
+  Spin(0.5);
+  OpenURLTab(e, [B stringByAppendingString:@"pf/ok?mru1"], "pf/ok?mru1");
+  bool routedDocs = WaitFor(^{ return ActiveURLOf(docsB).find("pf/ok?mru1") != std::string::npos; }, 10);
+  WaitFor(^{ return host.shownSpaceID == docs.identifier && !host.swapping; }, 10);
+  Check(routedDocs && ActiveURLOf(workB).find("pf/ok?mru1") == std::string::npos &&
+            host.shownSpaceID == docs.identifier,
+        @"sharedprofiles: a route to Work's profile opens in Docs (its most recent Space)");
+  FollowGroup(e, host);
+  Check(SwitchToSpace(e, @"Work") && SwitchToSpace(e, @"Home"), @"sharedprofiles: Work, then Home");
+  OpenURLTab(e, [B stringByAppendingString:@"pf/ok?mru2"], "pf/ok?mru2");
+  bool routedWork = WaitFor(^{ return ActiveURLOf(workB).find("pf/ok?mru2") != std::string::npos; }, 10);
+  Check(routedWork && ActiveURLOf(docsB).find("pf/ok?mru2") == std::string::npos,
+        @"sharedprofiles: ... and in Work once Work was shown later");
+  while (store.rules.count) [store removeRuleAtIndex:0];
+  WaitFor(^{ return !host.swapping; }, 5);
+  FollowGroup(e, host);
+  Check(SwitchToSpace(e, @"Home"), @"sharedprofiles: Home after the routes");
+
+  // A Space moves to a new profile: tabs go with it, cookies stay.
+  XNStoredSpace* notes = AddSpaceInProfile(e, host, @"Notes", workDir);
+  OpenPage(e, @"NotesPage", @"#44cc44");
+  [e.state flush];
+  Check(SwitchToSpace(e, @"Home"), @"sharedprofiles: Home before the move");
+  XNSpace* notesSpace = SpaceNamed(e.model, @"Notes");
+  Check(notesSpace && [e.model canMoveSpaceToNewProfile:notesSpace],
+        @"sharedprofiles: Notes (one of three in Work's profile) can move");
+  __block NSString* newDir = nil;
+  __block bool answered = false;
+  [e.model addProfileNamed:@"Writing"
+                     emoji:@"✍️"
+               movingSpace:notesSpace
+                completion:^(XNProfileInfo* p) {
+                  newDir = [p.identifier copy];
+                  answered = true;
+                }];
+  WaitFor(^{ return answered; }, 10);
+  BrowserWindowInterface* notesB = newDir ? SpaceBrowser(host, notes.identifier, 25) : nullptr;
+  WaitFor(^{ return notesB && [DirOfBrowser([host modelForSpace:notes.identifier].browser) isEqualToString:newDir]; }, 15);
+  notesB = [host modelForSpace:notes.identifier].browser;
+  Check(newDir.length && [[registry profileDirForSpaceID:notes.identifier] isEqualToString:newDir] &&
+            [DirOfBrowser(notesB) isEqualToString:newDir] &&
+            [registry spaceCountForProfileDir:workDir] == 2 &&
+            [[registry displayNameForProfileDir:newDir] isEqualToString:@"Writing"],
+        [NSString stringWithFormat:@"sharedprofiles: Notes moved to a new profile %@ (%@)", newDir, RegistrySummary()]);
+  Check(SwitchToSpace(e, @"Notes") && e.b == notesB, @"sharedprofiles: Notes shows its new Browser");
+  Check(TabTitled(e.model.currentSpace, @"NotesPage") != nil,
+        [NSString stringWithFormat:@"sharedprofiles: Notes kept its tab (%@)", SpaceSummary(e.model.currentSpace)]);
+  Check(![CookieJar(notesB->GetProfile()) containsString:@"xnwork=1"] &&
+            [CookieJar(workB->GetProfile()) containsString:@"xnwork=1"],
+        @"sharedprofiles: Work's cookies stayed with Work's profile");
+  XNProfileState* workState = [XNProfileState existingStateForProfile:workB->GetProfile()];
+  BOOL notesGone = workState && ![workState spaceWithID:notes.identifier];
+  for (XNStoredItem* item in workState.tabs) notesGone &= item.spaceID != notes.identifier;
+  Check(notesGone, @"sharedprofiles: Work's profile state dropped Notes' records");
+  Check(SwitchToSpace(e, @"Home"), @"sharedprofiles: Home before removing Work's profile");
+
+  // Removing a profile removes all its Spaces (Work and Docs).
+  const base::FilePath workPath = workB->GetProfile()->GetPath();
+  Check([e.model canRemoveProfile:workDir], @"sharedprofiles: Work's profile can be removed");
+  [e.model removeProfile:workDir];
+  Check(WaitFor(^{ return registry.spaces.count == 3 && host.memberWindows.count == 3; }, 15) &&
+            !RegisteredSpaceNamed(@"Work") && !RegisteredSpaceNamed(@"Docs") &&
+            [registry spaceCountForProfileDir:workDir] == 0 && host.shownSpaceID == home.identifier,
+        [NSString stringWithFormat:@"sharedprofiles: removing the profile removed Work and Docs (%@)",
+                                   RegistrySummary()]);
+  Check(WaitFor(^{ return IsProfileDirectoryMarkedForDeletion(workPath); }, 10) &&
+            [registry.deletedProfileDirs containsObject:workDir],
+        @"sharedprofiles: the profile's directory is scheduled for deletion");
+  Check(e.model.profiles.count == 2 && [e.model canRemoveProfile:newDir] &&
+            [registry spaceCountForProfileDir:homeDir] == 2,
+        @"sharedprofiles: Home's profile (2 Spaces) and Writing remain");
+
+  // Deleting one Space of a shared profile keeps the profile and its data.
+  XNStoredSpace* temp = AddSpaceInProfile(e, host, @"Temp", homeDir);
+  Check(SwitchToSpace(e, @"Home"), @"sharedprofiles: Home before deleting Temp");
+  [e.model deleteSpace:SpaceNamed(e.model, @"Temp")];
+  Check(WaitFor(^{ return !RegisteredSpaceNamed(@"Temp") && host.memberWindows.count == 3; }, 15) &&
+            ![registry.deletedProfileDirs containsObject:homeDir] &&
+            [CookieJar(homeProfile) containsString:@"xnshared=home"] &&
+            [e.state.boundSpaceIDs isEqualToArray:boundWanted] && ![e.state spaceWithID:temp.identifier],
+        @"sharedprofiles: deleting Temp keeps the shared profile and its cookies");
+
+  // Quit with Mail shown (phase 2 checks what comes back).
+  Check(SwitchToSpace(e, @"Mail"), @"sharedprofiles: Mail shown before quitting");
+  [e.state flush];
+  [[XNProfileState stateForProfile:notesB->GetProfile()] flush];
+  g_browser_process->local_state()->CommitPendingWrite();
+  Spin(1.5);
+  Note(@"sharedprofiles done: quitting with Mail shown");
+}
+
+// Phase 2: after a restart, both Spaces of the shared profile are back with
+// their own tabs, the one shown at quit (Mail) first; the cookies are shared;
+// the moved Space is in its own profile; the 1:1 Space data still reads.
+void RunSharedProfiles2() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: sharedprofiles-2 (after restart)");
+  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+  XNStoredSpace* home = RegisteredSpaceNamed(@"Home");
+  XNStoredSpace* mail = RegisteredSpaceNamed(@"Mail");
+  XNStoredSpace* notes = RegisteredSpaceNamed(@"Notes");
+  Check(registry.spaces.count == 3 && home && mail && notes &&
+            [home.profileDir isEqualToString:mail.profileDir] &&
+            ![notes.profileDir isEqualToString:home.profileDir] && registry.profileDirs.count == 2,
+        [NSString stringWithFormat:@"sharedprofiles-2: Spaces and profiles are back (%@)", RegistrySummary()]);
+  XNWindowHost* host = [XNWindowHost hostOfModel:e.model];
+  Check(ShownWindows().size() == 1 && host && e.model.ownSpaceID == mail.identifier &&
+            registry.recentSpaceIDs.firstObject.integerValue == mail.identifier,
+        [NSString stringWithFormat:@"sharedprofiles-2: the Space shown at quit (Mail) reopened (own %ld)",
+                                   (long)e.model.ownSpaceID]);
+  BrowserWindowInterface* homeB = SpaceBrowser(host, home.identifier, 20);
+  BrowserWindowInterface* notesB = SpaceBrowser(host, notes.identifier, 20);
+  Check(homeB && notesB && homeB != e.b && homeB->GetProfile() == e.b->GetProfile() &&
+            notesB->GetProfile() != e.b->GetProfile(),
+        @"sharedprofiles-2: Home is another Browser of Mail's profile; Notes has its own");
+  CheckOnlyShownVisible(e, @"sharedprofiles-2: after restart");
+  Check([e.state.boundSpaceIDs isEqualToArray:(@[ @(home.identifier), @(mail.identifier) ])] &&
+            e.state.spaces.count == 2,
+        @"sharedprofiles-2: the profile's state was read whole (two Spaces, not split)");
+  Check(TabTitled(e.model.currentSpace, @"MailOnly") && !TabTitled(e.model.currentSpace, @"HomeOnly"),
+        [NSString stringWithFormat:@"sharedprofiles-2: Mail's tabs came back in Mail only (%@)",
+                                   SpaceSummary(e.model.currentSpace)]);
+  NSString* jar = CookieJar(e.b->GetProfile());
+  Check([jar containsString:@"xnshared=home"] && [jar containsString:@"xnmail=1"],
+        [NSString stringWithFormat:@"sharedprofiles-2: the shared cookie jar survived (%@)", jar]);
+  Check(SwitchToSpace(e, @"Home") && e.b == homeB, @"sharedprofiles-2: switch to Home");
+  Check(TabTitled(e.model.currentSpace, @"HomeOnly") && !TabTitled(e.model.currentSpace, @"MailOnly"),
+        [NSString stringWithFormat:@"sharedprofiles-2: Home's tabs came back in Home only (%@)",
+                                   SpaceSummary(e.model.currentSpace)]);
+  CheckSwitchFrames(e, host, @"Mail", @"sharedprofiles-2 frames (Home to Mail)");
+  Check(SwitchToSpace(e, @"Notes") && e.b == notesB && TabTitled(e.model.currentSpace, @"NotesPage"),
+        @"sharedprofiles-2: the moved Space kept its tab in its new profile");
+  Check(e.model.profiles.count == 2 &&
+            [[registry displayNameForProfileDir:notes.profileDir] isEqualToString:@"Writing"],
+        @"sharedprofiles-2: two profiles (Home's with 2 Spaces, Writing)");
+  CheckOnlyShownVisible(e, @"sharedprofiles-2: Notes");
+}
+
 void RunAndQuit() {
   if (g_scenario.empty()) {
     RunSelfTest();
@@ -11521,6 +11817,7 @@ void MaybeStartSelfTestWithoutXenonWindow() {
 }
 
 void MaybeStartSelfTest() {
+  MaybeStartTestHooks();  // Xenon phase T: --xenon-perf-log / --xenon-test-state.
   const base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
   if (g_started || !cl->HasSwitch(kSwitch)) {
     return;
@@ -11540,7 +11837,8 @@ void MaybeStartSelfTest() {
       out == "delspace" || out == "pathfinder" || out == "profiles" || out == "spaces-1" ||
       out == "spaces-2" || out == "spaces-migrate" || out == "spaces-migrate-2" ||
       out == "shared" || out == "shared-close" || out == "shared-fs" ||
-      out == "shared-frames" || out == "shared-pointer" || out == "shared-slide") {
+      out == "shared-frames" || out == "shared-pointer" || out == "shared-slide" ||
+      out == "sharedprofiles" || out == "sharedprofiles-2" || out == "text" || out == "gaps" || out == "gaps-corrupt" || IsDayScenario(out)) {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();

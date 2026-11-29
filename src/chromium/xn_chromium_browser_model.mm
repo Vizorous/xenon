@@ -392,7 +392,7 @@ void XNMigrateSidebarSettings(Profile* attaching) {
     return;
   }
   Profile* source = nullptr;
-  if ([registry spaceForProfile:attaching] == first) {
+  if ([registry space:first.identifier isBackedByProfile:attaching]) {
     source = attaching->GetOriginalProfile();
   } else {
     source = [registry loadedProfileForSpace:first];
@@ -524,6 +524,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   // Space id -> item ids that were shown before, most recent first.
   NSMutableDictionary<NSNumber*, NSMutableArray<NSString*>*>* _tabHistoryIDs;
   NSMutableArray<XNTab*>* _archivedTabs;
+  // The state's archive records behind |_archivedTabs| (this Space's only).
+  NSMutableArray<XNStoredArchivedTab*>* _archivedRecords;
   NSMutableArray<XNHistoryEntry*>* _history;
   NSTimer* _archiveTimer;
   // `--archive-after=<seconds>`: wins over the persisted value for this run;
@@ -574,6 +576,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     _favorites = @[];
     _lastActive = [NSMapTable strongToWeakObjectsMapTable];
     _archivedTabs = [NSMutableArray array];
+    _archivedRecords = [NSMutableArray array];
     _history = [NSMutableArray array];
     _recordedURLs = [NSMapTable weakToStrongObjectsMapTable];
     _faviconCache = [[XNLRUCache alloc] initWithLimit:kFaviconCacheLimit];
@@ -591,11 +594,13 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     _privateWindow = browser->GetProfile()->IsOffTheRecord() ||
                      browser->GetProfile()->IsGuestSession();
     if (!_privateWindow) {
-      // Spaces are profiles: this window's profile backs one Space.
-      if (XNStoredSpace* own =
-              [XNSpaceRegistry.shared spaceForProfile:browser->GetProfile()]) {
+      // Spaces are profiles: this window shows one Space of its profile
+      // (several Spaces may share it): the one its window host made it for,
+      // else the Space of the tab it was made with, else the profile's most
+      // recently shown Space.
+      if (XNStoredSpace* own = [self chooseOwnSpaceForBrowser:browser]) {
         _ownSpaceID = own.identifier;
-        _state.boundSpaceID = _ownSpaceID;
+        [XNSpaceRegistry.shared bindState:_state];
         [NSNotificationCenter.defaultCenter addObserver:self
                                                selector:@selector(registryChanged:)
                                                    name:XNSpaceRegistryDidChangeNotification
@@ -603,7 +608,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       }
     }
     [self syncSpacesFromState];
-    _currentSpaceID = _state.currentSpaceID;
+    _currentSpaceID = [self stateCurrentSpaceID];
     [NSNotificationCenter.defaultCenter addObserver:self
                                            selector:@selector(profileStateChanged:)
                                                name:XNProfileStateDidChangeNotification
@@ -666,6 +671,36 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 - (void)dealloc {
   [self shutdown];
+}
+
+// The registry Space this (normal) window shows; see -initWithBrowser:.
+- (XNStoredSpace*)chooseOwnSpaceForBrowser:(BrowserWindowInterface*)browser {
+  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+  Profile* profile = browser->GetProfile();
+  if (!registry) {
+    return nil;
+  }
+  const NSInteger meant = [XNWindowHost spaceIDForNewBrowser:browser];
+  if (meant > 0 && [registry space:meant isBackedByProfile:profile]) {
+    return [registry spaceWithID:meant];
+  }
+  // A tab dragged out of a Space, a page Chromium opened with this window:
+  // the Space its item belongs to, when it is one of this profile's.
+  TabStripModel* strip = browser->GetTabStripModel();
+  for (int i = 0; strip && i < strip->count(); ++i) {
+    XenonTabData* data = XenonTabData::FromWebContents(strip->GetWebContentsAt(i));
+    XNStoredItem* item = data ? [_state tabWithID:NS(data->item_id)] : nil;
+    if (item && [registry space:item.spaceID isBackedByProfile:profile]) {
+      return [registry spaceWithID:item.spaceID];
+    }
+  }
+  return [registry spaceForProfile:profile];
+}
+
+// The state's current space as this window's: its own Space for a Space
+// window (the state may back several Spaces), else the state's.
+- (NSInteger)stateCurrentSpaceID {
+  return _ownSpaceID ?: _state.currentSpaceID;
 }
 
 - (xenon::ChromiumServices*)services {
@@ -824,7 +859,12 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   const BOOL quitting = browser_shutdown::IsTryingToQuit() ||
                         browser_shutdown::HasShutdownStarted();
   if (!quitting) {
-    const BOOL others = _state.windowModels.allObjects.count > 0;
+    // Another window of the same Space (a profile's state may back several
+    // Spaces, each with its own window in a Xenon window).
+    BOOL others = NO;
+    for (XNChromiumBrowserModel* model in _state.windowModels.allObjects) {
+      others |= model != self && model->_ownSpaceID == _ownSpaceID;
+    }
     for (XNStoredItem* item in [_state.tabs copy]) {
       if (item.owner != self) {
         continue;
@@ -852,12 +892,28 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   NSUInteger adopted = 0;
   for (XNStoredItem* item in _state.tabs) {
-    if (!item.owner) {
+    if (!item.owner && [self ownsSpaceOfItem:item]) {
       item.owner = self;
       ++adopted;
     }
   }
   return adopted;
+}
+
+// Whether an unowned item belongs to this window's Space: its own Space's
+// items (a state backing several Spaces lists each Space's for its window).
+// Private windows and unbound states: every item.
+- (BOOL)ownsSpaceOfItem:(XNStoredItem*)item {
+  if (!_ownSpaceID) {
+    return YES;
+  }
+  if (item.spaceID == _ownSpaceID) {
+    return YES;
+  }
+  // A space the state does not know (cannot normally happen once bound):
+  // the profile's first Space takes it, as the binding does.
+  return ![_state spaceWithID:item.spaceID] &&
+         _state.boundSpaceID == _ownSpaceID;
 }
 
 - (BOOL)hasLoadedItem:(NSString*)itemID {
@@ -898,7 +954,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     if (_ownSpaceID) {
       // A Space's look is browser-wide (registry); the state only binds it.
       if (stored.identifier != _ownSpaceID) {
-        continue;  // Not this profile's (an unsplit test state).
+        continue;  // Another Space of the profile (or an unsplit test state).
       }
       if (XNStoredSpace* look = [XNSpaceRegistry.shared spaceWithID:_ownSpaceID]) {
         [self applyStoredLook:look toSpace:space];
@@ -907,14 +963,17 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     [list addObject:space];
   }
   if (!list.count && _state.spaces.count) {
+    // No record for the own Space (it is being removed from the profile):
+    // an empty own Space, never another Space's id.
     XNStoredSpace* first = _state.spaces.firstObject;
-    XNSpace* space = _spaceObjects[@(first.identifier)] ?: [[XNSpace alloc] init];
-    space.identifier = first.identifier;
-    _spaceObjects[@(first.identifier)] = space;
+    const NSInteger sid = _ownSpaceID ?: first.identifier;
+    XNSpace* space = _spaceObjects[@(sid)] ?: [[XNSpace alloc] init];
+    space.identifier = sid;
+    _spaceObjects[@(sid)] = space;
     [list addObject:space];
   }
   for (NSNumber* key in [_spaceObjects allKeys]) {
-    if (![_state spaceWithID:key.integerValue]) {
+    if (key.integerValue != _ownSpaceID && ![_state spaceWithID:key.integerValue]) {
       [_spaceObjects removeObjectForKey:key];
     }
   }
@@ -923,7 +982,14 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 - (void)syncArchive {
   [_archivedTabs removeAllObjects];
+  [_archivedRecords removeAllObjects];
   for (XNStoredArchivedTab* stored in _state.archive) {
+    // This Space's (and unknown-space) archived tabs; another Space of the
+    // profile lists its own.
+    if (_ownSpaceID && stored.spaceID && stored.spaceID != _ownSpaceID) {
+      continue;
+    }
+    [_archivedRecords addObject:stored];
     XNTab* tab = [XNTab tabWithTitle:stored.title
                                  url:stored.url
                         faviconColor:XNFaviconColorForURL(stored.url)];
@@ -946,7 +1012,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // The file has been read: its tabs become this window's rows (the first
 // window's), unloaded.
 - (void)profileStateLoaded:(NSNotification*)note {
-  _currentSpaceID = _state.currentSpaceID;
+  _currentSpaceID = [self stateCurrentSpaceID];
   [self syncSpacesFromState];
   const NSUInteger adopted = [self adoptUnownedItems];
   [self syncArchive];
@@ -1357,9 +1423,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if (![self spaceWithID:_currentSpaceID]) {
     // This window's space was deleted (here or in another window): the state's
     // current space is the neighbour the deleting window moved to.
-    _currentSpaceID = [self spaceWithID:_state.currentSpaceID]
-                          ? _state.currentSpaceID
-                          : _spaces.firstObject.identifier;
+    const NSInteger stateCurrent = [self stateCurrentSpaceID];
+    _currentSpaceID = [self spaceWithID:stateCurrent] ? stateCurrent
+                                                      : _spaces.firstObject.identifier;
   }
   const BOOL frozen = [self stateFrozen];
   BOOL dirty = NO;
@@ -1602,7 +1668,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     if (dirty) {
       [_state setNeedsSave];
     }
-    if (_state.loaded) {
+    if (_state.loaded && !_ownSpaceID) {
+      // Private windows. A Space window's start Space is the registry's
+      // most recently shown one, not the (shared) state's.
       _state.currentSpaceID = _currentSpaceID;
     }
     if (ownershipChanged) {
@@ -2844,11 +2912,12 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 - (void)restoreArchivedTabAtIndex:(NSInteger)index {
-  if (index < 0 || index >= (NSInteger)_state.archive.count) {
+  if (index < 0 || index >= (NSInteger)_archivedRecords.count) {
     return;
   }
-  XNStoredArchivedTab* record = _state.archive[index];
-  [_state.archive removeObjectAtIndex:index];
+  XNStoredArchivedTab* record = _archivedRecords[index];
+  [_archivedRecords removeObjectAtIndex:index];
+  [_state.archive removeObjectIdenticalTo:record];
   [_state changed];
   BOOL ntp = [record.url isEqualToString:XNNewTabURL];
   [self addNewTabWithURL:ntp ? nil : record.url];
@@ -2946,14 +3015,22 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   [self addSpaceNamed:name emoji:@"✨"];
 }
 
-// A new Space is a new profile: the registry adds it (every window lists it
+// A new Space in a new profile: the registry adds it (every window lists it
 // at once), its window is created from the new profile, and this window
 // switches to it (a New Tab page there).
 - (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji {
+  [self addSpaceNamed:name emoji:emoji profile:nil];
+}
+
+// The same in an existing profile |profileID| (shared profiles: the new
+// Space's Browser is another Browser of that Profile).
+- (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji profile:(NSString*)profileID {
   if (_privateWindow || !_ownSpaceID) {
     return;  // One space only.
   }
-  XNStoredSpace* added = [XNSpaceRegistry.shared addSpaceNamed:name emoji:emoji];
+  XNStoredSpace* added = [XNSpaceRegistry.shared addSpaceNamed:name
+                                                         emoji:emoji
+                                                    profileDir:profileID];
   NSArray<XNSpace*>* spaces = self.spaces;
   for (NSUInteger i = 0; i < spaces.count; ++i) {
     if (spaces[i].identifier == added.identifier) {
@@ -2978,6 +3055,26 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     return;
   }
   [XNSpaceRegistry.shared removeSpace:space.identifier];
+}
+
+- (BOOL)canMoveSpace:(XNSpace*)space by:(NSInteger)delta {
+  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+  if (_privateWindow || !_ownSpaceID || !space || !registry) {
+    return NO;
+  }
+  XNStoredSpace* stored = [registry spaceWithID:space.identifier];
+  NSInteger at = stored ? (NSInteger)[registry.spaces indexOfObjectIdenticalTo:stored] : -1;
+  return at >= 0 && at + delta >= 0 && at + delta < (NSInteger)registry.spaces.count;
+}
+
+// The registry reorders and posts its change notification: every window's
+// switcher follows, the order is saved in xenon.spaces and Go to Space n
+// reads the new order. The current Space (tracked by id) stays current.
+- (void)moveSpace:(XNSpace*)space toIndex:(NSInteger)index {
+  if (_privateWindow || !_ownSpaceID || !space) {
+    return;
+  }
+  [XNSpaceRegistry.shared moveSpace:space.identifier toIndex:index];
 }
 
 - (void)customizeSpace:(XNSpace*)space
@@ -3677,7 +3774,9 @@ gfx::Rect ScreenRectOfView(NSView* view) {
 #pragma mark Settings (xenon.* prefs)
 
 - (PrefService*)prefs {
-  return _browser ? _browser->GetProfile()->GetPrefs() : nullptr;
+  // The original profile's prefs: a private window's own pref service is an
+  // overlay, a write there is lost.
+  return _browser ? _browser->GetProfile()->GetOriginalProfile()->GetPrefs() : nullptr;
 }
 
 // Every setting change, wherever it was made (chrome://settings, another
@@ -3805,6 +3904,12 @@ static XNDefaultBrowserState MapDefaultState(shell_integration::DefaultWebClient
   if (!prefs) {
     return XNStartupBehaviorNewTab;
   }
+  // The browser-wide choice: the pane shows the same value in every Space.
+  PrefService* local = [self localState];
+  const int chosen = local ? local->GetInteger(xenon::xprefs::kStartupChoice) : -1;
+  if (chosen >= 0 && !SessionStartupPref::TypeIsManaged(prefs)) {
+    return chosen == 1 ? XNStartupBehaviorContinue : XNStartupBehaviorNewTab;
+  }
   switch (SessionStartupPref::GetStartupPref(prefs).type) {
     case SessionStartupPref::LAST:
       return XNStartupBehaviorContinue;
@@ -3821,10 +3926,16 @@ static XNDefaultBrowserState MapDefaultState(shell_integration::DefaultWebClient
   }
   const SessionStartupPref pref(behavior == XNStartupBehaviorContinue ? SessionStartupPref::LAST
                                                                       : SessionStartupPref::DEFAULT);
-  // The profile Xenon starts with is not known in advance: every loaded one.
+  // Browser-wide: later profiles adopt it when they get a Xenon window.
+  if (PrefService* local = [self localState]) {
+    local->SetInteger(xenon::xprefs::kStartupChoice,
+                      behavior == XNStartupBehaviorContinue ? 1 : 0);
+  }
+  // The profile Xenon starts with is not known in advance: every loaded one
+  // (never the system or guest profiles).
   if (g_browser_process && g_browser_process->profile_manager()) {
     for (Profile* profile : g_browser_process->profile_manager()->GetLoadedProfiles()) {
-      if (!profile->IsOffTheRecord()) {
+      if (!profile->IsOffTheRecord() && !profile->IsSystemProfile() && !profile->IsGuestSession()) {
         SessionStartupPref::SetStartupPref(profile, pref);
       }
     }

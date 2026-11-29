@@ -18,7 +18,14 @@ mkdir -p "$FIX/logs"
 if lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
   echo "port $PORT busy (stale fixture server?); kill it and rerun" >&2; exit 2
 fi
-python3 "$HERE/../chromium/xn_slow_server.py" $PORT "$FIX/www" &
+# Phase T: xn_day_server.py = xn_slow_server.py + /day/* routes (+ TLS on $HTTPS_PORT
+# with a throw-away self-signed certificate when openssl is there).
+HTTPS_PORT=8800; TLS=()
+if openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=127.0.0.1 -days 2 \
+     -keyout "$FIX/tls-key.pem" -out "$FIX/tls-cert.pem" >/dev/null 2>&1; then
+  TLS=($HTTPS_PORT "$FIX/tls-cert.pem" "$FIX/tls-key.pem")
+fi
+python3 "$HERE/xn_day_server.py" $PORT "$FIX/www" ${TLS[@]+"${TLS[@]}"} &
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null' EXIT
 sleep 1
@@ -34,7 +41,9 @@ EXTS="$FIX/ext/test,$FIX/ext/badge,$FIX/ext/spin,$FIX/ext/noicon,$FIX/ext/disabl
 run() { # phase, extra args...
   local ph=$1; shift
   local pn=$ph   # *-2 phases reuse their first phase's profile (a restart)
-  case $ph in persist-2) pn=persist-1;; spaces-2) pn=spaces-1;; spaces-migrate-2) pn=spaces-migrate;; esac
+  case $ph in persist-2) pn=persist-1;; spaces-2) pn=spaces-1;; spaces-migrate-2) pn=spaces-migrate;;
+    sharedprofiles-2) pn=sharedprofiles;; settings-persist-2) pn=settings-persist-1;;
+    datasafety-kill-2) pn=datasafety-kill-1;; datasafety-purge-2) pn=datasafety-purge-1;; esac
   local prof="/tmp/xenon-prof-$pn" log="$FIX/logs/$ph.log"
   [ "$pn" = "$ph" ] && rm -rf "$prof"
   if [ "$ph" = spaces-migrate ]; then
@@ -43,23 +52,42 @@ run() { # phase, extra args...
     mkdir -p "$prof/Default"
     cp "$HERE/legacy-spaces-state.json" "$prof/Default/Xenon State"
   fi
+  if [ "$ph" = datasafety-corrupt ]; then
+    # An unreadable Xenon State (truncated JSON plus binary noise).
+    mkdir -p "$prof/Default"
+    { printf '{"version": 3, "spaces": [{"id": 1, "name": "Ho'; head -c 512 /dev/urandom; } \
+      > "$prof/Default/Xenon State"
+  fi
   rm -rf /tmp/xenon-selftest
   : > "$log"
   local sel=--xenon-selftest=$ph
   [ "$ph" = full ] && sel=--xenon-selftest=/tmp/xenon-selftest
-  timeout 600 open -g -n -W "$APP" --stderr "$log" --args --user-data-dir="$prof" \
+  local limit=600
+  [ "$ph" = soak ] && limit=$(( ${XN_SOAK_MIN:-30} * 60 + 600 ))
+  timeout $limit open -g -n -W "$APP" --stderr "$log" --args --user-data-dir="$prof" \
     --use-mock-keychain --no-first-run --no-default-browser-check \
     --disable-backgrounding-occluded-windows ${XN_EXTRA_ARGS:-} --xenon-selftest-screen="${XN_TEST_SCREEN:-Testing Display}" "$sel" "$@" about:blank
-  printf '%-12s PASS=%s FAIL=%s\n' "$ph" \
+  printf '%-12s PASS=%s FAIL=%s GAP=%s\n' "$ph" \
     "$(grep -c 'XENON-SELFTEST.*PASS' "$log")" \
-    "$(grep 'XENON-SELFTEST' "$log" | grep -c 'FAIL')"
+    "$(grep 'XENON-SELFTEST' "$log" | grep -c 'FAIL')" \
+    "$(grep -c 'XENON-SELFTEST # GAP:' "$log")"
   grep 'XENON-SELFTEST' "$log" | grep 'FAIL' | head -10
 }
 
 PHASES=("$@")
 [ ${#PHASES[@]} -eq 0 ] && PHASES=(full windows ${XN_FULLSCREEN:+fullscreen} app appearance loading prompts find \
   settings media crosswindow customize persist-1 persist-2 favorites archive permissions empty delspace pathfinder profiles shortcuts \
-  text spaces-1 spaces-2 spaces-migrate spaces-migrate-2 shared shared-close shared-fs shared-frames shared-pointer shared-slide)
+  text spaces-1 spaces-2 spaces-migrate spaces-migrate-2 shared shared-close shared-fs shared-frames shared-pointer shared-slide \
+  sharedprofiles sharedprofiles-2 \
+  tabs-extra spaces-extra nav pagefeat downloads window-extra settings-persist-1 settings-persist-2 perf
+  datasafety-kill-1 datasafety-kill-2 datasafety-corrupt datasafety-purge-1 datasafety-purge-2 \
+  gaps gaps-corrupt)
+# Opt-in only (named on the command line): soak (XN_SOAK_MIN, default 30 min),
+# tabs-crash (real chrome://crash), bench, onscreen, ubo, fullscreen.
+REPO="${REPO:-$(cd "$SRC/../.." && pwd)}"
+THRESHOLDS="$REPO/testdata/fullmode/thresholds.env"
+case "$APP" in */out/Release/*) PERF_COL=REL;; *) PERF_COL=DEV;; esac
+PERF_ARGS=(--xenon-selftest-page-base=$BASE --xenon-perf-thresholds="$THRESHOLDS" --xenon-perf-column=$PERF_COL)
 for ph in "${PHASES[@]}"; do
   case $ph in
     full) run full --load-extension="$EXTS" \
@@ -77,6 +105,9 @@ for ph in "${PHASES[@]}"; do
     spaces-1|spaces-migrate|spaces-migrate-2)
       run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE ;;
     spaces-2) run $ph --xenon-selftest-page-base=$BASE ;;   # Chromium picks the profile
+    # Several Spaces share a profile (phase F); -2 is the restart.
+    sharedprofiles) run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE ;;
+    sharedprofiles-2) run $ph --xenon-selftest-page-base=$BASE ;;
     # One native window for every Space (XNWindowHost).
     shared|shared-close|shared-fs|shared-frames|shared-pointer|shared-slide)
       run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE \
@@ -85,6 +116,16 @@ for ph in "${PHASES[@]}"; do
     persist-2) run persist-2 --restore-last-session --xenon-selftest-favicon-url=${BASE}fav.html ;;
     persist-1|favorites) run $ph --profile-directory=Default --xenon-selftest-favicon-url=${BASE}fav.html ;;
     archive) run archive --archive-after=5 ;;
+    # Phase T (chromium/xn_selftest_day.inc).
+    nav) run nav --xenon-selftest-page-base=$BASE ${TLS:+--xenon-selftest-https-base=https://127.0.0.1:$HTTPS_PORT/} ;;
+    gaps|gaps-corrupt|tabs-extra|tabs-crash|spaces-extra|pagefeat|downloads|window-extra|datasafety-purge-1|datasafety-purge-2)
+      run $ph --xenon-selftest-page-base=$BASE ;;
+    settings-persist-1|settings-persist-2|datasafety-kill-1|datasafety-kill-2|datasafety-corrupt)
+      run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE ;;
+    perf) run perf "${PERF_ARGS[@]}"
+          python3 "$HERE/xn_perf_report.py" "$FIX/logs/perf.log" "$REPO/docs/xenon-verify" "$APP" perf ;;
+    soak) run soak "${PERF_ARGS[@]}" --xenon-soak-minutes="${XN_SOAK_MIN:-30}"
+          python3 "$HERE/xn_perf_report.py" "$FIX/logs/soak.log" "$REPO/docs/xenon-verify" "$APP" soak ;;
     *) run $ph ;;
   esac
 done

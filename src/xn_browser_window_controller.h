@@ -27,6 +27,11 @@ NS_ASSUME_NONNULL_BEGIN
 extern NSString* const XNDeleteSpaceWarning;
 
 @protocol XNBrowserModelProtocol;
+@class XNSpace;
+@class XNNewSpaceForm;
+// The Delete Space text for |space|: XNDeleteSpaceWarning, or (its profile
+// backs other Spaces) one saying the profile's cookies and logins stay.
+NSString* XNDeleteSpaceWarningFor(id<XNBrowserModelProtocol> model, XNSpace* space);
 @class XNCommandBar;
 @class XNSidebarView;
 @class XNCustomizeSpacePanel;
@@ -162,6 +167,9 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // Delete Space…: the confirmation sheet (nil when none), and the confirmed
 // deletion (slides to the neighbour space first). Tests.
 @property(nonatomic, readonly, nullable) NSAlert* deleteSpaceAlert;
+// New Space…: the sheet and its form while it is up (tests).
+@property(nonatomic, readonly, nullable) NSAlert* spaceCreationAlert;
+@property(nonatomic, readonly, nullable) XNNewSpaceForm* spaceCreationForm;
 - (void)deleteSpace:(nullable id)sender;
 - (void)performDeleteSpace:(XNSpace*)space;
 // Shadow under the sidebar, visible only while peeking (tests).
@@ -239,6 +247,9 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // Close Tabs to the Right / Close Other Tabs; never other spaces' tabs).
 - (void)closeTabsToTheRightOfActive;
 - (void)closeOtherTabsInSpace;
+// Focus Sidebar (Ctrl+Cmd+T): shows the sidebar when hidden and puts the
+// keyboard focus ring on the active tab (see XNSidebarView keyboard navigation).
+- (void)focusSidebar:(nullable id)sender;
 // A private window (incognito / guest model): dark, violet-tinted glass.
 @property(nonatomic, readonly, getter=isPrivateWindow) BOOL privateWindow;
 
