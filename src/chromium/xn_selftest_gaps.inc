@@ -153,6 +153,7 @@ void RunGaps() {
 // An unreadable Xenon State is kept next to the profile's file (newest three).
 void RunGapsCorrupt() {
   Note(@"scenario: gaps-corrupt (backup of an unparsable Xenon State)");
+  base::ScopedAllowBlockingForTesting allow;  // Reads the state file directly.
   NSString* tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:
                       [NSString stringWithFormat:@"xn-gaps-corrupt-%d", getpid()]];
   [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];

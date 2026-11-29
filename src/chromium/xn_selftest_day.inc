@@ -262,34 +262,44 @@ void RunDayTabs() {
   bool healed = WaitFor(^{ return !victim->IsCrashed() && !victim->IsLoading(); }, 15);
   Check(healed, @"sad tab: Reload brings the page back");
 
-  // Tab search (Cmd+Shift+A): finds an open tab by title and switches to it.
-  OpenPage(e, @"DayNeedle", @"lightcyan");
-  OpenPage(e, @"DayHay", @"white");
-  PressKey(e.c.window, @"A", 0, kCmd | kShift);
-  WaitFor(^{ return e.c.commandBar != nil; }, 5);
-  XNCommandBar* bar = e.c.commandBar;
-  Check(bar != nil, @"tab search: Cmd+Shift+A opens the command bar");
-  if (bar) {
-    bar.queryText = @"DayNeedle";
-    __block NSInteger hit = -1;
-    WaitFor(^{
-      NSArray<XNSuggestion*>* list = bar.suggestions;
-      for (NSUInteger i = 0; i < list.count; ++i) {
-        if (list[i].kind == XNSuggestionKindSwitchTab && [list[i].tab.title isEqualToString:@"DayNeedle"]) {
-          hit = (NSInteger)i;
-          return true;
+  // Tab search (Cmd+Shift+A): finds an open tab and switches to it. The
+  // Chromium command bar offers "Switch to Tab" for the open tabs whose URL its
+  // autocomplete knows (history), so the tab is a fixture page on the test
+  // server (a data: URL never reaches history), searched by its URL.
+  const std::string tabSearchBase = PageBase();
+  Check(!tabSearchBase.empty(), @"tab search: page base given");
+  if (!tabSearchBase.empty()) {
+    NSString* needleURL = [base::SysUTF8ToNSString(tabSearchBase) stringByAppendingString:@"xn-blue.html"];
+    NSString* otherURL = [base::SysUTF8ToNSString(tabSearchBase) stringByAppendingString:@"xn-red.html"];
+    OpenURLTab(e, needleURL, "xn-blue.html");
+    OpenURLTab(e, otherURL, "xn-red.html");
+    Spin(1.0);  // History records the visits.
+    PressKey(e.c.window, @"A", 0, kCmd | kShift);
+    WaitFor(^{ return e.c.commandBar != nil; }, 5);
+    XNCommandBar* bar = e.c.commandBar;
+    Check(bar != nil, @"tab search: Cmd+Shift+A opens the command bar");
+    if (bar) {
+      bar.queryText = @"xn-blue";
+      __block NSInteger hit = -1;
+      WaitFor(^{
+        NSArray<XNSuggestion*>* list = bar.suggestions;
+        for (NSUInteger i = 0; i < list.count; ++i) {
+          if (list[i].kind == XNSuggestionKindSwitchTab && [list[i].tab.title isEqualToString:@"xn-blue.html"]) {
+            hit = (NSInteger)i;
+            return true;
+          }
         }
+        return false;
+      }, 10);
+      Check(hit >= 0, [NSString stringWithFormat:@"tab search: 'xn-blue' offers its open tab (%@)", RowsDescription(e.c)]);
+      if (hit >= 0) {
+        [bar activateSuggestionAtIndex:hit];
+        WaitFor(^{ return ActiveTitle(strip) == "xn-blue.html"; }, 5);
       }
-      return false;
-    }, 10);
-    Check(hit >= 0, [NSString stringWithFormat:@"tab search: 'DayNeedle' offers its open tab (%@)", RowsDescription(e.c)]);
-    if (hit >= 0) {
-      [bar activateSuggestionAtIndex:hit];
-      WaitFor(^{ return ActiveTitle(strip) == "DayNeedle"; }, 5);
+      Check(ActiveTitle(strip) == "xn-blue.html" && DayStripCountOf(strip, @"xn-blue.html") == 1,
+            @"tab search: choosing it switches to that tab (no new tab)");
+      if (e.c.commandBar) [e.c dismissCommandBar];
     }
-    Check(ActiveTitle(strip) == "DayNeedle" && DayStripCountOf(strip, @"DayNeedle") == 1,
-          @"tab search: choosing it switches to that tab (no new tab)");
-    if (e.c.commandBar) [e.c dismissCommandBar];
   }
   ResetXenon(e);
 }
@@ -606,9 +616,15 @@ void RunDayWindow() {
   Check(w2.visible && WindowOnTestDisplay(w2), @"window: the second window is on the test display");
   Check(e.c.window.visible, @"window: the first window stays");
   // Minimise (emulated in a test run: no Dock animation) and restore.
-  chrome::ExecuteCommand(second->browser(), IDC_MINIMIZE_WINDOW);
+  // (IDC_MINIMIZE_WINDOW is not a Browser command on macOS: Window > Minimize is
+  // the system's -performMiniaturize:, which reaches the window's Minimize().)
+  second->browser()->GetWindow()->Minimize();
   bool mini = WaitFor(^{ return (bool)w2.miniaturized; }, 5);
-  Check(mini && e.c.window.visible, @"window: Minimize minimises only that window");
+  Check(mini && e.c.window.visible,
+        [NSString stringWithFormat:@"window: Minimize minimises only that window (second miniaturized %d "
+                                   @"visible %d, first visible %d, same window %d)",
+                                   (int)w2.miniaturized, (int)w2.visible, (int)e.c.window.visible,
+                                   (int)(w2 == e.c.window)]);
   [w2 deminiaturize:nil];
   bool restored = WaitFor(^{ return !w2.miniaturized && w2.visible; }, 5);
   Check(restored && WindowOnTestDisplay(w2), @"window: restore brings it back on the test display");
@@ -641,11 +657,28 @@ void RunDaySettings1() {
   };
   BrowserWindowInterface* b = e.b;
   NSWindow* w = e.c.window;
+  __block bool cmdCommaHandled = false;
   const Entry entries[] = {
       {@"IDC_OPTIONS", ^{ chrome::ExecuteCommand(b, IDC_OPTIONS); }},
       {@"AppController -showPreferences:",
        ^{ [NSApp sendAction:NSSelectorFromString(@"showPreferences:") to:NSApp.delegate from:nil]; }},
-      {@"Cmd+,", ^{ PressKey(w, @",", 43, kCmd); }},
+      {@"Cmd+,", ^{
+         // The window's key-equivalent path first, then the main menu (what
+         // -[NSApplication sendEvent:] does), all in process.
+         NSEvent* ev = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                        location:NSZeroPoint
+                                   modifierFlags:kCmd
+                                       timestamp:NSProcessInfo.processInfo.systemUptime
+                                    windowNumber:w.windowNumber
+                                         context:nil
+                                      characters:@","
+                     charactersIgnoringModifiers:@","
+                                       isARepeat:NO
+                                         keyCode:43];
+         cmdCommaHandled = [w performKeyEquivalent:ev];
+         if (!cmdCommaHandled) cmdCommaHandled = [NSApp.mainMenu performKeyEquivalent:ev];
+         Spin(0.3);
+       }},
   };
   for (const Entry& entry : entries) {
     [settings.window orderOut:nil];
@@ -653,7 +686,20 @@ void RunDaySettings1() {
     bool shown = WaitFor(^{ return (bool)settings.window.visible; }, 10);
     Check(shown && OnSelftestScreen(settings.window),
           [NSString stringWithFormat:@"settings %@: window shown on the test display", entry.name]);
-    if (!shown) continue;
+    if (!shown) {
+      NSMenuItem* prefsItem = nil;
+      for (NSMenuItem* top in NSApp.mainMenu.itemArray) {
+        for (NSMenuItem* item in top.submenu.itemArray) {
+          if (item.tag == IDC_OPTIONS) prefsItem = item;
+        }
+      }
+      Note([NSString stringWithFormat:@"settings %@: not shown; handled %d, item '%@' key '%@' mask %lx enabled %d "
+                                      @"action %@ key window %d",
+                                      entry.name, (int)cmdCommaHandled, prefsItem.title, prefsItem.keyEquivalent,
+                                      (unsigned long)prefsItem.keyEquivalentModifierMask, (int)prefsItem.enabled,
+                                      NSStringFromSelector(prefsItem.action), (int)w.keyWindow]);
+      continue;
+    }
     int ok = 0;
     for (NSInteger i = 0; i < kXNSettingsSectionCount; ++i) {
       [settings selectSection:(XNSettingsSection)i];

@@ -496,6 +496,12 @@ void NameProfile(const base::FilePath& path, NSString* name) {
 
 - (void)changed {
   [self setNeedsSave];
+  // Spaces (names, order, profile) live in Local State, which Chromium writes
+  // lazily (about 10 s). A rename, new / deleted / moved Space must survive a
+  // crash right after it, like the profile's Xenon State does (datasafety-kill).
+  if (g_browser_process && g_browser_process->local_state()) {
+    g_browser_process->local_state()->CommitPendingWrite();
+  }
   // Keep the profile list's names in step (renames included).
   if (ProfileManager* pm = g_browser_process->profile_manager()) {
     for (XNStoredSpace* space in _spaces) {
