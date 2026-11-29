@@ -157,6 +157,8 @@ Findings (no questions were asked). Constraints changed during the run: the user
 - Command (never touches Default): `gn gen out/Release` after writing the args, then `nice -n 10 python3 third_party/depot_tools/autoninja.py -C out/Release chrome` with `SISO_PATH` set as `helium_build` does (`chromedriver` is not built).
 - Measured: a clean full build took 4h53m (57,589 steps, `nice -n 10`, 10 cores); no release-config-specific compile errors. Output: `build/src/out/Release/Xenon.app` (Xenon enabled).
 - Smoke test: `APP=<out/Release/Xenon.app> testdata/run_selftests.sh app` (throwaway profile under /tmp, `--use-mock-keychain`, window on Testing Display, never activated): 6 passed, 0 failed. `run_selftests.sh` now honours `APP` to point at another build.
+- Rebuild 2026-11-29 (settings plan complete, source at `a1c8956`): incremental over the earlier Release tree, 1073 steps, 6m54s (`-j 3`, `renice 10`, owner's machine limit). `gn gen` is not on PATH; autoninja regenerates `build.ninja` itself. Output `build/src/out/Release/Xenon.app`, 332 MB. Smoke test on Testing Display (`XN_EXTRA_ARGS="--window-position=-1820,-1000 --window-size=1400,900"`): `app` 6 passed, 0 failed, 0 gaps. Not signed, no DMG.
+- Full-mode run not started: CLAUDE.md needs the owner to say in chat that they are away for that run, and the owner was active in chat during this run. Display-asleep gap re-run (`full`, `shared`, `shared-close`, `shared-slide`, standalone) also left for an awake display.
 
 ## Native Settings window
 
