@@ -513,7 +513,9 @@ sc_perf_space_frames() { # frame intervals during Space switches (needs --xenon-
   [ -s "$RUN/perf-frames.log" ] || skip "app has no --xenon-perf-log yet (follow-up, see docs/xenon-test-suite.md)"
   read -r p95 mx dropped < <(python3 - "$RUN/perf-frames.log" <<'PY'
 import sys
-v = sorted(float(l.split()[-1]) for l in open(sys.argv[1]) if l.strip())
+import json
+v = sorted(json.loads(l)["ms"] for l in open(sys.argv[1])
+           if l.strip() and json.loads(l).get("event") == "space_switch_frame")
 p95 = v[int(0.95 * (len(v) - 1))]
 print(p95, v[-1], 100.0 * sum(1 for x in v if x > 17.5) / len(v))
 PY
