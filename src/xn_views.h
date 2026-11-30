@@ -211,6 +211,12 @@ extern const NSTimeInterval kXNLoadingBarFadeDuration;  // 0.3
 - (void)stepBy:(NSTimeInterval)dt;
 // Visible: loading, running to the end, or fading.
 @property(nonatomic, readonly) BOOL active;
+// The current Space's first colour; nil = the default accent (purple). The
+// line, head and glow use it, nudged in lightness when it is too close to
+// the strip background in the current appearance (see -renderedColor).
+@property(nonatomic, strong, nullable) NSColor* barColor;
+// The colour actually drawn for the current appearance.
+@property(nonatomic, readonly) NSColor* renderedColor;
 @property(nonatomic, readonly) double displayedProgress;
 @property(nonatomic, readonly) double targetProgress;
 // Opacity 0...1 (fades from 1 over |kXNLoadingBarFadeDuration| after the end).

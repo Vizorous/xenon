@@ -7684,6 +7684,17 @@ void RunSettingsScenarios() {
   local->ClearPref(xenon::xprefs::kSidebarPeek);
   Spin(0.4);
   Check(c.sidebarVisible && !c.sidebarPeeking, @"settings: back to docked");
+  // Browser-wide: a controller that missed the change (hidden Space) catches
+  // up when it is shown (-syncSettingsFromModel is what the host calls).
+  local->SetBoolean(xenon::xprefs::kSidebarVisible, false);
+  [c syncSettingsFromModel];
+  Spin(0.5);
+  Check(!c.sidebarVisible, @"settings: sync applies the browser-wide hidden state");
+  local->SetBoolean(xenon::xprefs::kSidebarVisible, true);
+  [c syncSettingsFromModel];
+  Spin(0.5);
+  Check(c.sidebarVisible, @"settings: sync applies the browser-wide docked state");
+  local->ClearPref(xenon::xprefs::kSidebarVisible);
   (void)w;
 
   // Mapped Helium pref: "Show progress bar" is Xenon's loading bar.

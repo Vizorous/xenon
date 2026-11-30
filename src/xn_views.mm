@@ -1391,16 +1391,51 @@ constexpr double kMinShownProgress = 0.05;
   [self updateColors];
 }
 
-// Accent-tinted; lighter in dark mode so the glow reads on dark glass.
-- (void)updateColors {
+// The Space's first colour (else the accent), kept readable against the
+// strip: in dark appearance it is lightened to a luminance of at least 0.45,
+// in light appearance darkened to at most 0.72 (a blend toward white / black,
+// hue kept). The default accent is lighter in dark mode as before.
+- (NSColor*)renderedColor {
+  __block NSColor* result = nil;
   [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
     BOOL dark = XNIsDarkAppearance(nil);
+    NSColor* custom = [self->_barColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (custom) {
+      auto lum = [](NSColor* c) {
+        return 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent;
+      };
+      NSColor* c = custom;
+      for (int i = 0; i < 12; ++i) {
+        const CGFloat l = lum(c);
+        if (dark && l < 0.45) {
+          c = [c blendedColorWithFraction:0.12 ofColor:NSColor.whiteColor];
+        } else if (!dark && l > 0.72) {
+          c = [c blendedColorWithFraction:0.12 ofColor:NSColor.blackColor];
+        } else {
+          break;
+        }
+      }
+      result = c;
+      return;
+    }
     NSColor* accent = [NSColor.controlAccentColor
         colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     NSColor* c = dark ? [accent blendedColorWithFraction:0.35
                                                  ofColor:NSColor.whiteColor]
                       : accent;
-    c = c ?: XNTheme.accent;
+    result = c ?: XNTheme.accent;
+  }];
+  return result;
+}
+
+- (void)setBarColor:(NSColor*)color {
+  _barColor = color;
+  [self updateColors];
+}
+
+- (void)updateColors {
+  [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    NSColor* c = [self renderedColor];
     auto with = [&](CGFloat a) {
       return (id)[c colorWithAlphaComponent:a].CGColor;
     };

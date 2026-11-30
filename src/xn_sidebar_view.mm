@@ -26,6 +26,30 @@ constexpr CGFloat kPadSide = 10;
 // tiles on every side, so the tiles never touch its edge (and it stays
 // inside the sidebar padding).
 constexpr CGFloat kFavDropPad = 6;
+constexpr CGFloat kFavTileHeight = 40;
+constexpr CGFloat kFavTileGap = 8;
+
+// Tiles per row for |n| favorites in a box |width| wide: at most
+// M = floor((W + gap) / (H + gap)) per row (never narrower than square),
+// R = ceil(n / M) rows, C = ceil(n / R) per row (balanced), the last row
+// holding the rest. Every row then shares the full width equally.
+NSArray<NSNumber*>* XNFavoriteRowCounts(NSUInteger n, CGFloat width) {
+  NSMutableArray<NSNumber*>* counts = [NSMutableArray array];
+  if (n == 0) {
+    return counts;
+  }
+  const NSUInteger m = std::max<NSUInteger>(
+      1, (NSUInteger)floor((width + kFavTileGap) / (kFavTileHeight + kFavTileGap)));
+  const NSUInteger rows = (n + m - 1) / m;
+  const NSUInteger per = (n + rows - 1) / rows;
+  NSUInteger left = n;
+  while (left > 0) {
+    const NSUInteger k = std::min(per, left);
+    [counts addObject:@(k)];
+    left -= k;
+  }
+  return counts;
+}
 constexpr CGFloat kPadBottom = 12;
 constexpr CGFloat kSectionGap = 12;
 constexpr CGFloat kTabRowHeight = 34;
@@ -105,6 +129,10 @@ NSHashTable* AllSidebars() {
 BOOL gTestIgnoresOtherApps = NO;
 
 }  // namespace
+
+NSArray<NSNumber*>* XNFavoriteRowCountsForTesting(NSUInteger n, CGFloat width) {
+  return XNFavoriteRowCounts(n, width);
+}
 
 #pragma mark - XNTabMediaControlsView
 
@@ -958,7 +986,12 @@ static BOOL XNHasFocusRing(NSView* host) {
                          ? nil
                          : (selected ? XNTheme.pinnedTileFill
                                      : XNTheme.pinnedTileRestFill);
-    XNSetSize(self, 50, 40);
+    // Height fixed; the width comes from the row (equal shares of the full
+    // box width), never narrower than square.
+    XNActivate(@[
+      [self.heightAnchor constraintEqualToConstant:kFavTileHeight],
+      [self.widthAnchor constraintGreaterThanOrEqualToConstant:kFavTileHeight],
+    ]);
     XNBoxView* icon = [[XNBoxView alloc] init];
     _icon = icon;
     ShowFavicon(icon, tab);
@@ -1285,6 +1318,11 @@ static BOOL XNHasFocusRing(NSView* host) {
 @interface XNWindowControlsView : NSView
 // Fullscreen: the system buttons are hidden and Xenon's own are shown.
 - (void)setFullscreenStyle:(BOOL)fullscreen;
+// The pointer (window coordinates) is over the group: all three glyphs show.
+// Also driven by a mouse-moved monitor, so it never depends on the tracking
+// area alone (which a covering view or a lost tracking pass can starve).
+@property(nonatomic, readonly) BOOL mouseInside;
+- (void)updateHoverFromWindowPoint:(NSPoint)windowPoint;
 @end
 
 // Fallback traffic light drawn by Xenon: AppKit hides the standalone system
@@ -1373,6 +1411,49 @@ static BOOL XNHasFocusRing(NSView* host) {
   NSArray<NSButton*>* _buttons;
   XNFullscreenLightsView* _fsLights;
   NSArray<XNFallbackLightButton*>* _fsButtons;
+  id _moveMonitor;
+}
+
+- (BOOL)mouseInside {
+  return _mouseInside;
+}
+
+- (void)updateHoverFromWindowPoint:(NSPoint)windowPoint {
+  NSPoint p = [self convertPoint:windowPoint fromView:nil];
+  BOOL inside = !self.hiddenOrHasHiddenAncestor && self.window &&
+                NSPointInRect(p, NSMakeRect(0, -4, 66, 22));
+  if (inside != _mouseInside) {
+    [self setMouseInside:inside];
+  }
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  if (_moveMonitor) {
+    [NSEvent removeMonitor:_moveMonitor];
+    _moveMonitor = nil;
+  }
+  if (!self.window) {
+    return;
+  }
+  self.window.acceptsMouseMovedEvents = YES;
+  __weak XNWindowControlsView* weakSelf = self;
+  _moveMonitor = [NSEvent
+      addLocalMonitorForEventsMatchingMask:NSEventMaskMouseMoved | NSEventMaskMouseEntered |
+                                           NSEventMaskMouseExited
+                                   handler:^NSEvent*(NSEvent* e) {
+                                     XNWindowControlsView* me = weakSelf;
+                                     if (me && e.window == me.window) {
+                                       [me updateHoverFromWindowPoint:e.locationInWindow];
+                                     }
+                                     return e;
+                                   }];
+}
+
+- (void)dealloc {
+  if (_moveMonitor) {
+    [NSEvent removeMonitor:_moveMonitor];
+  }
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -1483,6 +1564,7 @@ static BOOL XNHasFocusRing(NSView* host) {
   _mouseInside = inside;
   for (NSButton* b in _buttons) {
     b.needsDisplay = YES;
+    [b displayIfNeeded];
   }
   for (XNFallbackLightButton* b in _fsButtons) {
     b.groupHover = inside;
@@ -1499,6 +1581,9 @@ static BOOL XNHasFocusRing(NSView* host) {
 
 // Queried by the standard window button cells.
 - (BOOL)_mouseInGroup:(NSButton*)button {
+  return _mouseInside;
+}
+- (BOOL)mouseInGroup:(NSButton*)button {
   return _mouseInside;
 }
 
@@ -2753,6 +2838,8 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   XNBoxView* _favDropBox;  // Padded drop highlight around the tiles.
   BOOL _favDropShown;
   NSStackView* _favoritesRow;  // Vertical: one horizontal stack per row.
+  NSArray<NSView*>* _favoriteTileViews;
+  CGFloat _favoriteLayoutWidth;
   NSMutableArray<NSStackView*>* _favoriteRowStacks;
   XNFavoritesEmptyView* _favoritesEmpty;  // Placeholder when there are none.
   XNTabList* _list;
@@ -3050,6 +3137,11 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   _favoritesRow.alignment = NSLayoutAttributeLeading;
   _favoritesRow.spacing = 8;
   _favoritesRow.translatesAutoresizingMaskIntoConstraints = NO;
+  _favoritesBox.postsFrameChangedNotifications = YES;
+  [NSNotificationCenter.defaultCenter addObserver:self
+                                         selector:@selector(xn_favoritesBoxResized:)
+                                             name:NSViewFrameDidChangeNotification
+                                           object:_favoritesBox];
   [_favoritesBox addSubview:_favoritesRow];
   XNPinEdges(_favoritesRow, _favoritesBox, NSEdgeInsetsZero);
   // (Arranged in the swipeable page by buildTabList: each space's favorites
@@ -3085,23 +3177,41 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   while (_favoriteRowStacks.count <= i) {
     NSStackView* row = [[NSStackView alloc] init];
     row.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    row.spacing = 8;
+    row.spacing = kFavTileGap;
+    row.distribution = NSStackViewDistributionFillEqually;
     row.translatesAutoresizingMaskIntoConstraints = NO;
     [_favoriteRowStacks addObject:row];
   }
   return _favoriteRowStacks[i];
 }
 
-// Lays the tiles out 4 per row (max kXNMaxFavorites = 3 rows).
+// Lays the tiles out in balanced rows that each span the full box width (see
+// XNFavoriteRowCounts). Re-run when the box width changes.
 - (void)xn_layoutFavoriteTiles:(NSArray<NSView*>*)tiles {
+  _favoriteTileViews = [tiles copy];
+  CGFloat width = NSWidth(_favoritesBox.bounds);
+  if (width < 1) {
+    width = kXNSidebarWidth - 36;
+  }
+  _favoriteLayoutWidth = width;
   NSMutableArray<NSView*>* rows = [NSMutableArray array];
-  for (NSUInteger i = 0; i * 4 < tiles.count; ++i) {
-    NSStackView* row = [self xn_favoriteRowStackAtIndex:i];
-    NSRange r = NSMakeRange(i * 4, MIN((NSUInteger)4, tiles.count - i * 4));
-    [self syncStack:row toViews:[tiles subarrayWithRange:r] widthTo:nil];
+  NSUInteger at = 0, i = 0;
+  for (NSNumber* k in XNFavoriteRowCounts(tiles.count, width)) {
+    NSStackView* row = [self xn_favoriteRowStackAtIndex:i++];
+    row.distribution = NSStackViewDistributionFillEqually;
+    [self syncStack:row toViews:[tiles subarrayWithRange:NSMakeRange(at, k.unsignedIntegerValue)]
+            widthTo:nil];
+    at += k.unsignedIntegerValue;
     [rows addObject:row];
   }
-  [self syncStack:_favoritesRow toViews:rows widthTo:nil];
+  [self syncStack:_favoritesRow toViews:rows widthTo:_favoritesRow];
+}
+
+- (void)xn_favoritesBoxResized:(NSNotification*)note {
+  const CGFloat w = NSWidth(_favoritesBox.bounds);
+  if (w >= 1 && fabs(w - _favoriteLayoutWidth) > 0.5 && _favoriteTileViews.count) {
+    [self xn_layoutFavoriteTiles:_favoriteTileViews];
+  }
 }
 
 // The scrolling part of the sidebar: pinned tabs of the current space, the
@@ -3661,24 +3771,32 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   NSStackView* rows = [[NSStackView alloc] init];
   rows.orientation = NSUserInterfaceLayoutOrientationVertical;
   rows.alignment = NSLayoutAttributeLeading;
-  rows.spacing = 8;
+  rows.spacing = kFavTileGap;
   rows.translatesAutoresizingMaskIntoConstraints = NO;
   [box addSubview:rows];
   XNPinEdges(rows, box, NSEdgeInsetsZero);
   NSArray<XNTab*>* favorites = space.favorites;
-  for (NSUInteger i = 0; i * 4 < favorites.count; ++i) {
+  CGFloat boxWidth = NSWidth(_favoritesBox.bounds);
+  if (boxWidth < 1) {
+    boxWidth = kXNSidebarWidth - 36;
+  }
+  NSUInteger at = 0;
+  for (NSNumber* k in XNFavoriteRowCounts(favorites.count, boxWidth)) {
     NSStackView* row = [[NSStackView alloc] init];
     row.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    row.spacing = 8;
+    row.spacing = kFavTileGap;
+    row.distribution = NSStackViewDistributionFillEqually;
     row.translatesAutoresizingMaskIntoConstraints = NO;
-    for (NSUInteger j = i * 4; j < MIN(favorites.count, i * 4 + 4); ++j) {
+    for (NSUInteger j = at; j < at + k.unsignedIntegerValue; ++j) {
       XNFavoriteTile* tile = [[XNFavoriteTile alloc]
           initWithTab:favorites[j]
              selected:favorites[j] == space.selectedFavorite];
       tile.translatesAutoresizingMaskIntoConstraints = NO;
       [row addArrangedSubview:tile];
     }
+    at += k.unsignedIntegerValue;
     [rows addArrangedSubview:row];
+    [row.widthAnchor constraintEqualToAnchor:rows.widthAnchor].active = YES;
   }
   return box;
 }

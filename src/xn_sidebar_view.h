@@ -18,6 +18,8 @@ NS_ASSUME_NONNULL_BEGIN
 @protocol XNBrowserModelProtocol;
 @class XNTab;
 
+// Per-row tile counts of |n| favorites in a box |width| wide.
+NSArray<NSNumber*>* XNFavoriteRowCountsForTesting(NSUInteger n, CGFloat width);
 extern const CGFloat kXNSidebarWidth;  // 248
 
 // A tab's media buttons: play / pause (when media plays or was paused from

@@ -107,8 +107,8 @@ static NSColor* Ink(CGFloat a) {
   static NSColor* color;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.85),
-                        XNRGBA(255, 255, 255, 0.16));
+    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.51),
+                        XNRGBA(255, 255, 255, 0.096));
   });
   return color;
 }
@@ -124,8 +124,8 @@ static NSColor* Ink(CGFloat a) {
   static NSColor* color;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.35),
-                        XNRGBA(255, 255, 255, 0.10));
+    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.21),
+                        XNRGBA(255, 255, 255, 0.06));
   });
   return color;
 }
@@ -133,8 +133,8 @@ static NSColor* Ink(CGFloat a) {
   static NSColor* color;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.45),
-                        XNRGBA(255, 255, 255, 0.08));
+    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.30),
+                        XNRGBA(255, 255, 255, 0.05));
   });
   return color;
 }
@@ -142,8 +142,8 @@ static NSColor* Ink(CGFloat a) {
   static NSColor* color;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.6),
-                        XNRGBA(255, 255, 255, 0.08));
+    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.36),
+                        XNRGBA(255, 255, 255, 0.048));
   });
   return color;
 }

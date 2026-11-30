@@ -1113,6 +1113,9 @@ void InstallOnce() {
   }
   if (shown) {
     it->second.window->controller().memberHidden = NO;
+    // Members' page views share one parent, the earlier member's above the
+    // later's: the shown member's chrome (sidebar, shadow) is always topmost.
+    [it->second.window->controller() raiseChromeRoot];
   }
 }
 
@@ -1525,6 +1528,17 @@ void InstallOnce() {
     [self setMember:sid shown:YES];
     [oldModel spaceHidden];
   }
+  // A peeked hidden sidebar stays open across the switch (the pointer is
+  // still in it); each member has its own sidebar, so the state moves over.
+  // The sidebar's visible / peek settings are browser-wide: the shown Space
+  // reads them fresh (it may have missed a change while hidden).
+  [incoming.window->controller() syncSettingsFromModel];
+  if (from) {
+    auto fit = _members.find(from);
+    if (fit != _members.end() && fit->second.window) {
+      [incoming.window->controller() adoptPeekFromController:fit->second.window->controller()];
+    }
+  }
   // No see-through hole: until its page has a frame, the shown Space's
   // backdrop covers the page area. A window not on screen yet (launch, a new
   // window) waits for the frame to be presented too.
@@ -1771,6 +1785,10 @@ void InstallOnce() {
   [self maskContent:oldContent usingChrome:oc];
   [self maskContent:newContent usingChrome:oc];
   _liveMaskChrome = oc;
+  // The incoming page view may sit above the shown Space's chrome (members
+  // are stacked by creation order): the sidebar stays the topmost layer for
+  // the whole slide.
+  [oc raiseChromeRoot];
   _live = YES;
   _liveFrom = from;
   _liveTo = to;

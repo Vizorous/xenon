@@ -1317,6 +1317,21 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   return _backdropBase;
 }
 
+// The loading bar takes the first colour of a Space (nil: default accent).
+- (NSColor*)loadingBarColorOfSpaceAtIndex:(NSInteger)index {
+  if (self.privateWindow || index < 0 || index >= (NSInteger)_model.spaces.count) {
+    return nil;
+  }
+  return XNCleanBackgroundPoints(_model.spaces[index].backgroundPoints).firstObject;
+}
+
+- (void)updateLoadingBarColor {
+  XNSpace* space = _model.currentSpace;
+  _loadingBar.barColor = (space && !self.privateWindow)
+      ? XNCleanBackgroundPoints(space.backgroundPoints).firstObject
+      : nil;
+}
+
 // Shows the current space's background behind the sidebar and the chrome;
 // cross-fades when the space changes.
 - (void)applySpaceBackground {
@@ -1331,6 +1346,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   if (blended) {
     [self endSpaceBlend];
   }
+  [self updateLoadingBarColor];
   [_spaceBackground setPoints:show ? space.backgroundPoints : @[]
                     patternID:show ? space.patternID : @"none"
                patternOpacity:show ? space.patternOpacity : 0
@@ -1424,6 +1440,12 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   }
   progress = MIN(1, progress);
   _blendActive = YES;
+  {
+    NSColor* a = [self loadingBarColorOfSpaceAtIndex:from];
+    NSColor* b = [self loadingBarColorOfSpaceAtIndex:to];
+    NSAppearance* ap = self.window.effectiveAppearance ?: NSApp.effectiveAppearance;
+    _loadingBar.barColor = (a && b) ? XNLerpColor(a, b, progress, ap) : (progress < 0.5 ? a : b);
+  }
   ++_washHideToken;
   NSArray<NSColor*>*ptsA, *ptsB;
   NSString *patA, *patB;
@@ -1491,6 +1513,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 // The current space's own values, no animation.
 - (void)restoreCurrentSpaceVisuals {
+  [self updateLoadingBarColor];
   XNSpace* space = _model.currentSpace;
   BOOL show = space && !self.privateWindow;
   NSArray<NSColor*>* pts = show ? space.backgroundPoints : @[];
@@ -2670,6 +2693,47 @@ static NSRect ScreenRectOf(NSView* view) {
     return;
   }
   [self endPeek];
+}
+
+- (void)syncSettingsFromModel {
+  [self applySettings];
+}
+
+- (void)adoptPeekFromController:(XNBrowserWindowController*)other {
+  if (!other || other == self || !other->_peeking || _peeking || _sidebarVisible ||
+      _mode == XNChromeModeContentFullscreen || !self.sidebarPeekEnabled) {
+    return;
+  }
+  const BOOL leftExit = other->_peekLeftExit;
+  [other endPeekImmediately];
+  [self cancelPeekHide];
+  _peeking = YES;
+  _peekLeftExit = leftExit;
+  [self startPointerWatch];
+  _sidebarShadow.alphaValue = 1;
+  [self updateChromeForSidebarState];
+  [self setSidebarLeading:kInset webLeading:_webLeading.constant duration:0];
+  _sidebar.alphaValue = 1;
+}
+
+- (void)endPeekImmediately {
+  [self cancelPeekHide];
+  if (!_peeking) {
+    return;
+  }
+  _peeking = NO;
+  [self updatePointerWatch];
+  [self updateChromeForSidebarState];
+  [self setSidebarLeading:-kXNSidebarWidth webLeading:_webLeading.constant duration:0];
+  _sidebarShadow.alphaValue = 0;
+}
+
+- (void)raiseChromeRoot {
+  NSView* root = _root;
+  NSView* parent = root.superview;
+  if (parent && parent.subviews.lastObject != root) {
+    [parent addSubview:root positioned:NSWindowAbove relativeTo:nil];
+  }
 }
 
 - (void)beginPeek {

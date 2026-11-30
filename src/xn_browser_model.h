@@ -664,6 +664,10 @@ NSColor* XNFaviconColorForURL(NSString* url);
 
 // In-memory mock implementation (standalone app and UI tests).
 @interface XNBrowserModel : NSObject <XNBrowserModelProtocol>
+// Browser-wide settings: |other| (another Space's / window's model) shares
+// this model's sidebar visible / peek values from now on; a change on either
+// reaches both at once (Chromium: both read Local State).
+- (void)shareSidebarSettingsWith:(XNBrowserModel*)other;
 // Stand-in per-profile cookie jars: every space has its own (keyed by its
 // |profileIdentifier|), as in Chromium. Deleting a space erases its jar.
 - (NSDictionary<NSString*, NSString*>*)cookiesForSpace:(XNSpace*)space;

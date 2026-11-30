@@ -183,6 +183,17 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 @property(nonatomic, readonly, getter=isSidebarVisible) BOOL sidebarVisible;
 // YES while a hidden sidebar is slid out as an overlay (hover-to-peek).
 @property(nonatomic, readonly, getter=isSidebarPeeking) BOOL sidebarPeeking;
+// Chromium: a Space switch shows another member's controller. A peeked hidden
+// sidebar of |other| (pointer still inside it) carries over: this one peeks
+// at once, |other| closes its peek without animation.
+// Re-reads the browser-wide settings (sidebar visible / peek) and applies them
+// now: a Space switch shows a controller that may have missed a change.
+- (void)syncSettingsFromModel;
+- (void)adoptPeekFromController:(XNBrowserWindowController*)other;
+- (void)endPeekImmediately;
+// Puts the chrome root above every sibling in its superview (the sidebar and
+// its shadow stay the topmost layer; members' page views share the parent).
+- (void)raiseChromeRoot;
 // The floating toggle shown next to the traffic lights while hidden.
 @property(nonatomic, readonly) NSView* floatingToggle;
 // Re-evaluates peek state from the pointer: left-edge hot zone slides the

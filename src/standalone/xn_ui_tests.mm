@@ -1604,12 +1604,12 @@ void TestFavoritesHighlight(void) {
   Check(tiles.count == model.favorites.count && tiles.count >= 2, @"favorite tiles");
   BOOL shape = YES;
   for (NSView* t in tiles) {
-    shape = shape && fabs(NSWidth(t.frame) - 50) < 0.5 &&
+    shape = shape && NSWidth(t.frame) >= 40 - 0.5 &&
             fabs(NSHeight(t.frame) - 40) < 0.5 &&
             t.layer.cornerCurve == kCACornerCurveContinuous &&
             fabs(t.layer.cornerRadius - 10) < 0.01;
   }
-  Check(shape, @"tiles are 50x40 squircles, r=10");
+  Check(shape, @"tiles are 40pt high (>= square) squircles, r=10");
   NSInteger selected = 0;
   for (XNSelectableBoxView* t in tiles) {
     selected += t.selected ? 1 : 0;
@@ -2570,6 +2570,164 @@ void SwipeEnd(NSWindow* w, NSPoint p, double t) {
   [w sendEvent:TrackpadScroll(w, p, 0, 0, 0, 3, t + 0.04)];
 }
 
+// Subviews that sit above |view| among its siblings, on every ancestor level,
+// and are visible (not hidden, alpha > 0) and overlap |view| in window space.
+// The pointer hot zones and the floating toggle are allowed (hidden or
+// transparent to the sidebar by design).
+NSArray<NSString*>* ViewsAbove(NSView* view) {
+  NSMutableArray<NSString*>* bad = [NSMutableArray array];
+  NSView* child = view;
+  NSRect mine = [view convertRect:view.bounds toView:nil];
+  while (child.superview) {
+    NSArray<NSView*>* sibs = child.superview.subviews;
+    for (NSUInteger i = [sibs indexOfObject:child] + 1; i < sibs.count; ++i) {
+      NSView* v = sibs[i];
+      if (v.hidden || v.alphaValue <= 0.01 ||
+          [v isKindOfClass:NSClassFromString(@"XNPeekHotZoneView")] ||
+          [NSStringFromClass(v.class) containsString:@"Titlebar"]) {
+        continue;
+      }
+      NSRect r = [v.superview convertRect:v.frame toView:nil];
+      if (NSIntersectsRect(r, mine) && NSWidth(r) > 1 && NSHeight(r) > 1) {
+        [bad addObject:NSStringFromClass(v.class)];
+      }
+    }
+    child = child.superview;
+  }
+  return bad;
+}
+
+BOOL SidebarTopmost(XNBrowserWindowController* c, NSString* where) {
+  XNSidebarView* sb = c.sidebar;
+  NSMutableArray* bad = [ViewsAbove(sb) mutableCopy];
+  NSView* sh = c.sidebarShadowView;
+  NSView* root = sb.superview;
+  NSArray<NSView*>* subs = root.subviews;
+  if ([subs indexOfObject:sh] != NSNotFound &&
+      [subs indexOfObject:sh] > [subs indexOfObject:sb]) {
+    [bad addObject:@"shadow above sidebar"];
+  }
+  Check(bad.count == 0, [NSString stringWithFormat:@"sidebar topmost at %@ (above: %@)", where,
+                                                   [bad componentsJoinedByString:@","]]);
+  return bad.count == 0;
+}
+
+void TestSidebarTopmostDuringSwipe(void) {
+  Note(@"scenario: sidebar is the topmost layer at every swipe frame (hidden peeked, hidden, visible)");
+  for (int mode = 0; mode < 3; ++mode) {  // 0 visible, 1 hidden+peek, 2 hidden, no peek
+    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNBrowserWindowController* c = MakeBrowser(model);
+    NSWindow* w = c.window;
+    XNSidebarView* sb = c.sidebar;
+    if (mode > 0) {
+      [c toggleSidebar:nil];
+      Spin(0.4);
+    }
+    Layout(w);
+    if (mode == 1) {
+      XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+      [c updatePeekFromPointer];
+      Spin(0.4);
+      Layout(w);
+      XNBoxView.testPointerLocationInWindow = NSMakePoint(120, 400);
+    }
+    NSString* tag = @[ @"visible", @"peek", @"hidden" ][mode];
+    NSScrollView* scroll = TabScroll(c);
+    NSRect lr = [scroll convertRect:scroll.bounds toView:nil];
+    NSPoint p = NSMakePoint(NSMidX(lr), NSMidY(lr));
+    double clock = 100;
+    SidebarTopmost(c, [tag stringByAppendingString:@" rest"]);
+    // direction: -1 swipes toward the next space (left), +1 back (right).
+    for (int round = 0; round < 3; ++round) {
+      BOOL left = round != 1 ? (round == 0) : NO;
+      double sign = left ? -1 : 1;
+      BOOL cancel = round == 1;
+      for (int step = 0; step < 4; ++step) {
+        if (mode == 2) {
+          [sb testSwipeToRaw:sign * 25 * (step + 1)];
+        } else {
+          clock = SwipeMove(w, p, sign * (step == 0 ? 20 : 25), 1, 2, 0.1, clock, step == 0);
+        }
+        Spin(0.02);
+        SidebarTopmost(c, [NSString stringWithFormat:@"%@ %s step %d", tag, left ? "left" : "right", step]);
+      }
+      if (cancel) {
+        if (mode == 2) {
+          [sb testSwipeToRaw:sign * 1];
+        } else {
+          clock = SwipeMove(w, p, sign * -95, 0, 4, 0.2, clock, NO);  // Back near 0.
+        }
+      }
+      if (mode == 2) {
+        [sb testReleaseSwipe];
+      } else {
+        SwipeEnd(w, p, clock);
+      }
+      for (int i = 0; i < 8; ++i) {
+        Spin(0.1);
+        SidebarTopmost(c, [NSString stringWithFormat:@"%@ release %d frame %d", tag, round, i]);
+      }
+      clock += 2;
+    }
+    XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+    Dispose(c);
+  }
+}
+
+void TestPeekSurvivesSwipe(void) {
+  Note(@"scenario: a peeked hidden sidebar stays open through swipes while the pointer is inside it");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  [c toggleSidebar:nil];
+  Spin(0.4);
+  Layout(w);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+  [c updatePeekFromPointer];
+  Spin(0.4);
+  Layout(w);
+  Check(c.sidebarPeeking, @"peeking");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(120, 400);
+  NSScrollView* scroll = TabScroll(c);
+  NSRect lr = [scroll convertRect:scroll.bounds toView:nil];
+  NSPoint p = NSMakePoint(NSMidX(lr), NSMidY(lr));
+  double clock = 100;
+  for (int round = 0; round < 4; ++round) {
+    double sign = (round % 2 == 0) ? -1 : 1;
+    BOOL cancel = round == 2;
+    clock = SwipeMove(w, p, sign * 60, 1, 6, 0.2, clock, YES);
+    Spin(0.02);
+    [c tickPointerWatch];
+    Check(c.sidebarPeeking, [NSString stringWithFormat:@"round %d mid: still peeking", round]);
+    if (cancel) {
+      clock = SwipeMove(w, p, sign * -58, 0, 4, 0.2, clock, NO);
+    } else {
+      clock = SwipeMove(w, p, sign * 60, 0, 4, 0.2, clock, NO);
+    }
+    SwipeEnd(w, p, clock);
+    for (int i = 0; i < 9; ++i) {
+      Spin(0.1);
+      [c tickPointerWatch];
+      Check(c.sidebarPeeking, [NSString stringWithFormat:@"round %d release frame %d: still peeking", round, i]);
+    }
+    Check(c.sidebar.alphaValue > 0.99, @"sidebar fully visible");
+    clock += 2;
+  }
+  // The normal rule still closes it with the pointer outside.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NSWidth(w.contentView.bounds) / 2, 400);
+  [c tickPointerWatch];
+  Check(!c.sidebarPeeking, @"pointer outside closes the peek");
+  Spin(0.4);
+  // Outside during a swipe: a peek that was not open stays closed.
+  [c.sidebar testSwipeToRaw:-80];
+  [c.sidebar testReleaseSwipe];
+  Spin(0.9);
+  [c tickPointerWatch];
+  Check(!c.sidebarPeeking, @"closed peek does not open by a swipe");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+  Dispose(c);
+}
+
 void TestPeekKeepOpenZone(void) {
   Note(@"scenario: peek keep-open zone, left exit, customize hold");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
@@ -2780,6 +2938,213 @@ static NSColor* TestLerp(NSColor* a, NSColor* b, CGFloat t) {
                              green:ra.greenComponent + (rb.greenComponent - ra.greenComponent) * t
                               blue:ra.blueComponent + (rb.blueComponent - ra.blueComponent) * t
                              alpha:ra.alphaComponent + (rb.alphaComponent - ra.alphaComponent) * t];
+}
+
+void TestLoadingBarSpaceColor(void) {
+  Note(@"scenario: loading bar takes the current Space's first colour");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  [model addSpaceNamed:@"Second" emoji:@"🌊"];
+  XNSpace* second = model.currentSpace;
+  XNSpace* first = model.spaces[model.spaces.count - 2];
+  NSColor* red = TC(0.9, 0.1, 0.1);
+  NSColor* blue = TC(0.1, 0.1, 0.9);
+  [model setBackgroundPoints:@[ red, TC(0.9, 0.5, 0.1) ] patternID:@"none" patternOpacity:0 forSpace:first];
+  [model setBackgroundPoints:@[ blue, TC(0.1, 0.5, 0.9) ] patternID:@"none" patternOpacity:0 forSpace:second];
+  [model selectSpaceAtIndex:(NSInteger)[model.spaces indexOfObject:first]];
+  Spin(0.6);
+  Layout(w);
+  XNLoadingBarView* bar = c.loadingBar;
+  Check(ColorDistance(bar.barColor, red) < 0.02, @"first Space: bar colour is its first colour");
+  [model selectSpaceAtIndex:(NSInteger)[model.spaces indexOfObject:second]];
+  Spin(0.6);
+  Check(ColorDistance(bar.barColor, blue) < 0.02, @"Space switch: bar colour follows");
+  // Colour edit.
+  NSColor* green = TC(0.1, 0.8, 0.2);
+  [model setBackgroundPoints:@[ green ] patternID:@"none" patternOpacity:0 forSpace:second];
+  Spin(0.4);
+  Check(ColorDistance(bar.barColor, green) < 0.02, @"colour edit: bar colour follows");
+  // Swipe blend.
+  [model setBackgroundPoints:@[ blue ] patternID:@"none" patternOpacity:0 forSpace:second];
+  [model selectSpaceAtIndex:(NSInteger)[model.spaces indexOfObject:first]];
+  Spin(0.6);
+  XNSidebarView* sb = c.sidebar;
+  [sb testSwipeToRaw:-100000];
+  CGFloat pitch = fabs(sb.spaceSwipeOffset);
+  [sb testSwipeToRaw:-pitch * 0.5];
+  Spin(0.05);
+  NSColor* mid = XNLerpColor(red, blue, 0.5, w.effectiveAppearance);
+  Check(ColorDistance(bar.barColor, mid) < 0.05, @"mid-swipe: bar colour is the blend");
+  [sb testSwipeToRaw:0];
+  [sb testReleaseSwipe];
+  Spin(0.9);
+  Check(ColorDistance(bar.barColor, red) < 0.02 || ColorDistance(bar.barColor, blue) < 0.02,
+        @"after release: snaps to a Space's own colour");
+  // No colours: the default accent (renderedColor differs from the red / blue).
+  [model setBackgroundPoints:@[] patternID:@"none" patternOpacity:0 forSpace:model.currentSpace];
+  Spin(0.4);
+  Check(bar.barColor == nil, @"no colours: fallback (nil bar colour = accent)");
+  XNLoadingBarView* plain = [[XNLoadingBarView alloc] init];
+  Check(ColorDistance(bar.renderedColor, plain.renderedColor) < 0.01,
+        @"no colours: drawn colour is the default accent");
+  Dispose(c);
+}
+
+void TestFavoritesFillRows(void) {
+  Note(@"scenario: favorites tiles fill the box width in balanced rows");
+  // The rule at default, narrow and wide widths.
+  for (NSNumber* wn in @[ @212, @140, @330 ]) {
+    CGFloat W = wn.doubleValue;
+    NSUInteger M = (NSUInteger)floor((W + 8) / 48);
+    for (NSUInteger n = 1; n <= 10; ++n) {
+      NSArray<NSNumber*>* counts = XNFavoriteRowCountsForTesting(n, W);
+      NSUInteger sum = 0, mx = 0;
+      for (NSNumber* k in counts) {
+        sum += k.unsignedIntegerValue;
+        mx = MAX(mx, k.unsignedIntegerValue);
+      }
+      NSUInteger rows = (n + M - 1) / M;
+      BOOL square = YES;
+      for (NSNumber* k in counts) {
+        square = square && (W - (k.doubleValue - 1) * 8) / k.doubleValue >= 40 - 0.01;
+      }
+      Check(sum == n && counts.count == rows && mx <= M && square,
+            [NSString stringWithFormat:@"rule W=%.0f n=%lu rows=%lu", W, (unsigned long)n,
+                                       (unsigned long)counts.count]);
+    }
+  }
+  Check([XNFavoriteRowCountsForTesting(6, 212) isEqualToArray:@[ @3, @3 ]], @"6 -> 3+3");
+  Check([XNFavoriteRowCountsForTesting(8, 212) isEqualToArray:@[ @4, @4 ]], @"8 -> 4+4");
+  Check([XNFavoriteRowCountsForTesting(7, 212) isEqualToArray:(@[ @4, @3 ])], @"7 -> 4+3");
+  Check([XNFavoriteRowCountsForTesting(3, 212) isEqualToArray:@[ @3 ]], @"3 -> one row");
+  // Live layout.
+  Class tileClass = NSClassFromString(@"XNFavoriteTile");
+  for (NSUInteger n = 1; n <= 10; ++n) {
+    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNBrowserWindowController* c = MakeBrowser(model);
+    while (model.favorites.count > 0) {
+      [model removeFavorite:model.favorites.lastObject];
+    }
+    for (NSUInteger i = 0; i < n; ++i) {
+      [model addNewTabWithURL:[NSString stringWithFormat:@"https://fav%lu.example.com", (unsigned long)i]];
+      [model addTabToFavorites:model.activeTab atIndex:-1];
+    }
+    Spin(0.3);
+    Layout(c.window);
+    NSView* box = c.sidebar.favoritesBoxView;
+    NSArray<NSView*>* tiles = ViewsOfClass(box, tileClass);
+    NSMutableDictionary<NSNumber*, NSMutableArray<NSValue*>*>* rowsByY = [NSMutableDictionary dictionary];
+    for (NSView* t in tiles) {
+      NSRect r = [box convertRect:t.bounds fromView:t];
+      NSNumber* y = @(round(NSMinY(r)));
+      if (!rowsByY[y]) rowsByY[y] = [NSMutableArray array];
+      [rowsByY[y] addObject:[NSValue valueWithRect:r]];
+    }
+    NSArray<NSNumber*>* expect = XNFavoriteRowCountsForTesting(n, NSWidth(box.bounds));
+    BOOL spans = rowsByY.count == expect.count, squareOK = YES, noOverlap = YES;
+    for (NSNumber* y in rowsByY) {
+      CGFloat minX = 1e9, maxX = -1e9;
+      NSArray<NSValue*>* rects = rowsByY[y];
+      for (NSValue* v in rects) {
+        NSRect r = v.rectValue;
+        minX = MIN(minX, NSMinX(r));
+        maxX = MAX(maxX, NSMaxX(r));
+        squareOK = squareOK && NSWidth(r) >= NSHeight(r) - 0.5;
+        for (NSValue* o in rects) {
+          if (o != v && NSIntersectsRect(NSInsetRect(r, 0.5, 0.5), o.rectValue)) noOverlap = NO;
+        }
+      }
+      spans = spans && fabs(minX) < 1 && fabs(maxX - NSWidth(box.bounds)) < 1;
+      Note([NSString stringWithFormat:@"n=%lu row y=%@ minX=%.1f maxX=%.1f boxW=%.1f", (unsigned long)n, y, minX, maxX, NSWidth(box.bounds)]);
+    }
+    Check(tiles.count == n && spans && squareOK && noOverlap,
+          [NSString stringWithFormat:@"live n=%lu: %lu tiles, %lu rows, full width, square, no overlap",
+                                     (unsigned long)n, (unsigned long)tiles.count,
+                                     (unsigned long)rowsByY.count]);
+    Dispose(c);
+  }
+}
+
+void TestTrafficLightHover(void) {
+  Note(@"scenario: traffic light group hover");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Layout(w);
+  NSArray<NSButton*>* lights = SidebarTrafficLights(c.sidebar);
+  Check(lights.count == 3, @"three sidebar lights");
+  NSView* group = lights.firstObject.superview;
+  SEL inside = NSSelectorFromString(@"mouseInside");
+  SEL upd = NSSelectorFromString(@"updateHoverFromWindowPoint:");
+  Check([group respondsToSelector:inside] && [group respondsToSelector:upd], @"group view API");
+  if ([group respondsToSelector:upd]) {
+    for (NSButton* b in lights) {
+      NSPoint p = CenterInWindow(b);
+      ((void (*)(id, SEL, NSPoint))objc_msgSend)(group, upd, p);
+      Check(((BOOL (*)(id, SEL))objc_msgSend)(group, inside), @"over a light: group hovers");
+      Check([group respondsToSelector:NSSelectorFromString(@"_mouseInGroup:")] &&
+                ((BOOL (*)(id, SEL, id))objc_msgSend)(group, NSSelectorFromString(@"_mouseInGroup:"), b),
+            @"_mouseInGroup: answers YES");
+    }
+    ((void (*)(id, SEL, NSPoint))objc_msgSend)(group, upd, NSMakePoint(400, 300));
+    Check(!((BOOL (*)(id, SEL))objc_msgSend)(group, inside), @"pointer elsewhere: not hovering");
+  }
+  Dispose(c);
+}
+
+void TestSidebarGlassActive(void) {
+  Note(@"scenario: sidebar and strip glass stay active in an inactive window");
+  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  Layout(c.window);
+  BOOL allActive = YES;
+  int count = 0;
+  for (NSView* v in ViewsOfClass(c.window.contentView, NSVisualEffectView.class)) {
+    ++count;
+    allActive = allActive && ((NSVisualEffectView*)v).state == NSVisualEffectStateActive;
+  }
+  Check(allActive, [NSString stringWithFormat:@"every NSVisualEffectView state Active (%d)", count]);
+  NSView* sg = c.sidebar.glassView.effectView;
+  Check(sg != nil && (![sg isKindOfClass:NSVisualEffectView.class] ||
+                      ((NSVisualEffectView*)sg).state == NSVisualEffectStateActive),
+        @"sidebar glass effect view is active (or system glass)");
+  Dispose(c);
+}
+
+void TestSidebarSettingsShared(void) {
+  Note(@"scenario: sidebar visible/peek settings are browser-wide");
+  XNBrowserModel* a = [XNBrowserModel sampleModel];
+  XNBrowserModel* b = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* ca = MakeBrowser(a);
+  XNBrowserWindowController* cb = MakeBrowser(b);
+  [a shareSidebarSettingsWith:b];
+  Spin(0.3);
+  Check(ca.sidebarVisible && cb.sidebarVisible, @"both docked");
+  [ca toggleSidebar:nil];
+  Spin(0.6);
+  Check(!ca.sidebarVisible && !cb.sidebarVisible && !b.sidebarVisibleSetting,
+        @"toggle in one hides the other");
+  [a addSpaceNamed:@"Second" emoji:@"x"];
+  Spin(0.3);
+  [a selectSpaceAtIndex:0];
+  Spin(0.5);
+  Check(!ca.sidebarVisible && !cb.sidebarVisible, @"Space switch keeps the value");
+  [ca.sidebar testSwipeToRaw:-100000];
+  CGFloat pitch = fabs(ca.sidebar.spaceSwipeOffset);
+  [ca.sidebar testSwipeToRaw:-pitch];
+  [ca.sidebar testReleaseSwipe];
+  Spin(0.9);
+  Check(!ca.sidebarVisible && !cb.sidebarVisible && !a.sidebarVisibleSetting,
+        @"Space swipe keeps the value");
+  [cb toggleSidebar:nil];
+  Spin(0.6);
+  Check(ca.sidebarVisible && cb.sidebarVisible, @"toggle in the other shows both");
+  b.sidebarPeekEnabled = NO;
+  Check(!a.sidebarPeekEnabled, @"peek setting is shared");
+  b.sidebarPeekEnabled = YES;
+  Dispose(ca);
+  Dispose(cb);
 }
 
 void TestSpaceSwipeBlend(void) {
@@ -4026,7 +4391,7 @@ void TestFavoritesInSwipePage(void) {
   // Views keep their layout frames; each page is moved by a layer transform:
   // the live page by the swipe offset, the neighbour's slot one pitch away.
   CGFloat slotTx = neighbour.superview.layer.sublayerTransform.m41;
-  Check(fabs(nPoint.x - livePoint.x) < 1 && fabs(nPoint.y - livePoint.y) < 1 &&
+  Check(fabs(nPoint.y - livePoint.y) < 1 &&
             fabs(slotTx - pitch) < 1 && fabs(sb.spaceSwipeOffset + 0.5 * pitch) < 1,
         @"same rows in both pages; live page at -half a pitch, neighbour slot one pitch away");
   // Close to the end of the slide, then release: no swap at commit.
@@ -5535,9 +5900,15 @@ void TestFavoritesEditing(void) {
   Check(model.favorites.count == 5 && model.favorites.lastObject == hn &&
             hn.isFavorite && ![work.tabs containsObject:hn],
         @"favorites: menu moves the tab into the favorites (end)");
-  Check(tiles.count == 5 && CenterInWindow(tiles[4]).y < CenterInWindow(tiles[0]).y - 20 &&
-            fabs(CenterInWindow(tiles[4]).x - CenterInWindow(tiles[0]).x) < 1,
-        @"favorites: the fifth tile wraps to a second row");
+  // Five tiles share two balanced rows (3 + 2), each filling the full width.
+  int topRow = 0, lowRow = 0;
+  const CGFloat y0 = CenterInWindow(tiles[0]).y;
+  for (NSView* t in tiles) {
+    CGFloat y = CenterInWindow(t).y;
+    if (fabs(y - y0) < 1) ++topRow; else if (y < y0 - 20) ++lowRow;
+  }
+  Check(tiles.count == 5 && ((topRow == 3 && lowRow == 2) || (topRow == 2 && lowRow == 3)),
+        @"favorites: five tiles wrap into 3 + 2 rows");
   Check(NSMaxY(RectInWindow(sb.spaceHeader)) < NSMinY(RectInWindow(tiles[4])),
         @"favorites: space header stays below the wrapped row");
 
@@ -10713,6 +11084,13 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPatternBlend);
   XN_RUN(TestProceduralBackgrounds);
   XN_RUN(TestSpaceSwipe);
+  XN_RUN(TestSidebarTopmostDuringSwipe);
+  XN_RUN(TestPeekSurvivesSwipe);
+  XN_RUN(TestLoadingBarSpaceColor);
+  XN_RUN(TestFavoritesFillRows);
+  XN_RUN(TestTrafficLightHover);
+  XN_RUN(TestSidebarGlassActive);
+  XN_RUN(TestSidebarSettingsShared);
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragSpaces);
   XN_RUN(TestPinAnimation);
