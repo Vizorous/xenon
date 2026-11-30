@@ -650,6 +650,13 @@ void Spin(NSTimeInterval seconds) {
       runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
 }
 
+// base::DirectoryExists asserts blocking is allowed; the selftest runs on the
+// UI thread, where it is not.
+bool DirExists(const base::FilePath& path) {
+  base::ScopedAllowBlockingForTesting allow;
+  return base::DirectoryExists(path);
+}
+
 bool WaitFor(bool (^condition)(void), NSTimeInterval timeout) {
   NSDate* end = [NSDate dateWithTimeIntervalSinceNow:timeout];
   // The condition may read UI state that a pending coalesced reload updates.
@@ -910,7 +917,9 @@ void ClickAt(XNBrowserWindowController* c, NSPoint p) {
                                             inMode:NSDefaultRunLoopMode
                                            dequeue:YES];
   if (leftover) {
-    Send(c, leftover);
+    // The queued event comes back with a shifted location (AppKit re-derives
+    // it for posted events), so deliver a fresh one at |p|.
+    Send(c, MouseEvent(w, NSEventTypeLeftMouseUp, p));
   }
   Spin(0.1);
 }
@@ -3069,6 +3078,19 @@ void RunIncrementalScenarios() {
     }, 5);
     Spin(0.4);
     NSString* diff = [model testIncrementalMatchesFullRebuild];
+    if (diff) {
+      // A load that starts after the settle (a tab's own script, a slow
+      // machine) is only reported after Chromium's notification delay: look
+      // again before calling it a mismatch.
+      WaitFor(^{
+        for (int i = 0; i < strip->count(); ++i) {
+          if (strip->GetWebContentsAt(i)->IsLoading()) return false;
+        }
+        return true;
+      }, 10);
+      Spin(0.6);
+      diff = [model testIncrementalMatchesFullRebuild];
+    }
     ++verified;
     if (diff) {
       ++mismatches;
@@ -7118,7 +7140,7 @@ void DirectClick(XNBrowserWindowController* c, NSPoint p) {
                                             inMode:NSDefaultRunLoopMode
                                            dequeue:YES];
   if (leftover) {
-    [hit mouseUp:leftover];
+    [hit mouseUp:MouseEvent(w, NSEventTypeLeftMouseUp, p)];  // see ClickAt
   }
   Spin(0.1);
 }
@@ -8360,7 +8382,9 @@ void RunProfiles() {
   Profile* homeProfile = e.b->GetProfile();
   PrefService* homePrefs = homeProfile->GetPrefs();
   homePrefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
-  homePrefs->ClearPref(::prefs::kSearchSuggestEnabled);
+  // Explicit, not cleared: Helium's default is off, the checks below want a
+  // known "on" in both profiles to see Beta's switch change only Beta.
+  homePrefs->SetBoolean(::prefs::kSearchSuggestEnabled, true);
   const std::string homeDownloads =
       DownloadPrefs::FromBrowserContext(homeProfile)->DownloadPath().value();
   NSString* homeDir = base::SysUTF8ToNSString(homeProfile->GetPath().BaseName().AsUTF8Unsafe());
@@ -8393,14 +8417,20 @@ void RunProfiles() {
                                    RegistrySummary()]);
   const base::FilePath betaPath = [registry profilePathForSpace:betaSpace];
   Check(WaitFor(^{ return [registry loadedProfileForSpace:betaSpace] != nullptr &&
-                          base::DirectoryExists(betaPath); }, 20),
+                          DirExists(betaPath); }, 20),
         @"profiles: the new profile's directory is created and loaded");
   Check(FollowNewSpace(e, @"Beta"), @"profiles: the window shows the new Space (New Space flow)");
   Check(SwitchToSpace(e, @"Home") && e.model == home, @"profiles: back on Home (Space A shown)");
   Profile* beta = [registry loadedProfileForSpace:betaSpace];
+  beta->GetPrefs()->SetBoolean(::prefs::kSearchSuggestEnabled, true);
   WaitFor(^{ return [pane.shownSettings.profileID isEqualToString:betaDir]; }, 10);
   Check([pane.selectedProfileID isEqualToString:betaDir] && pane.shownSettings && pane.archivePopup.enabled,
-        @"profiles: Beta is selected with its settings");
+        [NSString stringWithFormat:@"profiles: Beta is selected with its settings (selected %@ want %@, shown %@, "
+                                   @"archive enabled %d, loading %d, error '%@', currentPane %@ same %d)",
+                                   pane.selectedProfileID, betaDir, pane.shownSettings.profileID,
+                                   pane.archivePopup.enabled, pane.isLoadingSettings,
+                                   pane.errorLabel.stringValue, wc.currentPane,
+                                   wc.currentPane == pane]);
 
   // The Links pane's rule picker follows the profile list: add, rename, remove.
   XNPathfinderRule* betaRule = [XNPathfinderRule ruleWithPattern:@"beta-selftest.example" mode:XNPathfinderMatchModeText
@@ -8452,7 +8482,11 @@ void RunProfiles() {
   [pane.suggestSwitch sendAction:pane.suggestSwitch.action to:pane.suggestSwitch.target];
   Check(!beta->GetPrefs()->GetBoolean(::prefs::kSearchSuggestEnabled) &&
             homePrefs->GetBoolean(::prefs::kSearchSuggestEnabled),
-        @"profiles: suggestions switch writes Beta's search.suggest_enabled only");
+        [NSString stringWithFormat:@"profiles: suggestions switch writes Beta's search.suggest_enabled only "
+                                   @"(beta %d home %d, action %@ target %@)",
+                                   beta->GetPrefs()->GetBoolean(::prefs::kSearchSuggestEnabled),
+                                   homePrefs->GetBoolean(::prefs::kSearchSuggestEnabled),
+                                   NSStringFromSelector(pane.suggestSwitch.action), pane.suggestSwitch.target]);
   {
     TemplateURLService* betaTurls = ChromeAutocompleteProviderClient(beta).GetTemplateURLService();
     TemplateURLService* homeTurls = ChromeAutocompleteProviderClient(homeProfile).GetTemplateURLService();
@@ -8484,7 +8518,9 @@ void RunProfiles() {
   [pane selectProfileWithID:homeDir];
   WaitFor(^{ return [pane.shownSettings.profileID isEqualToString:homeDir]; }, 5);
   Check(pane.archivePopup.indexOfSelectedItem == 0 && pane.suggestSwitch.state == NSControlStateValueOn,
-        @"profiles: selecting Home shows Home's values");
+        [NSString stringWithFormat:@"profiles: selecting Home shows Home's values (archive %ld, suggest %ld, "
+                                   @"shown %@)", (long)pane.archivePopup.indexOfSelectedItem,
+                                   (long)pane.suggestSwitch.state, pane.shownSettings.profileID]);
   [pane selectProfileWithID:betaDir];
   WaitFor(^{ return [pane.shownSettings.profileID isEqualToString:betaDir]; }, 5);
   Check(pane.archivePopup.indexOfSelectedItem == 3 && pane.suggestSwitch.state == NSControlStateValueOff,
@@ -8525,6 +8561,8 @@ void RunProfiles() {
           return false;
         }, 10),
         @"profiles: Privacy and Security opens chrome://settings/privacy in Beta's browser");
+  // The data rows moved the window to Beta's Space: follow it, then go back.
+  FollowGroup(e, group);
   Check(SwitchToSpace(e, @"Home") && e.model == home, @"profiles: back on Home");
 
   // Rename: the display name only.
@@ -8536,7 +8574,7 @@ void RunProfiles() {
   Check([[registry displayNameForProfileDir:betaDir] isEqualToString:@"Beta Renamed"] &&
             [[registry spaceForProfileDir:betaDir].name isEqualToString:@"Beta"] &&
             entry && entry->GetLocalProfileName() == u"Beta Renamed" &&
-            [pane.shownProfiles[1].name isEqualToString:@"Beta Renamed"] && base::DirectoryExists(betaPath),
+            [pane.shownProfiles[1].name isEqualToString:@"Beta Renamed"] && DirExists(betaPath),
         @"profiles: rename changes the profile list name only (Space name and directory kept)");
   {
     XNPathfinderRuleRowView* row = betaRow();
@@ -8944,6 +8982,20 @@ XNTab* OpenURLTab(Env& e, NSString* url, const char* needle) {
   TabStripModel* strip = e.strip;
   std::string want = needle;
   WaitFor(^{ return ActiveURL(strip).find(want) != std::string::npos && ActiveDoneLoading(strip); }, 10);
+  return tab;
+}
+
+// OpenURLTab, then until the page has committed and stopped loading:
+// OpenURLTab can return while the URL is only pending, and a script run then
+// would hit the previous page (cookies would not be set on the origin).
+XNTab* OpenCommittedURLTab(Env& e, NSString* url, const char* needle) {
+  XNTab* tab = OpenURLTab(e, url, needle);
+  content::WebContents* page = e.strip->GetActiveWebContents();
+  std::string want = needle;
+  WaitFor(^{
+    return !page->IsLoading() &&
+           page->GetLastCommittedURL().spec().find(want) != std::string::npos;
+  }, 30);
   return tab;
 }
 
@@ -11731,7 +11783,7 @@ void RunSharedProfiles() {
   NSString* homeDir = DirOfBrowser(homeB);
   SessionStartupPref::SetStartupPref(homeProfile, SessionStartupPref(SessionStartupPref::LAST));
   OpenPage(e, @"HomeOnly", @"#cc4444");
-  OpenURLTab(e, page, "xn-popup.html");
+  OpenCommittedURLTab(e, page, "xn-popup.html");
   EvalJS(e.strip->GetActiveWebContents(),
          @"document.cookie = 'xnshared=home; max-age=86400; path=/'; document.cookie");
   Check(WaitFor(^{ return [CookieJar(homeProfile) containsString:@"xnshared=home"]; }, 5),

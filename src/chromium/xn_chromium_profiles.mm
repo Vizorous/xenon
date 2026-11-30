@@ -96,9 +96,11 @@ void WhenTemplateURLsLoaded(const base::FilePath& path,
     return;
   }
   turls->Load();
+  // |path| may refer into a Profile (or a temporary): the retry keeps its own copy.
+  const base::FilePath path_copy = path;
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE, base::BindOnce(^{
-        WhenTemplateURLsLoaded(path, tries_left - 1, done);
+        WhenTemplateURLsLoaded(path_copy, tries_left - 1, done);
       }),
       base::Milliseconds(100));
 }
