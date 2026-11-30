@@ -265,6 +265,10 @@ NSRect RectInWindow(NSView* v);
 // screen instead (e.g. a virtual "Testing Display"), top-left aligned and
 // offset per |slot| so windows never cover the same spot; a missing screen
 // aborts the run rather than fall back to another display.
+// Distance kept from the test screen's edges: window shadows reach ~30 pt
+// past the frame and must not spill onto a neighbouring display.
+constexpr CGFloat kGuardMargin = 50;
+
 NSScreen* TestScreen() {
   const char* name = getenv("XN_TEST_SCREEN");
   if (!name || !*name) {
@@ -290,8 +294,8 @@ void ParkWindow(NSWindow* w, NSPoint offscreen) {
   if (offscreen.x == -11000) {
     slot = 3;
   }
-  NSPoint o = NSMakePoint(NSMinX(vf) + 20 + slot * 40,
-                          std::max(NSMinY(vf) + 10, NSMaxY(vf) - NSHeight(w.frame) - 40 - slot * 20));
+  NSPoint o = NSMakePoint(NSMinX(vf) + kGuardMargin + slot * 40,
+                          std::max(NSMinY(vf) + kGuardMargin, NSMaxY(vf) - NSHeight(w.frame) - kGuardMargin - 10 - slot * 20));
   [w setFrameOrigin:o];
   // Its top-left must sit on that screen (a window taller than the screen
   // hangs off the bottom; never onto another display).
@@ -303,7 +307,7 @@ void ParkWindow(NSWindow* w, NSPoint offscreen) {
   }
 }
 
-// Multi-window scenarios: with XN_TEST_SCREEN the windows shrink to 940x520
+// Multi-window scenarios: with XN_TEST_SCREEN the windows shrink to 900x520
 // and tile (A top-left, B right of A, C below A) so none overlap; off-screen
 // mode keeps the far-apart parking.
 void ParkTiled(NSWindow* w, int index, NSPoint offscreen) {
@@ -313,12 +317,123 @@ void ParkTiled(NSWindow* w, int index, NSPoint offscreen) {
     return;
   }
   NSRect vf = screen.frame;
-  [w setContentSize:NSMakeSize(940, 520)];
+  [w setContentSize:NSMakeSize(900, 520)];
   NSRect f = w.frame;
-  NSPoint o = NSMakePoint(NSMinX(vf) + 10 + (index == 1 ? NSWidth(f) + 10 : 0),
-                          NSMaxY(vf) - NSHeight(f) - 40 -
+  NSPoint o = NSMakePoint(NSMinX(vf) + kGuardMargin + (index == 1 ? NSWidth(f) + 10 : 0),
+                          NSMaxY(vf) - NSHeight(f) - kGuardMargin - 10 -
                               (index == 2 ? NSHeight(f) + 10 : 0));
   [w setFrameOrigin:o];
+}
+
+// Screen guard: with XN_TEST_SCREEN, no window of the test process may ever
+// show on another display. Windows the tests do not park themselves (alerts,
+// panels, Settings, restored frames, AppKit's own constraining) used to land
+// on the owner's screens. Every frame change and every order-in goes through
+// GuardFrame: a frame that touches any other screen is moved (and if needed
+// shrunk) onto the test screen. Without XN_TEST_SCREEN such a frame is moved
+// far off-screen instead. Frames that touch no screen are left alone.
+int gGuardMoves = 0;
+
+NSRect GuardFrame(NSWindow* w, NSRect f) {
+  NSScreen* ts = TestScreen();
+  NSRect tf = ts ? NSInsetRect(ts.frame, kGuardMargin, kGuardMargin) : NSZeroRect;
+  NSRect fs = NSInsetRect(f, -kGuardMargin, -kGuardMargin);  // with shadow
+  BOOL other = NO;
+  for (NSScreen* s in NSScreen.screens) {
+    if ((!ts || !NSEqualRects(s.frame, ts.frame)) && NSIntersectsRect(s.frame, fs)) {
+      other = YES;
+    }
+  }
+  if (!other) {
+    return f;
+  }
+  NSRect g;
+  if (!ts) {
+    g = NSMakeRect(-20000, -20000, NSWidth(f), NSHeight(f));
+  } else {
+    CGFloat wd = std::min(NSWidth(f), NSWidth(tf));
+    CGFloat ht = std::min(NSHeight(f), NSHeight(tf));
+    CGFloat x = std::min(std::max(NSMinX(f), NSMinX(tf)), NSMaxX(tf) - wd);
+    CGFloat y = std::min(std::max(NSMinY(f), NSMinY(tf)), NSMaxY(tf) - ht);
+    g = NSMakeRect(x, y, wd, ht);
+  }
+  gGuardMoves++;
+  fprintf(stderr, "screen guard: %s %s -> %s\n", NSStringFromClass(w.class).UTF8String,
+          NSStringFromRect(f).UTF8String, NSStringFromRect(g).UTF8String);
+  return g;
+}
+
+void InstallScreenGuard() {
+  static BOOL installed = NO;
+  if (installed) {
+    return;
+  }
+  installed = YES;
+  Class c = NSWindow.class;
+  {
+    SEL sel = @selector(setFrame:display:);
+    Method m = class_getInstanceMethod(c, sel);
+    typedef void (*F)(id, SEL, NSRect, BOOL);
+    F orig = (F)method_getImplementation(m);
+    method_setImplementation(m, imp_implementationWithBlock(^(NSWindow* w, NSRect r, BOOL d) {
+      orig(w, sel, GuardFrame(w, r), d);
+    }));
+  }
+  {
+    SEL sel = @selector(setFrame:display:animate:);
+    Method m = class_getInstanceMethod(c, sel);
+    typedef void (*F)(id, SEL, NSRect, BOOL, BOOL);
+    F orig = (F)method_getImplementation(m);
+    method_setImplementation(m, imp_implementationWithBlock(^(NSWindow* w, NSRect r, BOOL d, BOOL a) {
+      orig(w, sel, GuardFrame(w, r), d, a);
+    }));
+  }
+  {
+    SEL sel = @selector(setFrameOrigin:);
+    Method m = class_getInstanceMethod(c, sel);
+    typedef void (*F)(id, SEL, NSPoint);
+    F orig = (F)method_getImplementation(m);
+    method_setImplementation(m, imp_implementationWithBlock(^(NSWindow* w, NSPoint p) {
+      NSRect r = {p, w.frame.size};
+      NSRect g = GuardFrame(w, r);
+      if (NSEqualSizes(g.size, r.size)) {
+        orig(w, sel, g.origin);
+      } else {
+        [w setFrame:g display:NO];
+      }
+    }));
+  }
+  {
+    SEL sel = @selector(setFrameTopLeftPoint:);
+    Method m = class_getInstanceMethod(c, sel);
+    typedef void (*F)(id, SEL, NSPoint);
+    F orig = (F)method_getImplementation(m);
+    method_setImplementation(m, imp_implementationWithBlock(^(NSWindow* w, NSPoint p) {
+      NSRect r = NSMakeRect(p.x, p.y - NSHeight(w.frame), NSWidth(w.frame), NSHeight(w.frame));
+      NSRect g = GuardFrame(w, r);
+      if (NSEqualRects(g, r)) {
+        orig(w, sel, p);
+      } else {
+        [w setFrame:g display:NO];
+      }
+    }));
+  }
+  {
+    SEL sel = @selector(orderWindow:relativeTo:);
+    Method m = class_getInstanceMethod(c, sel);
+    typedef void (*F)(id, SEL, NSWindowOrderingMode, NSInteger);
+    F orig = (F)method_getImplementation(m);
+    method_setImplementation(m, imp_implementationWithBlock(^(NSWindow* w, NSWindowOrderingMode mode, NSInteger rel) {
+      if (mode != NSWindowOut) {
+        NSRect f = w.frame;
+        NSRect g = GuardFrame(w, f);
+        if (!NSEqualRects(f, g)) {
+          [w setFrame:g display:NO];
+        }
+      }
+      orig(w, sel, mode, rel);
+    }));
+  }
 }
 
 XNBrowserWindowController* MakeBrowser(XNBrowserModel* model) {
@@ -7853,7 +7968,8 @@ void TestGlassIgnoresBehindWindow(void) {
     Dispose(c);
     return;
   }
-  NSRect cf = NSIntersectionRect(NSInsetRect(w.frame, -80, -80), screen.frame);
+  NSRect cf = NSIntersectionRect(NSInsetRect(w.frame, -80, -80),
+                                 NSInsetRect(screen.frame, kGuardMargin, kGuardMargin));
   NSWindow* colour = [[NSWindow alloc] initWithContentRect:cf
                                                  styleMask:NSWindowStyleMaskBorderless
                                                    backing:NSBackingStoreBuffered
@@ -10538,6 +10654,7 @@ extern "C" void XNRunUITests(void) {
     }
   }
   gOutDir = out;
+  InstallScreenGuard();
   [NSFileManager.defaultManager createDirectoryAtPath:out
                           withIntermediateDirectories:YES
                                            attributes:nil
@@ -10644,6 +10761,7 @@ extern "C" void XNRunUITests(void) {
   if (gAsleepGaps) {
     printf("# display asleep: %d capture / animation check(s) reported as gaps\n", gAsleepGaps);
   }
+  printf("# screen guard moved %d window frame(s) onto the test screen\n", gGuardMoves);
   printf("# %d assertions, %d failed\n", gCount, gFailures);
   fflush(stdout);
   exit(gFailures == 0 ? 0 : 1);

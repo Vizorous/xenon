@@ -8,6 +8,7 @@ Always run UI tests inside the virtual display named "Testing Display".
 - Never place test windows on the built-in or any external display, including default placement.
 - Find the display via `system_profiler SPDisplaysDataType` or `NSScreen` frame, then pass `--window-position` inside its bounds.
 - Verify no window landed on another display. If one did, stop and report.
+  Standalone suite: run `testdata/screen_watchdog` (build: `xcrun swiftc -O testdata/screen_watchdog.swift -o build/tools/screen_watchdog`) alongside, with the process pattern and "Testing Display"; it kills any test process showing a window elsewhere.
 - If "Testing Display" is missing, create it with BetterDisplay at Full HD (1920x1080), then run tests on it. Never fall back to a real display.
   ```bash
   /Applications/BetterDisplay.app/Contents/MacOS/BetterDisplay create -type=VirtualScreen -virtualScreenName="Testing Display" -aspectWidth=16 -aspectHeight=9 -resolutionList=1920x1080 -useResolutionList=on
