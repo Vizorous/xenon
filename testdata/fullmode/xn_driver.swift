@@ -578,7 +578,27 @@ case "activate":
   if !opt.dryRun {
     guard let app = NSRunningApplication(processIdentifier: opt.pid) else { die(5, "no such app") }
     app.activate(options: [])
-    for _ in 0..<50 where frontmostPid() != opt.pid { usleep(100_000) }
+    for _ in 0..<30 where frontmostPid() != opt.pid { usleep(100_000) }
+    if frontmostPid() != opt.pid {
+      // macOS 14+ cooperative activation ignores activate() from a background
+      // CLI. Fall back to a real click on the test browser's own window strip
+      // (top 6 pt, horizontal middle), only on the Testing Display.
+      let d = testDisplay()
+      if let w = ownWindows().first(where: {
+        let r = rect(of: $0); return r.width > 200 && inside(CGPoint(x: r.midX, y: r.midY), d.bounds)
+      }) {
+        let r = rect(of: w)
+        let p = CGPoint(x: r.midX, y: r.minY + 6)
+        requirePoint(p, d)
+        requireOwnWindow(at: p)
+        logLine("activate", "fallback click \(fmt(p))")
+        movePath(to: p, d: d)
+        postMouse(.leftMouseDown, p, .left)
+        pause(ms: jitter(55, 110))
+        postMouse(.leftMouseUp, p, .left)
+        for _ in 0..<30 where frontmostPid() != opt.pid { usleep(100_000) }
+      }
+    }
     if frontmostPid() != opt.pid { die(6, "activation failed") }
   }
 case "ax-trusted":
