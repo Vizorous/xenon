@@ -141,6 +141,19 @@ if [ -z "$DRY" ]; then
   mkdir /tmp/xenon-fullmode.lock 2>/dev/null || { echo "another full-mode run holds /tmp/xenon-fullmode.lock" >&2; exit 2; }
 fi
 
+# No GNU timeout (fresh Mac without coreutils): same interface in perl,
+# `timeout [-k KILL_S] LIMIT_S cmd...`, 124 on timeout.
+if ! command -v timeout >/dev/null; then
+  timeout() {
+    local k=0
+    if [ "$1" = -k ]; then k=$2; shift 2; fi
+    local limit=$1; shift
+    perl -e 'my ($l, $k) = (shift, shift); my $pid = fork; if (!$pid) { exec @ARGV or exit 127 }
+      $SIG{ALRM} = sub { kill "TERM", $pid; sleep $k if $k; kill "KILL", $pid; waitpid($pid, 0); exit 124 };
+      alarm $l; waitpid($pid, 0); exit(($? & 127) ? 128 + ($? & 127) : $? >> 8)' "$limit" "$k" "$@"
+  }
+fi
+
 echo; echo "Preflight"
 # Tools.
 for t in python3 timeout screencapture caffeinate pgrep; do
@@ -148,7 +161,14 @@ for t in python3 timeout screencapture caffeinate pgrep; do
 done
 
 # Driver (compiled into build/, which git ignores).
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+if [ -z "${DEVELOPER_DIR:-}" ]; then
+  if [ -d /Applications/Xcode.app/Contents/Developer ]; then
+    DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+  else
+    DEVELOPER_DIR="$(xcode-select -p)"   # Command Line Tools are enough for swiftc
+  fi
+fi
+export DEVELOPER_DIR
 if [ ! -x "$DRIVER" ] || [ "$FM/xn_driver.swift" -nt "$DRIVER" ]; then
   mkdir -p "$(dirname "$DRIVER")"
   if xcrun swiftc -O "$FM/xn_driver.swift" -o "$DRIVER" > "$RUN/logs/swiftc.log" 2>&1; then
