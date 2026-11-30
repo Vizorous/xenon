@@ -915,3 +915,9 @@ The DEV limits were targets from an older baseline (BENCHMARKS.md: 345 MB browse
 - Display arrangement can change between runs (an external monitor appeared and moved Testing Display from (-1920,-1080) to (3272,0) in Chromium coordinates): re-read `NSScreen` before every run and recompute `--window-position`.
 - `full` 173/174 (incremental == full rebuild, a tab shown as not loading by the model but loading by a rebuild) failed once and passed on rerun: a load starting after the settle. `Verify` now waits for loads again and compares a second time before reporting a mismatch.
 - Result (Helium, quiet mode, Testing Display): every phase 0 FAIL (`full` 419, `profiles` 31, `text` 35, `sharedprofiles` 47/17, `perf` 16). The first all-phase run also hit perf limit misses (startup 3515 ms vs 3500, tab open 2154 ms vs 1600) while the display arrangement was changing; a rerun passed. The standalone suite was not affected (no shared file changed) and was not rerun.
+
+## New-Mac out/Default rebuild and full-mode attempt (2026-11-30)
+- Python: depot_tools' CIPD-bootstrapped Python 3.11.8 replaces the missing Homebrew python@3.13 for build/venv (no sudo). GNU `timeout` stand-in at build/tools/bin/timeout (perl).
+- Metal: Xcode 27's Metal toolchain was missing during the build; ANGLE's internal shaders came from the old Mac's identical outputs via a checksum-guarded stand-in (`angle_metal_toolchain_dir`). The real toolchain is now installed and args.gn is back to normal; the next build recompiles those shaders.
+- Build: 24,623 steps, 3h09m at -j 3, 0 failures. First quiet pass: 9 phases with failures; fixed in f7116d0 (test click helper on new macOS, test races, one product use-after-free in the profiles pane).
+- Full mode: driver now falls back to a click on its own window when activate() is ignored (90ad3fc). The run itself did not happen: the session was locked while the owner slept, and when it unlocked the owner was back.
