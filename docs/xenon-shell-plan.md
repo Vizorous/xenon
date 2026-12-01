@@ -1,166 +1,92 @@
-# Xenon shell: one UI shell, Chromium browsers as data sources
+# Xenon shell
 
-Status: proposed (2026-12-01). Supersedes the per-member sync of shell state added in 3630d19.
+Status: approved by the owner 2026-12-01. Replaces the per-member UI wiring of phase F.
 
-## Why
+## Design
 
-Since phase F every Space is its own Chromium `Browser` (own profile), and each one builds its own
-`XNBrowserWindowController` with its own sidebar, toolbar, loading bar, find bar, command bar,
-background, hot zones and fullscreen mode. The shared host window (`chromium/xn_window_host.mm`)
-only stacks the members and shows one.
-
-So state that belongs to the window is held N times and kept in step by side channels:
-
-- sidebar visible / peek: each controller's `_sidebarVisible`, `_peeking`; written to local-state
-  prefs, every model observes them, every controller replays `toggleSidebar:` in `applySettings`
-  (`xn_browser_window_controller.mm` 2537-2561), plus `syncSettingsFromModel` and
-  `adoptPeekFromController:` on every switch (`xn_window_host.mm` 1535-1539);
-- fullscreen: each controller keeps its own `_mode` and observes the host's notifications;
-- swipe: the outgoing member's sidebar runs the gesture, the host masks two members' chrome,
-  `raiseChromeRoot` fights z-order, and the incoming member's chrome appears with whatever state it
-  had last.
-
-Any path that misses one of those syncs (owner's case: hide with the sidebar header button, then
-two-finger swipe to the next profile) shows two disagreeing shells. More syncing would fix one path at
-a time and leave the class of bug in place.
-
-## Target
+One shell per window owns all Xenon UI and state. Each profile's Chromium `Browser` is a content
+engine: it runs pages and reports what changed. Each Space is exactly one profile.
 
 ```
-XNShell  (one per host window; owns shell UI + shell state)
- ├─ XNShellState      sidebar visible, peek on/off, peeking, chrome mode (fullscreen),
- │                    toolbar revealed, focus target, current Space, swipe position
- ├─ shell views       window controls, hot zones, sidebar container + shadow, ONE sidebar,
- │                    toolbar, loading bar, command bar, find bar, permission bubble,
- │                    Pathfinder popup, empty state, Space background + blend
- └─ space adapters    one XNSpaceAdapter per Space: data in, commands out
-        └─ XNChromiumSpaceAdapter ⇄ Chromium Browser (profile) + its hidden proxy NSWindow
-                                   + its web contents view (the only per-Space view left)
+XNShell (per host window)
+ ├─ XNShellState      sidebar visible, peek on/off, peeking, chrome mode, toolbar reveal,
+ │                    current Space, swipe position          → Xenon Shell State (own file)
+ ├─ XNSpaceStore ×N   one per Space/profile, in memory, always live:
+ │                    tabs (title, URL, favicon, loading, audio, muted, crashed), active tab,
+ │                    pins, folders, favorites, archive, downloads, extensions, progress
+ │                                                           → <profile>/Xenon State
+ ├─ views (one set)   sidebar, top bar / toolbar, loading bar, command bar, find bar,
+ │                    permission bubble, Pathfinder popup, downloads, empty state,
+ │                    Space background + blend, window controls, hot zones
+ └─ page slot         the current Space's active WebContents view
+
+XNSpaceEngine ×N      one per Space: Chromium Browser + hidden proxy NSWindow
+                      commands in → Chromium; Chromium changes out → events
 ```
 
-Rules:
+### Rules
 
-1. The shell is the only owner of shell state. Members never store, persist or replay it.
-2. Chromium browsers are data sources and command sinks. They publish tabs, favorites, downloads,
-   load progress, extensions, permission requests and find results, and they execute commands. They
-   hold no UI state about the shell.
-3. Per-Space content stays per Space: tabs, pins, folders, favorites, archive, history and downloads,
-   as today in `XNProfileState` and the profile prefs. The sidebar shows the current adapter's data.
-4. Switching Space changes which adapter the shell is bound to and which web contents view is in the
-   page slot. It never changes shell state. Sidebar visibility can't change on a switch, because
-   nothing per Space holds it.
+1. **One owner.** Shell state and views exist once, in the shell. Engines hold no UI and no shell state.
+2. **One-way data flow.** The UI sends a command to the Space's engine, and Chromium applies it. The engine then emits an event, the store updates, and the UI redraws.
+   - The shell never edits a store directly.
+   - Chromium-initiated changes take the same path: links, `window.open`, extensions, crashes and background loads.
+3. **All Spaces live.** Every store stays current while its Space is hidden. Background audio, downloads and loads keep updating it. The sidebar can draw any Space at any time, including both sides of a swipe.
+4. **Switching only rebinds.** A switch, or a swipe landing:
+   - binds the sidebar and top bar to store B;
+   - puts B's active WebContents into the page slot;
+   - leaves `XNShellState` untouched.
+5. **One Space per profile.**
+   - The registry maps Space ↔ profile 1:1.
+   - New Space = new profile. Deleting a Space deletes its profile; the last Space can't be deleted.
+   - Migration: a profile with several Spaces keeps its first. Each extra Space moves to a new profile with its tabs, pins, folders and favorites; cookies and logins stay with the original profile. The owner's data is already 1:1.
+6. **Persistence.**
+   - Stores write `<profile>/Xenon State`, debounced.
+   - The shell writes `Xenon Shell State` (sidebar, peek, appearance, startup) in the user data dir.
+   - The Space registry stays in Local State.
+   - Migration reads the current Local State keys once.
 
-## Data the shell owns, and where it persists
+## What goes away
 
-| State | Today | Shell |
-|---|---|---|
-| sidebar visible, peek enabled | local-state prefs `xenon.browser_sidebar_*`, copied per controller | `XNShellState`, persisted in a Xenon-owned store (below) |
-| peeking, pointer watch, hot zones | per controller | shell |
-| chrome mode (window / browser fullscreen / content fullscreen) | per controller `_mode` | shell; content fullscreen is requested by the active adapter |
-| toolbar reveal (fullscreen) | per controller | shell |
-| Space list, order, colours, pattern, glass | `XNSpaceRegistry` singleton | unchanged (already app-level); the shell reads it |
-| appearance choice, startup choice | local state | moves into the shell store with the sidebar keys |
-| settings window target | rebound per model | the shell plus the active adapter |
+These parts exist only to keep N copies in step, or to let one profile act for another:
 
-Shell store: a Xenon-owned JSON file in the user data dir (`Xenon Shell State`, written like `Xenon State`).
-It holds the shell keys and no Chromium prefs. Migration on first run reads the current local-state
-keys, then the legacy per-profile keys. The local-state keys stay registered, unread, for one release.
+- Per-member chrome: each Space's `XNBrowserWindowController` with its own sidebar, toolbar, overlays, background and hot zones.
+- Sidebar setting replay: `writeSidebarSetting`, `applySettings` toggling, `syncSettingsFromModel`, `_applyingSettings`, `_sidebarVisibleBeforeFullscreen` per member, and the Local State sidebar observers in every model.
+- `adoptPeekFromController:`, `endPeekImmediately`, `raiseChromeRoot`, and chrome masking across two members during a slide.
+- `displaySpace:`, `XN_FORWARD` / `XN_FORWARD_VALUE` and the "own Space is the most recently shown" logic. These were multiple Spaces per profile and cross-profile forwarding.
+- Per-member event monitors and responder-chain splicing, replaced by one shell monitor.
+- `XNProfileState` per-Space sections inside one profile file. With one Space per profile the file holds one Space; a v3 file is read once and migrated.
+- The legacy profile-pref migration paths once the shell store has migrated.
 
-## Adapter interface (`XNSpaceAdapter`)
+## Chromium boundary (unchanged surface)
 
-This is a narrowed `XNBrowserModelProtocol` (`xn_browser_model.h` 341-663) without the shell parts.
+These stay in place:
+- one `BrowserWindow` per `Browser`, with the hidden proxy window and overrides in `chromium/xn_shared_window.mm`;
+- session restore through Xenon State;
+- the hook list in `xenon-chromium-hooks.patch`.
 
-- Out (notifications, as today): tabs, favorites, archive, history, downloads, load progress,
-  extensions, permission request, find result, content fullscreen request, title/URL.
-- In (commands, as today): tab, favorite and folder operations; navigate; find; downloads;
-  permission responses; browser commands (IDC_*).
-- Removed from the per-Space surface: `sidebarVisibleSetting`, `sidebarPeekEnabled`,
-  `displaySpace:` and the `XN_FORWARD` forwarding (21 sites in
-  `chromium/xn_chromium_browser_model.mm`). The shell talks to the target Space's adapter directly
-  instead of asking another Space's model to forward.
-- Standalone harness: `XNBrowserModel` becomes a mock adapter. The standalone suite keeps testing
-  the shell without Chromium.
+These hooks are retargeted from "that Browser's controller" to "the shell, for that engine":
+- bubble anchors;
+- find bar;
+- permission prompt;
+- `HandleBrowserCommand`.
 
-## Phases
+## Work order
 
-Each phase ships on its own, keeps the quiet suites at 0 FAIL, and ends with a local commit.
+Each step builds, passes the quiet Helium selftests on Testing Display, and is committed.
 
-**0. Lock the behaviour (tests first).** Add quiet selftests (Helium `--xenon-selftest`, Testing
-Display only) for these invariants:
-- sidebar visibility stays identical across a command switch, a live swipe (commit and cancel), a
-  new Space, a new window and a relaunch, starting from each hide path (header button, menu,
-  shortcut, peek-pin);
-- a peek survives a swipe;
-- fullscreen survives a switch.
+1. **Engine/store boundary.** Define `XNSpaceEngine` (commands) and the events. `XNSpaceStore` is built from the events, and the one-way flow is in place.
+2. **Shell state.** `XNShellState` plus its file; remove the sidebar/peek replay and settings sync.
+3. **One shell view set.** Move the sidebar, top bar and overlays into the shell, bound to the current store. Switching and swipes rebind; delete the per-member chrome.
+4. **One Space per profile.** Registry lock, Space create/delete, migration. Remove `displaySpace:` / `XN_FORWARD`.
+5. **Cleanup.** Delete dead code and tests that covered the removed wiring. Update `docs/xenon-test-suite.md`, the architecture page and the standalone harness: the mock engine replaces the mock model.
+6. **Verify.**
+   - Full quiet suites.
+   - Standalone suite and full mode with the owner away. The standalone suite dimmed the owner's screens, cause unknown.
+   - Owner check: hide with the header button, then swipe.
 
-Several fail today. That's expected; they are the acceptance criteria.
+## Code standard
 
-**1. `XNShellState` on the host (fixes the bug).**
-- `XNWindowHost` creates an `XNShell` holding the state and the store.
-- Controllers read and write sidebar visible / peek / peeking / mode through it and observe its
-  changes, so they never replay toggles.
-- Delete `writeSidebarSetting`, `applySettings`' toggling, `syncSettingsFromModel`,
-  `adoptPeekFromController:` and `_sidebarVisibleBeforeFullscreen` per member.
-- Every member's chrome still exists, but all members render one state, so a swipe can't show a
-  mismatch.
-
-Small and low risk. This is option 1 from the discussion.
-
-**2. Move the sidebar into the shell.**
-- One `XNSidebarView` lives in the shell's chrome root, bound to the current adapter. Its swipe
-  already pages between Spaces' rows (`displaySpace:`). It now pages between adapters' data.
-- The host's live slide moves only the page views. `raiseChromeRoot` and the two-member chrome
-  masking go away.
-- Tab and favorite drags between Spaces become shell operations calling two adapters
-  (`moveTab:` today).
-
-**3. Move the remaining shell chrome.** Toolbar, loading bar (colour from the registry,
-visibility from a shell setting), command bar, find bar, permission bubble, Pathfinder popup,
-downloads popover, empty state, Space background and blend, traffic lights, hot zones, and the
-event monitor and responder chain. One shell instance replaces the per-member duplicates.
-
-Chromium hooks to retarget:
-- bubble anchors (`AnchorScreenRect`, CW 531-560) read the shell toolbar;
-- `FindBar` per Browser routes to the shell find bar while that Browser is active;
-- the permission prompt factory hands its prompt to the shell;
-- IDC_* commands from `XenonWindow::HandleCommand` go to the shell, or to the adapter for page
-  commands.
-
-**4. Fullscreen in the shell.** Window and browser fullscreen become shell modes. Content fullscreen
-is a request from the active adapter (its `FullscreenController`) that the shell grants. Proxies
-still receive the forwarded host notifications that Chromium needs.
-
-**5. Shrink the members.** `XNBrowserWindowController` per Space reduces to an adapter plus its web
-contents view and proxy window. Remove the dead per-member code. Update `docs/xenon-test-suite.md`
-and the standalone suite.
-
-**6. Verify.**
-- Full quiet suites.
-- One full-mode run with the owner away: day-spaces, swipe, peek, fullscreen, restore, soak.
-- A manual check by the owner: hide with the header button, then swipe.
-
-## What stays as is
-
-- Chromium's one `BrowserWindow` per `Browser`. The hidden proxy NSWindow and the overrides in
-  `chromium/xn_shared_window.mm` stay. Chromium keeps talking to its proxy; the shell is what the
-  user sees.
-- Session restore through Xenon State (`OwnsNormalWindowSessions`), and profiles as Spaces.
-
-## Risks
-
-- **Swipe feel.** Phase 2 rewrites who animates what. Frame-time checks (perf-space-frames) and
-  full mode guard it.
-- **Bubble and popup anchoring.** Extensions, permissions and downloads anchor to per-Browser views
-  today; retargeting can misplace bubbles. Selftests check the anchor rects.
-- **Size.** Phases 2-3 touch most of `xn_browser_window_controller.mm` (3.6k lines),
-  `xn_sidebar_view.mm` (5.7k) and `chromium/xn_window_host.mm` (2.1k). Phase 1 alone delivers the
-  user-visible fix and can land first.
-- **Patch upkeep.** The changes stay inside `patches/xenon/xenon-ui.patch` (new files). Chromium hook
-  changes (anchors, find bar, permission factory) go in `xenon-chromium-hooks.patch` and are kept
-  minimal.
-
-## Order of work
-
-Phase 0 and phase 1 together are one session of work and fix the reported bug. Phases 2-5 are the
-real separation and can follow one at a time, each verified in quiet mode. Phase 6 needs the owner
-away.
+- Small types with one job.
+- No compatibility shims for the removed wiring, no dead branches and no `respondsToSelector:` checks for required protocol methods.
+- Comments state why, not what.
+- New code is shorter than the code it replaces.
