@@ -121,8 +121,8 @@ restore_appearance() {
 }
 stop_recorder() {
   [ -n "$RECORDER" ] || return 0
-  pkill -INT -P "$RECORDER" screencapture 2>/dev/null; kill "$RECORDER" 2>/dev/null
-  wait "$RECORDER" 2>/dev/null; RECORDER=""
+  kill "$RECORDER" 2>/dev/null; wait "$RECORDER" 2>/dev/null
+  pkill -INT -f "screencapture .*$RUN/video/" 2>/dev/null; RECORDER=""
 }
 cleanup() {
   stop_recorder
@@ -304,6 +304,10 @@ fi
 
 start_recorder() { # rolling short chunks of the Testing Display region; kept only on failure
   [ -n "$DRY" ] && return 0
+  # XN_FULLMODE_VIDEO=0: no video. On macOS 26 `screencapture -v` puts a
+  # layer-1499 window over every display (it dims them and blocks the
+  # driver's own-window check); failure screenshots still work.
+  [ "${XN_FULLMODE_VIDEO:-1}" = 0 ] && return 0
   local dir="$RUN/video/$1"; mkdir -p "$dir"
   ( i=0; while :; do
       screencapture -x -v -V "$FAIL_VIDEO_SECONDS" -R"$DISP_X,$DISP_Y,$DISP_W,$DISP_H" "$dir/chunk-$i.mov" >/dev/null 2>&1

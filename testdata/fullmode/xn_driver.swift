@@ -157,7 +157,21 @@ func requireRealInputAllowed() {
 }
 
 func frontmostPid() -> pid_t {
+  // NSWorkspace caches frontmostApplication and only refreshes it from the run
+  // loop; without this a per-keystroke check reads a stale value and could
+  // type into whatever app took focus meanwhile.
+  RunLoop.current.run(mode: .default, before: Date())
   return NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
+}
+
+// Frontmost for `ms` without interruption (activation that sticks).
+func stayedFrontmost(ms: Int) -> Bool {
+  let end = Date(timeIntervalSinceNow: Double(ms) / 1000)
+  while Date() < end {
+    if frontmostPid() != opt.pid { return false }
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+  }
+  return frontmostPid() == opt.pid
 }
 
 func requireFrontmost() {
@@ -181,6 +195,10 @@ func requireOwnWindow(at p: CGPoint) {
           let owner = w[kCGWindowOwnerPID as String] as? pid_t else { continue }
     let alpha = (w[kCGWindowAlpha as String] as? CGFloat) ?? 1
     if alpha <= 0.01 { continue }
+    // BetterDisplay draws a click-through brightness overlay over the whole
+    // virtual Testing Display; clicks pass to the window beneath it.
+    if (w[kCGWindowOwnerName as String] as? String) == "BetterDisplay",
+       ((w[kCGWindowName as String] as? String) ?? "").hasPrefix("BetterDisplay Brightness Overlay") { continue }
     let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
     if !r.contains(p) { continue }
     if owner == opt.pid { return }
@@ -578,17 +596,18 @@ case "activate":
   if !opt.dryRun {
     guard let app = NSRunningApplication(processIdentifier: opt.pid) else { die(5, "no such app") }
     app.activate(options: [])
-    for _ in 0..<30 where frontmostPid() != opt.pid { usleep(100_000) }
-    if frontmostPid() != opt.pid {
+    for _ in 0..<30 where frontmostPid() != opt.pid { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1)) }
+    if !stayedFrontmost(ms: 800) {
       // macOS 14+ cooperative activation ignores activate() from a background
       // CLI. Fall back to a real click on the test browser's own window strip
-      // (top 6 pt, horizontal middle), only on the Testing Display.
+      // (XN_ACTIVATE_DY pt below the top, default 24, horizontal middle; 6 pt hit the resize edge), only on the Testing Display.
       let d = testDisplay()
       if let w = ownWindows().first(where: {
         let r = rect(of: $0); return r.width > 200 && inside(CGPoint(x: r.midX, y: r.midY), d.bounds)
       }) {
         let r = rect(of: w)
-        let p = CGPoint(x: r.midX, y: r.minY + 6)
+        let dy = Double(ProcessInfo.processInfo.environment["XN_ACTIVATE_DY"] ?? "") ?? 24
+        let p = CGPoint(x: r.midX, y: r.minY + dy)
         requirePoint(p, d)
         requireOwnWindow(at: p)
         logLine("activate", "fallback click \(fmt(p))")
@@ -596,10 +615,10 @@ case "activate":
         postMouse(.leftMouseDown, p, .left)
         pause(ms: jitter(55, 110))
         postMouse(.leftMouseUp, p, .left)
-        for _ in 0..<30 where frontmostPid() != opt.pid { usleep(100_000) }
+        for _ in 0..<60 where frontmostPid() != opt.pid { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1)) }
       }
     }
-    if frontmostPid() != opt.pid { die(6, "activation failed") }
+    if !stayedFrontmost(ms: 800) { die(6, "activation failed or did not stick") }
   }
 case "ax-trusted":
   // Accessibility (CGEvent posting and AX reads) for the process running the driver.
