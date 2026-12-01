@@ -223,7 +223,7 @@ export DISP_X DISP_Y DISP_W DISP_H DISP_SCALE
 if [ -n "${DISP_W:-}" ]; then
   BLOCKERS=$("$DRIVER" --display "$DISPLAY_NAME" blockers 2>/dev/null)
   if [ -n "$BLOCKERS" ]; then
-    while IFS= read -r l; do check FAIL "foreign window over the Testing Display (owner must dismiss it): $l"; done <<< "$BLOCKERS"
+    while IFS= read -r l; do check WARN "foreign window over the Testing Display (owner must dismiss it; clicks under it are refused): $l"; done <<< "$BLOCKERS"
   else
     check ok "no foreign dialogs over the Testing Display"
   fi
@@ -377,7 +377,7 @@ else
 fi
 mkdir -p "$ASSETS"
 pass=0; fail=0; other=0
-for r in "${RESULTS[@]}"; do
+for r in ${RESULTS[@]+"${RESULTS[@]}"}; do
   case "$(echo "$r" | cut -d'|' -f3)" in PASS|PLANNED) pass=$((pass+1));; FAIL|TIMEOUT|ABORTED) fail=$((fail+1));; *) other=$((other+1));; esac
 done
 {
@@ -396,7 +396,7 @@ done
   echo
   echo "| Scenario | Area | Result | Time (s) | Note |"
   echo "|---|---|---|---|---|"
-  for r in "${RESULTS[@]}"; do
+  for r in ${RESULTS[@]+"${RESULTS[@]}"}; do
     IFS='|' read -r n a s w t <<< "$r"
     note="$w"
     if [ -z "$DRY" ] && { [ "$s" = FAIL ] || [ "$s" = TIMEOUT ]; }; then

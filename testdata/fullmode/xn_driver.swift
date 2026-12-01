@@ -656,6 +656,8 @@ case "blockers":
   for w in list {
     let layer = w[kCGWindowLayer as String] as? Int ?? 0
     let owner = w[kCGWindowOwnerName as String] as? String ?? "?"
+    if owner == "BetterDisplay",
+       ((w[kCGWindowName as String] as? String) ?? "").hasPrefix("BetterDisplay Brightness Overlay") { continue }  // click-through
     guard layer > 0, !skip.contains(owner), let b = w[kCGWindowBounds as String] as? NSDictionary,
           let r = CGRect(dictionaryRepresentation: b), r.width > 40, r.height > 40,
           r.intersects(d.bounds) else { continue }
