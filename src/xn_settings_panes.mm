@@ -8,6 +8,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_support.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_generator.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
@@ -150,37 +151,28 @@ constexpr NSInteger kMaxInlineSpaces = 6;
       [views addObject:Note(@"Specific startup pages are set in Chromium Settings (Advanced).")];
     }
   }
-  if ([model respondsToSelector:@selector(sidebarVisibleSetting)]) {
-    _sidebarSwitch = XNCreateToggle(model.sidebarVisibleSetting, self, @selector(sidebarChanged:));
-    _sidebarSwitch.accessibilityLabel = @"Show the sidebar";
-    NSView* row = FormRow(@"Show the sidebar", _sidebarSwitch);
-    [views addObject:row];
-    [wide addObject:row];
-  }
-  if ([model respondsToSelector:@selector(sidebarPeekEnabled)]) {
-    _peekSwitch = XNCreateToggle(model.sidebarPeekEnabled, self, @selector(peekChanged:));
-    _peekSwitch.accessibilityLabel = @"Peek at the sidebar on hover";
-    NSView* row = FormRow(@"Peek at the hidden sidebar when the pointer hits the left edge", _peekSwitch);
-    [views addObject:row];
-    [wide addObject:row];
-  }
+  _sidebarSwitch = XNCreateToggle(XNShellState.defaultSidebarVisible, self, @selector(sidebarChanged:));
+  _sidebarSwitch.accessibilityLabel = @"Show the sidebar";
+  NSView* sidebarRow = FormRow(@"Show the sidebar", _sidebarSwitch);
+  [views addObject:sidebarRow];
+  [wide addObject:sidebarRow];
+  _peekSwitch = XNCreateToggle(XNShellState.defaultPeekEnabled, self, @selector(peekChanged:));
+  _peekSwitch.accessibilityLabel = @"Peek at the sidebar on hover";
+  NSView* peekRow = FormRow(@"Peek at the hidden sidebar when the pointer hits the left edge", _peekSwitch);
+  [views addObject:peekRow];
+  [wide addObject:peekRow];
   [views addObject:Note(@"These settings apply to every profile and Space. Archive time, search "
                         @"engine and download folder are set per profile, in Profiles.")];
   return WrapPane(views, wide);
 }
 
+// Every open window follows, and new windows start that way.
 - (void)sidebarChanged:(NSSwitch*)sender {
-  id<XNBrowserModelProtocol> model = self.model;
-  if ([model respondsToSelector:@selector(setSidebarVisibleSetting:)]) {
-    model.sidebarVisibleSetting = sender.state == NSControlStateValueOn;
-  }
+  XNShellState.defaultSidebarVisible = sender.state == NSControlStateValueOn;
 }
 
 - (void)peekChanged:(NSSwitch*)sender {
-  id<XNBrowserModelProtocol> model = self.model;
-  if ([model respondsToSelector:@selector(setSidebarPeekEnabled:)]) {
-    model.sidebarPeekEnabled = sender.state == NSControlStateValueOn;
-  }
+  XNShellState.defaultPeekEnabled = sender.state == NSControlStateValueOn;
 }
 
 @end
@@ -584,12 +576,8 @@ static NSTextField* SectionHeading(NSString* text) {
 
 - (void)resetXenonState {
   id<XNBrowserModelProtocol> model = self.model;
-  if ([model respondsToSelector:@selector(setSidebarVisibleSetting:)]) {
-    model.sidebarVisibleSetting = YES;
-  }
-  if ([model respondsToSelector:@selector(setSidebarPeekEnabled:)]) {
-    model.sidebarPeekEnabled = YES;
-  }
+  XNShellState.defaultSidebarVisible = YES;
+  XNShellState.defaultPeekEnabled = YES;
   if (model) {
     model.archiveInterval = XNArchiveIntervalDefault;
   }

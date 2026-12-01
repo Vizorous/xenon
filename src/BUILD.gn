@@ -73,6 +73,8 @@ if (is_mac) {
       "xn_settings_support.h",
       "xn_settings_window.h",
       "xn_settings_window.mm",
+      "xn_shell_state.h",
+      "xn_shell_state.mm",
       "xn_shortcuts.h",
       "xn_shortcuts.mm",
       "xn_sidebar_view.h",

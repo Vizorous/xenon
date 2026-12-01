@@ -14,11 +14,13 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/no_destructor.h"
+#include "base/path_service.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
+#include "chrome/common/chrome_paths.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/prefs/pref_service.h"
 #include "chrome/browser/themes/theme_service.h"
@@ -38,6 +40,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
@@ -364,6 +367,30 @@ bool HasItemWithAction(NSMenu* menu, SEL action) {
   return false;
 }
 
+// The window shell state's file (xn_shell_state.h) in the user data dir. The
+// first time, the Local State sidebar settings it replaces move into it.
+void InstallShellStateFile() {
+  base::FilePath dir;
+  if (XNShellState.fileURL || !base::PathService::Get(chrome::DIR_USER_DATA, &dir)) {
+    return;
+  }
+  NSString* path = base::SysUTF8ToNSString(dir.Append("Xenon Shell State").value());
+  const BOOL existed = [NSFileManager.defaultManager fileExistsAtPath:path];
+  XNShellState.fileURL = [NSURL fileURLWithPath:path];
+  PrefService* local = g_browser_process->local_state();
+  if (existed || !local) {
+    return;
+  }
+  if (local->GetUserPrefValue(xenon::xprefs::kSidebarVisible)) {
+    XNShellState.defaultSidebarVisible = local->GetBoolean(xenon::xprefs::kSidebarVisible);
+    local->ClearPref(xenon::xprefs::kSidebarVisible);
+  }
+  if (local->GetUserPrefValue(xenon::xprefs::kSidebarPeek)) {
+    XNShellState.defaultPeekEnabled = local->GetBoolean(xenon::xprefs::kSidebarPeek);
+    local->ClearPref(xenon::xprefs::kSidebarPeek);
+  }
+}
+
 void InstallMainMenuItems() {
   NSMenu* bar = NSApp.mainMenu;
   if (!bar) {
@@ -417,6 +444,7 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
   Registry()[browser] = this;
   KeepStartupWindowInBackground(window);
   InstallAppearanceHandler();
+  InstallShellStateFile();
   // Before Xenon's menu items exist: they are built with the user's shortcuts.
   EnsureShortcuts();
   InstallMainMenuItems();
@@ -427,9 +455,11 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
   ApplyStartupChoiceToProfile(browser->GetProfile());
   model_ = [[XNChromiumBrowserModel alloc] initWithBrowser:browser
                                              browserView:browser_view];
-  controller_ = [[XNBrowserWindowController alloc] initWithModel:model_
-                                                attachedToWindow:window
-                                                     contentView:content_view];
+  controller_ = [[XNBrowserWindowController alloc]
+         initWithModel:model_
+            shellState:[XNWindowHost shellStateForBrowser:browser]
+      attachedToWindow:window
+           contentView:content_view];
   views::View* view = browser_view;
   if (ChromiumServices* services = model_.services) {
     services->SetAnchorRectProvider(base::BindRepeating(

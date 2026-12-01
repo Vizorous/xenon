@@ -121,6 +121,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_panes.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_shortcuts.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_shortcuts.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
@@ -511,6 +512,8 @@ void RunSharedSlide();
 void RunSharedPointer();
 void RunSharedProfiles();
 void RunSharedProfiles2();
+void RunShellState(int part);
+int ShellStateFileValue(NSString* key);
 NSWindow* OwnNSWindow(BrowserWindowInterface* b);
 NSArray<NSNumber*>* OnScreenAppWindows();
 void CheckOnlyShownVisible(Env& e, NSString* label);
@@ -7667,19 +7670,12 @@ void RunSettingsScenarios() {
   TabStripModel* strip = e.strip;
 
   // Registered with the right defaults, and reachable from chrome://settings.
-  PrefService* local = g_browser_process->local_state();
-  Check(prefs->FindPreference(xenon::xprefs::kArchiveAfterSeconds) &&
-            local->FindPreference(xenon::xprefs::kSidebarVisible) &&
-            local->FindPreference(xenon::xprefs::kSidebarPeek) &&
-            !prefs->FindPreference(xenon::xprefs::kSidebarVisible) &&
-            !prefs->FindPreference(xenon::xprefs::kSidebarPeek),
-        @"settings: archive-after is a profile pref, sidebar show / peek are local state");
+  Check(prefs->FindPreference(xenon::xprefs::kArchiveAfterSeconds),
+        @"settings: archive-after is a profile pref");
   prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
-  local->ClearPref(xenon::xprefs::kSidebarVisible);
-  local->ClearPref(xenon::xprefs::kSidebarPeek);
   Spin(0.3);
-  Check(model.archiveInterval == 12 * 60 * 60 && model.sidebarVisibleSetting &&
-            model.sidebarPeekEnabled && c.sidebarVisible,
+  Check(model.archiveInterval == 12 * 60 * 60 && XNShellState.defaultSidebarVisible &&
+            XNShellState.defaultPeekEnabled && c.sidebarVisible,
         @"settings: defaults 12h, sidebar shown, peek on");
 
   // Live: archive-after.
@@ -7702,46 +7698,33 @@ void RunSettingsScenarios() {
   Check(archived, @"settings: lowering archive-after archives idle tabs live");
   prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
 
-  // Live: sidebar visible / peek.
-  NSWindow* w = c.window;
-  local->SetBoolean(xenon::xprefs::kSidebarVisible, false);
+  // Live: sidebar visible / peek (Settings > General writes the defaults,
+  // every open window follows).
+  XNShellState.defaultSidebarVisible = NO;
   Spin(0.6);
-  Check(!c.sidebarVisible, @"settings: sidebar_visible=false hides the sidebar live");
-  local->SetBoolean(xenon::xprefs::kSidebarVisible, true);
+  Check(!c.sidebarVisible && !c.shellState.sidebarVisible,
+        @"settings: Show the sidebar off hides it live");
+  XNShellState.defaultSidebarVisible = YES;
   Spin(0.6);
-  Check(c.sidebarVisible, @"settings: sidebar_visible=true docks it again");
+  Check(c.sidebarVisible, @"settings: Show the sidebar on docks it again");
   [c toggleSidebar:nil];
   Spin(0.5);
-  Check(!local->GetBoolean(xenon::xprefs::kSidebarVisible),
-        @"settings: the sidebar toggle writes the pref");
-  local->SetBoolean(xenon::xprefs::kSidebarPeek, false);
+  Check(!XNShellState.defaultSidebarVisible && ShellStateFileValue(@"sidebar_visible") == 0,
+        @"settings: the sidebar toggle saves the shell state file");
+  XNShellState.defaultPeekEnabled = NO;
   XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 300);
   [c updatePeekFromPointer];
   Spin(0.3);
-  Check(!c.sidebarPeeking, @"settings: sidebar_peek=false: no hover peek");
-  local->SetBoolean(xenon::xprefs::kSidebarPeek, true);
+  Check(!c.sidebarPeeking, @"settings: peek off: no hover peek");
+  XNShellState.defaultPeekEnabled = YES;
   [c updatePeekFromPointer];
   Spin(0.3);
-  Check(c.sidebarPeeking, @"settings: sidebar_peek=true: hover peek again");
+  Check(c.sidebarPeeking, @"settings: peek on: hover peek again");
   XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
   [c toggleSidebar:nil];  // Pin it open (also from peek).
   Spin(0.5);
-  local->ClearPref(xenon::xprefs::kSidebarVisible);
-  local->ClearPref(xenon::xprefs::kSidebarPeek);
-  Spin(0.4);
-  Check(c.sidebarVisible && !c.sidebarPeeking, @"settings: back to docked");
-  // Browser-wide: a controller that missed the change (hidden Space) catches
-  // up when it is shown (-syncSettingsFromModel is what the host calls).
-  local->SetBoolean(xenon::xprefs::kSidebarVisible, false);
-  [c syncSettingsFromModel];
-  Spin(0.5);
-  Check(!c.sidebarVisible, @"settings: sync applies the browser-wide hidden state");
-  local->SetBoolean(xenon::xprefs::kSidebarVisible, true);
-  [c syncSettingsFromModel];
-  Spin(0.5);
-  Check(c.sidebarVisible, @"settings: sync applies the browser-wide docked state");
-  local->ClearPref(xenon::xprefs::kSidebarVisible);
-  (void)w;
+  Check(c.sidebarVisible && !c.sidebarPeeking && ShellStateFileValue(@"sidebar_visible") == 1,
+        @"settings: pinned open from the peek: docked, saved");
 
   // Mapped Helium pref: "Show progress bar" is Xenon's loading bar.
   prefs->SetBoolean(::prefs::kHeliumShowProgressBar, false);
@@ -7786,47 +7769,6 @@ void RunSettingsScenarios() {
     [d removeObjectForKey:@"XNArchiveInterval"];
   }
   prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
-
-  // Migration of the old per-profile sidebar prefs to local state (first
-  // Space's value wins; the profile prefs stay untouched).
-  {
-    prefs->SetBoolean(xenon::xprefs::kLegacyProfileSidebarVisible, false);
-    prefs->SetBoolean(xenon::xprefs::kLegacyProfileSidebarPeek, false);
-    local->ClearPref(xenon::xprefs::kSidebarVisible);
-    local->ClearPref(xenon::xprefs::kSidebarPeek);
-    Check(xenon::xprefs::MigrateSidebarPrefsToLocalState(local, prefs) &&
-              !local->GetBoolean(xenon::xprefs::kSidebarVisible) &&
-              !local->GetBoolean(xenon::xprefs::kSidebarPeek) &&
-              local->GetUserPrefValue(xenon::xprefs::kSidebarVisible) &&
-              !prefs->GetBoolean(xenon::xprefs::kLegacyProfileSidebarVisible),
-          @"settings: sidebar prefs migrate from the profile (hidden, no peek) to local state, "
-          @"profile prefs left as they were");
-    prefs->SetBoolean(xenon::xprefs::kLegacyProfileSidebarVisible, true);
-    Check(!xenon::xprefs::MigrateSidebarPrefsToLocalState(local, prefs) &&
-              !local->GetBoolean(xenon::xprefs::kSidebarVisible),
-          @"settings: a second migration never overwrites local state");
-    // The window path: this Space is the first one, so its profile is the source.
-    local->ClearPref(xenon::xprefs::kSidebarVisible);
-    local->ClearPref(xenon::xprefs::kSidebarPeek);
-    prefs->SetBoolean(xenon::xprefs::kLegacyProfileSidebarVisible, false);
-    XNMigrateSidebarSettings(profile);
-    Spin(0.5);
-    Check(!local->GetBoolean(xenon::xprefs::kSidebarVisible) && !model.sidebarVisibleSetting &&
-              !c.sidebarVisible,
-          @"settings: attaching the first Space's window migrates its hidden sidebar and applies it");
-    // An unset legacy value migrates the default (shown).
-    prefs->ClearPref(xenon::xprefs::kLegacyProfileSidebarVisible);
-    prefs->ClearPref(xenon::xprefs::kLegacyProfileSidebarPeek);
-    local->ClearPref(xenon::xprefs::kSidebarVisible);
-    local->ClearPref(xenon::xprefs::kSidebarPeek);
-    xenon::xprefs::MigrateSidebarPrefsToLocalState(local, prefs);
-    Spin(0.5);
-    Check(local->GetBoolean(xenon::xprefs::kSidebarVisible) &&
-              local->GetBoolean(xenon::xprefs::kSidebarPeek) && c.sidebarVisible,
-          @"settings: never-changed profile prefs migrate as shown + peek");
-    local->ClearPref(xenon::xprefs::kSidebarVisible);
-    local->ClearPref(xenon::xprefs::kSidebarPeek);
-  }
 
   // No gear in the toolbar; Settings… (Cmd+,) is in the app menu and opens
   // Xenon's native window; "Chromium Settings…" (no shortcut) opens chrome://settings.
@@ -8974,6 +8916,12 @@ void RunScenario() {
     RunSharedProfiles();
   } else if (g_scenario == "sharedprofiles-2") {
     RunSharedProfiles2();
+  } else if (g_scenario == "shell-1") {
+    RunShellState(1);
+  } else if (g_scenario == "shell-2") {
+    RunShellState(2);
+  } else if (g_scenario == "shell-migrate") {
+    RunShellState(0);
   } else if (g_scenario == "spaces-migrate") {
     RunSpacesMigrate(false);
   } else if (g_scenario == "spaces-migrate-2") {
@@ -10104,6 +10052,126 @@ BrowserWindowInterface* AddSharedSpace(Env& e, XNWindowHost* host, NSString* nam
   return switched ? e.b : nullptr;
 }
 
+// The value |key| has in the Xenon Shell State file: 1 / 0, -1 when absent.
+int ShellStateFileValue(NSString* key) {
+  base::ScopedAllowBlockingForTesting allow;
+  NSURL* url = XNShellState.fileURL;
+  NSData* data = url ? [NSData dataWithContentsOfURL:url] : nil;
+  NSDictionary* dict = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+  id value = [dict isKindOfClass:NSDictionary.class] ? dict[key] : nil;
+  return [value isKindOfClass:NSNumber.class] ? [value intValue] : -1;
+}
+
+// Every Space member's chrome of |host| shows the sidebar |docked|.
+bool AllMembersDocked(XNWindowHost* host, bool docked) {
+  NSInteger members = 0;
+  for (NSValue* v in host.memberWindows) {
+    auto* xw = static_cast<XenonWindow*>(v.pointerValue);
+    if (!xw || (bool)xw->controller().sidebarVisible != docked) {
+      return false;
+    }
+    ++members;
+  }
+  return members > 0;
+}
+
+// The sidebar's docked state is one window-level fact (XNShellState): the
+// header button hides it, a Space switch or a swipe landing never brings it
+// back, and the next launch starts that way (shell-1, then shell-2 in the
+// same profile). shell-migrate: a Local State from before the shell state
+// file moves into it once.
+void RunShellState(int part) {
+  GapIfDisplayAsleep asleepGap;
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  XNWindowHost* host = [XNWindowHost hostOfModel:e.model];
+  PrefService* local = g_browser_process->local_state();
+  if (part == 0) {
+    Note(@"scenario: shell-migrate (Local State sidebar settings move to Xenon Shell State)");
+    Check(ShellStateFileValue(@"sidebar_visible") == 0 && ShellStateFileValue(@"peek_enabled") == 0,
+          @"shell-migrate: the file holds the old hidden sidebar and peek off");
+    Check(!local->GetUserPrefValue(xenon::xprefs::kSidebarVisible) &&
+              !local->GetUserPrefValue(xenon::xprefs::kSidebarPeek),
+          @"shell-migrate: the Local State keys are gone");
+    Check(!e.c.sidebarVisible && !e.c.shellState.peekEnabled,
+          @"shell-migrate: the window starts hidden, no peek");
+    return;
+  }
+  if (part == 2) {
+    Note(@"scenario: shell-2 (relaunch keeps the hidden sidebar)");
+    Check(!e.c.sidebarVisible && !e.c.shellState.sidebarVisible &&
+              ShellStateFileValue(@"sidebar_visible") == 0,
+          @"shell-2: the window starts with the sidebar hidden");
+    WaitFor(^{ return host.memberWindows.count >= 2; }, 20);
+    Check(host.memberWindows.count >= 2 && AllMembersDocked(host, false),
+          @"shell-2: every Space's chrome starts hidden");
+    [e.c toggleSidebar:nil];
+    Spin(0.6);
+    Check(AllMembersDocked(host, true) && ShellStateFileValue(@"sidebar_visible") == 1,
+          @"shell-2: shown again everywhere, saved");
+    return;
+  }
+  Note(@"scenario: shell-1 (hide, switch, swipe: the sidebar stays hidden)");
+  ResetXenon(e);
+  [e.model renameSpace:e.model.store.currentSpace to:@"Home"];
+  BrowserWindowInterface* homeB = e.b;
+  BrowserWindowInterface* isoB = AddSharedSpace(e, host, @"Iso");
+  Check(isoB && WindowOnTestDisplay(host.hostWindow), @"shell-1: two Spaces in one window");
+  if (!isoB) {
+    return;
+  }
+  const NSInteger homeID = RegisteredSpaceNamed(@"Home").identifier;
+  const NSInteger isoID = RegisteredSpaceNamed(@"Iso").identifier;
+  XNBrowserWindowController* homeC = XenonWindow::FromBrowser(homeB)->controller();
+  Check(e.c.shellState == homeC.shellState && AllMembersDocked(host, true),
+        @"shell-1: one shell state, docked in both Spaces");
+
+  // The header button (the sidebar's toggle).
+  NSControl* button = (NSControl*)e.c.sidebar.toggleButton;
+  [NSApp sendAction:button.action to:button.target from:button];
+  Spin(0.6);
+  Check(!e.c.sidebarVisible && AllMembersDocked(host, false) &&
+            ShellStateFileValue(@"sidebar_visible") == 0 &&
+            !local->GetUserPrefValue(xenon::xprefs::kSidebarVisible),
+        @"shell-1: the header button hides it in every Space, saved in the shell state file only");
+
+  Check(SwitchToSpace(e, @"Home") && e.b == homeB, @"shell-1: switch to Home");
+  Check(!e.c.sidebarVisible && !e.c.sidebarPeeking && AllMembersDocked(host, false),
+        @"shell-1: after a switch the sidebar stays hidden");
+
+  // Swipes that land: Home to Iso, then back.
+  for (NSInteger target : {isoID, homeID}) {
+    XNSidebarView* sb = e.c.sidebar;
+    [sb testSwipeToRaw:target == isoID ? -120 : 120];
+    Spin(0.05);
+    [sb testReleaseSwipe];
+    const bool landed = WaitFor(^{
+      return !host.liveSliding && !host.swapping && host.shownSpaceID == target;
+    }, 5);
+    Spin(0.3);
+    FollowShownWindow(e);
+    Check(landed && !e.c.sidebarVisible && !e.c.sidebarPeeking && AllMembersDocked(host, false),
+          [NSString stringWithFormat:@"shell-1: a swipe landing on %@ keeps it hidden",
+                                     target == isoID ? @"Iso" : @"Home"]);
+  }
+
+  // A peek is window state too: it carries over a switch, then ends.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 300);
+  [e.c updatePeekFromPointer];
+  Spin(0.4);
+  Check(e.c.sidebarPeeking, @"shell-1: hovering the left edge peeks");
+  Check(SwitchToSpace(e, @"Iso") && e.c.sidebarPeeking && !e.c.sidebarVisible,
+        @"shell-1: the peek carries over a switch, still not docked");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+  WaitFor(^{ return !e.c.sidebarPeeking; }, 3);
+  Check(!e.c.sidebarPeeking && AllMembersDocked(host, false) &&
+            ShellStateFileValue(@"sidebar_visible") == 0,
+        @"shell-1: the peek ends, the sidebar stays hidden for the relaunch");
+  [e.state flush];
+}
+
 void RunShared() {
   // On-screen window lists and renderer visibility need an awake display.
   GapIfDisplayAsleep asleepGap;
@@ -10168,41 +10236,24 @@ void RunShared() {
   CheckSharedShown(host, thirdB, {homeB, isoB}, @"shared (Third again)");
   Check(SwitchToSpace(e, @"Iso") && e.b == isoB, @"shared: back to Iso");
 
-  // The sidebar's shown / hidden state is browser-wide: one local-state
-  // setting, so switching Spaces never flips it.
+  // The sidebar's docked state is the window's: every Space's chrome reads
+  // the host's one shell state.
   {
-    PrefService* local = g_browser_process->local_state();
-    XNBrowserWindowController* shownC = XenonWindow::FromBrowser(isoB)->controller();
-    Check(local->GetBoolean(xenon::xprefs::kSidebarVisible) && shownC.sidebarVisible,
-          @"shared sidebar: shown to begin with");
-    [shownC toggleSidebar:nil];  // Hide it in Iso.
-    Spin(0.6);
-    Check(!local->GetBoolean(xenon::xprefs::kSidebarVisible) && !shownC.sidebarVisible,
-          @"shared sidebar: hiding it in Iso writes local state");
-    Check(SwitchToSpace(e, @"Home") && e.b == homeB, @"shared sidebar: switch to Home");
-    Spin(0.6);
+    XNBrowserWindowController* isoC = XenonWindow::FromBrowser(isoB)->controller();
     XNBrowserWindowController* homeC = XenonWindow::FromBrowser(homeB)->controller();
-    Check(!homeC.sidebarVisible && !local->GetBoolean(xenon::xprefs::kSidebarVisible) &&
-              !isoB->GetProfile()->GetPrefs()->FindPreference(xenon::xprefs::kSidebarVisible) &&
-              !homeB->GetProfile()->GetPrefs()->FindPreference(xenon::xprefs::kSidebarVisible),
-          @"shared sidebar: Home shows it hidden too (same setting, no per-profile pref)");
-    Check(SwitchToSpace(e, @"Third") && e.b == thirdB, @"shared sidebar: switch to Third");
+    XNBrowserWindowController* thirdC = XenonWindow::FromBrowser(thirdB)->controller();
+    Check(isoC.shellState == homeC.shellState && isoC.shellState == thirdC.shellState,
+          @"shared sidebar: one shell state for the window's Spaces");
+    [isoC toggleSidebar:nil];  // Hide it in Iso.
     Spin(0.6);
-    Check(!XenonWindow::FromBrowser(thirdB)->controller().sidebarVisible,
-          @"shared sidebar: Third is hidden as well");
-    [XenonWindow::FromBrowser(thirdB)->controller() toggleSidebar:nil];  // Show it in Third.
+    Check(!isoC.sidebarVisible && !homeC.sidebarVisible && !thirdC.sidebarVisible,
+          @"shared sidebar: hiding it in Iso hides it for every Space");
+    Check(SwitchToSpace(e, @"Home") && e.b == homeB && !homeC.sidebarVisible,
+          @"shared sidebar: Home shows it hidden");
+    [homeC toggleSidebar:nil];
     Spin(0.6);
-    Check(local->GetBoolean(xenon::xprefs::kSidebarVisible), @"shared sidebar: shown again in Third");
-    Check(SwitchToSpace(e, @"Iso") && e.b == isoB, @"shared sidebar: back to Iso");
-    Spin(0.6);
-    Check(shownC.sidebarVisible && homeC.sidebarVisible &&
-              XenonWindow::FromBrowser(thirdB)->controller().sidebarVisible,
-          @"shared sidebar: every Space follows it (shown)");
-    // Peek is browser-wide too.
-    local->SetBoolean(xenon::xprefs::kSidebarPeek, false);
-    Spin(0.3);
-    Check(!e.model.sidebarPeekEnabled, @"shared sidebar: peek off applies in every Space");
-    local->ClearPref(xenon::xprefs::kSidebarPeek);
+    Check(SwitchToSpace(e, @"Iso") && e.b == isoB && isoC.sidebarVisible && thirdC.sidebarVisible,
+          @"shared sidebar: shown again from Home, shown in Iso and Third");
   }
 
   // Prompts anchor to the window, for either Space.
@@ -12122,7 +12173,8 @@ void MaybeStartSelfTest() {
       out == "spaces-2" || out == "spaces-migrate" || out == "spaces-migrate-2" ||
       out == "shared" || out == "shared-close" || out == "shared-fs" ||
       out == "shared-frames" || out == "shared-pointer" || out == "shared-slide" ||
-      out == "sharedprofiles" || out == "sharedprofiles-2" || out == "text" || out == "gaps" || out == "gaps-corrupt" || IsDayScenario(out)) {
+      out == "sharedprofiles" || out == "sharedprofiles-2" || out == "shell-1" ||
+      out == "shell-2" || out == "shell-migrate" || out == "text" || out == "gaps" || out == "gaps-corrupt" || IsDayScenario(out)) {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();

@@ -15,18 +15,16 @@ class PrefRegistrySyncable;
 }
 
 class PrefRegistrySimple;
-class PrefService;
 
 namespace xenon::xprefs {
 
 // Seconds an unpinned tab may sit idle before it is archived; 0 = never.
 inline constexpr char kArchiveAfterSeconds[] = "xenon.archive_after_seconds";
 inline constexpr int kArchiveAfterSecondsDefault = 12 * 60 * 60;
-// Whether the sidebar is docked. LOCAL STATE: one setting for the whole
-// browser; switching Spaces (each its own profile) never flips it. Written by
-// the sidebar toggle and by the settings pages; every window follows it.
+// The sidebar docked / peek settings before they moved to the "Xenon Shell
+// State" file (xn_shell_state.h). LOCAL STATE, read and cleared once by that
+// migration; nothing else uses them.
 inline constexpr char kSidebarVisible[] = "xenon.browser_sidebar_visible";
-// Hover the left edge of a hidden sidebar to slide it in. Local state too.
 inline constexpr char kSidebarPeek[] = "xenon.browser_sidebar_peek";
 // The chosen colour scheme (XNAppearanceChoice: 0 system, 1 light, 2 dark; -1 = never chosen) and
 // "On startup" (0 new tab, 1 continue; -1 = never chosen). LOCAL STATE: one
@@ -34,11 +32,6 @@ inline constexpr char kSidebarPeek[] = "xenon.browser_sidebar_peek";
 // new Space never reverts the choice.
 inline constexpr char kAppearanceChoice[] = "xenon.appearance_choice";
 inline constexpr char kStartupChoice[] = "xenon.startup_choice";
-// The old per-profile prefs of the two above. Still registered (profile
-// prefs) so the first Space's value can be migrated to local state; nothing
-// else reads or writes them (the old values stay in the profiles).
-inline constexpr char kLegacyProfileSidebarVisible[] = "xenon.sidebar_visible";
-inline constexpr char kLegacyProfileSidebarPeek[] = "xenon.sidebar_peek";
 // One-shot marker: the old NSUserDefaults values were copied into the prefs.
 inline constexpr char kDefaultsMigrated[] = "xenon.defaults_migrated";
 
@@ -69,14 +62,6 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
 void OverrideHeliumOnboardingDefaults(
     user_prefs::PrefRegistrySyncable* registry);
 void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
-
-// One-time migration of the sidebar show / peek settings from the first
-// Space's profile prefs (|first_space_prefs|) to local state |local_state|.
-// Does nothing for a value local state already stores (set by the user, or
-// migrated earlier). Returns true when it wrote something. The profile prefs
-// are left untouched.
-bool MigrateSidebarPrefsToLocalState(PrefService* local_state,
-                                     PrefService* first_space_prefs);
 
 }  // namespace xenon::xprefs
 

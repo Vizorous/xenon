@@ -56,6 +56,7 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 namespace {
@@ -435,6 +436,7 @@ void InstallOnce() {
 
 @implementation XNWindowHost {
   XNHostWindow* _hostWindow;
+  XNShellState* _shellState;
   std::map<NSInteger, Member> _members;
   std::set<NSInteger> _creating;
   // Spaces whose Browser is being made again after its last tab left: they
@@ -751,6 +753,20 @@ void InstallOnce() {
     return creating.space;
   }
   return 0;
+}
+
++ (XNShellState*)shellStateForBrowser:(BrowserWindowInterface*)browser {
+  auto it = PendingBrowsers().find(browser);
+  XNWindowHost* host = it != PendingBrowsers().end() ? it->second.first : nil;
+  if (!host) {
+    return [[XNShellState alloc] init];
+  }
+  // Made with the first member's chrome: by then the saved values are read
+  // (the host itself exists earlier).
+  if (!host->_shellState) {
+    host->_shellState = [[XNShellState alloc] init];
+  }
+  return host->_shellState;
 }
 
 + (NSWindow*)hostWindowForNewBrowser:(BrowserWindowInterface*)browser
@@ -1527,17 +1543,6 @@ void InstallOnce() {
     }
     [self setMember:sid shown:YES];
     [oldModel spaceHidden];
-  }
-  // A peeked hidden sidebar stays open across the switch (the pointer is
-  // still in it); each member has its own sidebar, so the state moves over.
-  // The sidebar's visible / peek settings are browser-wide: the shown Space
-  // reads them fresh (it may have missed a change while hidden).
-  [incoming.window->controller() syncSettingsFromModel];
-  if (from) {
-    auto fit = _members.find(from);
-    if (fit != _members.end() && fit->second.window) {
-      [incoming.window->controller() adoptPeekFromController:fit->second.window->controller()];
-    }
   }
   // No see-through hole: until its page has a frame, the shown Space's
   // backdrop covers the page area. A window not on screen yet (launch, a new

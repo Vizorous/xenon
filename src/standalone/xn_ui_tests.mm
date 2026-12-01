@@ -30,6 +30,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_panes.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_shortcuts.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_generator.h"
@@ -2275,36 +2276,40 @@ NSArray<NSButton*>* FullscreenLights(XNSidebarView* sidebar) {
   return out;
 }
 
-// The sidebar's shown / hidden state and peek setting are browser-wide:
-// switching Spaces never flips them, and a change shows in every window.
-void TestSidebarBrowserWide(void) {
-  Note(@"scenario: sidebar show/hide is browser-wide (Spaces and windows)");
+// The sidebar's docked state is the window's (XNShellState): switching or
+// swiping Spaces never flips it; Settings sets it in every window.
+void TestSidebarWindowState(void) {
+  Note(@"scenario: sidebar show/hide is window state (Spaces, swipes, Settings)");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
   XNBrowserWindowController* c = MakeBrowser(model);
   XNBrowserWindowController* c2 = MakeBrowser(model);
-  Check(model.store.spaces.count >= 2 && c.sidebarVisible && c2.sidebarVisible,
-        @"sidebar scope: two Spaces, sidebar shown in both windows");
+  Check(model.store.spaces.count >= 2 && c.sidebarVisible && c2.sidebarVisible &&
+            c.shellState != c2.shellState,
+        @"sidebar scope: two Spaces, a shell state per window, docked in both");
   [model selectSpaceAtIndex:0];
   [c toggleSidebar:nil];
   Spin(0.5);
-  Check(!c.sidebarVisible && !model.sidebarVisibleSetting && !c2.sidebarVisible,
-        @"sidebar scope: hiding it in Space 1 hides it in the other window too");
+  Check(!c.sidebarVisible && c2.sidebarVisible && !XNShellState.defaultSidebarVisible,
+        @"sidebar scope: hiding it hides this window's only; new windows start hidden");
   [model selectSpaceAtIndex:1];
   Spin(0.5);
-  Check(!c.sidebarVisible && !model.sidebarVisibleSetting,
-        @"sidebar scope: switching to Space 2 keeps it hidden");
-  [model selectSpaceAtIndex:0];
-  Spin(0.5);
-  Check(!c.sidebarVisible && !model.sidebarVisibleSetting,
-        @"sidebar scope: and back to Space 1");
-  model.sidebarVisibleSetting = YES;  // What the settings window writes.
+  Check(!c.sidebarVisible, @"sidebar scope: switching to Space 2 keeps it hidden");
+  [c.sidebar testSwipeToRaw:-100000];
+  CGFloat pitch = fabs(c.sidebar.spaceSwipeOffset);
+  [c.sidebar testSwipeToRaw:pitch];
+  [c.sidebar testReleaseSwipe];
+  Spin(0.9);
+  Check(model.store.currentSpaceIndex == 0 && !c.sidebarVisible,
+        @"sidebar scope: a swipe landing on Space 1 keeps it hidden");
+  XNShellState.defaultSidebarVisible = YES;  // What the settings window writes.
   Spin(0.5);
   Check(c.sidebarVisible && c2.sidebarVisible,
         @"sidebar scope: the setting shows it in every window");
-  model.sidebarPeekEnabled = NO;
+  XNShellState.defaultPeekEnabled = NO;
   [model selectSpaceAtIndex:1];
-  Check(!model.sidebarPeekEnabled, @"sidebar scope: peek setting survives a Space switch");
-  model.sidebarPeekEnabled = YES;
+  Check(!c.shellState.peekEnabled && !c2.shellState.peekEnabled,
+        @"sidebar scope: peek setting reaches every window and survives a Space switch");
+  XNShellState.defaultPeekEnabled = YES;
   Dispose(c2);
   Dispose(c);
 }
@@ -3127,41 +3132,6 @@ void TestSidebarGlassActive(void) {
                       ((NSVisualEffectView*)sg).state == NSVisualEffectStateActive),
         @"sidebar glass effect view is active (or system glass)");
   Dispose(c);
-}
-
-void TestSidebarSettingsShared(void) {
-  Note(@"scenario: sidebar visible/peek settings are browser-wide");
-  XNBrowserModel* a = [XNBrowserModel sampleModel];
-  XNBrowserModel* b = [XNBrowserModel sampleModel];
-  XNBrowserWindowController* ca = MakeBrowser(a);
-  XNBrowserWindowController* cb = MakeBrowser(b);
-  [a shareSidebarSettingsWith:b];
-  Spin(0.3);
-  Check(ca.sidebarVisible && cb.sidebarVisible, @"both docked");
-  [ca toggleSidebar:nil];
-  Spin(0.6);
-  Check(!ca.sidebarVisible && !cb.sidebarVisible && !b.sidebarVisibleSetting,
-        @"toggle in one hides the other");
-  [a addSpaceNamed:@"Second" emoji:@"x"];
-  Spin(0.3);
-  [a selectSpaceAtIndex:0];
-  Spin(0.5);
-  Check(!ca.sidebarVisible && !cb.sidebarVisible, @"Space switch keeps the value");
-  [ca.sidebar testSwipeToRaw:-100000];
-  CGFloat pitch = fabs(ca.sidebar.spaceSwipeOffset);
-  [ca.sidebar testSwipeToRaw:-pitch];
-  [ca.sidebar testReleaseSwipe];
-  Spin(0.9);
-  Check(!ca.sidebarVisible && !cb.sidebarVisible && !a.sidebarVisibleSetting,
-        @"Space swipe keeps the value");
-  [cb toggleSidebar:nil];
-  Spin(0.6);
-  Check(ca.sidebarVisible && cb.sidebarVisible, @"toggle in the other shows both");
-  b.sidebarPeekEnabled = NO;
-  Check(!a.sidebarPeekEnabled, @"peek setting is shared");
-  b.sidebarPeekEnabled = YES;
-  Dispose(ca);
-  Dispose(cb);
 }
 
 void TestSpaceSwipeBlend(void) {
@@ -5717,12 +5687,14 @@ void TestSharedWindowMembers(void) {
   w.contentView = [[NSView alloc] init];
   NSView* frameView = w.contentView.superview;
   NSMutableArray<XNBrowserWindowController*>* members = [NSMutableArray array];
+  XNShellState* shell = [[XNShellState alloc] init];
   for (int i = 0; i < 3; ++i) {
     NSView* content = [[NSView alloc] initWithFrame:w.contentView.frame];
     content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [frameView addSubview:content positioned:NSWindowAbove relativeTo:w.contentView];
     XNBrowserWindowController* c =
         [[XNBrowserWindowController alloc] initWithModel:[XNBrowserModel sampleModel]
+                                              shellState:shell
                                         attachedToWindow:w
                                              contentView:content];
     c.memberHidden = YES;
@@ -6549,11 +6521,11 @@ void TestToolbarSettingsAndMenu(void) {
   Check(toggle && toggle.target == c, @"Toggle Sidebar targets the window controller");
   [NSApp sendAction:toggle.action to:toggle.target from:toggle];
   Spin(0.5);
-  Check(!c.sidebarVisible && !model.sidebarVisibleSetting,
-        @"Toggle Sidebar hides the sidebar and writes the setting");
+  Check(!c.sidebarVisible && !c.shellState.sidebarVisible,
+        @"Toggle Sidebar hides the sidebar");
   [NSApp sendAction:toggle.action to:toggle.target from:toggle];
   Spin(0.5);
-  Check(c.sidebarVisible && model.sidebarVisibleSetting, @"... and shows it again");
+  Check(c.sidebarVisible && c.shellState.sidebarVisible, @"... and shows it again");
 
   // Snapshots of the strip (light and dark).
   NSAppearance* saved = NSApp.appearance;
@@ -6567,8 +6539,7 @@ void TestToolbarSettingsAndMenu(void) {
   Dispose(c);
 }
 
-// Settings are live: model changes (chrome://settings in Chromium) apply to
-// open windows at once.
+// Settings are live: they apply to open windows at once.
 void TestSettingsApplyLive(void) {
   Note(@"scenario: settings apply live");
   XNBrowserModel* model = [XNBrowserModel sampleModel];
@@ -6576,18 +6547,18 @@ void TestSettingsApplyLive(void) {
   NSWindow* w = c.window;
   Check(c.sidebarVisible, @"sidebar docked by default");
 
-  model.sidebarVisibleSetting = NO;
+  XNShellState.defaultSidebarVisible = NO;
   Spin(0.5);
   Layout(w);
   Check(!c.sidebarVisible && c.sidebar.frame.origin.x < -100,
         @"setting 'Show sidebar' off hides the sidebar live");
-  model.sidebarVisibleSetting = YES;
+  XNShellState.defaultSidebarVisible = YES;
   Spin(0.5);
   Layout(w);
   Check(c.sidebarVisible && c.sidebar.frame.origin.x >= 0, @"... and on docks it again");
 
   // A window opened while the setting is off starts hidden.
-  model.sidebarVisibleSetting = NO;
+  XNShellState.defaultSidebarVisible = NO;
   Spin(0.4);
   XNBrowserWindowController* c2 = MakeBrowser(model);
   Spin(0.3);
@@ -6602,12 +6573,12 @@ void TestSettingsApplyLive(void) {
   XNBoxView.testPointerLocationInWindow = NSMakePoint(900, 400);
   [c updatePeekFromPointer];
   Spin(0.4);
-  model.sidebarPeekEnabled = NO;
+  XNShellState.defaultPeekEnabled = NO;
   XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
   [c updatePeekFromPointer];
   Spin(0.3);
   Check(!c.sidebarPeeking, @"peek off: the left edge does nothing");
-  model.sidebarPeekEnabled = YES;
+  XNShellState.defaultPeekEnabled = YES;
   [c updatePeekFromPointer];
   Spin(0.3);
   Check(c.sidebarPeeking, @"peek on again: works at once");
@@ -9023,12 +8994,13 @@ void TestSettingsWindow() {
   // General edits the model.
   [wc selectSection:XNSettingsSectionGeneral];
   NSMutableArray* switches = [NSMutableArray arrayWithArray:ViewsOfClass(wc.sectionView, NSSwitch.class)];
-  BOOL before = model.sidebarVisibleSetting;
+  BOOL before = XNShellState.defaultSidebarVisible;
   NSSwitch* sw = switches.firstObject;
   sw.state = before ? NSControlStateValueOff : NSControlStateValueOn;
   [sw sendAction:sw.action to:sw.target];
-  Check(model.sidebarVisibleSetting == !before, @"settings: General sidebar switch writes the model");
-  model.sidebarVisibleSetting = before;
+  Check(XNShellState.defaultSidebarVisible == !before && c.sidebarVisible == !before,
+        @"settings: General sidebar switch sets every window");
+  XNShellState.defaultSidebarVisible = before;
   {
     BOOL archive = NO;
     for (NSPopUpButton* pu in ViewsOfClass(wc.sectionView, NSPopUpButton.class)) archive |= [pu.accessibilityLabel containsString:@"Archive"];
@@ -9161,8 +9133,8 @@ void TestSettingsWindow() {
     [adv.openDataFolderButton performClick:nil];
     Check(openedFolder != nil, @"advanced: Open data folder opens a folder");
     // Reset asks first: Cancel changes nothing, Reset restores the defaults.
-    model.sidebarVisibleSetting = NO;
-    model.sidebarPeekEnabled = NO;
+    XNShellState.defaultSidebarVisible = NO;
+    XNShellState.defaultPeekEnabled = NO;
     model.archiveInterval = 7 * 86400;
     XNApplyAppearance(XNAppearanceChoiceDark);
     [adv.resetButton performClick:nil];
@@ -9172,7 +9144,7 @@ void TestSettingsWindow() {
       [wc.window endSheet:sheet returnCode:NSAlertSecondButtonReturn];
     }
     Spin(0.2);
-    Check(!model.sidebarVisibleSetting && !model.sidebarPeekEnabled && model.archiveInterval == 7 * 86400 && XNCurrentAppearanceChoice() == XNAppearanceChoiceDark,
+    Check(!XNShellState.defaultSidebarVisible && !XNShellState.defaultPeekEnabled && model.archiveInterval == 7 * 86400 && XNCurrentAppearanceChoice() == XNAppearanceChoiceDark,
           @"advanced: Cancel leaves the settings alone");
     [adv.resetButton performClick:nil];
     sheet = wc.window.attachedSheet;
@@ -9180,7 +9152,7 @@ void TestSettingsWindow() {
       [wc.window endSheet:sheet returnCode:NSAlertFirstButtonReturn];
     }
     Spin(0.2);
-    Check(model.sidebarVisibleSetting && model.sidebarPeekEnabled && model.archiveInterval == XNArchiveIntervalDefault &&
+    Check(XNShellState.defaultSidebarVisible && XNShellState.defaultPeekEnabled && model.archiveInterval == XNArchiveIntervalDefault &&
               XNCurrentAppearanceChoice() == XNAppearanceChoiceSystem,
           @"advanced: Reset puts sidebar, peek, archive time and colour scheme back");
     Check(model.store.spaces.count > 0, @"advanced: Reset keeps the Spaces");
@@ -11103,7 +11075,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSelectionInPlace);
   XN_RUN(TestRowWidths);
   XN_RUN(TestSidebarToggleAndPeek);
-  XN_RUN(TestSidebarBrowserWide);
+  XN_RUN(TestSidebarWindowState);
   XN_RUN(TestPeekWatchAndFullscreenLights);
   XN_RUN(TestPeekKeepOpenZone);
   XN_RUN(TestSidebarBackgroundFade);
@@ -11127,7 +11099,6 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestFavoritesFillRows);
   XN_RUN(TestTrafficLightHover);
   XN_RUN(TestSidebarGlassActive);
-  XN_RUN(TestSidebarSettingsShared);
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragSpaces);
   XN_RUN(TestPinAnimation);

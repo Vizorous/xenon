@@ -8,15 +8,12 @@
 #include "components/helium_services/schema.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_registry_simple.h"
-#include "components/prefs/pref_service.h"
 
 namespace xenon::xprefs {
 
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterIntegerPref(kArchiveAfterSeconds,
                                 kArchiveAfterSecondsDefault);
-  registry->RegisterBooleanPref(kLegacyProfileSidebarVisible, true);
-  registry->RegisterBooleanPref(kLegacyProfileSidebarPeek, true);
   registry->RegisterBooleanPref(kDefaultsMigrated, false);
 }
 
@@ -39,29 +36,6 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(kSidebarPeek, true);
   registry->RegisterIntegerPref(kAppearanceChoice, -1);
   registry->RegisterIntegerPref(kStartupChoice, -1);
-}
-
-bool MigrateSidebarPrefsToLocalState(PrefService* local_state,
-                                     PrefService* first_space_prefs) {
-  if (!local_state || !first_space_prefs) {
-    return false;
-  }
-  bool wrote = false;
-  struct {
-    const char* local;
-    const char* legacy;
-  } const kPairs[] = {{kSidebarVisible, kLegacyProfileSidebarVisible},
-                      {kSidebarPeek, kLegacyProfileSidebarPeek}};
-  for (const auto& pair : kPairs) {
-    if (local_state->GetUserPrefValue(pair.local)) {
-      continue;
-    }
-    // The profile's effective value (its default when never changed): local
-    // state stores it explicitly so this never runs again for the pref.
-    local_state->SetBoolean(pair.local, first_space_prefs->GetBoolean(pair.legacy));
-    wrote = true;
-  }
-  return wrote;
 }
 
 }  // namespace xenon::xprefs

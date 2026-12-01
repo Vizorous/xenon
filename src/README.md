@@ -909,10 +909,23 @@ Settings…" and the window's own buttons (`-openSettingsPage:`).
 | Setting | Pref | UI | Where it was |
 |---|---|---|---|
 | Archive inactive tabs after (12 h / 24 h / 7 d / 30 d / never) | `xenon.archive_after_seconds` (int, 43200) | Xenon card | NSUserDefaults `XNArchiveInterval` (migrated once, `xenon.defaults_migrated`) |
-| Show the sidebar | LOCAL STATE `xenon.browser_sidebar_visible` (bool, true): one setting for the whole browser, Space switches never flip it; the sidebar toggle writes it, all windows follow. Migrated once from the first Space's old profile pref `xenon.sidebar_visible` (left in place) | Xenon card | window state |
-| Peek at the sidebar on hover | LOCAL STATE `xenon.browser_sidebar_peek` (bool, true), migrated like the above from `xenon.sidebar_peek` | Xenon card | always on |
+| Show the sidebar | `Xenon Shell State` file (`sidebar_visible`, true), see below | native Settings > General | Local State `xenon.browser_sidebar_visible` (moved once, then cleared) |
+| Peek at the sidebar on hover | `Xenon Shell State` file (`peek_enabled`, true) | native Settings > General | Local State `xenon.browser_sidebar_peek` (moved once, then cleared) |
 | Mode (system / light / dark) | `browser.theme.color_scheme2` (Chromium's) | Xenon card | pref + NSUserDefaults `XNAppearanceChoice` mirror (kept as the in-process / standalone cache) |
 | Show progress bar | `helium.browser.show_progress_bar` (Helium's) = Xenon's loading bar | Xenon card | Helium layout page |
+
+**Shell state (xn_shell_state.h).** Whether the sidebar is docked, whether it
+peeks on hover and whether it is peeking are one `XNShellState` per Xenon
+window: the window host makes it and every Space's chrome in the window reads
+it, so a Space switch or a swipe landing never changes it (no replay, no
+per-Space copy). The sidebar toggle (header button, ⌃⌘S, menu) changes this
+window's state; Settings > General sets every open window. The docked / peek
+choices are saved at once to `<user data dir>/Xenon Shell State` (JSON,
+`version` 1) and each new window starts from them. The first start with the
+file absent moves the Local State keys into it and clears them. Fullscreen
+never docks; the docked choice comes back on exit. Selftests: `shell-1`
+(header button, switch, swipe landings, a peek across a switch), `shell-2`
+(relaunch keeps it), `shell-migrate`.
 
 Hooks: prefs registered in `browser_ui_prefs.cc` (`chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.{h,cc}`,
 in the `:feature` target), settings_private allowlist (`prefs_util.cc`),

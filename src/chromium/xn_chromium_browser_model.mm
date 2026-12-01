@@ -377,31 +377,6 @@ void XNMigrateDefaultsToPrefs(PrefService* prefs) {
   prefs->SetBoolean(xenon::xprefs::kDefaultsMigrated, true);
 }
 
-void XNMigrateSidebarSettings(Profile* attaching) {
-  PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
-  if (!local || !attaching || attaching->IsOffTheRecord() ||
-      (local->GetUserPrefValue(xenon::xprefs::kSidebarVisible) &&
-       local->GetUserPrefValue(xenon::xprefs::kSidebarPeek))) {
-    return;
-  }
-  // The first Space's profile: the one being attached when it is that Space,
-  // else the loaded one. Not loaded yet: a later window retries.
-  XNSpaceRegistry* registry = [XNSpaceRegistry shared];
-  XNStoredSpace* first = registry.spaces.firstObject;
-  if (!first) {
-    return;
-  }
-  Profile* source = nullptr;
-  if ([registry space:first.identifier isBackedByProfile:attaching]) {
-    source = attaching->GetOriginalProfile();
-  } else {
-    source = [registry loadedProfileForSpace:first];
-  }
-  if (source) {
-    xenon::xprefs::MigrateSidebarPrefsToLocalState(local, source->GetPrefs());
-  }
-}
-
 namespace {
 // ThemeService::BrowserColorScheme (0 system, 1 light, 2 dark) as Xenon's
 // appearance choice.
@@ -475,8 +450,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   // The xenon.* settings (and the Helium / Chromium prefs Xenon maps to its
   // own UI), observed live.
   PrefChangeRegistrar _prefObserver;
-  // Local state: the browser-wide sidebar show / peek settings.
-  PrefChangeRegistrar _localObserver;
   // Tests: record the Chromium command ids instead of running them.
   BOOL _logCommandsOnly;
   NSMutableArray<NSNumber*>* _commandLog;
@@ -589,7 +562,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     XNTheme.symbolPlaceholders = YES;
     xenon::PrepareProfileState(browser->GetProfile());
     XNMigrateDefaultsToPrefs(browser->GetProfile()->GetOriginalProfile()->GetPrefs());
-    XNMigrateSidebarSettings(browser->GetProfile());
     [self observePrefs];
     _state = [XNProfileState stateForProfile:browser->GetProfile()];
     [_state.windowModels addObject:self];
@@ -773,7 +745,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   [_faviconWaiters removeAllObjects];
   _services.reset();
   _prefObserver.Reset();
-  _localObserver.Reset();
   [_archiveTimer invalidate];
   _archiveTimer = nil;
   if (_tabStrip && _observer) {
@@ -3817,15 +3788,6 @@ gfx::Rect ScreenRectOfView(NSView* view) {
         ::prefs::kBrowserColorScheme}) {
     _prefObserver.Add(path, changed);
   }
-  // The sidebar settings are browser-wide (local state), so a change made in
-  // any Space, window or the settings pages reaches every model.
-  if (PrefService* local = [self localState]) {
-    _localObserver.Init(local);
-    for (const char* path :
-         {xenon::xprefs::kSidebarVisible, xenon::xprefs::kSidebarPeek}) {
-      _localObserver.Add(path, changed);
-    }
-  }
 }
 
 - (PrefService*)localState {
@@ -3848,28 +3810,6 @@ gfx::Rect ScreenRectOfView(NSView* view) {
   [NSNotificationCenter.defaultCenter
       postNotificationName:XNBrowserModelSettingsDidChangeNotification
                     object:self];
-}
-
-- (BOOL)sidebarVisibleSetting {
-  PrefService* local = [self localState];
-  return !local || local->GetBoolean(xenon::xprefs::kSidebarVisible);
-}
-
-- (void)setSidebarVisibleSetting:(BOOL)visible {
-  if (PrefService* local = [self localState]) {
-    local->SetBoolean(xenon::xprefs::kSidebarVisible, visible);
-  }
-}
-
-- (BOOL)sidebarPeekEnabled {
-  PrefService* local = [self localState];
-  return !local || local->GetBoolean(xenon::xprefs::kSidebarPeek);
-}
-
-- (void)setSidebarPeekEnabled:(BOOL)enabled {
-  if (PrefService* local = [self localState]) {
-    local->SetBoolean(xenon::xprefs::kSidebarPeek, enabled);
-  }
 }
 
 - (BOOL)showLoadingBar {

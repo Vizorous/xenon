@@ -348,10 +348,7 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // Xenon's settings. With Chromium they are the xenon.* profile prefs, edited
 // in chrome://settings and observed live (XNBrowserModelSettingsDid
 // ChangeNotification); archiveInterval above is xenon.archive_after_seconds.
-// Whether the sidebar is docked: written by the sidebar toggle.
-@property(nonatomic) BOOL sidebarVisibleSetting;
-// Whether a hidden sidebar slides in when the pointer hits the left edge.
-@property(nonatomic) BOOL sidebarPeekEnabled;
+// The sidebar's docked / peek choices are window state (xn_shell_state.h).
 // Whether the strip shows its page-load progress line (Helium's "Show
 // progress bar" setting).
 @property(nonatomic, readonly) BOOL showLoadingBar;
@@ -462,10 +459,6 @@ NSColor* XNFaviconColorForURL(NSString* url);
 
 // In-memory mock implementation (standalone app and UI tests).
 @interface XNBrowserModel : NSObject <XNBrowserModelProtocol>
-// Browser-wide settings: |other| (another Space's / window's model) shares
-// this model's sidebar visible / peek values from now on; a change on either
-// reaches both at once (Chromium: both read Local State).
-- (void)shareSidebarSettingsWith:(XNBrowserModel*)other;
 // Stand-in per-profile cookie jars: every space has its own (keyed by its
 // |profileIdentifier|), as in Chromium. Deleting a space erases its jar.
 - (NSDictionary<NSString*, NSString*>*)cookiesForSpace:(XNSpace*)space;

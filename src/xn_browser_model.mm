@@ -9,23 +9,6 @@
 #include <algorithm>
 
 NSString* const XNNewTabURL = @"xenon://newtab";
-// The sidebar visible / peek values of one browser: every model of that
-// browser (one per Space / window) points at the same group.
-@interface XNSidebarSettingsGroup : NSObject
-@property(nonatomic) BOOL visible;
-@property(nonatomic) BOOL peek;
-@property(nonatomic, strong) NSHashTable<XNBrowserModel*>* models;
-@end
-@implementation XNSidebarSettingsGroup
-- (instancetype)init {
-  if ((self = [super init])) {
-    _visible = YES;
-    _peek = YES;
-    _models = [NSHashTable weakObjectsHashTable];
-  }
-  return self;
-}
-@end
 
 NSNotificationName const XNBrowserModelSettingsDidChangeNotification =
     @"XNBrowserModelSettingsDidChangeNotification";
@@ -481,7 +464,6 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   NSMutableArray<XNExtensionAction*>* _extensions;
   NSMutableArray<XNDownloadItem*>* _downloads;
   // Settings (in memory; the archive interval is in NSUserDefaults).
-  XNSidebarSettingsGroup* _settingsGroup;  // Shared by models of one browser.
   XNStartupBehavior _startupBehavior;
   NSMutableArray<NSNumber*>* _executedCommands;
   NSString* _lastOpenedSettingsPage;
@@ -617,8 +599,6 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     _store = [[XNSpaceStore alloc] initWithEngine:self];
     _spaces = [NSMutableArray array];
     _archivedTabs = [NSMutableArray array];
-    _settingsGroup = [[XNSidebarSettingsGroup alloc] init];
-    [_settingsGroup.models addObject:self];
     _mockDefaultBrowserState = XNDefaultBrowserStateNotDefault;
     _executedCommands = [NSMutableArray array];
     _activeZoomPercent = 100;
@@ -1779,42 +1759,6 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 }
 
 #pragma mark Settings and browser menu commands
-
-- (BOOL)sidebarVisibleSetting {
-  return _settingsGroup.visible;
-}
-
-- (void)setSidebarVisibleSetting:(BOOL)visible {
-  if (visible != _settingsGroup.visible) {
-    _settingsGroup.visible = visible;
-    for (XNBrowserModel* m in _settingsGroup.models.allObjects) {
-      [m postSettingsChange];
-    }
-  }
-}
-
-- (BOOL)sidebarPeekEnabled {
-  return _settingsGroup.peek;
-}
-
-- (void)setSidebarPeekEnabled:(BOOL)enabled {
-  if (enabled != _settingsGroup.peek) {
-    _settingsGroup.peek = enabled;
-    for (XNBrowserModel* m in _settingsGroup.models.allObjects) {
-      [m postSettingsChange];
-    }
-  }
-}
-
-- (void)shareSidebarSettingsWith:(XNBrowserModel*)other {
-  if (!other || other->_settingsGroup == _settingsGroup) {
-    return;
-  }
-  // |other| joins this model's group (and its values).
-  [_settingsGroup.models addObject:other];
-  other->_settingsGroup = _settingsGroup;
-  [other postSettingsChange];
-}
 
 - (BOOL)showLoadingBar {
   return YES;

@@ -33,6 +33,7 @@ extern NSString* const XNDeleteSpaceWarning;
 // backs other Spaces) one saying the profile's cookies and logins stay.
 NSString* XNDeleteSpaceWarningFor(id<XNBrowserModelProtocol> model, XNSpace* space);
 @class XNCommandBar;
+@class XNShellState;
 @class XNSidebarView;
 @class XNCustomizeSpacePanel;
 @class XNSpace;
@@ -90,9 +91,10 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
              attachedToWindow:(NSWindow*)window;
 // Same, for a Chromium content view that is not |window|'s contentView: a
 // Space living in its Xenon window host's one window (chromium/
-// xn_window_host.h). The Xenon chrome goes right above |contentView| in the
-// window's frame view.
+// xn_window_host.h), reading the host's |shellState|. The Xenon chrome goes
+// right above |contentView| in the window's frame view.
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model
+                   shellState:(XNShellState*)shellState
              attachedToWindow:(NSWindow*)window
                   contentView:(nullable NSView*)contentView;
 @property(nonatomic, readonly, getter=isAttached) BOOL attached;
@@ -183,14 +185,9 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 @property(nonatomic, readonly, getter=isSidebarVisible) BOOL sidebarVisible;
 // YES while a hidden sidebar is slid out as an overlay (hover-to-peek).
 @property(nonatomic, readonly, getter=isSidebarPeeking) BOOL sidebarPeeking;
-// Chromium: a Space switch shows another member's controller. A peeked hidden
-// sidebar of |other| (pointer still inside it) carries over: this one peeks
-// at once, |other| closes its peek without animation.
-// Re-reads the browser-wide settings (sidebar visible / peek) and applies them
-// now: a Space switch shows a controller that may have missed a change.
-- (void)syncSettingsFromModel;
-- (void)adoptPeekFromController:(XNBrowserWindowController*)other;
-- (void)endPeekImmediately;
+// The window's shell state (docked / peek); shared by every Space's chrome
+// in a Chromium window host.
+@property(nonatomic, readonly) XNShellState* shellState;
 // Puts the chrome root above every sibling in its superview (the sidebar and
 // its shadow stay the topmost layer; members' page views share the parent).
 - (void)raiseChromeRoot;

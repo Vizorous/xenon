@@ -20,6 +20,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_mock_page_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_shortcuts.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
@@ -484,7 +485,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSLayoutConstraint* _floatCenterY;
   XNPeekHotZoneView* _hotZone;
   XNIconButton* _floatToggle;
-  BOOL _peeking;
+  // The window's sidebar docked / peek state, shared by every Space's chrome.
+  XNShellState* _shell;
   BOOL _peekLeftExit;  // Pointer left through the left edge: stay open.
   BOOL _hidePending;
   XNBubbleOverlayView* _overlay;
@@ -511,10 +513,6 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   // Fullscreen (see XNChromeMode).
   XNChromeMode _mode;
   BOOL _windowFullscreen;       // Between will-enter and will-exit.
-  BOOL _sidebarVisibleBeforeFullscreen;
-  // YES while a settings change is being applied (the sidebar toggle must not
-  // write the setting back).
-  BOOL _applyingSettings;
   BOOL _toolbarRevealed;
   BOOL _concealPending;
   CGFloat _menuBarFraction;     // Fullscreen menu bar reveal, 0...1.
@@ -601,7 +599,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
   if ((self = [super initWithWindow:window])) {
     _model = model;
-    _sidebarVisible = YES;
+    _shell = [[XNShellState alloc] init];
     [self captureTitlebarButtons];
     window.delegate = self;
     [self buildViews];
@@ -648,19 +646,23 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model
              attachedToWindow:(NSWindow*)window {
-  return [self initWithModel:model attachedToWindow:window contentView:nil];
+  return [self initWithModel:model
+                  shellState:[[XNShellState alloc] init]
+            attachedToWindow:window
+                 contentView:nil];
 }
 
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model
+                   shellState:(XNShellState*)shellState
              attachedToWindow:(NSWindow*)window
                   contentView:(NSView*)contentView {
   // No window: the host owns |window|; -window is overridden below.
   if ((self = [super initWithWindow:nil])) {
     _model = model;
+    _shell = shellState;
     _attached = YES;
     _hostWindow = window;
     _chromiumContent = contentView;
-    _sidebarVisible = YES;
     _windowObservers = [NSMutableArray array];
     [self captureTitlebarButtons];
     [self buildViews];
@@ -713,6 +715,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 - (void)setMemberHidden:(BOOL)hidden {
   _memberHidden = hidden;
   _root.hidden = hidden;
+  [self updatePointerWatch];  // The shown Space's chrome takes over a peek.
   if (hidden) {
     [self dismissCommandBar];
   }
@@ -1937,7 +1940,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   if (_mode == XNChromeModeContentFullscreen) {
     return;
   }
-  if (!_sidebarVisible && !_peeking) {
+  if (!self.sidebarVisible && !_shell.peeking) {
     [self toggleSidebar:nil];
   }
   [_sidebar focusKeyboard];
@@ -2176,7 +2179,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   }
   [popover close];
   // The popover held a peek open; close it now if the pointer is outside.
-  if (_peeking) {
+  if (_shell.peeking) {
     [self updatePeekFromPointer];
   }
 }
@@ -2378,10 +2381,6 @@ static NSRect ScreenRectOf(NSView* view) {
   [_model closeOtherTabsExceptIndex:space.activeIndex];
 }
 
-- (BOOL)isSidebarPeeking {
-  return _peeking;
-}
-
 - (NSView*)floatingToggle {
   return _floatToggle;
 }
@@ -2399,7 +2398,7 @@ static NSRect ScreenRectOf(NSView* view) {
   // shows (exactly one set) whenever the sidebar is visible.
   [_sidebar setFullscreenTrafficLights:_mode == XNChromeModeBrowserFullscreen];
   _floatToggle.hidden = YES;
-  _hotZone.hidden = _sidebarVisible || _peeking ||
+  _hotZone.hidden = self.sidebarVisible || _shell.peeking ||
                    _mode == XNChromeModeContentFullscreen;
   [self updateClickThrough];
 }
@@ -2408,7 +2407,7 @@ static NSRect ScreenRectOf(NSView* view) {
 // peeking) and a concealed strip pass hits through to the page below.
 - (void)updateClickThrough {
   // A hiding sidebar keeps owning the pointer until its fade has finished.
-  _sidebar.clickThrough = !_sidebarVisible && !_peeking && !_sidebarSliding;
+  _sidebar.clickThrough = !self.sidebarVisible && !_shell.peeking && !_sidebarSliding;
   [self raisePointerShield];
   _toolbar.clickThrough =
       _mode != XNChromeModeNormal && !_toolbarRevealed;
@@ -2473,91 +2472,87 @@ static NSRect ScreenRectOf(NSView* view) {
 
 - (void)toggleSidebar:(id)sender {
   [self cancelPeekHide];
-  if (_mode == XNChromeModeContentFullscreen) {
-    return;  // Only the page.
+  switch (_mode) {
+    case XNChromeModeContentFullscreen:
+      return;  // Only the page.
+    case XNChromeModeBrowserFullscreen:
+      // Fullscreen never docks (the page stays edge to edge): the toggle
+      // slides the sidebar in / out as a peek.
+      _shell.peeking = !_shell.peeking;
+      return;
+    case XNChromeModeNormal:
+      // A peeking sidebar is pinned open where it is; a docked one hides.
+      [_shell setSidebarVisible:!_shell.sidebarVisible || _shell.peeking peeking:NO];
+      return;
   }
-  if (_mode == XNChromeModeBrowserFullscreen) {
-    // Fullscreen never docks (the page stays edge to edge): the toggle
-    // slides the sidebar in / out as a peek.
-    if (_peeking) {
-      [self endPeek];
-    } else {
-      [self beginPeek];
-    }
-    return;
-  }
-  if (!_sidebarVisible && _peeking) {
-    // Pin the peeking sidebar open: it is already in place; only the web
-    // contents make room.
-    _peeking = NO;
-    [self updatePointerWatch];
-    _sidebarVisible = YES;
-    [self setSidebarShadowShown:NO];
-    [self updateChromeForSidebarState];
-    [self setSidebarLeading:kInset
-                 webLeading:kInset * 2 + kXNSidebarWidth
-                   duration:kSidebarToggleDuration];
-    return;
-  }
-  _peeking = NO;
-  _sidebarVisible = !_sidebarVisible;
-  [self setSidebarShadowShown:NO];
-  BOOL visible = _sidebarVisible;
-  [self updateChromeForSidebarState];
-  [self setSidebarLeading:visible ? kInset : -kXNSidebarWidth
-               webLeading:visible ? kInset * 2 + kXNSidebarWidth : kInset
-                 duration:_applyingSettings ? 0 : kSidebarToggleDuration];
-  [self writeSidebarSetting];
 }
 
-#pragma mark Settings
+#pragma mark Settings and shell state
 
-// The model's Xenon settings (Chromium: the xenon.* prefs) are the one source
-// of truth: a change anywhere (chrome://settings, another window) applies
-// live, and the sidebar toggle writes its state back.
+// The loading-bar setting comes from the model (Chromium: a Helium pref); the
+// sidebar's docked / peek state from the window's XNShellState, which every
+// Space's chrome in the window shares.
 - (void)installSettingsObservation {
-  [NSNotificationCenter.defaultCenter
-      addObserver:self
-         selector:@selector(modelSettingsDidChange:)
-             name:XNBrowserModelSettingsDidChangeNotification
-           object:_model];
-  [self applySettings];
+  [NSNotificationCenter.defaultCenter addObserver:self
+                                         selector:@selector(modelSettingsDidChange:)
+                                             name:XNBrowserModelSettingsDidChangeNotification
+                                           object:_model];
+  [NSNotificationCenter.defaultCenter addObserver:self
+                                         selector:@selector(shellStateDidChange:)
+                                             name:XNShellStateDidChangeNotification
+                                           object:_shell];
+  [self updateLoadingBar];
+  [self layoutSidebarAnimated:NO];
 }
 
 - (void)modelSettingsDidChange:(NSNotification*)note {
-  [self applySettings];
+  [self updateLoadingBar];
 }
 
-- (BOOL)sidebarPeekEnabled {
-  id<XNBrowserModelProtocol> model = _model;
-  return ![model respondsToSelector:@selector(sidebarPeekEnabled)] ||
-         model.sidebarPeekEnabled;
-}
-
-- (void)writeSidebarSetting {
-  id<XNBrowserModelProtocol> model = _model;
-  if (_applyingSettings || _mode != XNChromeModeNormal ||
-      ![model respondsToSelector:@selector(setSidebarVisibleSetting:)]) {
+- (void)shellStateDidChange:(NSNotification*)note {
+  if (!_shell.peekEnabled && _shell.peeking && _mode == XNChromeModeNormal && !_memberHidden) {
+    _shell.peeking = NO;  // Posts again: that pass lays out.
     return;
   }
-  model.sidebarVisibleSetting = _sidebarVisible;
+  [self layoutSidebarAnimated:!_memberHidden && self.window.visible];
 }
 
-- (void)applySettings {
-  id<XNBrowserModelProtocol> model = _model;
-  if ([model respondsToSelector:@selector(sidebarVisibleSetting)] &&
-      _mode == XNChromeModeNormal &&
-      model.sidebarVisibleSetting != _sidebarVisible) {
-    // Docks / hides the sidebar without writing the setting back (animated
-    // once the window is on screen).
-    _applyingSettings = YES;
-    [self toggleSidebar:nil];
-    _applyingSettings = NO;
+- (XNShellState*)shellState {
+  return _shell;
+}
+
+- (BOOL)isSidebarVisible {
+  return _mode == XNChromeModeNormal && _shell.sidebarVisible;
+}
+
+- (BOOL)isSidebarPeeking {
+  return _shell.peeking && !self.sidebarVisible;
+}
+
+// Puts the sidebar and the page where the shell state says. A hidden Space's
+// chrome follows without animation, so a switch or a swipe shows it in place.
+- (void)layoutSidebarAnimated:(BOOL)animated {
+  const BOOL docked = self.sidebarVisible;
+  const BOOL peeking = self.sidebarPeeking;
+  const CGFloat leading = docked || peeking ? kInset : -kXNSidebarWidth;
+  const CGFloat web = docked ? kInset * 2 + kXNSidebarWidth
+                             : (_mode == XNChromeModeNormal ? kInset : 0);
+  [self updatePointerWatch];
+  [self updateChromeForSidebarState];
+  if (animated) {
+    [self setSidebarShadowShown:peeking];
+  } else {
+    _sidebarShadow.alphaValue = peeking ? 1 : 0;
   }
-  if (!self.sidebarPeekEnabled && _peeking && _mode == XNChromeModeNormal) {
-    [self endPeek];
+  if (leading == _sidebarLeading.constant && web == _webLeading.constant) {
+    return;
   }
-  [self updateLoadingBar];
+  const BOOL dockChanged = web != _webLeading.constant;
+  [self setSidebarLeading:leading
+               webLeading:web
+                 duration:!animated     ? 0
+                          : dockChanged ? kSidebarToggleDuration
+                                        : kSidebarPeekDuration];
 }
 
 #pragma mark Peek
@@ -2601,7 +2596,8 @@ static NSRect ScreenRectOf(NSView* view) {
 }
 
 - (void)updatePointerWatch {
-  if (_peeking || _toolbarRevealed) {
+  // Only the shown Space's chrome watches: a hidden one would end the peek.
+  if (!_memberHidden && (_shell.peeking || _toolbarRevealed)) {
     [self startPointerWatch];
   } else {
     [self stopPointerWatch];
@@ -2613,7 +2609,7 @@ static NSRect ScreenRectOf(NSView* view) {
 }
 
 - (void)tickPointerWatch {
-  if (_peeking) {
+  if (_shell.peeking) {
     [self updatePeekFromPointer];
   }
   if (_toolbarRevealed) {
@@ -2637,17 +2633,17 @@ static NSRect ScreenRectOf(NSView* view) {
 }
 
 - (void)updatePeekFromPointer {
-  if (_sidebarVisible || _mode == XNChromeModeContentFullscreen) {
+  if (self.sidebarVisible || _mode == XNChromeModeContentFullscreen) {
     return;
   }
   NSPoint p = [self revealPointer];
   NSView* root = _root;
   NSRect rootRect = [root convertRect:root.bounds toView:nil];
   BOOL inWindow = NSPointInRect(p, rootRect);
-  if (!_peeking) {
+  if (!_shell.peeking) {
     // The "Peek at the sidebar on hover" setting (fullscreen always peeks).
     if (inWindow && p.x <= NSMinX(rootRect) + kHotZoneWidth &&
-        (self.sidebarPeekEnabled || _mode != XNChromeModeNormal)) {
+        (_shell.peekEnabled || _mode != XNChromeModeNormal)) {
       [self beginPeek];
     }
     return;
@@ -2695,39 +2691,6 @@ static NSRect ScreenRectOf(NSView* view) {
   [self endPeek];
 }
 
-- (void)syncSettingsFromModel {
-  [self applySettings];
-}
-
-- (void)adoptPeekFromController:(XNBrowserWindowController*)other {
-  if (!other || other == self || !other->_peeking || _peeking || _sidebarVisible ||
-      _mode == XNChromeModeContentFullscreen || !self.sidebarPeekEnabled) {
-    return;
-  }
-  const BOOL leftExit = other->_peekLeftExit;
-  [other endPeekImmediately];
-  [self cancelPeekHide];
-  _peeking = YES;
-  _peekLeftExit = leftExit;
-  [self startPointerWatch];
-  _sidebarShadow.alphaValue = 1;
-  [self updateChromeForSidebarState];
-  [self setSidebarLeading:kInset webLeading:_webLeading.constant duration:0];
-  _sidebar.alphaValue = 1;
-}
-
-- (void)endPeekImmediately {
-  [self cancelPeekHide];
-  if (!_peeking) {
-    return;
-  }
-  _peeking = NO;
-  [self updatePointerWatch];
-  [self updateChromeForSidebarState];
-  [self setSidebarLeading:-kXNSidebarWidth webLeading:_webLeading.constant duration:0];
-  _sidebarShadow.alphaValue = 0;
-}
-
 - (void)raiseChromeRoot {
   NSView* root = _root;
   NSView* parent = root.superview;
@@ -2737,30 +2700,17 @@ static NSRect ScreenRectOf(NSView* view) {
 }
 
 - (void)beginPeek {
-  if (_peeking || _sidebarVisible) {
+  if (_shell.peeking || self.sidebarVisible) {
     return;
   }
   [self cancelPeekHide];
-  _peeking = YES;
   _peekLeftExit = NO;
-  [self startPointerWatch];
-  [self setSidebarShadowShown:YES];
-  [self updateChromeForSidebarState];
-  [self setSidebarLeading:kInset webLeading:_webLeading.constant duration:kSidebarPeekDuration];
+  _shell.peeking = YES;
 }
 
 - (void)endPeek {
   _hidePending = NO;
-  if (!_peeking) {
-    return;
-  }
-  _peeking = NO;
-  [self updatePointerWatch];
-  [self updateChromeForSidebarState];
-  [self setSidebarLeading:-kXNSidebarWidth
-               webLeading:_webLeading.constant
-                 duration:kSidebarPeekDuration];
-  [self setSidebarShadowShown:NO];
+  _shell.peeking = NO;
 }
 
 // The only peek-specific visual: a soft shadow while the sidebar overlaps
@@ -3234,7 +3184,7 @@ static NSRect ScreenRectOf(NSView* view) {
     return _model.store.currentSpaceIndex > 0;
   }
   if (action == @selector(toggleSidebar:)) {
-    item.title = _sidebarVisible ? @"Hide Sidebar" : @"Show Sidebar";
+    item.title = self.sidebarVisible ? @"Hide Sidebar" : @"Show Sidebar";
   }
   if (action == @selector(pathfinderSwitchProfile:)) {
     return _pfPopup != nil && _pfPopup.switchButton != nil;
@@ -3301,7 +3251,8 @@ static NSRect ScreenRectOf(NSView* view) {
 }
 
 // Switches the layout without animation: AppKit's fullscreen transition is
-// the animation. The sidebar's docked state is kept for the return.
+// the animation. Fullscreen never docks the sidebar; the shell state keeps the
+// docked choice for the return.
 - (void)applyChromeMode:(XNChromeMode)mode {
   const XNChromeMode old = _mode;
   if (mode == old) {
@@ -3316,21 +3267,12 @@ static NSRect ScreenRectOf(NSView* view) {
     [self dismissBubble];
     [_toolbar closePopover];
   }
-  if (old == XNChromeModeNormal) {
-    _sidebarVisibleBeforeFullscreen = _sidebarVisible;
-  }
-  _peeking = NO;
   _toolbarRevealed = NO;
-  [self updatePointerWatch];
-  _sidebarVisible = fullscreen ? NO : _sidebarVisibleBeforeFullscreen;
-  _sidebarShadow.alphaValue = 0;
-  _toolbarRevealed = NO;
+  // Every member gets the same mode change; the first one ends the peek.
+  _shell.peeking = NO;
+  [self layoutSidebarAnimated:NO];
 
   const CGFloat inset = fullscreen ? 0 : kInset;
-  _sidebarLeading.constant = _sidebarVisible ? kInset : -kXNSidebarWidth;
-  _sidebar.alphaValue = _sidebarVisible ? 1 : 0;
-  _webLeading.constant =
-      fullscreen ? 0 : (_sidebarVisible ? kInset * 2 + kXNSidebarWidth : kInset);
   _webTrailing.constant = -inset;
   _webBottom.constant = -inset;
   if (fullscreen) {
@@ -3559,7 +3501,7 @@ static NSRect ScreenRectOf(NSView* view) {
   [self syncRootFrame];
   [self repositionPermissionPrompt];
   [self repositionPathfinderPopup];
-  if (!_sidebarVisible && !_peeking) {
+  if (!self.sidebarVisible && !_shell.peeking) {
     [self positionFloatingToggle];
   }
 }

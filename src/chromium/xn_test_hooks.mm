@@ -317,7 +317,6 @@ static NSDictionary* XNTestStateDictionary() {
       @"shown_space_id" : @(model.ownSpaceID),
       @"current_space" : model.store.currentSpace.name ?: @"",
       @"sidebar_visible" : @(c.sidebarVisible),
-      @"sidebar_setting" : @(model.sidebarVisibleSetting),
       @"command_bar_open" : @(c.commandBar != nil),
       @"spaces" : spaces,
       @"archived" : archived,

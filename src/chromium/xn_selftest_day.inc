@@ -383,19 +383,19 @@ void RunDaySpaces() {
     FollowGroup(e, group);
     Check(ok && e.model.ownSpaceID == second, @"spaces: Spaces > Next Space switches to the second Space");
   }
-  // Sidebar visibility is one browser-wide setting: hidden in one Space,
-  // hidden in every Space.
-  e.model.sidebarVisibleSetting = NO;
+  // Sidebar visibility is window state: hidden in one Space, hidden in
+  // every Space.
+  [e.c toggleSidebar:nil];
   WaitFor(^{ return !e.c.sidebarVisible; }, 5);
   Check(!e.c.sidebarVisible, @"spaces: hiding the sidebar hides it here");
   for (NSInteger i = 0; i < (NSInteger)e.model.store.spaces.count; ++i) {
     double ms = DaySwitchTo(e, i);
     Spin(0.2);
-    Check(ms >= 0 && !e.c.sidebarVisible && !e.model.sidebarVisibleSetting,
+    Check(ms >= 0 && !e.c.sidebarVisible && !e.c.shellState.sidebarVisible,
           [NSString stringWithFormat:@"spaces: sidebar still hidden in Space %ld (%@)", (long)i + 1,
                                      e.model.store.currentSpace.name]);
   }
-  e.model.sidebarVisibleSetting = YES;
+  [e.c toggleSidebar:nil];
   WaitFor(^{ return (bool)e.c.sidebarVisible; }, 5);
   DaySwitchTo(e, 0);
   Check(e.c.sidebarVisible, @"spaces: shown again, shown in the first Space too");
@@ -718,7 +718,7 @@ void RunDaySettings1() {
   // Change one value of every kind of setting.
   PrefService* local = g_browser_process->local_state();
   PrefService* prefs = b->GetProfile()->GetPrefs();
-  e.model.sidebarPeekEnabled = NO;                              // global
+  XNShellState.defaultPeekEnabled = NO;                          // window state file
   prefs->SetInteger(xenon::xprefs::kArchiveAfterSeconds, 7200);   // per profile
   prefs->SetBoolean(::prefs::kHeliumShowProgressBar, false);      // per profile (Helium)
   prefs->SetInteger(::prefs::kBrowserColorScheme, 2);             // profile pref (local-state choice unset, so it applies)
@@ -734,8 +734,9 @@ void RunDaySettings1() {
   Spin(0.5);
   // Where each one landed: global ones in local state, per-profile ones in
   // the profile's prefs, never both.
-  Check(local->GetUserPrefValue(xenon::xprefs::kSidebarPeek) && !prefs->FindPreference(xenon::xprefs::kSidebarPeek),
-        @"settings: sidebar peek lands in local state only");
+  Check(!e.c.shellState.peekEnabled && ShellStateFileValue(@"peek_enabled") == 0 &&
+            !local->GetUserPrefValue(xenon::xprefs::kSidebarPeek),
+        @"settings: sidebar peek lands in the shell state file only");
   Check(prefs->GetUserPrefValue(xenon::xprefs::kArchiveAfterSeconds) &&
             !local->FindPreference(xenon::xprefs::kArchiveAfterSeconds),
         @"settings: archive-after lands in the profile only");
@@ -762,9 +763,8 @@ void RunDaySettings2() {
   bool marker = [NSFileManager.defaultManager fileExistsAtPath:DaySettingsMarker(e)];
   Check(marker, @"settings-2: settings-persist-1 ran in this user data dir");
   if (!marker) return;
-  PrefService* local = g_browser_process->local_state();
   PrefService* prefs = e.b->GetProfile()->GetPrefs();
-  Check(!local->GetBoolean(xenon::xprefs::kSidebarPeek) && !e.model.sidebarPeekEnabled,
+  Check(!XNShellState.defaultPeekEnabled && !e.c.shellState.peekEnabled,
         @"settings-2: sidebar peek off survived");
   Check(prefs->GetInteger(xenon::xprefs::kArchiveAfterSeconds) == 7200 && e.model.archiveInterval == 7200,
         @"settings-2: archive-after 2 h survived");

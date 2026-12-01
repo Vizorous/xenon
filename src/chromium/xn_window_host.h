@@ -62,6 +62,7 @@ class XenonWindow;
 }
 
 @class XNChromiumBrowserModel;
+@class XNShellState;
 @class XNWindowHost;
 class BrowserWindowInterface;
 
@@ -94,6 +95,9 @@ NS_ASSUME_NONNULL_BEGIN
 // picks a Space of its profile). Spaces may share a profile, so a member is
 // keyed by its Space, never by its profile.
 + (NSInteger)spaceIDForNewBrowser:(BrowserWindowInterface*)browser;
+// The shell state |browser|'s Xenon chrome reads: its host's (one per Xenon
+// window, shared by every Space), else its own (a private window).
++ (XNShellState*)shellStateForBrowser:(BrowserWindowInterface*)browser;
 // |window| (just attached to its browser) joins its host.
 + (void)attachWindow:(xenon::XenonWindow*)window;
 // |window| is going away.

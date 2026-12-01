@@ -401,24 +401,12 @@
      return nullptr;
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -277,6 +277,42 @@
+@@ -277,6 +277,30 @@
      <message name="IDS_SETTINGS_SHOW_ZOOM_INDICATOR" desc="Label for the checkbox which shows the current page zoom percentage in the address bar.">
        Show the zoom indicator in the address bar
      </message>
 +    <message name="IDS_SETTINGS_XENON" desc="Title of the settings card for the Xenon browser UI.">
 +      Xenon
-+    </message>
-+    <message name="IDS_SETTINGS_XENON_SHOW_SIDEBAR" desc="Label of the toggle that docks the Xenon sidebar.">
-+      Show the sidebar
-+    </message>
-+    <message name="IDS_SETTINGS_XENON_SHOW_SIDEBAR_DESCRIPTION" desc="Description of the show sidebar toggle.">
-+      When off, the sidebar is hidden and the page uses the full window.
-+    </message>
-+    <message name="IDS_SETTINGS_XENON_SIDEBAR_PEEK" desc="Label of the toggle for hover-to-peek.">
-+      Peek at the sidebar on hover
-+    </message>
-+    <message name="IDS_SETTINGS_XENON_SIDEBAR_PEEK_DESCRIPTION" desc="Description of the peek toggle.">
-+      While the sidebar is hidden, move the pointer to the left edge of the window to slide it in.
 +    </message>
 +    <message name="IDS_SETTINGS_XENON_ARCHIVE_AFTER" desc="Label of the dropdown that sets when idle tabs are archived.">
 +      Archive inactive tabs after
@@ -468,7 +456,7 @@
  #include "components/autofill/core/common/autofill_prefs.h"
  #include "components/bookmarks/common/bookmark_pref_names.h"
  #include "components/browsing_data/core/pref_names.h"
-@@ -231,6 +236,16 @@
+@@ -231,6 +236,13 @@
        settings_api::PrefType::kBoolean;
    (*s_allowlist)[::prefs::kHeliumShowProgressBar] =
        settings_api::PrefType::kBoolean;
@@ -476,9 +464,6 @@
 +  // Xenon: the "Xenon" card of the Appearance page.
 +  (*s_allowlist)[xenon::xprefs::kArchiveAfterSeconds] =
 +      settings_api::PrefType::kNumber;
-+  (*s_allowlist)[xenon::xprefs::kSidebarVisible] =
-+      settings_api::PrefType::kBoolean;
-+  (*s_allowlist)[xenon::xprefs::kSidebarPeek] = settings_api::PrefType::kBoolean;
 +  (*s_allowlist)[::prefs::kBrowserColorScheme] =
 +      settings_api::PrefType::kNumber;
 +#endif
@@ -768,17 +753,11 @@
  #include "chrome/common/url_constants.h"
  #include "chrome/grit/branded_strings.h"
  #include "chrome/grit/generated_resources.h"
-@@ -623,6 +628,21 @@
+@@ -623,6 +628,15 @@
        {"verticalCollapseShortcut", IDS_SETTINGS_VERTICAL_COLLAPSE_SHORTCUT},
        {"minimalLocationBar", IDS_SETTINGS_MINIMAL_LOCATION_BAR},
        {"showProgressBar", IDS_SETTINGS_SHOW_PROGRESS_BAR},
 +      {"xenonPageTitle", IDS_SETTINGS_XENON},
-+      {"xenonShowSidebar", IDS_SETTINGS_XENON_SHOW_SIDEBAR},
-+      {"xenonShowSidebarDescription",
-+       IDS_SETTINGS_XENON_SHOW_SIDEBAR_DESCRIPTION},
-+      {"xenonSidebarPeek", IDS_SETTINGS_XENON_SIDEBAR_PEEK},
-+      {"xenonSidebarPeekDescription",
-+       IDS_SETTINGS_XENON_SIDEBAR_PEEK_DESCRIPTION},
 +      {"xenonArchiveAfter", IDS_SETTINGS_XENON_ARCHIVE_AFTER},
 +      {"xenonArchiveAfterDescription",
 +       IDS_SETTINGS_XENON_ARCHIVE_AFTER_DESCRIPTION},
@@ -790,7 +769,7 @@
        {"shiftRightClickContextMenu",
         IDS_SETTINGS_SHIFT_RIGHT_CLICK_CONTEXT_MENU},
        {"showZoomIndicator", IDS_SETTINGS_SHOW_ZOOM_INDICATOR},
-@@ -717,6 +737,13 @@
+@@ -717,6 +731,13 @@
  
    html_source->AddBoolean("showNativeFrameMaterialsOption",
                            features::HeliumNativeFrameAvailable());
@@ -824,7 +803,7 @@
 +}
 --- /dev/null
 +++ b/chrome/browser/resources/settings/appearance_page/appearance_xenon_page.html.ts
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,41 @@
 +// Copyright 2026 The Lithium Authors
 +// Use of this source code is governed by a BSD-style license.
 +
@@ -845,16 +824,6 @@
 +        .menuOptions="${this.colorSchemeOptions_}">
 +    </settings-dropdown-menu>
 +  </div>
-+  <settings-toggle-button class="hr" id="xenonShowSidebar"
-+      pref-key="xenon.browser_sidebar_visible"
-+      label="$i18n{xenonShowSidebar}"
-+      sub-label="$i18n{xenonShowSidebarDescription}">
-+  </settings-toggle-button>
-+  <settings-toggle-button class="hr" id="xenonSidebarPeek"
-+      pref-key="xenon.browser_sidebar_peek"
-+      label="$i18n{xenonSidebarPeek}"
-+      sub-label="$i18n{xenonSidebarPeekDescription}">
-+  </settings-toggle-button>
 +  <settings-toggle-button class="hr" id="xenonShowLoadingBar"
 +      pref-key="helium.browser.show_progress_bar"
 +      label="$i18n{showProgressBar}">
