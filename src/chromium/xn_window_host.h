@@ -9,29 +9,32 @@
 // exactly one Profile, so a Xenon window is a host owning one Browser per
 // Space ("members", keyed by Space id). Two Spaces of one profile are two
 // Browsers of that Profile (Chromium's normal multi-window case): cookies
-// and storage are the profile's, each Browser's tab strip is its Space's. The host's NSWindow (XNHostWindow) is Xenon's own: no
-// Browser owns its lifetime, so deleting or closing any Space never closes
-// the window. Every member's content view and Xenon chrome live in it; each
-// member's own Chromium NSWindow is a never-shown proxy (xn_shared_window.h).
+// and storage are the profile's, each Browser's tab strip is its Space's.
+// The host's NSWindow (XNHostWindow) is Xenon's own: no Browser owns its
+// lifetime, so deleting or closing any Space never closes the window. Every
+// member's content view (its page) lives in it, under the window's one Xenon
+// view set, the shell (docs/xenon-shell-plan.md); each member's own Chromium
+// NSWindow is a never-shown proxy (xn_shared_window.h).
 //
 // - Members are created up front for every Space (profile loaded or created,
 //   Browser::Create, never shown, one New Tab page), so a switch never waits
 //   for a profile. Registry changes add / remove members.
-// - Switching: the shown member's sidebar slides to the target Space first
-//   (its usual animation, colour blend and empty state, reading the target
-//   member's live rows). Then, once the target is ready and no mouse button
-//   is held (a tab drag may dwell at the sidebar's edge), the target's page
-//   starts drawing while still hidden, and as soon as its compositor has a
-//   frame (or 150 ms) the views swap in one run-loop turn. No window is
-//   ordered. A slide driven by the sidebar (swipe, spring, click) blends the
-//   pages live (-slideFromSpace:toSpace:progress:side:): the incoming page
-//   wakes on the slide's first frame and fades in over the outgoing one in
-//   the page area with the sidebar's progress; the chrome and Chromium's
-//   state swap when it lands. Other switches wake the page at the start (-prewakeSpace:) and
-//   crossfade the page views near the end (-slideNearlyLandedAtSpace:). Chromium's state of the outgoing member changes only
-//   when the fade ends (a hidden member's page would blank mid-fade). Only
-//   the shown member is visible, key and last active for Chromium; hidden
-//   members' pages stop drawing.
+// - Switching: the shell's sidebar slides to the target Space (its usual
+//   animation, colour blend and empty state, drawing the target's live
+//   rows), then the shell rebinds to the target's engine. Once the target is
+//   ready and no mouse button is held (a tab drag may dwell at the sidebar's
+//   edge), the target's page starts drawing while still hidden, and as soon
+//   as its compositor has a frame (or 150 ms) the page views swap in one
+//   run-loop turn. No window is ordered. A slide driven by the sidebar
+//   (swipe, spring, click) blends the pages live
+//   (-slideFromSpace:toSpace:progress:side:): the incoming page wakes on the
+//   slide's first frame and fades in over the outgoing one under the page
+//   hole with the sidebar's progress; Chromium's state swaps when it lands.
+//   Other switches wake the page at the start (-prewakeSpace:) and crossfade
+//   the page views near the end (-slideNearlyLandedAtSpace:). Chromium's
+//   state of the outgoing member changes only when the fade ends (a hidden
+//   member's page would blank mid-fade). Only the shown member is visible,
+//   key and last active for Chromium; hidden members' pages stop drawing.
 // - Window controls (move, resize, zoom, fullscreen, minimise, restore) act
 //   on the host; every member, hidden ones included, follows its geometry
 //   and fullscreen state.
@@ -61,8 +64,8 @@ namespace xenon {
 class XenonWindow;
 }
 
+@class XNBrowserWindowController;
 @class XNChromiumBrowserModel;
-@class XNShellState;
 @class XNWindowHost;
 class BrowserWindowInterface;
 
@@ -95,9 +98,6 @@ NS_ASSUME_NONNULL_BEGIN
 // picks a Space of its profile). Spaces may share a profile, so a member is
 // keyed by its Space, never by its profile.
 + (NSInteger)spaceIDForNewBrowser:(BrowserWindowInterface*)browser;
-// The shell state |browser|'s Xenon chrome reads: its host's (one per Xenon
-// window, shared by every Space), else its own (a private window).
-+ (XNShellState*)shellStateForBrowser:(BrowserWindowInterface*)browser;
 // |window| (just attached to its browser) joins its host.
 + (void)attachWindow:(xenon::XenonWindow*)window;
 // |window| is going away.
@@ -112,6 +112,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable BrowserWindowInterface*)shownBrowserFor:(BrowserWindowInterface*)browser;
 
 @property(nonatomic, readonly) XNHostWindow* hostWindow;
+// The window's one Xenon view set, bound to the engine of the Space it shows
+// (its shell state's |spaceID|): the Space the window shows or is switching
+// to. Nil before the first Space is shown.
+@property(nonatomic, readonly, nullable) XNBrowserWindowController* shell;
 // The member model of Space |spaceID| (nil: none yet).
 - (nullable XNChromiumBrowserModel*)modelForSpace:(NSInteger)spaceID;
 // The member's proxy NSWindow (its BrowserWindow's native window).
@@ -126,8 +130,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly, nullable) xenon::XenonWindow* shownWindow;
 // Every member window (shown first).
 @property(nonatomic, readonly) NSArray<NSValue*>* memberWindows;
-// Shows Space |spaceID| as soon as it is ready and no mouse button is down
-// (see the top of this file). 0 or the shown Space cancels.
+// Binds the shell to Space |spaceID| now and shows its page as soon as it is
+// ready and no mouse button is down (see the top of this file). 0 or the
+// shown Space cancels a switch.
 - (void)showSpace:(NSInteger)spaceID;
 // A slide to Space |spaceID| has just started: its page wakes now (visible to
 // Chromium, views still hidden) so it is ready when the slide lands, and the
@@ -140,11 +145,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)slideNearlyLandedAtSpace:(NSInteger)spaceID;
 // Live slide, every frame of the sidebar's Space slide (finger, spring,
 // click): the shown Space |from|'s page and Space |to|'s page stay in place,
-// stacked in the page area, and blend: the page area shows |progress| (0 to
-// 1) of |to|'s page over |from|'s. |side| is the slide's direction (1: |to|
-// is after |from|), unused by the blend. The first call wakes |to|'s page.
-// |to| 0 or progress 0 ends it (cancel: |to| sleeps again). The views and
-// Chromium's key / active state swap only when the slide lands
+// stacked under the page hole, and blend: the page area shows |progress| (0
+// to 1) of |to|'s page over |from|'s. |side| is the slide's direction (1:
+// |to| is after |from|), unused by the blend. The first call wakes |to|'s
+// page. |to| 0 or progress 0 ends it (cancel: |to| sleeps again). The shell
+// rebinds and Chromium's key / active state swaps only when the slide lands
 // (-showSpace:).
 - (void)slideFromSpace:(NSInteger)from
                toSpace:(NSInteger)to

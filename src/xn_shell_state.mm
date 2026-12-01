@@ -98,6 +98,7 @@ NSHashTable<XNShellState*>* LiveStates() {
   if ((self = [super init])) {
     _sidebarVisible = SavedValues().sidebar_visible;
     _peekEnabled = SavedValues().peek_enabled;
+    _swipeTarget = -1;
     [LiveStates() addObject:self];
   }
   return self;
@@ -119,6 +120,11 @@ NSHashTable<XNShellState*>* LiveStates() {
 
 - (void)setPeeking:(BOOL)peeking {
   [self setSidebarVisible:_sidebarVisible peeking:peeking];
+}
+
+- (void)setSwipeTarget:(NSInteger)target progress:(CGFloat)progress {
+  _swipeTarget = progress > 0 ? target : -1;
+  _swipeProgress = progress > 0 ? progress : 0;
 }
 
 - (void)setPeekEnabled:(BOOL)enabled {

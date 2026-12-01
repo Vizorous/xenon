@@ -501,7 +501,9 @@ its `XNSpaceStore` (xn_space_store.h) applies it and posts
 `model.store`; nothing but the engine's events changes a store. Changes
 Chromium makes by itself (links, `window.open`, extensions, crashes,
 background loads) reach the store the same way, and every member keeps
-emitting while its Space is hidden.
+emitting while its Space is hidden. The views are bound to one engine at a
+time (`XNBrowserWindowController.model`, also `XNSidebarView.model`,
+`XNToolbarBubbleView.model`); a Space switch sets it.
 Views only see `id<XNBrowserModelProtocol>` (xn_browser_model.h).
 `XNBrowserModel` is the in-memory mock (standalone, UI tests);
 `XNChromiumBrowserModel` wraps `TabStripModel`: one stable `XNTab` per
@@ -552,11 +554,22 @@ window Chromium makes for the profile, the next start) goes to its most
 recently shown Space. A Browser belongs to one profile, so a Xenon window is a host
 (`XNWindowHost`) with one Browser per Space (two Spaces of one profile = two
 Browsers of that Profile; members are keyed by Space id), all in ONE native window
-(`XNHostWindow`, owned by no Browser): each Space's content view and Xenon
-chrome live in it, its own Chromium NSWindow is a never-shown proxy.
-Switching first displays the target Space's live rows in the shown chrome
-(slide, colour blend, empty state as before), then swaps the views at the
-incoming page's first frame (no window is ordered). Every Space's Browser
+(`XNHostWindow`, owned by no Browser): each Space's content view (its page)
+lives in it, its own Chromium NSWindow is a never-shown proxy. The window
+has ONE Xenon view set, its shell (`XNWindowHost.shell`, an
+`XNBrowserWindowController` made with `shared:YES`): sidebar, strip,
+loading bar, command bar, find bar, permission prompt, Pathfinder popup,
+downloads, empty state, background + blend, window controls and hot zones,
+on top of every page in the host's content view, with one event monitor and
+one responder-chain link. Switching slides the sidebar (slide, colour blend,
+empty state as before; a swipe's neighbour page draws the other Space's live
+rows, and every store's tab changes reach it), rebinds the shell to the
+target Space's engine (`model` setter; `XNShellState` is untouched), then
+swaps the page views at the incoming page's first frame (no window is
+ordered). Chromium's per-Browser UI (find bar, permission prompt, Pathfinder
+popup) draws in the shell only while it shows that Browser's Space
+(`XenonWindow::ShellShowsThis()`; an open find bar comes back on
+`ShellBound()`). Every Space's Browser
 is created up front (about 80 MB per Space; lazy creation decided against,
 see docs/xenon-decisions.md). Closing a Space's last tab keeps the window on
 that Space with its empty state; a hidden Space's dialogs wait for it. Moving a tab
@@ -596,10 +609,11 @@ state only on landing, a click slide blends the pages too; the window's
 first frame at launch and after Cmd+N has its chrome and a drawn or covered
 page area). A slide driven by the sidebar blends the two Spaces' page views
 in place with its progress (`-slideFromSpace:toSpace:progress:side:`, the
-upper view's opacity); a shown page without a frame is covered by its
-Space's backdrop (`pageHoleClosed`), never a see-through hole. Every member's content view and Xenon
-chrome live inside the host's content view (`XNHostContentView`), not beside
-it in the frame view.
+upper view's opacity; the shell's backdrop above both shows only the page
+area); a shown page without a frame is covered by the backdrop
+(`pageHoleClosed`), never a see-through hole. Every member's content view and
+the shell live inside the host's content view (`XNHostContentView`), not
+beside it in the frame view.
 
 ### Persistence & favorites
 
@@ -915,10 +929,10 @@ Settings…" and the window's own buttons (`-openSettingsPage:`).
 | Show progress bar | `helium.browser.show_progress_bar` (Helium's) = Xenon's loading bar | Xenon card | Helium layout page |
 
 **Shell state (xn_shell_state.h).** Whether the sidebar is docked, whether it
-peeks on hover and whether it is peeking are one `XNShellState` per Xenon
-window: the window host makes it and every Space's chrome in the window reads
-it, so a Space switch or a swipe landing never changes it (no replay, no
-per-Space copy). The sidebar toggle (header button, ⌃⌘S, menu) changes this
+peeks on hover and whether it is peeking, the chrome mode, the toolbar
+reveal, the Space the views are bound to and the swipe position are one
+`XNShellState` per Xenon window, owned by its one view set, so a Space
+switch or a swipe landing never changes it (no replay, no per-Space copy). The sidebar toggle (header button, ⌃⌘S, menu) changes this
 window's state; Settings > General sets every open window. The docked / peek
 choices are saved at once to `<user data dir>/Xenon Shell State` (JSON,
 `version` 1) and each new window starts from them. The first start with the

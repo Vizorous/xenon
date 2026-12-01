@@ -716,6 +716,11 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   _security.disabledTint = tint;
 }
 
+- (void)setModel:(id<XNBrowserModelProtocol>)model {
+  _model = model;
+  [self reload];
+}
+
 - (void)reload {
   XNTab* tab = _model.store.activeTab;
   BOOL ntp = !tab || tab.isNewTabPage;
@@ -1076,21 +1081,38 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
       _rowBottom,
     ]);
 
-    NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
-    [center addObserver:self
-               selector:@selector(extensionsDidChange:)
-                   name:XNSpaceStoreExtensionsDidChangeNotification
-                 object:model];
-    [center addObserver:self
-               selector:@selector(downloadsDidChange:)
-                   name:XNSpaceStoreDownloadsDidChangeNotification
-                 object:model];
     self.cornerRadius = 12;
-    [self reload];
-    [self reloadExtensions];
-    [self reloadDownloads];
+    [self observeModel];
   }
   return self;
+}
+
+- (id<XNBrowserModelProtocol>)model {
+  return _model;
+}
+
+- (void)setModel:(id<XNBrowserModelProtocol>)model {
+  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+  [center removeObserver:self name:XNSpaceStoreExtensionsDidChangeNotification object:nil];
+  [center removeObserver:self name:XNSpaceStoreDownloadsDidChangeNotification object:nil];
+  _model = model;
+  _omnibox.model = model;
+  [self observeModel];
+}
+
+- (void)observeModel {
+  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+  [center addObserver:self
+             selector:@selector(extensionsDidChange:)
+                 name:XNSpaceStoreExtensionsDidChangeNotification
+               object:_model];
+  [center addObserver:self
+             selector:@selector(downloadsDidChange:)
+                 name:XNSpaceStoreDownloadsDidChangeNotification
+               object:_model];
+  [self reload];
+  [self reloadExtensions];
+  [self reloadDownloads];
 }
 
 - (void)dealloc {

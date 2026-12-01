@@ -5668,12 +5668,12 @@ void TestTabListTable(void) {
 
 namespace {
 
-// One window, a Browser per Space (Chromium's XNWindowHost): every Space's
-// chrome attaches to the same window above its own content view; only the
-// shown Space's chrome is visible and in the window's responder chain, and a
-// Space leaving never gives the window its titlebar buttons back.
-void TestSharedWindowMembers(void) {
-  Note(@"scenario: several Spaces' chrome in one window (shared window)");
+// One window, one shell (Chromium's XNWindowHost): the chrome sits on top of
+// every Space's page in the window's content view, and a Space switch only
+// rebinds that one view set to another engine; the shell state, the views
+// and the single responder-chain link stay.
+void TestSharedShellRebind(void) {
+  Note(@"scenario: one shell rebinds to another Space's engine (shared window)");
   NSWindow* w = [[XNForeignTestWindow alloc]
       initWithContentRect:NSMakeRect(0, 0, 1200, 800)
                 styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -5685,62 +5685,50 @@ void TestSharedWindowMembers(void) {
   w.releasedWhenClosed = NO;
   w.titlebarAppearsTransparent = YES;
   w.contentView = [[NSView alloc] init];
-  NSView* frameView = w.contentView.superview;
-  NSMutableArray<XNBrowserWindowController*>* members = [NSMutableArray array];
-  XNShellState* shell = [[XNShellState alloc] init];
-  for (int i = 0; i < 3; ++i) {
-    NSView* content = [[NSView alloc] initWithFrame:w.contentView.frame];
-    content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [frameView addSubview:content positioned:NSWindowAbove relativeTo:w.contentView];
-    XNBrowserWindowController* c =
-        [[XNBrowserWindowController alloc] initWithModel:[XNBrowserModel sampleModel]
-                                              shellState:shell
-                                        attachedToWindow:w
-                                             contentView:content];
-    c.memberHidden = YES;
-    [members addObject:c];
+  XNBrowserModel* a = [XNBrowserModel sampleModel];
+  XNBrowserModel* b = [XNBrowserModel sampleModel];
+  XNBrowserWindowController* c =
+      [[XNBrowserWindowController alloc] initWithModel:a
+                                            shellState:[[XNShellState alloc] init]
+                                      attachedToWindow:w
+                                                shared:YES];
+  // Pages join below the chrome later (XNWindowHost adopts each Space's).
+  for (int i = 0; i < 2; ++i) {
+    NSView* page = [[NSView alloc] initWithFrame:w.contentView.bounds];
+    [w.contentView addSubview:page positioned:NSWindowBelow relativeTo:nil];
   }
   ParkWindow(w, NSMakePoint(-10000, -10000));
   [w orderBack:nil];
-  auto chain = ^NSArray<XNBrowserWindowController*>*(void) {
-    NSMutableArray* out = [NSMutableArray array];
+  auto controllers = ^NSUInteger(void) {
+    NSUInteger n = 0;
     for (NSResponder* r = w.nextResponder; r; r = r.nextResponder) {
-      if ([r isKindOfClass:XNBrowserWindowController.class]) {
-        [out addObject:r];
-      }
+      n += [r isKindOfClass:XNBrowserWindowController.class];
     }
-    return out;
+    return n;
   };
-  Check(chain().count == 0, @"shared window: hidden Spaces' controllers are not in the chain");
-  for (NSUInteger shown = 0; shown < members.count; ++shown) {
-    for (NSUInteger i = 0; i < members.count; ++i) {
-      if (i != shown) members[i].memberHidden = YES;
-    }
-    members[shown].memberHidden = NO;
-    NSArray* now = chain();
-    BOOL views = YES;
-    for (NSUInteger i = 0; i < members.count; ++i) {
-      views &= members[i].sidebar.hiddenOrHasHiddenAncestor == (i != shown);
-    }
-    Check(now.count == 1 && now.firstObject == members[shown] && views,
-          [NSString stringWithFormat:@"shared window: Space %lu shown: only its chrome is visible "
-                                     @"and only its controller is in the responder chain (%lu)",
-                                     (unsigned long)shown, (unsigned long)now.count]);
+  Check(c.chromeRootView.superview == w.contentView &&
+            w.contentView.subviews.lastObject == c.chromeRootView && controllers() == 1,
+        @"shared shell: the chrome is on top of every page, one controller in the chain");
+  [c.shellState setSidebarVisible:NO peeking:NO];
+  XNSidebarView* sidebar = c.sidebar;
+  XNToolbarBubbleView* toolbar = c.toolbar;
+  c.model = b;
+  [c flushPendingReload];
+  Check(c.sidebar == sidebar && c.toolbar == toolbar && sidebar.model == b && toolbar.model == b &&
+            !c.sidebarVisible && controllers() == 1,
+        @"shared shell: a switch rebinds the same views to the other engine; the sidebar stays "
+        @"hidden");
+  [b selectTabAtIndex:0];
+  [c flushPendingReload];
+  Check(c.emptyStateVisible == (b.store.activeTab == nil),
+        @"shared shell: the views draw the bound engine's store");
+  [c detach];
+  BOOL lightsHidden = c.titlebarButtons.count == 3;
+  for (NSButton* button in c.titlebarButtons) {
+    lightsHidden &= button.hidden;
   }
-  // Showing the shown Space again keeps one link.
-  members[2].memberHidden = NO;
-  Check(chain().count == 1, @"shared window: showing the shown Space again links it once");
-  // A hidden Space leaves: the window keeps its titlebar buttons hidden.
-  [members[0] detach];
-  BOOL lightsHidden = members[2].titlebarButtons.count == 3;
-  for (NSButton* b in members[2].titlebarButtons) {
-    lightsHidden &= b.hidden;
-  }
-  Check(lightsHidden && chain().count == 1 && chain().firstObject == members[2],
-        @"shared window: a Space leaving keeps the titlebar buttons hidden and the shown chain");
-  [members[1] detach];
-  [members[2] detach];
-  Check(chain().count == 0, @"shared window: every Space gone: no controller left in the chain");
+  Check(lightsHidden && controllers() == 0,
+        @"shared shell: detached, no controller in the chain, the titlebar buttons stay hidden");
   [w orderOut:nil];
 }
 
@@ -11108,7 +11096,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestTabDragAcrossWindows);
   XN_RUN(TestTabListTable);
   XN_RUN(TestAttachedMode);
-  XN_RUN(TestSharedWindowMembers);
+  XN_RUN(TestSharedShellRebind);
   XN_RUN(TestFavoritesEditing);
   XN_RUN(TestLoadingBarUnit);
   XN_RUN(TestLoadingBarInWindow);

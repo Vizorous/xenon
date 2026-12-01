@@ -20,9 +20,11 @@ namespace xenon {
 
 namespace {
 
+// The shell, only while it shows this Browser's Space: one find bar view
+// serves every Space of a window (ShellBound() draws this one again).
 XNBrowserWindowController* ControllerOf(BrowserWindowInterface* browser) {
   XenonWindow* window = XenonWindow::FromBrowser(browser);
-  return window ? window->controller() : nil;
+  return window && window->ShellShowsThis() ? window->controller() : nil;
 }
 
 }  // namespace
@@ -35,9 +37,14 @@ std::unique_ptr<FindBar> MaybeCreateFindBar(BrowserWindowInterface* browser) {
 }
 
 XenonFindBar::XenonFindBar(BrowserWindowInterface* browser)
-    : browser_(browser) {}
+    : browser_(browser) {
+  XenonWindow::FromBrowser(browser)->set_find_bar(this);
+}
 
 XenonFindBar::~XenonFindBar() {
+  if (XenonWindow* window = XenonWindow::FromBrowser(browser_)) {
+    window->set_find_bar(nullptr);
+  }
   if (XNBrowserWindowController* c = ControllerOf(browser_)) {
     if (XNFindBarView* view = c.findBarView) {
       view.onTextChange = nil;
@@ -57,38 +64,46 @@ void XenonFindBar::SetFindBarController(FindBarController* controller) {
 }
 
 void XenonFindBar::Show(bool animate, bool focus) {
-  XNBrowserWindowController* c = ControllerOf(browser_);
-  if (!c) {
-    return;
-  }
   const bool was_visible = visible_;
-  XNFindBarView* view = [c showFindBarAnimated:animate && !was_visible];
-  if (!view.onNext) {
-    base::WeakPtr<XenonFindBar> weak = weak_factory_.GetWeakPtr();
-    view.onTextChange = ^(NSString* text) {
-      if (weak) {
-        weak->OnTextChanged(base::SysNSStringToUTF16(text));
-      }
-    };
-    view.onNext = ^(BOOL forward) {
-      if (weak) {
-        weak->OnNext(forward);
-      }
-    };
-    view.onClose = ^{
-      if (weak) {
-        weak->OnClose();
-      }
-    };
-  }
-  view.text = base::SysUTF16ToNSString(find_text_);
   visible_ = true;
+  Draw(animate && !was_visible);
   if (focus) {
     SetFocusAndSelection();
   }
   if (!was_visible && find_bar_controller_) {
     find_bar_controller_->OnFindBarVisibilityChanged();
   }
+}
+
+void XenonFindBar::ShellBound() {
+  if (visible_) {
+    Draw(false);
+  }
+}
+
+void XenonFindBar::Draw(bool animate) {
+  XNBrowserWindowController* c = ControllerOf(browser_);
+  if (!c) {
+    return;
+  }
+  XNFindBarView* view = [c showFindBarAnimated:animate];
+  base::WeakPtr<XenonFindBar> weak = weak_factory_.GetWeakPtr();
+  view.onTextChange = ^(NSString* text) {
+    if (weak) {
+      weak->OnTextChanged(base::SysNSStringToUTF16(text));
+    }
+  };
+  view.onNext = ^(BOOL forward) {
+    if (weak) {
+      weak->OnNext(forward);
+    }
+  };
+  view.onClose = ^{
+    if (weak) {
+      weak->OnClose();
+    }
+  };
+  view.text = base::SysUTF16ToNSString(find_text_);
 }
 
 void XenonFindBar::Hide(bool animate) {

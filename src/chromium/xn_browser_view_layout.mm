@@ -156,9 +156,9 @@ void XenonBrowserViewLayout::AttachXenonWindow() {
   // window host's window (a new host for a Browser Chromium made by itself).
   if (NSWindow* host = [XNWindowHost hostWindowForNewBrowser:browser_
                                                    ownWindow:ns_window]) {
-    if (NSView* content = SharedWindowAdopt(widget, host)) {
+    if (SharedWindowAdopt(widget, host)) {
       window_ = std::make_unique<XenonWindow>(browser_, browser_view, host,
-                                              content);
+                                              /*shared_member=*/true);
       return;
     }
   }

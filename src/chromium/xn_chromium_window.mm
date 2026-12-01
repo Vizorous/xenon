@@ -37,6 +37,7 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest.h"
 #include "chrome/app/chrome_command_ids.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_find_bar.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
@@ -436,10 +437,10 @@ gfx::Insets ToInsets(NSEdgeInsets insets) {
 XenonWindow::XenonWindow(BrowserWindowInterface* browser,
                          views::View* browser_view,
                          NSWindow* window,
-                         NSView* content_view)
+                         bool shared_member)
     : browser_(browser),
       browser_view_(browser_view),
-      shared_member_(content_view != nil) {
+      shared_member_(shared_member) {
   InstallChromiumSettingsMenuItem();
   Registry()[browser] = this;
   KeepStartupWindowInBackground(window);
@@ -455,33 +456,34 @@ XenonWindow::XenonWindow(BrowserWindowInterface* browser,
   ApplyStartupChoiceToProfile(browser->GetProfile());
   model_ = [[XNChromiumBrowserModel alloc] initWithBrowser:browser
                                              browserView:browser_view];
-  controller_ = [[XNBrowserWindowController alloc]
-         initWithModel:model_
-            shellState:[XNWindowHost shellStateForBrowser:browser]
-      attachedToWindow:window
-           contentView:content_view];
-  views::View* view = browser_view;
+  if (!shared_member) {
+    controller_ = [[XNBrowserWindowController alloc] initWithModel:model_
+                                                        shellState:[[XNShellState alloc] init]
+                                                  attachedToWindow:window
+                                                            shared:NO];
+    views::View* view = browser_view;
+    controller_.onWebContentsInsetsChanged = ^{
+      // Relayout puts the contents into the new Xenon web rect.
+      view->InvalidateLayout();
+    };
+    // Page (HTML5) fullscreen shows only the page; browser fullscreen keeps
+    // Xenon's peek / reveal chrome. Same test as Helium's rounded frame.
+    BrowserWindowInterface* const bwi = browser;
+    controller_.contentFullscreenProvider = ^BOOL {
+      return fullscreen_utils::IsInContentFullscreen(bwi);
+    };
+  }
   if (ChromiumServices* services = model_.services) {
     services->SetAnchorRectProvider(base::BindRepeating(
         &XenonWindow::AnchorScreenRect, base::Unretained(this)));
   }
-  controller_.onWebContentsInsetsChanged = ^{
-    // Relayout puts the contents into the new Xenon web rect.
-    view->InvalidateLayout();
-  };
   if (views::Widget* widget = browser_view->GetWidget()) {
     widget_observation_.Observe(widget);
   }
-  // Page (HTML5) fullscreen shows only the page; browser fullscreen keeps
-  // Xenon's peek / reveal chrome. Same test as Helium's rounded frame.
-  BrowserWindowInterface* const bwi = browser;
-  controller_.contentFullscreenProvider = ^BOOL {
-    return fullscreen_utils::IsInContentFullscreen(bwi);
-  };
   MaybeObserveFullscreen();
-  [controller_ updateFullscreenState];
-  // Spaces are profiles: this window is one Space of a Xenon window host.
+  // A Space's Browser joins its host, whose shell shows it when it is shown.
   [XNWindowHost attachWindow:this];
+  [controller() updateFullscreenState];
   MaybeStartSelfTest();
 }
 
@@ -504,6 +506,20 @@ XenonWindow::~XenonWindow() {
   }
 }
 
+XNBrowserWindowController* XenonWindow::controller() const {
+  return controller_ ?: [XNWindowHost hostOfBrowser:browser_].shell;
+}
+
+bool XenonWindow::ShellShowsThis() const {
+  return model_ && controller().model == model_;
+}
+
+void XenonWindow::ShellBound() {
+  if (find_bar_) {
+    find_bar_->ShellBound();
+  }
+}
+
 // static
 XenonWindow* XenonWindow::FromBrowser(BrowserWindowInterface* browser) {
   auto it = Registry().find(browser);
@@ -520,17 +536,17 @@ std::vector<XenonWindow*> XenonWindow::All() {
 }
 
 gfx::Insets XenonWindow::GetContentsInsets() const {
-  return controller_ ? ToInsets(controller_.webContentsInsets)
-                     : DefaultContentsInsets();
+  XNBrowserWindowController* controller = this->controller();
+  return controller ? ToInsets(controller.webContentsInsets) : DefaultContentsInsets();
 }
 
 float XenonWindow::GetContentsCornerRadius() const {
-  return controller_ ? controller_.contentsCornerRadius
-                     : kDefaultContentsCornerRadius;
+  XNBrowserWindowController* controller = this->controller();
+  return controller ? controller.contentsCornerRadius : kDefaultContentsCornerRadius;
 }
 
 void XenonWindow::MaybeObserveFullscreen() {
-  if (fullscreen_observed_ || !controller_) {
+  if (fullscreen_observed_ || !model_) {
     return;
   }
   // The browser's window features (and its ExclusiveAccessManager) may come
@@ -548,7 +564,7 @@ void XenonWindow::MaybeObserveFullscreen() {
 }
 
 void XenonWindow::OnFullscreenStateChanged() {
-  [controller_ updateFullscreenState];
+  [controller() updateFullscreenState];
 }
 
 // static
@@ -560,7 +576,7 @@ gfx::Insets XenonWindow::DefaultContentsInsets() {
 
 gfx::Rect XenonWindow::AnchorScreenRect(BubbleAnchorKind kind,
                                         const std::string& action_id) const {
-  XNBrowserWindowController* controller = controller_;
+  XNBrowserWindowController* controller = this->controller();
   if (!controller) {
     return gfx::Rect();
   }
@@ -591,7 +607,7 @@ views::View* ExtensionPopupAnchorView(BrowserWindowInterface* browser,
 }
 
 bool XenonWindow::HandleCommand(int command_id) {
-  XNBrowserWindowController* controller = controller_;
+  XNBrowserWindowController* controller = this->controller();
   if (!controller) {
     return false;
   }
@@ -691,6 +707,7 @@ void XenonWindow::Detach() {
   fullscreen_subscription_ = {};
   [controller_ detach];
   controller_ = nil;
+  find_bar_ = nullptr;
   [model_ shutdown];
   model_ = nil;
 }

@@ -34,6 +34,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
+#include "chrome/browser/ui/fullscreen_util_mac.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/common/pref_names.h"
@@ -57,6 +58,7 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 namespace {
@@ -189,16 +191,6 @@ class FrameWaiter : public ui::CompositorObserver {
 // view, as AppKit routes the event, except that another Space's content view
 // still on screen (the outgoing one of a crossfade) answers with the shown
 // Space's.
-// Test only: --xenon-selftest-regress=ghost|corner (read only while
-// --xenon-selftest runs) restores the crossfade's earlier behaviour so the
-// `shared-frames` assertions can be shown to catch it. ghost: the whole chrome
-// of both members fades; corner: the page views are not masked to the page
-// area.
-static BOOL SelftestRegress(const char* what) {
-  base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
-  return cl->HasSwitch("xenon-selftest") &&
-         cl->GetSwitchValueASCII("xenon-selftest-regress") == what;
-}
 
 // The mouse buttons held down, for deferring a swap under a tab drag or a
 // swipe. A --xenon-selftest run only ever drives synthesized events: the real
@@ -436,7 +428,11 @@ void InstallOnce() {
 
 @implementation XNWindowHost {
   XNHostWindow* _hostWindow;
+  // The window's one view set and its state (docs/xenon-shell-plan.md):
+  // bound to the engine of |_shellState.spaceID|, made with the first shown
+  // Space (the saved shell state is read by then).
   XNShellState* _shellState;
+  XNBrowserWindowController* _shell;
   std::map<NSInteger, Member> _members;
   std::set<NSInteger> _creating;
   // Spaces whose Browser is being made again after its last tab left: they
@@ -467,17 +463,13 @@ void InstallOnce() {
   NSUInteger _fadeToken;
   NSInteger _fadeFrom;
   __weak NSView* _fadeOldContent;
-  __weak NSView* _fadeOldRoot;
   __weak NSView* _fadeNewContent;
-  __weak NSView* _fadeNewRoot;
   NSTimer* _fadeTimer;
   CFTimeInterval _fadeStart;
   BOOL _fadeOldAbove;
-  // The live slide: both Spaces' page views stacked in the page area
-  // (clipped to the outgoing Space's page area), blended by the sidebar's
-  // slide progress.
+  // The live slide: both Spaces' page views stacked under the shell's page
+  // hole, blended by the sidebar's slide progress.
   BOOL _live;
-  NSInteger _liveFrom;
   NSInteger _liveTo;
   CGFloat _liveProgress;
   // The incoming page's view is above the outgoing one in the window (the
@@ -487,7 +479,6 @@ void InstallOnce() {
   BOOL _liveNewAbove;
   __weak NSView* _liveOldContent;
   __weak NSView* _liveNewContent;
-  __weak XNBrowserWindowController* _liveMaskChrome;
   // The shown page has no frame yet: its Space's backdrop covers it.
   NSUInteger _coverToken;
   NSInteger _coveredSpace;
@@ -542,10 +533,6 @@ void InstallOnce() {
     [NSNotificationCenter.defaultCenter addObserver:self
                                            selector:@selector(registryChanged:)
                                                name:XNSpaceRegistryDidChangeNotification
-                                             object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self
-                                           selector:@selector(memberChanged:)
-                                               name:XNSpaceStoreDidChangeNotification
                                              object:nil];
   }
   return self;
@@ -626,6 +613,10 @@ void InstallOnce() {
 
 - (XNHostWindow*)hostWindow {
   return _hostWindow;
+}
+
+- (XNBrowserWindowController*)shell {
+  return _shell;
 }
 
 - (NSWindow*)shownProxy {
@@ -755,20 +746,6 @@ void InstallOnce() {
   return 0;
 }
 
-+ (XNShellState*)shellStateForBrowser:(BrowserWindowInterface*)browser {
-  auto it = PendingBrowsers().find(browser);
-  XNWindowHost* host = it != PendingBrowsers().end() ? it->second.first : nil;
-  if (!host) {
-    return [[XNShellState alloc] init];
-  }
-  // Made with the first member's chrome: by then the saved values are read
-  // (the host itself exists earlier).
-  if (!host->_shellState) {
-    host->_shellState = [[XNShellState alloc] init];
-  }
-  return host->_shellState;
-}
-
 + (NSWindow*)hostWindowForNewBrowser:(BrowserWindowInterface*)browser
                            ownWindow:(NSWindow*)own {
   if (!browser || !own || !xenon::IsEnabled()) {
@@ -831,7 +808,6 @@ void InstallOnce() {
   host->_members[sid] = Member{window->browser(), window, proxy};
   DVLOG(1) << "XENON-HOST attach space=" << sid << " members=" << host->_members.size();
   [host setMember:sid shown:NO];
-  [host memberChanged:nil];
   if (proxy && xenon::SharedWindowIsProxy(proxy) && !host->_shown &&
       host->_members.size() == 1) {
     // The first member: the window comes on screen when Chromium shows it
@@ -873,6 +849,7 @@ void InstallOnce() {
     xenon::SharedWindowRelease(proxy);
   }
   const BOOL wasShown = gone == _shown;
+  const BOOL wasBound = gone == _shellState.spaceID;
   _members.erase(it);
   DVLOG(1) << "XENON-HOST member gone space=" << gone << " shown=" << wasShown
            << " closing=" << _closing << " left=" << _members.size();
@@ -881,11 +858,22 @@ void InstallOnce() {
     return;
   }
   if (_closing || Quitting()) {
+    if (wasBound) {
+      [self dropShell];  // The rest is closing too (a refused close makes it again).
+    }
     if (wasShown) {
       _shown = 0;
-      [_hostWindow orderOut:nil];  // The rest is closing too.
+      [_hostWindow orderOut:nil];
     }
     return;
+  }
+  if (wasBound && !wasShown) {
+    // It was switching to |gone|.
+    if (_shown) {
+      [self bindShellToSpace:_shown];
+    } else {
+      [self dropShell];
+    }
   }
   if (wasShown) {
     // Its Browser closed (its last tab left: closed by the page, dragged
@@ -902,10 +890,8 @@ void InstallOnce() {
     if (next) {
       [self revealSpace:next];
       if (stays) {
-        [[self modelForSpace:next] displaySpace:gone];
         _emptyOnArrival.insert(gone);
-        _wanted = gone;
-        _wantedSince = [NSDate date];
+        [self showSpace:gone];
       }
     } else {
       for (const auto& [sid, member] : _members) {
@@ -926,8 +912,8 @@ void InstallOnce() {
 // else the next in the registry's order, else the one before.
 - (NSInteger)nextReadySpaceAfter:(NSInteger)gone {
   // Where the window was going: a swap in flight, a wanted Space, the Space
-  // the shown sidebar slid to (Delete Space slides to a neighbour first).
-  const NSInteger displayed = [self modelForSpace:_shown].displayedSpaceID;
+  // the shell shows (Delete Space slides to a neighbour first).
+  const NSInteger displayed = [self boundModel].displayedSpaceID;
   for (NSInteger sid : {_swapping ? _incoming : 0, _wanted, displayed}) {
     if (sid && sid != gone && [self isSpaceReady:sid]) {
       return sid;
@@ -972,6 +958,7 @@ void InstallOnce() {
 
 - (void)teardown {
   DVLOG(1) << "XENON-HOST teardown";
+  [self dropShell];
   [self cancelSwap];
   [self stopObservingHost];
   [NSNotificationCenter.defaultCenter removeObserver:self];
@@ -1050,6 +1037,7 @@ void InstallOnce() {
   // profile is made (-ensureMembers) and the window goes back to it.
   std::vector<NSInteger> doomed;
   std::set<NSInteger> moved;
+  NSInteger doomedShowLater = 0;
   for (const auto& [sid, member] : _members) {
     if (![registry spaceWithID:sid]) {
       doomed.push_back(sid);
@@ -1067,11 +1055,9 @@ void InstallOnce() {
       }
       if (moved.count(sid)) {
         // Back to it once its new browser is ready (its empty state shows
-        // through the shown member meanwhile).
-        [[self modelForSpace:next] displaySpace:sid];
+        // meanwhile).
         _emptyOnArrival.insert(sid);
-        _wanted = sid;
-        _wantedSince = [NSDate date];
+        doomedShowLater = sid;
       }
     }
     auto it = _members.find(sid);
@@ -1085,53 +1071,74 @@ void InstallOnce() {
       browser->GetWindow()->Close();
     }
   }
+  if (doomedShowLater) {
+    [self showSpace:doomedShowLater];
+  }
   [self ensureMembers];
-  [self memberChanged:nil];
 }
 
-// A member's rows changed: the shown member may be displaying them (the
-// neighbour page of a swipe, a Space it is switching to).
-- (void)memberChanged:(NSNotification*)note {
-  XNChromiumBrowserModel* changed = note.object;
-  if (note && ![changed isKindOfClass:XNChromiumBrowserModel.class]) {
-    return;
-  }
-  XNChromiumBrowserModel* shown = [self modelForSpace:_shown];
-  if (!shown || changed == shown) {
-    return;
-  }
-  if (note) {
-    BOOL mine = NO;
-    for (const auto& [sid, member] : _members) {
-      mine |= member.window && member.window->model() == changed;
-    }
-    if (!mine) {
-      return;
-    }
-  }
-  [shown groupMemberChanged];
+#pragma mark The shell
+
+- (XNChromiumBrowserModel*)boundModel {
+  return [self modelForSpace:_shellState.spaceID];
 }
 
-// Shows or hides one member inside the window: its views (Chromium's content
-// view and its Xenon chrome) and what Chromium is told (visible, key).
+// Binds the shell's views to Space |sid|'s engine (made on first use). Its
+// page swaps separately (-revealSpace:), once it has a frame. Not ready yet
+// while another engine is bound: that one shows |sid|'s placeholder rows and
+// empty state meanwhile (displaySpace:, until one Space per profile).
+- (void)bindShellToSpace:(NSInteger)sid {
+  XNChromiumBrowserModel* bound = [self boundModel];
+  XNChromiumBrowserModel* model = [self modelForSpace:sid];
+  if (!model || (bound && ![self isSpaceReady:sid])) {
+    [bound displaySpace:sid];
+    return;
+  }
+  [bound displaySpace:bound.ownSpaceID];
+  if (!_shellState) {
+    _shellState = [[XNShellState alloc] init];
+  }
+  _shellState.spaceID = sid;
+  if (_shell) {
+    _shell.model = model;
+  } else {
+    _shell = [[XNBrowserWindowController alloc] initWithModel:model
+                                                   shellState:_shellState
+                                             attachedToWindow:_hostWindow
+                                                       shared:YES];
+    __weak XNWindowHost* weakSelf = self;
+    _shell.onWebContentsInsetsChanged = ^{
+      // Every Space's page, hidden ones included, lies under the one hole.
+      for (NSValue* v in weakSelf.memberWindows) {
+        static_cast<xenon::XenonWindow*>(v.pointerValue)->browser_view()->InvalidateLayout();
+      }
+    };
+    _shell.contentFullscreenProvider = ^BOOL {
+      xenon::XenonWindow* shown = weakSelf.shownWindow;
+      return shown && fullscreen_utils::IsInContentFullscreen(shown->browser());
+    };
+    [_shell updateFullscreenState];
+  }
+  [self windowForSpace:sid]->ShellBound();
+}
+
+- (void)dropShell {
+  [_shell detach];
+  _shell = nil;
+  _shellState.spaceID = 0;
+}
+
+// Shows or hides one member's page inside the window and tells Chromium
+// (visible, key).
 - (void)setMember:(NSInteger)sid shown:(BOOL)shown {
   auto it = _members.find(sid);
   if (it == _members.end() || !it->second.window) {
     return;
   }
   NSWindow* proxy = it->second.proxy;
-  if (!shown) {
-    it->second.window->controller().memberHidden = YES;
-  }
   if (xenon::SharedWindowIsProxy(proxy)) {
     xenon::SharedWindowSyncFrame(proxy);
     xenon::SharedWindowSetShown(proxy, shown);
-  }
-  if (shown) {
-    it->second.window->controller().memberHidden = NO;
-    // Members' page views share one parent, the earlier member's above the
-    // later's: the shown member's chrome (sidebar, shadow) is always topmost.
-    [it->second.window->controller() raiseChromeRoot];
   }
 }
 
@@ -1172,13 +1179,10 @@ void InstallOnce() {
   const BOOL wasVisible = window.visible;
   if (!wasVisible && !_firstShowRecorded) {
     _firstShowRecorded = YES;
-    auto it = _members.find(_shown);
-    if (it != _members.end() && it->second.window) {
-      XNBrowserWindowController* c = it->second.window->controller();
-      NSView* root = c.chromeRootView;
-      _firstShowHadChrome = root && !root.hiddenOrHasHiddenAncestor && !c.memberHidden;
-      _firstShowPageOk = c.emptyStateVisible || c.pageHoleClosed || [self pageDrawnForSpace:_shown];
-    }
+    NSView* root = _shell.chromeRootView;
+    _firstShowHadChrome = root && !root.hiddenOrHasHiddenAncestor;
+    _firstShowPageOk =
+        _shell.emptyStateVisible || _shell.pageHoleClosed || [self pageDrawnForSpace:_shown];
   }
   if (key) {
     // As Chromium does for its own windows: key within the app (menus,
@@ -1204,6 +1208,9 @@ void InstallOnce() {
 #pragma mark Switching
 
 - (void)showSpace:(NSInteger)spaceID {
+  if (spaceID > 0 && !_closing) {
+    [self bindShellToSpace:spaceID];
+  }
   if (_live && spaceID == _liveTo && _swapping && _incoming == spaceID) {
     // The live slide landed: the incoming page is fully blended in, the
     // chrome and Chromium's state swap now (an unready page stays covered by
@@ -1258,8 +1265,9 @@ void InstallOnce() {
   }
   if (![XNSpaceRegistry.shared spaceWithID:_wanted] ||
       -_wantedSince.timeIntervalSinceNow > kSwitchTimeoutSeconds) {
-    // Gone, or its member never came: the shown member shows its own Space.
+    // Gone, or its member never came: the shell shows the shown Space.
     _wanted = 0;
+    [self bindShellToSpace:_shown];
     [[self modelForSpace:_shown] spaceShown];
     return;
   }
@@ -1346,7 +1354,6 @@ void InstallOnce() {
     [incoming.window->model() showEmptyState];
   }
   [incoming.window->model() spaceShown];
-  [incoming.window->controller() flushPendingReload];
   xenon::SharedWindowSyncFrame(incoming.proxy);
   xenon::SharedWindowSetVisible(incoming.proxy, YES);
   __weak XNWindowHost* weakSelf = self;
@@ -1448,7 +1455,7 @@ void InstallOnce() {
   if (it == _members.end() || !it->second.window || !it->second.browser) {
     return NO;
   }
-  if (it->second.window->controller().emptyStateVisible) {
+  if (sid == _shellState.spaceID && _shell.emptyStateVisible) {
     return YES;  // The backdrop is the empty panel's background.
   }
   content::WebContents* contents =
@@ -1500,6 +1507,11 @@ void InstallOnce() {
   _lastRevealTime = CACurrentMediaTime();
   const NSInteger from = _shown == sid ? 0 : _shown;
   _shown = sid;
+  if (!_shell.sidebar.spaceSwipeAnimating) {
+    // A slide still running binds when it lands (-showSpace:): rebinding under
+    // it would cut it short.
+    [self bindShellToSpace:sid];
+  }
   // The profile's "own" Space from now on (Pathfinder, Settings, a window
   // Chromium makes for the profile, the next start).
   [XNSpaceRegistry.shared noteSpaceShown:sid];
@@ -1514,7 +1526,8 @@ void InstallOnce() {
     [newModel showEmptyState];  // Made again after its last tab left.
   }
   [newModel spaceShown];
-  [incoming.window->controller() flushPendingReload];
+  [_shell flushPendingReload];
+  [_shell updateFullscreenState];
   if (incoming.browser) {
     // The shown Space is the one in use: a link from another app, a new
     // window and the next launch go to its profile (as Chromium does for the
@@ -1560,7 +1573,7 @@ void InstallOnce() {
     content::WebContents* contents =
         incoming.browser ? incoming.browser->GetTabStripModel()->GetActiveWebContents()
                          : nullptr;
-    if (contents && !incoming.window->controller().commandBar) {
+    if (contents && !_shell.commandBar) {
       contents->Focus();
     }
   } else {
@@ -1581,11 +1594,11 @@ void InstallOnce() {
   [self pump];
 }
 
-// Crossfades the page views (chrome swaps at once) from member |from| to |sid| (already _shown). Whichever
-// Space's views are higher in the window fade (out, or in from nothing), so no
-// view is reordered; Chromium keeps the outgoing member visible until -endFade
-// hides it (a hidden member's compositor stops, which would blank its page
-// mid-fade). NO: not possible, nothing changed.
+// Crossfades the page views from member |from| to |sid| (already _shown; the
+// shell shows it). Whichever page view is higher in the window fades (out, or
+// in from nothing), so no view is reordered; Chromium keeps the outgoing
+// member visible until -endFade hides it (a hidden member's compositor stops,
+// which would blank its page mid-fade). NO: not possible, nothing changed.
 - (BOOL)beginFadeFrom:(NSInteger)from to:(NSInteger)sid {
   auto oit = _members.find(from);
   auto nit = _members.find(sid);
@@ -1596,46 +1609,24 @@ void InstallOnce() {
   }
   NSView* oldContent = xenon::SharedWindowContentOf(oit->second.proxy);
   NSView* newContent = xenon::SharedWindowContentOf(nit->second.proxy);
-  NSView* oldRoot = oit->second.window->controller().chromeRootView;
-  NSView* newRoot = nit->second.window->controller().chromeRootView;
   NSWindow* window = _hostWindow;
-  if (!oldContent || !newContent || !oldRoot || !newRoot || !window.visible ||
-      window.miniaturized || oldContent.superview != newContent.superview ||
-      oldRoot.superview != newRoot.superview || oldContent.hidden || oldRoot.hidden) {
+  if (!oldContent || !newContent || !window.visible || window.miniaturized ||
+      oldContent.superview != newContent.superview || oldContent.hidden) {
     return NO;
   }
   NSArray<NSView*>* order = oldContent.superview.subviews;
   const BOOL oldAbove = [order indexOfObject:oldContent] > [order indexOfObject:newContent];
-  const BOOL ghost = SelftestRegress("ghost");
-  NSArray<NSView*>* fading = ghost ? (oldAbove ? @[ oldContent, oldRoot ] : @[ newContent, newRoot ])
-                                   : (oldAbove ? @[ oldContent ] : @[ newContent ]);
   if (!oldAbove) {
-    for (NSView* v in fading) {
-      v.alphaValue = 0;
-    }
+    newContent.alphaValue = 0;
   }
   _fading = YES;
   _fadeFrom = from;
   _fadeOldContent = oldContent;
-  _fadeOldRoot = oldRoot;
   _fadeNewContent = newContent;
-  _fadeNewRoot = newRoot;
   const NSUInteger token = ++_fadeToken;
-  // Both members' page views are live in the window for the fade, and each
-  // is a whole Chromium view tree (the incoming one not yet laid out for this
-  // window: its tab strip's "+" showed at the corner through the sidebar's
-  // glass). Only the page area of either may show.
-  if (!SelftestRegress("corner")) {
-    [self maskContent:oldContent usingChrome:oit->second.window->controller()];
-    [self maskContent:newContent usingChrome:nit->second.window->controller()];
-  }
+  // Both are whole Chromium view trees; the shell's backdrop, above them,
+  // shows only the page area of either.
   [self setMember:sid shown:YES];
-  // Chrome (sidebar, toolbar) never fades: the incoming Space's own is shown
-  // at rest from the swap on, the outgoing one (still a few points from the
-  // end of its slide) goes at once. Only the page views crossfade.
-  if (!ghost) {
-    oit->second.window->controller().memberHidden = YES;
-  }
   // Driven by a timer, not an NSAnimationContext (which did not run on
   // Chromium's layer-hosting content view): ease-out, every tick one more
   // Core Animation commit.
@@ -1654,24 +1645,6 @@ void InstallOnce() {
   return YES;
 }
 
-// Clips |content|'s layer to the member's page area (its controller's web
-// insets) until -endFade.
-- (void)maskContent:(NSView*)content usingChrome:(XNBrowserWindowController*)controller {
-  NSEdgeInsets in = controller.webContentsInsets;
-  const NSRect b = content.bounds;
-  CALayer* mask = [CALayer layer];
-  mask.backgroundColor = NSColor.whiteColor.CGColor;
-  // The page area's own corners (the bottom ones; layer y grows upwards).
-  mask.cornerRadius = controller.chromeCornerRadius;
-  mask.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
-  mask.frame = NSMakeRect(NSMinX(b) + in.left, NSMinY(b) + in.bottom,
-                          NSWidth(b) - in.left - in.right, NSHeight(b) - in.top - in.bottom);
-  CALayer* holder = [CALayer layer];
-  holder.frame = b;
-  [holder addSublayer:mask];
-  content.layer.mask = holder;
-}
-
 - (void)fadeTick {
   const double t = std::min(1.0, (CACurrentMediaTime() - _fadeStart) / kFadeSeconds);
   if (t >= 1) {
@@ -1681,9 +1654,6 @@ void InstallOnce() {
   const double eased = 1 - (1 - t) * (1 - t);
   const CGFloat alpha = _fadeOldAbove ? 1 - eased : eased;
   (_fadeOldAbove ? _fadeOldContent : _fadeNewContent).alphaValue = alpha;
-  if (SelftestRegress("ghost")) {
-    (_fadeOldAbove ? _fadeOldRoot : _fadeNewRoot).alphaValue = alpha;
-  }
 }
 
 // The crossfade is over (or cut short): the outgoing member goes hidden for
@@ -1697,24 +1667,17 @@ void InstallOnce() {
   [_fadeTimer invalidate];
   _fadeTimer = nil;
   const NSInteger from = _fadeFrom;
-  NSArray<NSView*>* views = @[
-    _fadeOldContent ?: (NSView*)NSNull.null, _fadeOldRoot ?: (NSView*)NSNull.null,
-    _fadeNewContent ?: (NSView*)NSNull.null, _fadeNewRoot ?: (NSView*)NSNull.null
-  ];
-  _fadeOldContent = _fadeOldRoot = _fadeNewContent = _fadeNewRoot = nil;
-  XNChromiumBrowserModel* oldModel = [self modelForSpace:from];
-  if (from != _shown && _members.count(from)) {
-    [self setMember:from shown:NO];
-  }
-  [oldModel spaceHidden];
-  for (id v in views) {
-    if ([v isKindOfClass:NSView.class]) {
-      NSView* view = v;
+  for (NSView* view in @[ _fadeOldContent ?: NSNull.null, _fadeNewContent ?: NSNull.null ]) {
+    if ([view isKindOfClass:NSView.class]) {
       [view.layer removeAllAnimations];  // No stale animation left behind.
-      view.layer.mask = nil;
       view.alphaValue = 1;
     }
   }
+  _fadeOldContent = _fadeNewContent = nil;
+  if (from != _shown && _members.count(from)) {
+    [self setMember:from shown:NO];
+  }
+  [[self modelForSpace:from] spaceHidden];
 }
 
 #pragma mark Live slide
@@ -1723,9 +1686,6 @@ void InstallOnce() {
                toSpace:(NSInteger)to
               progress:(CGFloat)progress
                   side:(NSInteger)side {
-  if (_live && from != _liveFrom) {
-    return;  // Another member's sidebar (not the one sliding).
-  }
   if (to <= 0 || to == from || progress <= 0 || from != _shown || side == 0) {
     [self endLiveSlide:YES];  // At rest, cancelled, rubber band at the ends.
     return;
@@ -1755,16 +1715,14 @@ void InstallOnce() {
       !xenon::SharedWindowIsProxy(nit->second.proxy)) {
     return NO;
   }
-  XNBrowserWindowController* oc = oit->second.window->controller();
-  XNBrowserWindowController* nc = nit->second.window->controller();
   NSView* oldContent = xenon::SharedWindowContentOf(oit->second.proxy);
   NSView* newContent = xenon::SharedWindowContentOf(nit->second.proxy);
   // An empty state (no page, the backdrop is the panel) or a page still
   // covered on either side: the pages cannot slide; the crossfade path runs.
   if (!oldContent || !newContent || oldContent.hidden ||
-      oldContent.superview != newContent.superview || oc.emptyStateVisible ||
-      nc.emptyStateVisible || oc.pageHoleClosed || _coveredSpace ||
-      ![nit->second.window->model() activeTab] || ![oit->second.window->model() activeTab]) {
+      oldContent.superview != newContent.superview || _shell.emptyStateVisible ||
+      _shell.pageHoleClosed || _coveredSpace || ![nit->second.window->model() activeTab] ||
+      ![oit->second.window->model() activeTab]) {
     return NO;
   }
   [self endFade];
@@ -1783,19 +1741,7 @@ void InstallOnce() {
   newContent.alphaValue = _liveNewAbove ? 0 : 1;
   oldContent.alphaValue = 1;
   newContent.hidden = NO;
-  // Both clipped to the shown Space's page area (each member's view is a
-  // whole Chromium view tree; only its page may show). After unhiding: a
-  // mask set on a hidden view's layer did not clip once it was shown (the
-  // incoming page covered the sidebar).
-  [self maskContent:oldContent usingChrome:oc];
-  [self maskContent:newContent usingChrome:oc];
-  _liveMaskChrome = oc;
-  // The incoming page view may sit above the shown Space's chrome (members
-  // are stacked by creation order): the sidebar stays the topmost layer for
-  // the whole slide.
-  [oc raiseChromeRoot];
   _live = YES;
-  _liveFrom = from;
   _liveTo = to;
   _liveOldContent = oldContent;
   _liveNewContent = newContent;
@@ -1807,12 +1753,6 @@ void InstallOnce() {
   const CGFloat p = _liveProgress;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  for (NSView* view in @[ _liveOldContent ?: (NSView*)NSNull.null,
-                          _liveNewContent ?: (NSView*)NSNull.null ]) {
-    if ([view isKindOfClass:NSView.class] && !view.layer.mask && _liveMaskChrome) {
-      [self maskContent:view usingChrome:_liveMaskChrome];  // AppKit dropped it.
-    }
-  }
   // The pages stay in place; the upper one's opacity carries the blend.
   if (_liveNewAbove) {
     _liveOldContent.alphaValue = 1;
@@ -1835,16 +1775,12 @@ void InstallOnce() {
   NSView* oldContent = _liveOldContent;
   NSView* newContent = _liveNewContent;
   _liveOldContent = _liveNewContent = nil;
-  _liveTo = _liveFrom = 0;
+  _liveTo = 0;
   _liveProgress = 0;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  for (NSView* view in @[ oldContent ?: (NSView*)NSNull.null, newContent ?: (NSView*)NSNull.null ]) {
-    if ([view isKindOfClass:NSView.class]) {
-      view.layer.mask = nil;
-      view.alphaValue = 1;
-    }
-  }
+  oldContent.alphaValue = 1;
+  newContent.alphaValue = 1;
   [CATransaction commit];
   if (cancelled) {
     NSWindow* proxy = [self proxyForSpace:to];
@@ -1871,9 +1807,8 @@ void InstallOnce() {
   if (it == _members.end() || !it->second.window) {
     return;
   }
-  XNBrowserWindowController* controller = it->second.window->controller();
   if (!force && _coveredSpace != sid && [self pageDrawnForSpace:sid]) {
-    controller.pageHoleClosed = NO;
+    _shell.pageHoleClosed = NO;
     return;
   }
   if (_coveredSpace != sid) {
@@ -1884,7 +1819,7 @@ void InstallOnce() {
   if (force) {
     _deferMembers = YES;
   }
-  controller.pageHoleClosed = YES;
+  _shell.pageHoleClosed = YES;
   DVLOG(1) << "XENON-HOST cover page of " << sid;
   const CFTimeInterval start = CACurrentMediaTime();
   [_coverTimer invalidate];
@@ -1952,11 +1887,7 @@ void InstallOnce() {
   const NSInteger sid = _coveredSpace;
   _coveredSpace = 0;
   _deferMembers = NO;
-  auto it = _members.find(sid);
-  if (it != _members.end() && it->second.window) {
-    it->second.window->controller().pageHoleClosed = NO;
-    DVLOG(1) << "XENON-HOST uncover page of " << sid;
-  }
+  _shell.pageHoleClosed = NO;
   if (sid) {
     // The shown page is on screen: the other Spaces' members may be made.
     __weak XNWindowHost* weakSelf = self;
@@ -1969,7 +1900,6 @@ void InstallOnce() {
 // Chromium put a hidden member on screen: it becomes the shown one.
 - (void)adoptShownSpace:(NSInteger)sid {
   DVLOG(1) << "XENON-HOST adopt shown " << sid << " was " << _shown;
-  [[self modelForSpace:_shown] displaySpace:sid];
   [self showSpace:sid];
 }
 
@@ -1980,7 +1910,6 @@ void InstallOnce() {
   }
   content::WebContents* contents = [model openURLInOwnSpace:url];
   if (spaceID != _shown) {
-    [[self modelForSpace:_shown] displaySpace:spaceID];
     [self showSpace:spaceID];
   }
   return contents;

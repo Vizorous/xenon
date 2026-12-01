@@ -517,6 +517,7 @@ int ShellStateFileValue(NSString* key);
 NSWindow* OwnNSWindow(BrowserWindowInterface* b);
 NSArray<NSNumber*>* OnScreenAppWindows();
 void CheckOnlyShownVisible(Env& e, NSString* label);
+bool OneShell(XNWindowHost* host);
 void RunSpacesMigrate(bool again);
 std::vector<XenonWindow*> ShownWindows();
 
@@ -2209,14 +2210,15 @@ void RunSelfTest() {
   // window, inside the host's content view of a shared window (one Browser per
   // Space; never beside the window's content view there, see
   // xenon::SharedWindowAdopt()).
-  NSView* holder = c.chromiumContentView.superview;
+  NSView* const content = OwnNSWindow(b).contentView;  // A proxy's: its moved one.
+  NSView* holder = content.superview;
   const bool shared = xenon::SharedWindowIsProxy(OwnNSWindow(b));
-  Check(c.attached && c.chromiumContentView && c.sidebar.superview.superview == holder &&
+  Check(c.attached && content && c.sidebar.superview.superview == holder &&
             holder == (shared ? w.contentView : frameView),
         [NSString stringWithFormat:@"Xenon host attached next to Chromium's content view, in the "
                                    @"%@", shared ? @"shared window's content view" : @"frame view"]);
   NSUInteger hostIndex = [holder.subviews indexOfObject:c.sidebar.superview];
-  NSUInteger contentIndex = [holder.subviews indexOfObject:c.chromiumContentView];
+  NSUInteger contentIndex = [holder.subviews indexOfObject:content];
   Check(hostIndex != NSNotFound && hostIndex > contentIndex,
         @"Xenon host above Chromium's contentView");
   bool lightsHidden = true;
@@ -2225,8 +2227,7 @@ void RunSelfTest() {
   }
   Check(lightsHidden && c.titlebarButtons.count == 3,
         @"titlebar traffic lights hidden (sidebar hosts its own)");
-  NSArray* rwhvs = ViewsOfClass(c.chromiumContentView,
-                                NSClassFromString(@"RenderWidgetHostViewCocoa"));
+  NSArray* rwhvs = ViewsOfClass(content, NSClassFromString(@"RenderWidgetHostViewCocoa"));
   NSView* rwhv = nil;
   for (NSView* v in rwhvs) {
     if (!v.hiddenOrHasHiddenAncestor) {
@@ -2264,7 +2265,7 @@ void RunSelfTest() {
   Note(@"scenario: hit testing");
   NSPoint inPage = NSMakePoint(NSMidX(hole), NSMidY(hole) - 100);
   NSView* hit = [frameView hitTest:inPage];
-  Check(hit && [hit isDescendantOf:c.chromiumContentView],
+  Check(hit && [hit isDescendantOf:content],
         [NSString stringWithFormat:@"page point hits Chromium (%@)", hit.className]);
   hit = [frameView hitTest:CenterInWindow(c.sidebar)];
   Check([hit isDescendantOf:c.sidebar], @"sidebar point hits the Xenon sidebar");
@@ -2572,25 +2573,30 @@ void RunSelfTest() {
     Check(c.sidebar.alphaValue == 1, @"peek: sidebar faded fully in");
     {
       // The page must get no pointer input over the peeking sidebar: Chromium
-      // judges every mouse event with [contentView hitTest:], so the shield
-      // (topmost in the contentView) must answer there, and only there.
+      // judges every mouse event with [window.contentView hitTest:], so the
+      // shield (above every page in that view, under the chrome when the
+      // chrome shares it) or the sidebar must answer there, and only there.
       NSRect sr = RectInWindow(c.sidebar);
       NSPoint over = NSMakePoint(NSMidX(sr), NSMidY(sr));
-      NSView* cv = c.chromiumContentView;
+      NSView* cv = c.window.contentView;
       auto chromiumHit = [&](NSPoint p) {
         return [cv hitTest:[cv.superview convertPoint:p fromView:nil]];
       };
-      Check(c.pointerShield && c.pointerShield.superview == cv &&
-                cv.subviews.lastObject == c.pointerShield,
-            @"peek: the pointer shield is the topmost subview of Chromium's contentView");
-      Check(chromiumHit(over) == c.pointerShield,
-            @"peek: over the sidebar Chromium's hit test answers the shield (not the page)");
+      NSArray<NSView*>* layers = cv.subviews;
+      const NSUInteger at = [layers indexOfObjectIdenticalTo:c.pointerShield];
+      Check(c.pointerShield && at != NSNotFound &&
+                (at + 1 == layers.count || layers[at + 1] == c.chromeRootView),
+            @"peek: the pointer shield is above every page in Chromium's hit-test root");
+      NSView* overHit = chromiumHit(over);
+      Check(overHit == c.pointerShield || [overHit isDescendantOf:c.sidebar],
+            @"peek: over the sidebar Chromium's hit test answers Xenon (not the page)");
       for (NSValue* v in @[ [NSValue valueWithPoint:NSMakePoint(NSMinX(sr) + 1, NSMidY(sr))],
                             [NSValue valueWithPoint:NSMakePoint(NSMaxX(sr) - 1, NSMidY(sr))],
                             [NSValue valueWithPoint:NSMakePoint(NSMidX(sr), NSMaxY(sr) - 1)],
                             [NSValue valueWithPoint:NSMakePoint(NSMidX(sr), NSMinY(sr) + 1)] ]) {
         NSView* edgeHit = chromiumHit(v.pointValue);
-        Check(edgeHit == c.pointerShield || !edgeHit,  // nil: outside the contentView.
+        // nil: outside the contentView.
+        Check(edgeHit == c.pointerShield || !edgeHit || [edgeHit isDescendantOf:c.sidebar],
               [NSString stringWithFormat:@"peek: the page is not hit at the sidebar edge %@ (%@)",
                                          NSStringFromPoint(v.pointValue),
                                          edgeHit.className]);
@@ -4018,11 +4024,12 @@ void RunEmptyState() {
         @"the empty state covers the page area");
   {
     // Chromium's hit test finds nothing of the page over the empty state.
-    NSView* cv = c.chromiumContentView;
+    NSView* cv = c.window.contentView;
     NSRect r = [c.emptyStateView convertRect:c.emptyStateView.bounds toView:nil];
     NSPoint mid = NSMakePoint(NSMidX(r), NSMidY(r));
-    Check([cv hitTest:[cv.superview convertPoint:mid fromView:nil]] == c.pointerShield,
-          @"the pointer shield owns the empty state (the hidden page gets no pointer)");
+    NSView* hit = [cv hitTest:[cv.superview convertPoint:mid fromView:nil]];
+    Check(hit == c.pointerShield || [hit isDescendantOf:c.emptyStateView],
+          @"Xenon owns the empty state (the hidden page gets no pointer)");
   }
   // Create a tab from the empty state (command bar / sidebar path).
   XNTab* created = OpenPage(e, @"ED", @"lightcyan");
@@ -9762,23 +9769,41 @@ void CheckOnlyShownVisible(Env& e, NSString* label) {
     NSView* content = xenon::SharedWindowContentOf(own);
     // The shown Space's proxy reports the window's visibility (by design).
     visibleProxies += own.visible && w != host.shownWindow ? 1 : 0;
-    const bool viewsShown = content && content.window == hw &&
-                            !content.hiddenOrHasHiddenAncestor && !w->controller().memberHidden;
+    const bool viewsShown = content && content.window == hw && !content.hiddenOrHasHiddenAncestor;
     shownViews += viewsShown ? 1 : 0;
     shownOK |= w == host.shownWindow && viewsShown;
   }
   NSArray* onScreen = OnScreenAppWindows();
   Check(hw && onScreen.count == 1 && [onScreen.firstObject integerValue] == hw.windowNumber &&
             shownViews == 1 && shownOK && visibleProxies == 0 && ShownWindows().size() == 1 &&
-            e.c.window == hw && WindowOnTestDisplay(hw),
+            e.c.window == hw && WindowOnTestDisplay(hw) && OneShell(host),
         [NSString stringWithFormat:@"%@: one native window on screen (the host, on the test "
                                    @"display), only the shown Space's views visible in it "
                                    @"(%lu on screen, %d shown, %d proxies visible)",
                                    label, (unsigned long)onScreen.count, shownViews, visibleProxies]);
 }
 
-// Only |shown|'s views are visible in the one window; its page draws, the
-// others' do not.
+// The window has one view set: one sidebar and one toolbar strip, the shell's,
+// bound to the shown Space's engine.
+bool OneShell(XNWindowHost* host) {
+  NSView* root = host.hostWindow.contentView;
+  XNBrowserWindowController* shell = host.shell;
+  NSArray* sidebars = ViewsOfClass(root, XNSidebarView.class);
+  NSArray* strips = ViewsOfClass(root, XNToolbarBubbleView.class);
+  const bool ok = shell && sidebars.count == 1 && sidebars.firstObject == shell.sidebar &&
+                  strips.count == 1 && strips.firstObject == shell.toolbar &&
+                  host.shownWindow && shell.model == host.shownWindow->model() &&
+                  shell.shellState.spaceID == host.shownSpaceID;
+  if (!ok) {
+    Note([NSString stringWithFormat:@"one shell? %lu sidebars, %lu strips, bound %ld, shown %ld",
+                                    (unsigned long)sidebars.count, (unsigned long)strips.count,
+                                    (long)shell.shellState.spaceID, (long)host.shownSpaceID]);
+  }
+  return ok;
+}
+
+// Only |shown|'s page is visible in the one window, under the one shell; its
+// page draws, the others' do not.
 void CheckSharedShown(XNWindowHost* host, BrowserWindowInterface* shown,
                       std::vector<BrowserWindowInterface*> hidden, NSString* label) {
   NSWindow* hw = host.hostWindow;
@@ -9789,16 +9814,13 @@ void CheckSharedShown(XNWindowHost* host, BrowserWindowInterface* shown,
   NSView* sc = xenon::SharedWindowContentOf(OwnNSWindow(shown));
   XenonWindow* sx = XenonWindow::FromBrowser(shown);
   bool hiddenOK = true;
-  bool hiddenChrome = true;
   bool hiddenPages = true;
   bool hiddenCompositors = true;
   bool hiddenInactive = true;
   NSMutableArray* pages = [NSMutableArray array];
   for (BrowserWindowInterface* b : hidden) {
     NSView* hc = xenon::SharedWindowContentOf(OwnNSWindow(b));
-    XenonWindow* hx = XenonWindow::FromBrowser(b);
     hiddenOK &= hc.window == hw && hc.hiddenOrHasHiddenAncestor;
-    hiddenChrome &= hx && hx->controller().window == hw && hx->controller().memberHidden;
     hiddenPages &= ActiveVisibility(b) != content::Visibility::VISIBLE;
     hiddenCompositors &= !CompositorVisible(b);
     hiddenInactive &= !b->GetWindow()->IsActive() && !b->GetWindow()->IsVisible();
@@ -9807,9 +9829,9 @@ void CheckSharedShown(XNWindowHost* host, BrowserWindowInterface* shown,
   Check(sc.window == hw && !sc.hiddenOrHasHiddenAncestor && hiddenOK,
         [NSString stringWithFormat:@"%@: every Space's content view is in the host; only the shown "
                                    @"one is visible", label]);
-  Check(sx && sx->controller().window == hw && !sx->controller().memberHidden && hiddenChrome,
-        [NSString stringWithFormat:@"%@: every Space's Xenon chrome is in the host; the hidden ones' "
-                                   @"is hidden", label]);
+  Check(sx && sx->controller() == host.shell && OneShell(host),
+        [NSString stringWithFormat:@"%@: one Xenon view set in the window, bound to the shown "
+                                   @"Space", label]);
   {
     // Clicks reach the shown Space's chrome and page, never a hidden Space's
     // views above them.
@@ -9912,7 +9934,7 @@ void CheckProxiesInvisible(XNWindowHost* host, NSString* label) {
                                            @"Control, screen sharing, capture)", label]);
 }
 
-// Only the shown Space's controller is in the window's responder chain
+// The shell is the one controller in the window's responder chain
 // (nil-targeted Xenon menu actions), and the window stands for the shown
 // Space's Browser (Chromium's menus and their validation).
 void CheckMenuRouting(XNWindowHost* host, BrowserWindowInterface* shown, NSString* label) {
@@ -9926,9 +9948,10 @@ void CheckMenuRouting(XNWindowHost* host, BrowserWindowInterface* shown, NSStrin
       shownInChain |= r == sx->controller();
     }
   }
-  Check(controllers == 1 && shownInChain,
-        [NSString stringWithFormat:@"%@: only the shown Space's controller is in the window's "
-                                   @"responder chain (%d controllers)", label, controllers]);
+  Check(controllers == 1 && shownInChain && host.shell.model == sx->model(),
+        [NSString stringWithFormat:@"%@: the shell, bound to the shown Space, is the one "
+                                   @"controller in the window's responder chain (%d)", label,
+                                   controllers]);
   BrowserWindowInterface* found =
       GlobalBrowserCollection::GetInstance()->FindBrowserWithWindow(gfx::NativeWindow(hw));
   Check(found == shown,
@@ -9959,9 +9982,10 @@ void CheckSharedPrompts(Env& e, XNWindowHost* host, NSString* label) {
   bool prompt = WaitFor(^{ return c.permissionPromptView != nil; }, 6);
   XNPermissionPromptView* view = c.permissionPromptView;
   Check(prompt && view.window == hw && !view.hiddenOrHasHiddenAncestor &&
-            NSContainsRect(hw.contentView.bounds, RectInWindow(view)),
-        [NSString stringWithFormat:@"%@: a permission prompt shows in the window, in the shown "
-                                   @"Space's chrome", label]);
+            NSContainsRect(hw.contentView.bounds, RectInWindow(view)) && c == host.shell &&
+            [view isDescendantOf:c.chromeRootView] && c.model == e.model,
+        [NSString stringWithFormat:@"%@: a permission prompt shows in the window, in the shell "
+                                   @"bound to the shown Space", label]);
   if (view) {
     [view.blockButton performClick:nil];
     WaitFor(^{ return c.permissionPromptView == nil; }, 4);
@@ -10062,17 +10086,9 @@ int ShellStateFileValue(NSString* key) {
   return [value isKindOfClass:NSNumber.class] ? [value intValue] : -1;
 }
 
-// Every Space member's chrome of |host| shows the sidebar |docked|.
-bool AllMembersDocked(XNWindowHost* host, bool docked) {
-  NSInteger members = 0;
-  for (NSValue* v in host.memberWindows) {
-    auto* xw = static_cast<XenonWindow*>(v.pointerValue);
-    if (!xw || (bool)xw->controller().sidebarVisible != docked) {
-      return false;
-    }
-    ++members;
-  }
-  return members > 0;
+// |host|'s one shell shows the sidebar |docked|.
+bool ShellDocked(XNWindowHost* host, bool docked) {
+  return OneShell(host) && (bool)host.shell.sidebarVisible == docked;
 }
 
 // The sidebar's docked state is one window-level fact (XNShellState): the
@@ -10105,12 +10121,12 @@ void RunShellState(int part) {
               ShellStateFileValue(@"sidebar_visible") == 0,
           @"shell-2: the window starts with the sidebar hidden");
     WaitFor(^{ return host.memberWindows.count >= 2; }, 20);
-    Check(host.memberWindows.count >= 2 && AllMembersDocked(host, false),
-          @"shell-2: every Space's chrome starts hidden");
+    Check(host.memberWindows.count >= 2 && ShellDocked(host, false),
+          @"shell-2: the window's one shell starts hidden");
     [e.c toggleSidebar:nil];
     Spin(0.6);
-    Check(AllMembersDocked(host, true) && ShellStateFileValue(@"sidebar_visible") == 1,
-          @"shell-2: shown again everywhere, saved");
+    Check(ShellDocked(host, true) && ShellStateFileValue(@"sidebar_visible") == 1,
+          @"shell-2: shown again, saved");
     return;
   }
   Note(@"scenario: shell-1 (hide, switch, swipe: the sidebar stays hidden)");
@@ -10124,22 +10140,22 @@ void RunShellState(int part) {
   }
   const NSInteger homeID = RegisteredSpaceNamed(@"Home").identifier;
   const NSInteger isoID = RegisteredSpaceNamed(@"Iso").identifier;
-  XNBrowserWindowController* homeC = XenonWindow::FromBrowser(homeB)->controller();
-  Check(e.c.shellState == homeC.shellState && AllMembersDocked(host, true),
-        @"shell-1: one shell state, docked in both Spaces");
+  Check(XenonWindow::FromBrowser(homeB)->controller() == host.shell && e.c == host.shell &&
+            ShellDocked(host, true),
+        @"shell-1: one shell for both Spaces, docked");
 
   // The header button (the sidebar's toggle).
   NSControl* button = (NSControl*)e.c.sidebar.toggleButton;
   [NSApp sendAction:button.action to:button.target from:button];
   Spin(0.6);
-  Check(!e.c.sidebarVisible && AllMembersDocked(host, false) &&
+  Check(!e.c.sidebarVisible && ShellDocked(host, false) &&
             ShellStateFileValue(@"sidebar_visible") == 0 &&
             !local->GetUserPrefValue(xenon::xprefs::kSidebarVisible),
-        @"shell-1: the header button hides it in every Space, saved in the shell state file only");
+        @"shell-1: the header button hides it, saved in the shell state file only");
 
   Check(SwitchToSpace(e, @"Home") && e.b == homeB, @"shell-1: switch to Home");
-  Check(!e.c.sidebarVisible && !e.c.sidebarPeeking && AllMembersDocked(host, false),
-        @"shell-1: after a switch the sidebar stays hidden");
+  Check(!e.c.sidebarVisible && !e.c.sidebarPeeking && ShellDocked(host, false),
+        @"shell-1: after a switch the sidebar stays hidden, one sidebar and one strip");
 
   // Swipes that land: Home to Iso, then back.
   for (NSInteger target : {isoID, homeID}) {
@@ -10152,8 +10168,9 @@ void RunShellState(int part) {
     }, 5);
     Spin(0.3);
     FollowShownWindow(e);
-    Check(landed && !e.c.sidebarVisible && !e.c.sidebarPeeking && AllMembersDocked(host, false),
-          [NSString stringWithFormat:@"shell-1: a swipe landing on %@ keeps it hidden",
+    Check(landed && !e.c.sidebarVisible && !e.c.sidebarPeeking && ShellDocked(host, false),
+          [NSString stringWithFormat:@"shell-1: a swipe landing on %@ keeps it hidden, one "
+                                     @"sidebar and one strip",
                                      target == isoID ? @"Iso" : @"Home"]);
   }
 
@@ -10166,7 +10183,7 @@ void RunShellState(int part) {
         @"shell-1: the peek carries over a switch, still not docked");
   XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
   WaitFor(^{ return !e.c.sidebarPeeking; }, 3);
-  Check(!e.c.sidebarPeeking && AllMembersDocked(host, false) &&
+  Check(!e.c.sidebarPeeking && ShellDocked(host, false) &&
             ShellStateFileValue(@"sidebar_visible") == 0,
         @"shell-1: the peek ends, the sidebar stays hidden for the relaunch");
   [e.state flush];
@@ -10236,24 +10253,22 @@ void RunShared() {
   CheckSharedShown(host, thirdB, {homeB, isoB}, @"shared (Third again)");
   Check(SwitchToSpace(e, @"Iso") && e.b == isoB, @"shared: back to Iso");
 
-  // The sidebar's docked state is the window's: every Space's chrome reads
-  // the host's one shell state.
+  // The sidebar's docked state is the window's: one shell draws every Space.
   {
-    XNBrowserWindowController* isoC = XenonWindow::FromBrowser(isoB)->controller();
-    XNBrowserWindowController* homeC = XenonWindow::FromBrowser(homeB)->controller();
-    XNBrowserWindowController* thirdC = XenonWindow::FromBrowser(thirdB)->controller();
-    Check(isoC.shellState == homeC.shellState && isoC.shellState == thirdC.shellState,
-          @"shared sidebar: one shell state for the window's Spaces");
-    [isoC toggleSidebar:nil];  // Hide it in Iso.
+    XNBrowserWindowController* shell = host.shell;
+    Check(XenonWindow::FromBrowser(isoB)->controller() == shell &&
+              XenonWindow::FromBrowser(homeB)->controller() == shell &&
+              XenonWindow::FromBrowser(thirdB)->controller() == shell,
+          @"shared sidebar: one shell for the window's Spaces");
+    [shell toggleSidebar:nil];  // Hide it in Iso.
     Spin(0.6);
-    Check(!isoC.sidebarVisible && !homeC.sidebarVisible && !thirdC.sidebarVisible,
-          @"shared sidebar: hiding it in Iso hides it for every Space");
-    Check(SwitchToSpace(e, @"Home") && e.b == homeB && !homeC.sidebarVisible,
+    Check(ShellDocked(host, false), @"shared sidebar: hidden in Iso");
+    Check(SwitchToSpace(e, @"Home") && e.b == homeB && ShellDocked(host, false),
           @"shared sidebar: Home shows it hidden");
-    [homeC toggleSidebar:nil];
+    [shell toggleSidebar:nil];
     Spin(0.6);
-    Check(SwitchToSpace(e, @"Iso") && e.b == isoB && isoC.sidebarVisible && thirdC.sidebarVisible,
-          @"shared sidebar: shown again from Home, shown in Iso and Third");
+    Check(SwitchToSpace(e, @"Iso") && e.b == isoB && ShellDocked(host, true),
+          @"shared sidebar: shown again from Home, shown in Iso");
   }
 
   // Prompts anchor to the window, for either Space.
@@ -10263,25 +10278,36 @@ void RunShared() {
   Check(SwitchToSpace(e, @"Iso"), @"shared prompts: back to Iso");
 
   // Find, the omnibox (command bar) and an extension popup in the shown
-  // Space.
-  XenonWindow* homeX = XenonWindow::FromBrowser(homeB);
-  XenonWindow* isoX = XenonWindow::FromBrowser(isoB);
-  XenonWindow* thirdX = XenonWindow::FromBrowser(thirdB);
+  // Space, drawn by the shell.
+  XNBrowserWindowController* shell = host.shell;
   OpenURLTab(e, page, "xn-popup.html");
-  Check(PressKey(hw, @"f", 3, kCmd) && isoX->controller().findBarVisible &&
-            !homeX->controller().findBarVisible && !thirdX->controller().findBarVisible &&
-            isoX->controller().findBarView.window == hw,
-        @"shared: Cmd+F in the window opens the shown Space's find bar only");
-  if (FindBarController* fc = FindBarController::From(isoB)) {
-    fc->EndFindSession(find_in_page::SelectionAction::kKeep, find_in_page::ResultAction::kKeep);
+  {
+    FindBarController* isoFind = FindBarController::From(isoB);
+    FindBarController* homeFind = FindBarController::From(homeB);
+    auto open = [](FindBarController* fc) {
+      return fc && fc->find_bar()->IsFindBarVisible();
+    };
+    Check(PressKey(hw, @"f", 3, kCmd) && shell.findBarVisible && shell.findBarView.window == hw &&
+              open(isoFind) && !open(homeFind),
+          @"shared: Cmd+F in the window opens the shown Space's find bar, in the shell");
+    Check(SwitchToSpace(e, @"Home") && !shell.findBarVisible && open(isoFind),
+          @"shared: Home shows no find bar (Iso's stays open for Iso)");
+    Check(SwitchToSpace(e, @"Iso") && shell.findBarVisible && open(isoFind) &&
+              [shell.findBarView.text
+                  isEqualToString:base::SysUTF16ToNSString(
+                                      std::u16string(isoFind->find_bar()->GetFindText()))],
+          @"shared: back in Iso, its find bar is drawn again with its text");
+    if (isoFind) {
+      isoFind->EndFindSession(find_in_page::SelectionAction::kKeep,
+                              find_in_page::ResultAction::kKeep);
+    }
   }
   Spin(0.3);
   PressKey(hw, @"l", 37, kCmd);
-  Check(isoX->controller().commandBar != nil && homeX->controller().commandBar == nil &&
-            thirdX->controller().commandBar == nil &&
-            isoX->controller().commandBar.mode == XNCommandBarModeCurrentTab,
-        @"shared: Cmd+L opens the shown Space's command bar (omnibox), not a hidden one's");
-  [isoX->controller() dismissCommandBar];
+  Check(shell.commandBar != nil && shell.model == e.model &&
+            shell.commandBar.mode == XNCommandBarModeCurrentTab,
+        @"shared: Cmd+L opens the command bar (omnibox) for the shown Space");
+  [shell dismissCommandBar];
   {
     // The main menu's New Tab (nil-targeted -commandDispatch:) reaches the
     // shown Space through the window.
@@ -10291,10 +10317,9 @@ void RunShared() {
     item.tag = IDC_NEW_TAB;
     [NSApp sendAction:@selector(commandDispatch:) to:hw from:item];
     Spin(0.3);
-    Check(isoX->controller().commandBar != nil && homeX->controller().commandBar == nil &&
-              thirdX->controller().commandBar == nil,
-          @"shared: a main menu command sent to the window acts on the shown Space only");
-    [isoX->controller() dismissCommandBar];
+    Check(shell.commandBar != nil && shell.model == e.model,
+          @"shared: a main menu command sent to the window acts on the shown Space");
+    [shell dismissCommandBar];
     Spin(0.2);
   }
   {
@@ -10338,10 +10363,10 @@ void RunShared() {
     const int isoTabs = isoB->GetTabStripModel()->count();
     const int homeTabs = homeB->GetTabStripModel()->count();
     content::WebContents* homeActive = homeB->GetTabStripModel()->GetActiveWebContents();
-    CommandBarOpen(isoX->controller(), homeB, IDC_NEW_TAB, @"about:blank#xn-new");
+    CommandBarOpen(shell, homeB, IDC_NEW_TAB, @"about:blank#xn-new");
     WaitFor(^{ return isoB->GetTabStripModel()->count() == isoTabs + 1; }, 6);
     Check(isoB->GetTabStripModel()->count() == isoTabs + 1 &&
-              homeB->GetTabStripModel()->count() == homeTabs && homeX->controller().commandBar == nil,
+              homeB->GetTabStripModel()->count() == homeTabs && shell.commandBar == nil,
           [NSString stringWithFormat:@"shared: Cmd+T sent to a hidden Space opens the tab in the "
                                      @"shown one (Iso %d -> %d, Home %d -> %d)", isoTabs,
                                      isoB->GetTabStripModel()->count(), homeTabs,
@@ -10436,8 +10461,7 @@ void RunShared() {
     gfx::Rect pageRect = homeView->multi_contents_view()
                              ? homeView->multi_contents_view()->GetBoundsInScreen()
                              : gfx::Rect();
-    NSRect hole = [hw convertRectToScreen:RectInWindow(
-                                              homeX->controller().webContentsContainer.superview)];
+    NSRect hole = [hw convertRectToScreen:RectInWindow(shell.webContentsContainer.superview)];
     Check(!pageRect.IsEmpty() && pageRect == gfx::ScreenRectFromNSRect(hole),
           [NSString stringWithFormat:@"shared geometry: Home's page fills its Xenon page area right "
                                      @"after the switch (%s vs %s)", pageRect.ToString().c_str(),
@@ -10894,10 +10918,15 @@ void RunSharedSlide() {
   Check(host.liveSliding && host.liveSlideTarget == isoID && p1 > 0.05 && p1 < 0.6,
         [NSString stringWithFormat:@"shared slide: mid-gesture (finger down) the live slide runs to "
                                    @"Iso at progress %.2f", p1]);
-  Check(!v1.homeHidden && !v1.isoHidden && v1.homeMasked && v1.isoMasked &&
+  NSArray<NSView*>* layers = hw.contentView.subviews;
+  const NSUInteger shellAt = [layers indexOfObjectIdenticalTo:e.c.chromeRootView];
+  Check(!v1.homeHidden && !v1.isoHidden && !v1.homeMasked && !v1.isoMasked &&
+            shellAt != NSNotFound && shellAt > [layers indexOfObjectIdenticalTo:homeContent] &&
+            shellAt > [layers indexOfObjectIdenticalTo:isoContent] &&
             ActiveVisibility(isoB) == content::Visibility::VISIBLE,
-        [NSString stringWithFormat:@"shared slide: mid-gesture both pages are in the window, clipped "
-                                   @"to the page area, and Iso's page is awake (visibility %@)",
+        [NSString stringWithFormat:@"shared slide: mid-gesture both pages are in the window under "
+                                   @"the one shell (its backdrop shows only the page area), and "
+                                   @"Iso's page is awake (visibility %@)",
                                    VisName(ActiveVisibility(isoB))]);
   Check(v1.homeX == 0 && v1.isoX == 0 && fabs(v1.IsoWeight() - p1) < 0.01 && v1.LowerOpaque(),
         [NSString stringWithFormat:@"shared slide: mid-gesture the pages stay in place (offsets "
@@ -10905,9 +10934,47 @@ void RunSharedSlide() {
                                    @"(want %.2f; Iso %@, alphas Home %.2f Iso %.2f)", v1.homeX,
                                    v1.isoX, v1.IsoWeight(), p1, v1.isoAbove ? @"above" : @"below",
                                    v1.homeAlpha, v1.isoAlpha]);
+  XNShellState* shellState = e.c.shellState;
   Check(host.shownSpaceID == homeID && xenon::SharedWindowIsShown(homeProxy) &&
-            !xenon::SharedWindowIsShown(isoProxy) && !e.c.memberHidden,
-        @"shared slide: mid-gesture Home is still the shown Space for Chromium (key, active, chrome)");
+            !xenon::SharedWindowIsShown(isoProxy) && shellState.spaceID == homeID &&
+            shellState.swipeTarget == SpaceIndex(e.model, @"Iso") &&
+            fabs(shellState.swipeProgress - p1) < 0.02 && OneShell(host),
+        [NSString stringWithFormat:@"shared slide: mid-gesture Home is still the shown Space for "
+                                   @"Chromium (key, active) and the shell's; the shell state holds "
+                                   @"the swipe (to %ld at %.2f)", (long)shellState.swipeTarget,
+                                   shellState.swipeProgress]);
+  {
+    // Every engine keeps running while hidden: Iso's page changes its title
+    // and Iso's engine mutes it; its store has both and the swipe's
+    // neighbour page draws the new title.
+    XNChromiumBrowserModel* isoModel = [host modelForSpace:isoID];
+    XNTab* isoTab = isoModel.store.activeTab;
+    EvalJS(isoB->GetTabStripModel()->GetActiveWebContents(),
+           @"document.title = 'xn background title'; document.title");
+    if (isoTab) {
+      [isoModel toggleMuteForTab:isoTab];
+    }
+    const bool drawn = WaitFor(^{
+      for (XNSidebarTabRow* row in ViewsOfClass(sb.spaceSwipeNeighbourPage,
+                                                XNSidebarTabRow.class)) {
+        for (NSTextField* field in ViewsOfClass(row, NSTextField.class)) {
+          if (row.tab == isoTab && [field.stringValue isEqualToString:@"xn background title"]) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }, 4);
+    Check(isoTab && [isoTab.title isEqualToString:@"xn background title"] && isoTab.muted &&
+              drawn && host.liveSliding,
+          [NSString stringWithFormat:@"shared slide: mid-swipe, Iso's hidden page retitled and "
+                                     @"muted: its store has both (\"%@\", muted %d) and the "
+                                     @"neighbour page draws the title (%d)",
+                                     isoTab.title, isoTab.muted, drawn]);
+    if (isoTab) {
+      [isoModel toggleMuteForTab:isoTab];
+    }
+  }
   [sb testSwipeToRaw:-150];
   Spin(0.1);
   const CGFloat p2 = host.liveSlideProgress;

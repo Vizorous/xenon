@@ -19,6 +19,7 @@
 #import <AppKit/AppKit.h>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -33,7 +34,6 @@ extern NSString* const XNDeleteSpaceWarning;
 // backs other Spaces) one saying the profile's cookies and logins stay.
 NSString* XNDeleteSpaceWarningFor(id<XNBrowserModelProtocol> model, XNSpace* space);
 @class XNCommandBar;
-@class XNShellState;
 @class XNSidebarView;
 @class XNCustomizeSpacePanel;
 @class XNSpace;
@@ -63,19 +63,6 @@ extern const CGFloat kXNChromeInset;
 // 16pt on macOS 26/27 for this style); 16 if unavailable.
 CGFloat XNWindowCornerRadius(NSWindow* window);
 
-// How much chrome the window shows.
-typedef NS_ENUM(NSInteger, XNChromeMode) {
-  // Docked / hidden sidebar, toolbar strip, inset rounded page.
-  XNChromeModeNormal,
-  // Window fullscreen (⌃⌘F, green button): the page fills the screen edge to
-  // edge (no insets, square corners); the sidebar is hidden and peeks from
-  // the left edge; the strip slides in from the top edge on hover.
-  XNChromeModeBrowserFullscreen,
-  // Page fullscreen (HTML5 requestFullscreen, video): only the page, no
-  // Xenon chrome and no peek / reveal.
-  XNChromeModeContentFullscreen,
-};
-
 @interface XNBrowserWindowController : NSWindowController <XNBrowserCommands>
 // Standalone: creates and owns its own Xenon window.
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
@@ -89,28 +76,21 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 // page (drawn by Chromium's compositor) shows through and receives events.
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model
              attachedToWindow:(NSWindow*)window;
-// Same, for a Chromium content view that is not |window|'s contentView: a
-// Space living in its Xenon window host's one window (chromium/
-// xn_window_host.h), reading the host's |shellState|. The Xenon chrome goes
-// right above |contentView| in the window's frame view.
+// With |shared|, |window| is a Xenon window host's (chromium/xn_window_host.h):
+// its content view holds every Space's page and the chrome goes on top of
+// them inside it. This one view set is the window's shell: a Space switch
+// sets |model| to that Space's engine.
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model
                    shellState:(XNShellState*)shellState
              attachedToWindow:(NSWindow*)window
-                  contentView:(nullable NSView*)contentView;
+                       shared:(BOOL)shared;
 @property(nonatomic, readonly, getter=isAttached) BOOL attached;
-// Chromium's content view this chrome sits on (attached mode).
-@property(nonatomic, readonly, nullable) NSView* chromiumContentView;
-// One window for every Space: a hidden Space's chrome is hidden, ignores the
-// window's events and leaves the responder chain (the shown Space's chrome
-// handles them).
-@property(nonatomic) BOOL memberHidden;
 // Attached: the window backdrop covers the page area (the Space's own
 // background and glass) instead of showing the page through its hole. Set
 // while the shown page has no frame yet (launch, a new window, a page that
 // was slow to wake), so the window never shows a see-through hole.
 @property(nonatomic) BOOL pageHoleClosed;
-// The Xenon chrome view (backdrop, sidebar, strip), a sibling above the
-// member's page view. Nil before the views are built.
+// The Xenon chrome view (backdrop, sidebar, strip), above the page views.
 @property(nonatomic, readonly, nullable) NSView* chromeRootView;
 // Insets of the web contents area from the window's content edges (the
 // sidebar is part of the leading inset while docked).
@@ -123,7 +103,11 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 - (void)detach;
 // Test-only: NSWindow subclass used for new windows (nil = NSWindow).
 @property(class, nonatomic, nullable) Class windowClassForTesting;
-@property(nonatomic, readonly) id<XNBrowserModelProtocol> model;
+// The engine of the Space the views show; they draw its store and send it
+// their commands. Setting another one rebinds every view to it and closes
+// what belonged to the previous one (command bar, bubbles, find bar,
+// permission prompt, Pathfinder popup, Customize popover).
+@property(nonatomic) id<XNBrowserModelProtocol> model;
 @property(nonatomic, readonly) XNSidebarView* sidebar;
 @property(nonatomic, readonly) XNToolbarBubbleView* toolbar;
 // The page-load progress line on the strip / page seam.
@@ -185,12 +169,7 @@ typedef NS_ENUM(NSInteger, XNChromeMode) {
 @property(nonatomic, readonly, getter=isSidebarVisible) BOOL sidebarVisible;
 // YES while a hidden sidebar is slid out as an overlay (hover-to-peek).
 @property(nonatomic, readonly, getter=isSidebarPeeking) BOOL sidebarPeeking;
-// The window's shell state (docked / peek); shared by every Space's chrome
-// in a Chromium window host.
 @property(nonatomic, readonly) XNShellState* shellState;
-// Puts the chrome root above every sibling in its superview (the sidebar and
-// its shadow stay the topmost layer; members' page views share the parent).
-- (void)raiseChromeRoot;
 // The floating toggle shown next to the traffic lights while hidden.
 @property(nonatomic, readonly) NSView* floatingToggle;
 // Re-evaluates peek state from the pointer: left-edge hot zone slides the

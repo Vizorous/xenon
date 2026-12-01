@@ -220,7 +220,7 @@ void CloseTab(content::WebContents* contents) {
       xw = target;
     }
   }
-  if (xw && xw->controller()) {
+  if (xw && xw->ShellShowsThis()) {
     [xw->controller() showPathfinderSuggestion:suggestion];
   }
 }

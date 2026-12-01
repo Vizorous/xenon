@@ -3633,9 +3633,16 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 
 // Only the content of |tabs| changed (the structure did not): refresh the
 // rows that are on screen; off-screen rows are configured when scrolled in.
+- (void)setModel:(id<XNBrowserModelProtocol>)model {
+  _model = model;
+  [self reload];
+}
+
 - (void)reloadTabs:(NSArray<XNTab*>*)tabs {
   NSSet* changed = [NSSet setWithArray:tabs];
-  for (XNSidebarTabRow* row in [_list visibleTabRows]) {
+  NSMutableArray<XNSidebarTabRow*>* rows = [[_list visibleTabRows] mutableCopy];
+  [rows addObjectsFromArray:[_neighbourList visibleTabRows] ?: @[]];
+  for (XNSidebarTabRow* row in rows) {
     if ([changed containsObject:row.tab]) {
       [row updateFromTab];
     }

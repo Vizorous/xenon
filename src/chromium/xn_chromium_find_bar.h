@@ -62,7 +62,13 @@ class XenonFindBar : public FindBar, public FindBarTesting {
   int GetContentsWidth() const override;
   size_t GetAudibleAlertCount() const override;
 
+  // The window's shell now shows this Browser's Space: an open find bar is
+  // drawn again.
+  void ShellBound();
+
  private:
+  // Draws the find bar in the shell when it shows this Browser's Space.
+  void Draw(bool animate);
   void OnTextChanged(const std::u16string& text);
   void OnNext(bool forward);
   void OnClose();

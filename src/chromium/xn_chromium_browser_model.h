@@ -108,22 +108,20 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command);
 // The registry id of the Space this window's profile backs; 0 in private
 // windows (no registry, one fixed space).
 @property(nonatomic, readonly) NSInteger ownSpaceID;
-// The Space the sidebar shows: the own one, or another Space while the
-// host switches to that Space.
+// The Space this engine's store shows: the own one, or a Space whose engine
+// is not ready yet while the window's shell switches to it.
 @property(nonatomic, readonly) NSInteger displayedSpaceID;
 // The state is read and the window is there: it can be shown.
 @property(nonatomic, readonly) BOOL readyForSpaces;
 @property(nonatomic, readonly) BrowserWindowInterface* browser;
 // This window's own Space object (its live rows).
 - (XNSpace*)ownSpace;
-// Shows Space |spaceID|'s rows (another member's) in this window until the
-// host shows that Space; the own id goes back to the own Space.
+// Shows Space |spaceID|'s rows (placeholder) in this engine's store until
+// that Space's engine is ready; the own id goes back to the own Space.
 - (void)displaySpace:(NSInteger)spaceID;
 // The group shows / hid this window: it displays its own Space again.
 - (void)spaceShown;
 - (void)spaceHidden;
-// Another member's rows changed (this window may be showing them).
-- (void)groupMemberChanged;
 // Shows the empty state (no page) in the own Space; its only tab, if any,
 // stays hidden behind it.
 - (void)showEmptyState;

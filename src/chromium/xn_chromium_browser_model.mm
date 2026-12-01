@@ -2438,13 +2438,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   [self displaySpace:_ownSpaceID];
 }
 
-// Only while this window displays that Space: a full reload would cancel a
-// running slide, and a neighbour page reads the other Space's rows when a
-// slide starts anyway.
-- (void)groupMemberChanged {
-  [self emit:[self displayingForeign] ? XNSpaceEventStructure : XNSpaceEventRefresh tabs:@[]];
-}
-
 - (void)showEmptyState {
   if (!_emptyState) {
     [self enterEmptyStateClosing:nullptr];
@@ -2970,21 +2963,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   XNSpace* space = spaces[index];
   if (_ownSpaceID) {
-    // Another Space is another profile, so another Browser: this one displays
-    // the Space at once (the sidebar's slide and colour blend), the host
-    // shows its Browser as soon as it can. Back to the own Space: cancelled.
-    XNWindowHost* group = [XNWindowHost hostOfModel:self];
-    if (space.identifier == _ownSpaceID) {
-      [self displaySpace:_ownSpaceID];
-      if (group.shownSpaceID == _ownSpaceID) {
-        [group showSpace:0];
-      } else {
-        [group showSpace:_ownSpaceID];
-      }
-      return;
-    }
-    [self displaySpace:space.identifier];
-    [group showSpace:space.identifier];
+    // Another Space is another profile, so another Browser: the host binds
+    // the window's shell to it and shows its page as soon as it can.
+    [[XNWindowHost hostOfModel:self] showSpace:space.identifier];
     return;
   }
   _currentSpaceID = space.identifier;
@@ -3171,14 +3152,12 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     // A tab of another Space (command bar "open tabs"): that Space.
     if (XNChromiumBrowserModel* member = [self memberOwningTab:tab]) {
       [member selectTab:tab];
-      [self displaySpace:member.ownSpaceID];
       [[XNWindowHost hostOfModel:self] showSpace:member.ownSpaceID];
     }
     return;
   }
   if ([self displayingForeign]) {
-    [self displaySpace:_ownSpaceID];
-    [[XNWindowHost hostOfModel:self] showSpace:0];
+    [[XNWindowHost hostOfModel:self] showSpace:_ownSpaceID];
   }
   [self showTab:tab];
 }
@@ -3455,7 +3434,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     [self closeOwnTabAtIndex:(NSInteger)at];
   }
   if (loaded) {
-    [self displaySpace:spaceID];
     [group showSpace:spaceID];
   }
   [self incrementalUpdateAndNotify];

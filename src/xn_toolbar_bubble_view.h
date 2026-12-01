@@ -53,6 +53,7 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 // The capsule location field inside the strip.
 @interface XNOmniboxView : NSView
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
+@property(nonatomic) id<XNBrowserModelProtocol> model;
 - (void)reload;
 - (void)beginEditing;
 // When set, clicking the URL pill calls this instead of editing inline.
@@ -80,6 +81,8 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 
 @interface XNToolbarBubbleView : NSView
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
+// Setting another model (a Space switch) redraws everything from its store.
+@property(nonatomic) id<XNBrowserModelProtocol> model;
 @property(nonatomic, readonly) XNOmniboxView* omnibox;
 // Radius of the top corners (the web contents' radius).
 @property(nonatomic) CGFloat cornerRadius;

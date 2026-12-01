@@ -92,7 +92,8 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 
 @interface XNSidebarView : NSView
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
-@property(nonatomic, readonly) id<XNBrowserModelProtocol> model;
+// Setting another model (a Space switch) redraws the sidebar from its store.
+@property(nonatomic) id<XNBrowserModelProtocol> model;
 // The space-name header below the favorites; click collapses the pinned tabs.
 @property(nonatomic, readonly) NSView* spaceHeader;
 // Where the favorites go, directly below the traffic-lights row: the tile
@@ -126,7 +127,8 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 @property(nonatomic, copy, nullable) void (^onPointerMoved)(void);
 // Rebuilds rows from the model. Cheap enough for the mock data set.
 - (void)reload;
-// Content-only update of |tabs| (no structural change): refreshes their rows.
+// Content-only update of |tabs| (no structural change): refreshes their rows,
+// the neighbour page's of a swipe included (another Space's store).
 - (void)reloadTabs:(NSArray<XNTab*>*)tabs;
 // Called by the window controller to request a new tab (focuses omnibox).
 @property(nonatomic, copy, nullable) void (^onNewTab)(void);

@@ -1,8 +1,10 @@
 // Copyright 2026 The Lithium Authors
 // Use of this source code is governed by a BSD-style license.
 //
-// One per Chromium browser window: owns the Chromium-backed Xenon model and
-// the Xenon chrome attached to the browser's NSWindow.
+// One per Chromium browser window: owns the Chromium-backed Xenon model (the
+// Space's engine). A private window owns its Xenon chrome too; a Space's
+// Browser lives in its Xenon window host, whose one shell draws it
+// (xn_window_host.h).
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_WINDOW_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_WINDOW_H_
@@ -25,6 +27,10 @@ class BrowserWindowInterface;
 @class XNBrowserWindowController;
 @class XNChromiumBrowserModel;
 
+namespace xenon {
+class XenonFindBar;
+}
+
 namespace views {
 class View;
 }
@@ -40,12 +46,12 @@ class XenonWindow : public views::WidgetObserver {
  public:
   // |browser_view| is the BrowserView (as a views::View) hosted in |window|;
   // it is relaid out whenever the Xenon web contents area moves.
-  // |content_view|: Chromium's content view when it is not |window|'s own
-  // (a Space member living in its Xenon window host's window).
+  // |shared_member|: a Space's Browser living in its Xenon window host's
+  // |window|.
   XenonWindow(BrowserWindowInterface* browser,
               views::View* browser_view,
               NSWindow* window,
-              NSView* content_view = nil);
+              bool shared_member = false);
   XenonWindow(const XenonWindow&) = delete;
   XenonWindow& operator=(const XenonWindow&) = delete;
   ~XenonWindow() override;
@@ -56,8 +62,16 @@ class XenonWindow : public views::WidgetObserver {
   static std::vector<XenonWindow*> All();
 
   BrowserWindowInterface* browser() const { return browser_; }
-  XNBrowserWindowController* controller() const { return controller_; }
+  // The views drawing this window: its own (private) or its host's shell,
+  // which may be bound to another Space's engine (see ShellShowsThis()).
+  XNBrowserWindowController* controller() const;
   XNChromiumBrowserModel* model() const { return model_; }
+  // The shell draws this engine's Space now.
+  bool ShellShowsThis() const;
+  // The shell was just bound to this engine: what this Browser shows over
+  // its page comes back (an open find bar).
+  void ShellBound();
+  void set_find_bar(XenonFindBar* find_bar) { find_bar_ = find_bar; }
   views::View* browser_view() const { return browser_view_; }
   // Lives in its Xenon window host's window (a Space member).
   bool shared_member() const { return shared_member_; }
@@ -92,7 +106,8 @@ class XenonWindow : public views::WidgetObserver {
   raw_ptr<BrowserWindowInterface> browser_;
   raw_ptr<views::View> browser_view_;
   XNChromiumBrowserModel* __strong model_;
-  XNBrowserWindowController* __strong controller_;
+  XNBrowserWindowController* __strong controller_;  // Private windows only.
+  raw_ptr<XenonFindBar> find_bar_ = nullptr;
   base::ScopedObservation<views::Widget, views::WidgetObserver>
       widget_observation_{this};
   base::CallbackListSubscription fullscreen_subscription_;

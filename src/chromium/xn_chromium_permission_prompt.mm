@@ -146,10 +146,9 @@ class XenonPermissionPrompt : public permissions::PermissionPrompt {
   bool IsAskPrompt() const override { return true; }
 
   std::optional<gfx::Rect> GetViewBoundsInScreen() const override {
-    XenonWindow* window = shown_in_;
-    XNPermissionPromptView* view = window && window->controller()
-                                       ? window->controller().permissionPromptView
-                                       : nil;
+    XNBrowserWindowController* controller = shown_in_ ? shown_in_->controller() : nil;
+    XNPermissionPromptView* view =
+        controller.permissionPrompt == prompt_ ? controller.permissionPromptView : nil;
     if (!view || !view.window) {
       return std::nullopt;
     }
@@ -168,9 +167,11 @@ class XenonPermissionPrompt : public permissions::PermissionPrompt {
   }
 
  private:
+  // In the window's shell, only while it shows this tab's Space (a hidden
+  // Space's page gets no prompt: Chromium rebuilds it once the page shows).
   void Show() {
     XenonWindow* window = WindowFor(web_contents_);
-    if (!window || !window->controller()) {
+    if (!window || !window->ShellShowsThis()) {
       return;
     }
     shown_in_ = window;

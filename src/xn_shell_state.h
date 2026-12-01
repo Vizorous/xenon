@@ -1,11 +1,12 @@
 // Copyright 2026 The Lithium Authors
 // Use of this source code is governed by a BSD-style license.
 //
-// One Xenon window's shell state (docs/xenon-shell-plan.md): whether the
-// sidebar is docked, whether it peeks on hover, whether it is peeking now.
-// Every Space's chrome in the window reads the same instance, so switching
-// Spaces or swiping never changes it. The docked / peek choices persist in
-// their own file; each new window starts from the last saved values.
+// One Xenon window's shell state (docs/xenon-shell-plan.md), owned by its one
+// view set: the sidebar's docked / peek state, the chrome mode, the toolbar
+// reveal, the Space the views show and the swipe position. A Space switch or
+// a swipe landing rebinds the views to another Space's store and leaves
+// everything else here as it is. Only the docked / peek choices persist (in
+// their own file); each new window starts from the last saved values.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_SHELL_STATE_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_XN_SHELL_STATE_H_
@@ -14,7 +15,20 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Posted on every change. object = the state.
+// How much chrome the window shows.
+typedef NS_ENUM(NSInteger, XNChromeMode) {
+  // Docked / hidden sidebar, toolbar strip, inset rounded page.
+  XNChromeModeNormal,
+  // Window fullscreen (⌃⌘F, green button): the page fills the screen edge to
+  // edge (no insets, square corners); the sidebar is hidden and peeks from
+  // the left edge; the strip slides in from the top edge on hover.
+  XNChromeModeBrowserFullscreen,
+  // Page fullscreen (HTML5 requestFullscreen, video): only the page, no
+  // Xenon chrome and no peek / reveal.
+  XNChromeModeContentFullscreen,
+};
+
+// Posted when the docked / peek state changes. object = the state.
 extern NSNotificationName const XNShellStateDidChangeNotification;
 
 @interface XNShellState : NSObject
@@ -36,6 +50,19 @@ extern NSNotificationName const XNShellStateDidChangeNotification;
 // One change, so the views never draw the half-way state (pinning a peeking
 // sidebar open is "visible, not peeking" at once).
 - (void)setSidebarVisible:(BOOL)visible peeking:(BOOL)peeking;
+
+// Written by the views as they lay themselves out (no notification).
+@property(nonatomic) XNChromeMode chromeMode;
+// Browser fullscreen: the toolbar strip is slid in.
+@property(nonatomic) BOOL toolbarRevealed;
+// The Space the views are bound to (Chromium: its id; 0 standalone, where one
+// engine holds every Space).
+@property(nonatomic) NSInteger spaceID;
+// A Space swipe or slide in flight: the index of the Space it reveals and how
+// far it got (0...1); progress 0 at rest.
+@property(nonatomic, readonly) NSInteger swipeTarget;
+@property(nonatomic, readonly) CGFloat swipeProgress;
+- (void)setSwipeTarget:(NSInteger)target progress:(CGFloat)progress;
 
 @end
 
