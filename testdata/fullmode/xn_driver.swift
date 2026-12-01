@@ -22,6 +22,9 @@
 //   swipe X Y left|right | key COMBO (e.g. cmd+t, ctrl+cmd+right, escape) | type TEXT
 //   activate | frontmost | ax-trusted | windows | wait-window TIMEOUT_S
 //   ax-find LABEL [ROLE] | ax-value LABEL | ax-press LABEL   (LABEL "^x" = prefix match)
+//   ax-rect LABEL | ax-actions LABEL | ax-action LABEL ACTION  (custom AX actions, e.g. a sidebar row's "Mute Tab")
+//     env XN_AX_RECT="x,y,w,h" limits AX searches to elements centred there; XN_AX_PICK=lowest picks the lowest match
+//   watch KEY|click:X,Y X Y W H MS [PIXEL_THRESHOLD [SKIP_MS]]   (ScreenCaptureKit frame stream around one action)
 //   cdp-list PORT | cdp-eval PORT TARGET_ID EXPR
 //   imgdiff A.png B.png [X Y W H]   (fraction of pixels whose RGB differs by > 8)
 //   rss                             (browser process resident MB)
@@ -32,7 +35,9 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import CoreMedia
 import Foundation
+import ScreenCaptureKit
 
 // MARK: - Options
 
@@ -358,8 +363,10 @@ func parseCombo(_ s: String) -> (CGKeyCode, CGEventFlags)? {
   return (k, flags)
 }
 
+var firstPostTime: Double = 0   // wall time of the first key-down posted (watch)
 func postKey(_ code: CGKeyCode, _ flags: CGEventFlags, down: Bool) {
   if opt.dryRun { return }
+  if down && firstPostTime == 0 { firstPostTime = Date().timeIntervalSince1970 }
   guard let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
                         virtualKey: code, keyDown: down)
   else { die(9, "cannot create key event") }
@@ -425,6 +432,10 @@ func axAttr(_ e: AXUIElement, _ a: String) -> AnyObject? {
 // the app menu) share labels with the in-window ones and sit on the primary
 // display, which made every such lookup fail with "outside the test display".
 func axFind(_ label: String, role: String?, within: CGRect? = nil) -> AXUIElement? {
+  // XN_AX_PICK=lowest returns the matching element lowest on screen instead of the
+  // first in breadth-first order (a toolbar tab and a control share a label).
+  let lowest = ProcessInfo.processInfo.environment["XN_AX_PICK"] == "lowest"
+  var best: (AXUIElement, CGFloat)? = nil
   let app = AXUIElementCreateApplication(opt.pid)
   var queue: [AXUIElement] = [app]
   var seen = 0
@@ -441,11 +452,34 @@ func axFind(_ label: String, role: String?, within: CGRect? = nil) -> AXUIElemen
     let hit = label.hasPrefix("^") ? texts.contains { $0.hasPrefix(String(label.dropFirst())) }
                                    : texts.contains(label)
     if hit && (role == nil || r == role) {
-      if let w = within { if let c = axCenter(e), inside(c, w) { return e } } else { return e }
+      if let w = within {
+        if let c = axCenter(e), inside(c, w) {
+          if !lowest { return e }
+          if best == nil || c.y > best!.1 { best = (e, c.y) }
+        }
+      } else { return e }
     }
     if let kids = axAttr(e, kAXChildrenAttribute) as? [AXUIElement] { queue.append(contentsOf: kids) }
   }
-  return nil
+  return best?.0
+}
+
+// XN_AX_RECT="x,y,w,h" (points) narrows a search to elements centred in that
+// rect, e.g. the sidebar: a page's web area carries the same title as its row.
+func axRegion() -> CGRect {
+  var region = testDisplay().bounds
+  if let r = ProcessInfo.processInfo.environment["XN_AX_RECT"] {
+    let v = r.split(separator: ",").compactMap { Double($0) }
+    if v.count == 4 { region = region.intersection(CGRect(x: v[0], y: v[1], width: v[2], height: v[3])) }
+  }
+  return region
+}
+
+func axFrame(_ e: AXUIElement) -> CGRect? {
+  guard let c = axCenter(e), let sv = axAttr(e, kAXSizeAttribute) else { return nil }
+  var s = CGSize.zero
+  AXValueGetValue(sv as! AXValue, .cgSize, &s)
+  return CGRect(x: c.x - s.width / 2, y: c.y - s.height / 2, width: s.width, height: s.height)
 }
 
 func axCenter(_ e: AXUIElement) -> CGPoint? {
@@ -531,6 +565,97 @@ func imgDiff(_ a: String, _ b: String, crop: CGRect?) -> Double {
   return Double(diff) / Double(max(1, wa * ha))
 }
 
+// MARK: - Frame watch (ScreenCaptureKit)
+
+// Sends KEY, and meanwhile streams the Testing Display region at up to 60 fps.
+// A single screencapture takes 100-300 ms to start, longer than the 250 ms
+// animations being checked; the stream sees the frames in between.
+final class FrameSink: NSObject, SCStreamOutput {
+  var frames: [(t: Double, px: [UInt8])] = []
+  let lock = NSLock()
+  func stream(_ s: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
+    guard type == .screen, let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+    // Skip idle / blank status frames.
+    if let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+       let st = arr.first?[.status] as? Int, st != SCFrameStatus.complete.rawValue { return }
+    CVPixelBufferLockBaseAddress(pb, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+    guard let base = CVPixelBufferGetBaseAddress(pb) else { return }
+    let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), bpr = CVPixelBufferGetBytesPerRow(pb)
+    var px = [UInt8](repeating: 0, count: w * h * 4)
+    for y in 0..<h { memcpy(&px[y * w * 4], base + y * bpr, w * 4) }
+    lock.lock(); frames.append((Date().timeIntervalSince1970, px)); lock.unlock()
+  }
+}
+
+func watchKey(_ combo: String, region r: CGRect, ms: Double, pixelThreshold: Int, skipMs: Double) {
+  let d = testDisplay()
+  let abs = CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height)
+  guard d.bounds.contains(abs) else { die(4, "watch region \(fmt(abs)) is outside the test display") }
+  // The action: a key combo, or "click:X,Y" for a left click.
+  func act() {
+    if combo.hasPrefix("click:") {
+      let v = combo.dropFirst(6).split(separator: ",").compactMap { Double($0) }
+      guard v.count == 2 else { die(2, "watch click:X,Y") }
+      click(CGPoint(x: v[0], y: v[1]), d: d, kind: "left")
+    } else { key(combo) }
+  }
+  if opt.dryRun { act(); print("dry watch"); exit(0) }
+  let sem = DispatchSemaphore(value: 0)
+  var content: SCShareableContent?
+  SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { c, _ in content = c; sem.signal() }
+  _ = sem.wait(timeout: .now() + 10)
+  guard let sd = content?.displays.first(where: { $0.displayID == d.id }) else { die(9, "ScreenCaptureKit: display not found (screen recording permission?)") }
+  let cfg = SCStreamConfiguration()
+  cfg.sourceRect = CGRect(x: abs.minX - d.bounds.minX, y: abs.minY - d.bounds.minY, width: abs.width, height: abs.height)
+  cfg.width = Int(abs.width); cfg.height = Int(abs.height)
+  cfg.pixelFormat = kCVPixelFormatType_32BGRA
+  cfg.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+  cfg.showsCursor = false
+  let stream = SCStream(filter: SCContentFilter(display: sd, excludingWindows: []), configuration: cfg, delegate: nil)
+  let sink = FrameSink()
+  do { try stream.addStreamOutput(sink, type: .screen, sampleHandlerQueue: DispatchQueue(label: "xn.watch")) }
+  catch { die(9, "stream output: \(error)") }
+  stream.startCapture { e in if let e = e { FileHandle.standardError.write("startCapture: \(e)\n".data(using: .utf8)!) }; sem.signal() }
+  _ = sem.wait(timeout: .now() + 10)
+  Thread.sleep(forTimeInterval: 0.4)   // baseline frame
+  var tKey = Date().timeIntervalSince1970
+  act()
+  if firstPostTime > 0 { tKey = firstPostTime }
+  Thread.sleep(forTimeInterval: ms / 1000)
+  stream.stopCapture { _ in sem.signal() }
+  _ = sem.wait(timeout: .now() + 5)
+  sink.lock.lock(); let fr = sink.frames; sink.lock.unlock()
+  guard fr.count >= 2 else { die(9, "only \(fr.count) frames captured") }
+  func diff(_ a: [UInt8], _ b: [UInt8]) -> Double {
+    if a.count != b.count { return 1 }
+    var n = 0
+    for i in stride(from: 0, to: a.count, by: 4) {
+      let m = max(Swift.abs(Int(a[i]) - Int(b[i])), Swift.abs(Int(a[i + 1]) - Int(b[i + 1])), Swift.abs(Int(a[i + 2]) - Int(b[i + 2])))
+      if m > pixelThreshold { n += 1 }
+    }
+    return Double(n) / Double(a.count / 4)
+  }
+  // Baseline = last frame before the key; final = last frame.
+  let before = fr.last(where: { $0.t <= tKey }) ?? fr[0]
+  let last = fr[fr.count - 1]
+  let total = diff(before.px, last.px)
+  var mid = 0, firstChange = -1.0, lastChange = -1.0, firstVisible = -1.0
+  for f in fr where f.t > tKey && firstVisible < 0 {
+    if diff(before.px, f.px) > 0.002 { firstVisible = (f.t - tKey) * 1000 }
+  }
+  for f in fr where f.t > tKey + skipMs / 1000 {
+    let a = diff(before.px, f.px), b = diff(f.px, last.px)
+    if total > 0, a > 0.1 * total, b > 0.1 * total {
+      mid += 1
+      if firstChange < 0 { firstChange = (f.t - tKey) * 1000 }
+      lastChange = (f.t - tKey) * 1000
+    }
+  }
+  print(String(format: "frames=%d total=%.4f intermediate=%d first_ms=%.0f last_ms=%.0f visible_ms=%.0f", fr.count, total, mid, firstChange, lastChange, firstVisible))
+  exit(0)
+}
+
 // MARK: - Self check (dry run): gate and clamp logic, no events
 
 func selfcheck() {
@@ -599,6 +724,10 @@ case "swipe":
 case "key":
   guard opt.args.count > 1 else { die(2, "key COMBO") }
   key(opt.args[1])
+case "watch":
+  guard opt.args.count > 6 else { die(2, "watch KEY|click:X,Y X Y W H MS [PIXEL_THRESHOLD [SKIP_MS]]") }
+  watchKey(opt.args[1], region: CGRect(x: num(2), y: num(3), width: num(4), height: num(5)), ms: num(6),
+           pixelThreshold: opt.args.count > 7 ? Int(num(7)) : 2, skipMs: opt.args.count > 8 ? num(8) : 0)
 case "type":
   guard opt.args.count > 1 else { die(2, "type TEXT") }
   typeText(opt.args[1])
@@ -675,17 +804,38 @@ case "wait-window":
     usleep(5_000)
   }
   die(8, "no window within \(limit) s")
-case "ax-find", "ax-press", "ax-value":
+case "ax-find", "ax-press", "ax-value", "ax-rect", "ax-actions", "ax-action":
   guard opt.args.count > 1 else { die(2, "\(cmd) LABEL") }
   if opt.dryRun { let d = testDisplay(); print(fmt(CGPoint(x: d.bounds.midX, y: d.bounds.midY)).replacingOccurrences(of: ",", with: " ")); exit(0) }
   if !AXIsProcessTrusted() { die(6, "accessibility access not granted to this terminal") }
-  guard let e = axFind(opt.args[1], role: opt.args.count > 2 ? opt.args[2] : nil,
-                       within: testDisplay().bounds) else {
+  // ax-find / ax-value / ax-press / ax-rect LABEL [ROLE]; ax-action's 2nd arg is the action.
+  let wantRole: String? = (cmd == "ax-action" || cmd == "ax-actions") ? nil : (opt.args.count > 2 ? opt.args[2] : nil)
+  guard let e = axFind(opt.args[1], role: wantRole, within: axRegion()) else {
     die(5, "no AX element \"\(opt.args[1])\"")
   }
   if cmd == "ax-press" {
     requireRealInputAllowed(); logLine("ax-press", opt.args[1])
     AXUIElementPerformAction(e, kAXPressAction as CFString)
+  } else if cmd == "ax-actions" {
+    // Custom actions come as "Name:Mute Tab\nTarget:0x0\nSelector:(null)"; print the names.
+    var names: CFArray?
+    AXUIElementCopyActionNames(e, &names)
+    for n in (names as? [String]) ?? [] {
+      print(n.hasPrefix("Name:") ? String(n.dropFirst(5).prefix { $0 != "\n" }) : n)
+    }
+  } else if cmd == "ax-action" {
+    guard opt.args.count > 2 else { die(2, "ax-action LABEL ACTION") }
+    requireRealInputAllowed(); logLine("ax-action", "\(opt.args[1]) \(opt.args[2])")
+    var names: CFArray?
+    AXUIElementCopyActionNames(e, &names)
+    guard let full = ((names as? [String]) ?? []).first(where: { $0.hasPrefix("Name:\(opt.args[2])\n") || $0 == opt.args[2] }) else {
+      die(5, "element has no action \"\(opt.args[2])\"")
+    }
+    AXUIElementPerformAction(e, full as CFString)
+  } else if cmd == "ax-rect" {
+    guard let r = axFrame(e) else { die(5, "element has no frame") }
+    if !inside(CGPoint(x: r.midX, y: r.midY), testDisplay().bounds) { die(4, "element is outside the test display") }
+    print(String(format: "%.0f %.0f %.0f %.0f", r.minX, r.minY, r.width, r.height))
   } else if cmd == "ax-value" {
     print((axAttr(e, kAXValueAttribute) as? String) ?? (axAttr(e, kAXValueAttribute).map { "\($0)" } ?? ""))
   } else {

@@ -132,6 +132,7 @@ constexpr CGFloat kPromptInset = 18;
     once.action = @selector(allowOnceClicked:);
     block.action = @selector(blockClicked:);
     close.action = @selector(closeClicked:);
+    self.accessibilityElement = YES;  // a plain NSView is otherwise skipped by AX
     self.accessibilityRole = NSAccessibilityGroupRole;
     self.accessibilityLabel =
         [NSString stringWithFormat:@"Permission request: %@", prompt.title];

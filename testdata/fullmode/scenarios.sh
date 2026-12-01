@@ -112,16 +112,45 @@ quit_app() { # Cmd+Q, then wait for the process to end
   [ -n "${DRY:-}" ] && return 0
   local i
   for i in $(seq 1 100); do kill -0 "$APP_PID" 2>/dev/null || return 0; sleep 0.2; done
+  say "windows at the hang: $(drv windows | tr '\n\t' '; ')"
+  shot quit-hang >/dev/null
   kill -TERM "$APP_PID" 2>/dev/null; sleep 2; kill -9 "$APP_PID" 2>/dev/null
   fail "browser did not quit within 20 s"
 }
 
+# Sidebar column of the test window (points): rows share their title with the
+# page's web area, so row lookups search only here.
+SIDEBAR_RECT="$WIN_X,$WIN_Y,260,$WIN_H"
+click_row() { # title-prefix [left|right|double]: a sidebar row
+  local xy
+  xy=$(XN_AX_RECT="$SIDEBAR_RECT" drv ax-find "$1") || fail "no sidebar row \"$1\""
+  # shellcheck disable=SC2086
+  drv click $xy "${2:-left}" || fail "click on row \"$1\" refused"
+}
 # Click the element with this accessibility label (prefix match with "^").
 click_ax() { # label [left|right|double]
   local xy
   xy=$(drv ax-find "$1") || fail "no element \"$1\""
   # shellcheck disable=SC2086
   drv click $xy "${2:-left}" || fail "click on \"$1\" refused"
+}
+click_menuitem() { # label: an item of the open popup / context menu
+  local xy
+  xy=$(drv ax-find "$1" AXMenuItem) || fail "no menu item \"$1\""
+  # shellcheck disable=SC2086
+  drv click $xy || fail "click on menu item \"$1\" refused"
+}
+click_lowest() { # label: the matching control lowest on screen (not the toolbar tab of the same name)
+  local xy
+  xy=$(XN_AX_PICK=lowest drv ax-find "$1") || fail "no element \"$1\""
+  # shellcheck disable=SC2086
+  drv click $xy || fail "click on \"$1\" refused"
+}
+expect_menuitem() { # label [timeout s]
+  [ -n "${DRY:-}" ] && { say "[dry] expect menu item \"$1\""; return 0; }
+  local i
+  for i in $(seq 1 $(( ${2:-5} * 5 ))); do drv ax-find "$1" AXMenuItem >/dev/null 2>&1 && return 0; sleep 0.2; done
+  fail "menu item \"$1\" did not appear"
 }
 expect_ax() { # label [timeout s]
   [ -n "${DRY:-}" ] && { say "[dry] expect element \"$1\""; return 0; }
@@ -137,6 +166,15 @@ expect_no_ax() {
 goto_url() { # Cmd+L, type, Enter
   drv key cmd+l; drv type "$1"; drv key return
 }
+
+# watch KEY|click:X,Y X Y W H MS -> "frames=N total=T intermediate=K ...": a ScreenCaptureKit
+# stream of the region around the action (one screencapture is slower than the animations).
+watch_frames() { drv watch "$@"; }
+intermediate_of() { sed -n 's/.*intermediate=\([0-9]*\).*/\1/p'; }
+
+# Cmd+T opens the command bar in new-tab mode; Cmd+L would switch it to
+# current-tab mode and navigate the active tab instead, so type straight away.
+newtab_url() { drv key cmd+t; drv type "$1"; drv key return; }
 
 cdp_urls() { drv cdp-list "$CDP_PORT" | python3 -c '
 import json,sys
@@ -193,6 +231,21 @@ rss_by_type() { # per process type MB of this profile, for the log when a memory
     t = "browser"; if (match($0, /--type=[a-z-]+/)) t = substr($0, RSTART + 7, RLENGTH - 7)
     s[t] += $1 } END { for (t in s) printf "%s=%dMB ", t, s[t] / 1024; print "" }'
 }
+# Physical footprint (dirty + compressed, what Activity Monitor calls Memory) per
+# process of this profile. RSS double-counts the shared framework / dylib pages
+# every process maps (1.6 GB summed RSS vs 0.74 GB footprint in a component build).
+footprints() { # lines "type MB"
+  local p t
+  for p in $(pgrep -f -- "--user-data-dir=$PROF"); do
+    t=$(ps -o command= -p "$p" 2>/dev/null | grep -o -- '--type=[a-z-]*' | sed 's/--type=//')
+    [ -z "$t" ] && t=browser
+    ps -o command= -p "$p" 2>/dev/null | grep -q -- '--extension-process' && t=extension
+    echo "$t $(footprint -p "$p" 2>/dev/null | sed -n 's/.*phys_footprint: \([0-9.]*\) \([KMG]\)B.*/\1 \2/p' |
+      awk '{m=$1; if ($2=="K") m/=1024; if ($2=="G") m*=1024; printf "%d", m}')"
+  done
+}
+footprint_total_mb() { footprints | awk '{s+=$2} END {print s+0}'; }
+footprint_by_type() { footprints | awk '{s[$1]+=$2} END {for (t in s) printf "%s=%dMB ", t, s[t]; print ""}'; }
 median() { python3 -c 'import sys,statistics; print(int(statistics.median(map(float,sys.argv[1:]))))' "$@"; }
 crash_count() { ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -ci 'xenon' || true; }
 
@@ -211,7 +264,7 @@ sc_day_launch() { # first launch: window on the Testing Display, cold startup
 sc_day_restore() { # open three tabs, quit, relaunch: tabs come back
   launch restore
   goto_url "${BASE}xn-red.html"; wait_url xn-red.html >/dev/null
-  for p in xn-blue.html fm-find.html; do drv key cmd+t; goto_url "$BASE$p"; wait_url "$p" >/dev/null; done
+  for p in xn-blue.html fm-find.html; do newtab_url "$BASE$p"; wait_url "$p" >/dev/null; done
   sleep 2   # Xenon State save delay
   quit_app
   launch restore
@@ -230,11 +283,17 @@ sc_day_search() { # omnibox search: query goes to the default engine (network is
 
 sc_day_tabs() { # Cmd+T latency and Enter -> committed latency, 5 tabs
   launch tabs
-  local vis=() com=() i t0
+  local vis=() com=() i t0 out v
   for i in 1 2 3 4 5; do
-    t0=$(now_ms); drv key cmd+t
-    expect_ax "^Search or enter" 3   # command bar field (placeholder)
-    vis+=($(( $(now_ms) - t0 )))
+    # Visible = first frame of the browsing area that differs after the Cmd+T key-down
+    # (ScreenCaptureKit stream; polling AX or screencapture adds 200+ ms of its own).
+    out=$(watch_frames cmd+t $((WIN_X + 270)) $((WIN_Y + 50)) $((WIN_W - 290)) $((WIN_H - 100)) 800) ||
+      fail "frame watch failed"
+    v=$(echo "$out" | sed -n 's/.*visible_ms=\(-\?[0-9]*\).*/\1/p')
+    say "cmd+t #$i: $out"
+    [ -n "${DRY:-}" ] && v=0
+    [ "${v:-0}" -ge 0 ] || fail "the command bar never showed ($out)"
+    vis+=("$v")
     drv type "${BASE}fm-find.html?tab=$i"; t0=$(now_ms); drv key return
     wait_url "tab=$i" 10 >/dev/null; com+=($(( $(now_ms) - t0 )))
   done
@@ -247,9 +306,9 @@ sc_day_tabs() { # Cmd+T latency and Enter -> committed latency, 5 tabs
 sc_day_pin() { # right-click a sidebar row -> Pin Tab; pinned survives restart
   launch pin
   goto_url "${BASE}xn-blue.html"; wait_url xn-blue.html >/dev/null
-  click_ax "^xn-blue" right            # sidebar row by title
-  expect_ax "Pin Tab" 3                # context menu item (the menu-bar one is ignored)
-  click_ax "Pin Tab"
+  click_row "^xn-blue" right            # sidebar row by title
+  expect_menuitem "Pin Tab" 3          # context menu item (a toolbar button may share the label)
+  click_menuitem "Pin Tab"
   sleep 2
   state 'any(t.get("pinned") and "xn-blue" in t.get("url","") for t in s.get("tabs", []))'
   quit_app
@@ -332,6 +391,9 @@ sc_day_fullscreen_video() { # double-click a playing video -> page fullscreen; E
   sleep 1.5; shot fullscreen
   drv key escape
   expect_eval fm-video.html 'String(!!document.fullscreenElement)' false
+  # The window leaves native fullscreen with an animation; AppKit ignores a close
+  # (so Cmd+Q hangs) while it runs. Let it settle before quitting.
+  sleep 3; drv windows
   quit_app
 }
 
@@ -389,7 +451,7 @@ sc_set_links_rule() { # Links: rule for fm-route -> profile "Work"; a click rout
   drv key cmd+,; click_ax "Links"
   click_ax "Enable Pathfinder"                # UNVERIFIED: may already be on
   click_ax "Add rule"; drv type "fm-route"; drv key return
-  click_ax "^Profile for"; click_ax "^Work"
+  click_ax "^Profile for"; click_menuitem "Work"
   drv key cmd+w
   goto_url "${BASE}fm-links.html"; wait_url fm-links.html >/dev/null
   drv click "$PAGE_X" "$((WIN_Y + 140))"   # link to fm-route.html
@@ -401,31 +463,47 @@ sc_set_links_rule() { # Links: rule for fm-route -> profile "Work"; a click rout
   quit_app
 }
 
+# The sidebar row is one AX element: its Mute / Pause buttons are exposed as
+# custom actions ("Mute Tab", "Pause Media"), not as labelled children.
+row_actions() { XN_AX_RECT="$SIDEBAR_RECT" drv ax-actions "$1"; }
+expect_row_action() { # row-label action [timeout s]
+  [ -n "${DRY:-}" ] && { say "[dry] expect action \"$2\" on row \"$1\""; return 0; }
+  local i; for i in $(seq 1 $(( ${3:-5} * 5 ))); do
+    row_actions "$1" 2>/dev/null | grep -qxF -- "$2" && return 0; sleep 0.2; done
+  fail "row \"$1\" has no action \"$2\""
+}
+row_action() { XN_AX_RECT="$SIDEBAR_RECT" drv ax-action "$1" "$2" || fail "row \"$1\" action \"$2\" failed"; }
+
 sc_feat_media() { # audio tab: Mute Tab / Pause Media icons on the row and their effect
   launch media --autoplay-policy=no-user-gesture-required
   goto_url "${BASE}xn-audio.html"; wait_url xn-audio.html >/dev/null
   page_eval xn-audio.html '(document.getElementById("a").play(), 1)' >/dev/null  # no autoplay attribute
-  expect_ax "Mute Tab" 10
-  expect_ax "Pause Media"
-  click_ax "Mute Tab";   expect_ax "Unmute Tab"
-  click_ax "Pause Media"; expect_ax "Play Media"
-  click_ax "Play Media"; expect_ax "Pause Media"
+  expect_row_action "^playing" "Mute Tab" 10
+  expect_row_action "^playing" "Pause Media"
+  # Mute: a real click on the speaker icon (second from the right, after the close x).
+  if [ -z "${DRY:-}" ]; then
+    local x y w h
+    read -r x y w h < <(XN_AX_RECT="$SIDEBAR_RECT" drv ax-rect "^playing") || fail "no row"
+    drv click $(( x + w - 36 )) $(( y + h / 2 ))
+  fi
+  expect_row_action "^playing" "Unmute Tab"
+  [ -z "${DRY:-}" ] && { XN_AX_RECT="$SIDEBAR_RECT" drv ax-value "^playing" | grep -q muted || fail "row value does not say muted"; }
+  row_action "^playing" "Pause Media"; expect_row_action "^playing" "Play Media"
+  row_action "^playing" "Play Media"; expect_row_action "^playing" "Pause Media"
   quit_app
 }
 
-sc_feat_pin_animation() { # frames during pin: mid frame differs from both ends (I7)
+sc_feat_pin_animation() { # frames during pin: some in-between frame differs from both ends (I7)
   launch pinanim
   goto_url "${BASE}xn-red.html"; wait_url xn-red.html >/dev/null
-  drv key cmd+t; goto_url "${BASE}xn-blue.html"; wait_url xn-blue.html >/dev/null
-  local a m b
-  a=$(shot pin-before)
-  click_ax "^xn-blue" right; expect_ax "Pin Tab" 3; click_ax "Pin Tab"
-  sleep 0.12; m=$(shot pin-mid); sleep 1; b=$(shot pin-after)
-  if [ -z "${DRY:-}" ]; then
-    local d1 d2; d1=$(diff_shots "$a" "$m" 80 60 260 700); d2=$(diff_shots "$m" "$b" 80 60 260 700)
-    python3 -c "import sys; sys.exit(0 if min($d1,$d2) >= $PIN_ANIM_MIN_MID_DIFF else 1)" ||
-      fail "no mid-animation frame (diffs $d1 $d2)"
-  fi
+  newtab_url "${BASE}xn-blue.html"; wait_url xn-blue.html >/dev/null
+  click_row "^xn-blue" right; expect_menuitem "Pin Tab" 3
+  local xy; xy=$(drv ax-find "Pin Tab" AXMenuItem) || fail "no Pin Tab item"
+  shot pin-menu >/dev/null
+  local out; out=$(watch_frames "click:${xy// /,}" "$WIN_X" "$WIN_Y" 260 700 1500 2 200) || fail "frame watch failed"
+  say "pin frames: $out"
+  [ -n "${DRY:-}" ] || [ "$(echo "$out" | intermediate_of)" -ge "$PIN_ANIM_MIN_MID_FRAMES" ] ||
+    fail "no mid-animation frame while pinning ($out)"
   quit_app
 }
 
@@ -438,12 +516,16 @@ sc_feat_background_fade() { # patterned <-> plain Space switch fades (I4)
   drv key ctrl+1; sleep 1
   click_ax "Customize Space"; expect_ax "^Pattern: Dots" 3; click_ax "^Pattern: Dots"
   drv key escape; sleep 1
-  local a m b
-  a=$(shot fade-start); drv key ctrl+2; sleep 0.15; m=$(shot fade-mid); sleep 1; b=$(shot fade-end)
+  # The empty lower part of the sidebar shows only the Space background.
+  local out; out=$(watch_frames ctrl+2 $((WIN_X + 10)) $((WIN_Y + 330)) 240 $((WIN_H - 420)) 1000 1) ||
+    fail "frame watch failed"
+  say "fade frames: $out"
   if [ -z "${DRY:-}" ]; then
-    local d1 d2; d1=$(diff_shots "$a" "$m" 0 0 400 800); d2=$(diff_shots "$m" "$b" 0 0 400 800)
-    python3 -c "import sys; sys.exit(0 if min($d1,$d2) >= $FADE_MIN_MID_DIFF else 1)" ||
-      fail "background cut instead of fading (diffs $d1 $d2)"
+    local total; total=$(echo "$out" | sed -n 's/.*total=\([0-9.]*\).*/\1/p')
+    python3 -c "import sys; sys.exit(0 if $total > 0.001 else 1)" ||
+      fail "Space switch changed nothing measurable in the background ($out)"
+    [ "$(echo "$out" | intermediate_of)" -ge "$FADE_MIN_MID_FRAMES" ] ||
+      fail "background cut instead of fading ($out)"
   fi
   quit_app
 }
@@ -470,8 +552,8 @@ sc_feat_glass_behind() { # sidebar glass ignores the window behind it (I8)
 sc_vis_light_dark() { # app appearance through Settings > Appearance, not the system
   launch appearance
   drv key cmd+,; click_ax "Appearance"
-  click_ax "^Appearance"; click_ax "Dark"; sleep 1; shot dark   # popup items UNVERIFIED
-  click_ax "^Appearance"; click_ax "Light"; sleep 1; shot light
+  click_lowest "Appearance"; click_menuitem "Dark"; sleep 1; shot dark
+  click_lowest "Appearance"; click_menuitem "Light"; sleep 1; shot light
   drv key cmd+w
   quit_app
 }
@@ -510,9 +592,11 @@ sc_perf_memory() { # RSS with 1, 3 and 6 Spaces, one local tab each
     done
     sleep 5
     if [ -z "${DRY:-}" ]; then
-      say "$n Space(s) by process type: $(rss_by_type)"   # before the limits: a miss stops the scenario
+      say "$n Space(s) RSS by process type: $(rss_by_type)"   # before the limits: a miss stops the scenario
+      say "$n Space(s) footprint by process type: $(footprint_by_type)"
+      metric "mem_rss_total_$n" "$(rss_total_mb)" MB          # information only (shared pages counted per process)
       metric "mem_browser_$n" "$(drv rss)" MB "MEM_BROWSER_$n"
-      metric "mem_total_$n" "$(rss_total_mb)" MB "MEM_TOTAL_$n"
+      metric "mem_total_$n" "$(footprint_total_mb)" MB "MEM_TOTAL_$n"   # physical footprint
     fi
   done
   quit_app
@@ -520,16 +604,27 @@ sc_perf_memory() { # RSS with 1, 3 and 6 Spaces, one local tab each
 
 sc_perf_space_frames() { # frame intervals during Space switches (needs --xenon-perf-log)
   launch frames --xenon-perf-log="$RUN/perf-frames.log"
-  drv key ctrl+cmd+n; expect_ax "Space name"; drv type "F"; drv key return; sleep 1
+  drv key ctrl+cmd+n; expect_ax "Space name"; drv type "F"; drv key return; sleep 1.5
+  # Creating the Space is logged as a switch too (it builds a WebContents: one ~400 ms
+  # frame); only the switches after this mark are the interactive Space switches.
+  local mark; mark=$(python3 -c 'import time; print(time.time())')
   local i; for i in 1 2 3 4 5; do drv key ctrl+cmd+left; sleep 0.8; drv key ctrl+cmd+right; sleep 0.8; done
   quit_app
   [ -n "${DRY:-}" ] && return 0
   [ -s "$RUN/perf-frames.log" ] || skip "app has no --xenon-perf-log yet (follow-up, see docs/xenon-test-suite.md)"
-  read -r p95 mx dropped < <(python3 - "$RUN/perf-frames.log" <<'PY'
+  read -r create_ms < <(python3 - "$RUN/perf-frames.log" "$mark" <<'PY'
+import sys, json
+ev = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+c = [e["ms"] for e in ev if e.get("event") == "space_switch_frame" and e["t"] < float(sys.argv[2])]
+print(max(c) if c else 0)
+PY
+)
+  metric space_create_worst_frame "$create_ms" ms   # information only
+  read -r p95 mx dropped < <(python3 - "$RUN/perf-frames.log" "$mark" <<'PY'
 import sys
 import json
-v = sorted(json.loads(l)["ms"] for l in open(sys.argv[1])
-           if l.strip() and json.loads(l).get("event") == "space_switch_frame")
+v = sorted(e["ms"] for e in (json.loads(l) for l in open(sys.argv[1]) if l.strip())
+           if e.get("event") == "space_switch_frame" and e["t"] >= float(sys.argv[2]))
 p95 = v[int(0.95 * (len(v) - 1))]
 print(p95, v[-1], 100.0 * sum(1 for x in v if x > 17.5) / len(v))
 PY
@@ -549,7 +644,7 @@ sc_soak() { # open, navigate, close, switch in a loop for SOAK_MIN minutes
   end=$(( $(date +%s) + minutes * 60 ))
   local next=$(date +%s)
   while :; do
-    drv key cmd+t; goto_url "${BASE}fm-find.html?soak=$m"; sleep 1
+    newtab_url "${BASE}fm-find.html?soak=$m"; sleep 1
     goto_url "${BASE}xn-blue.html"; sleep 1
     drv key cmd+w; drv key ctrl+cmd+right; sleep 0.5; drv key ctrl+cmd+left; sleep 0.5
     if [ "$(date +%s)" -ge "$next" ] && [ -z "${DRY:-}" ]; then

@@ -7960,6 +7960,10 @@ void TestPermissionPrompt(void) {
             view.lineLabels.count == 2 &&
             [view.lineLabels[0].stringValue isEqualToString:@"Use your camera"],
         @"permission: origin title and one line per permission");
+  // The group must be an AX element, or an AX client (full-mode driver, VoiceOver
+  // rotor) never sees the "Permission request" label.
+  Check(view.isAccessibilityElement && [view.accessibilityLabel hasPrefix:@"Permission request"],
+        @"permission: prompt is an accessibility element labelled Permission request");
   Check(view.allowOnceButton != nil &&
             [view.allowOnceButton.title isEqualToString:@"Allow this time"] &&
             [view.blockButton.title isEqualToString:@"Never allow"],

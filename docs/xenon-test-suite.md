@@ -252,18 +252,18 @@ window visible 2614 ms median, new tab visible 20 ms, browser RSS 345 MB with on
 | Startup cold, window visible (median of 3) | 3500 ms | 1500 ms | `open` -> first window of the pid on the display |
 | Startup warm, window visible | 3200 ms | 1200 ms | same, existing profile |
 | Startup -> first local page loaded | 6000 ms | 2500 ms | CDP |
-| Cmd+T -> command bar focused (median) | 120 ms | 60 ms | key event -> AX element present (includes AX polling, about 20 ms) |
+| Cmd+T -> command bar focused (median) | 120 ms | 60 ms | key-down -> first changed frame of the browsing area (ScreenCaptureKit stream, `xn_driver watch`); AX polling and `screencapture` add 200+ ms of their own |
 | Enter -> page committed (median) | 1200 ms | 500 ms | CDP url |
 | Space switch frame interval p95 | 25 ms | 17 ms | `--xenon-perf-log` (to add) |
 | Space switch worst frame | 50 ms | 34 ms | same |
 | Space switch dropped frames (> 17.5 ms) | 10 % | 5 % | same |
 | Browser RSS, 1 / 3 / 6 Spaces | 450 / 650 / 950 MB | 300 / 450 / 700 MB | `proc_pidinfo` |
-| All processes RSS, 1 / 3 / 6 Spaces | 1200 / 2000 / 3200 MB | 900 / 1500 / 2400 MB | `ps` over the user-data-dir |
+| All processes physical footprint, 1 / 3 / 6 Spaces | 1200 / 2000 / 3200 MB | 900 / 1500 / 2400 MB | `footprint -p` over the user-data-dir (summed RSS double-counts shared dylib pages: 1.6 GB RSS = 0.74 GB footprint; the bundled uBlock Origin process alone is about 340 MB) |
 | Soak 30 min: browser RSS growth after 5 min warm-up | <= 15 % and <= 120 MB | same | one sample per minute |
 | Soak: RSS slope after warm-up | <= 3 MB/min | same | least squares |
 | Soak: extra windows / renderers / new crash reports | 0 / 2 / 0 | same | CGWindowList, `ps`, DiagnosticReports |
 | Glass behind window diff (I8) | <= 0.2 % px | same | `imgdiff` sidebar region |
-| Background fade mid frame (I4) / pin animation mid frame (I7) | >= 5 % / >= 1 % px from both ends | same | `imgdiff` |
+| Background fade (I4) / pin animation (I7): in-between frames | >= 2 / >= 2 frames at 60 fps that differ from both ends | same | `xn_driver watch` (ScreenCaptureKit; one `screencapture` starts slower than the 250 ms animation) |
 
 A threshold changes only with a line in `docs/xenon-decisions.md` saying why.
 
