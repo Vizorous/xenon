@@ -7287,6 +7287,16 @@ void RunOnscreen() {
                                                                   : NSAppearanceNameDarkAqua];
     [alert layout];
     form.nameField.stringValue = @"Research";
+    {
+      // Regression: Return in the name field once hit an unimplemented action.
+      BOOL ok = YES;
+      @try {
+        [form.nameField sendAction:form.nameField.action to:form.nameField.target];
+      } @catch (NSException*) {
+        ok = NO;
+      }
+      Check(ok, [NSString stringWithFormat:@"new space: Return in name field is safe (%@)", mode]);
+    }
     NSRect fr = alert.window.frame;
     [alert.window setFrameOrigin:NSMakePoint(vis.origin.x + 20, vis.origin.y + 20)];
     [alert.window orderBack:nil];

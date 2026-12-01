@@ -323,6 +323,15 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
   return _focused;
 }
 
+// An action sent to a target that does not implement it (Return in a field
+// whose target lost its handler) is an unrecognized-selector crash; drop it.
+- (BOOL)sendAction:(SEL)action to:(id)target {
+  if (action && target && ![target respondsToSelector:action]) {
+    return NO;
+  }
+  return [super sendAction:action to:target];
+}
+
 - (BOOL)becomeFirstResponder {
   BOOL ok = [super becomeFirstResponder];
   if (ok) {
@@ -507,8 +516,6 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
         initWithFrame:NSMakeRect(0, 0, kNameWidth, kHeight)];
     _nameField.placeholderString = placeholder;
     _nameField.accessibilityLabel = @"Space name";
-  _nameField.target = self;
-  _nameField.action = @selector(dismissRequested:);
     _emojiButton = [[XNEmojiPickerButton alloc]
         initWithFrame:NSMakeRect(kNameWidth + kGap, 0, kEmojiWidth, kHeight)];
     _emojiButton.emoji = defaultEmoji;
@@ -951,6 +958,8 @@ constexpr NSInteger kMaxPoints = 3;
       initWithFrame:NSMakeRect(kPanelPad, y, contentWidth - 52, 28)];
   _nameField.stringValue = space.name;
   _nameField.accessibilityLabel = @"Space name";
+  _nameField.target = self;
+  _nameField.action = @selector(dismissRequested:);
   _emojiButton = [[XNEmojiPickerButton alloc]
       initWithFrame:NSMakeRect(kPanelPad + contentWidth - 44, y, 44, 28)];
   _emojiButton.emoji = space.emoji;

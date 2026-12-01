@@ -1091,6 +1091,23 @@ void TestNewSpaceForm(void) {
             [form.resolvedEmoji isEqual:@"🚀"],
         @"new space: untouched form gives placeholder and default emoji");
 
+  // Regression (full-mode crash): Return in the name field sent an action the
+  // form did not implement -> unrecognized selector. Whatever the field's
+  // target/action is, sending it must be safe, and it must resolve.
+  {
+    BOOL ok = YES;
+    @try {
+      [form.nameField sendAction:form.nameField.action to:form.nameField.target];
+      [form.nameField sendAction:NSSelectorFromString(@"xnNoSuchAction:") to:form];
+    } @catch (NSException*) {
+      ok = NO;
+    }
+    Check(ok && (!form.nameField.action ||
+                 !form.nameField.target ||
+                 [form.nameField.target respondsToSelector:form.nameField.action]),
+          @"new space: Return in the name field is safe (no dangling action)");
+  }
+
   // Emoji picker: a grid popover; selecting sets the emoji.
   NSArray<NSString*>* choices = [XNEmojiPickerButton emojiChoices];
   Check(choices.count >= 24 && form.emojiButton.pickerButtons.count == choices.count,
@@ -4185,6 +4202,14 @@ void TestCustomizeDismiss(void) {
   Check(c.customizePanel == nil && [space.name isEqualToString:@"Outside"] &&
             [space.emoji isEqualToString:@"🧪"] && fabs(space.glassLevel - 0.3) < 0.01,
         @"outside click closes and commits name, emoji and live look");
+  // Return in the name field closes the popover (field action is wired).
+  [c customizeCurrentSpace];
+  panel = c.customizePanel;
+  Check(panel.nameField.target != nil && panel.nameField.action != NULL &&
+            [panel.nameField.target respondsToSelector:panel.nameField.action],
+        @"customize: name field Return action is wired to a real handler");
+  [panel.nameField sendAction:panel.nameField.action to:panel.nameField.target];
+  Check(c.customizePanel == nil, @"customize: Return in name field closes the popover");
   // Esc.
   [c customizeCurrentSpace];
   panel = c.customizePanel;
