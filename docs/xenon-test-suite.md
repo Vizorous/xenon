@@ -161,6 +161,13 @@ input, assertions on state (CDP, `Xenon State`, AX) and screenshots, quit with C
 (kill only on hang). Results: PASS, FAIL, SKIP (missing hook), TIMEOUT, ABORTED (run
 timeout); PLANNED in the dry run.
 
+Harness notes (first real run, 2026-12-01): Chromium's "Warn before quitting" is on by
+default, so a tapped Cmd+Q only shows "Hold Cmd+Q to Quit"; the scenarios seed
+`Local State` with `browser.confirm_to_quit=false`. AX lookups ignore the main menu bar and
+only match elements whose centre is on the Testing Display (menu-bar items share labels with
+in-window ones). Preflight reports foreign windows over the Testing Display (e.g. a
+"quit unexpectedly" dialog); the owner dismisses them.
+
 ### 3.5 Dry run
 
 `testdata/run_fullmode.sh --dry-run` sends no input and launches no app. It checks the

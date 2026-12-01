@@ -420,20 +420,29 @@ func axAttr(_ e: AXUIElement, _ a: String) -> AnyObject? {
   return AXUIElementCopyAttributeValue(e, a as CFString, &v) == .success ? v : nil
 }
 
-func axFind(_ label: String, role: String?) -> AXUIElement? {
+// With `within`, only elements whose centre is inside that rect match, and the
+// main menu bar is not searched: its items ("Pin Tab" in Tab, "Settings..." in
+// the app menu) share labels with the in-window ones and sit on the primary
+// display, which made every such lookup fail with "outside the test display".
+func axFind(_ label: String, role: String?, within: CGRect? = nil) -> AXUIElement? {
   let app = AXUIElementCreateApplication(opt.pid)
   var queue: [AXUIElement] = [app]
   var seen = 0
   while !queue.isEmpty && seen < 20000 {
     let e = queue.removeFirst()
     seen += 1
-    let texts = [kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute, kAXHelpAttribute]
-      .compactMap { axAttr(e, $0) as? String }
     let r = axAttr(e, kAXRoleAttribute) as? String
+    if within != nil && r == kAXMenuBarRole as String { continue }
+    // The placeholder is what a still-empty field shows ("Search or enter address").
+    let texts = [kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute, kAXHelpAttribute,
+                 kAXPlaceholderValueAttribute]
+      .compactMap { axAttr(e, $0) as? String }
     // "^Prefix" matches the start of a label (e.g. "^Pin or Unpin Tab shortcut").
     let hit = label.hasPrefix("^") ? texts.contains { $0.hasPrefix(String(label.dropFirst())) }
                                    : texts.contains(label)
-    if hit && (role == nil || r == role) { return e }
+    if hit && (role == nil || r == role) {
+      if let w = within { if let c = axCenter(e), inside(c, w) { return e } } else { return e }
+    }
     if let kids = axAttr(e, kAXChildrenAttribute) as? [AXUIElement] { queue.append(contentsOf: kids) }
   }
   return nil
@@ -635,6 +644,24 @@ case "windows":
     let c = CGPoint(x: r.midX, y: r.midY)
     print("\(w[kCGWindowNumber as String] ?? 0)\t\(fmt(r))\t\(inside(c, d.bounds) ? "on-test-display" : "OFF-TEST-DISPLAY")")
   }
+case "blockers":
+  // Foreign windows above normal level that cover part of the Testing Display
+  // (crash dialogs, alerts, other apps' panels). They swallow clicks; reported,
+  // never touched. Exit 0 and no output = clear.
+  let d = testDisplay()
+  let skip: Set<String> = ["Window Server", "Dock", "Control Center", "SystemUIServer",
+                           "Notification Center", "WindowManager", "Spotlight"]
+  let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+  var found = 0
+  for w in list {
+    let layer = w[kCGWindowLayer as String] as? Int ?? 0
+    let owner = w[kCGWindowOwnerName as String] as? String ?? "?"
+    guard layer > 0, !skip.contains(owner), let b = w[kCGWindowBounds as String] as? NSDictionary,
+          let r = CGRect(dictionaryRepresentation: b), r.width > 40, r.height > 40,
+          r.intersects(d.bounds) else { continue }
+    print("\(owner) layer \(layer) at \(fmt(r))"); found += 1
+  }
+  exit(found == 0 ? 0 : 1)
 case "wait-window":
   let d = testDisplay(); let limit = num(1); let t0 = Date()
   while Date().timeIntervalSince(t0) < limit {
@@ -650,7 +677,8 @@ case "ax-find", "ax-press", "ax-value":
   guard opt.args.count > 1 else { die(2, "\(cmd) LABEL") }
   if opt.dryRun { let d = testDisplay(); print(fmt(CGPoint(x: d.bounds.midX, y: d.bounds.midY)).replacingOccurrences(of: ",", with: " ")); exit(0) }
   if !AXIsProcessTrusted() { die(6, "accessibility access not granted to this terminal") }
-  guard let e = axFind(opt.args[1], role: opt.args.count > 2 ? opt.args[2] : nil) else {
+  guard let e = axFind(opt.args[1], role: opt.args.count > 2 ? opt.args[2] : nil,
+                       within: testDisplay().bounds) else {
     die(5, "no AX element \"\(opt.args[1])\"")
   }
   if cmd == "ax-press" {

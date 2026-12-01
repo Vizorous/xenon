@@ -218,6 +218,16 @@ print("DISP_X=%d DISP_Y=%d DISP_W=%d DISP_H=%d DISP_SCALE=%d" % (d["x"], d["y"],
   fi
 fi
 export DISP_X DISP_Y DISP_W DISP_H DISP_SCALE
+# Foreign windows (e.g. a leftover "Xenon quit unexpectedly" dialog) on the Testing Display swallow
+# clicks. Reported up front; the owner dismisses them, the runner never touches them.
+if [ -n "${DISP_W:-}" ]; then
+  BLOCKERS=$("$DRIVER" --display "$DISPLAY_NAME" blockers 2>/dev/null)
+  if [ -n "$BLOCKERS" ]; then
+    while IFS= read -r l; do check FAIL "foreign window over the Testing Display (owner must dismiss it): $l"; done <<< "$BLOCKERS"
+  else
+    check ok "no foreign dialogs over the Testing Display"
+  fi
+fi
 
 # macOS privacy permissions of the terminal that runs this (granted by the owner, never by us).
 if [ "$("$DRIVER" ax-trusted 2>/dev/null)" = yes ]; then check ok "Accessibility granted (CGEvent, AX)"

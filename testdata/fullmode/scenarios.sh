@@ -63,6 +63,9 @@ SIDEBAR_X=$((WIN_X + 120)); PAGE_X=$((WIN_X + WIN_W / 2 + 120)); PAGE_Y=$((WIN_Y
 seed_profile() { # dir: downloads and saves stay in the throwaway folder
   local d="$1"
   mkdir -p "$d/Default" "$TMPROOT/downloads"
+  # Chromium's "Warn before quitting" is on by default: a tap of Cmd+Q only shows
+  # "Hold Cmd+Q to Quit". The scenarios tap, so switch the warning off.
+  [ -f "$d/Local State" ] || echo '{"browser":{"confirm_to_quit":false}}' > "$d/Local State"
   [ -f "$d/Default/Preferences" ] && return
   cat > "$d/Default/Preferences" <<EOF
 {"download":{"default_directory":"$TMPROOT/downloads","prompt_for_download":false,
@@ -185,6 +188,11 @@ rss_total_mb() { # every process of this profile
   ps -axo rss=,command= | grep -F -- "--user-data-dir=$PROF" | grep -v grep |
     awk '{s+=$1} END {print int(s/1024)}'
 }
+rss_by_type() { # per process type MB of this profile, for the log when a memory limit is missed
+  ps -axo rss=,command= | grep -F -- "--user-data-dir=$PROF" | grep -v grep | awk '{
+    t = "browser"; if (match($0, /--type=[a-z-]+/)) t = substr($0, RSTART + 7, RLENGTH - 7)
+    s[t] += $1 } END { for (t in s) printf "%s=%dMB ", t, s[t] / 1024; print "" }'
+}
 median() { python3 -c 'import sys,statistics; print(int(statistics.median(map(float,sys.argv[1:]))))' "$@"; }
 crash_count() { ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -ci 'xenon' || true; }
 
@@ -225,7 +233,7 @@ sc_day_tabs() { # Cmd+T latency and Enter -> committed latency, 5 tabs
   local vis=() com=() i t0
   for i in 1 2 3 4 5; do
     t0=$(now_ms); drv key cmd+t
-    expect_ax "^Search or enter" 3   # command bar field, UNVERIFIED label
+    expect_ax "^Search or enter" 3   # command bar field (placeholder)
     vis+=($(( $(now_ms) - t0 )))
     drv type "${BASE}fm-find.html?tab=$i"; t0=$(now_ms); drv key return
     wait_url "tab=$i" 10 >/dev/null; com+=($(( $(now_ms) - t0 )))
@@ -239,7 +247,8 @@ sc_day_tabs() { # Cmd+T latency and Enter -> committed latency, 5 tabs
 sc_day_pin() { # right-click a sidebar row -> Pin Tab; pinned survives restart
   launch pin
   goto_url "${BASE}xn-blue.html"; wait_url xn-blue.html >/dev/null
-  click_ax "^xn-blue" right            # sidebar row by title, UNVERIFIED
+  click_ax "^xn-blue" right            # sidebar row by title
+  expect_ax "Pin Tab" 3                # context menu item (the menu-bar one is ignored)
   click_ax "Pin Tab"
   sleep 2
   state 'any(t.get("pinned") and "xn-blue" in t.get("url","") for t in s.get("tabs", []))'
@@ -282,7 +291,7 @@ sc_day_permission() { # notification permission prompt: Allow
   launch permission
   goto_url "${BASE}fm-perm.html"; wait_url fm-perm.html >/dev/null
   drv click "$PAGE_X" "$((WIN_Y + 140))"   # "Ask" button
-  expect_ax "Permission request"
+  expect_ax "^Permission request"
   click_ax "Allow"
   expect_eval fm-perm.html 'document.title' 'perm-granted'
   quit_app
@@ -354,7 +363,7 @@ sc_day_crash_recovery() { # kill -9, relaunch, tabs back
 sc_set_entry_points() { # Cmd+, ; 3-dot "More options" > Settings ; one window each time
   launch entry
   drv key cmd+,; expect_ax "General"; drv key cmd+w
-  click_ax "More options"; click_ax "Settings…"; expect_ax "General"
+  click_ax "More"        # Helium names the 3-dot app menu button "More"; expect_ax "^Settings" 3; click_ax "^Settings"; expect_ax "General"
   if [ -z "${DRY:-}" ] && [ "$(drv windows | wc -l | tr -d ' ')" -gt 2 ]; then
     fail "more than one Settings window"
   fi
@@ -395,6 +404,7 @@ sc_set_links_rule() { # Links: rule for fm-route -> profile "Work"; a click rout
 sc_feat_media() { # audio tab: Mute Tab / Pause Media icons on the row and their effect
   launch media --autoplay-policy=no-user-gesture-required
   goto_url "${BASE}xn-audio.html"; wait_url xn-audio.html >/dev/null
+  page_eval xn-audio.html '(document.getElementById("a").play(), 1)' >/dev/null  # no autoplay attribute
   expect_ax "Mute Tab" 10
   expect_ax "Pause Media"
   click_ax "Mute Tab";   expect_ax "Unmute Tab"
@@ -409,7 +419,7 @@ sc_feat_pin_animation() { # frames during pin: mid frame differs from both ends 
   drv key cmd+t; goto_url "${BASE}xn-blue.html"; wait_url xn-blue.html >/dev/null
   local a m b
   a=$(shot pin-before)
-  click_ax "^xn-blue" right; click_ax "Pin Tab"
+  click_ax "^xn-blue" right; expect_ax "Pin Tab" 3; click_ax "Pin Tab"
   sleep 0.12; m=$(shot pin-mid); sleep 1; b=$(shot pin-after)
   if [ -z "${DRY:-}" ]; then
     local d1 d2; d1=$(diff_shots "$a" "$m" 80 60 260 700); d2=$(diff_shots "$m" "$b" 80 60 260 700)
@@ -422,9 +432,12 @@ sc_feat_pin_animation() { # frames during pin: mid frame differs from both ends 
 sc_feat_background_fade() { # patterned <-> plain Space switch fades (I4)
   launch fade
   drv key ctrl+cmd+n; expect_ax "Space name"; drv type "Plain"; drv key return; sleep 1
-  click_ax "Customize Space"; click_ax "Pattern"; click_ax "None"   # UNVERIFIED menu item
-  drv key escape
+  # Plain gets no pattern; Home gets Dots (the panel's buttons read "Pattern: <name>").
+  click_ax "Customize Space"; expect_ax "^Pattern: None" 3; click_ax "^Pattern: None"
+  drv key escape; sleep 0.5
   drv key ctrl+1; sleep 1
+  click_ax "Customize Space"; expect_ax "^Pattern: Dots" 3; click_ax "^Pattern: Dots"
+  drv key escape; sleep 1
   local a m b
   a=$(shot fade-start); drv key ctrl+2; sleep 0.15; m=$(shot fade-mid); sleep 1; b=$(shot fade-end)
   if [ -z "${DRY:-}" ]; then
@@ -497,6 +510,7 @@ sc_perf_memory() { # RSS with 1, 3 and 6 Spaces, one local tab each
     done
     sleep 5
     if [ -z "${DRY:-}" ]; then
+      say "$n Space(s) by process type: $(rss_by_type)"   # before the limits: a miss stops the scenario
       metric "mem_browser_$n" "$(drv rss)" MB "MEM_BROWSER_$n"
       metric "mem_total_$n" "$(rss_total_mb)" MB "MEM_TOTAL_$n"
     fi
@@ -579,7 +593,7 @@ day-shortcut-rebind|day|Settings > Shortcuts: record Ctrl+Opt+P for Pin, use it
 day-fullscreen-video|day|double-click video: page fullscreen, Escape exits
 day-quit-relaunch|day|Space and tabs survive Cmd+Q, warm startup time
 day-crash-recovery|stability|kill -9, relaunch, tabs restored
-set-entry-points|settings|Cmd+, and More options > Settings open one Settings window
+set-entry-points|settings|Cmd+, and the app menu button > Settings open one Settings window
 set-profiles|settings|Profiles pane: add and remove a profile
 set-links-rule|settings|Links rule routes a clicked link to another profile
 feat-media|tabs|Mute / Pause icons on an audio tab and their effect (I5)
