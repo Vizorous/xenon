@@ -387,8 +387,11 @@ func typeText(_ text: String) {
     var u = Array(String(ch).utf16)
     for down in [true, false] {
       if opt.dryRun { continue }
-      guard let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
+      // Private source and explicit empty flags: on macOS 26 the HID state
+      // kept Cmd from a previous combo (Cmd+L), so typed "h" became Cmd+H.
+      guard let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState),
                             virtualKey: 0, keyDown: down) else { die(9, "key event") }
+      e.flags = []
       e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: &u)
       e.post(tap: .cghidEventTap)
       pause(ms: down ? jitter(35, 80) : jitter(40, 140))
