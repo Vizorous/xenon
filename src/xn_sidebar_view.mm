@@ -163,6 +163,11 @@ CATransform3D MediaScale(CGFloat scale, CGFloat size) {
 @interface XNFocusRingView : NSView
 @property(nonatomic) CGFloat radius;
 @end
+static NSUInteger gAccessibilityValueChanges = 0;
+NSUInteger XNSidebarAccessibilityValueChangeCount(void) {
+  return gAccessibilityValueChanges;
+}
+
 @implementation XNFocusRingView
 - (NSView*)hitTest:(NSPoint)point {
   return nil;
@@ -459,6 +464,7 @@ static BOOL XNHasFocusRing(NSView* host) {
   NSPoint _dragStart;
   BOOL _dragArmed;
   BOOL _spinning;
+  NSString* _postedValue;  // Last AX value clients were told about.
 }
 
 - (instancetype)initWithTab:(XNTab*)tab active:(BOOL)active {
@@ -555,6 +561,7 @@ static BOOL XNHasFocusRing(NSView* host) {
       }
     };
     self.active = active;
+    _postedValue = [self accessibilityValue];  // Construction announces nothing.
   }
   return self;
 }
@@ -721,6 +728,7 @@ static BOOL XNHasFocusRing(NSView* host) {
   _active = active;
   [self setSelectedImmediately:active];
   [self refreshState];
+  _postedValue = [self accessibilityValue];  // A different tab: no change to announce.
 }
 
 // The globe placeholder is cached per appearance: pick the other one.
@@ -737,6 +745,20 @@ static BOOL XNHasFocusRing(NSView* host) {
   ShowFavicon(_favicon, _tab);
   [_media updateForTab:_tab animated:self.window != nil];
   [self refreshState];
+  [self postAccessibilityValueChangeIfNeeded];
+}
+
+// Muted / playing / pinned / selected live in the AX value; clients (VoiceOver,
+// the full-mode driver) cache it until told it changed.
+// The tab model is mutated before the row hears of it, so the row remembers the
+// value it last reported instead of diffing against a live read.
+- (void)postAccessibilityValueChangeIfNeeded {
+  NSString* value = [self accessibilityValue];
+  if (_postedValue && ![_postedValue isEqualToString:value]) {
+    ++gAccessibilityValueChanges;
+    NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
+  }
+  _postedValue = value;
 }
 
 - (void)setActive:(BOOL)active {
@@ -745,6 +767,7 @@ static BOOL XNHasFocusRing(NSView* host) {
   }
   _active = active;
   [self refreshState];
+  [self postAccessibilityValueChangeIfNeeded];
 }
 
 - (void)setGhost:(BOOL)ghost {
@@ -872,6 +895,7 @@ static BOOL XNHasFocusRing(NSView* host) {
   XNTabMediaControlsView* _media;
   NSPoint _dragStart;
   BOOL _dragArmed;
+  NSString* _postedValue;  // Last AX value clients were told about.
 }
 
 - (NSMenu*)menuForEvent:(NSEvent*)event {
@@ -930,7 +954,24 @@ static BOOL XNHasFocusRing(NSView* host) {
 }
 
 - (id)accessibilityValue {
-  return self.selected ? @"selected" : @"";
+  NSMutableArray* state = [NSMutableArray array];
+  if (self.selected) [state addObject:@"selected"];
+  if (_tab.muted) {
+    [state addObject:@"muted"];
+  } else if (_tab.audible) {
+    [state addObject:@"playing audio"];
+  }
+  return [state componentsJoinedByString:@", "];
+}
+
+// Same contract as the rows: clients cache the value until told it changed.
+- (void)postAccessibilityValueChangeIfNeeded {
+  NSString* value = [self accessibilityValue];
+  if (_postedValue && ![_postedValue isEqualToString:value]) {
+    ++gAccessibilityValueChanges;
+    NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
+  }
+  _postedValue = value;
 }
 
 - (NSArray*)accessibilityChildren {
@@ -959,6 +1000,7 @@ static BOOL XNHasFocusRing(NSView* host) {
                        ? nil
                        : (selected ? XNTheme.pinnedTileFill
                                    : XNTheme.pinnedTileRestFill);
+  [self postAccessibilityValueChangeIfNeeded];
 }
 
 - (void)updateFromTab:(XNTab*)tab {
@@ -966,6 +1008,7 @@ static BOOL XNHasFocusRing(NSView* host) {
   XNSetToolTipIfChanged(self, tab.title);
   ShowFavicon(_icon, tab);
   [_media updateForTab:tab animated:self.window != nil];
+  [self postAccessibilityValueChangeIfNeeded];
 }
 
 - (instancetype)initWithTab:(XNTab*)tab selected:(BOOL)selected {
@@ -986,6 +1029,7 @@ static BOOL XNHasFocusRing(NSView* host) {
                          ? nil
                          : (selected ? XNTheme.pinnedTileFill
                                      : XNTheme.pinnedTileRestFill);
+    _postedValue = [self accessibilityValue];  // Construction announces nothing.
     // Height fixed; the width comes from the row (equal shares of the full
     // box width), never narrower than square.
     XNActivate(@[

@@ -11007,6 +11007,14 @@ void TestMediaControls(void) {
   Set(fav, YES, NO, XNMediaPlaybackStatePlaying);
   fm = [c.sidebar mediaControlsForFavorite:fav];
   NSView* tile = fm.superview;
+  Check([[tile accessibilityValue] containsString:@"playing audio"],
+        @"a11y: an audible favorite tile reads as playing audio");
+  const NSUInteger tilePosts = XNSidebarAccessibilityValueChangeCount();
+  Set(fav, YES, YES, XNMediaPlaybackStatePlaying);
+  Check([[tile accessibilityValue] containsString:@"muted"] &&
+            XNSidebarAccessibilityValueChangeCount() > tilePosts,
+        @"a11y: muting a favorite tile reads muted and posts a value change");
+  Set(fav, YES, NO, XNMediaPlaybackStatePlaying);
   NSRect tileR = RectInWindow(tile);
   NSRect fMute = RectInWindow(fm.muteButton);
   NSRect fPlay = RectInWindow(fm.playPauseButton);

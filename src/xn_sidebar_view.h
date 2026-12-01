@@ -21,6 +21,8 @@ NS_ASSUME_NONNULL_BEGIN
 // Per-row tile counts of |n| favorites in a box |width| wide.
 NSArray<NSNumber*>* XNFavoriteRowCountsForTesting(NSUInteger n, CGFloat width);
 extern const CGFloat kXNSidebarWidth;  // 248
+// Test hook: how many AX value-changed notifications rows / tiles have posted.
+extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 
 // A tab's media buttons: play / pause (when media plays or was paused from
 // it) and mute (when the tab played sound recently; shows the muted state).

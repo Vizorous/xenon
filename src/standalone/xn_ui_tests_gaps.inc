@@ -70,9 +70,24 @@ void TestGapsAccessibility(void) {
   Check([[otherRow accessibilityValue] containsString:@"playing audio"] &&
             ![[otherRow accessibilityValue] containsString:@"selected"],
         @"a11y: an audible row reads as playing audio");
-  other.muted = YES;
+  // Mute through the model (the path the mute icon takes): the value must read
+  // muted and clients must be told it changed (the AX value is cached otherwise).
+  const NSUInteger axPosts = XNSidebarAccessibilityValueChangeCount();
+  [model toggleMuteForTab:other];
+  Layout(c.window);
+  otherRow = RowForTab(c, other);
   Check([[otherRow accessibilityValue] containsString:@"muted"],
         @"a11y: a muted row reads as muted");
+  Check(XNSidebarAccessibilityValueChangeCount() > axPosts,
+        @"a11y: muting a row posts an AX value-changed notification");
+  const NSUInteger axPosts2 = XNSidebarAccessibilityValueChangeCount();
+  [model toggleMuteForTab:other];
+  Layout(c.window);
+  Check(![[otherRow accessibilityValue] containsString:@"muted"] &&
+            XNSidebarAccessibilityValueChangeCount() > axPosts2,
+        @"a11y: unmuting a row posts an AX value-changed notification");
+  [model toggleMuteForTab:other];
+  Layout(c.window);
   NSMutableArray* names = [NSMutableArray array];
   for (NSAccessibilityCustomAction* a in otherRow.accessibilityCustomActions) [names addObject:a.name];
   Check([names containsObject:@"Unmute Tab"], @"a11y: a muted row offers Unmute Tab");
