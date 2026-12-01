@@ -264,7 +264,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   __weak XNShortcutsPane* weakSelf = self;
   // Renaming or reordering Spaces renames the "Go to <Space>" rows.
   _modelObserver = [NSNotificationCenter.defaultCenter
-      addObserverForName:XNBrowserModelDidChangeNotification
+      addObserverForName:XNSpaceStoreDidChangeNotification
                   object:model
                    queue:nil
               usingBlock:^(NSNotification*) {
@@ -277,7 +277,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   id<XNBrowserModelProtocol> model = self.model;
   if (!model) return nil;
   NSMutableArray* names = [NSMutableArray array];
-  for (XNSpace* space in model.spaces) [names addObject:space.name ?: @""];
+  for (XNSpace* space in model.store.spaces) [names addObject:space.name ?: @""];
   return names;
 }
 

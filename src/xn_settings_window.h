@@ -73,7 +73,7 @@ extern NSNotificationName const XNSettingsDidResetNotification;
 // The Pathfinder section (the Links pane's content): a "shared by all profiles"
 // note, a glass card with the switches and a glass card with the rules table.
 // The rule editor's profile picker lists |model|'s profiles (name, colour,
-// emoji) and follows XNBrowserModelDidChangeNotification (add, rename,
+// emoji) and follows XNSpaceStoreDidChangeNotification (add, rename,
 // remove); a model without the profiles API (or nil) falls back to the
 // store's own provider.
 @interface XNPathfinderSettingsView : NSView

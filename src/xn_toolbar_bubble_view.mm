@@ -717,7 +717,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 }
 
 - (void)reload {
-  XNTab* tab = _model.activeTab;
+  XNTab* tab = _model.store.activeTab;
   BOOL ntp = !tab || tab.isNewTabPage;
   NSString* host = @"";
   NSString* rest = @"";
@@ -801,7 +801,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 }
 
 - (void)securityClicked:(id)sender {
-  XNTab* tab = _model.activeTab;
+  XNTab* tab = _model.store.activeTab;
   if (!tab || tab.isNewTabPage) {
     return;
   }
@@ -822,7 +822,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     return;
   }
   _editing = YES;
-  XNTab* tab = _model.activeTab;
+  XNTab* tab = _model.store.activeTab;
   _urlBeforeEditing = (tab && !tab.isNewTabPage) ? tab.url : @"";
   _editor.stringValue = _urlBeforeEditing;
   _editor.hidden = NO;
@@ -1079,11 +1079,11 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
     [center addObserver:self
                selector:@selector(extensionsDidChange:)
-                   name:XNBrowserModelExtensionsDidChangeNotification
+                   name:XNSpaceStoreExtensionsDidChangeNotification
                  object:model];
     [center addObserver:self
                selector:@selector(downloadsDidChange:)
-                   name:XNBrowserModelDownloadsDidChangeNotification
+                   name:XNSpaceStoreDownloadsDidChangeNotification
                  object:model];
     self.cornerRadius = 12;
     [self reload];
@@ -1137,7 +1137,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 }
 
 - (void)reload {
-  XNTab* tab = _model.activeTab;
+  XNTab* tab = _model.store.activeTab;
   _back.enabled = tab.canGoBack;
   _forward.enabled = tab.canGoForward;
   BOOL loading = tab.loading;
@@ -1182,7 +1182,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 }
 
 - (void)reloadOrStop:(id)sender {
-  if (_model.activeTab.loading) {
+  if (_model.store.activeTab.loading) {
     [_model stopLoading];
   } else {
     [_model reload];
@@ -1232,7 +1232,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 #pragma mark Page info (mock)
 
 - (void)showMockPageInfoFrom:(NSView*)anchor {
-  XNTab* tab = _model.activeTab;
+  XNTab* tab = _model.store.activeTab;
   NSString* host = [NSURL URLWithString:tab.url].host ?: tab.url;
   BOOL secure = tab.securityState == XNSecurityStateSecure;
   NSTextField* title =
@@ -1257,7 +1257,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 // every action is listed in the puzzle menu.
 - (NSArray<XNExtensionAction*>*)toolbarExtensions {
   NSMutableArray* shown = [NSMutableArray array];
-  for (XNExtensionAction* a in _model.extensionActions) {
+  for (XNExtensionAction* a in _model.store.extensionActions) {
     if (a.pinned && shown.count < kXNMaxToolbarExtensions) {
       [shown addObject:a];
     }
@@ -1273,7 +1273,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 
 - (NSArray*)extensionSignature {
   NSMutableArray* sig = [NSMutableArray array];
-  for (XNExtensionAction* a in _model.extensionActions) {
+  for (XNExtensionAction* a in _model.store.extensionActions) {
     [sig addObject:@[
       a.identifier ?: @"", a.name ?: @"", @(a.pinned), @(a.disabled),
       a.badgeText ?: NSNull.null, a.badgeTextColor ?: NSNull.null,
@@ -1359,7 +1359,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 }
 
 - (XNExtensionAction*)actionWithIdentifier:(NSString*)identifier {
-  for (XNExtensionAction* a in _model.extensionActions) {
+  for (XNExtensionAction* a in _model.store.extensionActions) {
     if ([a.identifier isEqualToString:identifier]) {
       return a;
     }
@@ -1388,7 +1388,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
               XNTheme.primaryText);
   NSTextField* site = XNLabel(
       [NSString stringWithFormat:@"Can read and change data on %@",
-                                 [NSURL URLWithString:_model.activeTab.url].host
+                                 [NSURL URLWithString:_model.store.activeTab.url].host
                                      ?: @"this site"],
       [XNTheme fontOfSize:11 weight:NSFontWeightRegular], XNTheme.secondaryText);
   NSTextField* allowLabel =
@@ -1414,7 +1414,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
       XNLabel(@"Extensions", [XNTheme fontOfSize:13 weight:NSFontWeightSemibold],
               XNTheme.primaryText);
   NSMutableArray<NSView*>* rows = [NSMutableArray arrayWithObject:header];
-  NSArray<XNExtensionAction*>* actions = _model.extensionActions;
+  NSArray<XNExtensionAction*>* actions = _model.store.extensionActions;
   if (actions.count == 0) {
     [rows addObject:XNLabel(@"No extensions installed",
                             [XNTheme fontOfSize:12 weight:NSFontWeightRegular],
@@ -1505,7 +1505,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 }
 
 - (void)share:(id)sender {
-  NSURL* url = [NSURL URLWithString:_model.activeTab.url];
+  NSURL* url = [NSURL URLWithString:_model.store.activeTab.url];
   if (!url) {
     return;
   }
@@ -1526,7 +1526,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 }
 
 - (void)reloadDownloads {
-  NSArray<XNDownloadItem*>* items = _model.downloads;
+  NSArray<XNDownloadItem*>* items = _model.store.downloads;
   int64_t received = 0, total = 0;
   BOOL running = NO, unknown = NO;
   for (XNDownloadItem* item in items) {
@@ -1660,7 +1660,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
       XNLabel(@"Downloads", [XNTheme fontOfSize:13 weight:NSFontWeightSemibold],
               XNTheme.primaryText);
   NSMutableArray<NSView*>* rows = [NSMutableArray arrayWithObject:header];
-  NSArray<XNDownloadItem*>* items = _model.downloads;
+  NSArray<XNDownloadItem*>* items = _model.store.downloads;
   if (items.count == 0) {
     [rows addObject:XNLabel(@"No downloads yet",
                             [XNTheme fontOfSize:12 weight:NSFontWeightRegular],
@@ -1694,7 +1694,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 }
 
 - (XNDownloadItem*)downloadWithIdentifier:(NSString*)identifier {
-  for (XNDownloadItem* item in _model.downloads) {
+  for (XNDownloadItem* item in _model.store.downloads) {
     if ([item.identifier isEqualToString:identifier]) {
       return item;
     }

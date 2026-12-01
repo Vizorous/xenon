@@ -627,17 +627,17 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     [NSNotificationCenter.defaultCenter
         addObserver:self
            selector:@selector(modelDidChange:)
-               name:XNBrowserModelDidChangeNotification
+               name:XNSpaceStoreDidChangeNotification
              object:model];
     [NSNotificationCenter.defaultCenter
         addObserver:self
            selector:@selector(modelTabsDidChange:)
-               name:XNBrowserModelTabsDidChangeNotification
+               name:XNSpaceStoreTabsDidChangeNotification
              object:model];
     [NSNotificationCenter.defaultCenter
         addObserver:self
            selector:@selector(modelLoadProgressChanged:)
-               name:XNBrowserModelLoadProgressDidChangeNotification
+               name:XNSpaceStoreLoadProgressDidChangeNotification
              object:model];
     [self installSettingsObservation];
     [self reload];
@@ -676,17 +676,17 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     [NSNotificationCenter.defaultCenter
         addObserver:self
            selector:@selector(modelDidChange:)
-               name:XNBrowserModelDidChangeNotification
+               name:XNSpaceStoreDidChangeNotification
              object:model];
     [NSNotificationCenter.defaultCenter
         addObserver:self
            selector:@selector(modelTabsDidChange:)
-               name:XNBrowserModelTabsDidChangeNotification
+               name:XNSpaceStoreTabsDidChangeNotification
              object:model];
     [NSNotificationCenter.defaultCenter
         addObserver:self
            selector:@selector(modelLoadProgressChanged:)
-               name:XNBrowserModelLoadProgressDidChangeNotification
+               name:XNSpaceStoreLoadProgressDidChangeNotification
              object:model];
     [self installSettingsObservation];
     [self reload];
@@ -1319,14 +1319,14 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 // The loading bar takes the first colour of a Space (nil: default accent).
 - (NSColor*)loadingBarColorOfSpaceAtIndex:(NSInteger)index {
-  if (self.privateWindow || index < 0 || index >= (NSInteger)_model.spaces.count) {
+  if (self.privateWindow || index < 0 || index >= (NSInteger)_model.store.spaces.count) {
     return nil;
   }
-  return XNCleanBackgroundPoints(_model.spaces[index].backgroundPoints).firstObject;
+  return XNCleanBackgroundPoints(_model.store.spaces[index].backgroundPoints).firstObject;
 }
 
 - (void)updateLoadingBarColor {
-  XNSpace* space = _model.currentSpace;
+  XNSpace* space = _model.store.currentSpace;
   _loadingBar.barColor = (space && !self.privateWindow)
       ? XNCleanBackgroundPoints(space.backgroundPoints).firstObject
       : nil;
@@ -1335,7 +1335,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 // Shows the current space's background behind the sidebar and the chrome;
 // cross-fades when the space changes.
 - (void)applySpaceBackground {
-  XNSpace* space = _model.currentSpace;
+  XNSpace* space = _model.store.currentSpace;
   BOOL show = space && !self.privateWindow;
   NSString* spaceKey = [NSString stringWithFormat:@"%p", space];
   BOOL spaceChanged = ![spaceKey isEqualToString:_spaceBackgroundSpace];
@@ -1404,8 +1404,8 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                          seed:(uint32_t*)seed
                         level:(CGFloat*)level
                          blur:(CGFloat*)blur {
-  XNSpace* space = (index >= 0 && index < (NSInteger)_model.spaces.count)
-                       ? _model.spaces[index]
+  XNSpace* space = (index >= 0 && index < (NSInteger)_model.store.spaces.count)
+                       ? _model.store.spaces[index]
                        : nil;
   BOOL show = space && !self.privateWindow;
   *points = show ? space.backgroundPoints : @[];
@@ -1430,7 +1430,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 // by |progress|). progress 0 puts the current space's exact values back.
 - (void)blendSpaceFrom:(NSInteger)from to:(NSInteger)to progress:(CGFloat)progress {
   if (self.privateWindow || from == to || from < 0 || to < 0 || progress <= 0 ||
-      from >= (NSInteger)_model.spaces.count || to >= (NSInteger)_model.spaces.count) {
+      from >= (NSInteger)_model.store.spaces.count || to >= (NSInteger)_model.store.spaces.count) {
     if (_blendActive) {
       [self endSpaceBlend];
       // Back on the current space exactly (cancel / rubber-band / settle).
@@ -1514,7 +1514,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 // The current space's own values, no animation.
 - (void)restoreCurrentSpaceVisuals {
   [self updateLoadingBarColor];
-  XNSpace* space = _model.currentSpace;
+  XNSpace* space = _model.store.currentSpace;
   BOOL show = space && !self.privateWindow;
   NSArray<NSColor*>* pts = show ? space.backgroundPoints : @[];
   // The blend wrote the layer colours in place; progress 0 puts them back
@@ -1690,7 +1690,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 - (void)applyTabsChange:(NSArray<XNTab*>*)tabs {
   [_sidebar reloadTabs:tabs];
   [self updateEmptyState];
-  XNTab* active = _model.activeTab;
+  XNTab* active = _model.store.activeTab;
   if (!active || ![tabs containsObject:active]) {
     return;
   }
@@ -1703,7 +1703,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 }
 
 - (void)modelLoadProgressChanged:(NSNotification*)note {
-  if (note.userInfo[@"tab"] == _model.activeTab) {
+  if (note.userInfo[@"tab"] == _model.store.activeTab) {
     [self updateLoadingBar];
   }
 }
@@ -1714,7 +1714,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 
 // Shows the active tab's load state (a different tab snaps to its state).
 - (void)updateLoadingBar {
-  XNTab* tab = _model.activeTab;
+  XNTab* tab = _model.store.activeTab;
   id<XNBrowserModelProtocol> model = _model;
   // Helium's "Show progress bar" setting.
   BOOL show = ![model respondsToSelector:@selector(showLoadingBar)] ||
@@ -1732,7 +1732,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   [_toolbar reload];
   [self updateLoadingBar];
   [self updateEmptyState];
-  XNTab* tab = _model.activeTab;
+  XNTab* tab = _model.store.activeTab;
   if (_attached) {
     return;  // Chromium owns the page and the window title.
   }
@@ -1759,7 +1759,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 // Shows the empty state exactly while no tab is shown (the model has no active
 // tab). It covers the page; the sidebar stays usable.
 - (void)updateEmptyState {
-  BOOL empty = _model.activeTab == nil;
+  BOOL empty = _model.store.activeTab == nil;
   if (_emptyShown == empty) {
     return;
   }
@@ -1897,13 +1897,13 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   XNNewSpaceForm* form = [[XNNewSpaceForm alloc]
       initWithDefaultEmoji:defaultEmoji
            placeholderName:[NSString stringWithFormat:@"Space %lu",
-                                                      _model.spaces.count + 1]];
+                                                      _model.store.spaces.count + 1]];
   // Shared profiles: the new Space joins a profile (default: the current
   // Space's) or gets a new one.
   const BOOL pickProfile = [_model respondsToSelector:@selector(profiles)] &&
                            [_model respondsToSelector:@selector(addSpaceNamed:emoji:profile:)];
   if (pickProfile) {
-    [form setProfileChoices:_model.profiles selected:_model.currentSpace.profileIdentifier];
+    [form setProfileChoices:_model.profiles selected:_model.store.currentSpace.profileIdentifier];
   }
   [form installInAlert:alert];
   _spaceCreationAlert = alert;
@@ -1954,15 +1954,15 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   }
   // The sidebar has keyboard focus on another tab: Cmd+W closes that one.
   XNTab* keyboardTab = _sidebar.keyboardFocusedTab;
-  if (keyboardTab && keyboardTab != _model.activeTab && [_sidebar closeKeyboardFocusedTab]) {
+  if (keyboardTab && keyboardTab != _model.store.activeTab && [_sidebar closeKeyboardFocusedTab]) {
     return;
   }
-  if (_model.selectedFavorite) {
+  if (_model.store.selectedFavorite) {
     [_model closeSelectedFavorite];  // Tile stays; back to the space's tab.
     return;
   }
-  XNSpace* space = _model.currentSpace;
-  if (space.tabs.count <= 1 && _model.spaces.count == 1) {
+  XNSpace* space = _model.store.currentSpace;
+  if (space.tabs.count <= 1 && _model.store.spaces.count == 1) {
     [self.window performClose:sender];
     return;
   }
@@ -1970,7 +1970,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 }
 
 - (void)focusLocation:(id)sender {
-  XNTab* tab = _model.activeTab;
+  XNTab* tab = _model.store.activeTab;
   NSString* url = (tab && !tab.isNewTabPage) ? tab.url : @"";
   [self showCommandBarWithMode:XNCommandBarModeCurrentTab text:url];
 }
@@ -2002,7 +2002,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 - (void)selectTabWithNumber:(NSInteger)n {
   // The space's tabs are in sidebar order (pinned first); favorites are not
   // in it, so hidden favorite pages never count.
-  NSInteger count = _model.currentSpace.tabs.count;
+  NSInteger count = _model.store.currentSpace.tabs.count;
   if (count == 0 || n < 1) {
     return;
   }
@@ -2011,16 +2011,16 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 }
 
 - (void)selectNextSpace:(id)sender {
-  [_sidebar animateToSpaceAtIndex:_model.currentSpaceIndex + 1];
+  [_sidebar animateToSpaceAtIndex:_model.store.currentSpaceIndex + 1];
 }
 
 - (void)selectPreviousSpace:(id)sender {
-  [_sidebar animateToSpaceAtIndex:_model.currentSpaceIndex - 1];
+  [_sidebar animateToSpaceAtIndex:_model.store.currentSpaceIndex - 1];
 }
 
 - (void)selectSpaceByNumber:(id)sender {
   NSInteger n = [sender tag];
-  NSInteger count = _model.spaces.count;
+  NSInteger count = _model.store.spaces.count;
   // ⌃9 selects the last space, like ⌘9 for tabs.
   [_sidebar animateToSpaceAtIndex:n == 9 ? count - 1 : n - 1];
 }
@@ -2028,7 +2028,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 // Cmd+D / "Bookmark This Tab…": adds the bookmark. The star is gone, so a
 // second press must not silently delete the bookmark it cannot show.
 - (void)bookmarkPage:(id)sender {
-  if (_model.activeTab.bookmarked) {
+  if (_model.store.activeTab.bookmarked) {
     return;
   }
   [_model toggleBookmarkOnActiveTab];
@@ -2039,7 +2039,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 }
 
 - (void)archiveTab:(id)sender {
-  XNTab* tab = _model.activeTab;
+  XNTab* tab = _model.store.activeTab;
   if (tab && [_model respondsToSelector:@selector(archiveTab:)]) {
     [(id)_model archiveTab:tab];
   }
@@ -2051,7 +2051,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 }
 
 - (void)customizeCurrentSpace {
-  XNSpace* space = _model.currentSpace;
+  XNSpace* space = _model.store.currentSpace;
   if (!space || self.privateWindow) {
     return;
   }
@@ -2235,7 +2235,7 @@ NSString* XNDeleteSpaceWarningFor(id<XNBrowserModelProtocol> model, XNSpace* spa
 // the neighbour space (previous, else next) and deletes the space once the
 // slide has landed, so the usual slide and colour blend play.
 - (void)deleteSpace:(id)sender {
-  XNSpace* space = _model.currentSpace;
+  XNSpace* space = _model.store.currentSpace;
   if (!space || ![_model canDeleteSpace:space]) {
     return;
   }
@@ -2265,8 +2265,8 @@ NSString* XNDeleteSpaceWarningFor(id<XNBrowserModelProtocol> model, XNSpace* spa
   if (![_model canDeleteSpace:space]) {
     return;
   }
-  NSInteger i = (NSInteger)[_model.spaces indexOfObjectIdenticalTo:space];
-  if (space != _model.currentSpace || !_sidebar.window) {
+  NSInteger i = (NSInteger)[_model.store.spaces indexOfObjectIdenticalTo:space];
+  if (space != _model.store.currentSpace || !_sidebar.window) {
     [_model deleteSpace:space];
     return;
   }
@@ -2292,7 +2292,7 @@ NSString* XNDeleteSpaceWarningFor(id<XNBrowserModelProtocol> model, XNSpace* spa
 }
 
 - (void)renameSpace:(id)sender {
-  XNSpace* space = _model.currentSpace;
+  XNSpace* space = _model.store.currentSpace;
   if (!space || self.privateWindow) {
     return;
   }
@@ -2352,16 +2352,16 @@ static NSRect ScreenRectOf(NSView* view) {
 }
 
 - (void)moveActiveTabBy:(NSInteger)delta {
-  XNSpace* space = _model.currentSpace;
-  if (_model.selectedFavorite || space.activeIndex < 0) {
+  XNSpace* space = _model.store.currentSpace;
+  if (_model.store.selectedFavorite || space.activeIndex < 0) {
     return;
   }
   [_model moveTabAtIndex:space.activeIndex toIndex:space.activeIndex + delta];
 }
 
 - (void)closeTabsToTheRightOfActive {
-  XNSpace* space = _model.currentSpace;
-  if (_model.selectedFavorite || space.activeIndex < 0) {
+  XNSpace* space = _model.store.currentSpace;
+  if (_model.store.selectedFavorite || space.activeIndex < 0) {
     return;
   }
   for (NSInteger i = (NSInteger)space.tabs.count - 1; i > space.activeIndex;
@@ -2371,8 +2371,8 @@ static NSRect ScreenRectOf(NSView* view) {
 }
 
 - (void)closeOtherTabsInSpace {
-  XNSpace* space = _model.currentSpace;
-  if (_model.selectedFavorite || space.activeIndex < 0) {
+  XNSpace* space = _model.store.currentSpace;
+  if (_model.store.selectedFavorite || space.activeIndex < 0) {
     return;
   }
   [_model closeOtherTabsExceptIndex:space.activeIndex];
@@ -3013,7 +3013,7 @@ static NSRect ScreenRectOf(NSView* view) {
   [self hidePathfinderSuggestion];
   XNPathfinderPopupView* popup = [[XNPathfinderPopupView alloc] initWithSuggestion:suggestion];
   _pfPopup = popup;
-  _pfTab = _model.activeTab;
+  _pfTab = _model.store.activeTab;
   _pfTabURL = _pfTab.url;
   NSView* root = _root;
   [root addSubview:popup positioned:NSWindowAbove relativeTo:_sidebar];
@@ -3037,7 +3037,7 @@ static NSRect ScreenRectOf(NSView* view) {
                                                        return e;
                                                      }];
   _pfModelObserver = [NSNotificationCenter.defaultCenter
-      addObserverForName:XNBrowserModelDidChangeNotification
+      addObserverForName:XNSpaceStoreDidChangeNotification
                   object:_model
                    queue:nil
               usingBlock:^(NSNotification*) {
@@ -3045,7 +3045,7 @@ static NSRect ScreenRectOf(NSView* view) {
                 if (!s || !s->_pfPopup) {
                   return;
                 }
-                XNTab* now = s->_model.activeTab;
+                XNTab* now = s->_model.store.activeTab;
                 if (now != s->_pfTab || (now.url != s->_pfTabURL && ![now.url isEqualToString:s->_pfTabURL])) {
                   [s->_pfPopup dismiss];
                 }
@@ -3121,7 +3121,7 @@ static NSRect ScreenRectOf(NSView* view) {
 
 - (void)populateArchivedTabsMenu:(NSMenu*)menu {
   [menu removeAllItems];
-  NSArray<XNTab*>* archived = _model.archivedTabs;
+  NSArray<XNTab*>* archived = _model.store.archivedTabs;
   if (archived.count == 0) {
     NSMenuItem* none = [[NSMenuItem alloc] initWithTitle:@"No Archived Tabs"
                                                   action:nil
@@ -3193,7 +3193,7 @@ static NSRect ScreenRectOf(NSView* view) {
                      : NSControlStateValueOff;
     return YES;
   }
-  XNTab* tab = _model.activeTab;
+  XNTab* tab = _model.store.activeTab;
   if (action == @selector(goBack:)) {
     return tab.canGoBack;
   }
@@ -3204,7 +3204,7 @@ static NSRect ScreenRectOf(NSView* view) {
     return tab && !tab.isNewTabPage;
   }
   if (action == @selector(selectTabByNumber:)) {
-    return _model.currentSpace.tabs.count > 0;
+    return _model.store.currentSpace.tabs.count > 0;
   }
   if (action == @selector(togglePinTab:)) {
     item.title = tab.pinned ? @"Unpin Tab" : @"Pin Tab";
@@ -3218,20 +3218,20 @@ static NSRect ScreenRectOf(NSView* view) {
     return !self.privateWindow;
   }
   if (action == @selector(deleteSpace:)) {
-    return [_model canDeleteSpace:_model.currentSpace];
+    return [_model canDeleteSpace:_model.store.currentSpace];
   }
   if (action == @selector(selectSpaceByNumber:)) {
     BOOL valid = !self.privateWindow && (item.tag == 9 ||
-                                         item.tag <= (NSInteger)_model.spaces.count);
+                                         item.tag <= (NSInteger)_model.store.spaces.count);
     // Only as many "Select Space n" items as there are spaces.
-    item.hidden = item.tag != 9 && item.tag > (NSInteger)_model.spaces.count;
+    item.hidden = item.tag != 9 && item.tag > (NSInteger)_model.store.spaces.count;
     return valid;
   }
   if (action == @selector(selectNextSpace:)) {
-    return _model.currentSpaceIndex + 1 < (NSInteger)_model.spaces.count;
+    return _model.store.currentSpaceIndex + 1 < (NSInteger)_model.store.spaces.count;
   }
   if (action == @selector(selectPreviousSpace:)) {
-    return _model.currentSpaceIndex > 0;
+    return _model.store.currentSpaceIndex > 0;
   }
   if (action == @selector(toggleSidebar:)) {
     item.title = _sidebarVisible ? @"Hide Sidebar" : @"Show Sidebar";

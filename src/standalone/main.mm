@@ -78,7 +78,7 @@ extern "C" void XNRunUITests(void);
     if ([arg hasPrefix:@"--spaces="]) {
       NSArray* emojis = @[ @"🚀", @"🎨", @"📚", @"🎧", @"🌱", @"🧪", @"🎮", @"☕️" ];
       NSInteger target = [[arg substringFromIndex:9] integerValue];
-      for (NSInteger i = model.spaces.count; i < target; ++i) {
+      for (NSInteger i = model.store.spaces.count; i < target; ++i) {
         [model addSpaceNamed:[NSString stringWithFormat:@"Space %ld", i + 1]
                        emoji:emojis[i % emojis.count]];
       }

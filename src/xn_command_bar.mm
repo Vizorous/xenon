@@ -661,13 +661,13 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   NSString* needle = [text stringByTrimmingCharactersInSet:
                                NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
   NSMutableArray<XNSuggestion*>* out = [NSMutableArray array];
-  if (needle.length >= 3 && [_model canDeleteSpace:_model.currentSpace] &&
+  if (needle.length >= 3 && [_model canDeleteSpace:_model.store.currentSpace] &&
       ([@"delete space" containsString:needle] || [needle hasPrefix:@"delete"])) {
     XNSuggestion* s = [[XNSuggestion alloc] init];
     s.kind = XNSuggestionKindCommand;
     s.title = @"Delete Space…";
     s.subtitle = [NSString stringWithFormat:@"Delete “%@” and everything in it",
-                                            _model.currentSpace.name];
+                                            _model.store.currentSpace.name];
     s.symbol = @"trash";
     s.commandName = @"deleteSpace";
     [out addObject:s];
@@ -702,17 +702,17 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 
   // Open tabs: the current space first, then the others; favorites last.
   NSMutableArray<XNTab*>* tabs = [NSMutableArray array];
-  NSArray<XNSpace*>* spaces = _model.spaces;
-  NSMutableArray<XNSpace*>* order = [NSMutableArray arrayWithObject:_model.currentSpace];
+  NSArray<XNSpace*>* spaces = _model.store.spaces;
+  NSMutableArray<XNSpace*>* order = [NSMutableArray arrayWithObject:_model.store.currentSpace];
   for (XNSpace* s in spaces) {
-    if (s != _model.currentSpace) [order addObject:s];
+    if (s != _model.store.currentSpace) [order addObject:s];
   }
   for (XNSpace* s in order) {
     for (XNTab* t in s.tabs) {
       if (!t.isNewTabPage) [tabs addObject:t];
     }
   }
-  for (XNTab* t in _model.favorites) {
+  for (XNTab* t in _model.store.favorites) {
     if (!t.isNewTabPage) [tabs addObject:t];
   }
   auto addTab = [&](XNTab* t) {
@@ -736,7 +736,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
       addHistory(e);
     }
     for (XNTab* t in tabs) {
-      if (t != _model.activeTab) addTab(t);
+      if (t != _model.store.activeTab) addTab(t);
     }
     for (XNHistoryEntry* e in _model.history) addHistory(e);
     for (const Site& s : kSites) addSite(s);

@@ -134,8 +134,8 @@ void DayPerf(NSString* key, double value, double threshold, NSString* unit) {
 // follows the shown window. Returns the time to the switch in ms (-1: timeout).
 double DaySwitchTo(Env& e, NSInteger index) {
   XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
-  if (index < 0 || index >= (NSInteger)e.model.spaces.count) return -1;
-  const NSInteger target = e.model.spaces[index].identifier;
+  if (index < 0 || index >= (NSInteger)e.model.store.spaces.count) return -1;
+  const NSInteger target = e.model.store.spaces[index].identifier;
   double t0 = NowS();
   [e.c.sidebar animateToSpaceAtIndex:index];
   bool ok = WaitFor(^{
@@ -170,34 +170,34 @@ void RunDayTabs() {
     if (IsBlankTab(strip->GetWebContentsAt(i))) strip->CloseWebContentsAt(i, TabCloseTypes::CLOSE_NONE);
   }
   Spin(0.3);
-  Check(strip->count() == 3 && model.currentSpace.tabs.count == 3,
-        [NSString stringWithFormat:@"tabs: fixture DayA, DayB, DayC (%@)", SidebarTitles(model.currentSpace)]);
+  Check(strip->count() == 3 && model.store.currentSpace.tabs.count == 3,
+        [NSString stringWithFormat:@"tabs: fixture DayA, DayB, DayC (%@)", SidebarTitles(model.store.currentSpace)]);
 
   // Reopen closed tab (Cmd+Shift+T).
-  XNTab* c3 = TabTitled(model.currentSpace, @"DayC");
-  [model closeTabAtIndex:(NSInteger)[model.currentSpace.tabs indexOfObjectIdenticalTo:c3]];
+  XNTab* c3 = TabTitled(model.store.currentSpace, @"DayC");
+  [model closeTabAtIndex:(NSInteger)[model.store.currentSpace.tabs indexOfObjectIdenticalTo:c3]];
   WaitFor(^{ return strip->count() == 2; }, 5);
-  Check(!TabTitled(model.currentSpace, @"DayC"), @"tabs: DayC closed (row gone)");
+  Check(!TabTitled(model.store.currentSpace, @"DayC"), @"tabs: DayC closed (row gone)");
   chrome::ExecuteCommand(b, IDC_RESTORE_TAB);
   bool back = WaitFor(^{ return DayStripCountOf(strip, @"DayC") == 1 && ActiveDoneLoading(strip); }, 10);
   Spin(0.3);
-  Check(back && TabTitled(model.currentSpace, @"DayC") != nil && strip->count() == 3 &&
-            model.currentSpace.tabs.count == 3,
+  Check(back && TabTitled(model.store.currentSpace, @"DayC") != nil && strip->count() == 3 &&
+            model.store.currentSpace.tabs.count == 3,
         @"tabs: Reopen Closed Tab (IDC_RESTORE_TAB) brings DayC back as a sidebar row");
-  Check([model.activeTab.title isEqualToString:@"DayC"], @"tabs: the reopened tab is active");
+  Check([model.store.activeTab.title isEqualToString:@"DayC"], @"tabs: the reopened tab is active");
 
   // Duplicate: Chromium's command and the sidebar menu.
   chrome::ExecuteCommand(b, IDC_DUPLICATE_TAB);
   WaitFor(^{ return DayStripCountOf(strip, @"DayC") == 2; }, 10);
   Spin(0.3);
-  Check(DayStripCountOf(strip, @"DayC") == 2 && model.currentSpace.tabs.count == 4,
+  Check(DayStripCountOf(strip, @"DayC") == 2 && model.store.currentSpace.tabs.count == 4,
         [NSString stringWithFormat:@"tabs: IDC_DUPLICATE_TAB duplicates into the sidebar (%@)",
-                                   SidebarTitles(model.currentSpace)]);
-  NSInteger aIndex = (NSInteger)[model.currentSpace.tabs indexOfObjectIdenticalTo:TabTitled(model.currentSpace, @"DayA")];
+                                   SidebarTitles(model.store.currentSpace)]);
+  NSInteger aIndex = (NSInteger)[model.store.currentSpace.tabs indexOfObjectIdenticalTo:TabTitled(model.store.currentSpace, @"DayA")];
   PerformMenuItem([e.c.sidebar contextMenuForTabAtIndex:aIndex], @"Duplicate");
   WaitFor(^{ return DayStripCountOf(strip, @"DayA") == 2; }, 10);
   Spin(0.3);
-  Check(DayStripCountOf(strip, @"DayA") == 2 && model.currentSpace.tabs.count == 5 &&
+  Check(DayStripCountOf(strip, @"DayA") == 2 && model.store.currentSpace.tabs.count == 5 &&
             TabRows(e.c).count == 5,
         @"tabs: sidebar menu Duplicate adds a row and a real tab");
 
@@ -208,19 +208,19 @@ void RunDayTabs() {
   Check([got isEqualToArray:want],
         [NSString stringWithFormat:@"context menu: unpinned tab items (%@)", [got componentsJoinedByString:@", "]]);
   Check([got containsObject:@"Close Tabs Below"], @"context menu: Close Tabs Below");
-  PinTab(e, model.currentSpace.tabs[0]);
+  PinTab(e, model.store.currentSpace.tabs[0]);
   NSArray* pinnedMenu = DayMenuTitles([e.c.sidebar contextMenuForTabAtIndex:0]);
   Check([pinnedMenu containsObject:@"Unpin Tab"] && ![pinnedMenu containsObject:@"Pin Tab"],
         @"context menu: a pinned tab offers Unpin Tab");
   [model togglePinAtIndex:0];
   Spin(0.2);
-  XNTab* fav = TabTitled(model.currentSpace, @"DayB");
+  XNTab* fav = TabTitled(model.store.currentSpace, @"DayB");
   if ([model addTabToFavorites:fav atIndex:-1]) {
     Spin(0.3);
-    NSArray* favMenu = DayMenuTitles([e.c.sidebar contextMenuForFavorite:model.favorites.firstObject]);
+    NSArray* favMenu = DayMenuTitles([e.c.sidebar contextMenuForFavorite:model.store.favorites.firstObject]);
     Check([favMenu containsObject:@"Remove from Favorites"],
           [NSString stringWithFormat:@"context menu: favorite items (%@)", [favMenu componentsJoinedByString:@", "]]);
-    [model removeFavorite:model.favorites.firstObject];
+    [model removeFavorite:model.store.favorites.firstObject];
     Spin(0.3);
   } else {
     Check(false, @"context menu: DayB could be made a favorite");
@@ -234,27 +234,27 @@ void RunDayTabs() {
   strip->ExecuteContextMenuCommand(keep - 1, TabStripModel::CommandCloseTabsToRight);
   WaitFor(^{ return strip->count() == keep; }, 10);
   Spin(0.3);
-  Check(strip->count() == keep && model.currentSpace.tabs.count == (NSUInteger)keep &&
+  Check(strip->count() == keep && model.store.currentSpace.tabs.count == (NSUInteger)keep &&
             TabRows(e.c).count == (NSUInteger)keep,
         [NSString stringWithFormat:@"tabs: Close Tabs to the Right leaves %d rows (%@)", keep,
-                                   SidebarTitles(model.currentSpace)]);
+                                   SidebarTitles(model.store.currentSpace)]);
   // Close Other Tabs (sidebar menu).
   OpenPage(e, @"DayD", @"mistyrose");
   PerformMenuItem([e.c.sidebar contextMenuForTabAtIndex:0], @"Close Other Tabs");
   WaitFor(^{ return strip->count() == 1; }, 10);
   Spin(0.3);
-  Check(strip->count() == 1 && model.currentSpace.tabs.count == 1 && TabRows(e.c).count == 1,
+  Check(strip->count() == 1 && model.store.currentSpace.tabs.count == 1 && TabRows(e.c).count == 1,
         @"tabs: Close Other Tabs leaves one row and one tab");
 
   // Sad tab: the renderer dies (chrome://kill); the row stays, reload heals.
   OpenPage(e, @"DayCrash", @"wheat");
   content::WebContents* victim = strip->GetActiveWebContents();
-  const NSUInteger rowsBefore = model.currentSpace.tabs.count;
+  const NSUInteger rowsBefore = model.store.currentSpace.tabs.count;
   DayTyped(strip, GURL("chrome://kill"));
   bool crashed = WaitFor(^{ return victim->IsCrashed(); }, 15);
   Spin(0.5);
   Check(crashed, @"sad tab: chrome://kill kills the renderer (WebContents crashed)");
-  Check(model.currentSpace.tabs.count == rowsBefore && model.activeTab != nil &&
+  Check(model.store.currentSpace.tabs.count == rowsBefore && model.store.activeTab != nil &&
             strip->GetActiveWebContents() == victim,
         @"sad tab: the row stays and stays selected");
   Check(e.c.window.visible && TabRows(e.c).count == rowsBefore, @"sad tab: the window and sidebar survive");
@@ -317,7 +317,7 @@ void RunDayCrash() {
   DayTyped(e.strip, GURL("chrome://crash"));
   bool crashed = WaitFor(^{ return victim->IsCrashed(); }, 15);
   Check(crashed, @"crash: chrome://crash crashes the renderer");
-  Check(e.model.currentSpace.tabs.count >= 1 && e.c.window.visible, @"crash: row and window survive");
+  Check(e.model.store.currentSpace.tabs.count >= 1 && e.c.window.visible, @"crash: row and window survive");
   chrome::ExecuteCommand(e.b, IDC_RELOAD);
   Check(WaitFor(^{ return !victim->IsCrashed() && !victim->IsLoading(); }, 15), @"crash: reload heals");
   ResetXenon(e);
@@ -333,12 +333,12 @@ void RunDaySpaces() {
   XNSpaceRegistry* registry = XNSpaceRegistry.shared;
   Check(DayAddSpace(e, @"DayTwo"), @"spaces: New Space DayTwo is shown (own profile)");
   Check(DayAddSpace(e, @"DayThree"), @"spaces: New Space DayThree is shown");
-  Check(e.model.spaces.count == 3 && registry.spaces.count == 3,
+  Check(e.model.store.spaces.count == 3 && registry.spaces.count == 3,
         [NSString stringWithFormat:@"spaces: three Spaces (%@)", RegistrySummary()]);
   // Rename: the sidebar header, the model and the registry (local state).
-  [e.model renameSpace:e.model.currentSpace to:@"DayRenamed"];
+  [e.model renameSpace:e.model.store.currentSpace to:@"DayRenamed"];
   Spin(0.3);
-  Check([e.model.currentSpace.name isEqualToString:@"DayRenamed"] && RegisteredSpaceNamed(@"DayRenamed") &&
+  Check([e.model.store.currentSpace.name isEqualToString:@"DayRenamed"] && RegisteredSpaceNamed(@"DayRenamed") &&
             !RegisteredSpaceNamed(@"DayThree"),
         @"spaces: rename reaches the model and the Space registry");
   Check(g_browser_process->local_state()->GetString(xenon::xprefs::kSpaces).find("DayRenamed") !=
@@ -346,17 +346,17 @@ void RunDaySpaces() {
         @"spaces: the new name is in local state (xenon.spaces)");
   {
     // Reorder Spaces (phase G): the last Space moves left, then back.
-    XNSpace* last = e.model.spaces.lastObject;
+    XNSpace* last = e.model.store.spaces.lastObject;
     Check([e.model canMoveSpace:last by:-1], @"spaces: the last Space can move left");
     [e.model moveSpace:last toIndex:0];
-    Check(e.model.spaces.firstObject == last, @"spaces: reorder moves the Space in the model");
-    [e.model moveSpace:last toIndex:(NSInteger)e.model.spaces.count - 1];
+    Check(e.model.store.spaces.firstObject == last, @"spaces: reorder moves the Space in the model");
+    [e.model moveSpace:last toIndex:(NSInteger)e.model.store.spaces.count - 1];
   }
 
   // Switch by keyboard shortcut: Ctrl+1 (Select Space 1).
   {
     XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
-    const NSInteger first = e.model.spaces[0].identifier;
+    const NSInteger first = e.model.store.spaces[0].identifier;
     NSEvent* key = ShortcutKey(e.c.window, kCtrl, @"1", 18);
     if (![e.c interceptEvent:key]) {
       [e.c.window performKeyEquivalent:key];
@@ -368,7 +368,7 @@ void RunDaySpaces() {
   // Switch by menu: Spaces > Next Space.
   {
     XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
-    const NSInteger second = e.model.spaces[1].identifier;
+    const NSInteger second = e.model.store.spaces[1].identifier;
     NSMenuItem* next = nil;
     for (NSMenuItem* top in NSApp.mainMenu.itemArray) {
       if ([top.title isEqualToString:@"Spaces"]) next = MenuItemTitled(top.submenu, @"Next Space");
@@ -388,12 +388,12 @@ void RunDaySpaces() {
   e.model.sidebarVisibleSetting = NO;
   WaitFor(^{ return !e.c.sidebarVisible; }, 5);
   Check(!e.c.sidebarVisible, @"spaces: hiding the sidebar hides it here");
-  for (NSInteger i = 0; i < (NSInteger)e.model.spaces.count; ++i) {
+  for (NSInteger i = 0; i < (NSInteger)e.model.store.spaces.count; ++i) {
     double ms = DaySwitchTo(e, i);
     Spin(0.2);
     Check(ms >= 0 && !e.c.sidebarVisible && !e.model.sidebarVisibleSetting,
           [NSString stringWithFormat:@"spaces: sidebar still hidden in Space %ld (%@)", (long)i + 1,
-                                     e.model.currentSpace.name]);
+                                     e.model.store.currentSpace.name]);
   }
   e.model.sidebarVisibleSetting = YES;
   WaitFor(^{ return (bool)e.c.sidebarVisible; }, 5);
@@ -428,17 +428,17 @@ void RunDayNav() {
   [model navigateActiveTabTo:DayURL(@"day/landed.html?p=2")];
   DayLoaded(strip, "p=2");
   chrome::ExecuteCommand(b, IDC_BACK);
-  Check(DayLoaded(strip, "p=1") && model.activeTab.canGoForward, @"nav: IDC_BACK goes back, forward enabled");
+  Check(DayLoaded(strip, "p=1") && model.store.activeTab.canGoForward, @"nav: IDC_BACK goes back, forward enabled");
   chrome::ExecuteCommand(b, IDC_FORWARD);
   Check(DayLoaded(strip, "p=2"), @"nav: IDC_FORWARD goes forward");
 
   // Stop: a page that keeps loading (/slow.html, 5 s of scripts).
   [model navigateActiveTabTo:DayURL(@"slow.html?day=stop")];
   content::WebContents* wc = strip->GetActiveWebContents();
-  bool started = WaitFor(^{ return wc->IsLoading() && model.activeTab.loading; }, 10);
+  bool started = WaitFor(^{ return wc->IsLoading() && model.store.activeTab.loading; }, 10);
   Check(started, @"nav: slow page is loading (row shows loading)");
   chrome::ExecuteCommand(b, IDC_STOP);
-  bool stopped = WaitFor(^{ return !wc->IsLoading() && !model.activeTab.loading; }, 3);
+  bool stopped = WaitFor(^{ return !wc->IsLoading() && !model.store.activeTab.loading; }, 3);
   Check(stopped, @"nav: IDC_STOP stops it within 3 s (model and row stop loading)");
 
   // Error page: nothing listens on port 1.
@@ -449,9 +449,9 @@ void RunDayNav() {
   }, 15);
   Spin(0.3);
   Check(err, @"nav: unreachable host commits an error page");
-  Check([model.activeTab.url containsString:@"127.0.0.1:1"] && TabRows(e.c).count == (NSUInteger)strip->count(),
-        [NSString stringWithFormat:@"nav: the row keeps the failed URL (%@)", model.activeTab.url]);
-  Check(model.activeTab.canGoBack, @"nav: back is possible from the error page");
+  Check([model.store.activeTab.url containsString:@"127.0.0.1:1"] && TabRows(e.c).count == (NSUInteger)strip->count(),
+        [NSString stringWithFormat:@"nav: the row keeps the failed URL (%@)", model.store.activeTab.url]);
+  Check(model.store.activeTab.canGoBack, @"nav: back is possible from the error page");
 
   // Redirects: three 302s land on one history entry.
   [model navigateActiveTabTo:DayURL(@"day/landed.html?p=pre")];
@@ -463,7 +463,7 @@ void RunDayNav() {
   Check(wc->GetController().GetEntryCount() == entries + 1,
         [NSString stringWithFormat:@"nav: redirects add one history entry (%d -> %d)", entries,
                                    wc->GetController().GetEntryCount()]);
-  Check([model.activeTab.url containsString:@"from=redirect"], @"nav: the row shows the final URL");
+  Check([model.store.activeTab.url containsString:@"from=redirect"], @"nav: the row shows the final URL");
 
   // target=_blank: a new tab in this Space, the opener stays.
   [model navigateActiveTabTo:DayURL(@"day/links.html")];
@@ -474,7 +474,7 @@ void RunDayNav() {
   bool opened = WaitFor(^{ return strip->count() == before + 1; }, 10);
   WaitFor(^{ return ActiveURL(strip).find("via=blank") != std::string::npos && ActiveDoneLoading(strip); }, 10);
   Spin(0.3);
-  Check(opened && model.currentSpace.tabs.count == (NSUInteger)strip->count(),
+  Check(opened && model.store.currentSpace.tabs.count == (NSUInteger)strip->count(),
         @"nav: a target=_blank link opens a new tab with a sidebar row");
   Check(GetAllBrowserWindowInterfaces().size() == browsers, @"nav: target=_blank opens no window");
   // window.open without features: a tab too (popups with features are
@@ -486,7 +486,7 @@ void RunDayNav() {
   bool opened2 = WaitFor(^{ return strip->count() == before2 + 1; }, 10);
   Spin(0.3);
   Check(opened2 && GetAllBrowserWindowInterfaces().size() == browsers &&
-            model.currentSpace.tabs.count == (NSUInteger)strip->count(),
+            model.store.currentSpace.tabs.count == (NSUInteger)strip->count(),
         @"nav: window.open(url) opens a tab (row), not a window");
 
   // HTTPS warning: a self-signed local server (the runner makes one when
@@ -503,9 +503,9 @@ void RunDayNav() {
     }, 15);
     Spin(0.5);
     Check(warned, @"https: a self-signed certificate shows the interstitial (error page)");
-    Check(model.activeTab.securityState == XNSecurityStateDangerous,
+    Check(model.store.activeTab.securityState == XNSecurityStateDangerous,
           [NSString stringWithFormat:@"https: the omnibox shows the dangerous state (%ld)",
-                                     (long)model.activeTab.securityState]);
+                                     (long)model.store.activeTab.securityState]);
     Check(ActiveTitle(strip) != "Landed", @"https: the page itself did not load");
   }
   ResetXenon(e);
@@ -536,7 +536,7 @@ void RunDayPage() {
   }, 10);
   Spin(0.3);
   Check(src && strip->count() == before + 1, @"page: View Source opens a view-source: tab");
-  Check(model.currentSpace.tabs.count == (NSUInteger)strip->count(), @"page: the view-source tab has a sidebar row");
+  Check(model.store.currentSpace.tabs.count == (NSUInteger)strip->count(), @"page: the view-source tab has a sidebar row");
 
   ResetXenon(e);
 }
@@ -560,7 +560,7 @@ void RunDayDownloads() {
   profile->GetPrefs()->SetBoolean(prefs::kPromptForDownload, false);
   [model navigateActiveTabTo:DayURL(@"day/slowdl.bin")];
   XNDownloadItem* (^find)(void) = ^XNDownloadItem*(void) {
-    for (XNDownloadItem* d in model.downloads) {
+    for (XNDownloadItem* d in model.store.downloads) {
       if ([d.fileName hasPrefix:@"slowdl"]) return d;
     }
     return nil;
@@ -876,7 +876,7 @@ void RunDayPerf() {
   [NSRunLoop.currentRunLoop addTimer:ticker forMode:NSRunLoopCommonModes];
   std::vector<double> switches;
   for (int k = 0; k < 9; ++k) {
-    NSInteger to = (e.model.currentSpaceIndex + 1) % 3;
+    NSInteger to = (e.model.store.currentSpaceIndex + 1) % 3;
     last = NowS();
     recording = true;
     double ms = DaySwitchTo(e, to);
@@ -895,7 +895,7 @@ void RunDayPerf() {
   DayAddSpace(e, @"PerfFour");
   DayAddSpace(e, @"PerfFive");
   DayAddSpace(e, @"PerfSix");
-  Check(e.model.spaces.count == 6, @"perf: six Spaces");
+  Check(e.model.store.spaces.count == 6, @"perf: six Spaces");
   memory(6);
   ResetXenon(e);
 }
@@ -942,7 +942,7 @@ void RunSoak() {
     [e.model navigateActiveTabTo:DayURL([NSString stringWithFormat:@"day/links.html?soak=%d", loops])];
     broken += !DayLoaded(strip, "links.html");
     while (strip->count() > 2) strip->CloseWebContentsAt(strip->count() - 1, TabCloseTypes::CLOSE_NONE);
-    broken += DaySwitchTo(e, (e.model.currentSpaceIndex + 1) % 2) < 0;
+    broken += DaySwitchTo(e, (e.model.store.currentSpaceIndex + 1) % 2) < 0;
     extraWindows = std::max(extraWindows, (int)ShownWindows().size() - (int)windows0);
     if (NowS() >= nextSample) {
       nextSample += 60;
@@ -990,7 +990,7 @@ void RunDayKill1() {
   // Keep the writer busy: many changes, each flushed, then SIGKILL right after
   // a flush posted its write.
   for (int i = 0; i < 40; ++i) {
-    [e.model renameSpace:e.model.currentSpace to:[NSString stringWithFormat:@"Kill%d", i]];
+    [e.model renameSpace:e.model.store.currentSpace to:[NSString stringWithFormat:@"Kill%d", i]];
     [e.state setNeedsSave];
     [e.state flush];
     Spin(0.01);
@@ -1004,7 +1004,7 @@ void RunDayKill2() {
   Env e;
   if (!MakeEnv(&e)) return;
   Note(@"scenario: datasafety-kill-2 (relaunch after kill -9)");
-  Check(e.state.loaded && e.model.spaces.count >= 1, @"kill-2: the state loads after the kill");
+  Check(e.state.loaded && e.model.store.spaces.count >= 1, @"kill-2: the state loads after the kill");
   NSMutableArray* titles = [NSMutableArray array];
   for (XNStoredItem* item in e.state.tabs) [titles addObject:PageNameOfTitle(item.title ?: @"")];
   Check([titles containsObject:@"KillA"] && [titles containsObject:@"KillB"] && [titles containsObject:@"KillC"],
@@ -1013,7 +1013,7 @@ void RunDayKill2() {
   NSData* data = [NSData dataWithContentsOfFile:path];
   id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
   Check([parsed isKindOfClass:NSDictionary.class], @"kill-2: Xenon State on disk is valid JSON (atomic writes)");
-  Check([e.model.currentSpace.name hasPrefix:@"Kill"], [NSString stringWithFormat:@"kill-2: the Space name is one of the saved ones (%@)", e.model.currentSpace.name]);
+  Check([e.model.store.currentSpace.name hasPrefix:@"Kill"], [NSString stringWithFormat:@"kill-2: the Space name is one of the saved ones (%@)", e.model.store.currentSpace.name]);
 }
 
 // The runner wrote garbage into Default/Xenon State before the launch.
@@ -1021,7 +1021,7 @@ void RunDayCorrupt() {
   Env e;
   if (!MakeEnv(&e)) return;
   Note(@"scenario: datasafety-corrupt (garbage Xenon State)");
-  Check(e.state.loaded && e.model.spaces.count >= 1 && e.c.window.visible,
+  Check(e.state.loaded && e.model.store.spaces.count >= 1 && e.c.window.visible,
         @"corrupt: the window opens with a usable default Space");
   OpenPage(e, @"AfterCorrupt", @"white");
   NSDictionary* json = StateJSON(e);
@@ -1059,7 +1059,7 @@ void RunDayPurge1() {
     Check(base::PathExists(path), @"purge-1: Purge's profile directory exists");
     [@(path.BaseName().value().c_str()) writeToFile:DayPurgeMarker(home) atomically:YES encoding:NSUTF8StringEncoding error:nil];
   }
-  [e.model deleteSpace:e.model.currentSpace];
+  [e.model deleteSpace:e.model.store.currentSpace];
   WaitFor(^{ return XNSpaceRegistry.shared.spaces.count == 1; }, 15);
   Check(WaitFor(^{ return IsProfileDirectoryMarkedForDeletion(path); }, 10),
         @"purge-1: the profile is marked for deletion");

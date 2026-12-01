@@ -399,7 +399,7 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
     __weak XNPathfinderSettingsView* weakSelf = self;
     if (model) {
       _modelObserver = [NSNotificationCenter.defaultCenter
-          addObserverForName:XNBrowserModelDidChangeNotification
+          addObserverForName:XNSpaceStoreDidChangeNotification
                       object:nil
                        queue:nil
                   usingBlock:^(NSNotification* note) {

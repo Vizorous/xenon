@@ -466,6 +466,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 @implementation XNChromiumBrowserModel {
+  XNSpaceStore* _store;
   raw_ptr<BrowserWindowInterface> _browser;
   raw_ptr<TabStripModel> _tabStrip;
   BOOL _privateWindow;  // Incognito or guest profile.
@@ -569,6 +570,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if ((self = [super init])) {
     _browser = browser;
     _tabStrip = browser->GetTabStripModel();
+    _store = [[XNSpaceStore alloc] initWithEngine:self];
     _spaces = [NSMutableArray array];
     _spaceObjects = [NSMutableDictionary dictionary];
     _itemTabs = [NSMutableDictionary dictionary];
@@ -637,12 +639,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       [weakSelf extensionsChanged];
     });
     callbacks.downloads_changed = base::BindRepeating(^{
-      XNChromiumBrowserModel* strongSelf = weakSelf;
-      if (strongSelf) {
-        [NSNotificationCenter.defaultCenter
-            postNotificationName:XNBrowserModelDownloadsDidChangeNotification
-                          object:strongSelf];
-      }
+      [weakSelf emit:XNSpaceEventDownloads tabs:@[]];
     });
     if (browserView) {
       _services = std::make_unique<xenon::ChromiumServices>(
@@ -665,8 +662,43 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     [self adoptUnownedItems];
     [self rebuild];
     [self syncArchive];
+    [self emit:XNSpaceEventRefresh tabs:@[]];
+    [self emit:XNSpaceEventExtensions tabs:@[]];
+    [self emit:XNSpaceEventDownloads tabs:@[]];
   }
   return self;
+}
+
+- (XNSpaceStore*)store {
+  return _store;
+}
+
+// Reports the live state to the store (xn_space_store.h); only what |kind|
+// changes is read.
+- (void)emit:(XNSpaceEventKind)kind tabs:(NSArray<XNTab*>*)tabs {
+  XNSpaceEvent* event = [[XNSpaceEvent alloc] init];
+  event.kind = kind;
+  switch (kind) {
+    case XNSpaceEventStructure:
+    case XNSpaceEventRefresh:
+      event.spaces = self.spaces;
+      event.currentSpaceIndex = self.currentSpaceIndex;
+      event.favorites = self.favorites;
+      event.activeTab = self.activeTab;
+      event.archivedTabs = self.archivedTabs;
+      break;
+    case XNSpaceEventTabs:
+    case XNSpaceEventLoadProgress:
+      event.tabs = tabs;
+      break;
+    case XNSpaceEventExtensions:
+      event.extensionActions = self.extensionActions;
+      break;
+    case XNSpaceEventDownloads:
+      event.downloads = self.downloads;
+      break;
+  }
+  [_store apply:event];
 }
 
 - (void)dealloc {
@@ -718,9 +750,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     XNChromiumBrowserModel* strongSelf = weakSelf;
     if (strongSelf) {
       strongSelf->_extensionsNotifyPending = NO;
-      [NSNotificationCenter.defaultCenter
-          postNotificationName:XNBrowserModelExtensionsDidChangeNotification
-                        object:strongSelf];
+      [strongSelf emit:XNSpaceEventExtensions tabs:@[]];
     }
   });
 }
@@ -1751,10 +1781,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     return;
   }
   if (_refreshedTabs.count) {
-    [NSNotificationCenter.defaultCenter
-        postNotificationName:XNBrowserModelTabsDidChangeNotification
-                      object:self
-                    userInfo:@{@"tabs" : [_refreshedTabs copy]}];
+    [self emit:XNSpaceEventTabs tabs:_refreshedTabs];
   }
 }
 
@@ -1970,9 +1997,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 - (void)notify {
-  [NSNotificationCenter.defaultCenter
-      postNotificationName:XNBrowserModelDidChangeNotification
-                    object:self];
+  [self emit:XNSpaceEventStructure tabs:@[]];
 }
 
 - (void)rebuildAndNotify {
@@ -1990,10 +2015,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   XNTab* tab = it->second;
   tab.loadProgress = progress;
-  [NSNotificationCenter.defaultCenter
-      postNotificationName:XNBrowserModelLoadProgressDidChangeNotification
-                    object:self
-                  userInfo:@{@"tab" : tab}];
+  [self emit:XNSpaceEventLoadProgress tabs:@[ tab ]];
 }
 
 #pragma mark Commands helpers
@@ -2424,9 +2446,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   [self rebuild];
   _structureSignature = [self structureSignature];
   [self watchActiveProgress];
-  if (before != _structureSignature) {
-    [self notify];
-  }
+  [self emit:before != _structureSignature ? XNSpaceEventStructure : XNSpaceEventRefresh tabs:@[]];
 }
 
 - (void)displaySpace:(NSInteger)spaceID {
@@ -2451,9 +2471,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // running slide, and a neighbour page reads the other Space's rows when a
 // slide starts anyway.
 - (void)groupMemberChanged {
-  if ([self displayingForeign]) {
-    [self notify];
-  }
+  [self emit:[self displayingForeign] ? XNSpaceEventStructure : XNSpaceEventRefresh tabs:@[]];
 }
 
 - (void)showEmptyState {
@@ -3738,6 +3756,9 @@ gfx::Rect ScreenRectOfView(NSView* view) {
   if (_services) {
     _services->SetExtensionPinned(base::SysNSStringToUTF8(action.identifier),
                                   pinned);
+    // The store has it before the command returns (Chromium's own change
+    // notification is coalesced to a later turn).
+    [self emit:XNSpaceEventExtensions tabs:@[]];
   }
 }
 

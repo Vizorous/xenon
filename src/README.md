@@ -96,7 +96,7 @@ Run `pkill -f standalone/out/Xenon.app` before running the standalone suite (nev
   for drags, swipes, off-screen rows and Reduce Motion
   (`+[XNSidebarView reduceMotion]`, test override). Standalone `TestPinAnimation`.
 - Coalesced reloads: `XNBrowserWindowController` does not reload on each
-  model notification. The first `XNBrowserModelDidChangeNotification` /
+  model notification. The first `XNSpaceStoreDidChangeNotification` /
   `...TabsDidChangeNotification` of a run-loop pass schedules one reload
   (window + sidebar + toolbar + loading bar) through a one-shot `CFRunLoopObserver`
   (common modes, order 0, so it runs before Core Animation's commit observer at
@@ -215,12 +215,12 @@ corners / edges on a light window snapshot.
   `ExtensionActionDelegate`). Pinned actions get buttons (max 3); the puzzle
   popover lists all with pin / unpin and "Manage Extensions"
   (chrome://extensions). Click runs the action; its `ExtensionPopup` anchors
-  at the button. Live via `XNBrowserModelExtensionsDidChangeNotification`.
+  at the button. Live via `XNSpaceStoreExtensionsDidChangeNotification`.
 - Downloads: `model.downloads` (Chromium: the profile's `DownloadManager`
   via `AllDownloadItemNotifier`, coalesced 200ms). Progress ring while
   downloading, a dot for unseen finished downloads; the popover opens /
   reveals / cancels and links chrome://downloads. Live via
-  `XNBrowserModelDownloadsDidChangeNotification`.
+  `XNSpaceStoreDownloadsDidChangeNotification`.
 - Views bubbles need a views anchor: `chromium/xn_chromium_services.mm` adds
   a zero-size `AnchorView` to the BrowserView whose
   `GetAnchorBoundsInScreen()` is the Xenon button's screen rect.
@@ -493,6 +493,15 @@ restores the window. Posting Ctrl+Cmd+F to the pid did not toggle fullscreen; cl
 
 ### Model
 
+One-way data flow (docs/xenon-shell-plan.md): views send commands to a
+Space's engine (`XNSpaceEngine`, xn_space_engine.h; the model protocol
+extends it), Chromium applies them, the engine emits an `XNSpaceEvent` and
+its `XNSpaceStore` (xn_space_store.h) applies it and posts
+`XNSpaceStore*DidChangeNotification` (object = the engine). Views read only
+`model.store`; nothing but the engine's events changes a store. Changes
+Chromium makes by itself (links, `window.open`, extensions, crashes,
+background loads) reach the store the same way, and every member keeps
+emitting while its Space is hidden.
 Views only see `id<XNBrowserModelProtocol>` (xn_browser_model.h).
 `XNBrowserModel` is the in-memory mock (standalone, UI tests);
 `XNChromiumBrowserModel` wraps `TabStripModel`: one stable `XNTab` per
@@ -940,7 +949,7 @@ actions (`XNAppMenuHandler`), never pop it up (`menuPresenter` hook).
 - `XNLoadingBarView` (xn_views): 2pt line + comet head on the strip / page
   seam, as wide as the web contents, never takes clicks. Driven by
   `XNTab.loadProgress` (Chromium: `WebContentsObserver::LoadProgressChanged`
-  of the active tab -> `XNBrowserModelLoadProgressDidChangeNotification`;
+  of the active tab -> `XNSpaceStoreLoadProgressDidChangeNotification`;
   mock: the fake load). Glides without jumps, runs to the end at 100%, fades
   0.3s. A different tab snaps to its own state. Fullscreen with the strip
   hidden: the top of the page.

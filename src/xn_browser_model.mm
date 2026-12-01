@@ -9,14 +9,6 @@
 #include <algorithm>
 
 NSString* const XNNewTabURL = @"xenon://newtab";
-NSNotificationName const XNBrowserModelTabsDidChangeNotification =
-    @"XNBrowserModelTabsDidChangeNotification";
-NSNotificationName const XNBrowserModelLoadProgressDidChangeNotification =
-    @"XNBrowserModelLoadProgressDidChangeNotification";
-NSNotificationName const XNBrowserModelDidChangeNotification =
-    @"XNBrowserModelDidChangeNotification";
-NSNotificationName const XNBrowserModelExtensionsDidChangeNotification =
-    @"XNBrowserModelExtensionsDidChangeNotification";
 // The sidebar visible / peek values of one browser: every model of that
 // browser (one per Space / window) points at the same group.
 @interface XNSidebarSettingsGroup : NSObject
@@ -37,8 +29,6 @@ NSNotificationName const XNBrowserModelExtensionsDidChangeNotification =
 
 NSNotificationName const XNBrowserModelSettingsDidChangeNotification =
     @"XNBrowserModelSettingsDidChangeNotification";
-NSNotificationName const XNBrowserModelDownloadsDidChangeNotification =
-    @"XNBrowserModelDownloadsDidChangeNotification";
 
 const NSTimeInterval XNArchiveIntervalDefault = 12 * 60 * 60;
 const NSInteger kXNMaxFavorites = 12;
@@ -459,7 +449,21 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
          model.privateWindow;
 }
 
+@interface XNBrowserModel ()
+// The engine's live state: what its events report to |store|.
+@property(nonatomic, readonly) NSArray<XNSpace*>* spaces;
+@property(nonatomic, readonly) NSInteger currentSpaceIndex;
+@property(nonatomic, readonly) XNSpace* currentSpace;
+@property(nonatomic, readonly) NSArray<XNTab*>* favorites;
+@property(nonatomic, readonly, nullable) XNTab* activeTab;
+@property(nonatomic, readonly, nullable) XNTab* selectedFavorite;
+@property(nonatomic, readonly) NSArray<XNTab*>* archivedTabs;
+@property(nonatomic, readonly) NSArray<XNExtensionAction*>* extensionActions;
+@property(nonatomic, readonly) NSArray<XNDownloadItem*>* downloads;
+@end
+
 @implementation XNBrowserModel {
+  XNSpaceStore* _store;
   // Tabs paused by -togglePlayPauseForTab: that were audible (resuming makes
   // them audible again).
   NSHashTable<XNTab*>* _silencedByPause;
@@ -572,6 +576,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     fav.homeURL = fav.url;
     fav.homeTitle = fav.title;
   }
+  [model emit:XNSpaceEventRefresh tabs:@[]];
   return model;
 }
 
@@ -588,6 +593,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
                                        url:XNNewTabURL
                               faviconColor:XNHex(0x8e8e93, 1)]];
   work.activeIndex = 0;
+  [model emit:XNSpaceEventRefresh tabs:@[]];
   return model;
 }
 
@@ -602,11 +608,13 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
                                         url:XNNewTabURL
                                faviconColor:XNHex(0x8e8e93, 1)]];
   space.activeIndex = 0;
+  [model emit:XNSpaceEventRefresh tabs:@[]];
   return model;
 }
 
 - (instancetype)init {
   if ((self = [super init])) {
+    _store = [[XNSpaceStore alloc] initWithEngine:self];
     _spaces = [NSMutableArray array];
     _archivedTabs = [NSMutableArray array];
     _settingsGroup = [[XNSidebarSettingsGroup alloc] init];
@@ -808,9 +816,27 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     [self recordTabHistoryFrom:_trackedActive to:active];
     _trackedActive = active;
   }
-  [NSNotificationCenter.defaultCenter
-      postNotificationName:XNBrowserModelDidChangeNotification
-                    object:self];
+  [self emit:XNSpaceEventStructure tabs:@[]];
+}
+
+- (XNSpaceStore*)store {
+  return _store;
+}
+
+// Reports the live state to the store (xn_space_store.h); it reads only what
+// the event's kind changes.
+- (void)emit:(XNSpaceEventKind)kind tabs:(NSArray<XNTab*>*)tabs {
+  XNSpaceEvent* event = [[XNSpaceEvent alloc] init];
+  event.kind = kind;
+  event.spaces = _spaces;
+  event.currentSpaceIndex = _currentSpaceIndex;
+  event.favorites = self.favorites;
+  event.activeTab = self.activeTab;
+  event.archivedTabs = _archivedTabs;
+  event.tabs = tabs;
+  event.extensionActions = self.extensionActions;
+  event.downloads = _downloads;
+  [_store apply:event];
 }
 
 #pragma mark Tab history
@@ -1234,7 +1260,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
       XNIsPrivateModel(target)) {
     return NO;
   }
-  NSString* targetProfile = target.currentSpace.profileIdentifier;
+  NSString* targetProfile = ((XNBrowserModel*)target).currentSpace.profileIdentifier;
   for (XNSpace* space in _spaces) {
     if ([space.tabs indexOfObjectIdenticalTo:tab] != NSNotFound) {
       return !space.profileIdentifier || !targetProfile ||
@@ -1449,10 +1475,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
       return;
     }
     t.loadProgress = 0.1 + 0.8 * (1 - (1 - f) * (1 - f));
-    [NSNotificationCenter.defaultCenter
-        postNotificationName:XNBrowserModelLoadProgressDidChangeNotification
-                      object:self2
-                    userInfo:@{@"tab" : t}];
+    [self2 emit:XNSpaceEventLoadProgress tabs:@[ t ]];
   }];
   [NSRunLoop.mainRunLoop addTimer:fakeTimer forMode:NSRunLoopCommonModes];
 }
@@ -1605,10 +1628,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     [self notify];
     return;
   }
-  [NSNotificationCenter.defaultCenter
-      postNotificationName:XNBrowserModelTabsDidChangeNotification
-                    object:self
-                  userInfo:@{@"tabs" : @[ tab ]}];
+  [self emit:XNSpaceEventTabs tabs:@[ tab ]];
 }
 
 - (void)setMediaForTab:(XNTab*)tab
@@ -1729,9 +1749,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   [_extensions removeObject:action];
   action.pinned = pinned;
   [_extensions addObject:action];
-  [NSNotificationCenter.defaultCenter
-      postNotificationName:XNBrowserModelExtensionsDidChangeNotification
-                    object:self];
+  [self emit:XNSpaceEventExtensions tabs:@[]];
 }
 
 - (void)openExtensionsPage {
@@ -1753,9 +1771,7 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
     return;
   }
   item.state = XNDownloadStateCancelled;
-  [NSNotificationCenter.defaultCenter
-      postNotificationName:XNBrowserModelDownloadsDidChangeNotification
-                    object:self];
+  [self emit:XNSpaceEventDownloads tabs:@[]];
 }
 
 - (void)openDownloadsPage {

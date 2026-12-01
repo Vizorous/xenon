@@ -543,7 +543,7 @@ void InstallOnce() {
                                              object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self
                                            selector:@selector(memberChanged:)
-                                               name:XNBrowserModelDidChangeNotification
+                                               name:XNSpaceStoreDidChangeNotification
                                              object:nil];
   }
   return self;

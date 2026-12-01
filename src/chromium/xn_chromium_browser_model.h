@@ -65,6 +65,18 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command);
 @property(nonatomic, readonly) xenon::ChromiumServices* services;
 - (instancetype)init NS_UNAVAILABLE;
 
+// The engine's live state: what its events report to |store|. Commands and
+// the window host read it; views read the store.
+@property(nonatomic, readonly) NSArray<XNSpace*>* spaces;
+@property(nonatomic, readonly) NSInteger currentSpaceIndex;
+@property(nonatomic, readonly) XNSpace* currentSpace;
+@property(nonatomic, readonly) NSArray<XNTab*>* favorites;
+@property(nonatomic, readonly, nullable) XNTab* activeTab;
+@property(nonatomic, readonly, nullable) XNTab* selectedFavorite;
+@property(nonatomic, readonly) NSArray<XNTab*>* archivedTabs;
+@property(nonatomic, readonly) NSArray<XNExtensionAction*>* extensionActions;
+@property(nonatomic, readonly) NSArray<XNDownloadItem*>* downloads;
+
 // Command bar autocomplete (xn_chromium_autocomplete.h).
 @property(nonatomic, readonly, nullable) content::WebContents* activeContents;
 // The open tab whose WebContents satisfies |predicate|, or nil.

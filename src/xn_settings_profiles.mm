@@ -457,7 +457,7 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
   }
   if (row < 0) {
     // The current Space's profile, else the first.
-    NSString* current = model.currentSpace.profileIdentifier;
+    NSString* current = model.store.currentSpace.profileIdentifier;
     for (NSUInteger i = 0; i < _profiles.count && row < 0; ++i) {
       if ([_profiles[i].identifier isEqualToString:current]) {
         row = (NSInteger)i;
@@ -766,7 +766,7 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
     _sheetSpace.accessibilityLabel = @"First Space";
     [_sheetSpace addItemWithTitle:@"New Space"];
     NSMutableArray<XNSpace*>* spaces = [NSMutableArray array];
-    for (XNSpace* space in model.spaces) {
+    for (XNSpace* space in model.store.spaces) {
       [_sheetSpace addItemWithTitle:[NSString stringWithFormat:@"Move %@ %@", space.emoji ?: @"",
                                                                space.name ?: @""]];
       NSMenuItem* item = _sheetSpace.lastItem;

@@ -554,7 +554,7 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   __weak XNSettingsWindowController* weakSelf = self;
   // The Spaces list (in Appearance) follows the model.
   _modelObserver = [NSNotificationCenter.defaultCenter
-      addObserverForName:XNBrowserModelDidChangeNotification
+      addObserverForName:XNSpaceStoreDidChangeNotification
                   object:nil
                    queue:nil
               usingBlock:^(NSNotification* note) {

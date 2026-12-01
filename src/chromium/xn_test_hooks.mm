@@ -159,7 +159,7 @@ double ProcessStart() {
   for (xenon::XenonWindow* xw : xenon::XenonWindow::All()) {
     XNChromiumBrowserModel* m = xw->model();
     if (m) {
-      [parts addObject:[NSString stringWithFormat:@"d%ld.%ld", (long)m.displayedSpaceID, (long)m.currentSpaceIndex]];
+      [parts addObject:[NSString stringWithFormat:@"d%ld.%ld", (long)m.displayedSpaceID, (long)m.store.currentSpaceIndex]];
     }
   }
   return [parts componentsJoinedByString:@","];
@@ -275,19 +275,19 @@ static NSDictionary* XNTestStateDictionary() {
     }
     NSWindow* w = host ? (NSWindow*)host.hostWindow : c.window;
     NSMutableArray* spaces = [NSMutableArray array];
-    for (XNSpace* space in model.spaces) {
+    for (XNSpace* space in model.store.spaces) {
       NSMutableArray* tabs = [NSMutableArray array];
-      const BOOL current = space == model.currentSpace;
+      const BOOL current = space == model.store.currentSpace;
       for (NSUInteger i = 0; i < space.tabs.count; ++i) {
         [tabs addObject:XNTabDictionary(space.tabs[i], current && (NSInteger)i == space.activeIndex &&
-                                                            !model.selectedFavorite)];
+                                                            !model.store.selectedFavorite)];
       }
       NSMutableArray* favorites = [NSMutableArray array];
       for (XNTab* fav in space.favorites) {
         [favorites addObject:@{
           @"title" : fav.homeTitle ?: fav.title ?: @"",
           @"url" : fav.homeURL ?: fav.url ?: @"",
-          @"selected" : @(fav == model.selectedFavorite)
+          @"selected" : @(fav == model.store.selectedFavorite)
         }];
       }
       [spaces addObject:@{
@@ -301,7 +301,7 @@ static NSDictionary* XNTestStateDictionary() {
       }];
     }
     NSMutableArray* archived = [NSMutableArray array];
-    for (XNTab* tab in model.archivedTabs) {
+    for (XNTab* tab in model.store.archivedTabs) {
       [archived addObject:@{@"title" : tab.title ?: @"", @"url" : tab.url ?: @""}];
     }
     NSRect f = w.frame;
@@ -315,7 +315,7 @@ static NSDictionary* XNTestStateDictionary() {
       @"private" : @(model.privateWindow),
       @"shared" : @(host != nil),
       @"shown_space_id" : @(model.ownSpaceID),
-      @"current_space" : model.currentSpace.name ?: @"",
+      @"current_space" : model.store.currentSpace.name ?: @"",
       @"sidebar_visible" : @(c.sidebarVisible),
       @"sidebar_setting" : @(model.sidebarVisibleSetting),
       @"command_bar_open" : @(c.commandBar != nil),
@@ -328,7 +328,7 @@ static NSDictionary* XNTestStateDictionary() {
         [list addObject:@{@"id" : p.identifier ?: @"", @"name" : p.name ?: @"", @"spaces" : @(p.spaceCount)}];
       }
       profiles = list;
-      for (XNDownloadItem* d in model.downloads) {
+      for (XNDownloadItem* d in model.store.downloads) {
         [downloads addObject:@{
           @"file" : d.fileName ?: @"",
           @"state" : @(d.state),

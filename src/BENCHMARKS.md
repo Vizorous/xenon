@@ -115,7 +115,7 @@ Profile of 200 added tabs showed Xenon 27 % slower than stock (19.2 s vs 15.0 s)
   own bitmap (the CG Image regions). Now cached per size and appearance (also the extension puzzle placeholder).
 - Every tab-strip change rebuilt the model for ALL tabs (security state, bookmark lookup, favicon, ...) and
   reloaded sidebar and toolbar: O(n^2) over a 200-tab add. Insert / remove / move / per-tab changes now re-read
-  only the affected WebContents; a content-only change posts `XNBrowserModelTabsDidChangeNotification` and only
+  only the affected WebContents; a content-only change posts `XNSpaceStoreTabsDidChangeNotification` and only
   the visible rows of those tabs refresh. Replace, group, bookmark / security callbacks, favorites and profile
   state changes still do a full rebuild. The self-test checks incremental == full rebuild after random ops.
 - `XNIconButton` redrew on every toolbar reload (same enabled state, same symbol); `extensionsChanged` rebuilt the
