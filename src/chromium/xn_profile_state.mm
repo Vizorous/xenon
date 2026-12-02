@@ -462,7 +462,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
     d.Set("favicon_url", Str(item.faviconURL));
   }
   SetPNG(d, item.faviconPNG);
-  d.Set("space", static_cast<int>(item.spaceID));
+  d.Set("space", static_cast<int>(_space.identifier));
   if (!favorite) {
     d.Set("pinned", static_cast<bool>(item.pinned));
   }
@@ -484,7 +484,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
     base::DictValue d;
     d.Set("id", Str(folder.identifier));
     d.Set("name", Str(folder.name));
-    d.Set("space", static_cast<int>(folder.spaceID));
+    d.Set("space", folder.inFavorites ? 0 : static_cast<int>(_space.identifier));
     if (folder.parentID.length) {
       d.Set("parent", Str(folder.parentID));
     }
@@ -517,9 +517,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
     }
     SetPNG(d, tab.faviconPNG);
     d.Set("time", tab.date.timeIntervalSince1970);
-    if (tab.spaceID) {
-      d.Set("space", static_cast<int>(tab.spaceID));
-    }
+    d.Set("space", static_cast<int>(_space.identifier));
     archive.Append(std::move(d));
   }
   root.Set("archive", std::move(archive));
@@ -541,7 +539,6 @@ const char kStateUserDataKey[] = "XenonProfileState";
   item.title = NS(d.FindString("title")) ?: url;
   item.faviconURL = NS(d.FindString("favicon_url"));
   item.faviconPNG = GetPNG(d);
-  item.spaceID = d.FindInt("space").value_or(0);
   item.pinned = d.FindBool("pinned").value_or(false);
   item.folderID = NS(d.FindString("folder"));
   item.lastActive = GetDate(d, "last_active");
@@ -550,10 +547,10 @@ const char kStateUserDataKey[] = "XenonProfileState";
 
 // Version 1 tab records: {id: {space, pinned, favorite, url, title, order}}.
 // They only made sense with Chromium's session restore, so only pinned tabs
-// (which version 1 reopened on every start) are kept.
+// (which version 1 reopened on every start) are kept, by space and order.
 - (NSArray<XNStoredItem*>*)migratedV1Tabs:(const base::DictValue&)records {
   NSMutableArray<XNStoredItem*>* items = [NSMutableArray array];
-  NSMutableDictionary<NSString*, NSNumber*>* order = [NSMutableDictionary dictionary];
+  NSMutableDictionary<NSString*, NSArray<NSNumber*>*>* order = [NSMutableDictionary dictionary];
   for (const auto [key, v] : records) {
     const base::DictValue* d = v.GetIfDict();
     NSString* url = d ? NS(d->FindString("url")) : nil;
@@ -565,17 +562,16 @@ const char kStateUserDataKey[] = "XenonProfileState";
     item.identifier = base::SysUTF8ToNSString(key);
     item.url = url;
     item.title = NS(d->FindString("title")) ?: url;
-    item.spaceID = d->FindInt("space").value_or(0);
     item.pinned = YES;
     item.lastActive = GetDate(*d, "seen");
-    order[item.identifier] = @(d->FindInt("order").value_or(0));
+    order[item.identifier] = @[ @(d->FindInt("space").value_or(0)), @(d->FindInt("order").value_or(0)) ];
     [items addObject:item];
   }
   [items sortUsingComparator:^NSComparisonResult(XNStoredItem* a, XNStoredItem* b) {
-    if (a.spaceID != b.spaceID) {
-      return a.spaceID < b.spaceID ? NSOrderedAscending : NSOrderedDescending;
-    }
-    return [order[a.identifier] compare:order[b.identifier]];
+    NSArray<NSNumber*>* x = order[a.identifier];
+    NSArray<NSNumber*>* y = order[b.identifier];
+    NSComparisonResult bySpace = [x[0] compare:y[0]];
+    return bySpace != NSOrderedSame ? bySpace : [x[1] compare:y[1]];
   }];
   return items;
 }
@@ -632,7 +628,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
         XNStoredFolder* folder = [[XNStoredFolder alloc] init];
         folder.identifier = fid;
         folder.name = NS(d->FindString("name")) ?: @"Folder";
-        folder.spaceID = sid ? own : 0;
+        folder.inFavorites = sid == 0;
         folder.parentID = NS(d->FindString("parent"));
         folder.collapsed = d->FindBool("collapsed").value_or(false);
         [_folders addObject:folder];
@@ -646,11 +642,10 @@ const char kStateUserDataKey[] = "XenonProfileState";
         const base::DictValue* d = v.GetIfDict();
         XNStoredItem* item = d ? [self itemFromDict:*d] : nil;
         if (!item || [self favoriteWithID:item.identifier] ||
-            (version >= 3 && !mine(item.spaceID)) ||
+            (version >= 3 && !mine(d->FindInt("space").value_or(0))) ||
             favorites.count >= (NSUInteger)kXNMaxFavorites) {
           continue;
         }
-        item.spaceID = own;
         item.pinned = NO;
         [favorites addObject:item];
       }
@@ -668,7 +663,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
       for (const base::Value& v : *list) {
         const base::DictValue* d = v.GetIfDict();
         XNStoredItem* item = d ? [self itemFromDict:*d] : nil;
-        if (item && tabs.count < kMaxTabs) {
+        if (item && mine(d->FindInt("space").value_or(0)) && tabs.count < kMaxTabs) {
           [tabs addObject:item];
         }
       }
@@ -676,13 +671,10 @@ const char kStateUserDataKey[] = "XenonProfileState";
     NSMutableSet<NSString*>* seen = [NSMutableSet set];
     NSMutableArray<XNStoredItem*>* keptTabs = [NSMutableArray array];
     for (XNStoredItem* item in [tabs arrayByAddingObjectsFromArray:_tabs]) {
-      const BOOL early = [_tabs containsObject:item];
-      if ((!early && !mine(item.spaceID)) || [seen containsObject:item.identifier] ||
-          [self favoriteWithID:item.identifier]) {
+      if ([seen containsObject:item.identifier] || [self favoriteWithID:item.identifier]) {
         continue;  // Ids are unique across favorites and tabs.
       }
       [seen addObject:item.identifier];
-      item.spaceID = own;
       [keptTabs addObject:item];
     }
     [_tabs setArray:keptTabs];
@@ -709,7 +701,6 @@ const char kStateUserDataKey[] = "XenonProfileState";
         tab.faviconURL = NS(d->FindString("favicon_url"));
         tab.faviconPNG = GetPNG(*d);
         tab.date = GetDate(*d, "time");
-        tab.spaceID = sid ? own : 0;
         [_archive addObject:tab];
       }
     }

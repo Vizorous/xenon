@@ -19,7 +19,7 @@
 #include <initializer_list>
 #include <vector>
 
-#import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
+#import "chrome/browser/ui/cocoa/xenon/standalone/xn_mock_engine.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
@@ -437,7 +437,7 @@ void InstallScreenGuard() {
   }
 }
 
-XNBrowserWindowController* MakeBrowser(XNBrowserModel* model) {
+XNBrowserWindowController* MakeBrowser(XNMockEngine* model) {
   XNBrowserWindowController.windowClassForTesting = XNTestWindow.class;
   XNBrowserWindowController* c =
       [[XNBrowserWindowController alloc] initWithModel:model];
@@ -605,7 +605,7 @@ NSInteger HoveredCount(NSView* root) {
 
 void TestLaunch(void) {
   Note(@"scenario: launch");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   if (TestScreen()) {
@@ -684,7 +684,7 @@ void TestLaunch(void) {
 
 void TestTabClickPinSpace(void) {
   Note(@"scenario: click tab / pin / space");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
 
@@ -731,7 +731,7 @@ void TestTabClickPinSpace(void) {
 
 void TestNewTabTypeClose(void) {
   Note(@"scenario: new tab / typing / close");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   NSUInteger before = model.store.space.tabs.count;
@@ -772,7 +772,7 @@ NSTextView* FieldEditor(NSWindow* w) {
   return [fr isKindOfClass:NSTextView.class] ? (NSTextView*)fr : nil;
 }
 
-NSUInteger AllTabCount(XNBrowserModel* m) {
+NSUInteger AllTabCount(XNMockEngine* m) {
   NSUInteger n = 0;
   for (XNSpace* s in m.spaceList.spaces) n += s.tabs.count;
   return n;
@@ -781,7 +781,7 @@ NSUInteger AllTabCount(XNBrowserModel* m) {
 void TestCommandBar(void) {
   Note(@"scenario: command bar");
   XNCommandBar.suppressDictationForTesting = YES;
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   NSUInteger tabs = AllTabCount(model);
@@ -1131,7 +1131,7 @@ void TestNewSpaceForm(void) {
   Check([form.resolvedEmoji isEqual:@"🧪"], @"new space: only first emoji kept");
 
   // Model: creating gives the chosen emoji and name.
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   NSUInteger before = model.spaceList.spaces.count;
   [model addSpaceNamed:form.resolvedName emoji:form.resolvedEmoji];
   XNSpace* made = model.spaceList.spaces.lastObject;
@@ -1171,7 +1171,7 @@ void TestNewSpaceForm(void) {
 
 void TestGearMenu(void) {
   Note(@"scenario: gear menu");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSMenu* menu = [c.sidebar settingsMenu];
   [menu update];
@@ -1276,7 +1276,7 @@ void TestSpacesMenu(void) {
   Check(clash == nil, [NSString stringWithFormat:@"no duplicate key equivalents (%@)", clash]);
 
   // Validation and actions on a real controller.
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSMenuItem* (^item)(NSString*) = ^NSMenuItem*(NSString* title) {
     NSInteger i = [spaces indexOfItemWithTitle:title];
@@ -1353,7 +1353,7 @@ void TestSpacesMenu(void) {
 
 void TestHoverAfterScroll(void) {
   Note(@"scenario: hover after scroll");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   for (int i = 0; i < 20; ++i) {
     [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/%d", i]];
   }
@@ -1415,7 +1415,7 @@ void TestHoverAfterScroll(void) {
 
 void TestFadingAndSwitcher(void) {
   Note(@"scenario: fading title / space switcher");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNTab* longTab = [model addNewTabWithURL:@"https://example.com/long"];
   longTab.title =
       @"An extremely long page title that certainly will not fit in a 248pt sidebar row";
@@ -1433,7 +1433,7 @@ void TestFadingAndSwitcher(void) {
   Check(!c.sidebar.spaceSwitcherCollapsed, @"3 spaces: emoji mode");
   Dispose(c);
 
-  XNBrowserModel* many = [XNBrowserModel sampleModel];
+  XNMockEngine* many = [XNMockEngine sampleEngine];
   for (int i = 0; i < 10; ++i) {
     [many addSpaceNamed:[NSString stringWithFormat:@"S%d", i] emoji:@"🚀"];
   }
@@ -1449,7 +1449,7 @@ void TestArchive(void) {
   Note(@"scenario: archive");
   NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
   id saved = [d objectForKey:@"XNArchiveInterval"];
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   model.archiveInterval = 10;
   NSDate* old = [NSDate dateWithTimeIntervalSinceNow:-1000];
   for (XNSpace* s in model.spaceList.spaces) {
@@ -1514,7 +1514,7 @@ NSInteger HighlightCount(NSArray<XNSelectableBoxView*>* tiles) {
 
 void TestPinnedHeader(void) {
   Note(@"scenario: space header collapses pinned tabs");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   NSView* header = c.sidebar.spaceHeader;
@@ -1613,7 +1613,7 @@ void TestPinnedHeader(void) {
 
 void TestFavoritesHighlight(void) {
   Note(@"scenario: favorites highlight and zoom");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   [model selectFavorite:model.store.favorites[1]];
@@ -1744,7 +1744,7 @@ void CheckPress(XNBrowserWindowController* c, XNBoxView* item,
 // is at alpha 1 and the old one fades to 0 (view reused, not destroyed).
 void TestSelectionInPlace(void) {
   Note(@"scenario: selection updates rows in place");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -1780,7 +1780,7 @@ void TestSelectionInPlace(void) {
 
 void TestToolbarAndLabels(void) {
   Note(@"scenario: no toolbar rules, short titles not clipped");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   Layout(c.window);
   Check(ViewsOfClass(c.toolbar, NSClassFromString(@"XNBoxView")).count > 0 &&
@@ -1840,7 +1840,7 @@ BOOL SameColor(NSColor* a, NSColor* b, NSView* inView) {
 
 void TestToolbarStrip(void) {
   Note(@"scenario: toolbar strip attached to the browsing area");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -2032,7 +2032,7 @@ void TestToolbarStrip(void) {
 
 void TestFavoriteIsOwnTab(void) {
   Note(@"scenario: favorite is its own tab (Arc)");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -2107,7 +2107,7 @@ void TestFavoriteIsOwnTab(void) {
 
 void TestPressEffect(void) {
   Note(@"scenario: button-press effect on favorites / spaces / tab rows");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -2177,7 +2177,7 @@ void CheckRowWidths(XNBrowserWindowController* c, NSString* when) {
 void TestRowWidths(void) {
   {
     Note(@"scenario: row widths, single space, no pinned tabs");
-    XNBrowserModel* m = [XNBrowserModel emptyModel];
+    XNMockEngine* m = [XNMockEngine emptyEngine];
     [m addNewTabWithURL:@"https://news.ycombinator.com"];
     [m addNewTabWithURL:@"https://youtube.com"];
     XNBrowserWindowController* c0 = MakeBrowser(m);
@@ -2185,7 +2185,7 @@ void TestRowWidths(void) {
     Dispose(c0);
   }
   Note(@"scenario: row widths from first layout");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   for (int i = 0; i < 40; ++i) [model addNewTabWithURL:@"https://example.com/x"];
   XNTab* lt = [model addNewTabWithURL:@"https://example.com/long"];
   lt.title = @"An extremely long tab title that goes on and on and on and on and on well past the sidebar width for sure";
@@ -2280,7 +2280,7 @@ NSArray<NSButton*>* FullscreenLights(XNSidebarView* sidebar) {
 // swiping Spaces never flips it; Settings sets it in every window.
 void TestSidebarWindowState(void) {
   Note(@"scenario: sidebar show/hide is window state (Spaces, swipes, Settings)");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   XNBrowserWindowController* c2 = MakeBrowser(model);
   Check(model.spaceList.spaces.count >= 2 && c.sidebarVisible && c2.sidebarVisible &&
@@ -2316,7 +2316,7 @@ void TestSidebarWindowState(void) {
 
 void TestPeekWatchAndFullscreenLights(void) {
   Note(@"scenario: pointer watch hides peek / reveal; fullscreen traffic lights");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   [c toggleSidebar:nil];
@@ -2383,7 +2383,7 @@ void TestPeekWatchAndFullscreenLights(void) {
 
 void TestSidebarToggleAndPeek(void) {
   Note(@"scenario: sidebar toggle button / floating toggle / peek");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   NSView* toggle = c.sidebar.toggleButton;
@@ -2637,7 +2637,7 @@ BOOL SidebarTopmost(XNBrowserWindowController* c, NSString* where) {
 void TestSidebarTopmostDuringSwipe(void) {
   Note(@"scenario: sidebar is the topmost layer at every swipe frame (hidden peeked, hidden, visible)");
   for (int mode = 0; mode < 3; ++mode) {  // 0 visible, 1 hidden+peek, 2 hidden, no peek
-    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNMockEngine* model = [XNMockEngine sampleEngine];
     XNBrowserWindowController* c = MakeBrowser(model);
     NSWindow* w = c.window;
     XNSidebarView* sb = c.sidebar;
@@ -2698,7 +2698,7 @@ void TestSidebarTopmostDuringSwipe(void) {
 
 void TestPeekSurvivesSwipe(void) {
   Note(@"scenario: a peeked hidden sidebar stays open through swipes while the pointer is inside it");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   [c toggleSidebar:nil];
@@ -2752,7 +2752,7 @@ void TestPeekSurvivesSwipe(void) {
 
 void TestPeekKeepOpenZone(void) {
   Note(@"scenario: peek keep-open zone, left exit, customize hold");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   [c toggleSidebar:nil];
@@ -2887,7 +2887,7 @@ static NSColor* TC(CGFloat r, CGFloat g, CGFloat b) {
 
 void TestSpaceColorInterpolation(void) {
   Note(@"scenario: space switch interpolates colours");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   XNSpace* first = model.store.space;
@@ -2964,7 +2964,7 @@ static NSColor* TestLerp(NSColor* a, NSColor* b, CGFloat t) {
 
 void TestLoadingBarSpaceColor(void) {
   Note(@"scenario: loading bar takes the current Space's first colour");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   [model addSpaceNamed:@"Second" emoji:@"🌊"];
@@ -3043,7 +3043,7 @@ void TestFavoritesFillRows(void) {
   // Live layout.
   Class tileClass = NSClassFromString(@"XNFavoriteTile");
   for (NSUInteger n = 1; n <= 10; ++n) {
-    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNMockEngine* model = [XNMockEngine sampleEngine];
     XNBrowserWindowController* c = MakeBrowser(model);
     while (model.store.favorites.count > 0) {
       [model removeFavorite:model.store.favorites.lastObject];
@@ -3090,7 +3090,7 @@ void TestFavoritesFillRows(void) {
 
 void TestTrafficLightHover(void) {
   Note(@"scenario: traffic light group hover");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -3117,7 +3117,7 @@ void TestTrafficLightHover(void) {
 
 void TestSidebarGlassActive(void) {
   Note(@"scenario: sidebar and strip glass stay active in an inactive window");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   Layout(c.window);
   BOOL allActive = YES;
@@ -3136,7 +3136,7 @@ void TestSidebarGlassActive(void) {
 
 void TestSpaceSwipeBlend(void) {
   Note(@"scenario: space swipe drives the colour blend");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   [model addSpaceNamed:@"Second" emoji:@"🌊"];
@@ -3484,7 +3484,7 @@ void TestProceduralBackgrounds(void) {
 
   // In a window: legacy look for seed 0, generated otherwise; Shuffle; cache
   // hits; resize without regenerating.
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   XNSpace* space = model.store.space;
@@ -3699,7 +3699,7 @@ void TestPatternBlend(void) {
   BOOL reduceMotion = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
   for (const Case& cs : cases) {
     NSString* label = [NSString stringWithUTF8String:cs.name];
-    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNMockEngine* model = [XNMockEngine sampleEngine];
     XNBrowserWindowController* c = MakeBrowser(model);
     NSWindow* w = c.window;
     [model addSpaceNamed:@"Second" emoji:@"🌊"];
@@ -3857,7 +3857,7 @@ static NSInteger SidebarHoles(XNBrowserWindowController* c, NSRect rectInWindow,
 
 void TestSidebarSwallowsPointer(void) {
   Note(@"scenario: a visible sidebar swallows pointer input over the page");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Spin(0.4);
@@ -4013,7 +4013,7 @@ void TestSidebarSwallowsPointer(void) {
 void TestEmptyStateHistoryAndPinnedClose(void) {
   Note(@"scenario: empty state, tab history, pinned close");
   // History walk: close A -> C -> B -> empty, nothing new opened.
-  XNBrowserModel* model = [XNBrowserModel emptyModel];
+  XNMockEngine* model = [XNMockEngine emptyEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   [model closeTabAtIndex:0];  // The starting New Tab page.
@@ -4040,7 +4040,7 @@ void TestEmptyStateHistoryAndPinnedClose(void) {
   Dispose(c);
 
   // A closed tab that is not shown leaves the shown one alone.
-  model = [XNBrowserModel emptyModel];
+  model = [XNMockEngine emptyEngine];
   c = MakeBrowser(model);
   [model closeTabAtIndex:0];
   XNTab* x = [model addNewTabWithURL:@"https://x.example.com"];
@@ -4051,7 +4051,7 @@ void TestEmptyStateHistoryAndPinnedClose(void) {
   Dispose(c);
 
   // A space with nothing open: switching to it shows the empty state.
-  model = [XNBrowserModel sampleModel];
+  model = [XNMockEngine sampleEngine];
   c = MakeBrowser(model);
   [model addSpaceNamed:@"Blank"];
   NSInteger blank = model.spaceList.currentSpaceIndex;
@@ -4066,7 +4066,7 @@ void TestEmptyStateHistoryAndPinnedClose(void) {
   Dispose(c);
 
   // Pinned tabs: close keeps the pinned entry (dimmed, unloaded), with a minus.
-  model = [XNBrowserModel sampleModel];
+  model = [XNMockEngine sampleEngine];
   c = MakeBrowser(model);
   w = c.window;
   Layout(w);
@@ -4107,8 +4107,8 @@ void TestEmptyStateHistoryAndPinnedClose(void) {
 // alone, and each window's sidebar shows its own tiles.
 void TestFavoritesPerProfile(void) {
   Note(@"scenario: favorites are per profile");
-  XNBrowserModel* p1 = [XNBrowserModel sampleModel];
-  XNBrowserModel* p2 = [XNBrowserModel emptyModel];
+  XNMockEngine* p1 = [XNMockEngine sampleEngine];
+  XNMockEngine* p2 = [XNMockEngine emptyEngine];
   for (XNTab* f in [p2.store.favorites copy]) {
     [p2 removeFavorite:f];
   }
@@ -4148,7 +4148,7 @@ void TestFavoritesPerProfile(void) {
 // every way out (outside click, Esc, the button) commits; nothing reverts.
 void TestCustomizeDismiss(void) {
   Note(@"scenario: customize popover dismiss commits");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -4204,7 +4204,7 @@ void TestCustomizeDismiss(void) {
 // remove / reorder only touch the current space.
 void TestFavoritesPerSpace(void) {
   Note(@"scenario: favorites are per space");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -4249,7 +4249,7 @@ void TestFavoritesPerSpace(void) {
 // current, the last space cannot be deleted, and the command bar offers it.
 void TestDeleteSpace(void) {
   Note(@"scenario: delete space");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -4312,7 +4312,6 @@ void TestDeleteSpace(void) {
             model.store.space == work && model.spaceList.currentSpaceIndex == 0,
         @"deleted; the previous space (Work) is current");
   Check(model.store.archivedTabs.count == 1 &&
-            model.store.archivedTabs.firstObject.archivedFromSpace == work &&
             model.store.favorites.count == 4,
         @"its archived tab and favorites went, Work's stay");
   Check(!c.spaceBackgroundView.hidden || c.spaceBackgroundView.hidden, @"window alive");
@@ -4337,7 +4336,7 @@ void TestDeleteSpace(void) {
   Dispose(c);
 
   // Deleting the first space (current): the next one becomes current.
-  XNBrowserModel* m2 = [XNBrowserModel sampleModel];
+  XNMockEngine* m2 = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c2 = MakeBrowser(m2);
   ParkTiled(c2.window, 1, NSMakePoint(-10000, -14000));
   Layout(c2.window);
@@ -4356,7 +4355,7 @@ void TestDeleteSpace(void) {
 // swap at commit.
 void TestFavoritesInSwipePage(void) {
   Note(@"scenario: favorites swipe with their page");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -4418,7 +4417,7 @@ void TestFavoritesInSwipePage(void) {
 
 void TestSidebarBackgroundFade(void) {
   Note(@"scenario: sidebar fades against the window background");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Spin(0.4);
@@ -4457,7 +4456,7 @@ void TestSidebarBackgroundFade(void) {
 
 void TestSpaceSwipe(void) {
   Note(@"scenario: space swipe");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   XNSidebarView* sb = c.sidebar;
@@ -4759,7 +4758,7 @@ void DragDrop(XNBrowserWindowController* c, XNTab* tab, NSPoint to) {
 
 void TestTabDrag(void) {
   Note(@"scenario: drag-to-reorder sidebar tabs");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   XNSidebarView* sb = c.sidebar;
@@ -4942,7 +4941,7 @@ void TestTabDrag(void) {
 // data, two windows only exchange tabs within the same profile.
 void TestSpacesAreProfiles(void) {
   Note(@"scenario: spaces are profiles (isolation)");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNSpace* work = model.spaceList.spaces[0];
   XNSpace* personal = model.spaceList.spaces[1];
   XNSpace* research = model.spaceList.spaces[2];
@@ -4996,7 +4995,7 @@ void TestSpacesAreProfiles(void) {
 
   // Windows: a tab only moves to a window whose shown space is the same
   // profile.
-  XNBrowserModel* other = [XNBrowserModel sampleModel];
+  XNMockEngine* other = [XNMockEngine sampleEngine];
   [model selectSpaceAtIndex:0];
   [other selectSpaceAtIndex:0];
   XNTab* t = work.tabs.firstObject;
@@ -5004,14 +5003,14 @@ void TestSpacesAreProfiles(void) {
   [other selectSpaceAtIndex:1];
   Check(![model canMoveTab:t toModel:other],
         @"isolation: a window showing another space (profile) refuses the tab");
-  XNBrowserModel* priv = [XNBrowserModel privateModel];
+  XNMockEngine* priv = [XNMockEngine privateEngine];
   Check(priv.spaceList.spaces.firstObject.profileIdentifier == nil && ![model canMoveTab:t toModel:priv],
         @"isolation: private windows have no space profile and take no tabs");
 }
 
 void TestTabDragSpaces(void) {
   Note(@"scenario: tab drag across spaces (edge dwell)");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   XNSidebarView* sb = c.sidebar;
@@ -5087,7 +5086,7 @@ void TestTabDragSpaces(void) {
 
 void TestTabDragAutoScrollAndPeek(void) {
   Note(@"scenario: tab drag auto-scroll and peek");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   for (int i = 0; i < 20; ++i) {
     [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/%d", i]];
   }
@@ -5117,7 +5116,7 @@ void TestTabDragAutoScrollAndPeek(void) {
   Dispose(c);
 
   // Peeking sidebar: same view, same drag.
-  XNBrowserModel* m2 = [XNBrowserModel sampleModel];
+  XNMockEngine* m2 = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c2 = MakeBrowser(m2);
   NSWindow* w2 = c2.window;
   Click(c2.sidebar.toggleButton);
@@ -5157,8 +5156,8 @@ void TestTabDragAcrossWindows(void) {
   // apps' windows there would answer with whatever it likes (display asleep, other
   // spaces), which made this scenario depend on the machine's state.
   XNSidebarView.testIgnoresOtherAppWindows = YES;
-  XNBrowserModel* ma = [XNBrowserModel sampleModel];
-  XNBrowserModel* mb = [XNBrowserModel emptyModel];
+  XNMockEngine* ma = [XNMockEngine sampleEngine];
+  XNMockEngine* mb = [XNMockEngine emptyEngine];
   XNTab* bNew = mb.store.space.tabs[0];
   XNTab* bravo = [mb addNewTabWithURL:@"https://bravo.example.com"];
   XNTab* delta = [mb addNewTabWithURL:@"https://delta.example.com"];
@@ -5277,7 +5276,7 @@ void TestTabDragAcrossWindows(void) {
   }
 
   // 7. A private window never takes a tab (and never shows the copy).
-  XNBrowserModel* mp = [XNBrowserModel privateModel];
+  XNMockEngine* mp = [XNMockEngine privateEngine];
   XNBrowserWindowController* cp = MakeBrowser(mp);
   ParkTiled(cp.window, 2, NSMakePoint(-10000, -18000));
   Layout(cp.window);
@@ -5339,7 +5338,7 @@ void TestTabListTable(void) {
   Note(@"scenario: virtualised tab list (NSTableView)");
   // 1. Only visible rows have views, for 200 tabs.
   {
-    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNMockEngine* model = [XNMockEngine sampleEngine];
     for (int i = 0; i < 200; ++i) {
       [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/t%d", i]];
     }
@@ -5397,7 +5396,7 @@ void TestTabListTable(void) {
 
   // 2. Diffs: unaffected rows keep their view; selection never reloads.
   {
-    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNMockEngine* model = [XNMockEngine sampleEngine];
     for (int i = 0; i < 6; ++i) {
       XNTab* t = [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/d%d", i]];
       t.title = [NSString stringWithFormat:@"D%d", i];
@@ -5521,7 +5520,7 @@ void TestTabListTable(void) {
 
   // 3. A reused row is clean.
   {
-    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNMockEngine* model = [XNMockEngine sampleEngine];
     for (int i = 0; i < 60; ++i) {
       XNTab* t = [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/c%d", i]];
       t.title = [NSString stringWithFormat:@"C%d", i];
@@ -5580,7 +5579,7 @@ void TestTabListTable(void) {
 
   // 4. Drag across a scrolled table lands at the right index.
   {
-    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNMockEngine* model = [XNMockEngine sampleEngine];
     for (int i = 0; i < 50; ++i) {
       XNTab* t = [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/s%d", i]];
       t.title = [NSString stringWithFormat:@"S%d", i];
@@ -5685,8 +5684,8 @@ void TestSharedShellRebind(void) {
   w.releasedWhenClosed = NO;
   w.titlebarAppearsTransparent = YES;
   w.contentView = [[NSView alloc] init];
-  XNBrowserModel* a = [XNBrowserModel sampleModel];
-  XNBrowserModel* b = [XNBrowserModel sampleModel];
+  XNMockEngine* a = [XNMockEngine sampleEngine];
+  XNMockEngine* b = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c =
       [[XNBrowserWindowController alloc] initWithModel:a
                                             shellState:[[XNShellState alloc] init]
@@ -5747,7 +5746,7 @@ void TestAttachedMode(void) {
   NSView* content = [[NSView alloc] init];
   w.contentView = content;
   NSResponder* originalNext = w.nextResponder;
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c =
       [[XNBrowserWindowController alloc] initWithModel:model attachedToWindow:w];
   __block int insetChanges = 0;
@@ -5854,7 +5853,7 @@ NSArray<XNSelectableBoxView*>* FavoriteTilesInGrid(XNBrowserWindowController* c)
   }];
 }
 
-NSString* FavoriteTitles(XNBrowserModel* model) {
+NSString* FavoriteTitles(XNMockEngine* model) {
   NSMutableArray* t = [NSMutableArray array];
   for (XNTab* tab in model.store.favorites) {
     [t addObject:[tab.title componentsSeparatedByString:@" "][0]];
@@ -5864,7 +5863,7 @@ NSString* FavoriteTitles(XNBrowserModel* model) {
 
 void TestFavoritesEditing(void) {
   Note(@"scenario: favorites editing (menu, drag, remove, reorder, wrap)");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   XNSidebarView* sb = c.sidebar;
@@ -6014,7 +6013,7 @@ void TestFavoritesEditing(void) {
   [c close];
 
   // No favorites: dragging a tab above the space header shows a drop zone.
-  XNBrowserModel* empty = [XNBrowserModel sampleModel];
+  XNMockEngine* empty = [XNMockEngine sampleEngine];
   for (XNTab* f in [empty.store.favorites copy]) {
     [empty removeFavorite:f];
   }
@@ -6139,7 +6138,7 @@ void TestLoadingBarUnit(void) {
 
 void TestLoadingBarInWindow(void) {
   Note(@"scenario: loading bar on the strip / page seam");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   XNLoadingBarView* bar = c.loadingBar;
@@ -6238,7 +6237,7 @@ void TestAppearanceSwitch(void) {
   Note(@"scenario: appearance switch (settings + gear menu)");
   NSAppearance* saved = NSApp.appearance;
   XNAppearanceChoice savedChoice = XNCurrentAppearanceChoice();
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   __block NSInteger notified = -1;
   XNSetAppearanceChangeHandler(^(XNAppearanceChoice choice) {
@@ -6327,7 +6326,7 @@ NSMenuItem* MenuItemTitled(NSMenu* menu, NSString* title) {
 
 void TestToolbarSettingsAndMenu(void) {
   Note(@"scenario: toolbar gear + 3-dot menu");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   XNToolbarBubbleView* tb = c.toolbar;
@@ -6452,10 +6451,10 @@ void TestToolbarSettingsAndMenu(void) {
   };
   for (auto& a : actions) {
     NSMenuItem* i = MenuItemTitled(menu, a.title);
-    NSUInteger before = model.executedBrowserCommands.count;
+    NSUInteger before = model.window.executedBrowserCommands.count;
     [NSApp sendAction:i.action to:i.target from:i];
-    Check(i.target == handler && model.executedBrowserCommands.count == before + 1 &&
-              model.executedBrowserCommands.lastObject.integerValue == a.cmd,
+    Check(i.target == handler && model.window.executedBrowserCommands.count == before + 1 &&
+              model.window.executedBrowserCommands.lastObject.integerValue == a.cmd,
           [NSString stringWithFormat:@"%@ runs command %ld", a.title, (long)a.cmd]);
   }
   const XNBrowserCommand toolCmds[] = {
@@ -6464,7 +6463,7 @@ void TestToolbarSettingsAndMenu(void) {
   for (NSUInteger n = 0; n < tools.itemArray.count; ++n) {
     NSMenuItem* i = tools.itemArray[n];
     [handler performBrowserCommand:i];
-    Check(model.executedBrowserCommands.lastObject.integerValue == toolCmds[n] &&
+    Check(model.window.executedBrowserCommands.lastObject.integerValue == toolCmds[n] &&
               i.tag == toolCmds[n],
           [NSString stringWithFormat:@"More Tools > %@ runs command %ld", i.title,
                                      (long)toolCmds[n]]);
@@ -6477,10 +6476,10 @@ void TestToolbarSettingsAndMenu(void) {
   Check(zoom.view && value && [value.stringValue isEqualToString:@"100%"], @"zoom row shows 100%");
   [handler zoomInClicked:nil];
   Spin(0.15);
-  Check(model.executedBrowserCommands.lastObject.integerValue == XNBrowserCommandZoomIn &&
+  Check(model.window.executedBrowserCommands.lastObject.integerValue == XNBrowserCommandZoomIn &&
             [value.stringValue isEqualToString:@"110%"],
         [NSString stringWithFormat:@"zoom + runs zoom in and the value updates (%@, last %@, model %ld)",
-                                   value.stringValue, model.executedBrowserCommands.lastObject,
+                                   value.stringValue, model.window.executedBrowserCommands.lastObject,
                                    (long)model.activeZoomPercent]);
   [handler zoomOutClicked:nil];
   [handler zoomOutClicked:nil];
@@ -6490,7 +6489,7 @@ void TestToolbarSettingsAndMenu(void) {
   Spin(0.15);
   Check([value.stringValue isEqualToString:@"100%"], @"zoom reset: 100%");
   [handler fullscreenClicked:nil];
-  Check(model.executedBrowserCommands.lastObject.integerValue == XNBrowserCommandToggleFullscreen,
+  Check(model.window.executedBrowserCommands.lastObject.integerValue == XNBrowserCommandToggleFullscreen,
         @"fullscreen button runs the fullscreen command");
   NSUInteger buttons = 0;
   for (NSButton* b in ViewsOfClass(zoom.view, NSButton.class)) {
@@ -6530,7 +6529,7 @@ void TestToolbarSettingsAndMenu(void) {
 // Settings are live: they apply to open windows at once.
 void TestSettingsApplyLive(void) {
   Note(@"scenario: settings apply live");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Check(c.sidebarVisible, @"sidebar docked by default");
@@ -6606,7 +6605,7 @@ void TestPlaceholderCacheAndChurn(void) {
   NSApp.appearance = saved;
 
   // XNIconButton: identical state = no redraw.
-  XNBrowserWindowController* host = MakeBrowser([XNBrowserModel sampleModel]);
+  XNBrowserWindowController* host = MakeBrowser([XNMockEngine sampleEngine]);
   XNIconButton* button = [XNIconButton buttonWithSymbol:@"arrow.clockwise"
                                               pointSize:12
                                                   alpha:0.7
@@ -6636,7 +6635,7 @@ void TestPlaceholderCacheAndChurn(void) {
   Dispose(host);
 
   // Extension buttons are rebuilt only when the actions changed.
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSUInteger reloads = c.toolbar.extensionReloadCount;
   for (int i = 0; i < 20; ++i) {
@@ -6863,8 +6862,8 @@ void RunLoopPass(void) {
   CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.001, true);
 }
 
-XNBrowserModel* ModelWithTabs(int n) {
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+XNMockEngine* ModelWithTabs(int n) {
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   for (int i = 0; i < n; ++i) {
     [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/m%d", i]];
   }
@@ -6873,7 +6872,7 @@ XNBrowserModel* ModelWithTabs(int n) {
 
 void TestCoalescedReloads(void) {
   Note(@"scenario: model changes coalesce into one reload per run-loop pass");
-  XNBrowserModel* model = ModelWithTabs(30);
+  XNMockEngine* model = ModelWithTabs(30);
   XNBrowserWindowController* c = MakeBrowser(model);
   InstallCounters();
   Spin(0.1);
@@ -7017,7 +7016,7 @@ void TestCoalescedReloads(void) {
 // Redraw / layout counts for the unaffected views while tabs are added.
 void TestNoNeedlessRedrawOrLayout(void) {
   Note(@"scenario: adding tabs redraws and lays out only what changed");
-  XNBrowserModel* model = ModelWithTabs(40);
+  XNMockEngine* model = ModelWithTabs(40);
   XNBrowserWindowController* c = MakeBrowser(model);
   InstallCounters();
   Layout(c.window);
@@ -7137,7 +7136,7 @@ void KeyPressWithFlags(NSWindow* w, NSString* chars, unsigned short keyCode,
 // count states, accessibility labels, hide.
 void TestFindBar(void) {
   Note(@"scenario: find bar");
-  XNBrowserWindowController* c = MakeBrowser([XNBrowserModel sampleModel]);
+  XNBrowserWindowController* c = MakeBrowser([XNMockEngine sampleEngine]);
   NSWindow* w = c.window;
   Check(!c.findBarVisible && c.findBarView == nil, @"find bar: not created until used");
 
@@ -7273,7 +7272,7 @@ XNPermissionPrompt* MakePrompt(BOOL quiet, BOOL once, int* counts) {
 
 void TestCustomizeButton(void) {
   Note(@"scenario: sidebar Customize button");
-  XNBrowserWindowController* c = MakeBrowser([XNBrowserModel sampleModel]);
+  XNBrowserWindowController* c = MakeBrowser([XNMockEngine sampleEngine]);
   NSWindow* w = c.window;
   Layout(w);
   NSView* btn = c.sidebar.customizeButton;
@@ -7382,7 +7381,7 @@ static BOOL GlassStructureOk(XNGlassView* g) {
 // strength / tint / blur of the space, live swipe blend, faded show / hide.
 void TestEmptyStateGlass(void) {
   Note(@"scenario: empty state glass");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   [model addSpaceNamed:@"Second" emoji:@"🌊"];
@@ -7457,7 +7456,7 @@ void TestEmptyStateGlass(void) {
         @"cancel: the empty state glass is back on the old space's values");
 
   // Show / hide fade (not a pop).
-  XNBrowserModel* m2 = [XNBrowserModel emptyModel];
+  XNMockEngine* m2 = [XNMockEngine emptyEngine];
   XNBrowserWindowController* c2 = MakeBrowser(m2);
   ParkTiled(c2.window, 1, NSMakePoint(-10000, -14000));
   Layout(c2.window);
@@ -7527,7 +7526,7 @@ static BOOL BackdropBehindGlass(XNBrowserWindowController* c, BOOL hasBackground
 
 void TestCustomizeSpaceColor(void) {
   Note(@"scenario: customize space + space background");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -7880,7 +7879,7 @@ void TestCustomizeSpaceColor(void) {
   Spin(0.3);
   Check(SurfacesAreGlass(c, YES), @"fullscreen exit: still glass");
 
-  XNBrowserWindowController* pc = MakeBrowser([XNBrowserModel privateModel]);
+  XNBrowserWindowController* pc = MakeBrowser([XNMockEngine privateEngine]);
   Layout(pc.window);
   Check(pc.sidebar.customizeButton.hidden,
         @"private window hides the Customize button");
@@ -7893,7 +7892,7 @@ void TestCustomizeSpaceColor(void) {
 
 void TestPermissionPrompt(void) {
   Note(@"scenario: permission prompt");
-  XNBrowserWindowController* c = MakeBrowser([XNBrowserModel sampleModel]);
+  XNBrowserWindowController* c = MakeBrowser([XNMockEngine sampleEngine]);
   NSWindow* w = c.window;
   int counts[4] = {0, 0, 0, 0};
   Check(c.permissionPromptView == nil && c.toolbar.omnibox.permissionChip.hidden,
@@ -8101,7 +8100,7 @@ void TestVisualVerify(void) {
 
     // Customize popover.
     {
-      XNBrowserModel* model = [XNBrowserModel sampleModel];
+      XNMockEngine* model = [XNMockEngine sampleEngine];
       XNBrowserWindowController* c = MakeBrowser(model);
       NSWindow* w = c.window;
       w.appearance = [NSAppearance appearanceNamed:ap];
@@ -8135,7 +8134,7 @@ void TestVisualVerify(void) {
     CGFloat glass, blur;
   } const combos[] = {{0, 0}, {0.75, 0}, {0, 0.75}, {0.75, 0.75}};
   for (auto combo : combos) {
-    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNMockEngine* model = [XNMockEngine sampleEngine];
     XNBrowserWindowController* c = MakeBrowser(model);
     NSWindow* w = c.window;
     XNSpace* space = model.store.space;
@@ -8173,7 +8172,7 @@ void TestVisualVerify(void) {
 
   // Favorites: unselected vs selected, and the drag-into-favorites drop box.
   {
-    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNMockEngine* model = [XNMockEngine sampleEngine];
     XNBrowserWindowController* c = MakeBrowser(model);
     NSWindow* w = c.window;
     XNSpace* space = model.store.space;
@@ -8288,7 +8287,7 @@ static XNRegionStats RegionStats(NSData* a, NSData* b, NSData* mask, size_t iw, 
 // have nothing behind the window: only the structure is checked there.
 void TestGlassIgnoresBehindWindow(void) {
   Note(@"scenario: glass samples only the window's own content");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -8424,7 +8423,7 @@ void TestGlassIgnoresBehindWindow(void) {
 
 void TestGlassBatch(void) {
   Note(@"scenario: content above glass, click-through when hidden, subtle favorites");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -8845,7 +8844,7 @@ void TestPathfinderSmartCheck() {
 
 void TestSettingsWindow() {
   Note(@"scenario: settings window and pathfinder rules editor");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   XNPathfinderStore* store = MakeStore();
   XNPathfinderStore* savedShared = XNPathfinderStore.shared;
@@ -9109,13 +9108,13 @@ void TestSettingsWindow() {
               [adv.resetButton.title isEqualToString:@"Reset Xenon state…"] && [adv.openDataFolderButton.title isEqualToString:@"Open data folder"],
           @"advanced: button titles");
     [adv.chromiumSettingsButton performClick:nil];
-    Check(model.lastOpenedSettingsPage == nil && model.lastOpenedSettingsPage.length == 0, @"advanced: Chromium Settings… opens the settings home");
+    Check(model.window.lastOpenedSettingsPage == nil && model.window.lastOpenedSettingsPage.length == 0, @"advanced: Chromium Settings… opens the settings home");
     [adv.chromiumPrivacyButton performClick:nil];
-    Check([model.lastOpenedSettingsPage isEqualToString:@"privacy"], @"advanced: Chromium Privacy Settings… opens privacy");
-    NSUInteger ran = model.executedBrowserCommands.count;
+    Check([model.window.lastOpenedSettingsPage isEqualToString:@"privacy"], @"advanced: Chromium Privacy Settings… opens privacy");
+    NSUInteger ran = model.window.executedBrowserCommands.count;
     if (adv.developerToolsButton.enabled) {
       [adv.developerToolsButton performClick:nil];
-      Check(model.executedBrowserCommands.count == ran + 1 && [model.executedBrowserCommands.lastObject integerValue] == XNBrowserCommandDeveloperTools,
+      Check(model.window.executedBrowserCommands.count == ran + 1 && [model.window.executedBrowserCommands.lastObject integerValue] == XNBrowserCommandDeveloperTools,
             @"advanced: Developer Tools runs the command");
     }
     [adv.openDataFolderButton performClick:nil];
@@ -9172,7 +9171,7 @@ void TestSettingsWindow() {
 // profiles; the rule editor's profile picker follows the model's profiles.
 void TestLinksPane() {
   Note(@"scenario: settings links pane");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   XNPathfinderStore* store = MakeStore();
   XNPathfinderStore* savedShared = XNPathfinderStore.shared;
@@ -9285,7 +9284,7 @@ void TestLinksPane() {
 // Settings > Profiles on the mock model: list, per-profile values that
 // follow the selection, data rows, add / rename / remove (never the last),
 // inline load errors, asynchronous loading, private windows.
-static NSString* LoadedArchive(XNBrowserModel* model, NSString* pid, XNProfileSettings* __strong* out) {
+static NSString* LoadedArchive(XNMockEngine* model, NSString* pid, XNProfileSettings* __strong* out) {
   __block XNProfileSettings* got = nil;
   [model loadSettingsForProfile:pid completion:^(XNProfileSettings* s, NSString* e) { got = s; }];
   if (out) *out = got;
@@ -9294,7 +9293,7 @@ static NSString* LoadedArchive(XNBrowserModel* model, NSString* pid, XNProfileSe
 
 void TestProfilesPane() {
   Note(@"scenario: settings profiles pane");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   XNSettingsWindowController* wc = [XNSettingsWindowController sharedController];
   [wc.window orderOut:nil];
@@ -9373,7 +9372,7 @@ void TestProfilesPane() {
 
   // Data rows and Search Settings open the profile's page in its Space.
   [pane.dataRows[1] performClick:nil];
-  Check([model.lastOpenedSettingsPage isEqualToString:@"passwords"] && [model.lastOpenedSettingsProfile isEqualToString:@"mock-profile-personal"] &&
+  Check([model.window.lastOpenedSettingsPage isEqualToString:@"passwords"] && [model.window.lastOpenedSettingsProfile isEqualToString:@"mock-profile-personal"] &&
             model.store.space == model.spaceList.spaces[1],
         @"profiles: Passwords opens chrome://settings/passwords in Personal's Space");
   [model selectSpaceAtIndex:0];
@@ -9381,11 +9380,11 @@ void TestProfilesPane() {
   BOOL pagesOk = YES;
   for (NSUInteger i = 0; i < 5; ++i) {
     [pane.dataRows[i] performClick:nil];
-    pagesOk &= [model.lastOpenedSettingsPage isEqualToString:pages[i]];
+    pagesOk &= [model.window.lastOpenedSettingsPage isEqualToString:pages[i]];
   }
   Check(pagesOk, @"profiles: each data row opens its settings page");
   [pane.searchSettingsButton performClick:nil];
-  Check([model.lastOpenedSettingsPage isEqualToString:@"searchEngines"], @"profiles: Search Settings… opens the search engines page");
+  Check([model.window.lastOpenedSettingsPage isEqualToString:@"searchEngines"], @"profiles: Search Settings… opens the search engines page");
   [model selectSpaceAtIndex:0];
 
   // Rename: display name only.
@@ -9451,8 +9450,8 @@ void TestProfilesPane() {
   Check(pane.shownProfiles.count == 1 && model.spaceList.spaces.count == 1 && !pane.activeAlert, @"remove: refuses the last profile");
 
   // Inline error when a profile cannot be loaded, async loading.
-  XNBrowserModel* other = [XNBrowserModel sampleModel];
-  other.failingProfileIDs = [NSSet setWithObject:@"mock-profile-personal"];
+  XNMockEngine* other = [XNMockEngine sampleEngine];
+  other.window.failingProfileIDs = [NSSet setWithObject:@"mock-profile-personal"];
   [wc showForModel:other section:XNSettingsSectionProfiles relativeToWindow:c.window];
   pane = (XNProfilesPane*)wc.currentPane;
   [pane selectProfileWithID:@"mock-profile-personal"];
@@ -9461,8 +9460,8 @@ void TestProfilesPane() {
         @"error: a profile that cannot be loaded shows an inline error, controls off");
   [pane selectProfileWithID:@"mock-profile-work"];
   Check(pane.errorLabel.hidden && pane.archivePopup.enabled, @"error: another profile clears it");
-  other.failingProfileIDs = nil;
-  other.asyncProfileLoading = YES;
+  other.window.failingProfileIDs = nil;
+  other.window.asyncProfileLoading = YES;
   [pane selectProfileWithID:@"mock-profile-research"];
   Check(pane.loadingSettings && !pane.archivePopup.enabled, @"async: controls wait while the profile loads");
   Spin(0.2);
@@ -9476,7 +9475,7 @@ void TestProfilesPane() {
   Snapshot(wc.window, @"settings-profiles", nil);
 
   // Private window: no profile management.
-  XNBrowserModel* priv = [XNBrowserModel privateModel];
+  XNMockEngine* priv = [XNMockEngine privateEngine];
   [wc showForModel:priv section:XNSettingsSectionProfiles relativeToWindow:c.window];
   pane = (XNProfilesPane*)wc.currentPane;
   Check(pane.profileTable == nil && priv.profiles.count == 0, @"private: no profile list");
@@ -9503,7 +9502,7 @@ static NSEvent* KeyDownEvent(NSWindow* w, unsigned short code, NSString* chars) 
 
 void TestPathfinderPopup() {
   Note(@"scenario: pathfinder popup");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   XNPathfinderPopupView.reduceMotionOverride = 1;
@@ -9984,7 +9983,7 @@ void TestShortcutsMenusAndKeys() {
   NSMenuItem* go2 = [spaces.submenu itemWithTag:2];
   Check([go2.keyEquivalent isEqualToString:@"2"] && go2.keyEquivalentModifierMask == (NSEventModifierFlagOption | NSEventModifierFlagControl),
         @"menus: Spaces menu built after a rebinding shows it (⌃⌥2)");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   [store setCombo:[XNKeyCombo comboFromString:@"⌃⌥⌘,"] forCommand:@"window.settings"];
   NSMenu* more = XNCreateBrowserAppMenu(model, nil);
   NSMenuItem* moreSettings = nil;
@@ -10047,7 +10046,7 @@ void TestShortcutsPane() {
   XNShortcutStore* savedShared = XNShortcutStore.shared;
   XNShortcutStore* store = [[XNShortcutStore alloc] init];
   XNShortcutStore.shared = store;
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   XNSettingsWindowController* wc = [XNSettingsWindowController sharedController];
   [wc.window orderOut:nil];
@@ -10245,7 +10244,7 @@ void TestReviewFixes(void) {
   Note(@"scenario: code-review fixes (bookmark shortcut, option-only bindings, settings retarget, move debounce)");
   // F1: Cmd+D adds; a second press never deletes the bookmark.
   {
-    XNBrowserModel* model = [XNBrowserModel sampleModel];
+    XNMockEngine* model = [XNMockEngine sampleEngine];
     XNBrowserWindowController* c = MakeBrowser(model);
     if (model.store.activeTab.bookmarked) [model toggleBookmarkOnActiveTab];
     [c bookmarkPage:nil];
@@ -10260,8 +10259,8 @@ void TestReviewFixes(void) {
         @"review: option-only combos are not usable; cmd / ctrl / function keys are");
   // F6 + F8: the settings window follows a model that goes away; moves are debounced.
   {
-    XNBrowserModel* m1 = [XNBrowserModel sampleModel];
-    XNBrowserModel* m2 = [XNBrowserModel sampleModel];
+    XNMockEngine* m1 = [XNMockEngine sampleEngine];
+    XNMockEngine* m2 = [XNMockEngine sampleEngine];
     XNBrowserWindowController* c = MakeBrowser(m1);
     XNSettingsWindowController* wc = [[XNSettingsWindowController alloc] init];
     NSURL* stateURL = [NSURL fileURLWithPath:[gOutDir stringByAppendingPathComponent:@"review-settings-move.plist"]];
@@ -10293,7 +10292,7 @@ void TestReviewFixes(void) {
 
 void TestSettingsAccessibility() {
   Note(@"scenario: settings accessibility, keyboard loop, both appearances, restore");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   XNPathfinderStore* store = MakeStore();
   XNPathfinderStore* savedShared = XNPathfinderStore.shared;
@@ -10409,9 +10408,9 @@ void TestSettingsAccessibility() {
   Check(gp.defaultBrowserLabel && [gp.defaultBrowserLabel.stringValue isEqualToString:@"Xenon is not your default browser"] && gp.makeDefaultButton.enabled,
         @"general: shows that Xenon is not the default browser, Make Default enabled");
   [gp.makeDefaultButton performClick:nil];
-  Check(model.makeDefaultBrowserCount == 1 && [gp.defaultBrowserLabel.stringValue isEqualToString:@"Xenon is your default browser"] && !gp.makeDefaultButton.enabled,
+  Check(model.window.makeDefaultBrowserCount == 1 && [gp.defaultBrowserLabel.stringValue isEqualToString:@"Xenon is your default browser"] && !gp.makeDefaultButton.enabled,
         @"general: Make Default asks the model once, then shows the new state and turns off");
-  model.mockDefaultBrowserState = XNDefaultBrowserStateDefault;
+  model.window.mockDefaultBrowserState = XNDefaultBrowserStateDefault;
   [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
   gp = (XNGeneralPane*)wc.currentPane;
   Check([gp.defaultBrowserLabel.stringValue containsString:@"is your default"] && !gp.makeDefaultButton.enabled, @"general: a default Xenon shows it, button off");
@@ -10423,11 +10422,11 @@ void TestSettingsAccessibility() {
   [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
   gp = (XNGeneralPane*)wc.currentPane;
   Check(gp.startupPopup.indexOfSelectedItem == 1, @"general: the stored startup choice shows again");
-  model.mockStartupBehaviorManaged = YES;
+  model.window.mockStartupBehaviorManaged = YES;
   [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
   gp = (XNGeneralPane*)wc.currentPane;
   Check(!gp.startupPopup.enabled && !gp.startupManagedLabel.hidden, @"general: a managed startup setting is read-only with a note");
-  model.mockStartupBehaviorManaged = NO;
+  model.window.mockStartupBehaviorManaged = NO;
   model.startupBehavior = XNStartupBehaviorNewTab;
 
   // Window restore: position and last pane, across opens and "restarts".
@@ -10495,7 +10494,7 @@ void TestPinAnimation(void) {
     }
     return d;
   };
-  auto Pin = ^(XNBrowserModel* model, XNTab* tab) {
+  auto Pin = ^(XNMockEngine* model, XNTab* tab) {
     [model togglePinAtIndex:(NSInteger)[model.store.space.tabs indexOfObject:tab]];
     [XNBrowserWindowController flushAllPendingReloads];
   };
@@ -10508,7 +10507,7 @@ void TestPinAnimation(void) {
 
   // Reference: Reduce Motion = instant, no animation machinery at all.
   XNSidebarView.reduceMotionOverride = 1;
-  XNBrowserModel* refModel = [XNBrowserModel sampleModel];
+  XNMockEngine* refModel = [XNMockEngine sampleEngine];
   XNBrowserWindowController* rc = MakeBrowser(refModel);
   XNSpace* refWork = refModel.store.space;
   XNTab* refHn = TabTitled(refWork, @"Hacker");
@@ -10528,7 +10527,7 @@ void TestPinAnimation(void) {
 
   // Animated path on an identical model.
   XNSidebarView.reduceMotionOverride = 0;
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   XNSidebarView* sb = c.sidebar;
   XNSpace* work = model.store.space;
@@ -10620,7 +10619,7 @@ void TestMediaControls(void) {
   Note(@"scenario: media controls on tabs");
   NSInteger savedOverride = XNSidebarView.reduceMotionOverride;
   XNSidebarView.reduceMotionOverride = 1;
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   XNSpace* work = model.store.space;
   XNTab* active = model.store.activeTab;

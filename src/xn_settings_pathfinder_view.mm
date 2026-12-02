@@ -445,21 +445,18 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
 
 #pragma mark Profiles
 
-// The model's profiles when it has the API and any (not a private window),
-// else the store's provider (Chromium: every profile of the profile manager).
+// The model's profiles (none in a private window or without a model), else
+// the store's provider (Chromium: every profile of the profile manager).
 - (NSArray<XNPathfinderProfile*>*)currentProfiles {
-  id<XNBrowserModelProtocol> model = _model;
-  if ([model respondsToSelector:@selector(profiles)]) {
-    NSArray<XNProfileInfo*>* infos = model.profiles;
-    if (infos.count > 0) {
-      NSMutableArray* out = [NSMutableArray array];
-      for (XNProfileInfo* info in infos) {
-        [out addObject:PathfinderProfileFromInfo(info)];
-      }
-      return out;
-    }
+  NSArray<XNProfileInfo*>* infos = _model.profiles;
+  if (!infos.count) {
+    return _store.profiles ?: @[];
   }
-  return _store.profiles ?: @[];
+  NSMutableArray* out = [NSMutableArray array];
+  for (XNProfileInfo* info in infos) {
+    [out addObject:PathfinderProfileFromInfo(info)];
+  }
+  return out;
 }
 
 - (NSArray<XNPathfinderProfile*>*)pickerProfiles { return _profiles; }

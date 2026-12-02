@@ -34,7 +34,6 @@ extern const CGFloat kXNSettingsPaneWidth;
 @property(nonatomic, readonly) NSView* view;
 // The height the window's content area needs to show |view| fully.
 @property(nonatomic, readonly) CGFloat fittingHeight;
-@optional
 // The pane is about to be shown / has been hidden (it may refresh its data).
 - (void)willShow;
 - (void)didHide;

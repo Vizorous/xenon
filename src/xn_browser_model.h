@@ -2,11 +2,11 @@
 // Use of this source code is governed by a BSD-style license.
 //
 // The Xenon browser model. Views send commands to |XNBrowserModelProtocol|
-// (an XNSpaceEngine) and draw its |store|; it has two implementations:
-//  - XNBrowserModel (below): in-memory mock used by the standalone app and the
-//    UI tests (fake pages, fake loading, fake history).
+// (one Space's engine) and draw its |store|; it has two implementations:
 //  - XNChromiumBrowserModel (chromium/xn_chromium_browser_model.h): wraps a
 //    Browser's TabStripModel; only built in the Chromium GN target.
+//  - XNMockEngine (standalone/xn_mock_engine.h): the standalone app's and UI
+//    tests' stand-in (fake pages, fake loading, fake history).
 // XNTab / XNSpace / XNHistoryEntry are plain data shared by both.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_BROWSER_MODEL_H_
@@ -141,8 +141,6 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 // the row shows its saved title and favicon; selecting it opens the page.
 // Views draw it like any other row.
 @property(nonatomic) BOOL unloaded;
-// An archived tab: the space it was archived from (nil when unknown).
-@property(nonatomic, weak, nullable) XNSpace* archivedFromSpace;
 // Media controls. |audible|: the tab played sound recently (Chromium: the
 // tab alert state AUDIO_PLAYING or AUDIO_MUTING, i.e. RecentlyAudibleHelper),
 // muted or not: the row shows a mute button. |muted|: the tab's audio is
@@ -158,7 +156,7 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 @end
 
 @interface XNSpace : NSObject
-// Stable id (Chromium model: the id tabs are tagged with). 0 in the mock.
+// Stable id (Chromium: the registry's; the mock numbers its Spaces).
 @property(nonatomic) NSInteger identifier;
 @property(nonatomic, copy) NSString* name;
 // Single emoji shown in the sidebar space switcher and header.
@@ -187,10 +185,6 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 // Number of leading tabs that are pinned.
 @property(nonatomic, readonly) NSInteger pinnedCount;
 @property(nonatomic) NSInteger activeIndex;  // -1 when empty.
-// Tabs of this space that were shown before the current one, most recent
-// first (per space). Closing the shown tab goes back through it (skipping
-// tabs that are closed or unloaded); nothing left = the empty state.
-@property(nonatomic, readonly) NSMutableArray<XNTab*>* tabHistory;
 // Whether the pinned section under the space header is collapsed.
 @property(nonatomic) BOOL pinnedCollapsed;
 // The browser profile that backs this space (cookies, storage, logins,
@@ -312,13 +306,13 @@ NSString* _Nullable XNURLForInput(NSString* input);
 // Stand-in favicon colour for |url|, stable per host.
 NSColor* XNFaviconColorForURL(NSString* url);
 
-// A Space's engine plus what is not Space state yet (settings, profiles,
+// A Space's engine plus what is not Space state (settings, profiles,
 // browser menu, autocomplete). Space state is read from |store|.
 @protocol XNBrowserModelProtocol <XNSpaceEngine>
 
 // The Spaces of the window this engine shows in; the views switch between
 // them. Chromium: the window host's list (an engine alone lists its own
-// Space); the mock lists its spaces.
+// Space); the mock: its window's.
 @property(nonatomic, readonly) id<XNSpaceList> spaceList;
 
 // Seconds of inactivity before an unpinned tab is archived; 0 = never.
@@ -329,7 +323,6 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // Visited pages, newest first, one entry per URL (max 200).
 @property(nonatomic, readonly) NSArray<XNHistoryEntry*>* history;
 
-@optional
 // A slide to the Space at |index| has just started (committed); the model
 // may prepare it (Chromium wakes the incoming Space's page).
 - (void)spaceSlideCommittedToIndex:(NSInteger)index;
@@ -353,8 +346,8 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // card is on "appearance"; nil = the settings home).
 - (void)openSettingsPage:(nullable NSString*)subpage;
 // The folder Xenon's data lives in (Chromium: the user data dir), for the
-// Settings window's "Open data folder"; nil / not implemented: the app's
-// Application Support folder.
+// Settings window's "Open data folder"; nil: the app's Application Support
+// folder.
 - (nullable NSURL*)dataFolderURL;
 
 #pragma mark Default browser and startup (Settings > General)
@@ -414,66 +407,21 @@ NSColor* XNFaviconColorForURL(NSString* url);
 @property(nonatomic, readonly) NSInteger activeZoomPercent;
 
 // Real autocomplete for the command bar (Chromium's omnibox engine). A new
-// session per command bar; the mock does not implement it (the bar then
-// computes its own suggestions).
-- (id<XNAutocompleteSession>)makeAutocompleteSession;
+// session per command bar; nil (the mock): the bar computes its own
+// suggestions.
+- (nullable id<XNAutocompleteSession>)makeAutocompleteSession;
 // Favicon of the page at |url| (history, typed URL, favorites), looked up in
 // Chromium's favicon database. Returns the cached image right away, or nil;
 // when nil, |completion| (main thread, may be skipped when nothing is found)
-// delivers it later. Not implemented by the mock.
+// delivers it later. The mock has none.
 - (nullable NSImage*)faviconForPageURL:(NSString*)url
                             completion:(nullable void (^)(NSImage* image))completion;
 // A private window (Chromium: incognito or guest profile). It has exactly
 // one space (named "Private" / "Guest"), no favorites, and nothing it does
 // is persisted. The UI drops space switching and favorites and uses the
-// private look (dark, violet-tinted glass). Not implemented = NO.
+// private look (dark, violet-tinted glass).
 @property(nonatomic, readonly, getter=isPrivateWindow) BOOL privateWindow;
 @end
-
-// In-memory mock implementation (standalone app and UI tests).
-@interface XNBrowserModel : NSObject <XNBrowserModelProtocol>
-// Stand-in per-profile cookie jars: every space has its own (keyed by its
-// |profileIdentifier|), as in Chromium. Deleting a space erases its jar.
-- (NSDictionary<NSString*, NSString*>*)cookiesForSpace:(XNSpace*)space;
-- (void)setCookie:(NSString*)name value:(NSString*)value inSpace:(XNSpace*)space;
-// Populated with the sample data shown in the Figma file.
-+ (instancetype)sampleModel;
-// One "Work" space with a single New Tab page, same pinned tiles.
-+ (instancetype)emptyModel;
-// A private window's model: one "Private" space, no favorites.
-+ (instancetype)privateModel;
-@property(nonatomic, readonly, getter=isPrivateWindow) BOOL privateWindow;
-// Tests: the commands run and the settings page opened since creation.
-@property(nonatomic, readonly) NSArray<NSNumber*>* executedBrowserCommands;
-@property(nonatomic, readonly, nullable) NSString* lastOpenedSettingsPage;
-@property(nonatomic) NSInteger activeZoomPercent;
-// Standalone: shows the native settings window (nothing else to open).
-@property(nonatomic, copy, nullable) void (^onOpenSettings)(NSString* _Nullable subpage);
-// Tests: the mock's default-browser state and how many times Make Default ran.
-@property(nonatomic) XNDefaultBrowserState mockDefaultBrowserState;
-@property(nonatomic, readonly) NSInteger makeDefaultBrowserCount;
-@property(nonatomic) BOOL mockStartupBehaviorManaged;
-// Tests / standalone: sets |tab|'s media state as a page would (posts the
-// tab change). Pausing through -togglePlayPauseForTab: silences the tab
-// (|audible| NO) and resuming restores it, as real audio would.
-- (void)setMediaForTab:(XNTab*)tab
-               audible:(BOOL)audible
-                 muted:(BOOL)muted
-              playback:(XNMediaPlaybackState)playback;
-// Tests: how many times the media buttons ran their model actions.
-@property(nonatomic, readonly) NSInteger toggleMuteCount;
-@property(nonatomic, readonly) NSInteger togglePlayPauseCount;
-// Tests: the profile -openSettingsPage:forProfile: last opened a page in.
-@property(nonatomic, readonly, nullable) NSString* lastOpenedSettingsProfile;
-// Tests: loading these profiles fails (the pane's inline error).
-@property(nonatomic, copy, nullable) NSSet<NSString*>* failingProfileIDs;
-// Tests: profile settings load asynchronously (next run-loop turn), as an
-// unloaded Chromium profile does.
-@property(nonatomic) BOOL asyncProfileLoading;
-@end
-
-// YES when |model| is a private (incognito / guest) window's model.
-BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> _Nullable model);
 
 NS_ASSUME_NONNULL_END
 

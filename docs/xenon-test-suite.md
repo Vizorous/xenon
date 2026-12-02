@@ -26,7 +26,8 @@ in `CLAUDE.md` stay in force for every other run.
 ### 2.1 Structure
 
 1. Standalone suite (`standalone/run_ui_tests.sh`, `XN_TEST_SCREEN="Testing Display"`,
-   under `timeout 900`): shared Cocoa code, mock model, pixels of Xenon's own views.
+   under `timeout 900`): shared Cocoa code, mock engine (`standalone/xn_mock_engine.*`, one `XNMockEngine` per Space
+   behind an `XNMockWindow`, replacing the old mock model), pixels of Xenon's own views.
 2. Helium selftests (`testdata/run_selftests.sh [phase ...]`): real Chromium tabs, one
    throwaway profile per phase, fixtures from `make_fixtures.sh` on 127.0.0.1:8799.
 3. On-screen captures (`testdata/run_onscreen.sh`): window-only screenshots, light / dark.

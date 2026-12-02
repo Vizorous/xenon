@@ -3485,7 +3485,7 @@ void RunPersist1() {
   XNStoredFolder* folder = [[XNStoredFolder alloc] init];
   folder.identifier = @"folder-reading";
   folder.name = @"Reading";
-  folder.spaceID = 0;
+  folder.inFavorites = YES;
   [e.state.folders addObject:folder];
   e.state.favorites.lastObject.folderID = folder.identifier;
   [e.state changed];
@@ -3850,7 +3850,7 @@ void RunPersist2() {
     const NSInteger own = e.model.spaceID;
     Check(e.state.space.identifier == own && [e.state.space.name isEqualToString:@"Alpha"] &&
               e.state.favorites.count == 1 && [e.state.favorites[0].title isEqualToString:@"FV"] &&
-              e.state.favorites[0].spaceID == own && pv.pinned && pv.spaceID == own &&
+              pv.pinned &&
               ![e.state tabWithID:@"t-2"] && e.state.archive.count == 1,
           @"version 1 state migrated into the one space (favorite, pinned tab of the other "
           @"space, archive; unpinned record dropped)");
@@ -3865,8 +3865,7 @@ void RunPersist2() {
         @"\"tabs\":[]}";
     [e.state loadSerializedForTesting:v2];
     Spin(0.5);
-    Check(e.state.favorites.count == 2 && e.state.favorites[0].spaceID == own &&
-              e.state.favorites[1].spaceID == own,
+    Check(e.state.favorites.count == 2,
           @"version 2 favorites (global) are the space's");
     // Version 3 with registry ids (phase F, two Spaces in this profile): only
     // this Space's records stay; the other one's moved to its own profile.
@@ -5648,7 +5647,7 @@ void CheckPrivateWindow(XenonWindow* xw, NSString* name, NSString* label) {
   XNBrowserWindowController* c = xw->controller();
   id<XNBrowserModelProtocol> model = c.model;
   Spin(1);
-  Check(c.attached && c.privateWindow && XNIsPrivateModel(model),
+  Check(c.attached && c.privateWindow && model.privateWindow,
         [NSString stringWithFormat:@"%@: Xenon attached, private model", label]);
   Check(model.spaceList.spaces.count == 1 && [model.store.space.name isEqualToString:name] &&
             ViewHasLabel(c.sidebar.spaceHeader, name),
@@ -9318,7 +9317,7 @@ void FollowShownWindow(Env& e) {
 bool FollowNewSpace(Env& e, NSString* name) {
   XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
   bool ok = WaitFor(^{
-    XNSpace* shown = group.shownWindow ? group.shownWindow->model().currentSpace : nil;
+    XNSpace* shown = group.shownWindow ? group.shownWindow->model().space : nil;
     return [shown.name isEqualToString:name] && !group.swapping;
   }, 25);
   Spin(0.3);
@@ -9639,13 +9638,13 @@ void RunSpacesMigrate(bool again) {
     return [group isSpaceReady:work.identifier] && [group isSpaceReady:play.identifier];
   }, 25);
   Check(ready, @"migrate: each moved Space's profile loaded and got its window");
-  Check(e.model.spaceID == home.identifier && [SavedSummary(e.model.currentSpace) isEqualToString:@"H1*,H2"],
+  Check(e.model.spaceID == home.identifier && [SavedSummary(e.model.space) isEqualToString:@"H1*,H2"],
         [NSString stringWithFormat:@"migrate: Default keeps only Home's tabs (%@)",
-                                   SavedSummary(e.model.currentSpace)]);
+                                   SavedSummary(e.model.space)]);
   XNChromiumBrowserModel* workModel = [group modelForSpace:work.identifier];
   XNChromiumBrowserModel* playModel = [group modelForSpace:play.identifier];
-  XNSpace* workSpace = workModel.currentSpace;
-  XNSpace* playSpace = playModel.currentSpace;
+  XNSpace* workSpace = workModel.space;
+  XNSpace* playSpace = playModel.space;
   Check([SavedSummary(workSpace) isEqualToString:@"W1*,W2"] &&
             [SavedSummary(playSpace) isEqualToString:@"P1"],
         [NSString stringWithFormat:@"migrate: Work's and Play's tabs and pins moved with them "
@@ -9657,7 +9656,7 @@ void RunSpacesMigrate(bool again) {
   Check([[favs componentsJoinedByString:@","] isEqualToString:@"WF1"] &&
             workModel.store.archivedTabs.count == 1u &&
             [workModel.store.archivedTabs.firstObject.title isEqualToString:@"WA"] &&
-            e.model.store.archivedTabs.count == 1u && e.model.currentSpace.favorites.count == 1u,
+            e.model.store.archivedTabs.count == 1u && e.model.space.favorites.count == 1u,
         [NSString stringWithFormat:@"migrate: favorites and archive moved per Space (Work favorites %@, "
                                    @"archive %lu / Home archive %lu)", favs,
                                    (unsigned long)workModel.store.archivedTabs.count,
@@ -10170,8 +10169,10 @@ void RunShellState(int part) {
   Check(e.c.sidebarPeeking, @"shell-1: hovering the left edge peeks");
   Check(SwitchToSpace(e, @"Iso") && e.c.sidebarPeeking && !e.c.sidebarVisible,
         @"shell-1: the peek carries over a switch, still not docked");
-  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+  // Over the page, not off the window: leaving through the left edge keeps a peek open.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(900, 300);
   WaitFor(^{ return !e.c.sidebarPeeking; }, 3);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
   Check(!e.c.sidebarPeeking && ShellDocked(host, false) &&
             ShellStateFileValue(@"sidebar_visible") == 0,
         @"shell-1: the peek ends, the sidebar stays hidden for the relaunch");

@@ -1088,22 +1088,13 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _sidebar.onSpaceSwipeProgress = ^(NSInteger from, NSInteger to, CGFloat progress) {
     XNBrowserWindowController* me = weakSelf;
     [me blendSpaceFrom:from to:to progress:progress];
-    id<XNBrowserModelProtocol> model = me.model;
-    if ([model respondsToSelector:@selector(spaceSlideFromIndex:toIndex:progress:)]) {
-      [model spaceSlideFromIndex:from toIndex:to progress:progress];
-    }
+    [me.model spaceSlideFromIndex:from toIndex:to progress:progress];
   };
   _sidebar.onSpaceSlideCommitted = ^(NSInteger index) {
-    id<XNBrowserModelProtocol> model = weakSelf.model;
-    if ([model respondsToSelector:@selector(spaceSlideCommittedToIndex:)]) {
-      [model spaceSlideCommittedToIndex:index];
-    }
+    [weakSelf.model spaceSlideCommittedToIndex:index];
   };
   _sidebar.onSpaceSlideNearEnd = ^(NSInteger index) {
-    id<XNBrowserModelProtocol> model = weakSelf.model;
-    if ([model respondsToSelector:@selector(spaceSlideNearlyLandedAtIndex:)]) {
-      [model spaceSlideNearlyLandedAtIndex:index];
-    }
+    [weakSelf.model spaceSlideNearlyLandedAtIndex:index];
   };
   _sidebar.onToggleSidebar = ^{
     [weakSelf toggleSidebar:nil];
@@ -1534,7 +1525,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 }
 
 - (BOOL)isPrivateWindow {
-  return XNIsPrivateModel(_model);
+  return _model.privateWindow;
 }
 
 // Incognito / guest: always dark, a deep violet backdrop tint and violet
@@ -1703,11 +1694,8 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 // Shows the active tab's load state (a different tab snaps to its state).
 - (void)updateLoadingBar {
   XNTab* tab = _model.store.activeTab;
-  id<XNBrowserModelProtocol> model = _model;
   // Helium's "Show progress bar" setting.
-  BOOL show = ![model respondsToSelector:@selector(showLoadingBar)] ||
-              model.showLoadingBar;
-  [_loadingBar showLoading:show && tab.loading
+  [_loadingBar showLoading:_model.showLoadingBar && tab.loading
                   progress:tab.loadProgress
                     forKey:tab];
 }
@@ -2015,8 +2003,8 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 
 - (void)archiveTab:(id)sender {
   XNTab* tab = _model.store.activeTab;
-  if (tab && [_model respondsToSelector:@selector(archiveTab:)]) {
-    [(id)_model archiveTab:tab];
+  if (tab) {
+    [_model archiveTab:tab];
   }
 }
 
@@ -3059,8 +3047,7 @@ static NSRect ScreenRectOf(NSView* view) {
     return tab && !tab.isFavorite;
   }
   if (action == @selector(archiveTab:)) {
-    return tab && !tab.isFavorite && !tab.pinned && !tab.isNewTabPage &&
-           [_model respondsToSelector:@selector(archiveTab:)];
+    return tab && !tab.isFavorite && !tab.pinned && !tab.isNewTabPage;
   }
   if (action == @selector(newSpace:) || action == @selector(renameSpace:)) {
     return !self.privateWindow;

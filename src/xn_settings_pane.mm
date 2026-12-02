@@ -95,6 +95,12 @@ void ApplyAccessibilityDefaults(NSView* view) {
   _widthConstraint = nil;
 }
 
+- (void)willShow {
+}
+
+- (void)didHide {
+}
+
 - (CGFloat)fittingHeight {
   if (_fixedHeight > 0) {
     return _fixedHeight;

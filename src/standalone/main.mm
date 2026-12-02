@@ -18,7 +18,7 @@
 
 #import <AppKit/AppKit.h>
 
-#import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
+#import "chrome/browser/ui/cocoa/xenon/standalone/xn_mock_engine.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
@@ -63,8 +63,8 @@ extern "C" void XNRunUITests(void);
       [XNPathfinderProfile profileWithID:@"Profile 3" name:@"School" glyph:@"S" color:NSColor.systemOrangeColor loaded:NO],
     ];
   };
-  XNBrowserModel* model = [self hasArg:@"--empty"] ? [XNBrowserModel emptyModel]
-                                                   : [XNBrowserModel sampleModel];
+  XNMockEngine* model = [self hasArg:@"--empty"] ? [XNMockEngine emptyEngine]
+                                                   : [XNMockEngine sampleEngine];
   if ([self hasArg:@"--many-spaces"]) {
     NSArray* emojis = @[ @"🚀", @"🎨", @"📚", @"🎧", @"🌱", @"🧪", @"🎮", @"☕️",
                          @"✈️", @"🔥" ];
@@ -102,10 +102,10 @@ extern "C" void XNRunUITests(void);
   [NSApp activate];
 }
 
-- (XNBrowserWindowController*)openWindowWithModel:(XNBrowserModel*)model {
+- (XNBrowserWindowController*)openWindowWithModel:(XNMockEngine*)model {
   // No chrome://settings here: the gear and Cmd+, show the native window.
   __weak XNAppDelegate* weakSelf = self;
-  model.onOpenSettings = ^(NSString* subpage) {
+  model.window.onOpenSettings = ^(NSString* subpage) {
     [weakSelf showSettings:nil];
   };
   XNBrowserWindowController* controller =
@@ -148,7 +148,7 @@ extern "C" void XNRunUITests(void);
 #pragma mark XNBrowserCommands (app-level)
 
 - (void)newWindow:(id)sender {
-  [self openWindowWithModel:[XNBrowserModel emptyModel]];
+  [self openWindowWithModel:[XNMockEngine emptyEngine]];
 }
 
 - (void)newTab:(id)sender {

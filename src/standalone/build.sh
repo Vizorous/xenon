@@ -40,6 +40,7 @@ SOURCES=(
   "$XENON"/xn_permission_prompt_view.mm
   "$XENON"/xn_command_bar.mm
   "$XENON"/xn_browser_window_controller.mm
+  "$HERE"/xn_mock_engine.mm
   "$HERE"/xn_ui_tests.mm
   "$HERE"/main.mm
 )

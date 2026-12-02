@@ -121,7 +121,7 @@ Run `pkill -f standalone/out/Xenon.app` before running the standalone suite (nev
   interval (setting `xenon.archive_after_seconds`: 12 hours default, 24 hours,
   7 days, 30 days, Never; `--archive-after=<seconds>` overrides it for testing
   until the setting is changed) are closed by a
-  30s timer in every space. They land in `XNBrowserModel.archivedTabs`
+  30s timer in every space. They land in the Space store's `archivedTabs`
   (newest first, max 50) and can be reopened from "Recently Archived" in the
   gear menu and History menu. Favorites, pinned tabs and the active tab are
   never archived.
@@ -232,7 +232,7 @@ web contents; nothing is created until Enter (new tab + navigate, or Switch
 to Tab). Esc, Cmd+T again or a click outside dismisses it. Cmd+L opens it
 prefilled with the current URL and Enter navigates the current tab. Always
 six suggestions: typed text, open tabs (all spaces), favorites, history
-(`XNBrowserModel.history`), popular sites, then searches.
+(the engine's `history`), popular sites, then searches.
 
 ### Autocomplete
 
@@ -505,8 +505,10 @@ emitting while its Space is hidden. The views are bound to one engine at a
 time (`XNBrowserWindowController.model`, also `XNSidebarView.model`,
 `XNToolbarBubbleView.model`); a Space switch sets it.
 Views only see `id<XNBrowserModelProtocol>` (xn_browser_model.h).
-`XNBrowserModel` is the in-memory mock (standalone, UI tests);
-`XNChromiumBrowserModel` wraps `TabStripModel`: one stable `XNTab` per
+`XNMockEngine` (standalone/xn_mock_engine.h) is the in-memory stand-in
+(standalone, UI tests): one per Space, each with its own store, fake pages
+and loading, listed by an `XNMockWindow` that rebinds the shell like
+`XNWindowHost`. `XNChromiumBrowserModel` wraps `TabStripModel`: one stable `XNTab` per
 WebContents (title, visible URL, real favicon via `ContentFaviconDriver`,
 loading, can go back / forward). Spaces and Arc-style pins are Xenon
 items in Xenon State (see "Persistence & favorites"); each WebContents
@@ -697,7 +699,7 @@ first window). A favorite can be open in several windows at once.
   URL. Cmd+1...9 and Ctrl+(Shift+)Tab go through Xenon (command hook) and
   use the sidebar order of the current space, so hidden favorite pages never
   count.
-- Standalone (mock model): in memory only.
+- Standalone (mock engine): in memory only.
 
 **Self-tests.** `--xenon-selftest=<scenario>` runs one scenario (out dir
 /tmp/xenon-selftest):

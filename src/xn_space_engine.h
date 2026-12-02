@@ -5,7 +5,9 @@
 // engine (Chromium: a Browser's TabStripModel; standalone: the mock) does it
 // and reports the result as events to its |store| (xn_space_store.h). A
 // command never hands state back for the UI to keep: the views redraw from
-// the store.
+// the store. An engine is one Space (one profile); commands about another
+// Space of the window (switching, reordering, its look) reach that Space
+// through the window.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_SPACE_ENGINE_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_XN_SPACE_ENGINE_H_
@@ -27,7 +29,7 @@ NS_ASSUME_NONNULL_BEGIN
 // What this engine's events built; the views read only this.
 @property(nonatomic, readonly) XNSpaceStore* store;
 
-// Shows |favorite|'s page. Touches no space's tab list.
+// Shows |favorite|'s page. Touches no tab row.
 - (void)selectFavorite:(XNTab*)favorite;
 // Unloads the selected favorite (resets it to its home URL, history cleared),
 // deselects it and returns to the space's active tab. The tile stays.
@@ -40,22 +42,22 @@ NS_ASSUME_NONNULL_BEGIN
 // (Chromium: the same WebContents). An active tab becomes the selected
 // favorite. NO when it cannot be added.
 - (BOOL)addTabToFavorites:(XNTab*)tab atIndex:(NSInteger)index;
-// Removes the tile. An open favorite page stays open as a normal tab of the
-// current space.
+// Removes the tile. An open favorite page stays open as a normal tab.
 - (void)removeFavorite:(XNTab*)favorite;
 - (void)moveFavoriteAtIndex:(NSInteger)from toIndex:(NSInteger)to;
-// "Open in New Tab": the favorite's current page in a new tab of the current
-// space, selected. Returns that tab.
+// "Open in New Tab": the favorite's current page in a new tab, selected.
+// Returns that tab.
 - (nullable XNTab*)openFavoriteInNewTab:(XNTab*)favorite;
 
-// Closes (archives) every stale unpinned, non-active tab in every space.
-// Run by a timer; exposed for testing.
+// Closes (archives) every stale unpinned, non-active tab. Run by a timer;
+// exposed for testing.
 - (void)archiveInactiveTabs;
-// Reopens an archived tab in the current space and selects it.
+// Reopens an archived tab and selects it.
 - (void)restoreArchivedTabAtIndex:(NSInteger)index;
 
-// Makes |tab| the shown tab, switching space (or selecting the favorite) as
-// needed. No-op for a tab that is no longer open.
+// Makes |tab| the shown tab (selecting the favorite as needed); a tab of
+// another Space of the window (the command bar's open tabs) shows that
+// Space. No-op for a tab that is no longer open.
 - (void)selectTab:(XNTab*)tab;
 
 - (void)selectSpaceAtIndex:(NSInteger)index;
@@ -69,8 +71,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)canDeleteSpace:(XNSpace*)space;
 // Deletes |space| for good: its tabs (pinned included), the archived tabs it
 // came from, its favorites and its profile with all its data (cookies,
-// logins, history; Chromium: the profile directory is deleted). If it was the
-// current space, the previous one (else the next) becomes current.
+// logins, history; Chromium: the profile directory is deleted). If the
+// window shows it, the previous Space (else the next) is shown.
 // No-op when -canDeleteSpace: is NO. The UI confirms first.
 - (void)deleteSpace:(XNSpace*)space;
 // Reordering Spaces (switcher drag, Space menu "Move Space Left / Right",
@@ -105,8 +107,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)selectTabAtIndex:(NSInteger)index;
 - (void)selectNextTab;
 - (void)selectPreviousTab;
-// Opens a tab in the current space (New Tab page when |url| is nil) and
-// selects it. Returns the new tab (nil if it could not be opened).
+// Opens a tab (New Tab page when |url| is nil) and selects it. Returns the
+// new tab (nil if it could not be opened).
 - (nullable XNTab*)addNewTabWithURL:(nullable NSString*)url;
 // Command bar Enter in new-tab mode: a new foreground tab navigated to
 // |input| (URL or search terms) in one step.
@@ -115,16 +117,14 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)closeOtherTabsExceptIndex:(NSInteger)index;
 - (void)duplicateTabAtIndex:(NSInteger)index;
 - (void)moveTabAtIndex:(NSInteger)from toIndex:(NSInteger)to;
-// Moves |tab| (from whichever space holds it) into space |spaceIndex| at
-// |index| of that space's tab array counted without |tab|, pinned or
-// unpinned; |index| is clamped to that section. Within one space the active
-// tab stays active (same tab object). Across spaces the tab is REOPENED: the
-// other space is another profile, so a live page never moves; the destination gets
-// a new tab with the same URL, title and favicon (no back / forward history,
-// a fresh page in that profile) and |tab| goes from the source, which picks a
-// neighbour if it was its active tab. The new tab becomes the destination's
-// active tab (the destination becomes the current space). Used by sidebar
-// drag-to-reorder and "Move to Space".
+// Moves |tab| into the window's Space |spaceIndex| at |index| of that
+// Space's tab array counted without |tab|, pinned or unpinned; |index| is
+// clamped to that section. Within this Space the active tab stays active
+// (same tab object). Another Space is another profile, so a live page never
+// moves there: it gets a new tab with the same URL, title and favicon (no
+// back / forward history, a fresh page in that profile) and |tab| goes from
+// here, as a close would. The new tab becomes that Space's active tab and the
+// window shows it. Used by sidebar drag-to-reorder and "Move to Space".
 - (void)moveTab:(XNTab*)tab
         toSpace:(NSInteger)spaceIndex
           index:(NSInteger)index
@@ -167,20 +167,18 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)togglePlayPauseForTab:(XNTab*)tab;
 
 #pragma mark Moving tabs between windows
-// Whether |tab| (a space tab of this window, loaded or not) can move to
-// |target|'s window: another normal window of the same profile. Never for a
-// private (incognito / guest) window, across profiles, or for a favorite.
+// Whether |tab| (a row of this engine, loaded or not) can move to |target|:
+// the same profile's Space in another normal window. Never for a private
+// (incognito / guest) window, across profiles, or for a favorite.
 - (BOOL)canMoveTab:(XNTab*)tab toModel:(id<XNBrowserModelProtocol>)target;
-// Moves |tab| into |target|'s window (sidebar drag onto another window):
-// space |spaceIndex| of |target| at |index| of that space's tabs, pinned or
-// not (clamped to the section, as -moveTab:toSpace:index:pinned:). Its page
-// goes along (Chromium: the same WebContents and item) and becomes
-// |target|'s active tab; this window keeps a tab of the space showing, as
-// when it is closed. Returns the tab's object in |target|; nil = refused,
-// nothing changed.
+// Moves |tab| into |target| (sidebar drag onto another window) at |index| of
+// its tabs, pinned or not (clamped to the section, as
+// -moveTab:toSpace:index:pinned:). Its page goes along (Chromium: the same
+// WebContents and item) and becomes |target|'s active tab; this engine keeps
+// a tab showing, as when it is closed. Returns the tab's object in |target|;
+// nil = refused, nothing changed.
 - (nullable XNTab*)moveTab:(XNTab*)tab
                    toModel:(id<XNBrowserModelProtocol>)target
-                     space:(NSInteger)spaceIndex
                      index:(NSInteger)index
                     pinned:(BOOL)pinned;
 

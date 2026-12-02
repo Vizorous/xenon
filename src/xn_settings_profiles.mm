@@ -183,7 +183,7 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
 - (NSTextField*)sheetEmojiField { return _sheetEmoji; }
 
 - (BOOL)modelHasProfiles {
-  return self.model && !XNIsPrivateModel(self.model);
+  return self.model && !self.model.privateWindow;
 }
 
 - (XNProfileInfo*)selectedProfile {
@@ -737,7 +737,7 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
 
 - (void)addProfileNamed:(NSString*)name emoji:(NSString*)emoji {
   id<XNBrowserModelProtocol> model = self.model;
-  if (XNIsPrivateModel(model)) {
+  if (model.privateWindow) {
     return;
   }
   XNProfileInfo* added = [model addProfileNamed:name emoji:FirstGlyph(emoji)];

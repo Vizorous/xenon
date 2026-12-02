@@ -436,27 +436,25 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   // Spaces, folders, favorites, tab items and the archive, shared by every
   // window of the profile (persisted). See xn_profile_state.h.
   XNProfileState* _state;
-  // The Space (one; an array for the per-space rebuild).
-  NSMutableArray<XNSpace*>* _spaces;
+  // The engine's one Space; its rows are rebuilt in place.
+  XNSpace* _space;
   // One XNTab per tab item this window owns (loaded or not), stable so rows
   // keep their identity when an item loads.
   NSMutableDictionary<NSString*, XNTab*>* _itemTabs;
   // One XNTab per favorite id (stable for the tiles).
   NSMutableDictionary<NSString*, XNTab*>* _favoriteTabs;
-  NSArray<XNTab*>* _favorites;
-  NSInteger _currentSpaceID;
   // The registry id of this engine's Space (0: private window, no registry).
   NSInteger _spaceID;
   // The page's pending permission request (see -showPermissionPrompt:).
   XNPermissionPrompt* _permissionPrompt;
-  // Space new tabs are tagged with while one of our own commands opens them
-  // (0 = not our command: Chromium opened it).
-  NSInteger _pendingSpaceID;
+  // One of our own commands is opening a tab: it goes to the end of the
+  // unpinned section, not after its opener.
+  BOOL _openingTab;
   // Item a WebContents opened by our own command shows (loading a row or a
   // favorite).
   NSString* _pendingItemID;
-  // Space id -> last active tab there, restored when switching back.
-  NSMapTable<NSNumber*, XNTab*>* _lastActive;
+  // The last tab shown; the empty state keeps it as the row to go back to.
+  __weak XNTab* _lastActive;
   XNTab* _trackedActive;
   // No tab is shown (a space with nothing open, the last shown tab closed):
   // the UI shows the empty state; the strip's active WebContents stays
@@ -466,8 +464,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   // asynchronously and re-selects another tab then): that selection must not
   // end the empty state. Cleared when the WebContents is gone.
   raw_ptr<content::WebContents> _emptyClosing;
-  // Space id -> item ids that were shown before, most recent first.
-  NSMutableDictionary<NSNumber*, NSMutableArray<NSString*>*>* _tabHistoryIDs;
+  // Item ids that were shown before, most recent first.
+  NSMutableArray<NSString*>* _tabHistoryIDs;
   NSMutableArray<XNTab*>* _archivedTabs;
   // The state's archive records behind |_archivedTabs| (this Space's only).
   NSMutableArray<XNStoredArchivedTab*>* _archivedRecords;
@@ -515,11 +513,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     _browser = browser;
     _tabStrip = browser->GetTabStripModel();
     _store = [[XNSpaceStore alloc] initWithEngine:self];
-    _spaces = [NSMutableArray array];
+    _space = [[XNSpace alloc] init];
+    _tabHistoryIDs = [NSMutableArray array];
     _itemTabs = [NSMutableDictionary dictionary];
     _favoriteTabs = [NSMutableDictionary dictionary];
-    _favorites = @[];
-    _lastActive = [NSMapTable strongToWeakObjectsMapTable];
     _archivedTabs = [NSMutableArray array];
     _archivedRecords = [NSMutableArray array];
     _history = [NSMutableArray array];
@@ -545,8 +542,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
                                                  name:XNSpaceRegistryDidChangeNotification
                                                object:nil];
     }
-    [self syncSpacesFromState];
-    _currentSpaceID = _state.space.identifier;
+    [self syncSpaceFromState];
     [NSNotificationCenter.defaultCenter addObserver:self
                                            selector:@selector(profileStateChanged:)
                                                name:XNProfileStateDidChangeNotification
@@ -617,7 +613,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   switch (kind) {
     case XNSpaceEventStructure:
     case XNSpaceEventRefresh:
-      event.space = self.currentSpace;
+      event.space = _space;
       event.favorites = self.favorites;
       event.activeTab = self.activeTab;
       event.archivedTabs = self.archivedTabs;
@@ -843,12 +839,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 // The Space's look: the registry's (browser-wide), else the state's
 // (private windows).
-- (void)syncSpacesFromState {
-  XNStoredSpace* stored = [XNSpaceRegistry.shared spaceWithID:_spaceID] ?: _state.space;
-  XNSpace* space = _spaces.firstObject ?: [[XNSpace alloc] init];
-  space.identifier = _state.space.identifier;
-  XNApplyStoredSpaceLook(stored, space);
-  [_spaces setArray:@[ space ]];
+- (void)syncSpaceFromState {
+  _space.identifier = _state.space.identifier;
+  XNApplyStoredSpaceLook(_spaceID ? [XNSpaceRegistry.shared spaceWithID:_spaceID] : _state.space,
+                         _space);
 }
 
 - (void)syncArchive {
@@ -878,8 +872,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // The file has been read: its tabs become this window's rows (the first
 // window's), unloaded.
 - (void)profileStateLoaded:(NSNotification*)note {
-  _currentSpaceID = _state.space.identifier;
-  [self syncSpacesFromState];
+  [self syncSpaceFromState];
   const NSUInteger adopted = [self adoptUnownedItems];
   [self syncArchive];
   // A profile with saved tabs and no active one (a profile switch, a start):
@@ -959,30 +952,21 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 #pragma mark Items
 
-// Tab items this window lists in |spaceID|, pinned or not, in order.
-- (NSArray<XNStoredItem*>*)itemsOfSpace:(NSInteger)spaceID
-                                 pinned:(BOOL)pinned
-                              excluding:(XNStoredItem*)excluded {
+// Tab items this window lists, pinned or not, in order.
+- (NSArray<XNStoredItem*>*)itemsPinned:(BOOL)pinned excluding:(XNStoredItem*)excluded {
   NSMutableArray<XNStoredItem*>* out = [NSMutableArray array];
   for (XNStoredItem* item in _state.tabs) {
-    if (item != excluded && item.owner == self && item.spaceID == spaceID &&
-        item.pinned == pinned) {
+    if (item != excluded && item.owner == self && item.pinned == pinned) {
       [out addObject:item];
     }
   }
   return out;
 }
 
-// Puts |item| at position |k| of its (space, pinned) section in this window.
-- (void)placeItem:(XNStoredItem*)item
-          inSpace:(NSInteger)spaceID
-           pinned:(BOOL)pinned
-          atIndex:(NSInteger)k {
-  NSArray<XNStoredItem*>* section = [self itemsOfSpace:spaceID
-                                                pinned:pinned
-                                             excluding:item];
+// Puts |item| at position |k| of its pinned / unpinned section in this window.
+- (void)placeItem:(XNStoredItem*)item pinned:(BOOL)pinned atIndex:(NSInteger)k {
+  NSArray<XNStoredItem*>* section = [self itemsPinned:pinned excluding:item];
   [_state.tabs removeObjectIdenticalTo:item];
-  item.spaceID = spaceID;
   item.pinned = pinned;
   item.owner = self;
   k = std::min(std::max(k, (NSInteger)0), (NSInteger)section.count);
@@ -1004,12 +988,11 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 // A WebContents that maps to no item (a new tab, a removed favorite's page,
 // after a reset): a new unpinned tab item of this window. Our own commands
-// append it to their space; a tab Chromium opened from a page goes after
-// the nearest earlier tab of the same space in the strip (link order).
+// append it; a tab Chromium opened from a page goes after the nearest
+// earlier unpinned tab in the strip (link order).
 - (XNStoredItem*)newItemForContents:(content::WebContents*)contents
                        atStripIndex:(int)index {
   XNStoredItem* item = [[XNStoredItem alloc] init];
-  item.spaceID = [self spaceIDForUntaggedTabAt:index];
   item.owner = self;
   [self updateItem:item fromContents:contents];
   if (!item.url.length) {
@@ -1018,13 +1001,12 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     item.title = IsNewTabURL(url) ? @"New Tab" : item.url;
   }
   NSUInteger at = _state.tabs.count;
-  if (!_pendingSpaceID && _tabStrip->GetOpenerOfTabAt(index)) {
+  if (!_openingTab && _tabStrip->GetOpenerOfTabAt(index)) {
     for (int j = index - 1; j >= 0; --j) {
       XenonTabData* data =
           XenonTabData::FromWebContents(_tabStrip->GetWebContentsAt(j));
       XNStoredItem* before = data ? [_state tabWithID:NS(data->item_id)] : nil;
-      if (before && before.owner == self && before.spaceID == item.spaceID &&
-          !before.pinned) {
+      if (before && before.owner == self && !before.pinned) {
         at = [_state.tabs indexOfObjectIdenticalTo:before] + 1;
         break;
       }
@@ -1126,15 +1108,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 #pragma mark Mapping
 
-- (XNSpace*)spaceWithID:(NSInteger)spaceID {
-  for (XNSpace* space in _spaces) {
-    if (space.identifier == spaceID) {
-      return space;
-    }
-  }
-  return nil;
-}
-
 - (content::WebContents*)contentsForTab:(XNTab*)tab {
   for (const auto& [contents, mapped] : _tabs) {
     if (mapped == tab) {
@@ -1150,23 +1123,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     return TabStripModel::kNoTab;
   }
   return _tabStrip->GetIndexOfWebContents(contents);
-}
-
-// Space a newly seen tab belongs to: the space one of our commands is
-// opening it in, else its opener's, else the current space.
-- (NSInteger)spaceIDForUntaggedTabAt:(int)index {
-  if (_pendingSpaceID && [self spaceWithID:_pendingSpaceID]) {
-    return _pendingSpaceID;
-  }
-  if (tabs::TabInterface* opener = _tabStrip->GetOpenerOfTabAt(index)) {
-    if (XenonTabData* data = XenonTabData::FromWebContents(opener->GetContents())) {
-      XNStoredItem* item = [_state tabWithID:NS(data->item_id)];
-      if (item && [self spaceWithID:item.spaceID]) {
-        return item.spaceID;
-      }
-    }
-  }
-  return _currentSpaceID;
 }
 
 - (void)updateTab:(XNTab*)tab fromContents:(content::WebContents*)contents {
@@ -1245,7 +1201,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   full ? _fullRebuildCount++ : _incrementalUpdateCount++;
   _refreshedTabs = [NSMutableArray array];
   _tabs.clear();
-  [self syncSpacesFromState];
+  [self syncSpaceFromState];
   const BOOL frozen = [self stateFrozen];
   BOOL dirty = NO;
   BOOL ownershipChanged = NO;
@@ -1332,23 +1288,13 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     }
   }
 
-  // Rows: the items this window owns.
-  NSMutableDictionary<NSNumber*, NSMutableArray<XNTab*>*>* pinned =
-      [NSMutableDictionary dictionary];
-  NSMutableDictionary<NSNumber*, NSMutableArray<XNTab*>*>* unpinned =
-      [NSMutableDictionary dictionary];
-  for (XNSpace* space in _spaces) {
-    pinned[@(space.identifier)] = [NSMutableArray array];
-    unpinned[@(space.identifier)] = [NSMutableArray array];
-  }
+  // Rows: the items this window owns, pinned first.
+  NSMutableArray<XNTab*>* rows = [NSMutableArray array];
+  NSMutableArray<XNTab*>* unpinned = [NSMutableArray array];
   NSMutableDictionary<NSString*, XNTab*>* itemTabs = [NSMutableDictionary dictionary];
   for (XNStoredItem* item in _state.tabs) {
     if (item.owner != self) {
       continue;
-    }
-    if (![self spaceWithID:item.spaceID]) {
-      item.spaceID = _currentSpaceID;
-      dirty = YES;
     }
     XNTab* tab = _itemTabs[item.identifier];
     const BOOL freshTab = tab == nil;
@@ -1383,78 +1329,36 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     }
     tab.pinned = item.pinned;
     itemTabs[item.identifier] = tab;
-    [(item.pinned ? pinned : unpinned)[@(item.spaceID)] addObject:tab];
+    [(item.pinned ? rows : unpinned) addObject:tab];
   }
   _itemTabs = itemTabs;
 
   // Favorite tiles: the open page's state, else the saved page.
-  // Each space owns its favorites (the record's spaceID).
-  NSMutableDictionary<NSNumber*, NSMutableArray<XNTab*>*>* favoritesBySpace =
-      [NSMutableDictionary dictionary];
-  NSMutableSet<NSString*>* liveFavoriteIDs = [NSMutableSet set];
+  NSMutableArray<XNTab*>* favorites = [NSMutableArray array];
   for (XNStoredItem* record in _state.favorites) {
     XNTab* tab = [self favoriteTabForItem:record];
-    [liveFavoriteIDs addObject:record.identifier];
     if (![openFavorites containsObject:record.identifier]) {
       [self resetFavoriteTab:tab toItem:record];
     }
-    NSNumber* key = @(record.spaceID);
-    if (!favoritesBySpace[key]) {
-      favoritesBySpace[key] = [NSMutableArray array];
-    }
-    [favoritesBySpace[key] addObject:tab];
+    [favorites addObject:tab];
   }
   for (NSString* fid in [_favoriteTabs allKeys]) {
-    if (![liveFavoriteIDs containsObject:fid]) {
+    if (![_state favoriteWithID:fid]) {
       [_favoriteTabs removeObjectForKey:fid];
     }
   }
 
-  XNTab* activeTab = nil;
-  if (active) {
-    auto it = _tabs.find(active);
-    if (it != _tabs.end()) {
-      activeTab = it->second;
-      // The window shows the space that owns the active tab or favorite.
-      XNStoredItem* item = activeTab.isFavorite
-                               ? [_state favoriteWithID:activeTab.itemID]
-                               : [_state tabWithID:activeTab.itemID];
-      if (item) {
-        _currentSpaceID = item.spaceID;
-      }
-    }
-  }
-  if (![self spaceWithID:_currentSpaceID]) {
-    _currentSpaceID = _spaces.firstObject.identifier;
-  }
-
-  for (XNSpace* space in _spaces) {
-    NSNumber* key = @(space.identifier);
-    NSMutableArray<XNTab*>* list = [pinned[key] mutableCopy];
-    [list addObjectsFromArray:unpinned[key]];
-    [space.tabs setArray:list];
-    NSUInteger index = NSNotFound;
-    [space.favorites setArray:favoritesBySpace[key] ?: @[]];
-    space.selectedFavorite = nil;
-    if (activeTab && space.identifier == _currentSpaceID) {
-      index = activeTab.isFavorite ? NSNotFound
-                                   : [list indexOfObjectIdenticalTo:activeTab];
-      if (activeTab.isFavorite) {
-        space.selectedFavorite = activeTab;
-      }
-      [_lastActive setObject:activeTab forKey:key];
-    } else if (XNTab* last = [_lastActive objectForKey:key]) {
-      index = [list indexOfObjectIdenticalTo:last];
-    }
-    // Only a loaded tab can be the active one.
-    if (index != NSNotFound && list[index].unloaded) {
-      index = NSNotFound;
-    }
-    space.activeIndex = index == NSNotFound ? -1 : (NSInteger)index;
-    if (space.identifier == _currentSpaceID) {
-      _favorites = [space.favorites copy];  // The window shows this space's.
-    }
-  }
+  auto shownIt = active ? _tabs.find(active) : _tabs.end();
+  XNTab* activeTab = shownIt == _tabs.end() ? nil : shownIt->second;
+  [rows addObjectsFromArray:unpinned];
+  [_space.tabs setArray:rows];
+  [_space.favorites setArray:favorites];
+  _space.selectedFavorite = activeTab.isFavorite ? activeTab : nil;
+  _lastActive = activeTab ?: _lastActive;
+  // Only a loaded tab can be the active row.
+  const NSUInteger index = [rows indexOfObjectIdenticalTo:_lastActive];
+  _space.activeIndex =
+      index == NSNotFound || rows[index].unloaded ? -1 : (NSInteger)index;
 
   // Stamp activity for auto-archiving, like the mock model.
   if (activeTab != _trackedActive) {
@@ -1486,36 +1390,32 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 // Everything the sidebar's structure and the toolbar's tab identity show:
-// per space the id / name / emoji / collapse state / active index and its
-// tabs (identity + pinned), the favorites, the current space and the active
-// tab. Equal before and after an update = only tab contents changed.
+// the Space's id / look / collapse state / active index, its rows (identity
+// + pinned), the favorites and the active tab. Equal before and after an
+// update = only tab contents changed.
 - (std::vector<uintptr_t>)structureSignature {
   std::vector<uintptr_t> sig;
-  sig.reserve(_tabs.size() + _spaces.count * 8 + 8);
-  sig.push_back((uintptr_t)_currentSpaceID);
+  sig.reserve(_tabs.size() * 2 + 24);
   sig.push_back((uintptr_t)(__bridge void*)_trackedActive);
-  for (XNSpace* space in _spaces) {
-    sig.push_back((uintptr_t)space.identifier);
-    sig.push_back((uintptr_t)(__bridge void*)space);
-    sig.push_back([space.name hash]);
-    sig.push_back([space.emoji hash]);
-    sig.push_back([[[space.backgroundPoints valueForKey:@"description"]
-        componentsJoinedByString:@","] hash]);
-    sig.push_back([space.patternID hash]);
-    sig.push_back((uintptr_t)(space.patternOpacity * 1000));
-    sig.push_back((uintptr_t)space.backgroundSeed);
-    sig.push_back((uintptr_t)(space.glassLevel * 1000));
-    sig.push_back((uintptr_t)(space.panelBlur * 1000));
-    sig.push_back((uintptr_t)space.pinnedCollapsed);
-    sig.push_back((uintptr_t)space.activeIndex);
-    sig.push_back(space.tabs.count);
-    for (XNTab* tab in space.tabs) {
-      sig.push_back((uintptr_t)(__bridge void*)tab);
-      sig.push_back((uintptr_t)tab.pinned);
-    }
+  sig.push_back((uintptr_t)_space.identifier);
+  sig.push_back([_space.name hash]);
+  sig.push_back([_space.emoji hash]);
+  sig.push_back([[[_space.backgroundPoints valueForKey:@"description"]
+      componentsJoinedByString:@","] hash]);
+  sig.push_back([_space.patternID hash]);
+  sig.push_back((uintptr_t)(_space.patternOpacity * 1000));
+  sig.push_back((uintptr_t)_space.backgroundSeed);
+  sig.push_back((uintptr_t)(_space.glassLevel * 1000));
+  sig.push_back((uintptr_t)(_space.panelBlur * 1000));
+  sig.push_back((uintptr_t)_space.pinnedCollapsed);
+  sig.push_back((uintptr_t)_space.activeIndex);
+  sig.push_back(_space.tabs.count);
+  for (XNTab* tab in _space.tabs) {
+    sig.push_back((uintptr_t)(__bridge void*)tab);
+    sig.push_back((uintptr_t)tab.pinned);
   }
   sig.push_back(0xfa);
-  for (XNTab* favorite in _favorites) {
+  for (XNTab* favorite in _space.favorites) {
     sig.push_back((uintptr_t)(__bridge void*)favorite);
   }
   return sig;
@@ -1593,25 +1493,21 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
             t.pinned, t.isFavorite, t.unloaded, t.favicon != nil, t.itemID,
             t.homeURL];
   };
-  [lines addObject:[NSString stringWithFormat:@"current=%ld active=%@",
-                                              (long)_currentSpaceID,
-                                              _trackedActive.itemID]];
-  for (XNSpace* space in _spaces) {
-    [lines addObject:[NSString stringWithFormat:@"space %ld %@ %@ bg=%@ pat=%@/%.2f seed=%u active=%ld coll=%d",
-                                                (long)space.identifier, space.name,
-                                                space.emoji,
-                                                [bgHexes(space) componentsJoinedByString:@","],
-                                                space.patternID,
-                                                space.patternOpacity,
-                                                space.backgroundSeed,
-                                                (long)space.activeIndex,
-                                                space.pinnedCollapsed]];
-    for (XNTab* t in space.tabs) {
-      [lines addObject:describe(t)];
-    }
+  [lines addObject:[NSString stringWithFormat:@"active=%@", _trackedActive.itemID]];
+  [lines addObject:[NSString stringWithFormat:@"space %ld %@ %@ bg=%@ pat=%@/%.2f seed=%u active=%ld coll=%d",
+                                              (long)_space.identifier, _space.name,
+                                              _space.emoji,
+                                              [bgHexes(_space) componentsJoinedByString:@","],
+                                              _space.patternID,
+                                              _space.patternOpacity,
+                                              _space.backgroundSeed,
+                                              (long)_space.activeIndex,
+                                              _space.pinnedCollapsed]];
+  for (XNTab* t in _space.tabs) {
+    [lines addObject:describe(t)];
   }
   [lines addObject:@"favorites"];
-  for (XNTab* t in _favorites) {
+  for (XNTab* t in _space.favorites) {
     [lines addObject:describe(t)];
   }
   return lines;
@@ -1665,12 +1561,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     contentsOf[(__bridge void*)tab] = contents;
   }
   std::vector<content::WebContents*> order;
-  for (XNSpace* space in _spaces) {
-    for (XNTab* tab in space.tabs) {
-      auto it = contentsOf.find((__bridge void*)tab);
-      if (it != contentsOf.end()) {
-        order.push_back(it->second);
-      }
+  for (XNTab* tab in _space.tabs) {
+    auto it = contentsOf.find((__bridge void*)tab);
+    if (it != contentsOf.end()) {
+      order.push_back(it->second);
     }
   }
   // Already in order (the common case): nothing to move.
@@ -1855,35 +1749,27 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   [self rebuildAndNotify];
 }
 
-// Opens |url| (the New Tab page when empty) in a new foreground tab of
-// space |spaceID|. Returns the new tab.
-- (XNTab*)openURL:(const GURL&)url inSpace:(NSInteger)spaceID {
+// Navigates |params| in a new foreground tab. Returns its row.
+- (XNTab*)openTab:(NavigateParams*)params {
+  params->disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
+  _openingTab = YES;
+  _emptyState = NO;
+  Navigate(params);
+  _openingTab = NO;
+  [self closeOrphanContents];
+  auto it = _tabs.find(params->navigated_or_inserted_contents);
+  return it == _tabs.end() ? nil : it->second;
+}
+
+// Opens |url| (the New Tab page when empty) in a new foreground tab.
+- (XNTab*)openURL:(const GURL&)url {
   if (!_browser) {
     return nil;
   }
-  GURL target = url.is_valid() ? url : GURL(chrome::kChromeUINewTabURL);
-  NavigateParams params(_browser, target,
+  NavigateParams params(_browser, url.is_valid() ? url : GURL(chrome::kChromeUINewTabURL),
                         url.is_valid() ? ui::PAGE_TRANSITION_TYPED
                                        : ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
-  params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
-  _pendingSpaceID = spaceID;
-  _emptyState = NO;
-  Navigate(&params);
-  _pendingSpaceID = 0;
-  [self closeOrphanContents];
-  content::WebContents* contents = params.navigated_or_inserted_contents;
-  if (!contents) {
-    return nil;
-  }
-  // The insertion already rebuilt; make sure the item is in the right space
-  // even if the tab got an opener in another one.
-  XNStoredItem* item = [_state tabWithID:NS(TabData(contents)->item_id)];
-  if (item && item.spaceID != spaceID && [self spaceWithID:spaceID]) {
-    [self placeItem:item inSpace:spaceID pinned:NO atIndex:NSIntegerMax];
-    [self incrementalUpdateAndNotify];
-  }
-  auto it = _tabs.find(contents);
-  return it == _tabs.end() ? nil : it->second;
+  return [self openTab:&params];
 }
 
 - (content::WebContents*)activeContents {
@@ -1905,28 +1791,11 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if (!url.is_valid() || !_browser) {
     return;
   }
+  NavigateParams params(_browser, url, transition);
   if (newTab || !self.activeTab) {
-    NavigateParams params(_browser, url, transition);
-    params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
-    _pendingSpaceID = _currentSpaceID;
-    _emptyState = NO;
-    Navigate(&params);
-    _pendingSpaceID = 0;
-    [self closeOrphanContents];
-    if (content::WebContents* contents = params.navigated_or_inserted_contents) {
-      XNStoredItem* item = [_state tabWithID:NS(TabData(contents)->item_id)];
-      if (item && item.spaceID != _currentSpaceID &&
-          [self spaceWithID:_currentSpaceID]) {
-        [self placeItem:item
-                inSpace:_currentSpaceID
-                 pinned:NO
-                atIndex:NSIntegerMax];
-        [self incrementalUpdateAndNotify];
-      }
-    }
+    [self openTab:&params];
     return;
   }
-  NavigateParams params(_browser, url, transition);
   params.disposition = WindowOpenDisposition::CURRENT_TAB;
   Navigate(&params);
 }
@@ -1970,37 +1839,26 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 #pragma mark Tab history
 
-// The tab that stops being shown goes to the front of its space's history
-// (most recent first); the one that becomes shown leaves it. Per space.
+// The tab that stops being shown goes to the front of the history (most
+// recent first); the one that becomes shown leaves it.
 - (void)recordTabHistoryFrom:(XNTab*)old to:(XNTab*)now {
-  if (!_tabHistoryIDs) {
-    _tabHistoryIDs = [NSMutableDictionary dictionary];
+  if (NSString* shown = [self itemForTab:now].identifier) {
+    [_tabHistoryIDs removeObject:shown];
   }
-  for (XNStoredItem* item in @[ [self itemForTab:now] ?: NSNull.null,
-                                [self itemForTab:old] ?: NSNull.null ]) {
-    if (![item isKindOfClass:XNStoredItem.class]) {
-      continue;
-    }
-    NSMutableArray<NSString*>* list = _tabHistoryIDs[@(item.spaceID)];
-    if (!list) {
-      list = [NSMutableArray array];
-      _tabHistoryIDs[@(item.spaceID)] = list;
-    }
-    [list removeObject:item.identifier];
-    if (item == [self itemForTab:old]) {
-      [list insertObject:item.identifier atIndex:0];
-      if (list.count > 50) {
-        [list removeLastObject];
-      }
+  if (NSString* hidden = [self itemForTab:old].identifier) {
+    [_tabHistoryIDs removeObject:hidden];
+    [_tabHistoryIDs insertObject:hidden atIndex:0];
+    if (_tabHistoryIDs.count > 50) {
+      [_tabHistoryIDs removeLastObject];
     }
   }
 }
 
-// The most recent history tab of |space| that is still open and loaded.
-- (XNTab*)loadedHistoryTabInSpace:(XNSpace*)space excluding:(XNTab*)excluded {
-  for (NSString* identifier in _tabHistoryIDs[@(space.identifier)]) {
+// The most recent history tab that is still open and loaded.
+- (XNTab*)loadedHistoryTabExcluding:(XNTab*)excluded {
+  for (NSString* identifier in _tabHistoryIDs) {
     XNTab* tab = _itemTabs[identifier];
-    if (tab && tab != excluded && !tab.unloaded && [space.tabs containsObject:tab] &&
+    if (tab && tab != excluded && !tab.unloaded && [_space.tabs containsObject:tab] &&
         [self contentsForTab:tab]) {
       return tab;
     }
@@ -2067,32 +1925,32 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 }
 
-// The nearest loaded row to |index| in |space| (after it first), or nil.
-- (XNTab*)loadedNeighbourOf:(NSInteger)index inSpace:(XNSpace*)space {
-  NSInteger n = space.tabs.count;
+// The nearest loaded row to |index| (after it first), or nil.
+- (XNTab*)loadedNeighbourOf:(NSInteger)index {
+  NSArray<XNTab*>* rows = _space.tabs;
+  NSInteger n = rows.count;
   for (NSInteger d = 1; d < n; ++d) {
     for (NSInteger j : {index + d, index - d}) {
-      if (j >= 0 && j < n && !space.tabs[j].unloaded &&
-          [self contentsForTab:space.tabs[j]]) {
-        return space.tabs[j];
+      if (j >= 0 && j < n && !rows[j].unloaded && [self contentsForTab:rows[j]]) {
+        return rows[j];
       }
     }
   }
   return nil;
 }
 
-// The tab to show in |space|: its last active one if loaded, else any
-// loaded one (nil: the space has no page open in this window).
-- (XNTab*)loadedTabToShowInSpace:(XNSpace*)space {
-  XNTab* target = [_lastActive objectForKey:@(space.identifier)];
-  if (target.isFavorite && [space.favorites containsObject:target] &&
+// The tab to show: the last shown one if loaded, else any loaded one (nil:
+// no page open in this window).
+- (XNTab*)loadedTabToShow {
+  XNTab* target = _lastActive;
+  if (target.isFavorite && [_space.favorites containsObject:target] &&
       [self contentsForFavoriteID:target.itemID]) {
-    return target;  // The space was showing one of its favorites.
+    return target;  // A favorite was showing.
   }
-  if ([space.tabs containsObject:target] && [self contentsForTab:target]) {
+  if ([_space.tabs containsObject:target] && [self contentsForTab:target]) {
     return target;
   }
-  for (XNTab* tab in space.tabs) {
+  for (XNTab* tab in _space.tabs) {
     if ([self contentsForTab:tab]) {
       return tab;
     }
@@ -2153,7 +2011,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 - (content::WebContents*)openURLInSpace:(const GURL&)url {
-  XNTab* tab = [self openURL:url inSpace:_currentSpaceID];
+  XNTab* tab = [self openURL:url];
   return tab ? [self contentsForTab:tab] : nullptr;
 }
 
@@ -2172,7 +2030,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 // Alone (a private window, before the host lists it): its one Space.
 - (NSArray<XNSpace*>*)spaces {
-  return _spaces;
+  return @[ _space ];
 }
 
 - (NSInteger)currentSpaceIndex {
@@ -2180,11 +2038,11 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 - (NSArray<XNTab*>*)favorites {
-  return _favorites;
+  return _space.favorites;
 }
 
-- (XNSpace*)currentSpace {
-  return _spaces.firstObject;
+- (XNSpace*)space {
+  return _space;
 }
 
 - (XNTab*)activeTab {
@@ -2227,9 +2085,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     return;
   }
   content::WebContents* favorite = _tabStrip->GetActiveWebContents();
-  XNSpace* space = self.currentSpace;
-  XNTab* target = [self loadedHistoryTabInSpace:space excluding:nil]
-                      ?: [self loadedTabToShowInSpace:space];
+  XNTab* target = [self loadedHistoryTabExcluding:nil] ?: [self loadedTabToShow];
   if (target) {
     [self activateTab:target];
     int index = _tabStrip ? _tabStrip->GetIndexOfWebContents(favorite)
@@ -2261,20 +2117,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   // Private windows: favorites are the profile's, hidden here (decision:
   // hidden, not read-only, so no private page ever lands in them).
   return !_privateWindow && tab && !tab.isFavorite && !tab.isNewTabPage &&
-         [self favoriteRecordsOfSpace:_currentSpaceID].count <
-             (NSUInteger)kXNMaxFavorites &&
+         _state.favorites.count < (NSUInteger)kXNMaxFavorites &&
          [self itemForTab:tab] != nil;
-}
-
-// The favorite records of |spaceID| in tile order (the space's own list).
-- (NSArray<XNStoredItem*>*)favoriteRecordsOfSpace:(NSInteger)spaceID {
-  NSMutableArray<XNStoredItem*>* out = [NSMutableArray array];
-  for (XNStoredItem* record in _state.favorites) {
-    if (record.spaceID == spaceID) {
-      [out addObject:record];
-    }
-  }
-  return out;
 }
 
 // The tab's item becomes the favorite (same id): an open WebContents turns
@@ -2285,20 +2129,12 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   XNStoredItem* item = [self itemForTab:tab];
   [_state.tabs removeObjectIdenticalTo:item];
-  item.spaceID = _currentSpaceID;  // The current space owns it.
   item.pinned = NO;
   item.folderID = nil;
   item.owner = nil;
   item.active = NO;
-  // |index| counts this space's favorites; map it into the profile's list.
-  NSArray<XNStoredItem*>* mine = [self favoriteRecordsOfSpace:_currentSpaceID];
-  NSInteger count = mine.count;
-  if (index < 0 || index > count) {
-    index = count;
-  }
-  NSUInteger at = index < count ? [_state.favorites indexOfObjectIdenticalTo:mine[index]]
-                                : _state.favorites.count;
-  [_state.favorites insertObject:item atIndex:at];
+  const NSInteger count = _state.favorites.count;
+  [_state.favorites insertObject:item atIndex:index < 0 || index > count ? count : index];
   [_state changed];  // Rebuilds every window of the profile.
   return YES;
 }
@@ -2315,8 +2151,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 - (void)moveFavoriteAtIndex:(NSInteger)from toIndex:(NSInteger)to {
-  NSArray<XNStoredItem*>* mine = [self favoriteRecordsOfSpace:_currentSpaceID];
-  NSInteger n = mine.count;
+  NSMutableArray<XNStoredItem*>* favorites = _state.favorites;
+  NSInteger n = favorites.count;
   if (from < 0 || from >= n) {
     return;
   }
@@ -2324,19 +2160,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if (from == to) {
     return;
   }
-  // Reorder inside this space's slots of the profile's list.
-  NSMutableArray<XNStoredItem*>* order = [mine mutableCopy];
-  XNStoredItem* record = order[from];
-  [order removeObjectAtIndex:from];
-  [order insertObject:record atIndex:to];
-  NSMutableIndexSet* slots = [NSMutableIndexSet indexSet];
-  for (XNStoredItem* r in mine) {
-    [slots addIndex:[_state.favorites indexOfObjectIdenticalTo:r]];
-  }
-  __block NSUInteger k = 0;
-  [slots enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL*) {
-    _state.favorites[idx] = order[k++];
-  }];
+  XNStoredItem* record = favorites[from];
+  [favorites removeObjectAtIndex:from];
+  [favorites insertObject:record atIndex:to];
   [_state changed];
 }
 
@@ -2483,12 +2309,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   NSDate* cutoff = [NSDate dateWithTimeIntervalSinceNow:-interval];
   XNTab* active = self.activeTab;
   NSMutableArray<XNTab*>* stale = [NSMutableArray array];
-  for (XNSpace* space in _spaces) {
-    for (XNTab* tab in space.tabs) {
-      if (tab != active && !tab.pinned &&
-          [tab.lastActiveDate compare:cutoff] == NSOrderedAscending) {
-        [stale addObject:tab];
-      }
+  for (XNTab* tab in _space.tabs) {
+    if (tab != active && !tab.pinned &&
+        [tab.lastActiveDate compare:cutoff] == NSOrderedAscending) {
+      [stale addObject:tab];
     }
   }
   [self archiveTabs:stale];
@@ -2519,7 +2343,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     record.date = tab.lastActiveDate ?: [NSDate date];
     record.faviconURL = item.faviconURL;
     record.faviconPNG = item.faviconPNG;
-    record.spaceID = item.spaceID;  // Deleting that space drops this record.
     if (tab.favicon && !tab.isNewTabPage) {
       [_faviconCache
           setObject:tab.favicon
@@ -2770,29 +2593,26 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 - (void)selectTabAtIndex:(NSInteger)index {
-  XNSpace* space = self.currentSpace;
-  if (index < 0 || index >= (NSInteger)space.tabs.count) {
+  if (index < 0 || index >= (NSInteger)_space.tabs.count) {
     return;
   }
-  [self showTab:space.tabs[index]];
+  [self showTab:_space.tabs[index]];
 }
 
 - (void)selectNextTab {
-  XNSpace* space = self.currentSpace;
-  NSInteger n = space.tabs.count;
+  NSInteger n = _space.tabs.count;
   if (n < 2) {
     return;
   }
-  [self selectTabAtIndex:(space.activeIndex + 1) % n];
+  [self selectTabAtIndex:(_space.activeIndex + 1) % n];
 }
 
 - (void)selectPreviousTab {
-  XNSpace* space = self.currentSpace;
-  NSInteger n = space.tabs.count;
+  NSInteger n = _space.tabs.count;
   if (n < 2) {
     return;
   }
-  [self selectTabAtIndex:(space.activeIndex - 1 + n) % n];
+  [self selectTabAtIndex:(_space.activeIndex - 1 + n) % n];
 }
 
 - (XNTab*)addNewTabWithURL:(NSString*)url {
@@ -2800,13 +2620,13 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if (url && ![url isEqualToString:XNNewTabURL]) {
     gurl = GURL(base::SysNSStringToUTF8(url));
   }
-  return [self openURL:gurl inSpace:_currentSpaceID];
+  return [self openURL:gurl];
 }
 
 - (void)openNewTabWithInput:(NSString*)input {
   GURL url = [self urlForInput:input];
   if (url.is_valid()) {
-    [self openURL:url inSpace:_currentSpaceID];
+    [self openURL:url];
   }
 }
 
@@ -2815,16 +2635,11 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // recent loaded history tab of the space takes over; with none the empty
 // state shows (no New Tab page, the window stays).
 - (void)closeTabAtIndex:(NSInteger)index {
-  [self closeOwnTabAtIndex:index];
-}
-
-- (void)closeOwnTabAtIndex:(NSInteger)index {
-  XNSpace* space = self.currentSpace;
-  NSInteger n = space.tabs.count;
+  NSInteger n = _space.tabs.count;
   if (index < 0 || index >= n || !_tabStrip) {
     return;
   }
-  XNTab* tab = space.tabs[index];
+  XNTab* tab = _space.tabs[index];
   XNStoredItem* item = [self itemForTab:tab];
   content::WebContents* contents = [self contentsForTab:tab];
   if (!contents) {
@@ -2838,7 +2653,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   const BOOL shown = !_emptyState && contents == _tabStrip->GetActiveWebContents();
   if (shown) {
-    if (XNTab* next = [self loadedHistoryTabInSpace:space excluding:tab]) {
+    if (XNTab* next = [self loadedHistoryTabExcluding:tab]) {
       [self activateTab:next];
     } else {
       [self enterEmptyStateClosing:contents];
@@ -2862,14 +2677,13 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 - (void)closeOtherTabsExceptIndex:(NSInteger)index {
-  XNSpace* space = self.currentSpace;
-  if (index < 0 || index >= (NSInteger)space.tabs.count || !_tabStrip) {
+  if (index < 0 || index >= (NSInteger)_space.tabs.count || !_tabStrip) {
     return;
   }
-  XNTab* keep = space.tabs[index];
+  XNTab* keep = _space.tabs[index];
   [self showTab:keep];
   std::vector<content::WebContents*> doomed;
-  for (XNTab* tab in [space.tabs copy]) {
+  for (XNTab* tab in [_space.tabs copy]) {
     if (tab == keep || tab.pinned) {
       continue;
     }
@@ -2896,11 +2710,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // unpinned section for a pinned source). An unloaded source's copy opens
 // its saved page.
 - (void)duplicateTabAtIndex:(NSInteger)index {
-  XNSpace* space = self.currentSpace;
-  if (index < 0 || index >= (NSInteger)space.tabs.count || !_browser) {
+  if (index < 0 || index >= (NSInteger)_space.tabs.count || !_browser) {
     return;
   }
-  XNTab* source = space.tabs[index];
+  XNTab* source = _space.tabs[index];
   XNStoredItem* sourceItem = [self itemForTab:source];
   content::WebContents* copy = nullptr;
   int stripIndex = [self stripIndexOfTab:source];
@@ -2908,12 +2721,11 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     if (!chrome::CanDuplicateTabAt(_browser, stripIndex)) {
       return;
     }
-    _pendingSpaceID = space.identifier;
+    _openingTab = YES;
     copy = chrome::DuplicateTabAt(_browser, stripIndex);
-    _pendingSpaceID = 0;
+    _openingTab = NO;
   } else if (sourceItem) {
-    XNTab* opened = [self openURL:GURL(base::SysNSStringToUTF8(sourceItem.url))
-                          inSpace:space.identifier];
+    XNTab* opened = [self openURL:GURL(base::SysNSStringToUTF8(sourceItem.url))];
     copy = [self contentsForTab:opened];
   }
   if (!copy) {
@@ -2924,13 +2736,11 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if (copyItem) {
     NSInteger k = 0;
     if (sourceItem && !sourceItem.pinned) {
-      NSArray<XNStoredItem*>* section = [self itemsOfSpace:space.identifier
-                                                    pinned:NO
-                                                 excluding:copyItem];
+      NSArray<XNStoredItem*>* section = [self itemsPinned:NO excluding:copyItem];
       NSUInteger at = [section indexOfObjectIdenticalTo:sourceItem];
       k = at == NSNotFound ? (NSInteger)section.count : (NSInteger)at + 1;
     }
-    [self placeItem:copyItem inSpace:space.identifier pinned:NO atIndex:k];
+    [self placeItem:copyItem pinned:NO atIndex:k];
     [self rebuild];
   }
   auto it = _tabs.find(copy);
@@ -2941,27 +2751,23 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 - (void)moveTabAtIndex:(NSInteger)from toIndex:(NSInteger)to {
-  XNSpace* space = self.currentSpace;
-  NSInteger n = space.tabs.count;
+  NSInteger n = _space.tabs.count;
   if (from < 0 || from >= n) {
     return;
   }
-  XNTab* tab = space.tabs[from];
+  XNTab* tab = _space.tabs[from];
   XNStoredItem* item = [self itemForTab:tab];
   if (!item) {
     return;
   }
   // Tabs never cross the pinned / unpinned boundary.
-  NSInteger pinnedCount = space.pinnedCount;
+  NSInteger pinnedCount = _space.pinnedCount;
   to = tab.pinned ? std::min(std::max(to, (NSInteger)0), pinnedCount - 1)
                   : std::min(std::max(to, pinnedCount), n - 1);
   if (from == to) {
     return;
   }
-  [self placeItem:item
-          inSpace:space.identifier
-           pinned:tab.pinned
-          atIndex:tab.pinned ? to : to - pinnedCount];
+  [self placeItem:item pinned:tab.pinned atIndex:tab.pinned ? to : to - pinnedCount];
   [self incrementalUpdateAndNotify];
 }
 
@@ -2969,17 +2775,17 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
         toSpace:(NSInteger)spaceIndex
           index:(NSInteger)index
          pinned:(BOOL)pinned {
-  const NSInteger dst = _spaceID ? [self spaceIDAtIndex:spaceIndex] : (spaceIndex ? 0 : _currentSpaceID);
   XNStoredItem* item = [self itemForTab:tab];
-  if (!dst || !item) {
+  if (!item) {
     return;
   }
-  if (dst != _currentSpaceID) {
+  const NSInteger dst = [self spaceIDAtIndex:spaceIndex];
+  if (_spaceID ? dst != _spaceID : spaceIndex != 0) {
     [self reopenTab:tab item:item inSpace:dst index:index pinned:pinned];
     return;
   }
-  NSInteger pinnedCount = (NSInteger)[self itemsOfSpace:dst pinned:YES excluding:item].count;
-  [self placeItem:item inSpace:dst pinned:pinned atIndex:pinned ? index : index - pinnedCount];
+  NSInteger pinnedCount = (NSInteger)[self itemsPinned:YES excluding:item].count;
+  [self placeItem:item pinned:pinned atIndex:pinned ? index : index - pinnedCount];
   [self incrementalUpdateAndNotify];
 }
 
@@ -3002,14 +2808,13 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   content::WebContents* contents = [self contentsForTab:tab];
   const BOOL loaded = contents != nullptr;
   [member adoptCopyOfItem:item pinned:pinned index:index open:loaded];
-  XNSpace* own = self.currentSpace;
-  const NSUInteger at = [own.tabs indexOfObjectIdenticalTo:tab];
+  const NSUInteger at = [_space.tabs indexOfObjectIdenticalTo:tab];
   [_state.tabs removeObjectIdenticalTo:item];
   [_state setNeedsSave];
   if (loaded && at != NSNotFound) {
     // As a close (the next tab of the Space, else the empty state); the item
     // is gone already, so a pinned tab is not kept as an unloaded row.
-    [self closeOwnTabAtIndex:(NSInteger)at];
+    [self closeTabAtIndex:(NSInteger)at];
   }
   if (loaded) {
     [group showSpace:spaceID];
@@ -3030,12 +2835,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   copy.faviconURL = item.faviconURL;
   copy.faviconPNG = item.faviconPNG;
   copy.lastActive = [NSDate date];
-  const NSInteger pinnedCount =
-      (NSInteger)[self itemsOfSpace:_currentSpaceID pinned:YES excluding:nil].count;
-  [self placeItem:copy
-          inSpace:_currentSpaceID
-           pinned:pinned
-          atIndex:pinned ? index : index - pinnedCount];
+  const NSInteger pinnedCount = (NSInteger)[self itemsPinned:YES excluding:nil].count;
+  [self placeItem:copy pinned:pinned atIndex:pinned ? index : index - pinnedCount];
   if (open) {
     [self openItem:copy];
   } else {
@@ -3074,33 +2875,23 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // target's strip sync puts it in sidebar order). No window is activated.
 - (XNTab*)moveTab:(XNTab*)tab
           toModel:(id<XNBrowserModelProtocol>)target
-            space:(NSInteger)spaceIndex
             index:(NSInteger)index
            pinned:(BOOL)pinned {
   if (![self canMoveTab:tab toModel:target]) {
     return nil;
   }
   XNChromiumBrowserModel* other = (XNChromiumBrowserModel*)target;
-  NSArray<XNSpace*>* otherSpaces = other.spaces;
-  if (spaceIndex < 0 || spaceIndex >= (NSInteger)otherSpaces.count) {
-    return nil;
-  }
   XNStoredItem* item = [self itemForTab:tab];
-  const NSInteger dstID = otherSpaces[spaceIndex].identifier;
-  if ([other spaceWithID:dstID] == nil) {
-    return nil;  // Another Space (profile) than the target window's own.
-  }
   content::WebContents* contents = [self contentsForTab:tab];
   if (contents && contents == _tabStrip->GetActiveWebContents()) {
-    // Keep this window on the tab's space, as closing the tab would.
-    XNSpace* space = [self spaceWithID:item.spaceID];
-    NSUInteger at = [space.tabs indexOfObjectIdenticalTo:tab];
+    // Show another tab, as closing this one would.
+    NSUInteger at = [_space.tabs indexOfObjectIdenticalTo:tab];
     if (at != NSNotFound) {
-      if (XNTab* next = [self loadedNeighbourOf:(NSInteger)at inSpace:space]) {
+      if (XNTab* next = [self loadedNeighbourOf:(NSInteger)at]) {
         [self activateTab:next];
-      } else if (space.tabs.count > 1 ||
+      } else if (_space.tabs.count > 1 ||
                  (_tabStrip->count() == 1 && [self ownedItemCountExcluding:item] > 0)) {
-        [self openURL:GURL() inSpace:space.identifier];
+        [self openURL:GURL()];
       }
     }
     // Those rebuilt the model; the page must still be ours.
@@ -3109,18 +2900,13 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       return nil;
     }
   }
-  const NSInteger pinnedCount =
-      (NSInteger)[other itemsOfSpace:dstID pinned:YES excluding:item].count;
+  const NSInteger pinnedCount = (NSInteger)[other itemsPinned:YES excluding:item].count;
   // Sets the new owner: from here this window's rebuilds no longer list it.
-  [other placeItem:item
-           inSpace:dstID
-            pinned:pinned
-           atIndex:pinned ? index : index - pinnedCount];
+  [other placeItem:item pinned:pinned atIndex:pinned ? index : index - pinnedCount];
   if (contents) {
     int from = _tabStrip->GetIndexOfWebContents(contents);
     if (from != TabStripModel::kNoTab) {
       std::unique_ptr<tabs::TabModel> detached = _tabStrip->DetachTabAtForInsertion(from);
-      other->_currentSpaceID = dstID;
       // The window's only tab (no other rows) leaves the strip empty:
       // Chromium closes the window, as when a tab strip's last tab is
       // dragged out.
@@ -3135,20 +2921,18 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 - (void)togglePinAtIndex:(NSInteger)index {
-  XNSpace* space = self.currentSpace;
-  if (index < 0 || index >= (NSInteger)space.tabs.count) {
+  if (index < 0 || index >= (NSInteger)_space.tabs.count) {
     return;
   }
-  XNTab* tab = space.tabs[index];
+  XNTab* tab = _space.tabs[index];
   XNStoredItem* item = [self itemForTab:tab];
   if (!item) {
     return;
   }
   BOOL pin = !tab.pinned;
   // Pinning appends to the pinned section; unpinning starts the unpinned one.
-  NSInteger count =
-      (NSInteger)[self itemsOfSpace:space.identifier pinned:pin excluding:item].count;
-  [self placeItem:item inSpace:space.identifier pinned:pin atIndex:pin ? count : 0];
+  NSInteger count = (NSInteger)[self itemsPinned:pin excluding:item].count;
+  [self placeItem:item pinned:pin atIndex:pin ? count : 0];
   [self incrementalUpdateAndNotify];
 }
 
@@ -3160,7 +2944,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     return;
   }
   if (!self.activeTab) {
-    [self openURL:url inSpace:_currentSpaceID];
+    [self openURL:url];
     return;
   }
   NavigateParams params(_browser, url, ui::PAGE_TRANSITION_TYPED);
@@ -3214,7 +2998,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 - (void)togglePinOnActiveTab {
   XNTab* tab = self.activeTab;
-  NSUInteger index = [self.currentSpace.tabs indexOfObjectIdenticalTo:tab];
+  NSUInteger index = [_space.tabs indexOfObjectIdenticalTo:tab];
   if (tab && index != NSNotFound) {
     [self togglePinAtIndex:(NSInteger)index];
   }
@@ -3263,7 +3047,7 @@ gfx::Rect ScreenRectOfView(NSView* view) {
 }
 
 - (void)openExtensionsPage {
-  [self openURL:GURL(chrome::kChromeUIExtensionsURL) inSpace:_currentSpaceID];
+  [self openURL:GURL(chrome::kChromeUIExtensionsURL) ];
 }
 
 - (NSArray<XNDownloadItem*>*)downloads {
@@ -3289,7 +3073,7 @@ gfx::Rect ScreenRectOfView(NSView* view) {
 }
 
 - (void)openDownloadsPage {
-  [self openURL:GURL(chrome::kChromeUIDownloadsURL) inSpace:_currentSpaceID];
+  [self openURL:GURL(chrome::kChromeUIDownloadsURL) ];
 }
 
 #pragma mark Settings (xenon.* prefs)

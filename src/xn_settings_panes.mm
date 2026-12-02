@@ -68,13 +68,9 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 }
 
 - (void)makeDefaultClicked:(id)sender {
-  id<XNBrowserModelProtocol> model = self.model;
-  if (![model respondsToSelector:@selector(makeDefaultBrowser:)]) {
-    return;
-  }
   NSUInteger generation = _viewGeneration;
   __weak XNGeneralPane* weakSelf = self;
-  [model makeDefaultBrowser:^(XNDefaultBrowserState state) {
+  [self.model makeDefaultBrowser:^(XNDefaultBrowserState state) {
     XNGeneralPane* s = weakSelf;
     if (s && s->_viewGeneration == generation) {
       [s showDefaultBrowserState:state];
@@ -83,12 +79,9 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 }
 
 - (void)startupChanged:(NSPopUpButton*)sender {
-  id<XNBrowserModelProtocol> model = self.model;
-  if ([model respondsToSelector:@selector(setStartupBehavior:)]) {
-    model.startupBehavior = sender.selectedItem.tag == XNStartupBehaviorContinue
-                                ? XNStartupBehaviorContinue
-                                : XNStartupBehaviorNewTab;
-  }
+  self.model.startupBehavior = sender.selectedItem.tag == XNStartupBehaviorContinue
+                                   ? XNStartupBehaviorContinue
+                                   : XNStartupBehaviorNewTab;
 }
 
 - (NSView*)buildView {
@@ -102,8 +95,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   _startup = nil;
   _startupManaged = nil;
   ++_viewGeneration;
-  if ([model respondsToSelector:@selector(checkDefaultBrowser:)] &&
-      [model respondsToSelector:@selector(makeDefaultBrowser:)]) {
+  if (model) {
     _defaultLabel = Body(@"");
     _makeDefault = XNCreateSecondaryButton(@"Make Default", self, @selector(makeDefaultClicked:));
     _makeDefault.accessibilityLabel = @"Make Xenon the default browser";
@@ -121,8 +113,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
       }
     }];
   }
-  if ([model respondsToSelector:@selector(startupBehavior)] &&
-      [model respondsToSelector:@selector(setStartupBehavior:)]) {
+  if (model) {
     _startup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     _startup.translatesAutoresizingMaskIntoConstraints = NO;
     [_startup addItemsWithTitles:@[ @"Open a new tab", @"Continue where you left off" ]];
@@ -139,7 +130,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
     _startup.action = @selector(startupChanged:);
     _startup.accessibilityLabel = @"On startup";
     _startup.accessibilityHelp = @"What Xenon opens when it starts";
-    BOOL managed = [model respondsToSelector:@selector(startupBehaviorManaged)] && model.startupBehaviorManaged;
+    BOOL managed = model.startupBehaviorManaged;
     _startup.enabled = !managed;
     NSView* row = FormRow(@"On startup", _startup);
     [views addObject:row];
@@ -478,12 +469,8 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 - (NSButton*)openDataFolderButton { return _dataFolder; }
 
 - (NSURL*)dataFolderURL {
-  id<XNBrowserModelProtocol> model = self.model;
-  if ([model respondsToSelector:@selector(dataFolderURL)]) {
-    NSURL* url = [model dataFolderURL];
-    if (url) {
-      return url;
-    }
+  if (NSURL* url = [self.model dataFolderURL]) {
+    return url;
   }
   NSString* bundle = NSBundle.mainBundle.bundleIdentifier;
   NSURL* support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
@@ -503,7 +490,7 @@ static NSTextField* SectionHeading(NSString* text) {
   _devTools = nil;
 
   [views addObject:SectionHeading(@"Chromium")];
-  if ([model respondsToSelector:@selector(openSettingsPage:)]) {
+  if (model) {
     _chromium = XNCreateSecondaryButton(@"Chromium Settings…", self, @selector(openChromiumSettings:));
     _privacy = XNCreateSecondaryButton(@"Chromium Privacy Settings…", self, @selector(openChromiumPrivacy:));
     [views addObject:HRow(@[ _chromium, _privacy ], 10)];
@@ -512,10 +499,9 @@ static NSTextField* SectionHeading(NSString* text) {
                         @"privacy and security.")];
 
   [views addObject:SectionHeading(@"Developer")];
-  if ([model respondsToSelector:@selector(executeBrowserCommand:)]) {
+  if (model) {
     _devTools = XNCreateSecondaryButton(@"Developer Tools", self, @selector(openDeveloperTools:));
-    _devTools.enabled = ![model respondsToSelector:@selector(isBrowserCommandEnabled:)] ||
-                        [model isBrowserCommandEnabled:XNBrowserCommandDeveloperTools];
+    _devTools.enabled = [model isBrowserCommandEnabled:XNBrowserCommandDeveloperTools];
     [views addObject:_devTools];
   }
   NSButton* clear = XNCreateSecondaryButton(@"Clear Pathfinder Access Cache", self,

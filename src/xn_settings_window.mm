@@ -238,11 +238,7 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   if (_stateFileURL) {
     return _stateFileURL;
   }
-  NSURL* folder = nil;
-  id<XNBrowserModelProtocol> model = _model;
-  if ([model respondsToSelector:@selector(dataFolderURL)]) {
-    folder = [model dataFolderURL];
-  }
+  NSURL* folder = [_model dataFolderURL];
   if (!folder) {
     NSString* bundle = NSBundle.mainBundle.bundleIdentifier;
     NSURL* support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
@@ -656,12 +652,10 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   [self snapTransition];
   NSView* old = _currentView;
   id<XNSettingsPane> oldPane = _currentPane;
-  if (oldPane && oldPane != pane && [oldPane respondsToSelector:@selector(didHide)]) {
+  if (oldPane != pane) {
     [oldPane didHide];
   }
-  if ([pane respondsToSelector:@selector(willShow)]) {
-    [pane willShow];
-  }
+  [pane willShow];
   NSView* view = pane.view;
   [self installView:view];
   _currentView = view;

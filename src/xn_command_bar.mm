@@ -255,7 +255,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   }
   NSString* url = s.tab.url ?: (XNURLForInput(s.input ?: @"") ?: s.input);
   [self showSymbol:@"globe" secondary:YES suggestion:s];
-  if (!url.length || ![model respondsToSelector:@selector(faviconForPageURL:completion:)]) {
+  if (!url.length) {
     return;
   }
   __weak XNCommandBarRow* weakSelf = self;
@@ -347,10 +347,8 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     _glass.contentView = content;
     [self buildContent:content];
     _userText = @"";
-    if ([model respondsToSelector:@selector(makeAutocompleteSession)]) {
-      _session = [model makeAutocompleteSession];
-      [self observeSession];
-    }
+    _session = [model makeAutocompleteSession];
+    [self observeSession];
     [self reloadSuggestions];
   }
   return self;

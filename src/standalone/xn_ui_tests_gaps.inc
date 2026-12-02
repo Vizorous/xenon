@@ -18,7 +18,7 @@ NSView* GapsTable(XNBrowserWindowController* c) {
 
 void TestGapsAccessibility(void) {
   Note(@"scenario: gaps / sidebar accessibility");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   XNSidebarView.reduceMotionOverride = 1;
   NSView* table = GapsTable(c);
@@ -130,7 +130,7 @@ void GapsPress(XNBrowserWindowController* c, unsigned short keyCode, NSEventModi
 // Titles of the rows / tiles that show the ring.
 NSArray<NSString*>* GapsRingTitles(XNBrowserWindowController* c) {
   NSMutableArray* out = [NSMutableArray array];
-  XNBrowserModel* model = (XNBrowserModel*)c.sidebar.model;
+  XNMockEngine* model = (XNMockEngine*)c.sidebar.model;
   for (XNTab* t in model.store.favorites) {
     if ([c.sidebar showsKeyboardFocusRingForTab:t]) [out addObject:t.title ?: @""];
   }
@@ -142,7 +142,7 @@ NSArray<NSString*>* GapsRingTitles(XNBrowserWindowController* c) {
 
 void TestGapsKeyboard(void) {
   Note(@"scenario: gaps / sidebar keyboard navigation");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   XNSidebarView.reduceMotionOverride = 1;
@@ -274,7 +274,7 @@ void TestGapsKeyboard(void) {
 
 #pragma mark Reorder Spaces
 
-NSArray<NSString*>* GapsSpaceNames(XNBrowserModel* model) {
+NSArray<NSString*>* GapsSpaceNames(XNMockEngine* model) {
   NSMutableArray* names = [NSMutableArray array];
   for (XNSpace* s in model.spaceList.spaces) [names addObject:s.name];
   return names;
@@ -282,7 +282,7 @@ NSArray<NSString*>* GapsSpaceNames(XNBrowserModel* model) {
 
 void TestGapsSpaces(void) {
   Note(@"scenario: gaps / reorder Spaces");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   XNSidebarView.reduceMotionOverride = 1;
@@ -394,7 +394,7 @@ void TestGapsSpaces(void) {
   }
 
   // A private window has no Space order.
-  XNBrowserModel* priv = [XNBrowserModel privateModel];
+  XNMockEngine* priv = [XNMockEngine privateEngine];
   Check(![priv canMoveSpace:priv.spaceList.spaces[0] by:1] && ![priv canMoveSpace:priv.spaceList.spaces[0] by:-1],
         @"spaces: a private window cannot reorder");
   XNSidebarView.reduceMotionOverride = 0;
@@ -405,7 +405,7 @@ void TestGapsSpaces(void) {
 
 void TestGapsCloseBelow(void) {
   Note(@"scenario: gaps / Close Tabs Below");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   XNSidebarView.reduceMotionOverride = 1;
   XNSpace* space = model.store.space;

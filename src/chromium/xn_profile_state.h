@@ -9,8 +9,8 @@
 // (xenon::OwnsNormalWindowSessions()), this file is the only source.
 //
 // Items (favorites and tabs) carry only what an unloaded sidebar row needs:
-// URL, title, favicon (URL + a small PNG), space, folder, pin, order (array
-// order) and the last time they were active (auto-archive). No back / forward
+// URL, title, favicon (URL + a small PNG), folder, pin, order (array order)
+// and the last time they were active (auto-archive). No back / forward
 // history. At launch they are rows without a WebContents; a WebContents is
 // created only when one is clicked, and it keeps its item current while it
 // navigates (see XNChromiumBrowserModel).
@@ -28,7 +28,8 @@
 // bound one stays, records of any other space are dropped (the registry moved
 // those Spaces to their own profiles before any state was read, see
 // xenon::SplitSharedProfileStates), and an unmarked file's only space takes
-// the bound id.
+// the bound id. Records still name their space on disk (a version 4 reader
+// keeps only its own space's records); in memory everything is the one space.
 //
 // Persistence: `<profile dir>/Xenon State`, JSON (schema version 4), written
 // atomically and debounced by base::ImportantFileWriter on one BLOCK_SHUTDOWN
@@ -81,12 +82,12 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic) BOOL provisional;
 @end
 
-// A folder of favorites (spaceID 0) or of a space's pinned tabs. Saved and
-// loaded; no UI yet. Items point at it with |folderID|.
+// A folder of favorites or of pinned tabs. Saved and loaded; no UI yet.
+// Items point at it with |folderID|.
 @interface XNStoredFolder : NSObject
 @property(nonatomic, copy) NSString* identifier;  // uuid.
 @property(nonatomic, copy) NSString* name;
-@property(nonatomic) NSInteger spaceID;  // 0 = the favorites area.
+@property(nonatomic) BOOL inFavorites;  // Else among the pinned tabs.
 @property(nonatomic, copy, nullable) NSString* parentID;  // Nested folders.
 @property(nonatomic) BOOL collapsed;
 @end
@@ -101,7 +102,6 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic, copy, nullable) NSData* faviconPNG;
 // |faviconPNG| decoded (cached; not saved).
 @property(nonatomic, readonly, nullable) NSImage* faviconImage;
-@property(nonatomic) NSInteger spaceID;               // The state's space id.
 @property(nonatomic, copy, nullable) NSString* folderID;
 @property(nonatomic) BOOL pinned;                     // Tabs only.
 @property(nonatomic, strong) NSDate* lastActive;
@@ -118,8 +118,6 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic, copy, nullable) NSString* faviconURL;
 @property(nonatomic, copy, nullable) NSData* faviconPNG;
 @property(nonatomic, strong) NSDate* date;  // Last active.
-// The space it was archived from (0 = unknown: kept when a space is deleted).
-@property(nonatomic) NSInteger spaceID;
 @end
 
 @class XNProfileState;

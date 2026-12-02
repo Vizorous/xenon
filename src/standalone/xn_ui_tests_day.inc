@@ -163,7 +163,7 @@ CGImageRef DayCrop(CGImageRef image, NSWindow* w, NSView* view) {
 
 void TestDayBrowserAccessibility(void) {
   Note(@"scenario: day / browser window accessibility (labels, sidebar rows, keyboard)");
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -248,7 +248,7 @@ void TestDayAccessibilityDisplay(void) {
   const NSInteger savedOverride = XNSidebarView.reduceMotionOverride;
   XNSidebarView.reduceMotionOverride = -1;  // Follow the (overridden) system value.
   DayInstallAXOverrides();
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
 
@@ -367,7 +367,7 @@ void TestDaySettingsGoldens(void) {
   const BOOL rewrite = update && *update == '1';
   [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES
                                            attributes:nil error:nil];
-  XNBrowserModel* model = [XNBrowserModel sampleModel];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   XNPathfinderStore* savedShared = XNPathfinderStore.shared;
   XNPathfinderStore* store = MakeStore();

@@ -363,17 +363,11 @@ bool DefaultKeyFor(XNBrowserCommand command, NSString** key,
 }
 
 - (void)performBrowserCommand:(NSMenuItem*)sender {
-  id<XNBrowserModelProtocol> model = _model;
-  if ([model respondsToSelector:@selector(executeBrowserCommand:)]) {
-    [model executeBrowserCommand:(XNBrowserCommand)sender.tag];
-  }
+  [_model executeBrowserCommand:(XNBrowserCommand)sender.tag];
 }
 
 - (void)run:(XNBrowserCommand)command {
-  id<XNBrowserModelProtocol> model = _model;
-  if ([model respondsToSelector:@selector(executeBrowserCommand:)]) {
-    [model executeBrowserCommand:command];
-  }
+  [_model executeBrowserCommand:command];
   // The new zoom shows once Chromium applied it.
   [NSObject cancelPreviousPerformRequestsWithTarget:self
                                            selector:@selector(refreshZoom)
@@ -386,29 +380,18 @@ bool DefaultKeyFor(XNBrowserCommand command, NSString** key,
 }
 
 - (void)refreshZoom {
-  id<XNBrowserModelProtocol> model = _model;
-  if ([model respondsToSelector:@selector(activeZoomPercent)]) {
-    _zoomLabel.stringValue =
-        [NSString stringWithFormat:@"%ld%%", (long)model.activeZoomPercent];
-  }
+  _zoomLabel.stringValue = [NSString stringWithFormat:@"%ld%%", (long)_model.activeZoomPercent];
 }
 
 - (void)zoomOutClicked:(id)sender { [self run:XNBrowserCommandZoomOut]; }
 - (void)zoomResetClicked:(id)sender { [self run:XNBrowserCommandZoomReset]; }
 - (void)zoomInClicked:(id)sender { [self run:XNBrowserCommandZoomIn]; }
 - (void)fullscreenClicked:(id)sender {
-  id<XNBrowserModelProtocol> model = _model;
-  if ([model respondsToSelector:@selector(executeBrowserCommand:)]) {
-    [model executeBrowserCommand:XNBrowserCommandToggleFullscreen];
-  }
+  [_model executeBrowserCommand:XNBrowserCommandToggleFullscreen];
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem*)item {
-  id<XNBrowserModelProtocol> model = _model;
-  if (![model respondsToSelector:@selector(isBrowserCommandEnabled:)]) {
-    return YES;
-  }
-  return [model isBrowserCommandEnabled:(XNBrowserCommand)item.tag];
+  return [_model isBrowserCommandEnabled:(XNBrowserCommand)item.tag];
 }
 
 @end
@@ -424,12 +407,8 @@ NSMenuItem* BrowserItem(XNAppMenuHandler* handler,
       keyEquivalent:@""];
   item.target = handler;
   item.tag = command;
-  NSString* key = nil;
   NSEventModifierFlags modifiers = 0;
-  if ([model respondsToSelector:@selector(keyEquivalentForBrowserCommand:
-                                                              modifiers:)]) {
-    key = [model keyEquivalentForBrowserCommand:command modifiers:&modifiers];
-  }
+  NSString* key = [model keyEquivalentForBrowserCommand:command modifiers:&modifiers];
   if (!key.length) {
     DefaultKeyFor(command, &key, &modifiers);
   }
@@ -458,11 +437,7 @@ NSMenuItem* ZoomItem(XNAppMenuHandler* handler,
   NSTextField* title =
       XNLabel(@"Zoom", [XNTheme fontOfSize:13 weight:NSFontWeightRegular],
               XNTheme.primaryText);
-  NSInteger percent = 100;
-  if ([model respondsToSelector:@selector(activeZoomPercent)]) {
-    percent = model.activeZoomPercent;
-  }
-  NSTextField* value = XNLabel([NSString stringWithFormat:@"%ld%%", (long)percent],
+  NSTextField* value = XNLabel([NSString stringWithFormat:@"%ld%%", (long)model.activeZoomPercent],
                                [XNTheme fontOfSize:13 weight:NSFontWeightMedium],
                                XNTheme.primaryText);
   value.alignment = NSTextAlignmentCenter;

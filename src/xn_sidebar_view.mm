@@ -3591,7 +3591,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   [self xn_layoutFavoriteTiles:tileViews];
   {
     BOOL none = tileViews.count == 0;
-    BOOL showEmpty = none && !XNIsPrivateModel(model);
+    BOOL showEmpty = none && !model.privateWindow;
     _favoritesBox.hidden = none;
     _favoritesEmpty.hidden = !showEmpty;
     if (!showEmpty) _favoritesEmpty.highlighted = NO;
@@ -3613,7 +3613,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 
   [_switcher setSpaces:model.spaceList.spaces selectedIndex:model.spaceList.currentSpaceIndex];
   // Private windows have one space: no switcher, no "+" (new space).
-  const BOOL isPrivate = XNIsPrivateModel(model);
+  const BOOL isPrivate = model.privateWindow;
   _switcher.hidden = isPrivate;
   _newSpaceButton.hidden = isPrivate;
   _customizeButton.hidden = isPrivate;
@@ -3805,7 +3805,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 // interactive: the page only slides in), or the empty placeholder.
 - (NSView*)xn_buildFavoritesViewForSpace:(XNSpace*)space {
   if (space.favorites.count == 0) {
-    if (XNIsPrivateModel(_model)) {
+    if (_model.privateWindow) {
       NSView* none = [[NSView alloc] init];
       none.translatesAutoresizingMaskIntoConstraints = NO;
       [none.heightAnchor constraintEqualToConstant:0].active = YES;
@@ -3948,7 +3948,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
 }
 
 - (BOOL)handleSpaceSwipeScrollEvent:(NSEvent*)e {
-  if (XNIsPrivateModel(_model)) {
+  if (_model.privateWindow) {
     return NO;  // One space: the wheel only scrolls the list.
   }
   if (_dragging || _landing) {
@@ -4659,11 +4659,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   XNTab* moved = nil;
   if (_dropValid && _indShown && sourceModel) {
     NSInteger index = [self xn_dropIndexInSpace:_model.store.space excluding:nil];
-    moved = [sourceModel moveTab:_dragTab
-                         toModel:_model
-                           space:_model.spaceList.currentSpaceIndex
-                           index:index
-                          pinned:_dropPinned];
+    moved = [sourceModel moveTab:_dragTab toModel:_model index:index pinned:_dropPinned];
   }
   if (!moved) {
     [self xn_externalDragExit];
@@ -5361,7 +5357,7 @@ struct XNDropGap {
   });
   __weak XNTab* weakTab = tab;
   menu.autoenablesItems = NO;
-  if (!XNIsPrivateModel(_model)) {  // Private windows have no favorites.
+  if (!_model.privateWindow) {  // Private windows have no favorites.
     add(@"Add to Favorites", ^{
       XNTab* t = weakTab;
       if (t) [model addTabToFavorites:t atIndex:-1];
@@ -5438,7 +5434,7 @@ struct XNDropGap {
 }
 
 - (NSMenu*)spaceMenu {
-  if (XNIsPrivateModel(_model)) {
+  if (_model.privateWindow) {
     return nil;  // No other spaces, no new space.
   }
   NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Spaces"];

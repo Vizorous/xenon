@@ -61,7 +61,7 @@ void XNApplyStoredSpaceLook(XNStoredSpace* stored, XNSpace* space);
 
 // The engine's live state: what its events report to |store|. Commands and
 // the window host read it; views read the store.
-@property(nonatomic, readonly) XNSpace* currentSpace;
+@property(nonatomic, readonly) XNSpace* space;
 @property(nonatomic, readonly) NSArray<XNTab*>* favorites;
 @property(nonatomic, readonly, nullable) XNTab* activeTab;
 @property(nonatomic, readonly, nullable) XNTab* selectedFavorite;
