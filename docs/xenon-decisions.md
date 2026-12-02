@@ -943,3 +943,10 @@ The DEV limits were targets from an older baseline (BENCHMARKS.md: 345 MB browse
 - Standalone harness: `XNBrowserModel` mock (2031 lines) became `standalone/xn_mock_engine.*`, one `XNMockEngine` per Space behind an `XNMockWindow`; `xn_browser_model.*` holds only the protocol and shared types. Test bodies were ported mechanically; the standalone suite has not been run (step 6), so multi-Space or per-member assertions may be stale.
 - Selftest `shell-1` (peek ends) depended on where the real cursor was: with the injected pointer cleared, a cursor left of the window keeps a peek open by design. The test now parks the injected pointer over the page before clearing it.
 - Full quiet Helium run on Testing Display: every phase 0 failures, 0 gaps. Chromium target built with `-j 6`; the standalone app builds under `-Werror` (not run).
+
+## Shell step 6: verify (2026-12-02)
+- Standalone `--uitest` on Testing Display (screen watchdog running, nothing landed elsewhere): 1941 checks, 0 failures, exit 0. The mechanical port had left tests reading the first engine after a Space switch; they now read the shown Space (`Shown(model)`), and `MakeBrowser` registers the window's controller as the `XNMockWindow` shell so a switch rebinds it.
+- Mock engine: its store now gets the extension and download events at creation (the store only learns state from events); `cookiesForSpace:` / `setCookie:` tolerate a deleted Space; `removeProfile:` posts the list-change notification like the registry.
+- Product bug found by the suite: a tab dragged to the sidebar edge switches Space, which rebinds the sidebar to the destination engine, and the drop then asked that engine to move a tab it does not own. The sidebar now remembers the engine the drag started in.
+- Helium rebuilt (`-j 6`); all 48 quiet selftest phases on Testing Display: 0 failures, 0 gaps. One earlier `full` run had 17 download / favicon / autocomplete failures (network-dependent fixtures); it passed 410/0 on both reruns.
+- Not done: full mode (real input, needs the owner away) and the owner check (hide with the header button, then swipe).

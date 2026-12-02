@@ -59,7 +59,7 @@ NS_ASSUME_NONNULL_BEGIN
 // in |errorLabel|.
 // The Remove Profile confirmation text: what is erased (the profile and its
 // Space).
-NSString* XNRemoveProfileText(XNProfileInfo* profile);
+NSString* XNRemoveProfileText();
 
 @interface XNProfilesPane : XNSettingsPaneBase
 @property(nonatomic, readonly, nullable) NSTableView* profileTable;

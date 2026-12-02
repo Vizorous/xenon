@@ -89,7 +89,7 @@ NSTextField* SheetField(NSString* value, NSString* placeholder, CGFloat width) {
 
 }  // namespace
 
-NSString* XNRemoveProfileText(XNProfileInfo* p) {
+NSString* XNRemoveProfileText() {
   return @"Cookies, logins, history, passwords and extensions of this profile will be erased, "
          @"and its Space removed with its tabs. This cannot be undone.";
 }
@@ -756,7 +756,7 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
   NSAlert* alert = [[NSAlert alloc] init];
   alert.alertStyle = NSAlertStyleWarning;
   alert.messageText = [NSString stringWithFormat:@"Remove “%@”?", p.name];
-  alert.informativeText = XNRemoveProfileText(p);
+  alert.informativeText = XNRemoveProfileText();
   NSButton* remove = [alert addButtonWithTitle:@"Remove"];
   remove.hasDestructiveAction = YES;
   [alert addButtonWithTitle:@"Cancel"];
