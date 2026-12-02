@@ -327,6 +327,9 @@ NSString* Trimmed(NSString* s) {
     _silencedByPause = [NSHashTable weakObjectsHashTable];
     _cookies = [NSMutableDictionary dictionary];
     [self populateExtensionsAndDownloads];
+    // The store only learns these from events.
+    [self emit:XNSpaceEventExtensions tabs:@[]];
+    [self emit:XNSpaceEventDownloads tabs:@[]];
     for (NSString* arg in NSProcessInfo.processInfo.arguments) {
       if ([arg hasPrefix:@"--archive-after="]) {
         _archiveOverride = [[arg substringFromIndex:16] doubleValue];
@@ -520,13 +523,16 @@ NSString* Trimmed(NSString* s) {
 
 #pragma mark Stand-in profiles
 
+// A deleted Space's profile (cookie jar) went with its engine.
 - (NSDictionary<NSString*, NSString*>*)cookiesForSpace:(XNSpace*)space {
-  return [[_window engineForSpace:space]->_cookies copy] ?: @{};
+  XNMockEngine* engine = [_window engineForSpace:space];
+  return engine ? [engine->_cookies copy] : @{};
 }
 
 - (void)setCookie:(NSString*)name value:(NSString*)value inSpace:(XNSpace*)space {
-  if (name.length) {
-    [_window engineForSpace:space]->_cookies[name] = value ?: @"";
+  XNMockEngine* engine = [_window engineForSpace:space];
+  if (engine && name.length) {
+    engine->_cookies[name] = value ?: @"";
   }
 }
 
@@ -1374,6 +1380,7 @@ NSString* Trimmed(NSString* s) {
 - (id<XNBrowserModelProtocol>)removeProfile:(NSString*)profileID {
   if ([self canRemoveProfile:profileID]) {
     [self deleteSpace:[_window engineForProfile:profileID]->_space];
+    [_window.shownEngine notify];  // As Chromium's registry: profile pickers refresh.
   }
   return _window.shownEngine;
 }

@@ -110,6 +110,7 @@ extern "C" void XNRunUITests(void);
   };
   XNBrowserWindowController* controller =
       [[XNBrowserWindowController alloc] initWithModel:model];
+  model.window.shell = controller;
   [_windows addObject:controller];
   [[NSNotificationCenter defaultCenter]
       addObserver:self

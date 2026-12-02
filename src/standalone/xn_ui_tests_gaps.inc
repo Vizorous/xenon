@@ -294,7 +294,7 @@ void TestGapsSpaces(void) {
   XNSpace* s0 = model.spaceList.spaces[0];
   XNSpace* s1 = model.spaceList.spaces[1];
   XNSpace* s2 = model.spaceList.spaces[n - 1];
-  Check(n >= 3 && model.store.space == s0, @"spaces: at least three Spaces, the first is current");
+  Check(n >= 3 && Shown(model).store.space == s0, @"spaces: at least three Spaces, the first is current");
 
   // Model API.
   Check(![model canMoveSpace:s0 by:-1] && [model canMoveSpace:s0 by:1] && ![model canMoveSpace:s2 by:1] &&
@@ -303,7 +303,7 @@ void TestGapsSpaces(void) {
   [model moveSpace:s0 toIndex:2];
   Check(model.spaceList.spaces[0] == s1 && model.spaceList.spaces[n - 1] == s0,
         [NSString stringWithFormat:@"spaces: move first to last (%@)", GapsSpaceNames(model)]);
-  Check(model.store.space == s0 && model.spaceList.currentSpaceIndex == (NSInteger)n - 1,
+  Check(Shown(model).store.space == s0 && model.spaceList.currentSpaceIndex == (NSInteger)n - 1,
         @"spaces: the current Space stays current");
   [model moveSpace:s1 toIndex:99];
   Check(model.spaceList.spaces[n - 1] == s1, @"spaces: an index past the end is clamped to the last place");
@@ -319,7 +319,7 @@ void TestGapsSpaces(void) {
   [c selectSpaceByNumber:go];
   Spin(1.0);
   Layout(w);
-  Check(model.store.space == s2, @"spaces: Go to Space 1 goes to the Space now first");
+  Check(Shown(model).store.space == s2, @"spaces: Go to Space 1 goes to the Space now first");
   [model moveSpace:s2 toIndex:2];  // s0, s1, s2.
   Layout(w);
 
@@ -332,7 +332,7 @@ void TestGapsSpaces(void) {
   Check(left && right && left.enabled && right.enabled, @"spaces: the Space menu has Move Space Left / Right");
   [NSApp sendAction:left.action to:left.target from:left];
   Layout(w);
-  Check(model.spaceList.spaces[0] == s1 && model.spaceList.spaces[1] == s0 && model.store.space == s1,
+  Check(model.spaceList.spaces[0] == s1 && model.spaceList.spaces[1] == s0 && Shown(model).store.space == s1,
         @"spaces: Move Space Left moves the current Space");
   menu = [c.sidebar spaceMenu];
   Check(!MenuItemTitled(menu, @"Move Space Left").enabled && MenuItemTitled(menu, @"Move Space Right").enabled,
@@ -362,7 +362,7 @@ void TestGapsSpaces(void) {
   Layout(w);
   Check(model.spaceList.spaces[0] == s1 && model.spaceList.spaces[1] == s2 && model.spaceList.spaces[2] == s0,
         [NSString stringWithFormat:@"spaces: dragging the first item to the end reorders (%@)", GapsSpaceNames(model)]);
-  Check(model.store.space == s1, @"spaces: a drag does not switch Space");
+  Check(Shown(model).store.space == s1, @"spaces: a drag does not switch Space");
   // A plain click still switches.
   items = [NSMutableArray arrayWithArray:ViewsOfClass(c.sidebar, itemClass)];
   [items sortUsingComparator:^NSComparisonResult(NSView* a, NSView* b) {
@@ -371,7 +371,7 @@ void TestGapsSpaces(void) {
   ClickAt(w, CenterInWindow(items[2]));
   Spin(1.0);
   Layout(w);
-  Check(model.store.space == s0, @"spaces: a click on a switcher item still switches Space");
+  Check(Shown(model).store.space == s0, @"spaces: a click on a switcher item still switches Space");
 
   // Settings > Appearance: up / down per Space.
   {

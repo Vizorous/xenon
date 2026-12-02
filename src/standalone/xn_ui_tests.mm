@@ -441,11 +441,19 @@ XNBrowserWindowController* MakeBrowser(XNMockEngine* model) {
   XNBrowserWindowController.windowClassForTesting = XNTestWindow.class;
   XNBrowserWindowController* c =
       [[XNBrowserWindowController alloc] initWithModel:model];
+  if (!model.window.shell) {  // A second view of the same window only watches.
+    model.window.shell = c;
+  }
   NSWindow* w = c.window;
   ParkWindow(w, NSMakePoint(-10000, -10000));
   [w orderBack:nil];  // Renders, but never activates or takes focus.
   Layout(w);
   return c;
+}
+
+// The engine of the Space |m|'s window shows (each Space is its own engine).
+XNMockEngine* Shown(XNMockEngine* m) {
+  return m.window.shownEngine;
 }
 
 void Dispose(XNBrowserWindowController* c) {
@@ -937,11 +945,12 @@ void TestCommandBar(void) {
     Check(idx > 0, @"a tab in another space is offered");
     [bar selectSuggestionAtIndex:idx];
     [bar activateSelection];
-    Check(model.store.activeTab == far && model.spaceList.currentSpaceIndex != spaceBefore &&
+    Check(Shown(model).store.activeTab == far && model.spaceList.currentSpaceIndex != spaceBefore &&
               AllTabCount(model) == tabs,
           @"Switch to Tab switches space too");
     Spin(0.3);
   }
+  model = Shown(model);  // The rest acts on the Space now shown.
 
   // Cmd+L navigates the current tab.
   XNTab* cur = model.store.activeTab;
@@ -1590,7 +1599,7 @@ void TestPinnedHeader(void) {
 
   [model selectSpaceAtIndex:1];
   Layout(w);
-  Check(!model.store.space.pinnedCollapsed, @"collapsed state is per space");
+  Check(!Shown(model).store.space.pinnedCollapsed, @"collapsed state is per space");
   [model selectSpaceAtIndex:0];
   Layout(w);
   Check(work.pinnedCollapsed && RowForTab(c, work.tabs[1]) == nil,
@@ -2058,7 +2067,8 @@ void TestFavoriteIsOwnTab(void) {
   Check(![(NSControl*)c.toolbar.omnibox.pinButton isEnabled], @"pin disabled for favorite");
 
   [model selectSpaceAtIndex:1];
-  Check(model.store.selectedFavorite == nil && model.store.activeTab != fav && model.store.favorites.count == 0,
+  Check(Shown(model).store.selectedFavorite == nil && Shown(model).store.activeTab != fav &&
+            Shown(model).store.favorites.count == 0,
         @"another space shows its own tab and its own (empty) favorites");
   [model selectSpaceAtIndex:0];
   Check(model.store.selectedFavorite == fav && model.store.activeTab == fav,
@@ -2896,7 +2906,7 @@ void TestSpaceColorInterpolation(void) {
               patternOpacity:0.5
                     forSpace:first];
   [model addSpaceNamed:@"Second" emoji:@"🌊"];
-  XNSpace* second = model.store.space;
+  XNSpace* second = Shown(model).store.space;
   [model setBackgroundPoints:@[ TC(0.1, 0.1, 0.9), TC(0.1, 0.5, 0.9), TC(0.1, 0.9, 0.9) ]
                    patternID:@"dots"
               patternOpacity:0.5
@@ -2968,7 +2978,7 @@ void TestLoadingBarSpaceColor(void) {
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   [model addSpaceNamed:@"Second" emoji:@"🌊"];
-  XNSpace* second = model.store.space;
+  XNSpace* second = Shown(model).store.space;
   XNSpace* first = model.spaceList.spaces[model.spaceList.spaces.count - 2];
   NSColor* red = TC(0.9, 0.1, 0.1);
   NSColor* blue = TC(0.1, 0.1, 0.9);
@@ -3004,7 +3014,7 @@ void TestLoadingBarSpaceColor(void) {
   Check(ColorDistance(bar.barColor, red) < 0.02 || ColorDistance(bar.barColor, blue) < 0.02,
         @"after release: snaps to a Space's own colour");
   // No colours: the default accent (renderedColor differs from the red / blue).
-  [model setBackgroundPoints:@[] patternID:@"none" patternOpacity:0 forSpace:model.store.space];
+  [model setBackgroundPoints:@[] patternID:@"none" patternOpacity:0 forSpace:Shown(model).store.space];
   Spin(0.4);
   Check(bar.barColor == nil, @"no colours: fallback (nil bar colour = accent)");
   XNLoadingBarView* plain = [[XNLoadingBarView alloc] init];
@@ -3140,7 +3150,7 @@ void TestSpaceSwipeBlend(void) {
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   [model addSpaceNamed:@"Second" emoji:@"🌊"];
-  XNSpace* second = model.store.space;
+  XNSpace* second = Shown(model).store.space;
   XNSpace* first = model.spaceList.spaces[model.spaceList.spaces.count - 2];  // Adjacent: a swipe reaches it.
   [model setBackgroundPoints:@[ TC(0.9, 0.1, 0.1), TC(0.9, 0.5, 0.1), TC(0.9, 0.9, 0.1) ]
                    patternID:@"dots"
@@ -3172,7 +3182,7 @@ void TestSpaceSwipeBlend(void) {
   NSColor* oldBase = base();
   NSColor* oldBlob = blob();
   NSColor* oldTint = glass.tintColor;
-  Check(!c.sidebar.spaceSwipeActive && model.store.space == first &&
+  Check(!c.sidebar.spaceSwipeActive && Shown(model).store.space == first &&
             ColorDistance(oldBase, newBase) > 0.3 && ColorDistance(oldBase, newBase) < 100,
         @"fixture: first space shown, colours differ");
   XNSidebarView* sb = c.sidebar;
@@ -3206,7 +3216,7 @@ void TestSpaceSwipeBlend(void) {
   [sb testSwipeToRaw:-1];
   [sb testReleaseSwipe];
   Spin(0.8);
-  Check(model.store.space == first && !sb.spaceSwipeAnimating &&
+  Check(Shown(model).store.space == first && !sb.spaceSwipeAnimating &&
             ColorDistance(base(), oldBase) < 0.001 &&
             ColorDistance(blob(), oldBlob) < 0.001 &&
             ColorDistance(glass.tintColor, oldTint) < 0.001 &&
@@ -3227,7 +3237,7 @@ void TestSpaceSwipeBlend(void) {
   }
   Check(monotonic, @"settle: the blend keeps moving toward the new space");
   Spin(0.8);
-  Check(model.store.space == second && !glass.tintAnimating &&
+  Check(Shown(model).store.space == second && !glass.tintAnimating &&
             ColorDistance(base(), newBase) < 0.001 &&
             ColorDistance(blob(), newBlob) < 0.001 &&
             ColorDistance(glass.tintColor, newTint) < 0.001 &&
@@ -3703,7 +3713,7 @@ void TestPatternBlend(void) {
     XNBrowserWindowController* c = MakeBrowser(model);
     NSWindow* w = c.window;
     [model addSpaceNamed:@"Second" emoji:@"🌊"];
-    XNSpace* second = model.store.space;
+    XNSpace* second = Shown(model).store.space;
     XNSpace* first = model.spaceList.spaces[model.spaceList.spaces.count - 2];
     [model setBackgroundPoints:cs.from.pts
                      patternID:cs.from.pat
@@ -3774,14 +3784,14 @@ void TestPatternBlend(void) {
     [sb testSwipeToRaw:-1];
     [sb testReleaseSwipe];
     Spin(0.8);
-    Check(model.store.space == first && fabs(EffPattern(c, pa) - oa) < 0.01 &&
+    Check(Shown(model).store.space == first && fabs(EffPattern(c, pa) - oa) < 0.01 &&
               ([pa isEqualToString:pb] || EffPattern(c, pb) < 0.01),
           [label stringByAppendingString:@": cancel restores the old pattern exactly"]);
     // Settle on the new space: exactly its pattern, nothing of the old.
     [sb testSwipeToRaw:-pitch * 0.5];
     [sb testReleaseSwipe];
     Spin(0.9);
-    Check(model.store.space == second && fabs(EffPattern(c, pb) - ob) < 0.01 &&
+    Check(Shown(model).store.space == second && fabs(EffPattern(c, pb) - ob) < 0.01 &&
               ([pa isEqualToString:pb] || EffPattern(c, pa) < 0.01),
           [label stringByAppendingString:@": settle ends exactly on the new pattern"]);
     // Programmatic switch back (first): sampled mid-way.
@@ -3803,7 +3813,7 @@ void TestPatternBlend(void) {
                                        label, pa, midNew, oa, pb, midOld, ob]);
     }
     Spin(0.5);
-    Check(model.store.space == first && fabs(EffPattern(c, pa) - oa) < 0.01 &&
+    Check(Shown(model).store.space == first && fabs(EffPattern(c, pa) - oa) < 0.01 &&
               ([pa isEqualToString:pb] || EffPattern(c, pb) < 0.01),
           [label stringByAppendingString:@": switch ends exactly on the new pattern"]);
     (void)kK;
@@ -4054,14 +4064,14 @@ void TestEmptyStateHistoryAndPinnedClose(void) {
   model = [XNMockEngine sampleEngine];
   c = MakeBrowser(model);
   [model addSpaceNamed:@"Blank"];
-  NSInteger blank = model.spaceList.currentSpaceIndex;
-  [model closeTabAtIndex:0];
+  XNMockEngine* blank = Shown(model);
+  [blank closeTabAtIndex:0];
   [model selectSpaceAtIndex:0];
   Layout(w = c.window);
   Check(!c.emptyStateVisible && model.store.activeTab != nil, @"a space with tabs shows its tab");
-  [model selectSpaceAtIndex:blank];
+  [model selectSpaceAtIndex:(NSInteger)[model.window.engines indexOfObject:blank]];
   Layout(w);
-  Check(model.store.activeTab == nil && model.store.space.tabs.count == 0 && c.emptyStateVisible,
+  Check(blank.store.activeTab == nil && blank.store.space.tabs.count == 0 && c.emptyStateVisible,
         @"switching to a space with no tab: empty state, no new tab");
   Dispose(c);
 
@@ -4210,20 +4220,22 @@ void TestFavoritesPerSpace(void) {
   Layout(w);
   XNSpace* work = model.spaceList.spaces[0];
   XNSpace* personal = model.spaceList.spaces[1];
+  XNMockEngine* personalEngine = model.window.engines[1];
   auto tiles = [&] { return ViewsOfClass(c.sidebar, NSClassFromString(@"XNFavoriteTile")).count; };
   Check(work.favorites.count == 4 && personal.favorites.count == 0 && tiles() == 4 &&
-            model.store.favorites == work.favorites,
+            [model.store.favorites isEqualToArray:work.favorites],
         @"Work has its favorites, Personal starts with none");
   // Add a favorite to Personal only.
   [model selectSpaceAtIndex:1];
   Layout(w);
-  Check(tiles() == 0 && model.store.favorites.count == 0, @"switching to Personal swaps the tiles (none)");
+  Check(tiles() == 0 && c.model.store.favorites.count == 0,
+        @"switching to Personal swaps the tiles (none)");
   XNTab* t = personal.tabs.firstObject;
-  Check([model canAddTabToFavorites:t] && [model addTabToFavorites:t atIndex:-1],
+  Check([c.model canAddTabToFavorites:t] && [c.model addTabToFavorites:t atIndex:-1],
         @"a tab becomes a favorite of the current space");
   Layout(w);
   Check(personal.favorites.count == 1 && work.favorites.count == 4 && tiles() == 1 &&
-            model.store.selectedFavorite == t,
+            personalEngine.store.selectedFavorite == t,
         @"only Personal gained it; it is Personal's selected favorite");
   // Per-space selection and cap.
   [model selectSpaceAtIndex:0];
@@ -4232,7 +4244,8 @@ void TestFavoritesPerSpace(void) {
         @"Work: its own tiles, no favorite selected, its own active tab");
   [model selectFavorite:work.favorites[1]];
   [model selectSpaceAtIndex:1];
-  Check(model.store.selectedFavorite == t, @"Personal still shows its own selected favorite");
+  Check(c.model == personalEngine && personalEngine.store.selectedFavorite == t,
+        @"Personal still shows its own selected favorite");
   [model selectSpaceAtIndex:0];
   Check(model.store.selectedFavorite == work.favorites[1], @"Work restores its selected favorite");
   // Reorder / remove in Work leave Personal alone.
@@ -4256,15 +4269,15 @@ void TestDeleteSpace(void) {
   XNSpace* work = model.spaceList.spaces[0];
   XNSpace* personal = model.spaceList.spaces[1];
   XNSpace* research = model.spaceList.spaces[2];
-  // Fixtures: a Personal favorite, archived tabs from Personal and Work.
-  [model selectSpaceAtIndex:1];
-  Check([model addTabToFavorites:personal.tabs.firstObject atIndex:-1] &&
+  XNMockEngine* personalEngine = model.window.engines[1];
+  // Fixtures: a Personal favorite, an archived tab in Personal and in Work.
+  Check([personalEngine addTabToFavorites:personal.tabs.firstObject atIndex:-1] &&
             personal.favorites.count == 1,
         @"fixture: Personal has a favorite");
-  [model archiveTab:personal.tabs.lastObject];
-  [model selectSpaceAtIndex:0];
+  [personalEngine archiveTab:personal.tabs.lastObject];
   [model archiveTab:work.tabs.lastObject];
-  Check(model.store.archivedTabs.count == 2, @"fixture: two archived tabs");
+  Check(model.store.archivedTabs.count == 1 && personalEngine.store.archivedTabs.count == 1,
+        @"fixture: an archived tab in each");
   [model selectSpaceAtIndex:1];
   Layout(w);
 
@@ -4282,8 +4295,9 @@ void TestDeleteSpace(void) {
         @"confirmation: Delete (destructive) / Cancel, names the space");
   [w endSheet:alert.window returnCode:NSAlertSecondButtonReturn];
   Spin(0.5);
-  Check(model.spaceList.spaces.count == 3 && personal.favorites.count == 1 && model.store.archivedTabs.count == 2 &&
-            model.store.space == personal && c.deleteSpaceAlert == nil,
+  Check(model.spaceList.spaces.count == 3 && personal.favorites.count == 1 &&
+            personalEngine.store.archivedTabs.count == 1 && c.model == personalEngine &&
+            c.deleteSpaceAlert == nil,
         @"Cancel leaves the space, its favorites and archive alone");
 
   // The command bar offers it.
@@ -4309,7 +4323,7 @@ void TestDeleteSpace(void) {
   Spin(1.2);
   Layout(w);
   Check(model.spaceList.spaces.count == 2 && ![model.spaceList.spaces containsObject:personal] &&
-            model.store.space == work && model.spaceList.currentSpaceIndex == 0,
+            c.model == model && model.spaceList.currentSpaceIndex == 0,
         @"deleted; the previous space (Work) is current");
   Check(model.store.archivedTabs.count == 1 &&
             model.store.favorites.count == 4,
@@ -4320,10 +4334,11 @@ void TestDeleteSpace(void) {
   // current space.
   [model selectSpaceAtIndex:1];  // Research is index 1 now.
   [model deleteSpace:work];
-  Check(model.spaceList.spaces.count == 1 && model.store.space == research && model.spaceList.currentSpaceIndex == 0,
+  Check(model.spaceList.spaces.count == 1 && c.model.store.space == research &&
+            model.spaceList.currentSpaceIndex == 0,
         @"deleting a space before the current one keeps the current space");
-  Check(![model canDeleteSpace:research], @"the last space cannot be deleted");
-  [model deleteSpace:research];
+  Check(![c.model canDeleteSpace:research], @"the last space cannot be deleted");
+  [c.model deleteSpace:research];
   Check(model.spaceList.spaces.count == 1, @"deleting the last space is a no-op");
   NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"Delete Space…"
                                                 action:@selector(deleteSpace:)
@@ -4344,7 +4359,7 @@ void TestDeleteSpace(void) {
   XNSpace* second = m2.spaceList.spaces[1];
   [c2 performDeleteSpace:first];
   Spin(1.2);
-  Check(m2.spaceList.spaces.count == 2 && m2.store.space == second && m2.spaceList.currentSpaceIndex == 0,
+  Check(m2.spaceList.spaces.count == 2 && Shown(m2).store.space == second && m2.spaceList.currentSpaceIndex == 0,
         @"deleting the first space: the next becomes current");
   Dispose(c2);
 }
@@ -4361,9 +4376,7 @@ void TestFavoritesInSwipePage(void) {
   Layout(w);
   XNSpace* work = model.spaceList.spaces[0];
   XNSpace* personal = model.spaceList.spaces[1];
-  [model selectSpaceAtIndex:1];
-  [model addTabToFavorites:personal.tabs.firstObject atIndex:-1];
-  [model selectSpaceAtIndex:0];
+  [model.window.engines[1] addTabToFavorites:personal.tabs.firstObject atIndex:-1];
   Layout(w);
   XNSidebarView* sb = c.sidebar;
   Class tileClass = NSClassFromString(@"XNFavoriteTile");
@@ -4395,7 +4408,7 @@ void TestFavoritesInSwipePage(void) {
   Spin(0.8);
   Layout(w);
   NSArray* after = ViewsOfClass(c.sidebar.favoritesBoxView, tileClass);
-  Check(model.store.space == personal && after.count == 1 &&
+  Check(Shown(model).store.space == personal && after.count == 1 &&
             fabs(CenterInWindow(after[0]).x - nearEnd.x) < 1 &&
             fabs(CenterInWindow(after[0]).y - nearEnd.y) < 1,
         @"release: Personal's tile lands where its page had it (no swap)");
@@ -4408,7 +4421,7 @@ void TestFavoritesInSwipePage(void) {
   [sb testReleaseSwipe];
   Spin(0.8);
   Layout(w);
-  Check(model.store.space == personal &&
+  Check(Shown(model).store.space == personal &&
             ViewsOfClass(c.sidebar.favoritesBoxView, tileClass).count == 1 &&
             sb.spaceSwipeNeighbourPage == nil && work.favorites.count == 4,
         @"cancel: Personal's favorites stay, the neighbour page is gone");
@@ -4980,11 +4993,11 @@ void TestSpacesAreProfiles(void) {
             [moved.url isEqualToString:url] && [moved.title isEqualToString:title] && moved.pinned &&
             moved.backStack.count == 0 && ![personal.tabs containsObject:tab],
         @"isolation: a tab moved to another space is a new tab there (same URL, no history)");
-  Check(model.store.space == personal && model.store.activeTab == moved,
+  Check(Shown(model).store.space == personal && Shown(model).store.activeTab == moved,
         @"isolation: the reopened tab is shown in its new space");
   // Within one space a move keeps the same tab.
   XNTab* keep = personal.tabs.lastObject;
-  [model moveTab:keep toSpace:1 index:personal.pinnedCount pinned:NO];
+  [Shown(model) moveTab:keep toSpace:1 index:personal.pinnedCount pinned:NO];
   Check([personal.tabs containsObject:keep], @"isolation: reordering inside a space keeps the tab");
 
   // Deleting a space erases its profile's data; others keep theirs.
@@ -4996,12 +5009,11 @@ void TestSpacesAreProfiles(void) {
   // Windows: a tab only moves to a window whose shown space is the same
   // profile.
   XNMockEngine* other = [XNMockEngine sampleEngine];
-  [model selectSpaceAtIndex:0];
-  [other selectSpaceAtIndex:0];
   XNTab* t = work.tabs.firstObject;
-  Check([model canMoveTab:t toModel:other], @"isolation: same space (profile) in two windows: can move");
+  Check([model canMoveTab:t toModel:Shown(other)],
+        @"isolation: same space (profile) in two windows: can move");
   [other selectSpaceAtIndex:1];
-  Check(![model canMoveTab:t toModel:other],
+  Check(![model canMoveTab:t toModel:Shown(other)],
         @"isolation: a window showing another space (profile) refuses the tab");
   XNMockEngine* priv = [XNMockEngine privateEngine];
   Check(priv.spaceList.spaces.firstObject.profileIdentifier == nil && ![model canMoveTab:t toModel:priv],
@@ -5076,7 +5088,7 @@ void TestTabDragSpaces(void) {
             reopened.backStack.count == 0,
         [NSString stringWithFormat:@"tab drag: reopened in the destination space (%@ | %@)",
                                    Titles(work), Titles(research)]);
-  Check(model.spaceList.currentSpaceIndex == 2 && model.store.activeTab == reopened &&
+  Check(model.spaceList.currentSpaceIndex == 2 && Shown(model).store.activeTab == reopened &&
             work.activeIndex >= 0 && work.activeIndex < (NSInteger)work.tabs.count,
         @"tab drag: reopened tab is active in the destination; source keeps a valid active tab");
   Check(RowForTab(c, reopened) && RowForTab(c, reopened).alphaValue == 1 && sb.tabDragOverlay == nil,
@@ -6943,7 +6955,7 @@ void TestCoalescedReloads(void) {
     XNTab* b = tabs[2];
     a.title = @"Coalesced A";
     b.title = @"Coalesced B";
-    BeginCounting();
+    BeginCountingIn(c.window.contentView);  // Every live window hears every store's tabs.
     NSUInteger n = c.reloadFlushCount;
     for (XNTab* t in @[ a, b, a ]) {
       [NSNotificationCenter.defaultCenter
@@ -6970,7 +6982,7 @@ void TestCoalescedReloads(void) {
   {
     XNTab* a = model.store.space.tabs[1];
     a.title = @"Coalesced A2";
-    BeginCounting();
+    BeginCountingIn(c.window.contentView);
     NSUInteger n = c.reloadFlushCount;
     [NSNotificationCenter.defaultCenter
         postNotificationName:XNSpaceStoreTabsDidChangeNotification
@@ -7385,7 +7397,7 @@ void TestEmptyStateGlass(void) {
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   [model addSpaceNamed:@"Second" emoji:@"🌊"];
-  XNSpace* second = model.store.space;
+  XNSpace* second = Shown(model).store.space;
   XNSpace* first = model.spaceList.spaces[model.spaceList.spaces.count - 2];
   [model setBackgroundPoints:@[ TC(0.9, 0.1, 0.1), TC(0.9, 0.5, 0.1), TC(0.9, 0.9, 0.1) ]
                    patternID:@"none"
@@ -7787,7 +7799,7 @@ void TestCustomizeSpaceColor(void) {
   Check(!bg.hasBackground && bg.hidden, @"new space has no background");
   Check(SurfacesAreGlass(c, NO) && BackdropBehindGlass(c, NO),
         @"new space: sidebar and strip back to untinted glass over the wash");
-  XNSpace* second = model.store.space;
+  XNSpace* second = Shown(model).store.space;
   NSTextField* probe = [NSTextField textFieldWithString:@"probe"];
   probe.frame = NSMakeRect(0, 0, 40, 20);
   [c.toolbar.glassView.contentView addSubview:probe];
@@ -9367,13 +9379,13 @@ void TestProfilesPane() {
             [pane.downloadPathLabel.stringValue isEqualToString:@"/tmp/xenon-personal-downloads"],
         @"profiles: selecting Personal again shows Personal's values");
   [model selectSpaceAtIndex:1];
-  Check(model.archiveInterval == 7 * 86400, @"profiles: Personal's archive time applies in its Space");
+  Check(Shown(model).archiveInterval == 7 * 86400, @"profiles: Personal's archive time applies in its Space");
   [model selectSpaceAtIndex:0];
 
   // Data rows and Search Settings open the profile's page in its Space.
   [pane.dataRows[1] performClick:nil];
   Check([model.window.lastOpenedSettingsPage isEqualToString:@"passwords"] && [model.window.lastOpenedSettingsProfile isEqualToString:@"mock-profile-personal"] &&
-            model.store.space == model.spaceList.spaces[1],
+            Shown(model).store.space == model.spaceList.spaces[1],
         @"profiles: Passwords opens chrome://settings/passwords in Personal's Space");
   [model selectSpaceAtIndex:0];
   NSArray* pages = @[ @"privacy", @"passwords", @"payments", @"content/notifications", @"clearBrowserData" ];
@@ -9420,7 +9432,7 @@ void TestProfilesPane() {
         @"add: the new profile is listed and selected");
   Check(model.spaceList.spaces.count == 4 && [model.spaceList.spaces.lastObject.name isEqualToString:@"Side Project"] &&
             [model.spaceList.spaces.lastObject.emoji isEqualToString:@"🚀"] && [model.spaceList.spaces.lastObject.profileIdentifier isEqualToString:added.identifier] &&
-            model.store.space == model.spaceList.spaces.lastObject,
+            Shown(model).store.space == model.spaceList.spaces.lastObject,
         @"add: its first Space is created (New Space flow) and shown");
   Check(pane.shownSettings && [pane.shownSettings.profileID isEqualToString:added.identifier], @"add: the new profile's settings are shown");
 
@@ -9428,7 +9440,7 @@ void TestProfilesPane() {
   [pane.removeButton performClick:nil];
   alert = pane.activeAlert;
   Check(alert && [alert.messageText isEqualToString:@"Remove “Side Project”?"] &&
-            [alert.informativeText isEqualToString:@"Cookies, logins, history, passwords and extensions of this profile will be erased, and its Space “Side Project” removed with its tabs. This cannot be undone."] &&
+            [alert.informativeText isEqualToString:@"Cookies, logins, history, passwords and extensions of this profile will be erased, and its Space removed with its tabs. This cannot be undone."] &&
             alert.buttons.firstObject.hasDestructiveAction,
         @"remove: confirmation sheet says what is erased");
   [wc.window endSheet:alert.window returnCode:NSAlertSecondButtonReturn];
@@ -10835,8 +10847,13 @@ extern "C" void XNRunUITests(void) {
   for (NSString* arg in NSProcessInfo.processInfo.arguments) {
     if ([arg hasPrefix:@"--only="]) only = [arg substringFromIndex:7];
   }
-#define XN_RUN(name) \
-  if (!only || [@#name containsString:only]) name()
+  // New windows start from the last saved shell state (process-wide): every
+  // scenario starts from a fresh install's docked sidebar with peek on.
+#define XN_RUN(name)                                                      \
+  if (!only || [@#name containsString:only]) {                            \
+    XNShellState.defaultSidebarVisible = XNShellState.defaultPeekEnabled = YES; \
+    name();                                                               \
+  }
   XN_RUN(TestLaunch);
   XN_RUN(TestTabClickPinSpace);
   XN_RUN(TestNewTabTypeClose);

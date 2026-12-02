@@ -2927,6 +2927,8 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 
   // Tab drag-to-reorder.
   XNTab* _dragTab;
+  // |_dragTab|'s Space: an edge switch rebinds |_model| to the destination.
+  __weak id<XNBrowserModelProtocol> _dragModel;
   XNSidebarTabRow* _dragGhost;
   XNSidebarTabRow* _landRow;
   XNDragOverlayView* _dragOverlay;
@@ -4441,6 +4443,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   [self xn_ensureDragOverlay];
   [_content layoutSubtreeIfNeeded];
   _dragTab = row.tab;
+  _dragModel = _model;
   _dragGhost = row;
   _dragging = YES;
   _landDrop = NO;
@@ -5121,10 +5124,10 @@ struct XNDropGap {
   } else if (commit) {
     NSInteger index = [self xn_dropIndexInSpace:_model.store.space excluding:tab];
     // Reloads; the tab's row (reused, or new in another space) waits hidden.
-    [_model moveTab:tab
-            toSpace:_model.spaceList.currentSpaceIndex
-              index:index
-             pinned:_dropPinned];
+    [_dragModel moveTab:tab
+                toSpace:_model.spaceList.currentSpaceIndex
+                  index:index
+                 pinned:_dropPinned];
     [self xn_flushModelChanges];
     [self layoutSubtreeIfNeeded];
     XNSidebarTabRow* row = [_list visibleRowForTab:tab];
