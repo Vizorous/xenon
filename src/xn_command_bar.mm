@@ -301,7 +301,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   BOOL _closing;
   CGFloat _targetScale;
   CGFloat _targetAlpha;
-  // Real autocomplete (nil with the mock model).
+  // Real autocomplete (nil with the mock engine).
   id<XNAutocompleteSession> _session;
   // What the user typed (the field may also hold an inline completion).
   NSString* _userText;

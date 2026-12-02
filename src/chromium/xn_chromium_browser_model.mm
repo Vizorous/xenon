@@ -1360,7 +1360,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   _space.activeIndex =
       index == NSNotFound || rows[index].unloaded ? -1 : (NSInteger)index;
 
-  // Stamp activity for auto-archiving, like the mock model.
+  // Stamp activity for auto-archiving, like the mock engine.
   if (activeTab != _trackedActive) {
     [self recordTabHistoryFrom:_trackedActive to:activeTab];
     NSDate* now = [NSDate date];

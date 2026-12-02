@@ -9281,7 +9281,7 @@ void TestLinksPane() {
 }
 
 
-// Settings > Profiles on the mock model: list, per-profile values that
+// Settings > Profiles on the mock engine: list, per-profile values that
 // follow the selection, data rows, add / rename / remove (never the last),
 // inline load errors, asynchronous loading, private windows.
 static NSString* LoadedArchive(XNMockEngine* model, NSString* pid, XNProfileSettings* __strong* out) {
