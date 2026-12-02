@@ -7,6 +7,8 @@
 // the Space's XNSpaceStore applies it and announces the change, the views
 // redraw from the store. Changes Chromium makes by itself (links,
 // window.open, extensions, crashes, background loads) take the same path.
+// A store holds exactly one Space; the shell lists every Space of its window
+// (XNSpaceList), each read from its own store.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_SPACE_STORE_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_XN_SPACE_STORE_H_
@@ -15,13 +17,14 @@
 
 @class XNDownloadItem;
 @class XNExtensionAction;
+@class XNPermissionPrompt;
 @class XNSpace;
 @class XNTab;
 
 NS_ASSUME_NONNULL_BEGIN
 
 // What the store announces after applying an event; object = the engine.
-// Structure: anything (rows, order, current Space, active tab, favorites,
+// Structure: anything (the Space's look, rows, active tab, favorites,
 // archive). Tabs: only the content (title, icon, loading, ...) of
 // userInfo[@"tabs"]. LoadProgress: userInfo[@"tab"]'s |loadProgress|.
 extern NSNotificationName const XNSpaceStoreDidChangeNotification;
@@ -29,24 +32,25 @@ extern NSNotificationName const XNSpaceStoreTabsDidChangeNotification;
 extern NSNotificationName const XNSpaceStoreLoadProgressDidChangeNotification;
 extern NSNotificationName const XNSpaceStoreExtensionsDidChangeNotification;
 extern NSNotificationName const XNSpaceStoreDownloadsDidChangeNotification;
+extern NSNotificationName const XNSpaceStorePermissionPromptDidChangeNotification;
 
 typedef NS_ENUM(NSInteger, XNSpaceEventKind) {
   XNSpaceEventStructure,
   // The engine re-read its state and nothing visible changed (a registry
-  // save, another member's rows): the store takes it without announcing.
+  // save): the store takes it without announcing.
   XNSpaceEventRefresh,
   XNSpaceEventTabs,
   XNSpaceEventLoadProgress,
   XNSpaceEventExtensions,
   XNSpaceEventDownloads,
+  XNSpaceEventPermissionPrompt,
 };
 
 // A change reported by an engine. Only the fields of its kind are read.
 @interface XNSpaceEvent : NSObject
 @property(nonatomic) XNSpaceEventKind kind;
 // Structure, Refresh: the Space state as it is now.
-@property(nonatomic, copy) NSArray<XNSpace*>* spaces;
-@property(nonatomic) NSInteger currentSpaceIndex;
+@property(nonatomic, strong) XNSpace* space;
 @property(nonatomic, copy) NSArray<XNTab*>* favorites;
 @property(nonatomic, strong, nullable) XNTab* activeTab;
 @property(nonatomic, copy) NSArray<XNTab*>* archivedTabs;
@@ -55,6 +59,8 @@ typedef NS_ENUM(NSInteger, XNSpaceEventKind) {
 // Extensions / Downloads: the new list.
 @property(nonatomic, copy) NSArray<XNExtensionAction*>* extensionActions;
 @property(nonatomic, copy) NSArray<XNDownloadItem*>* downloads;
+// PermissionPrompt: the page's pending request (nil: none).
+@property(nonatomic, strong, nullable) XNPermissionPrompt* permissionPrompt;
 @end
 
 // What the views draw for one engine. Changed only by -apply:, which only the
@@ -65,13 +71,11 @@ typedef NS_ENUM(NSInteger, XNSpaceEventKind) {
 - (instancetype)initWithEngine:(id)engine NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
-@property(nonatomic, readonly) NSArray<XNSpace*>* spaces;
-@property(nonatomic, readonly) NSInteger currentSpaceIndex;
-@property(nonatomic, readonly, nullable) XNSpace* currentSpace;
-// The current Space's favorite tiles (each Space has its own list).
+@property(nonatomic, readonly, nullable) XNSpace* space;
+// The Space's favorite tiles.
 @property(nonatomic, readonly) NSArray<XNTab*>* favorites;
-// The selected favorite when one is showing, else the current Space's active
-// tab; nil in the empty state.
+// The selected favorite when one is showing, else the Space's active tab;
+// nil in the empty state.
 @property(nonatomic, readonly, nullable) XNTab* activeTab;
 // |activeTab| when it is a favorite.
 @property(nonatomic, readonly, nullable) XNTab* selectedFavorite;
@@ -81,8 +85,25 @@ typedef NS_ENUM(NSInteger, XNSpaceEventKind) {
 @property(nonatomic, readonly) NSArray<XNExtensionAction*>* extensionActions;
 // Recent downloads, newest first.
 @property(nonatomic, readonly) NSArray<XNDownloadItem*>* downloads;
+// The shown page's permission request, kept while the Space is hidden or not
+// bound yet: the shell shows it whenever it shows this store.
+@property(nonatomic, readonly, nullable) XNPermissionPrompt* permissionPrompt;
 
 - (void)apply:(XNSpaceEvent*)event;
+@end
+
+// Posted when the list's Spaces are added, removed, reordered or change
+// their look; object = the list. (A Space whose engine comes or goes keeps
+// its entry's look; a switch rebinds the shell, which reloads anyway.)
+extern NSNotificationName const XNSpaceListDidChangeNotification;
+
+// The Spaces a shell switches between, in order. Each entry is its own
+// store's Space (the window host lists its engines' stores; an engine alone
+// lists its own Space; the mock engine lists its spaces).
+@protocol XNSpaceList <NSObject>
+@property(nonatomic, readonly) NSArray<XNSpace*>* spaces;
+// The Space the shell shows.
+@property(nonatomic, readonly) NSInteger currentSpaceIndex;
 @end
 
 NS_ASSUME_NONNULL_END

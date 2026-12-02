@@ -194,10 +194,8 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 // Whether the pinned section under the space header is collapsed.
 @property(nonatomic) BOOL pinnedCollapsed;
 // The browser profile that backs this space (cookies, storage, logins,
-// history, passwords, extensions). Several spaces may share one profile
-// (and so its cookie jar); spaces of different profiles never do. Chromium:
-// the profile directory's name; the mock: a stand-in id. Nil in private
-// windows.
+// history, passwords, extensions); one per space. Chromium: the profile
+// directory's name; the mock: a stand-in id. Nil in private windows.
 @property(nonatomic, copy, nullable) NSString* profileIdentifier;
 @end
 
@@ -234,22 +232,16 @@ CGFloat XNCleanPanelBlur(CGFloat blur);       // Clamped to 0...1.
 #pragma mark Profiles
 
 // A browser profile (Chromium: a profile directory with its own cookies,
-// logins, history, passwords and extensions) and the Spaces it backs (one or
-// more: Spaces of one profile share its cookies, each keeps its own tabs).
+// logins, history, passwords and extensions), backing one Space.
 @interface XNProfileInfo : NSObject
 // Stable id: Chromium's profile directory name ("Default", "Profile 3"); the
 // mock's stand-in id. Never changes (rename changes |name| only).
 @property(nonatomic, copy) NSString* identifier;
-// Display name (the profile list, Pathfinder). Defaults to its first Space's
-// name until renamed.
+// Display name (the profile list, Pathfinder). Defaults to its Space's name
+// until renamed.
 @property(nonatomic, copy) NSString* name;
-// Optional avatar emoji (nil: its first Space's emoji is shown).
+// Avatar emoji (its Space's unless set).
 @property(nonatomic, copy, nullable) NSString* emoji;
-// The Spaces this profile backs, in Space order.
-@property(nonatomic, copy) NSArray<NSString*>* spaceNames;
-@property(nonatomic, readonly) NSInteger spaceCount;
-// "1 Space" / "N Spaces".
-@property(nonatomic, readonly) NSString* spaceCountText;
 @end
 
 // A search engine a profile can make its default.
@@ -324,6 +316,11 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // browser menu, autocomplete). Space state is read from |store|.
 @protocol XNBrowserModelProtocol <XNSpaceEngine>
 
+// The Spaces of the window this engine shows in; the views switch between
+// them. Chromium: the window host's list (an engine alone lists its own
+// Space); the mock lists its spaces.
+@property(nonatomic, readonly) id<XNSpaceList> spaceList;
+
 // Seconds of inactivity before an unpinned tab is archived; 0 = never.
 // Persisted in NSUserDefaults (default 12 hours). The `--archive-after=<s>`
 // launch argument overrides it until the setter is used.
@@ -376,7 +373,7 @@ NSColor* XNFaviconColorForURL(NSString* url);
 @property(nonatomic, readonly) BOOL startupBehaviorManaged;
 
 #pragma mark Profiles (Settings > Profiles)
-// Every profile, in the order of their first Space. Empty in private windows.
+// Every profile, in Space order. Empty in private windows.
 @property(nonatomic, readonly) NSArray<XNProfileInfo*>* profiles;
 // A new profile named |name| (blank: "Profile") with an optional emoji, and
 // its first Space (same name and emoji): the New Space flow, so the window
@@ -384,8 +381,8 @@ NSColor* XNFaviconColorForURL(NSString* url);
 - (nullable XNProfileInfo*)addProfileNamed:(NSString*)name emoji:(nullable NSString*)emoji;
 // Never the last profile, never in a private window.
 - (BOOL)canRemoveProfile:(NSString*)profileID;
-// Removes the profile's Spaces (the Delete Space flow: their tabs go) and
-// the profile with all its data. Returns the model Settings should edit from
+// Removes the profile's Space (the Delete Space flow: its tabs go) and the
+// profile with all its data. Returns the model Settings should edit from
 // now on: this one, or (Chromium, when this model's own Space went) another
 // Space's model of the same window; nil when none is left.
 - (nullable id<XNBrowserModelProtocol>)removeProfile:(NSString*)profileID;
@@ -405,30 +402,6 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // Opens chrome://settings/|subpage| in a tab of |profileID|'s Space and
 // switches the window to that Space.
 - (void)openSettingsPage:(NSString*)subpage forProfile:(NSString*)profileID;
-// Shared profiles (several Spaces per profile).
-// A new Space in profile |profileID| (shares its cookies, logins, history and
-// extensions; its own tabs), or in a new profile when nil (as
-// -addSpaceNamed:emoji:). The window switches to it.
-- (void)addSpaceNamed:(NSString*)name
-                emoji:(NSString*)emoji
-              profile:(nullable NSString*)profileID;
-// Whether |space| can become the first Space of a new profile: its profile
-// has another Space (a profile never loses its last Space this way).
-- (BOOL)canMoveSpaceToNewProfile:(XNSpace*)space;
-// A new profile named |name| with |space| (existing) as its first Space:
-// its tabs, pinned tabs, favorites and archived tabs move with it, its
-// cookies, logins and history stay with its old profile. Nil |space| = the
-// -addProfileNamed:emoji: flow. |completion| gets the new profile (nil:
-// refused / failed); Chromium answers once the Space has moved.
-- (void)addProfileNamed:(NSString*)name
-                  emoji:(nullable NSString*)emoji
-            movingSpace:(nullable XNSpace*)space
-             completion:(nullable void (^)(XNProfileInfo* _Nullable profile))completion;
-// The index (in -spaces) of |profileID|'s most recently shown Space: where
-// anything that names only a profile goes (Pathfinder routes, Settings
-// pages). -1 when the profile backs no Space.
-- (NSInteger)mostRecentSpaceIndexForProfile:(NSString*)profileID;
-
 #pragma mark Browser menu commands
 // The toolbar's "more" menu (XNCreateBrowserAppMenu).
 - (BOOL)isBrowserCommandEnabled:(XNBrowserCommand)command;

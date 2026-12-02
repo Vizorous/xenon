@@ -526,70 +526,6 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
   return self;
 }
 
-- (void)setProfileChoices:(NSArray<XNProfileInfo*>*)profiles selected:(NSString*)selected {
-  if (!profiles.count || _profilePopup) {
-    return;
-  }
-  constexpr CGFloat kRowHeight = 26, kGap = 8, kNoteHeight = 30, kLabelWidth = 52;
-  const CGFloat width = NSWidth(self.frame);
-  _profilePopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-  NSInteger selectedIndex = 0;
-  for (XNProfileInfo* p in profiles) {
-    NSString* title = [NSString stringWithFormat:@"%@ %@ (%@)", p.emoji ?: @"👤", p.name,
-                                                 p.spaceCountText];
-    [_profilePopup addItemWithTitle:title];
-    _profilePopup.lastItem.representedObject = p.identifier;
-    if ([p.identifier isEqualToString:selected]) {
-      selectedIndex = _profilePopup.numberOfItems - 1;
-    }
-  }
-  [_profilePopup.menu addItem:[NSMenuItem separatorItem]];
-  [_profilePopup addItemWithTitle:@"New Profile"];
-  _profilePopup.lastItem.representedObject = nil;
-  [_profilePopup selectItemAtIndex:selectedIndex];
-  _profilePopup.accessibilityLabel = @"Profile";
-  _profilePopup.target = self;
-  _profilePopup.action = @selector(profileChosen:);
-  NSTextField* label = XNLabel(@"Profile", [XNTheme fontOfSize:12 weight:NSFontWeightRegular],
-                               XNTheme.secondaryText);
-  _profileNote = XNLabel(@"", [XNTheme fontOfSize:11 weight:NSFontWeightRegular],
-                         XNTheme.secondaryText);
-  _profileNote.lineBreakMode = NSLineBreakByWordWrapping;
-  _profileNote.maximumNumberOfLines = 2;
-  _profileNote.preferredMaxLayoutWidth = width;
-  // Non-flipped: the name row moves to the top, profile row and note below.
-  const CGFloat height = kRowHeight + kGap + kRowHeight + 4 + kNoteHeight;
-  [self setFrameSize:NSMakeSize(width, height)];
-  NSRect nameFrame = _nameField.frame;
-  nameFrame.origin.y = height - NSHeight(nameFrame);
-  _nameField.frame = nameFrame;
-  NSRect emojiFrame = _emojiButton.frame;
-  emojiFrame.origin.y = height - NSHeight(emojiFrame);
-  _emojiButton.frame = emojiFrame;
-  const CGFloat rowY = kNoteHeight + 4;
-  label.frame = NSMakeRect(0, rowY + 4, kLabelWidth, 16);
-  _profilePopup.frame = NSMakeRect(kLabelWidth, rowY, width - kLabelWidth, kRowHeight);
-  _profileNote.frame = NSMakeRect(0, 0, width, kNoteHeight);
-  for (NSView* v in @[ label, _profilePopup, _profileNote ]) {
-    v.translatesAutoresizingMaskIntoConstraints = YES;
-    [self addSubview:v];
-  }
-  _emojiButton.nextKeyView = _profilePopup;
-  [self profileChosen:_profilePopup];
-}
-
-- (void)profileChosen:(id)sender {
-  _profileNote.stringValue =
-      self.resolvedProfileID
-          ? @"Shares this profile's cookies, logins and history. Its tabs are its own."
-          : @"A new profile: its own cookies, logins, history and extensions.";
-}
-
-- (NSString*)resolvedProfileID {
-  id pid = _profilePopup.selectedItem.representedObject;
-  return [pid isKindOfClass:NSString.class] ? pid : nil;
-}
-
 - (NSString*)resolvedName {
   return _nameField.stringValue.length ? _nameField.stringValue
                                        : _nameField.placeholderString;
@@ -936,12 +872,6 @@ constexpr NSInteger kMaxPoints = 3;
 }
 
 - (instancetype)initWithSpace:(XNSpace*)space {
-  return [self initWithSpace:space profileText:nil profileNote:nil];
-}
-
-- (instancetype)initWithSpace:(XNSpace*)space
-                  profileText:(NSString*)profileText
-                  profileNote:(NSString*)profileNote {
   self = [super initWithFrame:NSMakeRect(0, 0, kPanelWidth, 580)];
   if (!self) {
     return nil;
@@ -1098,38 +1028,6 @@ constexpr NSInteger kMaxPoints = 3;
   _blurSlider.accessibilityLabel = @"Panel blur";
   [self addSubview:_blurSlider];
   y += 20;
-  if (profileText.length) {
-    // Read-only: a Space keeps its profile (moving it would leave its
-    // cookies and logins behind; docs/xenon-decisions.md, phase F).
-    y += 12;
-    NSTextField* profileTitle = XNLabel(
-        @"Profile", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
-        XNTheme.secondaryText);
-    profileTitle.frame = NSMakeRect(kPanelPad, y + 2, 64, 16);
-    [self addSubview:profileTitle];
-    _profileLabel = XNLabel(profileText, [XNTheme fontOfSize:12 weight:NSFontWeightRegular],
-                            XNTheme.primaryText);
-    _profileLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-    _profileLabel.frame = NSMakeRect(kPanelPad + 70, y + 2, contentWidth - 70, 16);
-    _profileLabel.accessibilityLabel = @"Profile";
-    _profileLabel.accessibilityValue = profileText;
-    [self addSubview:_profileLabel];
-    y += 20;
-    if (profileNote.length) {
-      _profileNoteLabel = XNLabel(profileNote, [XNTheme fontOfSize:11 weight:NSFontWeightRegular],
-                                  XNTheme.secondaryText);
-      _profileNoteLabel.lineBreakMode = NSLineBreakByWordWrapping;
-      _profileNoteLabel.maximumNumberOfLines = 3;
-      _profileNoteLabel.preferredMaxLayoutWidth = contentWidth;
-      // Plain frame (no constraints): keep the measured two-line height.
-      _profileNoteLabel.translatesAutoresizingMaskIntoConstraints = YES;
-      const CGFloat noteHeight =
-          ceil([_profileNoteLabel sizeThatFits:NSMakeSize(contentWidth, CGFLOAT_MAX)].height);
-      _profileNoteLabel.frame = NSMakeRect(kPanelPad, y + 2, contentWidth, MAX(noteHeight, 14));
-      [self addSubview:_profileNoteLabel];
-      y += MAX(noteHeight, 14) + 2;
-    }
-  }
   // No button row: every edit applies as it is made; the popover closes by
   // an outside click, Esc, Return in the name field or the Customize button.
   y += kPanelPad;

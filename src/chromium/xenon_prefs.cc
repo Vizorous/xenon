@@ -14,7 +14,6 @@ namespace xenon::xprefs {
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterIntegerPref(kArchiveAfterSeconds,
                                 kArchiveAfterSecondsDefault);
-  registry->RegisterBooleanPref(kDefaultsMigrated, false);
 }
 
 void OverrideHeliumOnboardingDefaults(

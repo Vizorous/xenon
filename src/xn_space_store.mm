@@ -14,6 +14,9 @@ NSNotificationName const XNSpaceStoreExtensionsDidChangeNotification =
     @"XNSpaceStoreExtensionsDidChangeNotification";
 NSNotificationName const XNSpaceStoreDownloadsDidChangeNotification =
     @"XNSpaceStoreDownloadsDidChangeNotification";
+NSNotificationName const XNSpaceStorePermissionPromptDidChangeNotification =
+    @"XNSpaceStorePermissionPromptDidChangeNotification";
+NSNotificationName const XNSpaceListDidChangeNotification = @"XNSpaceListDidChangeNotification";
 
 @implementation XNSpaceEvent
 @end
@@ -25,17 +28,12 @@ NSNotificationName const XNSpaceStoreDownloadsDidChangeNotification =
 - (instancetype)initWithEngine:(id)engine {
   if ((self = [super init])) {
     _engine = engine;
-    _spaces = @[];
     _favorites = @[];
     _archivedTabs = @[];
     _extensionActions = @[];
     _downloads = @[];
   }
   return self;
-}
-
-- (XNSpace*)currentSpace {
-  return _currentSpaceIndex < (NSInteger)_spaces.count ? _spaces[_currentSpaceIndex] : nil;
 }
 
 - (XNTab*)selectedFavorite {
@@ -50,8 +48,7 @@ NSNotificationName const XNSpaceStoreDownloadsDidChangeNotification =
       name = XNSpaceStoreDidChangeNotification;
       [[fallthrough]];
     case XNSpaceEventRefresh:
-      _spaces = event.spaces ?: @[];
-      _currentSpaceIndex = event.currentSpaceIndex;
+      _space = event.space;
       _favorites = event.favorites ?: @[];
       _activeTab = event.activeTab;
       _archivedTabs = event.archivedTabs ?: @[];
@@ -71,6 +68,10 @@ NSNotificationName const XNSpaceStoreDownloadsDidChangeNotification =
     case XNSpaceEventDownloads:
       name = XNSpaceStoreDownloadsDidChangeNotification;
       _downloads = event.downloads ?: @[];
+      break;
+    case XNSpaceEventPermissionPrompt:
+      name = XNSpaceStorePermissionPromptDidChangeNotification;
+      _permissionPrompt = event.permissionPrompt;
       break;
   }
   if (name) {

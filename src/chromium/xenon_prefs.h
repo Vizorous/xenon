@@ -32,8 +32,6 @@ inline constexpr char kSidebarPeek[] = "xenon.browser_sidebar_peek";
 // new Space never reverts the choice.
 inline constexpr char kAppearanceChoice[] = "xenon.appearance_choice";
 inline constexpr char kStartupChoice[] = "xenon.startup_choice";
-// One-shot marker: the old NSUserDefaults values were copied into the prefs.
-inline constexpr char kDefaultsMigrated[] = "xenon.defaults_migrated";
 
 // Pathfinder's rules and settings (a JSON string, schema in xn_pathfinder.h).
 // Local state: shared by every profile.

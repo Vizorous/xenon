@@ -68,7 +68,7 @@ void RunGaps() {
   Check(w.firstResponder == table && sb.keyboardFocusedTab == active && [sb showsKeyboardFocusRingForTab:active],
         @"gaps keyboard: focusing the sidebar rings the active tab");
   NSMutableArray<XNTab*>* order = [NSMutableArray arrayWithArray:model.store.favorites];
-  [order addObjectsFromArray:model.store.currentSpace.tabs];
+  [order addObjectsFromArray:model.store.space.tabs];
   NSUInteger at = [order indexOfObject:active];
   [table keyDown:GapsKey(w, 126)];  // Up.
   Spin(0.1);
@@ -77,16 +77,16 @@ void RunGaps() {
   [table keyDown:GapsKey(w, 36)];  // Return.
   Spin(0.5);
   Check(model.store.activeTab == order[at - 1], @"gaps keyboard: Return selects the focused tab");
-  XNTab* below = model.store.currentSpace.tabs.lastObject;
+  XNTab* below = model.store.space.tabs.lastObject;
   while (sb.keyboardFocusedTab != below) {
     XNTab* before = sb.keyboardFocusedTab;
     [table keyDown:GapsKey(w, 125)];
     if (sb.keyboardFocusedTab == before) break;
   }
-  const NSUInteger count = model.store.currentSpace.tabs.count;
+  const NSUInteger count = model.store.space.tabs.count;
   [table keyDown:GapsKey(w, 51)];  // Delete.
-  WaitFor(^{ return model.store.currentSpace.tabs.count == count - 1; }, 10);
-  Check(model.store.currentSpace.tabs.count == count - 1 && ![model.store.currentSpace.tabs containsObject:below],
+  WaitFor(^{ return model.store.space.tabs.count == count - 1; }, 10);
+  Check(model.store.space.tabs.count == count - 1 && ![model.store.space.tabs containsObject:below],
         @"gaps keyboard: Delete closes the focused tab (a real tab)");
   [table keyDown:GapsKey(w, 53)];  // Esc.
   Check(w.firstResponder != table && sb.keyboardFocusedTab == nil, @"gaps keyboard: Esc leaves the sidebar");
@@ -101,19 +101,19 @@ void RunGaps() {
   // Close Tabs Below: real tabs, pinned and favorites stay.
   [model togglePinAtIndex:0];
   Spin(0.2);
-  NSInteger firstUnpinned = model.store.currentSpace.pinnedCount;
-  XNTab* keep = model.store.currentSpace.tabs[firstUnpinned];
+  NSInteger firstUnpinned = model.store.space.pinnedCount;
+  XNTab* keep = model.store.space.tabs[firstUnpinned];
   NSMenu* menu = [sb contextMenuForTabAtIndex:firstUnpinned];
   NSMenuItem* item = MenuItemTitled(menu, @"Close Tabs Below");
   Check(item != nil, @"gaps close below: the tab menu has Close Tabs Below");
   if (item) {
     [menu performActionForItemAtIndex:[menu indexOfItem:item]];
   }
-  WaitFor(^{ return model.store.currentSpace.tabs.count == (NSUInteger)firstUnpinned + 1; }, 10);
-  Check(model.store.currentSpace.tabs.count == (NSUInteger)firstUnpinned + 1 && model.store.currentSpace.tabs[firstUnpinned] == keep &&
-            model.store.currentSpace.tabs[0].pinned,
+  WaitFor(^{ return model.store.space.tabs.count == (NSUInteger)firstUnpinned + 1; }, 10);
+  Check(model.store.space.tabs.count == (NSUInteger)firstUnpinned + 1 && model.store.space.tabs[firstUnpinned] == keep &&
+            model.store.space.tabs[0].pinned,
         [NSString stringWithFormat:@"gaps close below: the tab and the pinned tab stay (%lu tabs)",
-                                   (unsigned long)model.store.currentSpace.tabs.count]);
+                                   (unsigned long)model.store.space.tabs.count]);
 
   // Reorder Spaces: registry, saved order, Go to Space n.
   [model addSpaceNamed:@"GapTwo" emoji:@"2️⃣"];
@@ -123,7 +123,7 @@ void RunGaps() {
   NSArray* names = GapsRegistryNames();
   Check(names.count == 2 && [names.lastObject isEqual:@"GapTwo"],
         [NSString stringWithFormat:@"gaps spaces: two Spaces (%@)", names]);
-  XNSpace* two = model.store.currentSpace;
+  XNSpace* two = model.store.space;
   Check([model canMoveSpace:two by:-1] && ![model canMoveSpace:two by:1],
         @"gaps spaces: the last Space can move left only");
   NSMenu* spaceMenu = [c.sidebar spaceMenu];
@@ -133,7 +133,7 @@ void RunGaps() {
   WaitFor(^{ return [GapsRegistryNames().firstObject isEqual:@"GapTwo"]; }, 10);
   names = GapsRegistryNames();
   Check([names.firstObject isEqual:@"GapTwo"], [NSString stringWithFormat:@"gaps spaces: moved left in the registry (%@)", names]);
-  Check([model.store.spaces.firstObject.name isEqualToString:@"GapTwo"] && model.store.currentSpaceIndex == 0,
+  Check([model.spaceList.spaces.firstObject.name isEqualToString:@"GapTwo"] && model.spaceList.currentSpaceIndex == 0,
         @"gaps spaces: the window's Spaces list follows and the current Space stays current");
   const std::string saved = g_browser_process->local_state()->GetString(xenon::xprefs::kSpaces);
   const size_t posTwo = saved.find("GapTwo");
@@ -142,7 +142,7 @@ void RunGaps() {
         @"gaps spaces: the new order is in local state (xenon.spaces)");
   // Go to Space 1 now means GapTwo.
   XNShortcutCommand* go1 = [XNShortcutRegistry commandWithIdentifier:@"space.go.1"];
-  Check(go1 != nil && [model.store.spaces.firstObject.name isEqualToString:@"GapTwo"],
+  Check(go1 != nil && [model.spaceList.spaces.firstObject.name isEqualToString:@"GapTwo"],
         @"gaps spaces: Go to Space 1 reads the new order (GapTwo first)");
   [XNSpaceRegistry.shared moveSpace:XNSpaceRegistry.shared.spaces.firstObject.identifier toIndex:1];
   Spin(0.3);

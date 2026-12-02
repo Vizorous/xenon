@@ -236,8 +236,7 @@ void CloseTab(content::WebContents* contents) {
   void (^done)(dispatch_block_t) = [completion copy];
   // Spaces are profiles: a target profile that backs a Space of the source
   // tab's Xenon window opens there (the window switches to that Space),
-  // never as a separate browser window. A profile backing several Spaces
-  // opens in its most recently shown one (-spaceForProfileDir:).
+  // never as a separate browser window.
   if (content::WebContents* source = original.get()) {
     BrowserWindowInterface* b = xenon::BrowserOf(source);
     xenon::XenonWindow* xw = b ? xenon::XenonWindow::FromBrowser(b) : nullptr;

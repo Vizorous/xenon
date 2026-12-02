@@ -30,9 +30,6 @@ extern NSString* const XNDeleteSpaceWarning;
 @protocol XNBrowserModelProtocol;
 @class XNSpace;
 @class XNNewSpaceForm;
-// The Delete Space text for |space|: XNDeleteSpaceWarning, or (its profile
-// backs other Spaces) one saying the profile's cookies and logins stay.
-NSString* XNDeleteSpaceWarningFor(id<XNBrowserModelProtocol> model, XNSpace* space);
 @class XNCommandBar;
 @class XNSidebarView;
 @class XNCustomizeSpacePanel;

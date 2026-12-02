@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -60,8 +61,6 @@ void NameProfile(const base::FilePath& path, NSString* name) {
   NSMutableArray<NSString*>* _deletedProfileDirs;
   // Profile dir -> {"name", "emoji"} (see the header).
   NSMutableDictionary<NSString*, NSDictionary<NSString*, NSString*>*>* _profileInfo;
-  // Space ids, most recently shown first ("recent").
-  NSMutableArray<NSNumber*>* _recent;
 }
 
 + (XNSpaceRegistry*)shared {
@@ -85,7 +84,6 @@ void NameProfile(const base::FilePath& path, NSString* name) {
     _spaces = [NSMutableArray array];
     _deletedProfileDirs = [NSMutableArray array];
     _profileInfo = [NSMutableDictionary dictionary];
-    _recent = [NSMutableArray array];
     const std::string json =
         g_browser_process->local_state()->GetString(xenon::xprefs::kSpaces);
     std::optional<base::DictValue> root =
@@ -96,7 +94,6 @@ void NameProfile(const base::FilePath& path, NSString* name) {
         for (const base::Value& v : *list) {
           const base::DictValue* d = v.GetIfDict();
           XNStoredSpace* space = d ? xenon::SpaceFromDict(*d) : nil;
-          // Several Spaces may name the same profile (shared profiles).
           if (!space.profileDir.length || [self spaceWithID:space.identifier]) {
             continue;
           }
@@ -123,17 +120,34 @@ void NameProfile(const base::FilePath& path, NSString* name) {
           }
         }
       }
-      if (const base::ListValue* recent = root->FindList("recent")) {
-        for (const base::Value& v : *recent) {
-          std::optional<int> sid = v.GetIfInt();
-          if (sid && [self spaceWithID:*sid] && ![_recent containsObject:@(*sid)]) {
-            [_recent addObject:@(*sid)];
-          }
-        }
-      }
+      [self splitSharedProfiles];
     }
   }
   return self;
+}
+
+// Phase F let Spaces share a profile. Each profile keeps its first Space;
+// every other one moves to a directory of its own with its records, queued
+// ahead of every profile state read (xenon::SplitSharedProfileStates). The
+// directory is named after the Space id, so a run cut short before local
+// state was saved splits into the same one again.
+- (void)splitSharedProfiles {
+  std::vector<xenon::StateSplit> splits;
+  NSMutableSet<NSString*>* dirs = [NSMutableSet set];
+  for (XNStoredSpace* space in _spaces) {
+    if ([dirs containsObject:space.profileDir]) {
+      const base::FilePath from = [self profilePathForSpace:space];
+      space.profileDir = [NSString stringWithFormat:@"Space %ld", (long)space.identifier];
+      splits.push_back({from, [self profilePathForSpace:space], static_cast<int>(space.identifier)});
+    }
+    [dirs addObject:space.profileDir];
+  }
+  if (splits.empty()) {
+    return;
+  }
+  xenon::SplitSharedProfileStates(std::move(splits));
+  [self setNeedsSave];
+  g_browser_process->local_state()->CommitPendingWrite();
 }
 
 - (NSArray<XNStoredSpace*>*)spaces {
@@ -154,69 +168,12 @@ void NameProfile(const base::FilePath& path, NSString* name) {
 }
 
 - (XNStoredSpace*)spaceForProfileDir:(NSString*)dir {
-  NSArray<XNStoredSpace*>* spaces = [self spacesForProfileDir:dir];
-  if (spaces.count < 2) {
-    return spaces.firstObject;
-  }
-  for (NSNumber* sid in _recent) {
-    for (XNStoredSpace* space in spaces) {
-      if (space.identifier == sid.integerValue) {
-        return space;
-      }
+  for (XNStoredSpace* space in _spaces) {
+    if (dir.length && [space.profileDir isEqualToString:dir]) {
+      return space;
     }
   }
-  return spaces.firstObject;
-}
-
-- (BOOL)space:(NSInteger)identifier isBackedByProfile:(Profile*)profile {
-  XNStoredSpace* space = [self spaceWithID:identifier];
-  return space && profile && !profile->IsOffTheRecord() &&
-         [space.profileDir isEqualToString:DirOf(profile)];
-}
-
-- (NSString*)profileDirForSpaceID:(NSInteger)identifier {
-  return [self spaceWithID:identifier].profileDir;
-}
-
-- (NSArray<NSNumber*>*)recentSpaceIDs {
-  return [_recent copy];
-}
-
-- (void)noteSpaceShown:(NSInteger)identifier {
-  if (![self spaceWithID:identifier] ||
-      (_recent.count && _recent.firstObject.integerValue == identifier)) {
-    return;
-  }
-  [_recent removeObject:@(identifier)];
-  [_recent insertObject:@(identifier) atIndex:0];
-  [self setNeedsSave];
-}
-
-- (void)bindState:(XNProfileState*)state {
-  if (!state.persistent || !state.profileDir.length) {
-    return;
-  }
-  NSArray<NSNumber*>* ids = [self spaceIDsForProfileDir:state.profileDir];
-  if (!ids.count || [ids isEqualToArray:state.boundSpaceIDs]) {
-    return;  // No Space (the profile is being deleted), or bound already.
-  }
-  state.boundSpaceIDs = ids;
-}
-
-// Every loaded profile's state follows its Spaces (added, removed, moved).
-- (void)bindLoadedStates {
-  ProfileManager* pm = g_browser_process->profile_manager();
-  if (!pm) {
-    return;
-  }
-  for (NSString* dir in self.profileDirs) {
-    Profile* profile = pm->GetProfileByPath(
-        pm->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(Str(dir))));
-    if (XNProfileState* state =
-            profile ? [XNProfileState existingStateForProfile:profile] : nil) {
-      [self bindState:state];
-    }
-  }
+  return nil;
 }
 
 - (XNStoredSpace*)spaceForProfile:(Profile*)profile {
@@ -253,85 +210,39 @@ void NameProfile(const base::FilePath& path, NSString* name) {
 }
 
 - (void)adoptStateLook:(XNProfileState*)state into:(XNStoredSpace*)space {
-  XNStoredSpace* own = state.spaces.firstObject;
-  if (own) {
-    space.name = own.name;
-    space.emoji = own.emoji;
-    space.backgroundHexes = own.backgroundHexes;
-    space.patternID = own.patternID;
-    space.patternOpacity = own.patternOpacity;
-    space.backgroundSeed = own.backgroundSeed;
-    space.glassLevel = own.glassLevel;
-    space.panelBlur = own.panelBlur;
-    space.pinnedCollapsed = own.pinnedCollapsed;
-  }
+  XNStoredSpace* own = state.space;
+  space.name = own.name;
+  space.emoji = own.emoji;
+  space.backgroundHexes = own.backgroundHexes;
+  space.patternID = own.patternID;
+  space.patternOpacity = own.patternOpacity;
+  space.backgroundSeed = own.backgroundSeed;
+  space.glassLevel = own.glassLevel;
+  space.panelBlur = own.panelBlur;
+  space.pinnedCollapsed = own.pinnedCollapsed;
   space.provisional = NO;
 }
 
-// A persistent profile state was read (and split, if it held several
-// spaces): its Space takes the look of a provisional entry, the split-off
-// spaces are registered right after it, and the state is bound to its id.
+// A persistent profile state was read: a provisional Space takes its look.
 - (void)profileStateLoaded:(XNProfileState*)state {
-  if (!state.profileDir.length) {
-    return;
-  }
-  // Profiles become Spaces when a normal window opens for them
-  // (-spaceForProfile:, which then calls this if the state was read first).
-  // A provisional Space is the only one of its profile.
-  NSArray<XNStoredSpace*>* backed = [self spacesForProfileDir:state.profileDir];
-  XNStoredSpace* own = backed.firstObject;
-  if (!own) {
-    return;
-  }
+  XNStoredSpace* own = [self spaceForProfileDir:state.profileDir];
   if (own.provisional) {
     [self adoptStateLook:state into:own];
-  }
-  NSArray<XNStoredSpace*>* migrated = [state.migratedSpaces copy];
-  NSUInteger at = [_spaces indexOfObjectIdenticalTo:backed.lastObject] + 1;
-  for (XNStoredSpace* record in migrated) {
-    if ([self spaceForProfileDir:record.profileDir]) {
-      continue;  // Registered by an earlier run.
-    }
-    XNStoredSpace* space = xenon::SpaceFromDict(xenon::SpaceToDict(record));
-    if ([self spaceWithID:space.identifier] || space.identifier <= 0) {
-      space.identifier = _nextID + 1;
-    }
-    _nextID = std::max(_nextID, space.identifier);
-    [_spaces insertObject:space atIndex:std::min(at, (NSUInteger)_spaces.count)];
-    ++at;
-  }
-  [self bindState:state];
-  [self changed];
-  if (migrated.count) {
-    // The split-off spaces are in local state for good once it is written;
-    // only then does the profile's marker go.
-    __weak XNProfileState* weakState = state;
-    g_browser_process->local_state()->CommitPendingWrite(base::BindOnce(^{
-      [weakState clearMigratedSpaces];
-    }));
+    [self changed];
   }
 }
 
 - (XNStoredSpace*)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji {
-  return [self addSpaceNamed:name emoji:emoji profileDir:nil];
-}
-
-- (XNStoredSpace*)addSpaceNamed:(NSString*)name
-                          emoji:(NSString*)emoji
-                     profileDir:(NSString*)dir {
-  ProfileManager* pm = g_browser_process->profile_manager();
   XNStoredSpace* space = [[XNStoredSpace alloc] init];
   space.identifier = ++_nextID;
   NSString* trimmed =
       [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
   space.name = trimmed.length ? trimmed : @"Space";
   space.emoji = emoji.length ? emoji : @"✨";
-  if (dir.length && [self spacesForProfileDir:dir].count) {
-    space.profileDir = dir;  // Shares that profile (its loaded state is bound in -changed).
-  } else {
-    base::FilePath path = pm->GenerateNextProfileDirectoryPath();
-    space.profileDir = base::SysUTF8ToNSString(path.BaseName().AsUTF8Unsafe());
-  }
+  space.profileDir = base::SysUTF8ToNSString(g_browser_process->profile_manager()
+                                                 ->GenerateNextProfileDirectoryPath()
+                                                 .BaseName()
+                                                 .AsUTF8Unsafe());
   [_spaces addObject:space];
   [self changed];
   return space;
@@ -361,85 +272,10 @@ void NameProfile(const base::FilePath& path, NSString* name) {
     return NO;
   }
   [_spaces removeObjectIdenticalTo:space];
-  [_recent removeObject:@(identifier)];
-  // The profile's last Space: the profile and its data go too. Otherwise its
-  // other Spaces keep it; the Space's records leave its state (-changed binds
-  // it without the Space).
-  const BOOL lastOfProfile = [self spacesForProfileDir:space.profileDir].count == 0;
-  if (lastOfProfile) {
-    [_profileInfo removeObjectForKey:space.profileDir];
-  }
+  [_profileInfo removeObjectForKey:space.profileDir];
   [self changed];  // Windows leave the Space and close its browsers now.
-  g_browser_process->local_state()->CommitPendingWrite();
-  if (lastOfProfile) {
-    [self scheduleDeletionOfProfileDir:space.profileDir];
-  }
+  [self scheduleDeletionOfProfileDir:space.profileDir];
   return YES;
-}
-
-- (BOOL)removeSpacesOfProfileDir:(NSString*)dir {
-  NSArray<XNStoredSpace*>* doomed = [self spacesForProfileDir:dir];
-  if (!doomed.count || doomed.count >= _spaces.count) {
-    return NO;  // Never the last Space.
-  }
-  for (XNStoredSpace* space in doomed) {
-    [_spaces removeObjectIdenticalTo:space];
-    [_recent removeObject:@(space.identifier)];
-  }
-  [_profileInfo removeObjectForKey:dir];
-  [self changed];
-  g_browser_process->local_state()->CommitPendingWrite();
-  [self scheduleDeletionOfProfileDir:dir];
-  return YES;
-}
-
-- (BOOL)canMoveSpaceToNewProfile:(NSInteger)identifier {
-  XNStoredSpace* space = [self spaceWithID:identifier];
-  if (!space || [self spacesForProfileDir:space.profileDir].count < 2) {
-    return NO;
-  }
-  Profile* profile = [self loadedProfileForSpace:space];
-  XNProfileState* state = profile ? [XNProfileState existingStateForProfile:profile] : nil;
-  return state.loaded && state.persistent && [state spaceWithID:identifier] != nil;
-}
-
-- (void)moveSpaceToNewProfile:(NSInteger)identifier
-                   completion:(void (^)(NSString* dir))completion {
-  void (^done)(NSString*) = [completion copy];
-  if (!done) {
-    done = ^(NSString*) {
-    };
-  }
-  if (![self canMoveSpaceToNewProfile:identifier]) {
-    done(nil);
-    return;
-  }
-  XNStoredSpace* space = [self spaceWithID:identifier];
-  XNProfileState* state =
-      [XNProfileState existingStateForProfile:[self loadedProfileForSpace:space]];
-  ProfileManager* pm = g_browser_process->profile_manager();
-  NSString* dir = base::SysUTF8ToNSString(
-      pm->GenerateNextProfileDirectoryPath().BaseName().AsUTF8Unsafe());
-  NSString* from = [space.profileDir copy];
-  __weak XNSpaceRegistry* weakSelf = self;
-  [state writeSeedOfSpace:identifier
-             toProfileDir:dir
-               completion:^(BOOL written) {
-                 XNSpaceRegistry* me = weakSelf;
-                 XNStoredSpace* moving = [me spaceWithID:identifier];
-                 // Still there, still in its profile with another Space.
-                 if (!written || !moving || ![moving.profileDir isEqualToString:from] ||
-                     [me spacesForProfileDir:from].count < 2) {
-                   done(nil);
-                   return;
-                 }
-                 moving.profileDir = dir;
-                 // The old profile's state drops the Space's records; windows
-                 // replace the Space's browser with one of the new profile.
-                 [me changed];
-                 g_browser_process->local_state()->CommitPendingWrite();
-                 done(dir);
-               }];
 }
 
 - (BOOL)moveSpace:(NSInteger)identifier toIndex:(NSInteger)index {
@@ -482,13 +318,6 @@ void NameProfile(const base::FilePath& path, NSString* name) {
     }
     root.Set("profiles", std::move(profiles));
   }
-  if (_recent.count) {
-    base::ListValue recent;
-    for (NSNumber* sid in _recent) {
-      recent.Append(static_cast<int>(sid.integerValue));
-    }
-    root.Set("recent", std::move(recent));
-  }
   std::string json;
   base::JSONWriter::Write(root, &json);
   g_browser_process->local_state()->SetString(xenon::xprefs::kSpaces, json);
@@ -503,16 +332,12 @@ void NameProfile(const base::FilePath& path, NSString* name) {
     g_browser_process->local_state()->CommitPendingWrite();
   }
   // Keep the profile list's names in step (renames included).
-  if (ProfileManager* pm = g_browser_process->profile_manager()) {
-    for (XNStoredSpace* space in _spaces) {
-      if (!space.provisional) {
-        NameProfile([self profilePathForSpace:space],
-                    [self displayNameForProfileDir:space.profileDir]);
-      }
+  for (XNStoredSpace* space in _spaces) {
+    if (!space.provisional) {
+      NameProfile([self profilePathForSpace:space],
+                  [self displayNameForProfileDir:space.profileDir]);
     }
-    (void)pm;
   }
-  [self bindLoadedStates];
   [NSNotificationCenter.defaultCenter
       postNotificationName:XNSpaceRegistryDidChangeNotification
                     object:self];
@@ -549,40 +374,12 @@ void NameProfile(const base::FilePath& path, NSString* name) {
 #pragma mark Profiles
 
 - (NSArray<NSString*>*)profileDirs {
-  NSMutableArray<NSString*>* dirs = [NSMutableArray array];
-  for (XNStoredSpace* space in _spaces) {
-    if (space.profileDir.length && ![dirs containsObject:space.profileDir]) {
-      [dirs addObject:space.profileDir];
-    }
-  }
-  return dirs;
-}
-
-- (NSArray<NSNumber*>*)spaceIDsForProfileDir:(NSString*)dir {
-  NSMutableArray<NSNumber*>* ids = [NSMutableArray array];
-  for (XNStoredSpace* space in [self spacesForProfileDir:dir]) {
-    [ids addObject:@(space.identifier)];
-  }
-  return ids;
-}
-
-- (NSUInteger)spaceCountForProfileDir:(NSString*)dir {
-  return [self spacesForProfileDir:dir].count;
-}
-
-- (NSArray<XNStoredSpace*>*)spacesForProfileDir:(NSString*)dir {
-  NSMutableArray<XNStoredSpace*>* out = [NSMutableArray array];
-  for (XNStoredSpace* space in _spaces) {
-    if (dir.length && [space.profileDir isEqualToString:dir]) {
-      [out addObject:space];
-    }
-  }
-  return out;
+  return [_spaces valueForKey:@"profileDir"];
 }
 
 - (NSString*)displayNameForProfileDir:(NSString*)dir {
   NSString* own = dir.length ? _profileInfo[dir][@"name"] : nil;
-  return own.length ? own : [self spacesForProfileDir:dir].firstObject.name;
+  return own.length ? own : [self spaceForProfileDir:dir].name;
 }
 
 - (NSString*)emojiForProfileDir:(NSString*)dir {

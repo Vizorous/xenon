@@ -201,7 +201,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   NSMutableDictionary<NSString*, NSButton*>* _priorityButtons;
   NSMutableDictionary<NSString*, NSString*>* _titles;
   id _storeObserver;
-  id _modelObserver;
+  NSArray* _modelObservers;
 }
 
 @synthesize exportURLHandler = _exportURLHandler;
@@ -213,7 +213,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 
 - (void)dealloc {
   if (_storeObserver) [NSNotificationCenter.defaultCenter removeObserver:_storeObserver];
-  if (_modelObserver) [NSNotificationCenter.defaultCenter removeObserver:_modelObserver];
+  for (id observer in _modelObservers) [NSNotificationCenter.defaultCenter removeObserver:observer];
 }
 
 - (XNShortcutStore*)shortcutStore {
@@ -258,26 +258,30 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 
 - (void)setModel:(id<XNBrowserModelProtocol>)model {
   [super setModel:model];
-  if (_modelObserver) [NSNotificationCenter.defaultCenter removeObserver:_modelObserver];
-  _modelObserver = nil;
+  for (id observer in _modelObservers) [NSNotificationCenter.defaultCenter removeObserver:observer];
+  _modelObservers = nil;
   if (!model) return;
   __weak XNShortcutsPane* weakSelf = self;
   // Renaming or reordering Spaces renames the "Go to <Space>" rows.
-  _modelObserver = [NSNotificationCenter.defaultCenter
-      addObserverForName:XNSpaceStoreDidChangeNotification
-                  object:model
-                   queue:nil
-              usingBlock:^(NSNotification*) {
-                XNShortcutsPane* s = weakSelf;
-                if (s.viewLoaded) [s reloadRows];
-              }];
+  void (^changed)(NSNotification*) = ^(NSNotification*) {
+    XNShortcutsPane* s = weakSelf;
+    if (s.viewLoaded) [s reloadRows];
+  };
+  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+  _modelObservers = @[
+    [center addObserverForName:XNSpaceStoreDidChangeNotification object:model queue:nil usingBlock:changed],
+    [center addObserverForName:XNSpaceListDidChangeNotification
+                        object:model.spaceList
+                         queue:nil
+                    usingBlock:changed],
+  ];
 }
 
 - (NSArray<NSString*>*)spaceNames {
   id<XNBrowserModelProtocol> model = self.model;
   if (!model) return nil;
   NSMutableArray* names = [NSMutableArray array];
-  for (XNSpace* space in model.store.spaces) [names addObject:space.name ?: @""];
+  for (XNSpace* space in model.spaceList.spaces) [names addObject:space.name ?: @""];
   return names;
 }
 

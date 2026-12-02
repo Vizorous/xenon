@@ -6,9 +6,8 @@
 // selected profile's own settings, read from and written to THAT profile
 // through the model's profiles API (xn_browser_model.h), never the key
 // window's profile. Loading is asynchronous (Chromium may have to load the
-// profile first); a failure shows as an inline error. A profile backs one or
-// more Spaces (shared profiles: the Spaces share its cookies, each keeps its
-// own tabs); rows count them.
+// profile first); a failure shows as an inline error. A profile backs one
+// Space.
 
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_panes.h"
 
@@ -91,32 +90,14 @@ NSTextField* SheetField(NSString* value, NSString* placeholder, CGFloat width) {
 }  // namespace
 
 NSString* XNRemoveProfileText(XNProfileInfo* p) {
-  // The Spaces it removes, by name (a shared profile backs several).
-  NSMutableArray<NSString*>* quoted = [NSMutableArray array];
-  for (NSString* name in p.spaceNames) {
-    [quoted addObject:[NSString stringWithFormat:@"“%@”", name]];
-  }
-  NSString* spaces = [NSString stringWithFormat:@"its %@", p.spaceCountText];
-  if (quoted.count == 1) {
-    spaces = [NSString stringWithFormat:@"its Space %@ removed with its tabs", quoted.firstObject];
-  } else if (quoted.count > 1) {
-    NSString* list = [[quoted subarrayWithRange:NSMakeRange(0, quoted.count - 1)]
-        componentsJoinedByString:@", "];
-    spaces = [NSString stringWithFormat:@"its %@ (%@ and %@) removed with their tabs",
-                                        p.spaceCountText, list, quoted.lastObject];
-  } else {
-    spaces = [spaces stringByAppendingString:@" removed"];
-  }
-  return [NSString stringWithFormat:@"Cookies, logins, history, passwords and extensions of this "
-                                    @"profile will be erased, and %@. This cannot be undone.",
-                                    spaces];
+  return @"Cookies, logins, history, passwords and extensions of this profile will be erased, "
+         @"and its Space removed with its tabs. This cannot be undone.";
 }
 
-// One row of the profile list: emoji, name, "N Space(s)".
+// One row of the profile list: emoji, name.
 @interface XNProfileRowView : NSTableCellView
 @property(nonatomic, readonly) NSTextField* emojiLabel;
 @property(nonatomic, readonly) NSTextField* nameLabel;
-@property(nonatomic, readonly) NSTextField* countLabel;
 @end
 
 @implementation XNProfileRowView
@@ -125,12 +106,10 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
   if ((self = [super initWithFrame:frame])) {
     _emojiLabel = XNLabel(@"", [XNTheme fontOfSize:20 weight:NSFontWeightRegular], XNTheme.primaryText);
     _nameLabel = XNLabel(@"", [XNTheme fontOfSize:13 weight:NSFontWeightSemibold], XNTheme.primaryText);
-    _countLabel = XNLabel(@"", SmallFont(), XNTheme.secondaryText);
     _nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [_nameLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                          forOrientation:NSLayoutConstraintOrientationHorizontal];
-    NSStackView* text = VStack(@[ _nameLabel, _countLabel ], 1);
-    NSStackView* row = HRow(@[ _emojiLabel, text ], 10);
+    NSStackView* row = HRow(@[ _emojiLabel, _nameLabel ], 10);
     [self addSubview:row];
     XNActivate(@[
       [row.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:10],
@@ -172,10 +151,6 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
   NSAlert* _alert;
   NSTextField* _sheetName;
   NSTextField* _sheetEmoji;
-  NSPopUpButton* _sheetSpace;
-  NSTextField* _sheetSpaceNote;
-  // The add sheet's Space choices (popup item i + 1 = |_sheetSpaces[i]|).
-  NSArray<XNSpace*>* _sheetSpaces;
 }
 
 @synthesize chooseFolderHandler = _chooseFolderHandler;
@@ -206,14 +181,9 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
 - (NSAlert*)activeAlert { return _alert; }
 - (NSTextField*)sheetNameField { return _sheetName; }
 - (NSTextField*)sheetEmojiField { return _sheetEmoji; }
-- (NSPopUpButton*)sheetSpacePopup { return _sheetSpace; }
-- (NSTextField*)sheetSpaceNote { return _sheetSpaceNote; }
 
 - (BOOL)modelHasProfiles {
-  id<XNBrowserModelProtocol> model = self.model;
-  return [model respondsToSelector:@selector(profiles)] &&
-         [model respondsToSelector:@selector(loadSettingsForProfile:completion:)] &&
-         !XNIsPrivateModel(model);
+  return self.model && !XNIsPrivateModel(self.model);
 }
 
 - (XNProfileInfo*)selectedProfile {
@@ -457,7 +427,7 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
   }
   if (row < 0) {
     // The current Space's profile, else the first.
-    NSString* current = model.store.currentSpace.profileIdentifier;
+    NSString* current = model.store.space.profileIdentifier;
     for (NSUInteger i = 0; i < _profiles.count && row < 0; ++i) {
       if ([_profiles[i].identifier isEqualToString:current]) {
         row = (NSInteger)i;
@@ -499,11 +469,10 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
 - (void)updateButtons {
   id<XNBrowserModelProtocol> model = self.model;
   BOOL has = [self modelHasProfiles];
-  _add.enabled = has && [model respondsToSelector:@selector(addProfileNamed:emoji:)];
-  _remove.enabled = has && _selectedID && [model respondsToSelector:@selector(canRemoveProfile:)] &&
-                    [model canRemoveProfile:_selectedID];
+  _add.enabled = has;
+  _remove.enabled = has && _selectedID && [model canRemoveProfile:_selectedID];
   _remove.toolTip = _profiles.count <= 1 ? @"The last profile cannot be removed" : @"Remove Profile";
-  _rename.enabled = has && _selectedID && [model respondsToSelector:@selector(renameProfile:to:)];
+  _rename.enabled = has && _selectedID;
 }
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView*)tableView {
@@ -521,10 +490,9 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
   XNProfileInfo* p = _profiles[(NSUInteger)row];
   cell.emojiLabel.stringValue = p.emoji ?: @"👤";
   cell.nameLabel.stringValue = p.name;
-  cell.countLabel.stringValue = p.spaceCountText;
   cell.accessibilityElement = YES;
   cell.accessibilityRole = NSAccessibilityRowRole;
-  cell.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", p.name, p.spaceCountText];
+  cell.accessibilityLabel = p.name;
   cell.accessibilityHelp = @"Select to see and edit this profile's settings";
   return cell;
 }
@@ -556,8 +524,7 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
   _archive.enabled = on;
   _downloadChoose.enabled = on;
   for (NSButton* b in _dataRows) {
-    b.enabled = _selectedID != nil &&
-                [self.model respondsToSelector:@selector(openSettingsPage:forProfile:)];
+    b.enabled = _selectedID != nil;
   }
 }
 
@@ -626,7 +593,7 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
 - (void)writeSetting:(XNProfileSettingKey)key value:(id)value {
   NSString* pid = _selectedID;
   id<XNBrowserModelProtocol> model = self.model;
-  if (!pid || ![model respondsToSelector:@selector(setProfileSetting:value:forProfile:completion:)]) {
+  if (!pid || !model) {
     return;
   }
   NSInteger generation = _loadGeneration;
@@ -714,7 +681,7 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
 
 - (void)openPage:(NSString*)page {
   id<XNBrowserModelProtocol> model = self.model;
-  if (_selectedID && [model respondsToSelector:@selector(openSettingsPage:forProfile:)]) {
+  if (_selectedID) {
     [model openSettingsPage:page forProfile:_selectedID];
   }
 }
@@ -738,118 +705,39 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
                   if (me) {
                     me->_sheetName = nil;
                     me->_sheetEmoji = nil;
-                    me->_sheetSpace = nil;
-                    me->_sheetSpaceNote = nil;
-                    me->_sheetSpaces = nil;
                   }
                 }];
 }
 
 - (void)addClicked:(id)sender {
-  id<XNBrowserModelProtocol> model = self.model;
   NSAlert* alert = [[NSAlert alloc] init];
   alert.messageText = @"Add a Profile";
   alert.informativeText = @"A profile keeps its own history, logins, cookies and extensions. "
-                          @"Its first Space is created with it, or an existing Space moves in.";
+                          @"Its Space is created with it.";
   _sheetName = SheetField(@"", @"Name", 220);
   _sheetEmoji = SheetField(@"", @"Emoji (optional)", 120);
-  NSMutableArray<NSView*>* rows = [NSMutableArray arrayWithArray:@[ _sheetName, _sheetEmoji ]];
-  CGFloat height = 56;
-  _sheetSpace = nil;
-  _sheetSpaceNote = nil;
-  _sheetSpaces = nil;
-  if ([model respondsToSelector:@selector(addProfileNamed:emoji:movingSpace:completion:)] &&
-      [model respondsToSelector:@selector(canMoveSpaceToNewProfile:)]) {
-    // First Space: a new one, or an existing Space whose profile has others.
-    _sheetSpace = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 240, 26) pullsDown:NO];
-    _sheetSpace.autoenablesItems = NO;
-    _sheetSpace.accessibilityLabel = @"First Space";
-    [_sheetSpace addItemWithTitle:@"New Space"];
-    NSMutableArray<XNSpace*>* spaces = [NSMutableArray array];
-    for (XNSpace* space in model.store.spaces) {
-      [_sheetSpace addItemWithTitle:[NSString stringWithFormat:@"Move %@ %@", space.emoji ?: @"",
-                                                               space.name ?: @""]];
-      NSMenuItem* item = _sheetSpace.lastItem;
-      item.enabled = [model canMoveSpaceToNewProfile:space];
-      item.toolTip = item.enabled ? nil : @"The only Space of its profile";
-      [spaces addObject:space];
-    }
-    _sheetSpaces = spaces;
-    _sheetSpace.target = self;
-    _sheetSpace.action = @selector(sheetSpaceChosen:);
-    _sheetSpaceNote = Note(@"");
-    _sheetSpaceNote.preferredMaxLayoutWidth = 240;
-    NSTextField* label = XNLabel(@"First Space", BodyFont(), XNTheme.secondaryText);
-    [rows addObjectsFromArray:@[ HRow(@[ label, _sheetSpace ], 8), _sheetSpaceNote ]];
-    height += 8 + 26 + 8 + 44;
-    [self sheetSpaceChosen:_sheetSpace];
-  }
-  NSStackView* fields = VStack(rows, 8);
+  NSStackView* fields = VStack(@[ _sheetName, _sheetEmoji ], 8);
   fields.alignment = NSLayoutAttributeLeading;
   fields.translatesAutoresizingMaskIntoConstraints = YES;
-  fields.frame = NSMakeRect(0, 0, 240, height);
+  fields.frame = NSMakeRect(0, 0, 240, 56);
   alert.accessoryView = fields;
   [alert addButtonWithTitle:@"Add Profile"];
   [alert addButtonWithTitle:@"Cancel"];
   alert.window.initialFirstResponder = _sheetName;
   NSTextField* name = _sheetName;
   NSTextField* emoji = _sheetEmoji;
-  NSPopUpButton* spacePopup = _sheetSpace;
-  NSArray<XNSpace*>* choices = _sheetSpaces;
   __weak XNProfilesPane* weakSelf = self;
   [self beginAlert:alert
               then:^(NSModalResponse response) {
-                if (response != NSAlertFirstButtonReturn) {
-                  return;
+                if (response == NSAlertFirstButtonReturn) {
+                  [weakSelf addProfileNamed:name.stringValue emoji:FirstGlyph(emoji.stringValue)];
                 }
-                NSInteger i = spacePopup ? spacePopup.indexOfSelectedItem - 1 : -1;
-                XNSpace* moving = i >= 0 && i < (NSInteger)choices.count ? choices[(NSUInteger)i] : nil;
-                [weakSelf addProfileNamed:name.stringValue
-                                    emoji:FirstGlyph(emoji.stringValue)
-                              movingSpace:moving];
               }];
 }
 
-- (void)sheetSpaceChosen:(id)sender {
-  NSInteger i = _sheetSpace.indexOfSelectedItem - 1;
-  XNSpace* space = i >= 0 && i < (NSInteger)_sheetSpaces.count ? _sheetSpaces[(NSUInteger)i] : nil;
-  if (space && ![_sheetSpace itemAtIndex:i + 1].enabled) {
-    [_sheetSpace selectItemAtIndex:0];
-    space = nil;
-  }
-  _sheetSpaceNote.stringValue =
-      space ? [NSString stringWithFormat:@"“%@” moves with its tabs, pinned tabs and favorites. "
-                                         @"Its cookies, logins and history stay with its old profile.",
-                                         space.name]
-            : @"A new, empty Space is created in the new profile.";
-}
-
 - (void)addProfileNamed:(NSString*)name emoji:(NSString*)emoji {
-  [self addProfileNamed:name emoji:emoji movingSpace:nil];
-}
-
-- (void)addProfileNamed:(NSString*)name emoji:(NSString*)emoji movingSpace:(XNSpace*)space {
   id<XNBrowserModelProtocol> model = self.model;
-  if (![model respondsToSelector:@selector(addProfileNamed:emoji:)] || XNIsPrivateModel(model)) {
-    return;
-  }
-  if (space && [model respondsToSelector:@selector(addProfileNamed:emoji:movingSpace:completion:)]) {
-    __weak XNProfilesPane* weakSelf = self;
-    [model addProfileNamed:name
-                     emoji:FirstGlyph(emoji)
-               movingSpace:space
-                completion:^(XNProfileInfo* added) {
-                  XNProfilesPane* me = weakSelf;
-                  if (!me) {
-                    return;
-                  }
-                  if (!added) {
-                    [me reloadProfilesSelecting:me->_selectedID];
-                    [me showError:@"The Space could not be moved to a new profile."];
-                    return;
-                  }
-                  [me reloadProfilesSelecting:added.identifier];
-                }];
+  if (XNIsPrivateModel(model)) {
     return;
   }
   XNProfileInfo* added = [model addProfileNamed:name emoji:FirstGlyph(emoji)];
@@ -886,7 +774,7 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
 - (void)removeSelectedProfile {
   id<XNBrowserModelProtocol> model = self.model;
   NSString* pid = _selectedID;
-  if (!pid || ![model respondsToSelector:@selector(removeProfile:)] || ![model canRemoveProfile:pid]) {
+  if (!pid || ![model canRemoveProfile:pid]) {
     return;  // Never the last profile.
   }
   NSUInteger index = 0;
@@ -949,7 +837,7 @@ NSString* XNRemoveProfileText(XNProfileInfo* p) {
   id<XNBrowserModelProtocol> model = self.model;
   NSString* trimmed =
       [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-  if (!_selectedID || !trimmed.length || ![model respondsToSelector:@selector(renameProfile:to:)]) {
+  if (!_selectedID || !trimmed.length) {
     return;
   }
   [model renameProfile:_selectedID to:trimmed];

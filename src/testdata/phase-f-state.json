@@ -1,7 +1,6 @@
 {
   "version": 3,
-  "next_space_id": 3,
-  "current_space_id": 2,
+  "bound": true,
   "spaces": [
     {"id": 1, "name": "Home", "emoji": "🏠", "glass_level": 0.75, "panel_blur": 0.75, "pinned_collapsed": false},
     {"id": 2, "name": "Work", "emoji": "💼", "bg_points": ["#336699"], "bg_pattern": "none", "bg_pattern_opacity": 0.75, "glass_level": 0.5, "panel_blur": 0.25, "pinned_collapsed": true},

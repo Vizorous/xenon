@@ -90,13 +90,9 @@ NSMutableArray<XNWindowHost*>* Hosts() {
   return hosts;
 }
 
-// Browsers headed for a host until their Xenon window attaches: browser ->
-// (host, Space id; 0 = the Space of its profile).
-std::map<BrowserWindowInterface*, std::pair<__weak XNWindowHost*, NSInteger>>&
-PendingBrowsers() {
-  static base::NoDestructor<
-      std::map<BrowserWindowInterface*, std::pair<__weak XNWindowHost*, NSInteger>>>
-      pending;
+// Browsers headed for a host until their Xenon window attaches.
+std::map<BrowserWindowInterface*, __weak XNWindowHost*>& PendingBrowsers() {
+  static base::NoDestructor<std::map<BrowserWindowInterface*, __weak XNWindowHost*>> pending;
   return *pending;
 }
 
@@ -105,7 +101,6 @@ PendingBrowsers() {
 // known.
 struct Creating {
   __weak XNWindowHost* host = nil;
-  NSInteger space = 0;
   raw_ptr<Profile> profile = nullptr;
 };
 Creating& CurrentCreation() {
@@ -438,6 +433,8 @@ void InstallOnce() {
   // Spaces whose Browser is being made again after its last tab left: they
   // arrive showing their empty state.
   std::set<NSInteger> _emptyOnArrival;
+  // The list's stand-ins for Spaces with no engine yet, by id.
+  NSMutableDictionary<NSNumber*, XNSpace*>* _placeholders;
   NSInteger _shown;
   NSInteger _wanted;
   NSDate* _wantedSince;
@@ -731,20 +728,40 @@ void InstallOnce() {
          xenon::SharedWindowHostOf(_members[spaceID].proxy) == _hostWindow;
 }
 
-#pragma mark Attach / detach
+#pragma mark XNSpaceList
 
-+ (NSInteger)spaceIDForNewBrowser:(BrowserWindowInterface*)browser {
-  auto& pending = PendingBrowsers();
-  auto it = browser ? pending.find(browser) : pending.end();
-  if (it != pending.end()) {
-    return it->second.second;
+// Every Space in registry order, each its engine's store's Space; a Space
+// with no engine yet shows its registry look and no rows.
+- (NSArray<XNSpace*>*)spaces {
+  NSMutableArray<XNSpace*>* out = [NSMutableArray array];
+  for (XNStoredSpace* stored in XNSpaceRegistry.shared.spaces) {
+    XNSpace* space = [self modelForSpace:stored.identifier].store.space;
+    if (!space) {
+      if (!_placeholders) {
+        _placeholders = [NSMutableDictionary dictionary];
+      }
+      space = _placeholders[@(stored.identifier)] ?: [[XNSpace alloc] init];
+      space.identifier = stored.identifier;
+      space.activeIndex = -1;
+      XNApplyStoredSpaceLook(stored, space);
+      _placeholders[@(stored.identifier)] = space;
+    }
+    [out addObject:space];
   }
-  Creating& creating = CurrentCreation();
-  if (browser && creating.host && creating.profile == browser->GetProfile()) {
-    return creating.space;
+  return out;
+}
+
+- (NSInteger)currentSpaceIndex {
+  NSArray<XNStoredSpace*>* spaces = XNSpaceRegistry.shared.spaces;
+  for (NSUInteger i = 0; i < spaces.count; ++i) {
+    if (spaces[i].identifier == _shellState.spaceID) {
+      return (NSInteger)i;
+    }
   }
   return 0;
 }
+
+#pragma mark Attach / detach
 
 + (NSWindow*)hostWindowForNewBrowser:(BrowserWindowInterface*)browser
                            ownWindow:(NSWindow*)own {
@@ -755,12 +772,12 @@ void InstallOnce() {
   auto it = pending.find(browser);
   XNWindowHost* host = nil;
   if (it != pending.end()) {
-    host = it->second.first;
+    host = it->second;
   } else {
     Creating& creating = CurrentCreation();
     if (creating.host && creating.profile == browser->GetProfile()) {
       host = creating.host;
-      pending[browser] = {creating.host, creating.space};
+      pending[browser] = creating.host;
     } else {
       // A Browser Chromium made by itself (startup, Cmd+N, a tab dragged
       // out, a link for a profile with no window): a new Xenon window.
@@ -769,7 +786,7 @@ void InstallOnce() {
         return nil;  // Incognito, guest, system profile.
       }
       host = [[XNWindowHost alloc] initWithFrame:own.frame];
-      pending[browser] = {host, 0};
+      pending[browser] = host;
     }
   }
   DVLOG(1) << "XENON-HOST host for new browser: host=" << (host != nil);
@@ -783,29 +800,26 @@ void InstallOnce() {
   if (it == pending.end()) {
     return;
   }
-  XNWindowHost* host = it->second.first;
-  NSInteger sid = it->second.second;
+  XNWindowHost* host = it->second;
   pending.erase(it);
   if (!host) {
     return;
   }
   NSWindow* proxy = MemberNSWindow(window);
-  if (!model || model.privateWindow || model.ownSpaceID <= 0 ||
+  if (!model || model.privateWindow || model.spaceID <= 0 ||
       xenon::SharedWindowHostOf(proxy) != host->_hostWindow) {
     LOG(ERROR) << "XENON-HOST a browser meant for a host could not join it";
     [host dropIfEmpty];
     return;
   }
-  if (!sid) {
-    sid = model.ownSpaceID;
-  }
+  const NSInteger sid = model.spaceID;
   auto existing = host->_members.find(sid);
-  if (sid != model.ownSpaceID ||
-      (existing != host->_members.end() && existing->second.window)) {
+  if (existing != host->_members.end() && existing->second.window) {
     LOG(ERROR) << "XENON-HOST a second Browser for Space " << sid;
     return;
   }
   host->_members[sid] = Member{window->browser(), window, proxy};
+  model.hostList = host;
   DVLOG(1) << "XENON-HOST attach space=" << sid << " members=" << host->_members.size();
   [host setMember:sid shown:NO];
   if (proxy && xenon::SharedWindowIsProxy(proxy) && !host->_shown &&
@@ -913,8 +927,7 @@ void InstallOnce() {
 - (NSInteger)nextReadySpaceAfter:(NSInteger)gone {
   // Where the window was going: a swap in flight, a wanted Space, the Space
   // the shell shows (Delete Space slides to a neighbour first).
-  const NSInteger displayed = [self boundModel].displayedSpaceID;
-  for (NSInteger sid : {_swapping ? _incoming : 0, _wanted, displayed}) {
+  for (NSInteger sid : {_swapping ? _incoming : 0, _wanted, _shellState.spaceID}) {
     if (sid && sid != gone && [self isSpaceReady:sid]) {
       return sid;
     }
@@ -1005,7 +1018,6 @@ void InstallOnce() {
   params.should_trigger_session_restore = false;
   Creating& creating = CurrentCreation();
   creating.host = self;
-  creating.space = sid;
   creating.profile = profile;
   BrowserWindowInterface* browser = CreateBrowserWindow(std::move(params));
   if (!browser) {
@@ -1013,7 +1025,7 @@ void InstallOnce() {
     return;
   }
   if (!_members.count(sid)) {
-    PendingBrowsers()[browser] = {self, sid};
+    PendingBrowsers()[browser] = self;
   }
   chrome::AddTabAt(browser, GURL(chrome::kChromeUINewTabURL), -1, true);
   // The Xenon window attaches on the first layout; lay the member out now so
@@ -1033,18 +1045,10 @@ void InstallOnce() {
     return;
   }
   // A deleted Space: leave it first if it is shown, then close its member.
-  // A Space moved to another profile: the same, then a member of its new
-  // profile is made (-ensureMembers) and the window goes back to it.
   std::vector<NSInteger> doomed;
-  std::set<NSInteger> moved;
-  NSInteger doomedShowLater = 0;
   for (const auto& [sid, member] : _members) {
     if (![registry spaceWithID:sid]) {
       doomed.push_back(sid);
-    } else if (member.browser &&
-               ![registry space:sid isBackedByProfile:member.browser->GetProfile()]) {
-      doomed.push_back(sid);
-      moved.insert(sid);
     }
   }
   for (NSInteger sid : doomed) {
@@ -1052,12 +1056,6 @@ void InstallOnce() {
       const NSInteger next = [self nextReadySpaceAfter:sid];
       if (!next || ![self showSpaceNow:next]) {
         continue;  // Nothing to show instead (never the last Space).
-      }
-      if (moved.count(sid)) {
-        // Back to it once its new browser is ready (its empty state shows
-        // meanwhile).
-        _emptyOnArrival.insert(sid);
-        doomedShowLater = sid;
       }
     }
     auto it = _members.find(sid);
@@ -1071,10 +1069,9 @@ void InstallOnce() {
       browser->GetWindow()->Close();
     }
   }
-  if (doomedShowLater) {
-    [self showSpace:doomedShowLater];
-  }
   [self ensureMembers];
+  [NSNotificationCenter.defaultCenter postNotificationName:XNSpaceListDidChangeNotification
+                                                    object:self];
 }
 
 #pragma mark The shell
@@ -1084,17 +1081,14 @@ void InstallOnce() {
 }
 
 // Binds the shell's views to Space |sid|'s engine (made on first use). Its
-// page swaps separately (-revealSpace:), once it has a frame. Not ready yet
-// while another engine is bound: that one shows |sid|'s placeholder rows and
-// empty state meanwhile (displaySpace:, until one Space per profile).
+// page swaps separately (-revealSpace:), once it has a frame. An engine that
+// is not ready yet (a new Space, a Browser being made again) is waited for:
+// -pump binds it once it is.
 - (void)bindShellToSpace:(NSInteger)sid {
-  XNChromiumBrowserModel* bound = [self boundModel];
   XNChromiumBrowserModel* model = [self modelForSpace:sid];
-  if (!model || (bound && ![self isSpaceReady:sid])) {
-    [bound displaySpace:sid];
+  if (!model || ([self boundModel] && ![self isSpaceReady:sid])) {
     return;
   }
-  [bound displaySpace:bound.ownSpaceID];
   if (!_shellState) {
     _shellState = [[XNShellState alloc] init];
   }
@@ -1265,10 +1259,8 @@ void InstallOnce() {
   }
   if (![XNSpaceRegistry.shared spaceWithID:_wanted] ||
       -_wantedSince.timeIntervalSinceNow > kSwitchTimeoutSeconds) {
-    // Gone, or its member never came: the shell shows the shown Space.
+    // Gone, or its member never came: the window stays where it is.
     _wanted = 0;
-    [self bindShellToSpace:_shown];
-    [[self modelForSpace:_shown] spaceShown];
     return;
   }
   // A held mouse button: a tab drag may be dwelling at the sidebar's edge or
@@ -1290,6 +1282,7 @@ void InstallOnce() {
   }
   const NSInteger target = _wanted;
   _wanted = 0;
+  [self bindShellToSpace:target];
   [self swapTo:target];
 }
 
@@ -1353,7 +1346,6 @@ void InstallOnce() {
   if (_emptyOnArrival.count(sid)) {
     [incoming.window->model() showEmptyState];
   }
-  [incoming.window->model() spaceShown];
   xenon::SharedWindowSyncFrame(incoming.proxy);
   xenon::SharedWindowSetVisible(incoming.proxy, YES);
   __weak XNWindowHost* weakSelf = self;
@@ -1512,20 +1504,15 @@ void InstallOnce() {
     // it would cut it short.
     [self bindShellToSpace:sid];
   }
-  // The profile's "own" Space from now on (Pathfinder, Settings, a window
-  // Chromium makes for the profile, the next start).
-  [XNSpaceRegistry.shared noteSpaceShown:sid];
   _swapping = NO;
   _holdReveal = NO;
   _heldReady = NO;
   Member& incoming = it->second;
-  XNChromiumBrowserModel* oldModel = from ? [self modelForSpace:from] : nil;
   XNChromiumBrowserModel* newModel = incoming.window->model();
   DVLOG(1) << "XENON-HOST reveal " << sid << " from " << from;
   if (_emptyOnArrival.erase(sid)) {
     [newModel showEmptyState];  // Made again after its last tab left.
   }
-  [newModel spaceShown];
   [_shell flushPendingReload];
   [_shell updateFullscreenState];
   if (incoming.browser) {
@@ -1555,7 +1542,6 @@ void InstallOnce() {
       [self setMember:from shown:NO];
     }
     [self setMember:sid shown:YES];
-    [oldModel spaceHidden];
   }
   // No see-through hole: until its page has a frame, the shown Space's
   // backdrop covers the page area. A window not on screen yet (launch, a new
@@ -1677,7 +1663,6 @@ void InstallOnce() {
   if (from != _shown && _members.count(from)) {
     [self setMember:from shown:NO];
   }
-  [[self modelForSpace:from] spaceHidden];
 }
 
 #pragma mark Live slide
@@ -1908,7 +1893,7 @@ void InstallOnce() {
   if (!model || ![self isSpaceReady:spaceID]) {
     return nullptr;
   }
-  content::WebContents* contents = [model openURLInOwnSpace:url];
+  content::WebContents* contents = [model openURLInSpace:url];
   if (spaceID != _shown) {
     [self showSpace:spaceID];
   }

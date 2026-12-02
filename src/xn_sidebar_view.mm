@@ -3153,7 +3153,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 }
 
 - (void)togglePinnedCollapsed {
-  XNSpace* space = _model.store.currentSpace;
+  XNSpace* space = _model.store.space;
   if (space.pinnedCount == 0) {
     return;
   }
@@ -3165,7 +3165,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   [(XNSpaceHeaderView*)_spaceHeader setChevronExpanded:!space.pinnedCollapsed];
   if (_animateNextListUpdate) {
     _animateNextListUpdate = NO;
-    [_list updateWithSpace:_model.store.currentSpace
+    [_list updateWithSpace:_model.store.space
            selectedFavorite:_model.store.selectedFavorite
                    animated:YES];
   }
@@ -3406,7 +3406,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   __weak XNSidebarTabRow* weakRow = row;
   NSInteger (^indexOfTab)(void) = ^NSInteger {
     XNTab* t = weakRow.tab;
-    NSUInteger idx = t ? [weakModel.store.currentSpace.tabs indexOfObjectIdenticalTo:t]
+    NSUInteger idx = t ? [weakModel.store.space.tabs indexOfObjectIdenticalTo:t]
                        : NSNotFound;
     return idx == NSNotFound ? -1 : (NSInteger)idx;
   };
@@ -3468,7 +3468,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
     XNSidebarView* strongSelf = weakSelf;
     if (!strongSelf) return;
     id<XNBrowserModelProtocol> m = strongSelf.model;
-    NSArray<XNSpace*>* spaces = m.store.spaces;
+    NSArray<XNSpace*>* spaces = m.spaceList.spaces;
     if (from >= 0 && from < (NSInteger)spaces.count) {
       [m moveSpace:spaces[from] toIndex:to];
     }
@@ -3538,7 +3538,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
     [self xn_cancelSwipeImmediately];
   }
   id<XNBrowserModelProtocol> model = _model;
-  XNSpace* space = model.store.currentSpace;
+  XNSpace* space = model.store.space;
   __weak id<XNBrowserModelProtocol> weakModel = model;
   __weak XNSidebarView* weakSelf = self;
 
@@ -3611,7 +3611,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   [(XNSpaceHeaderView*)_spaceHeader configureForSpace:space];
   [self xn_syncKeyFocus];
 
-  [_switcher setSpaces:model.store.spaces selectedIndex:model.store.currentSpaceIndex];
+  [_switcher setSpaces:model.spaceList.spaces selectedIndex:model.spaceList.currentSpaceIndex];
   // Private windows have one space: no switcher, no "+" (new space).
   const BOOL isPrivate = XNIsPrivateModel(model);
   _switcher.hidden = isPrivate;
@@ -3868,11 +3868,11 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   _swipeDisplay = disp;
   _pageHost.blocksHits = disp != 0 || _gestureActive || _animTimer;
   _pageHost.edgeFadeActive = disp != 0 || neighbour >= 0;
-  if (neighbour >= 0 && neighbour < (NSInteger)_model.store.spaces.count &&
-      neighbour != _model.store.currentSpaceIndex) {
+  if (neighbour >= 0 && neighbour < (NSInteger)_model.spaceList.spaces.count &&
+      neighbour != _model.spaceList.currentSpaceIndex) {
     if (!_neighbourPage || _neighbourIndex != neighbour) {
       [self xn_removeNeighbour];
-      _neighbourPage = [self xn_buildPageForSpace:_model.store.spaces[neighbour]];
+      _neighbourPage = [self xn_buildPageForSpace:_model.spaceList.spaces[neighbour]];
       _neighbourIndex = neighbour;
       _neighbourSlot = [[NSView alloc] initWithFrame:_pageMover.bounds];
       _neighbourSlot.wantsLayer = YES;
@@ -3881,7 +3881,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
       [_neighbourSlot addSubview:_neighbourPage];
       [_pageMover addSubview:_neighbourSlot];
     }
-    CGFloat side = neighbour < _model.store.currentSpaceIndex ? -1 : 1;
+    CGFloat side = neighbour < _model.spaceList.currentSpaceIndex ? -1 : 1;
     // AppKit never draws a view that lies fully outside its superview, and
     // resets view layers' own transforms, so the page keeps frame == host
     // bounds and its slot's sublayerTransform carries the offset.
@@ -3900,7 +3900,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   [CATransaction setDisableActions:YES];
   _pageMover.layer.sublayerTransform = CATransform3DMakeTranslation(disp, 0, 0);
   [CATransaction commit];
-  NSInteger cur = _model.store.currentSpaceIndex;
+  NSInteger cur = _model.spaceList.currentSpaceIndex;
   [_switcher setSwipeFrom:cur
                        to:_neighbourPage ? _neighbourIndex : cur
                  fraction:_neighbourPage ? fabs(disp) / pitch : 0];
@@ -4073,8 +4073,8 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
     return YES;  // Same burst (or busy): swallow.
   }
   _mouseLockUntil = now + kMouseDebounce;
-  NSInteger target = _model.store.currentSpaceIndex + (dx > 0 ? -1 : 1);
-  if (target >= 0 && target < (NSInteger)_model.store.spaces.count) {
+  NSInteger target = _model.spaceList.currentSpaceIndex + (dx > 0 ? -1 : 1);
+  if (target >= 0 && target < (NSInteger)_model.spaceList.spaces.count) {
     [self animateToSpaceAtIndex:target];
   }
   return YES;
@@ -4083,10 +4083,10 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
 - (void)xn_trackRaw:(NSEvent*)e {
   CGFloat W = [self xn_pageWidth];
   CGFloat pitch = W + kSwipeGap;
-  NSInteger cur = _model.store.currentSpaceIndex;
+  NSInteger cur = _model.spaceList.currentSpaceIndex;
   NSInteger target = _swipeRaw > 0 ? cur - 1 : cur + 1;
   BOOL valid = _swipeRaw != 0 && target >= 0 &&
-               target < (NSInteger)_model.store.spaces.count;
+               target < (NSInteger)_model.spaceList.spaces.count;
   CGFloat disp;
   if (_swipeRaw == 0) {
     disp = 0;
@@ -4192,7 +4192,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   if (commit >= 0 && _onSpaceSwipeProgress) {
     // Land the colour blend exactly on the new space before the model
     // changes (the reset below must not blend back to the old one).
-    _onSpaceSwipeProgress(_model.store.currentSpaceIndex, commit, 1);
+    _onSpaceSwipeProgress(_model.spaceList.currentSpaceIndex, commit, 1);
   }
   _suppressSwipeProgress = commit >= 0;
   [self xn_setDisplayOffset:0 neighbour:-1];
@@ -4202,7 +4202,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
     [_model selectSpaceAtIndex:commit];
     [self xn_flushModelChanges];  // Reloads this sidebar.
   }
-  [_switcher setSpaces:_model.store.spaces selectedIndex:_model.store.currentSpaceIndex];
+  [_switcher setSpaces:_model.spaceList.spaces selectedIndex:_model.spaceList.currentSpaceIndex];
   [self layoutSubtreeIfNeeded];
   [CATransaction commit];
   _committing = NO;
@@ -4222,8 +4222,8 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   if (_animTimer && _animCommit >= 0) {
     [self xn_finishAnimation];
   }
-  NSInteger cur = _model.store.currentSpaceIndex;
-  if (index < 0 || index >= (NSInteger)_model.store.spaces.count || index == cur) {
+  NSInteger cur = _model.spaceList.currentSpaceIndex;
+  if (index < 0 || index >= (NSInteger)_model.spaceList.spaces.count || index == cur) {
     if (completion) completion();
     return;
   }
@@ -4658,10 +4658,10 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   [self xn_updateDrag];
   XNTab* moved = nil;
   if (_dropValid && _indShown && sourceModel) {
-    NSInteger index = [self xn_dropIndexInSpace:_model.store.currentSpace excluding:nil];
+    NSInteger index = [self xn_dropIndexInSpace:_model.store.space excluding:nil];
     moved = [sourceModel moveTab:_dragTab
                          toModel:_model
-                           space:_model.store.currentSpaceIndex
+                           space:_model.spaceList.currentSpaceIndex
                            index:index
                           pinned:_dropPinned];
   }
@@ -4752,7 +4752,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
 
 // The space an edge dwell steps from: the one being slid to, if any.
 - (NSInteger)xn_dragSpaceBase {
-  return (_animTimer && _animCommit >= 0) ? _animCommit : _model.store.currentSpaceIndex;
+  return (_animTimer && _animCommit >= 0) ? _animCommit : _model.spaceList.currentSpaceIndex;
 }
 
 // Follows the pointer: moves the copy, finds the edge zone and the drop gap.
@@ -4796,7 +4796,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   }
   if (side) {
     NSInteger target = [self xn_dragSpaceBase] + side;
-    if (target < 0 || target >= (NSInteger)_model.store.spaces.count) {
+    if (target < 0 || target >= (NSInteger)_model.spaceList.spaces.count) {
       side = 0;  // No neighbour that way: no glow, never fires.
     }
   }
@@ -5054,7 +5054,7 @@ struct XNDropGap {
       // Held long enough: slide to the neighbour; holding on repeats.
       NSInteger target = [self xn_dragSpaceBase] + _edgeSide;
       _edgeProgress = 0;
-      if (target >= 0 && target < (NSInteger)_model.store.spaces.count) {
+      if (target >= 0 && target < (NSInteger)_model.spaceList.spaces.count) {
         [self animateToSpaceAtIndex:target];
       }
     }
@@ -5123,10 +5123,10 @@ struct XNDropGap {
       }
     }
   } else if (commit) {
-    NSInteger index = [self xn_dropIndexInSpace:_model.store.currentSpace excluding:tab];
+    NSInteger index = [self xn_dropIndexInSpace:_model.store.space excluding:tab];
     // Reloads; the tab's row (reused, or new in another space) waits hidden.
     [_model moveTab:tab
-            toSpace:_model.store.currentSpaceIndex
+            toSpace:_model.spaceList.currentSpaceIndex
               index:index
              pinned:_dropPinned];
     [self xn_flushModelChanges];
@@ -5348,11 +5348,11 @@ struct XNDropGap {
   };
   add(@"New Tab Below", ^{
     [model addNewTabWithURL:nil];
-    [model moveTabAtIndex:model.store.currentSpace.tabs.count - 1
+    [model moveTabAtIndex:model.store.space.tabs.count - 1
                   toIndex:MIN(index + 1,
-                              (NSInteger)model.store.currentSpace.tabs.count - 1)];
+                              (NSInteger)model.store.space.tabs.count - 1)];
   });
-  XNTab* tab = _model.store.currentSpace.tabs[index];
+  XNTab* tab = _model.store.space.tabs[index];
   add(tab.pinned ? @"Unpin Tab" : @"Pin Tab", ^{
     [model togglePinAtIndex:index];
   });
@@ -5442,7 +5442,7 @@ struct XNDropGap {
     return nil;  // No other spaces, no new space.
   }
   NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Spaces"];
-  NSArray<XNSpace*>* spaces = _model.store.spaces;
+  NSArray<XNSpace*>* spaces = _model.spaceList.spaces;
   for (NSUInteger i = 0; i < spaces.count; ++i) {
     NSMenuItem* item = [[NSMenuItem alloc]
         initWithTitle:[NSString stringWithFormat:@"%@  %@", spaces[i].emoji,
@@ -5451,7 +5451,7 @@ struct XNDropGap {
                             keyEquivalent:@""];
     item.target = self;
     item.tag = i;
-    item.state = (NSInteger)i == _model.store.currentSpaceIndex
+    item.state = (NSInteger)i == _model.spaceList.currentSpaceIndex
                      ? NSControlStateValueOn
                      : NSControlStateValueOff;
     [menu addItem:item];
@@ -5461,13 +5461,13 @@ struct XNDropGap {
                                                     action:@selector(moveSpaceLeft:)
                                              keyEquivalent:@""];
   moveLeft.target = self;
-  moveLeft.enabled = [_model canMoveSpace:_model.store.currentSpace by:-1];
+  moveLeft.enabled = [_model canMoveSpace:_model.store.space by:-1];
   [menu addItem:moveLeft];
   NSMenuItem* moveRight = [[NSMenuItem alloc] initWithTitle:@"Move Space Right"
                                                      action:@selector(moveSpaceRight:)
                                               keyEquivalent:@""];
   moveRight.target = self;
-  moveRight.enabled = [_model canMoveSpace:_model.store.currentSpace by:1];
+  moveRight.enabled = [_model canMoveSpace:_model.store.space by:1];
   [menu addItem:moveRight];
   [menu addItem:NSMenuItem.separatorItem];
   NSMenuItem* add = [[NSMenuItem alloc] initWithTitle:@"New Space…"
@@ -5479,14 +5479,14 @@ struct XNDropGap {
                                                action:@selector(deleteSpace:)
                                         keyEquivalent:@""];
   del.target = self;
-  del.enabled = [_model canDeleteSpace:_model.store.currentSpace];
+  del.enabled = [_model canDeleteSpace:_model.store.space];
   [menu addItem:del];
   menu.autoenablesItems = NO;
   return menu;
 }
 
 - (BOOL)xn_hasClosableTabsBelowIndex:(NSInteger)index {
-  NSArray<XNTab*>* tabs = _model.store.currentSpace.tabs;
+  NSArray<XNTab*>* tabs = _model.store.space.tabs;
   for (NSInteger i = index + 1; i < (NSInteger)tabs.count; ++i) {
     if (!tabs[i].pinned) {
       return YES;
@@ -5497,8 +5497,8 @@ struct XNDropGap {
 
 // Closes every unpinned tab after |index| (last first, so indexes hold).
 - (void)xn_closeTabsBelowIndex:(NSInteger)index {
-  for (NSInteger i = (NSInteger)_model.store.currentSpace.tabs.count - 1; i > index; --i) {
-    if (i < (NSInteger)_model.store.currentSpace.tabs.count && !_model.store.currentSpace.tabs[i].pinned) {
+  for (NSInteger i = (NSInteger)_model.store.space.tabs.count - 1; i > index; --i) {
+    if (i < (NSInteger)_model.store.space.tabs.count && !_model.store.space.tabs[i].pinned) {
       [_model closeTabAtIndex:i];
     }
   }
@@ -5513,11 +5513,11 @@ struct XNDropGap {
 }
 
 - (void)xn_moveCurrentSpaceBy:(NSInteger)delta {
-  XNSpace* space = _model.store.currentSpace;
+  XNSpace* space = _model.store.space;
   if (![_model canMoveSpace:space by:delta]) {
     return;
   }
-  [_model moveSpace:space toIndex:_model.store.currentSpaceIndex + delta];
+  [_model moveSpace:space toIndex:_model.spaceList.currentSpaceIndex + delta];
 }
 
 - (void)deleteSpace:(id)sender {
@@ -5542,7 +5542,7 @@ struct XNDropGap {
     return;
   }
   [_model addSpaceNamed:[NSString stringWithFormat:@"Space %lu",
-                                                   _model.store.spaces.count + 1]];
+                                                   _model.spaceList.spaces.count + 1]];
 }
 
 #pragma mark Keyboard navigation
@@ -5646,7 +5646,7 @@ struct XNDropGap {
     [_model selectFavorite:tab];
     return;
   }
-  NSUInteger index = [_model.store.currentSpace.tabs indexOfObjectIdenticalTo:tab];
+  NSUInteger index = [_model.store.space.tabs indexOfObjectIdenticalTo:tab];
   if (index != NSNotFound) {
     [_model selectTabAtIndex:(NSInteger)index];
   }
@@ -5657,7 +5657,7 @@ struct XNDropGap {
   if (!tab || tab.isFavorite) {
     return NO;
   }
-  NSUInteger index = [_model.store.currentSpace.tabs indexOfObjectIdenticalTo:tab];
+  NSUInteger index = [_model.store.space.tabs indexOfObjectIdenticalTo:tab];
   if (index == NSNotFound) {
     return NO;
   }

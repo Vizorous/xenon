@@ -43,15 +43,14 @@ namespace xenon {
 class ChromiumServices;
 }
 
-class PrefService;
+@class XNStoredSpace;
 
-// Copies the old NSUserDefaults archive interval into the xenon.* prefs, once
-// per profile (xenon.defaults_migrated). Self-test hook.
-void XNMigrateDefaultsToPrefs(PrefService* prefs);
 // The Chromium command (IDC_*) behind a toolbar menu command.
 int XNChromiumCommandForBrowserCommand(XNBrowserCommand command);
+// Copies a stored Space's look (registry or private state) onto |space|.
+void XNApplyStoredSpaceLook(XNStoredSpace* stored, XNSpace* space);
 
-@interface XNChromiumBrowserModel : NSObject <XNBrowserModelProtocol>
+@interface XNChromiumBrowserModel : NSObject <XNBrowserModelProtocol, XNSpaceList>
 // |browserView| hosts the anchor view of Chromium bubbles (page info,
 // extension popups).
 - (instancetype)initWithBrowser:(BrowserWindowInterface*)browser
@@ -62,8 +61,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command);
 
 // The engine's live state: what its events report to |store|. Commands and
 // the window host read it; views read the store.
-@property(nonatomic, readonly) NSArray<XNSpace*>* spaces;
-@property(nonatomic, readonly) NSInteger currentSpaceIndex;
 @property(nonatomic, readonly) XNSpace* currentSpace;
 @property(nonatomic, readonly) NSArray<XNTab*>* favorites;
 @property(nonatomic, readonly, nullable) XNTab* activeTab;
@@ -105,28 +102,24 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command);
 - (void)shutdown;
 
 #pragma mark Spaces are profiles (xn_window_host.h, xn_space_registry.h)
-// The registry id of the Space this window's profile backs; 0 in private
-// windows (no registry, one fixed space).
-@property(nonatomic, readonly) NSInteger ownSpaceID;
-// The Space this engine's store shows: the own one, or a Space whose engine
-// is not ready yet while the window's shell switches to it.
-@property(nonatomic, readonly) NSInteger displayedSpaceID;
+// The registry id of the Space this engine is (its profile's one Space); 0
+// in private windows (no registry, one fixed space).
+@property(nonatomic, readonly) NSInteger spaceID;
 // The state is read and the window is there: it can be shown.
 @property(nonatomic, readonly) BOOL readyForSpaces;
 @property(nonatomic, readonly) BrowserWindowInterface* browser;
-// This window's own Space object (its live rows).
-- (XNSpace*)ownSpace;
-// Shows Space |spaceID|'s rows (placeholder) in this engine's store until
-// that Space's engine is ready; the own id goes back to the own Space.
-- (void)displaySpace:(NSInteger)spaceID;
-// The group shows / hid this window: it displays its own Space again.
-- (void)spaceShown;
-- (void)spaceHidden;
-// Shows the empty state (no page) in the own Space; its only tab, if any,
-// stays hidden behind it.
+// The window host lists this engine's Space with the others (nil: alone).
+@property(nonatomic, weak, nullable) id<XNSpaceList> hostList;
+// Shows the empty state (no page); its only tab, if any, stays hidden
+// behind it.
 - (void)showEmptyState;
-// Opens |url| in a new foreground tab of the own Space.
-- (content::WebContents*)openURLInOwnSpace:(const GURL&)url;
+// Opens |url| in a new foreground tab of this Space.
+- (content::WebContents*)openURLInSpace:(const GURL&)url;
+// The page's permission request (nil: none), kept in the store until the
+// shell shows this Space (xn_space_store.h). Hiding passes the request
+// that goes, so a newer one stays.
+- (void)showPermissionPrompt:(XNPermissionPrompt*)prompt;
+- (void)hidePermissionPrompt:(XNPermissionPrompt*)prompt;
 @end
 
 #endif  // CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_CHROMIUM_BROWSER_MODEL_H_

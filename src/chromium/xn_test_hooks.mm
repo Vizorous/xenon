@@ -148,7 +148,7 @@ double ProcessStart() {
   _nextStateCheck = 0;  // Check on the next frame.
 }
 
-// "<shown space id per host>|<displayed space id per window>".
+// "<shown space id per host>|<bound space index per window>".
 - (NSString*)spaceKeyAndSwapping:(BOOL*)swapping {
   NSMutableArray* parts = [NSMutableArray array];
   *swapping = NO;
@@ -159,7 +159,7 @@ double ProcessStart() {
   for (xenon::XenonWindow* xw : xenon::XenonWindow::All()) {
     XNChromiumBrowserModel* m = xw->model();
     if (m) {
-      [parts addObject:[NSString stringWithFormat:@"d%ld.%ld", (long)m.displayedSpaceID, (long)m.store.currentSpaceIndex]];
+      [parts addObject:[NSString stringWithFormat:@"d%ld.%ld", (long)m.spaceID, (long)m.spaceList.currentSpaceIndex]];
     }
   }
   return [parts componentsJoinedByString:@","];
@@ -275,9 +275,9 @@ static NSDictionary* XNTestStateDictionary() {
     }
     NSWindow* w = host ? (NSWindow*)host.hostWindow : c.window;
     NSMutableArray* spaces = [NSMutableArray array];
-    for (XNSpace* space in model.store.spaces) {
+    for (XNSpace* space in model.spaceList.spaces) {
       NSMutableArray* tabs = [NSMutableArray array];
-      const BOOL current = space == model.store.currentSpace;
+      const BOOL current = space == model.store.space;
       for (NSUInteger i = 0; i < space.tabs.count; ++i) {
         [tabs addObject:XNTabDictionary(space.tabs[i], current && (NSInteger)i == space.activeIndex &&
                                                             !model.store.selectedFavorite)];
@@ -314,8 +314,8 @@ static NSDictionary* XNTestStateDictionary() {
       @"fullscreen" : @((w.styleMask & NSWindowStyleMaskFullScreen) != 0),
       @"private" : @(model.privateWindow),
       @"shared" : @(host != nil),
-      @"shown_space_id" : @(model.ownSpaceID),
-      @"current_space" : model.store.currentSpace.name ?: @"",
+      @"shown_space_id" : @(model.spaceID),
+      @"current_space" : model.store.space.name ?: @"",
       @"sidebar_visible" : @(c.sidebarVisible),
       @"command_bar_open" : @(c.commandBar != nil),
       @"spaces" : spaces,
@@ -324,7 +324,7 @@ static NSDictionary* XNTestStateDictionary() {
     if (!profiles.count) {
       NSMutableArray* list = [NSMutableArray array];
       for (XNProfileInfo* p in model.profiles) {
-        [list addObject:@{@"id" : p.identifier ?: @"", @"name" : p.name ?: @"", @"spaces" : @(p.spaceCount)}];
+        [list addObject:@{@"id" : p.identifier ?: @"", @"name" : p.name ?: @""}];
       }
       profiles = list;
       for (XNDownloadItem* d in model.store.downloads) {

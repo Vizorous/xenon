@@ -147,7 +147,8 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
   // -setStore: was called (tests): keep that store instead of following
   // XNPathfinderStore.shared.
   BOOL _customStore;
-  id _modelObserver;
+  // The model's store and its Space list (xn_space_store.h).
+  NSArray* _modelObservers;
   id _resetObserver;
   id _moveObserver;
   NSURL* _stateFileURL;
@@ -543,27 +544,27 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
 }
 
 - (void)observeChanges {
-  if (_modelObserver) {
-    [NSNotificationCenter.defaultCenter removeObserver:_modelObserver];
-    _modelObserver = nil;
+  for (id observer in _modelObservers) {
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
   }
   if (_resetObserver) {
     [NSNotificationCenter.defaultCenter removeObserver:_resetObserver];
     _resetObserver = nil;
   }
   __weak XNSettingsWindowController* weakSelf = self;
-  // The Spaces list (in Appearance) follows the model.
-  _modelObserver = [NSNotificationCenter.defaultCenter
-      addObserverForName:XNSpaceStoreDidChangeNotification
-                  object:nil
-                   queue:nil
-              usingBlock:^(NSNotification* note) {
-                XNSettingsWindowController* s = weakSelf;
-                if (s && s->_current == XNSettingsSectionAppearance && s.window.isVisible &&
-                    note.object == s->_model) {
-                  [s reloadCurrentPane];
-                }
-              }];
+  // The Spaces list (in Appearance) follows the model and its window's list.
+  void (^changed)(NSNotification*) = ^(NSNotification* note) {
+    XNSettingsWindowController* s = weakSelf;
+    if (s && s->_current == XNSettingsSectionAppearance && s.window.isVisible &&
+        (note.object == s->_model || note.object == s->_model.spaceList)) {
+      [s reloadCurrentPane];
+    }
+  };
+  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+  _modelObservers = @[
+    [center addObserverForName:XNSpaceStoreDidChangeNotification object:nil queue:nil usingBlock:changed],
+    [center addObserverForName:XNSpaceListDidChangeNotification object:nil queue:nil usingBlock:changed],
+  ];
   _resetObserver = [NSNotificationCenter.defaultCenter
       addObserverForName:XNSettingsDidResetNotification
                   object:nil
@@ -581,8 +582,8 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   if (_moveObserver) {
     [NSNotificationCenter.defaultCenter removeObserver:_moveObserver];
   }
-  if (_modelObserver) {
-    [NSNotificationCenter.defaultCenter removeObserver:_modelObserver];
+  for (id observer in _modelObservers) {
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
   }
   if (_resetObserver) {
     [NSNotificationCenter.defaultCenter removeObserver:_resetObserver];

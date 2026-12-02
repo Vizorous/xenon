@@ -661,13 +661,13 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   NSString* needle = [text stringByTrimmingCharactersInSet:
                                NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
   NSMutableArray<XNSuggestion*>* out = [NSMutableArray array];
-  if (needle.length >= 3 && [_model canDeleteSpace:_model.store.currentSpace] &&
+  if (needle.length >= 3 && [_model canDeleteSpace:_model.store.space] &&
       ([@"delete space" containsString:needle] || [needle hasPrefix:@"delete"])) {
     XNSuggestion* s = [[XNSuggestion alloc] init];
     s.kind = XNSuggestionKindCommand;
     s.title = @"Delete Space…";
     s.subtitle = [NSString stringWithFormat:@"Delete “%@” and everything in it",
-                                            _model.store.currentSpace.name];
+                                            _model.store.space.name];
     s.symbol = @"trash";
     s.commandName = @"deleteSpace";
     [out addObject:s];
@@ -702,10 +702,10 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 
   // Open tabs: the current space first, then the others; favorites last.
   NSMutableArray<XNTab*>* tabs = [NSMutableArray array];
-  NSArray<XNSpace*>* spaces = _model.store.spaces;
-  NSMutableArray<XNSpace*>* order = [NSMutableArray arrayWithObject:_model.store.currentSpace];
+  NSArray<XNSpace*>* spaces = _model.spaceList.spaces;
+  NSMutableArray<XNSpace*>* order = [NSMutableArray arrayWithObject:_model.store.space];
   for (XNSpace* s in spaces) {
-    if (s != _model.store.currentSpace) [order addObject:s];
+    if (s != _model.store.space) [order addObject:s];
   }
   for (XNSpace* s in order) {
     for (XNTab* t in s.tabs) {

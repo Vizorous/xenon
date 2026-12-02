@@ -68,10 +68,9 @@ NS_ASSUME_NONNULL_BEGIN
 // YES when |space| can be deleted: a normal window with more than one space.
 - (BOOL)canDeleteSpace:(XNSpace*)space;
 // Deletes |space| for good: its tabs (pinned included), the archived tabs it
-// came from and its favorites go; when it was its profile's last Space the
-// profile goes too, with all its data (cookies, logins, history; Chromium:
-// the profile directory is deleted), else the profile's other Spaces keep it. If
-// it was the current space, the previous one (else the next) becomes current.
+// came from, its favorites and its profile with all its data (cookies,
+// logins, history; Chromium: the profile directory is deleted). If it was the
+// current space, the previous one (else the next) becomes current.
 // No-op when -canDeleteSpace: is NO. The UI confirms first.
 - (void)deleteSpace:(XNSpace*)space;
 // Reordering Spaces (switcher drag, Space menu "Move Space Left / Right",
@@ -120,7 +119,7 @@ NS_ASSUME_NONNULL_BEGIN
 // |index| of that space's tab array counted without |tab|, pinned or
 // unpinned; |index| is clamped to that section. Within one space the active
 // tab stays active (same tab object). Across spaces the tab is REOPENED: the
-// other space may be another profile, so a live page never moves; the destination gets
+// other space is another profile, so a live page never moves; the destination gets
 // a new tab with the same URL, title and favicon (no back / forward history,
 // a fresh page in that profile) and |tab| goes from the source, which picks a
 // neighbour if it was its active tab. The new tab becomes the destination's

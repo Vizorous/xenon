@@ -541,19 +541,17 @@ scale in and out, instant with Reduce Motion. Tests: standalone
 
 ### Spaces are profiles
 
-Every Space is backed by a Chromium profile (own cookies, storage, logins,
-history, passwords, extensions). Several Spaces may share one profile
-(phase F, shared profiles): they share its cookie jar and keep their own
-tabs; Spaces of different profiles never share a cookie jar. The Space
-list is browser-wide (`XNSpaceRegistry`, local state `xenon.spaces`, one
-profile directory per Space, `"recent"` = most recently shown Spaces); each
-profile's `Xenon State` holds its Spaces' tabs / pins / folders / favorites /
-archive under their registry ids (`boundSpaceIDs`, file marked `"bound"`).
-Anything that names only a profile (Pathfinder routes, Settings pages, a
-window Chromium makes for the profile, the next start) goes to its most
-recently shown Space. A Browser belongs to one profile, so a Xenon window is a host
-(`XNWindowHost`) with one Browser per Space (two Spaces of one profile = two
-Browsers of that Profile; members are keyed by Space id), all in ONE native window
+Every Space is its own Chromium profile (own cookies, storage, logins,
+history, passwords, extensions), one Space per profile. The Space list is
+browser-wide (`XNSpaceRegistry`, local state `xenon.spaces`); each profile's
+`Xenon State` holds its one Space's tabs / pins / folders / favorites /
+archive (version 4). A user data dir from phase F (several Spaces sharing a
+profile) is split when the registry is first read: each profile keeps its
+first Space, every other one moves to `Space <id>` with its records
+(`xenon::SplitSharedProfileStates`, queued on the one state sequence ahead of
+any state read), cookies and logins stay behind. A Browser belongs to one
+profile, so a Xenon window is a host (`XNWindowHost`) with one Browser per
+Space (members keyed by Space id), all in ONE native window
 (`XNHostWindow`, owned by no Browser): each Space's content view (its page)
 lives in it, its own Chromium NSWindow is a never-shown proxy. The window
 has ONE Xenon view set, its shell (`XNWindowHost.shell`, an
@@ -561,34 +559,30 @@ has ONE Xenon view set, its shell (`XNWindowHost.shell`, an
 loading bar, command bar, find bar, permission prompt, Pathfinder popup,
 downloads, empty state, background + blend, window controls and hot zones,
 on top of every page in the host's content view, with one event monitor and
-one responder-chain link. Switching slides the sidebar (slide, colour blend,
-empty state as before; a swipe's neighbour page draws the other Space's live
-rows, and every store's tab changes reach it), rebinds the shell to the
+one responder-chain link. Each engine's `XNSpaceStore` holds exactly its own
+Space; the host is the window's `XNSpaceList` (every Space in registry order,
+each read from its engine's store; `model.spaceList`), which the switcher,
+the swipe's neighbour page and Settings read. Switching slides the sidebar
+(slide, colour blend, empty state as before), rebinds the shell to the
 target Space's engine (`model` setter; `XNShellState` is untouched), then
 swaps the page views at the incoming page's first frame (no window is
-ordered). Chromium's per-Browser UI (find bar, permission prompt, Pathfinder
+ordered). A target whose engine is not ready yet (a new Space, a Browser
+made again) is waited for; nothing stands in for it. A permission request
+goes into its Space's store, so the shell shows it whenever it shows that
+Space, also one that came while the shell was bound elsewhere. Chromium's per-Browser UI (find bar, permission prompt, Pathfinder
 popup) draws in the shell only while it shows that Browser's Space
 (`XenonWindow::ShellShowsThis()`; an open find bar comes back on
 `ShellBound()`). Every Space's Browser
 is created up front (about 80 MB per Space; lazy creation decided against,
 see docs/xenon-decisions.md). Closing a Space's last tab keeps the window on
 that Space with its empty state; a hidden Space's dialogs wait for it. Moving a tab
-to another Space reopens its URL there. New Space = a new profile or an
-existing one (the sheet's Profile popup, default the current Space's); Delete
-Space = confirm, then its records leave the profile's state, and when it was
-the profile's last Space the profile is deleted ("cookies ... erased"). A
-Space never changes profile from Customize Space (read-only row); Settings >
-Profiles > Add can move a Space (whose profile has another Space) into a new
-profile: its tabs / pins / favorites move (seed state), its cookies stay. A legacy
-multi-space `Xenon State` is split into profiles on first read (backup
-`Xenon State.pre-spaces-backup`, cookies not copied). Details and reasoning:
-docs/xenon-decisions.md ("Spaces are profiles", "Phase F"). Selftests:
-`sharedprofiles`, `sharedprofiles-2` (two Spaces in one profile: shared
-cookies, own tabs, flash-free switch, Pathfinder to the most recent Space,
-move to a new profile, remove a profile with its Spaces, restart);
-standalone `TestSharedProfiles`. `spaces-1`,
-`spaces-2` (cookie isolation across a restart), `spaces-migrate`,
-`spaces-migrate-2`, `shared`, `shared-close` (one window: visibility,
+to another Space reopens its URL there. New Space = a new profile; Delete
+Space = confirm, then the Space and its profile are deleted ("cookies ...
+erased"); the last Space is never deleted. Details and reasoning:
+docs/xenon-decisions.md ("Spaces are profiles"). Selftests: `spaces-1`,
+`spaces-2` (new profile per Space, cookie isolation across a restart, delete
+removes the profile), `spaces-migrate`, `spaces-migrate-2` (a phase F user
+data dir split 1:1, then a restart), `shared`, `shared-close` (one window: visibility,
 routing, geometry, delete, Cmd+N, close), `shared-fs` (fullscreen without
 macOS Spaces: `XNHostWindow.simulatesFullscreen` gives a screen-sized frame,
 the fullscreen style bit and the will/did notifications; AppKit's own
@@ -622,15 +616,16 @@ registry, see above; a profile's state holds its one Space.) Everything Xenon
 keeps lives in `XNProfileState`
 (chromium/xn_profile_state.h), one per Profile (Profile user data), shared by
 all its windows, saved as JSON in `<profile dir>/Xenon State` by
-`base::ImportantFileWriter` (atomic, 1s debounce, BLOCK_SHUTDOWN sequence,
+`base::ImportantFileWriter` (atomic, 1s debounce, one BLOCK_SHUTDOWN sequence
+for every profile,
 flushed when a window goes and when the profile goes away), read
 asynchronously at the first window's layout. Chromium bookmarks, Chromium
 pinned tabs and Chromium session restore are not used for it. Incognito and
 guest profiles get an in-memory state, never written. The file holds state
 only; settings are Chromium prefs (see "Settings").
 
-**Schema (version 2).** `spaces` (id, name, emoji, pinned-collapsed, order),
-`current_space_id`, `folders` (id, name, space: 0 = favorites area, parent,
+**Schema (version 4).** `spaces` (the one space: id, name, emoji,
+pinned-collapsed), `folders` (id, name, space: 0 = favorites area, parent,
 collapsed; saved and loaded, no UI yet), `favorites` and `tabs` (items),
 `archive` (title, URL, favicon URL + PNG, time; newest first, max 50). An
 item is only what an unloaded row needs: `id` (uuid), `url`, `title`,
@@ -639,8 +634,8 @@ without loading anything), `space`, `folder` (nullable), `pinned`,
 `last_active`. Order is array order. No back / forward history. Unpinned
 New Tab pages are not saved. Version 1 files (ea34724: tab records tied to
 Chromium's session data via a `xenon_tab_id` extended-info entry) are
-migrated: spaces, favorites, archive and pinned tabs are kept, unpinned
-records are dropped, and the file is rewritten as version 2.
+migrated: favorites, archive and pinned tabs are kept, unpinned records are
+dropped, and the file is rewritten as version 4.
 
 **Lazy tabs.** At launch the window's rows come from the file with no
 WebContents (`XNTab.unloaded`, drawn like any other row, Arc style: saved

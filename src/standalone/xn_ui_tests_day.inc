@@ -225,19 +225,19 @@ void TestDayBrowserAccessibility(void) {
     }
   }
   Check(focusable, @"keyboard: the sidebar tab list is reachable with Tab (Full Keyboard Access)");
-  NSInteger before = model.store.currentSpace.activeIndex;
+  NSInteger before = model.store.space.activeIndex;
   [model selectNextTab];
   Layout(w);
-  NSInteger after = model.store.currentSpace.activeIndex;
+  NSInteger after = model.store.space.activeIndex;
   XNSidebarTabRow* activeRow = nil;
   for (XNSidebarTabRow* row in TabRows(c)) {
     if (row.active) activeRow = row;
   }
-  Check(after != before && activeRow.tab == model.store.currentSpace.tabs[(NSUInteger)after],
+  Check(after != before && activeRow.tab == model.store.space.tabs[(NSUInteger)after],
         @"keyboard: next tab (Ctrl+Tab path) moves the sidebar highlight with it");
   [model selectPreviousTab];
   Layout(w);
-  Check(model.store.currentSpace.activeIndex == before, @"keyboard: previous tab goes back");
+  Check(model.store.space.activeIndex == before, @"keyboard: previous tab goes back");
   Dispose(c);
 }
 

@@ -10,6 +10,7 @@
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "components/tabs/public/tab_interface.h"
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_permission_hooks.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
@@ -167,11 +168,12 @@ class XenonPermissionPrompt : public permissions::PermissionPrompt {
   }
 
  private:
-  // In the window's shell, only while it shows this tab's Space (a hidden
-  // Space's page gets no prompt: Chromium rebuilds it once the page shows).
+  // Into the Space's store: the window's shell shows it whenever it shows
+  // that Space, also when the request came while the shell was bound to
+  // another one (xn_space_store.h).
   void Show() {
     XenonWindow* window = WindowFor(web_contents_);
-    if (!window || !window->ShellShowsThis()) {
+    if (!window || !window->model()) {
       return;
     }
     shown_in_ = window;
@@ -253,24 +255,21 @@ class XenonPermissionPrompt : public permissions::PermissionPrompt {
       }
     };
     prompt_ = prompt;
-    [window->controller() showPermissionPrompt:prompt];
+    [window->model() showPermissionPrompt:prompt];
   }
 
+  // Another prompt may have replaced ours (tab switch); the model keeps that.
   void Hide() {
-    XenonWindow* window = shown_in_;
-    shown_in_ = nullptr;
-    XNBrowserWindowController* controller = window ? window->controller() : nil;
-    // Another prompt may have replaced ours (tab switch); leave that one.
-    if (controller && controller.permissionPrompt == prompt_) {
-      [controller hidePermissionPrompt];
+    if (shown_in_) {
+      [shown_in_->model() hidePermissionPrompt:prompt_];
     }
+    shown_in_ = nullptr;
     prompt_ = nil;
   }
 
   raw_ptr<content::WebContents> web_contents_;
   raw_ptr<permissions::PermissionPrompt::Delegate> delegate_;
-  // The window the prompt is shown in (looked up again on every use through
-  // the registry: a window going away takes its controller with it).
+  // The window whose Space's store holds the prompt.
   raw_ptr<XenonWindow> shown_in_ = nullptr;
   XNPermissionPrompt* __strong prompt_ = nil;
 };

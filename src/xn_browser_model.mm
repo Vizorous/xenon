@@ -372,18 +372,8 @@ NSString* const XNProfilePageSearchEngines = @"searchEngines";
   if ((self = [super init])) {
     _identifier = @"";
     _name = @"";
-    _spaceNames = @[];
   }
   return self;
-}
-
-- (NSInteger)spaceCount {
-  return (NSInteger)_spaceNames.count;
-}
-
-- (NSString*)spaceCountText {
-  NSInteger n = self.spaceCount;
-  return n == 1 ? @"1 Space" : [NSString stringWithFormat:@"%ld Spaces", (long)n];
 }
 
 @end
@@ -432,10 +422,9 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
          model.privateWindow;
 }
 
-@interface XNBrowserModel ()
-// The engine's live state: what its events report to |store|.
-@property(nonatomic, readonly) NSArray<XNSpace*>* spaces;
-@property(nonatomic, readonly) NSInteger currentSpaceIndex;
+@interface XNBrowserModel () <XNSpaceList>
+// The engine's live state: what its events report to |store|; its spaces
+// are its window's list.
 @property(nonatomic, readonly) XNSpace* currentSpace;
 @property(nonatomic, readonly) NSArray<XNTab*>* favorites;
 @property(nonatomic, readonly, nullable) XNTab* activeTab;
@@ -474,9 +463,6 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   NSMutableDictionary<NSString*, NSString*>* _profileEmojis;
   NSMutableDictionary<NSString*, XNProfileSettings*>* _profileSettings;
   NSString* _lastOpenedSettingsProfile;
-  // Spaces, most recently shown first (shared profiles: a profile's "own"
-  // Space is its most recent one).
-  NSMutableArray<XNSpace*>* _recentSpaces;
 }
 
 @synthesize failingProfileIDs = _failingProfileIDs;
@@ -787,7 +773,6 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 
 - (void)notify {
   // Every change that can move the active tab funnels through here.
-  [self noteCurrentSpaceShown];
   XNTab* active = self.activeTab;
   if (active != _trackedActive) {
     NSDate* now = [NSDate date];
@@ -803,13 +788,16 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   return _store;
 }
 
+- (id<XNSpaceList>)spaceList {
+  return self;
+}
+
 // Reports the live state to the store (xn_space_store.h); it reads only what
 // the event's kind changes.
 - (void)emit:(XNSpaceEventKind)kind tabs:(NSArray<XNTab*>*)tabs {
   XNSpaceEvent* event = [[XNSpaceEvent alloc] init];
   event.kind = kind;
-  event.spaces = _spaces;
-  event.currentSpaceIndex = _currentSpaceIndex;
+  event.space = self.currentSpace;
   event.favorites = self.favorites;
   event.activeTab = self.activeTab;
   event.archivedTabs = _archivedTabs;
@@ -893,20 +881,11 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 }
 
 - (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji {
-  [self addSpaceNamed:name emoji:emoji profile:nil];
-}
-
-- (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji profile:(NSString*)profileID {
   if (_privateWindow) {
     return;  // One space only.
   }
   XNSpace* space = [[XNSpace alloc] init];
-  // In an existing (stand-in) profile: its cookie jar is shared. Else a new
-  // profile.
-  space.profileIdentifier =
-      profileID.length && [self spaceOfProfile:profileID]
-          ? [profileID copy]
-          : [NSString stringWithFormat:@"mock-profile-%@", NSUUID.UUID.UUIDString];
+  space.profileIdentifier = [NSString stringWithFormat:@"mock-profile-%@", NSUUID.UUID.UUIDString];
   space.name = name;
   space.emoji = emoji.length ? emoji : @"✨";
   [_spaces addObject:space];
@@ -930,10 +909,8 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   }];
   [_archivedTabs removeObjectsAtIndexes:gone];
   [_spaces removeObjectAtIndex:index];  // Tabs, pinned tabs, favorites with it.
-  [_recentSpaces removeObjectIdenticalTo:space];
-  if (space.profileIdentifier && ![self spaceOfProfile:space.profileIdentifier]) {
-    // Its profile's last Space: the profile's data goes too.
-    [_cookieJars removeObjectForKey:space.profileIdentifier];
+  if (space.profileIdentifier) {
+    [_cookieJars removeObjectForKey:space.profileIdentifier];  // Its profile goes too.
   }
   if (index == current) {
     _currentSpaceIndex = index > 0 ? index - 1 : 0;  // Previous, else the next.
@@ -1830,106 +1807,18 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   return nil;
 }
 
-- (void)noteCurrentSpaceShown {
-  XNSpace* current = _currentSpaceIndex >= 0 && _currentSpaceIndex < (NSInteger)_spaces.count
-                         ? _spaces[(NSUInteger)_currentSpaceIndex]
-                         : nil;
-  if (!current || _privateWindow || (_recentSpaces.count && _recentSpaces.firstObject == current)) {
-    return;
-  }
-  if (!_recentSpaces) {
-    _recentSpaces = [NSMutableArray array];
-  }
-  [_recentSpaces removeObjectIdenticalTo:current];
-  [_recentSpaces insertObject:current atIndex:0];
-}
-
-- (NSInteger)mostRecentSpaceIndexForProfile:(NSString*)profileID {
-  if (!profileID.length || _privateWindow) {
-    return -1;
-  }
-  [self noteCurrentSpaceShown];
-  for (XNSpace* space in _recentSpaces) {
-    NSUInteger i = [_spaces indexOfObjectIdenticalTo:space];
-    if (i != NSNotFound && [[self profileIDOfSpace:space] isEqualToString:profileID]) {
-      return (NSInteger)i;
-    }
-  }
-  XNSpace* first = [self spaceOfProfile:profileID];
-  return first ? (NSInteger)[_spaces indexOfObjectIdenticalTo:first] : -1;
-}
-
-- (BOOL)canMoveSpaceToNewProfile:(XNSpace*)space {
-  if (_privateWindow || !space || [_spaces indexOfObjectIdenticalTo:space] == NSNotFound) {
-    return NO;
-  }
-  NSString* pid = [self profileIDOfSpace:space];
-  for (XNSpace* other in _spaces) {
-    if (other != space && [[self profileIDOfSpace:other] isEqualToString:pid]) {
-      return YES;
-    }
-  }
-  return NO;
-}
-
-- (void)addProfileNamed:(NSString*)name
-                  emoji:(NSString*)emoji
-            movingSpace:(XNSpace*)space
-             completion:(void (^)(XNProfileInfo*))completion {
-  void (^done)(XNProfileInfo*) = [completion copy];
-  if (!done) {
-    done = ^(XNProfileInfo*) {
-    };
-  }
-  if (!space) {
-    done([self addProfileNamed:name emoji:emoji]);
-    return;
-  }
-  if (![self canMoveSpaceToNewProfile:space]) {
-    done(nil);
-    return;
-  }
-  NSString* trimmed =
-      [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-  if (!trimmed.length) {
-    trimmed = @"Profile";
-  }
-  // Tabs, pins and favorites stay on the Space object; its cookies stay with
-  // the old profile (the new one starts with an empty jar).
-  NSString* pid = [NSString stringWithFormat:@"mock-profile-%@", NSUUID.UUID.UUIDString];
-  space.profileIdentifier = pid;
-  _profileNames[pid] = trimmed;
-  if (emoji.length) {
-    _profileEmojis[pid] = emoji;
-  }
-  [self notify];
-  XNProfileInfo* added = nil;
-  for (XNProfileInfo* info in self.profiles) {
-    if ([info.identifier isEqualToString:pid]) {
-      added = info;
-    }
-  }
-  done(added);
-}
-
 - (NSArray<XNProfileInfo*>*)profiles {
   if (_privateWindow) {
     return @[];
   }
   NSMutableArray<XNProfileInfo*>* out = [NSMutableArray array];
-  NSMutableDictionary<NSString*, XNProfileInfo*>* byID = [NSMutableDictionary dictionary];
   for (XNSpace* space in _spaces) {
     NSString* pid = [self profileIDOfSpace:space];
-    XNProfileInfo* info = byID[pid];
-    if (!info) {
-      info = [[XNProfileInfo alloc] init];
-      info.identifier = pid;
-      info.name = _profileNames[pid] ?: space.name ?: @"Profile";
-      info.emoji = _profileEmojis[pid] ?: space.emoji;
-      byID[pid] = info;
-      [out addObject:info];
-    }
-    info.spaceNames = [info.spaceNames arrayByAddingObject:space.name ?: @""];
+    XNProfileInfo* info = [[XNProfileInfo alloc] init];
+    info.identifier = pid;
+    info.name = _profileNames[pid] ?: space.name ?: @"Profile";
+    info.emoji = _profileEmojis[pid] ?: space.emoji;
+    [out addObject:info];
   }
   return out;
 }
@@ -1965,19 +1854,8 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
   if (![self canRemoveProfile:profileID]) {
     return self;
   }
-  // Its spaces go through the Delete Space flow (all of them; the profile's
-  // data goes with the last).
-  NSMutableArray<XNSpace*>* doomed = [NSMutableArray array];
-  for (XNSpace* space in _spaces) {
-    if ([[self profileIDOfSpace:space] isEqualToString:profileID]) {
-      [doomed addObject:space];
-    }
-  }
-  for (XNSpace* space in doomed) {
-    if (_spaces.count > 1) {
-      [self deleteSpace:space];
-    }
-  }
+  // Its Space goes through the Delete Space flow (the profile's data with it).
+  [self deleteSpace:[self spaceOfProfile:profileID]];
   [_profileNames removeObjectForKey:profileID];
   [_profileEmojis removeObjectForKey:profileID];
   [_profileSettings removeObjectForKey:profileID];
@@ -2089,12 +1967,11 @@ BOOL XNIsPrivateModel(id<XNBrowserModelProtocol> model) {
 }
 
 - (void)openSettingsPage:(NSString*)subpage forProfile:(NSString*)profileID {
-  // The profile's most recently shown Space (shared profiles).
-  NSInteger index = [self mostRecentSpaceIndexForProfile:profileID];
-  if (index < 0) {
+  XNSpace* space = [self spaceOfProfile:profileID];
+  if (!space) {
     return;
   }
-  [self selectSpaceAtIndex:index];
+  [self selectSpaceAtIndex:(NSInteger)[_spaces indexOfObjectIdenticalTo:space]];
   _lastOpenedSettingsProfile = [profileID copy];
   [self openSettingsPage:subpage];
 }

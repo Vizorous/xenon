@@ -1,0 +1,5 @@
+{
+  "xenon": {
+    "spaces": "{\"version\":1,\"next_id\":3,\"spaces\":[{\"id\":1,\"name\":\"Home\",\"emoji\":\"🏠\",\"profile\":\"Default\"},{\"id\":2,\"name\":\"Work\",\"emoji\":\"💼\",\"profile\":\"Default\",\"bg_points\":[\"#336699\"],\"bg_pattern\":\"none\",\"bg_pattern_opacity\":0.75,\"glass_level\":0.5,\"panel_blur\":0.25,\"pinned_collapsed\":true},{\"id\":3,\"name\":\"Play\",\"emoji\":\"🎮\",\"profile\":\"Default\"}]}"
+  }
+}

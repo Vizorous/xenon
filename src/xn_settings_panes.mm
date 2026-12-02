@@ -233,7 +233,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   }
   NSMutableArray<NSView*>* rows = [NSMutableArray array];
   NSInteger index = 0;
-  for (XNSpace* space in model.store.spaces) {
+  for (XNSpace* space in model.spaceList.spaces) {
     NSTextField* emoji = XNLabel(space.emoji ?: @"", [XNTheme fontOfSize:18 weight:NSFontWeightRegular],
                                  XNTheme.primaryText);
     NSTextField* name = [[NSTextField alloc] init];
@@ -330,7 +330,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 
 - (void)spaceNameChanged:(NSTextField*)sender {
   id<XNBrowserModelProtocol> model = self.model;
-  NSArray<XNSpace*>* spaces = model.store.spaces;
+  NSArray<XNSpace*>* spaces = model.spaceList.spaces;
   if (sender.tag >= 0 && sender.tag < (NSInteger)spaces.count) {
     [model renameSpace:spaces[(NSUInteger)sender.tag] to:sender.stringValue];
   }
@@ -358,7 +358,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 }
 
 - (nullable XNSpace*)spaceForTag:(NSInteger)tag {
-  NSArray<XNSpace*>* spaces = self.model.store.spaces;
+  NSArray<XNSpace*>* spaces = self.model.spaceList.spaces;
   return tag >= 0 && tag < (NSInteger)spaces.count ? spaces[(NSUInteger)tag] : nil;
 }
 

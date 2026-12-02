@@ -41,7 +41,7 @@ void TestGapsAccessibility(void) {
                                    (unsigned long)one, (unsigned long)rows.count]);
 
   // State in the value: selected, pinned, playing audio, muted.
-  XNSpace* space = model.store.currentSpace;
+  XNSpace* space = model.store.space;
   XNTab* active = space.tabs[space.activeIndex];
   XNSidebarTabRow* activeRow = RowForTab(c, active);
   Check([[activeRow accessibilityValue] containsString:@"selected"] && activeRow.accessibilitySelected,
@@ -97,12 +97,12 @@ void TestGapsAccessibility(void) {
   [otherRow accessibilityPerformPress];
   Layout(c.window);
   Check(model.store.activeTab == target, @"a11y: press selects the tab");
-  const NSUInteger before = model.store.currentSpace.tabs.count;
+  const NSUInteger before = model.store.space.tabs.count;
   for (NSAccessibilityCustomAction* a in RowForTab(c, target).accessibilityCustomActions) {
     if ([a.name isEqualToString:@"Close Tab"]) a.handler();
   }
   Layout(c.window);
-  Check(model.store.currentSpace.tabs.count == before - 1, @"a11y: the Close Tab action closes the tab");
+  Check(model.store.space.tabs.count == before - 1, @"a11y: the Close Tab action closes the tab");
   XNSidebarView.reduceMotionOverride = 0;
   Dispose(c);
 }
@@ -134,7 +134,7 @@ NSArray<NSString*>* GapsRingTitles(XNBrowserWindowController* c) {
   for (XNTab* t in model.store.favorites) {
     if ([c.sidebar showsKeyboardFocusRingForTab:t]) [out addObject:t.title ?: @""];
   }
-  for (XNTab* t in model.store.currentSpace.tabs) {
+  for (XNTab* t in model.store.space.tabs) {
     if ([c.sidebar showsKeyboardFocusRingForTab:t]) [out addObject:t.title ?: @""];
   }
   return out;
@@ -164,7 +164,7 @@ void TestGapsKeyboard(void) {
 
   // Down / Up walk favorites, pinned, tabs in order.
   NSMutableArray<XNTab*>* order = [NSMutableArray arrayWithArray:model.store.favorites];
-  [order addObjectsFromArray:model.store.currentSpace.tabs];
+  [order addObjectsFromArray:model.store.space.tabs];
   NSUInteger at = [order indexOfObject:sb.keyboardFocusedTab];
   GapsPress(c, 125);
   Check(at + 1 < order.count && sb.keyboardFocusedTab == order[at + 1] && GapsRingTitles(c).count == 1,
@@ -179,7 +179,7 @@ void TestGapsKeyboard(void) {
   // Tab / Shift-Tab jump between sections: favorites, pinned, tabs.
   XNTab* firstPinned = nil;
   XNTab* firstUnpinned = nil;
-  for (XNTab* t in model.store.currentSpace.tabs) {
+  for (XNTab* t in model.store.space.tabs) {
     if (t.pinned && !firstPinned) firstPinned = t;
     if (!t.pinned && !firstUnpinned) firstUnpinned = t;
   }
@@ -210,23 +210,23 @@ void TestGapsKeyboard(void) {
   // for a tab that is not the active one.
   GapsPress(c, 125);
   XNTab* doomed = sb.keyboardFocusedTab;
-  NSUInteger count = model.store.currentSpace.tabs.count;
+  NSUInteger count = model.store.space.tabs.count;
   GapsPress(c, 51);
-  Check(![model.store.currentSpace.tabs containsObject:doomed] && model.store.currentSpace.tabs.count == count - 1 &&
+  Check(![model.store.space.tabs containsObject:doomed] && model.store.space.tabs.count == count - 1 &&
             sb.keyboardFocusedTab && sb.keyboardFocusedTab != doomed && GapsRingTitles(c).count == 1,
         [NSString stringWithFormat:@"keyboard: Delete closes the focused tab and moves the ring (%lu -> %lu tabs, "
                                    @"focus %@, rings %@, responder %@)",
-                                   (unsigned long)count, (unsigned long)model.store.currentSpace.tabs.count,
+                                   (unsigned long)count, (unsigned long)model.store.space.tabs.count,
                                    sb.keyboardFocusedTab.title, GapsRingTitles(c), w.firstResponder]);
   (void)upper;
   XNTab* victim = nil;
-  for (XNTab* t in model.store.currentSpace.tabs) {
+  for (XNTab* t in model.store.space.tabs) {
     if (!t.pinned && t != model.store.activeTab) {
       victim = t;
       break;
     }
   }
-  NSUInteger victimAt = [model.store.currentSpace.tabs indexOfObject:victim];
+  NSUInteger victimAt = [model.store.space.tabs indexOfObject:victim];
   [w makeFirstResponder:nil];
   [sb focusKeyboard];
   while (sb.keyboardFocusedTab != victim && victimAt != NSNotFound) {
@@ -234,11 +234,11 @@ void TestGapsKeyboard(void) {
     GapsPress(c, 125);
     if (sb.keyboardFocusedTab == before) break;
   }
-  count = model.store.currentSpace.tabs.count;
+  count = model.store.space.tabs.count;
   XNTab* activeBefore = model.store.activeTab;
   [c closeTab:nil];
   Layout(w);
-  Check(victim && ![model.store.currentSpace.tabs containsObject:victim] && model.store.currentSpace.tabs.count == count - 1 &&
+  Check(victim && ![model.store.space.tabs containsObject:victim] && model.store.space.tabs.count == count - 1 &&
             model.store.activeTab == activeBefore,
         @"keyboard: Cmd+W closes the focused tab, not the active one");
 
@@ -276,7 +276,7 @@ void TestGapsKeyboard(void) {
 
 NSArray<NSString*>* GapsSpaceNames(XNBrowserModel* model) {
   NSMutableArray* names = [NSMutableArray array];
-  for (XNSpace* s in model.store.spaces) [names addObject:s.name];
+  for (XNSpace* s in model.spaceList.spaces) [names addObject:s.name];
   return names;
 }
 
@@ -287,29 +287,29 @@ void TestGapsSpaces(void) {
   NSWindow* w = c.window;
   XNSidebarView.reduceMotionOverride = 1;
   XNShortcutStore.shared = [[XNShortcutStore alloc] init];
-  while (model.store.spaces.count < 3) [model addSpaceNamed:@"GapThree"];
+  while (model.spaceList.spaces.count < 3) [model addSpaceNamed:@"GapThree"];
   [model selectSpaceAtIndex:0];
   Layout(w);
-  const NSUInteger n = model.store.spaces.count;
-  XNSpace* s0 = model.store.spaces[0];
-  XNSpace* s1 = model.store.spaces[1];
-  XNSpace* s2 = model.store.spaces[n - 1];
-  Check(n >= 3 && model.store.currentSpace == s0, @"spaces: at least three Spaces, the first is current");
+  const NSUInteger n = model.spaceList.spaces.count;
+  XNSpace* s0 = model.spaceList.spaces[0];
+  XNSpace* s1 = model.spaceList.spaces[1];
+  XNSpace* s2 = model.spaceList.spaces[n - 1];
+  Check(n >= 3 && model.store.space == s0, @"spaces: at least three Spaces, the first is current");
 
   // Model API.
   Check(![model canMoveSpace:s0 by:-1] && [model canMoveSpace:s0 by:1] && ![model canMoveSpace:s2 by:1] &&
             [model canMoveSpace:s2 by:-1],
         @"spaces: canMove is false at the ends");
   [model moveSpace:s0 toIndex:2];
-  Check(model.store.spaces[0] == s1 && model.store.spaces[n - 1] == s0,
+  Check(model.spaceList.spaces[0] == s1 && model.spaceList.spaces[n - 1] == s0,
         [NSString stringWithFormat:@"spaces: move first to last (%@)", GapsSpaceNames(model)]);
-  Check(model.store.currentSpace == s0 && model.store.currentSpaceIndex == (NSInteger)n - 1,
+  Check(model.store.space == s0 && model.spaceList.currentSpaceIndex == (NSInteger)n - 1,
         @"spaces: the current Space stays current");
   [model moveSpace:s1 toIndex:99];
-  Check(model.store.spaces[n - 1] == s1, @"spaces: an index past the end is clamped to the last place");
+  Check(model.spaceList.spaces[n - 1] == s1, @"spaces: an index past the end is clamped to the last place");
   [model moveSpace:s1 toIndex:0];
   [model moveSpace:s0 toIndex:0];
-  Check(model.store.spaces[0] == s0 && model.store.currentSpaceIndex == 0, @"spaces: moved back to the front");
+  Check(model.spaceList.spaces[0] == s0 && model.spaceList.currentSpaceIndex == 0, @"spaces: moved back to the front");
 
   // "Go to Space n" follows the order.
   [model moveSpace:s2 toIndex:0];  // s2, s0, s1.
@@ -319,7 +319,7 @@ void TestGapsSpaces(void) {
   [c selectSpaceByNumber:go];
   Spin(1.0);
   Layout(w);
-  Check(model.store.currentSpace == s2, @"spaces: Go to Space 1 goes to the Space now first");
+  Check(model.store.space == s2, @"spaces: Go to Space 1 goes to the Space now first");
   [model moveSpace:s2 toIndex:2];  // s0, s1, s2.
   Layout(w);
 
@@ -332,7 +332,7 @@ void TestGapsSpaces(void) {
   Check(left && right && left.enabled && right.enabled, @"spaces: the Space menu has Move Space Left / Right");
   [NSApp sendAction:left.action to:left.target from:left];
   Layout(w);
-  Check(model.store.spaces[0] == s1 && model.store.spaces[1] == s0 && model.store.currentSpace == s1,
+  Check(model.spaceList.spaces[0] == s1 && model.spaceList.spaces[1] == s0 && model.store.space == s1,
         @"spaces: Move Space Left moves the current Space");
   menu = [c.sidebar spaceMenu];
   Check(!MenuItemTitled(menu, @"Move Space Left").enabled && MenuItemTitled(menu, @"Move Space Right").enabled,
@@ -340,7 +340,7 @@ void TestGapsSpaces(void) {
   right = MenuItemTitled(menu, @"Move Space Right");
   [NSApp sendAction:right.action to:right.target from:right];
   Layout(w);
-  Check(model.store.spaces[1] == s1 && model.store.spaces[0] == s0, @"spaces: Move Space Right moves it back");
+  Check(model.spaceList.spaces[1] == s1 && model.spaceList.spaces[0] == s0, @"spaces: Move Space Right moves it back");
 
   // Drag in the switcher (synthesized events, in-process): first item to the end.
   Class itemClass = NSClassFromString(@"XNSpaceItemView");
@@ -357,12 +357,12 @@ void TestGapsSpaces(void) {
     NSPoint p = NSMakePoint(from.x + (to.x - from.x) * i / 8.0, from.y);
     [w sendEvent:MouseEvent(w, NSEventTypeLeftMouseDragged, p)];
   }
-  Check(model.store.spaces[0] == s0, @"spaces: nothing moves before the drop");
+  Check(model.spaceList.spaces[0] == s0, @"spaces: nothing moves before the drop");
   [w sendEvent:MouseEvent(w, NSEventTypeLeftMouseUp, to)];
   Layout(w);
-  Check(model.store.spaces[0] == s1 && model.store.spaces[1] == s2 && model.store.spaces[2] == s0,
+  Check(model.spaceList.spaces[0] == s1 && model.spaceList.spaces[1] == s2 && model.spaceList.spaces[2] == s0,
         [NSString stringWithFormat:@"spaces: dragging the first item to the end reorders (%@)", GapsSpaceNames(model)]);
-  Check(model.store.currentSpace == s1, @"spaces: a drag does not switch Space");
+  Check(model.store.space == s1, @"spaces: a drag does not switch Space");
   // A plain click still switches.
   items = [NSMutableArray arrayWithArray:ViewsOfClass(c.sidebar, itemClass)];
   [items sortUsingComparator:^NSComparisonResult(NSView* a, NSView* b) {
@@ -371,7 +371,7 @@ void TestGapsSpaces(void) {
   ClickAt(w, CenterInWindow(items[2]));
   Spin(1.0);
   Layout(w);
-  Check(model.store.currentSpace == s0, @"spaces: a click on a switcher item still switches Space");
+  Check(model.store.space == s0, @"spaces: a click on a switcher item still switches Space");
 
   // Settings > Appearance: up / down per Space.
   {
@@ -382,20 +382,20 @@ void TestGapsSpaces(void) {
               !pane.spaceMoveUpButtons[0].enabled && pane.spaceMoveDownButtons[0].enabled &&
               !pane.spaceMoveDownButtons[2].enabled,
           @"settings: each Space row has Move up / down (disabled at the ends)");
-    XNSpace* first = model.store.spaces[0];
-    XNSpace* second = model.store.spaces[1];
+    XNSpace* first = model.spaceList.spaces[0];
+    XNSpace* second = model.spaceList.spaces[1];
     [pane.spaceMoveDownButtons[0] performClick:nil];
-    Check(model.store.spaces[0] == second && model.store.spaces[1] == first, @"settings: Move down reorders the Spaces");
+    Check(model.spaceList.spaces[0] == second && model.spaceList.spaces[1] == first, @"settings: Move down reorders the Spaces");
     XNAppearancePane* pane2 = [[XNAppearancePane alloc] init];
     pane2.model = model;
     (void)pane2.view;
     [pane2.spaceMoveUpButtons[1] performClick:nil];
-    Check(model.store.spaces[0] == first && model.store.spaces[1] == second, @"settings: Move up reorders the Spaces");
+    Check(model.spaceList.spaces[0] == first && model.spaceList.spaces[1] == second, @"settings: Move up reorders the Spaces");
   }
 
   // A private window has no Space order.
   XNBrowserModel* priv = [XNBrowserModel privateModel];
-  Check(![priv canMoveSpace:priv.store.spaces[0] by:1] && ![priv canMoveSpace:priv.store.spaces[0] by:-1],
+  Check(![priv canMoveSpace:priv.spaceList.spaces[0] by:1] && ![priv canMoveSpace:priv.spaceList.spaces[0] by:-1],
         @"spaces: a private window cannot reorder");
   XNSidebarView.reduceMotionOverride = 0;
   Dispose(c);
@@ -408,7 +408,7 @@ void TestGapsCloseBelow(void) {
   XNBrowserModel* model = [XNBrowserModel sampleModel];
   XNBrowserWindowController* c = MakeBrowser(model);
   XNSidebarView.reduceMotionOverride = 1;
-  XNSpace* space = model.store.currentSpace;
+  XNSpace* space = model.store.space;
   [model addNewTabWithURL:@"https://a.example"];
   [model addNewTabWithURL:@"https://b.example"];
   [model addNewTabWithURL:@"https://c.example"];

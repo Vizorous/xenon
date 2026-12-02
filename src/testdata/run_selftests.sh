@@ -42,16 +42,17 @@ run() { # phase, extra args...
   local ph=$1; shift
   local pn=$ph   # *-2 phases reuse their first phase's profile (a restart)
   case $ph in persist-2) pn=persist-1;; spaces-2) pn=spaces-1;; spaces-migrate-2) pn=spaces-migrate;;
-    sharedprofiles-2) pn=sharedprofiles;; settings-persist-2) pn=settings-persist-1;;
+    settings-persist-2) pn=settings-persist-1;;
     datasafety-kill-2) pn=datasafety-kill-1;; datasafety-purge-2) pn=datasafety-purge-1;;
     shell-2) pn=shell-1;; esac
   local prof="/tmp/xenon-prof-$pn" log="$FIX/logs/$ph.log"
   [ "$pn" = "$ph" ] && rm -rf "$prof"
   if [ "$ph" = spaces-migrate ]; then
-    # A user data dir from before Spaces were profiles: three spaces in
-    # Default's Xenon State.
+    # A phase F user data dir: three Spaces sharing the Default profile, their
+    # records in Default's Xenon State.
     mkdir -p "$prof/Default"
-    cp "$HERE/legacy-spaces-state.json" "$prof/Default/Xenon State"
+    cp "$HERE/phase-f-local-state.json" "$prof/Local State"
+    cp "$HERE/phase-f-state.json" "$prof/Default/Xenon State"
   fi
   if [ "$ph" = shell-migrate ]; then
     mkdir -p "$prof"
@@ -84,7 +85,7 @@ PHASES=("$@")
 [ ${#PHASES[@]} -eq 0 ] && PHASES=(full windows ${XN_FULLSCREEN:+fullscreen} app appearance loading prompts find \
   settings media crosswindow customize persist-1 persist-2 favorites archive permissions empty delspace pathfinder profiles shortcuts \
   text spaces-1 spaces-2 spaces-migrate spaces-migrate-2 shared shared-close shared-fs shared-frames shared-pointer shared-slide \
-  sharedprofiles sharedprofiles-2 shell-1 shell-2 shell-migrate \
+  shell-1 shell-2 shell-migrate \
   tabs-extra spaces-extra nav pagefeat downloads window-extra settings-persist-1 settings-persist-2 perf
   datasafety-kill-1 datasafety-kill-2 datasafety-corrupt datasafety-purge-1 datasafety-purge-2 \
   gaps gaps-corrupt)
@@ -111,9 +112,6 @@ for ph in "${PHASES[@]}"; do
     spaces-1|spaces-migrate|spaces-migrate-2)
       run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE ;;
     spaces-2) run $ph --xenon-selftest-page-base=$BASE ;;   # Chromium picks the profile
-    # Several Spaces share a profile (phase F); -2 is the restart.
-    sharedprofiles) run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE ;;
-    sharedprofiles-2) run $ph --xenon-selftest-page-base=$BASE ;;
     # The window's shell state (XNShellState); -2 is the restart.
     shell-1|shell-2|shell-migrate) run $ph --profile-directory=Default ;;
     # One native window for every Space (XNWindowHost).

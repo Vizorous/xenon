@@ -1,24 +1,22 @@
 // Copyright 2026 The Lithium Authors
 // Use of this source code is governed by a BSD-style license.
 //
-// One Xenon window: ONE native window holding every Space, each Space backed
-// by a Chromium profile (several Spaces may share one: same cookies, own
-// tabs).
+// One Xenon window: ONE native window holding every Space, each Space its
+// own Chromium profile.
 //
 // A Chromium Browser (TabStripModel, WebContents, BrowserView) belongs to
 // exactly one Profile, so a Xenon window is a host owning one Browser per
-// Space ("members", keyed by Space id). Two Spaces of one profile are two
-// Browsers of that Profile (Chromium's normal multi-window case): cookies
-// and storage are the profile's, each Browser's tab strip is its Space's.
-// The host's NSWindow (XNHostWindow) is Xenon's own: no Browser owns its
+// Space ("members", keyed by Space id). The host's NSWindow (XNHostWindow) is Xenon's own: no Browser owns its
 // lifetime, so deleting or closing any Space never closes the window. Every
 // member's content view (its page) lives in it, under the window's one Xenon
 // view set, the shell (docs/xenon-shell-plan.md); each member's own Chromium
 // NSWindow is a never-shown proxy (xn_shared_window.h).
 //
 // - Members are created up front for every Space (profile loaded or created,
-//   Browser::Create, never shown, one New Tab page), so a switch never waits
-//   for a profile. Registry changes add / remove members.
+//   Browser::Create, never shown, one New Tab page), so a switch rarely waits
+//   for a profile. Registry changes add / remove members. A switch to a Space
+//   whose member is not ready yet (a new Space, a Browser made again) waits
+//   for it; nothing stands in for it meanwhile.
 // - Switching: the shell's sidebar slides to the target Space (its usual
 //   animation, colour blend and empty state, drawing the target's live
 //   rows), then the shell rebinds to the target's engine. Once the target is
@@ -53,6 +51,7 @@
 #import <AppKit/AppKit.h>
 
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_shared_window.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_store.h"
 
 class GURL;
 
@@ -86,18 +85,15 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSInteger toggleFullScreenCount;
 @end
 
-@interface XNWindowHost : NSObject
+// The window's Space list (xn_space_store.h): every Space, each read from
+// its engine's store.
+@interface XNWindowHost : NSObject <XNSpaceList>
 // Before |browser|'s Xenon window attaches (first layout): the host window
 // it must live in. A Space member a host created joins it; any other normal
 // Browser of a Space profile starts a new host at |own|'s frame. Nil for
 // private windows.
 + (nullable NSWindow*)hostWindowForNewBrowser:(BrowserWindowInterface*)browser
                                     ownWindow:(NSWindow*)own;
-// The Space a host made |browser| for (it is being created or waits for
-// its Xenon window), else 0 (a Browser Chromium made by itself: its model
-// picks a Space of its profile). Spaces may share a profile, so a member is
-// keyed by its Space, never by its profile.
-+ (NSInteger)spaceIDForNewBrowser:(BrowserWindowInterface*)browser;
 // |window| (just attached to its browser) joins its host.
 + (void)attachWindow:(xenon::XenonWindow*)window;
 // |window| is going away.

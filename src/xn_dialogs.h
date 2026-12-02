@@ -80,16 +80,6 @@ NS_ASSUME_NONNULL_BEGIN
 // Installs the form as |alert|'s accessory view, makes the name field the
 // initial first responder and lays the alert out.
 - (void)installInAlert:(NSAlert*)alert;
-// Shared profiles: adds a "Profile" popup under the name row (every profile,
-// then "New Profile"), |selected| chosen (nil or unknown: the first profile;
-// no profiles: no popup), and a note on what sharing means. Call before
-// -installInAlert:.
-- (void)setProfileChoices:(NSArray<XNProfileInfo*>*)profiles
-                 selected:(nullable NSString*)selected;
-@property(nonatomic, readonly, nullable) NSPopUpButton* profilePopup;
-@property(nonatomic, readonly, nullable) NSTextField* profileNote;
-// The chosen profile's id; nil = a new profile (also without a popup).
-@property(nonatomic, readonly, nullable) NSString* resolvedProfileID;
 @end
 
 // Colour disc: white in the centre, saturated hues around it (angle = hue),
@@ -115,14 +105,6 @@ NS_ASSUME_NONNULL_BEGIN
 // edits are reported live through |onBackgroundChanged|.
 @interface XNCustomizeSpacePanel : NSView
 - (instancetype)initWithSpace:(XNSpace*)space;
-// |profileText| (nil: no row): a read-only "Profile" row at the bottom, the
-// Space's profile and who shares it, with |profileNote| under it (a Space
-// never changes profile: its cookies and logins belong to the profile).
-- (instancetype)initWithSpace:(XNSpace*)space
-                  profileText:(nullable NSString*)profileText
-                  profileNote:(nullable NSString*)profileNote;
-@property(nonatomic, readonly, nullable) NSTextField* profileLabel;
-@property(nonatomic, readonly, nullable) NSTextField* profileNoteLabel;
 @property(nonatomic, readonly) NSTextField* nameField;
 @property(nonatomic, readonly) XNEmojiPickerButton* emojiButton;
 @property(nonatomic, readonly) XNColorDiscView* disc;
