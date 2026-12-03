@@ -25,7 +25,10 @@ PROF=""
 # ---------------------------------------------------------------- helpers
 
 say() { echo "[$SCEN] $*"; }
-fail() { say "FAIL: $*"; echo "FAIL $*" >> "$RUN/scen-$SCEN.result"; exit 1; }
+fail() { say "FAIL: $*"
+  [ -z "${DRY:-}" ] && [ "${APP_PID:-0}" -gt 0 ] 2>/dev/null &&
+    "$DRIVER" --pid "$APP_PID" ax-dump > "$RUN/ax-$SCEN.txt" 2>/dev/null
+   echo "FAIL $*" >> "$RUN/scen-$SCEN.result"; exit 1; }
 skip() { say "SKIP: $*"; echo "SKIP $*" >> "$RUN/scen-$SCEN.result"; exit 77; }
 metric() { # key value unit threshold-var(optional)
   local lim=""
@@ -139,6 +142,12 @@ click_menuitem() { # label: an item of the open popup / context menu
   xy=$(drv ax-find "$1" AXMenuItem) || fail "no menu item \"$1\""
   # shellcheck disable=SC2086
   drv click $xy || fail "click on menu item \"$1\" refused"
+}
+click_role() { # label role: the control with that AX role (a toolbar tab can share the label)
+  local xy
+  xy=$(drv ax-find "$1" "$2") || fail "no $2 \"$1\""
+  # shellcheck disable=SC2086
+  drv click $xy || fail "click on \"$1\" refused"
 }
 click_lowest() { # label: the matching control lowest on screen (not the toolbar tab of the same name)
   local xy
@@ -289,7 +298,7 @@ sc_day_tabs() { # Cmd+T latency and Enter -> committed latency, 5 tabs
     # (ScreenCaptureKit stream; polling AX or screencapture adds 200+ ms of its own).
     out=$(watch_frames cmd+t $((WIN_X + 270)) $((WIN_Y + 50)) $((WIN_W - 290)) $((WIN_H - 100)) 800) ||
       fail "frame watch failed"
-    v=$(echo "$out" | sed -n 's/.*visible_ms=\(-\?[0-9]*\).*/\1/p')
+    v=$(echo "$out" | sed -n -E 's/.*visible_ms=(-?[0-9]+).*/\1/p')
     say "cmd+t #$i: $out"
     [ -n "${DRY:-}" ] && v=0
     [ "${v:-0}" -ge 0 ] || fail "the command bar never showed ($out)"
@@ -436,11 +445,12 @@ sc_set_entry_points() { # Cmd+, ; 3-dot "More options" > Settings ; one window e
 sc_set_profiles() { # Profiles pane: add, then remove a profile
   launch profiles
   drv key cmd+,; click_ax "Profiles"
-  click_ax "Add Profile"; drv type "Temp"; drv key return
-  expect_ax "^Temp,"
-  click_ax "^Temp,"; click_ax "Remove Profile"
-  click_ax "Remove"                           # confirmation, UNVERIFIED
-  expect_no_ax "^Temp,"
+  click_ax "Add Profile"; expect_ax "Emoji (optional)" 5   # the sheet is up and its Name field is first responder
+  drv type "Temp"; drv key return
+  expect_ax "Temp" 5                           # the new row (AX label is the bare name)
+  click_ax "Remove Profile"                    # the new profile is already selected
+  sleep 1; click_role "Remove" AXButton   # confirmation sheet
+  expect_no_ax "Temp"
   quit_app
 }
 
@@ -448,15 +458,17 @@ sc_set_links_rule() { # Links: rule for fm-route -> profile "Work"; a click rout
   launch links
   drv key ctrl+cmd+n; expect_ax "Space name"; drv type "Work"; drv key return; sleep 1
   drv key ctrl+1
-  drv key cmd+,; click_ax "Links"
-  click_ax "Enable Pathfinder"                # UNVERIFIED: may already be on
-  click_ax "Add rule"; drv type "fm-route"; drv key return
-  click_ax "^Profile for"; click_menuitem "Work"
+  drv key cmd+,; click_ax "Links"; expect_ax "Add rule" 5; sleep 1
+  # Pathfinder is on by default (a click here would turn it off).
+  click_ax "Add rule"; expect_ax "^Profile for" 5; drv type "fm-route"; drv key return
+  click_ax "^Profile for"; click_menuitem "~Work"
+  # A rule only suggests when "always" is set or the page failed to open.
+  sleep 1; click_ax "^Always route"; sleep 0.5
   drv key cmd+w
   goto_url "${BASE}fm-links.html"; wait_url fm-links.html >/dev/null
   drv click "$PAGE_X" "$((WIN_Y + 140))"   # link to fm-route.html
   expect_ax "Pathfinder suggestion" 5
-  click_ax "^Open in Work"                    # UNVERIFIED
+  click_ax "^Switch to Work"
   sleep 2
   [ -z "${DRY:-}" ] && { grep -rl "fm-route" "$PROF"/*/"Xenon State" 2>/dev/null | grep -qv '/Default/' ||
                          fail "fm-route did not land in the Work profile"; }
@@ -465,14 +477,14 @@ sc_set_links_rule() { # Links: rule for fm-route -> profile "Work"; a click rout
 
 # The sidebar row is one AX element: its Mute / Pause buttons are exposed as
 # custom actions ("Mute Tab", "Pause Media"), not as labelled children.
-row_actions() { XN_AX_RECT="$SIDEBAR_RECT" drv ax-actions "$1"; }
+row_actions() { XN_AX_ROLE=AXRow XN_AX_RECT="$SIDEBAR_RECT" drv ax-actions "$1"; }
 expect_row_action() { # row-label action [timeout s]
   [ -n "${DRY:-}" ] && { say "[dry] expect action \"$2\" on row \"$1\""; return 0; }
   local i; for i in $(seq 1 $(( ${3:-5} * 5 ))); do
     row_actions "$1" 2>/dev/null | grep -qxF -- "$2" && return 0; sleep 0.2; done
   fail "row \"$1\" has no action \"$2\""
 }
-row_action() { XN_AX_RECT="$SIDEBAR_RECT" drv ax-action "$1" "$2" || fail "row \"$1\" action \"$2\" failed"; }
+row_action() { XN_AX_ROLE=AXRow XN_AX_RECT="$SIDEBAR_RECT" drv ax-action "$1" "$2" || fail "row \"$1\" action \"$2\" failed"; }
 
 sc_feat_media() { # audio tab: Mute Tab / Pause Media icons on the row and their effect
   launch media --autoplay-policy=no-user-gesture-required
@@ -480,6 +492,10 @@ sc_feat_media() { # audio tab: Mute Tab / Pause Media icons on the row and their
   page_eval xn-audio.html '(document.getElementById("a").play(), 1)' >/dev/null  # no autoplay attribute
   expect_row_action "^playing" "Mute Tab" 10
   expect_row_action "^playing" "Pause Media"
+  # Pause / Play first: Chromium's media session ignores a muted player, so a muted
+  # tab loses its playback control (the mute control stays, as a way back to sound).
+  row_action "^playing" "Pause Media"; expect_row_action "^playing" "Play Media"
+  row_action "^playing" "Play Media"; expect_row_action "^playing" "Pause Media"
   # Mute: a real click on the speaker icon (second from the right, after the close x).
   if [ -z "${DRY:-}" ]; then
     local x y w h
@@ -487,9 +503,7 @@ sc_feat_media() { # audio tab: Mute Tab / Pause Media icons on the row and their
     drv click $(( x + w - 36 )) $(( y + h / 2 ))
   fi
   expect_row_action "^playing" "Unmute Tab"
-  [ -z "${DRY:-}" ] && { XN_AX_RECT="$SIDEBAR_RECT" drv ax-value "^playing" | grep -q muted || fail "row value does not say muted"; }
-  row_action "^playing" "Pause Media"; expect_row_action "^playing" "Play Media"
-  row_action "^playing" "Play Media"; expect_row_action "^playing" "Pause Media"
+  [ -z "${DRY:-}" ] && { XN_AX_RECT="$SIDEBAR_RECT" drv ax-value "^playing" AXRow | grep -q muted || fail "row value does not say muted"; }
   quit_app
 }
 
@@ -514,12 +528,20 @@ sc_feat_background_fade() { # patterned <-> plain Space switch fades (I4)
   click_ax "Customize Space"; expect_ax "^Pattern: None" 3; click_ax "^Pattern: None"
   drv key escape; sleep 0.5
   drv key ctrl+1; sleep 1
-  click_ax "Customize Space"; expect_ax "^Pattern: Dots" 3; click_ax "^Pattern: Dots"
+  click_ax "Customize Space"; expect_ax "^Pattern: Dots" 3
+  # A pattern is drawn from colour points and only saved with them, so the
+  # Space gets one first (Add colour point), then Dots.
+  click_ax "Add colour point"; sleep 0.5
+  click_ax "^Pattern: Dots"; sleep 1
   drv key escape; sleep 1
   # The empty lower part of the sidebar shows only the Space background.
+  [ -z "${DRY:-}" ] && shot fade-before >/dev/null
   local out; out=$(watch_frames ctrl+2 $((WIN_X + 10)) $((WIN_Y + 330)) 240 $((WIN_H - 420)) 1000 1) ||
     fail "frame watch failed"
   say "fade frames: $out"
+  [ -z "${DRY:-}" ] && { shot fade-end >/dev/null
+    local f="$RUN/shots/$SCEN" ox=$((WIN_X - DISP_X)) oy=$((WIN_Y - DISP_Y))
+    say "diff before/after (sidebar lower, sidebar, window): $(diff_shots "$f-fade-before.png" "$f-fade-end.png" $((ox + 10)) $((oy + 330)) 240 $((WIN_H - 420))) $(diff_shots "$f-fade-before.png" "$f-fade-end.png" $ox $oy 260 $WIN_H) $(diff_shots "$f-fade-before.png" "$f-fade-end.png" $ox $oy $WIN_W $WIN_H)"; }
   if [ -z "${DRY:-}" ]; then
     local total; total=$(echo "$out" | sed -n 's/.*total=\([0-9.]*\).*/\1/p')
     python3 -c "import sys; sys.exit(0 if $total > 0.001 else 1)" ||
@@ -552,8 +574,8 @@ sc_feat_glass_behind() { # sidebar glass ignores the window behind it (I8)
 sc_vis_light_dark() { # app appearance through Settings > Appearance, not the system
   launch appearance
   drv key cmd+,; click_ax "Appearance"
-  click_lowest "Appearance"; click_menuitem "Dark"; sleep 1; shot dark
-  click_lowest "Appearance"; click_menuitem "Light"; sleep 1; shot light
+  click_role "Appearance" AXPopUpButton; click_menuitem "Dark"; sleep 1; shot dark
+  click_role "Appearance" AXPopUpButton; click_menuitem "Light"; sleep 1; shot light
   drv key cmd+w
   quit_app
 }

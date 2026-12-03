@@ -103,6 +103,10 @@ NSString* const kRuleDragType = @"net.imput.xenon.pathfinder-rule";
 - (void)reloadTargets;
 @property(nonatomic) BOOL matchHighlighted;
 @property(nonatomic, copy, nullable) void (^onEdited)(void);
+// Runs the store write of an edit made in this row. The settings view uses it
+// to ignore the store's own change notification for that write: reloading the
+// table under a field being typed in would end the edit after one character.
+@property(nonatomic, copy, nullable) void (^wrapEdit)(void (^write)(void));
 @property(nonatomic, copy, nullable) void (^onDuplicate)(void);
 @property(nonatomic, copy, nullable) void (^onDelete)(void);
 @end
@@ -293,7 +297,11 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
 }
 
 - (void)commit {
-  [_store ruleDidChange:_rule];
+  if (_wrapEdit) {
+    _wrapEdit(^{ [self->_store ruleDidChange:self->_rule]; });
+  } else {
+    [_store ruleDidChange:_rule];
+  }
   [self syncState];
   if (_onEdited) {
     _onEdited();
@@ -325,6 +333,7 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
   if (id) {
     _rule.targetProfileID = id;
     [self commit];
+    [self reloadTargets];  // the row's own edits skip the table reload: refresh the missing state here
   }
 }
 
@@ -864,8 +873,16 @@ static NSString* Trim(NSString* s) {
   v.onEdited = ^{
     XNPathfinderSettingsView* s = weakSelf;
     if (s) {
+      [s updateMissingBanner];
       [s updateTestResult];
     }
+  };
+  v.wrapEdit = ^(void (^write)(void)) {
+    XNPathfinderSettingsView* s = weakSelf;
+    BOOL was = s ? s->_selfChange : NO;
+    if (s) s->_selfChange = YES;
+    write();
+    if (s) s->_selfChange = was;
   };
   v.onDuplicate = ^{
     XNPathfinderSettingsView* s = weakSelf;

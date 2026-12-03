@@ -449,7 +449,9 @@ func axFind(_ label: String, role: String?, within: CGRect? = nil) -> AXUIElemen
                  kAXPlaceholderValueAttribute]
       .compactMap { axAttr(e, $0) as? String }
     // "^Prefix" matches the start of a label (e.g. "^Pin or Unpin Tab shortcut").
+    // "~part" matches anywhere in a label (menu items carry an emoji prefix: "📚  Work").
     let hit = label.hasPrefix("^") ? texts.contains { $0.hasPrefix(String(label.dropFirst())) }
+            : label.hasPrefix("~") ? texts.contains { $0.contains(String(label.dropFirst())) }
                                    : texts.contains(label)
     if hit && (role == nil || r == role) {
       if let w = within {
@@ -804,12 +806,30 @@ case "wait-window":
     usleep(5_000)
   }
   die(8, "no window within \(limit) s")
+case "ax-dump":
+  // Read-only: role / label / value of every element centred on the test display (diagnostics).
+  if opt.dryRun { exit(0) }
+  if !AXIsProcessTrusted() { die(6, "accessibility access not granted to this terminal") }
+  var q: [(AXUIElement, Int)] = [(AXUIElementCreateApplication(opt.pid), 0)]
+  var n = 0
+  while !q.isEmpty && n < 6000 {
+    let (e, depth) = q.removeFirst(); n += 1
+    let r = (axAttr(e, kAXRoleAttribute) as? String) ?? "?"
+    if r == kAXMenuBarRole as String { continue }
+    let t = [kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute].compactMap { axAttr(e, $0) as? String }
+    if !t.isEmpty && (axCenter(e).map { inside($0, testDisplay().bounds) } ?? false) {
+      print("\(String(repeating: " ", count: min(depth, 12)))\(r) \(t.joined(separator: " | "))")
+    }
+    if let kids = axAttr(e, kAXChildrenAttribute) as? [AXUIElement] { for k in kids { q.append((k, depth + 1)) } }
+  }
 case "ax-find", "ax-press", "ax-value", "ax-rect", "ax-actions", "ax-action":
   guard opt.args.count > 1 else { die(2, "\(cmd) LABEL") }
   if opt.dryRun { let d = testDisplay(); print(fmt(CGPoint(x: d.bounds.midX, y: d.bounds.midY)).replacingOccurrences(of: ",", with: " ")); exit(0) }
   if !AXIsProcessTrusted() { die(6, "accessibility access not granted to this terminal") }
   // ax-find / ax-value / ax-press / ax-rect LABEL [ROLE]; ax-action's 2nd arg is the action.
-  let wantRole: String? = (cmd == "ax-action" || cmd == "ax-actions") ? nil : (opt.args.count > 2 ? opt.args[2] : nil)
+  let wantRole: String? = (cmd == "ax-action" || cmd == "ax-actions")
+    ? ProcessInfo.processInfo.environment["XN_AX_ROLE"]   // optional: restrict actions to one role (AXRow)
+    : (opt.args.count > 2 ? opt.args[2] : nil)
   guard let e = axFind(opt.args[1], role: wantRole, within: axRegion()) else {
     die(5, "no AX element \"\(opt.args[1])\"")
   }

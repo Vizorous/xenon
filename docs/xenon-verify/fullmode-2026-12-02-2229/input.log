@@ -1,0 +1,44 @@
+2026-12-02T22:28:30-0500	real	launch	profiles --user-data-dir=/tmp/xenon-fullmode.VLusxu/prof-profiles --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:28:31.255-05:00	real	activate	pid 15833	pid=15833
+2026-12-02T22:28:33.014-05:00	real	key	cmd+,	pid=15833
+2026-12-02T22:28:33.357-05:00	real	click	2370,421 left	pid=15833
+2026-12-02T22:28:33.789-05:00	real	click	2083,791 left	pid=15833
+2026-12-02T22:28:34.334-05:00	real	type	Temp	pid=15833
+2026-12-02T22:28:35.048-05:00	real	key	return	pid=15833
+2026-12-02T22:28:43-0500	real	launch	links --user-data-dir=/tmp/xenon-fullmode.VLusxu/prof-links --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:28:44.066-05:00	real	activate	pid 15958	pid=15958
+2026-12-02T22:28:45.837-05:00	real	key	ctrl+cmd+n	pid=15958
+2026-12-02T22:28:46.251-05:00	real	type	Work	pid=15958
+2026-12-02T22:28:46.964-05:00	real	key	return	pid=15958
+2026-12-02T22:28:48.197-05:00	real	key	ctrl+1	pid=15958
+2026-12-02T22:28:48.411-05:00	real	key	cmd+,	pid=15958
+2026-12-02T22:28:48.755-05:00	real	click	2426,421 left	pid=15958
+2026-12-02T22:28:49.411-05:00	real	click	2120,592 left	pid=15958
+2026-12-02T22:28:50.005-05:00	real	click	2687,756 left	pid=15958
+2026-12-02T22:28:50.650-05:00	real	type	fm-route	pid=15958
+2026-12-02T22:28:51.805-05:00	real	key	return	pid=15958
+2026-12-02T22:28:52.093-05:00	real	click	2433,813 left	pid=15958
+2026-12-02T22:28:52-0500	real	launch	media --user-data-dir=/tmp/xenon-fullmode.VLusxu/prof-media --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940 --autoplay-policy=no-user-gesture-required	pid=0
+2026-12-02T22:28:53.791-05:00	real	activate	pid 16045	pid=16045
+2026-12-02T22:28:55.559-05:00	real	key	cmd+l	pid=16045
+2026-12-02T22:28:55.769-05:00	real	type	http://127.0.0.1:8797/xn-audio.html	pid=16045
+2026-12-02T22:29:00.682-05:00	real	key	return	pid=16045
+2026-12-02T22:29:01.776-05:00	real	click	1727,268 left	pid=16045
+2026-12-02T22:29:02-0500	real	launch	fade --user-data-dir=/tmp/xenon-fullmode.VLusxu/prof-fade --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:29:03.890-05:00	real	activate	pid 16155	pid=16155
+2026-12-02T22:29:05.657-05:00	real	key	ctrl+cmd+n	pid=16155
+2026-12-02T22:29:06.060-05:00	real	type	Plain	pid=16155
+2026-12-02T22:29:06.887-05:00	real	key	return	pid=16155
+2026-12-02T22:29:08.174-05:00	real	click	1547,968 left	pid=16155
+2026-12-02T22:29:09.096-05:00	real	click	1618,795 left	pid=16155
+2026-12-02T22:29:09.408-05:00	real	key	escape	pid=16155
+2026-12-02T22:29:10.140-05:00	real	key	ctrl+1	pid=16155
+2026-12-02T22:29:11.432-05:00	real	click	1547,968 left	pid=16155
+2026-12-02T22:29:11.894-05:00	real	click	1826,795 left	pid=16155
+2026-12-02T22:29:12.384-05:00	real	key	escape	pid=16155
+2026-12-02T22:29:14.093-05:00	real	key	ctrl+2	pid=16155
+2026-12-02T22:29:15-0500	real	launch	appearance --user-data-dir=/tmp/xenon-fullmode.VLusxu/prof-appearance --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:29:16.599-05:00	real	activate	pid 16252	pid=16252
+2026-12-02T22:29:18.373-05:00	real	key	cmd+,	pid=16252
+2026-12-02T22:29:18.707-05:00	real	click	2304,421 left	pid=16252
+2026-12-02T22:29:19.442-05:00	real	click	2397,534 left	pid=16252

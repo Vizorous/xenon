@@ -1,0 +1,26 @@
+2026-12-02T22:32:16-0500	real	launch	profiles --user-data-dir=/tmp/xenon-fullmode.EAqqfc/prof-profiles --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:32:17.728-05:00	real	activate	pid 16737	pid=16737
+2026-12-02T22:32:19.495-05:00	real	key	cmd+,	pid=16737
+2026-12-02T22:32:19.808-05:00	real	click	2370,421 left	pid=16737
+2026-12-02T22:32:20.235-05:00	real	click	2083,791 left	pid=16737
+2026-12-02T22:32:21.133-05:00	real	type	Temp	pid=16737
+2026-12-02T22:32:21.828-05:00	real	key	return	pid=16737
+2026-12-02T22:32:22.387-05:00	real	click	1581,180 left	pid=16737
+2026-12-02T22:32:23.233-05:00	real	click	2111,791 left	pid=16737
+2026-12-02T22:32:25-0500	real	launch	media --user-data-dir=/tmp/xenon-fullmode.EAqqfc/prof-media --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940 --autoplay-policy=no-user-gesture-required	pid=0
+2026-12-02T22:32:26.304-05:00	real	activate	pid 16824	pid=16824
+2026-12-02T22:32:28.075-05:00	real	key	cmd+l	pid=16824
+2026-12-02T22:32:28.296-05:00	real	type	http://127.0.0.1:8797/xn-audio.html	pid=16824
+2026-12-02T22:32:33.241-05:00	real	key	return	pid=16824
+2026-12-02T22:32:34.322-05:00	real	click	1727,268 left	pid=16824
+2026-12-02T22:32:35.170-05:00	real	ax-action	^playing Pause Media	pid=16824
+2026-12-02T22:32:35-0500	real	launch	appearance --user-data-dir=/tmp/xenon-fullmode.EAqqfc/prof-appearance --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:32:36.310-05:00	real	activate	pid 16938	pid=16938
+2026-12-02T22:32:38.083-05:00	real	key	cmd+,	pid=16938
+2026-12-02T22:32:38.424-05:00	real	click	2304,421 left	pid=16938
+2026-12-02T22:32:39.142-05:00	real	click	2662,493 left	pid=16938
+2026-12-02T22:32:39.679-05:00	real	click	2650,541 left	pid=16938
+2026-12-02T22:32:41.212-05:00	real	click	2662,493 left	pid=16938
+2026-12-02T22:32:41.588-05:00	real	click	2650,469 left	pid=16938
+2026-12-02T22:32:43.048-05:00	real	key	cmd+w	pid=16938
+2026-12-02T22:32:43.249-05:00	real	key	cmd+q	pid=16938

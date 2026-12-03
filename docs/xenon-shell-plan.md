@@ -1,6 +1,6 @@
 # Xenon shell
 
-Status: approved by the owner 2026-12-01; implemented through step 6 (quiet and standalone suites pass; full mode and the owner check pending, they need the owner). Replaces the per-member UI wiring of phase F.
+Status: approved by the owner 2026-12-01; implemented through step 6 (quiet, standalone and full-mode suites pass, 26/26 scenarios; only the owner check is pending, it needs the owner). Replaces the per-member UI wiring of phase F.
 
 ## Design
 

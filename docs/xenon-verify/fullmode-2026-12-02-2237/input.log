@@ -1,0 +1,13 @@
+2026-12-02T22:37:26-0500	real	launch	fade --user-data-dir=/tmp/xenon-fullmode.iHv9Nl/prof-fade --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:37:27.771-05:00	real	activate	pid 19066	pid=19066
+2026-12-02T22:37:29.541-05:00	real	key	ctrl+cmd+n	pid=19066
+2026-12-02T22:37:29.941-05:00	real	type	Plain	pid=19066
+2026-12-02T22:37:30.747-05:00	real	key	return	pid=19066
+2026-12-02T22:37:32.048-05:00	real	click	1547,968 left	pid=19066
+2026-12-02T22:37:32.774-05:00	real	click	1618,795 left	pid=19066
+2026-12-02T22:37:33.078-05:00	real	key	escape	pid=19066
+2026-12-02T22:37:33.813-05:00	real	key	ctrl+1	pid=19066
+2026-12-02T22:37:35.110-05:00	real	click	1547,968 left	pid=19066
+2026-12-02T22:37:35.666-05:00	real	click	1826,795 left	pid=19066
+2026-12-02T22:37:37.228-05:00	real	key	escape	pid=19066
+2026-12-02T22:37:41.102-05:00	real	key	ctrl+2	pid=19066

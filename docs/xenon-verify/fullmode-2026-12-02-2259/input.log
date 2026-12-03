@@ -1,0 +1,83 @@
+2026-12-02T22:58:12-0500	real	launch	tabs --user-data-dir=/tmp/xenon-fullmode.a4C3wZ/prof-tabs --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:58:13.037-05:00	real	activate	pid 24348	pid=24348
+2026-12-02T22:58:15.293-05:00	real	key	cmd+t	pid=24348
+2026-12-02T22:58:16.405-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=1	pid=24348
+2026-12-02T22:58:22.111-05:00	real	key	return	pid=24348
+2026-12-02T22:58:22.894-05:00	real	key	cmd+t	pid=24348
+2026-12-02T22:58:24.059-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=2	pid=24348
+2026-12-02T22:58:29.795-05:00	real	key	return	pid=24348
+2026-12-02T22:58:30.576-05:00	real	key	cmd+t	pid=24348
+2026-12-02T22:58:31.730-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=3	pid=24348
+2026-12-02T22:58:37.440-05:00	real	key	return	pid=24348
+2026-12-02T22:58:38.210-05:00	real	key	cmd+t	pid=24348
+2026-12-02T22:58:39.388-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=4	pid=24348
+2026-12-02T22:58:45.087-05:00	real	key	return	pid=24348
+2026-12-02T22:58:45.854-05:00	real	key	cmd+t	pid=24348
+2026-12-02T22:58:46.998-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=5	pid=24348
+2026-12-02T22:58:52.732-05:00	real	key	return	pid=24348
+2026-12-02T22:58:53.154-05:00	real	key	cmd+q	pid=24348
+2026-12-02T22:58:53-0500	real	launch	profiles --user-data-dir=/tmp/xenon-fullmode.a4C3wZ/prof-profiles --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:58:54.345-05:00	real	activate	pid 24540	pid=24540
+2026-12-02T22:58:56.118-05:00	real	key	cmd+,	pid=24540
+2026-12-02T22:58:56.483-05:00	real	click	2370,421 left	pid=24540
+2026-12-02T22:58:57.098-05:00	real	click	2083,791 left	pid=24540
+2026-12-02T22:58:57.991-05:00	real	type	Temp	pid=24540
+2026-12-02T22:58:58.699-05:00	real	key	return	pid=24540
+2026-12-02T22:58:59.259-05:00	real	click	2111,791 left	pid=24540
+2026-12-02T22:59:00.671-05:00	real	click	2456,731 left	pid=24540
+2026-12-02T22:59:01.770-05:00	real	key	cmd+q	pid=24540
+2026-12-02T22:59:02-0500	real	launch	links --user-data-dir=/tmp/xenon-fullmode.a4C3wZ/prof-links --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:59:02.878-05:00	real	activate	pid 24629	pid=24629
+2026-12-02T22:59:04.648-05:00	real	key	ctrl+cmd+n	pid=24629
+2026-12-02T22:59:05.050-05:00	real	type	Work	pid=24629
+2026-12-02T22:59:05.765-05:00	real	key	return	pid=24629
+2026-12-02T22:59:06.985-05:00	real	key	ctrl+1	pid=24629
+2026-12-02T22:59:07.205-05:00	real	key	cmd+,	pid=24629
+2026-12-02T22:59:07.581-05:00	real	click	2426,421 left	pid=24629
+2026-12-02T22:59:09.227-05:00	real	click	2687,756 left	pid=24629
+2026-12-02T22:59:09.806-05:00	real	type	fm-route	pid=24629
+2026-12-02T22:59:10.933-05:00	real	key	return	pid=24629
+2026-12-02T22:59:11.218-05:00	real	click	2433,813 left	pid=24629
+2026-12-02T22:59:11.687-05:00	real	click	2421,837 left	pid=24629
+2026-12-02T22:59:13.122-05:00	real	click	2633,813 left	pid=24629
+2026-12-02T22:59:13.970-05:00	real	key	cmd+w	pid=24629
+2026-12-02T22:59:14.204-05:00	real	key	cmd+l	pid=24629
+2026-12-02T22:59:14.427-05:00	real	type	http://127.0.0.1:8797/fm-links.html	pid=24629
+2026-12-02T22:59:19.376-05:00	real	key	return	pid=24629
+2026-12-02T22:59:19.687-05:00	real	click	2517,200 left	pid=24629
+2026-12-02T22:59:20.448-05:00	real	click	2582,131 left	pid=24629
+2026-12-02T22:59:22.767-05:00	real	key	cmd+q	pid=24629
+2026-12-02T22:59:23-0500	real	launch	media --user-data-dir=/tmp/xenon-fullmode.a4C3wZ/prof-media --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940 --autoplay-policy=no-user-gesture-required	pid=0
+2026-12-02T22:59:24.596-05:00	real	activate	pid 24757	pid=24757
+2026-12-02T22:59:26.363-05:00	real	key	cmd+l	pid=24757
+2026-12-02T22:59:26.586-05:00	real	type	http://127.0.0.1:8797/xn-audio.html	pid=24757
+2026-12-02T22:59:31.515-05:00	real	key	return	pid=24757
+2026-12-02T22:59:32.598-05:00	real	ax-action	^playing Pause Media	pid=24757
+2026-12-02T22:59:32.709-05:00	real	ax-action	^playing Play Media	pid=24757
+2026-12-02T22:59:33.130-05:00	real	click	1727,268 left	pid=24757
+2026-12-02T22:59:34.058-05:00	real	key	cmd+q	pid=24757
+2026-12-02T22:59:34-0500	real	launch	fade --user-data-dir=/tmp/xenon-fullmode.a4C3wZ/prof-fade --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:59:35.234-05:00	real	activate	pid 24894	pid=24894
+2026-12-02T22:59:37.004-05:00	real	key	ctrl+cmd+n	pid=24894
+2026-12-02T22:59:37.406-05:00	real	type	Plain	pid=24894
+2026-12-02T22:59:38.229-05:00	real	key	return	pid=24894
+2026-12-02T22:59:39.542-05:00	real	click	1547,968 left	pid=24894
+2026-12-02T22:59:40.493-05:00	real	click	1618,795 left	pid=24894
+2026-12-02T22:59:40.805-05:00	real	key	escape	pid=24894
+2026-12-02T22:59:41.530-05:00	real	key	ctrl+1	pid=24894
+2026-12-02T22:59:42.810-05:00	real	click	1547,968 left	pid=24894
+2026-12-02T22:59:43.280-05:00	real	click	1842,725 left	pid=24894
+2026-12-02T22:59:44.328-05:00	real	click	1826,795 left	pid=24894
+2026-12-02T22:59:45.651-05:00	real	key	escape	pid=24894
+2026-12-02T22:59:47.522-05:00	real	key	ctrl+2	pid=24894
+2026-12-02T22:59:49.134-05:00	real	key	cmd+q	pid=24894
+2026-12-02T22:59:49-0500	real	launch	appearance --user-data-dir=/tmp/xenon-fullmode.a4C3wZ/prof-appearance --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:59:50.322-05:00	real	activate	pid 25012	pid=25012
+2026-12-02T22:59:52.087-05:00	real	key	cmd+,	pid=25012
+2026-12-02T22:59:52.422-05:00	real	click	2304,421 left	pid=25012
+2026-12-02T22:59:53.143-05:00	real	click	2662,493 left	pid=25012
+2026-12-02T22:59:53.704-05:00	real	click	2650,541 left	pid=25012
+2026-12-02T22:59:55.242-05:00	real	click	2662,493 left	pid=25012
+2026-12-02T22:59:55.633-05:00	real	click	2650,469 left	pid=25012
+2026-12-02T22:59:57.089-05:00	real	key	cmd+w	pid=25012
+2026-12-02T22:59:57.297-05:00	real	key	cmd+q	pid=25012

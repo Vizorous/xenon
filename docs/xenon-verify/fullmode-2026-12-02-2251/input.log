@@ -1,0 +1,19 @@
+2026-12-02T22:50:50-0500	real	launch	links --user-data-dir=/tmp/xenon-fullmode.GScZZA/prof-links --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:50:54.160-05:00	real	activate	pid 21414	pid=21414
+2026-12-02T22:50:55.929-05:00	real	key	ctrl+cmd+n	pid=21414
+2026-12-02T22:50:56.351-05:00	real	type	Work	pid=21414
+2026-12-02T22:50:57.060-05:00	real	key	return	pid=21414
+2026-12-02T22:50:58.279-05:00	real	key	ctrl+1	pid=21414
+2026-12-02T22:50:58.501-05:00	real	key	cmd+,	pid=21414
+2026-12-02T22:50:58.848-05:00	real	click	2426,421 left	pid=21414
+2026-12-02T22:51:00.446-05:00	real	click	2687,756 left	pid=21414
+2026-12-02T22:51:01.044-05:00	real	type	fm-route	pid=21414
+2026-12-02T22:51:02.195-05:00	real	key	return	pid=21414
+2026-12-02T22:51:02.484-05:00	real	click	2433,813 left	pid=21414
+2026-12-02T22:51:02.967-05:00	real	click	2421,837 left	pid=21414
+2026-12-02T22:51:03.350-05:00	real	click	2633,813 left	pid=21414
+2026-12-02T22:51:03.690-05:00	real	key	cmd+w	pid=21414
+2026-12-02T22:51:03.909-05:00	real	key	cmd+l	pid=21414
+2026-12-02T22:51:04.139-05:00	real	type	http://127.0.0.1:8797/fm-links.html	pid=21414
+2026-12-02T22:51:09.092-05:00	real	key	return	pid=21414
+2026-12-02T22:51:09.401-05:00	real	click	2517,200 left	pid=21414

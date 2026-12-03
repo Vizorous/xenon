@@ -1,0 +1,7 @@
+2026-12-02T22:34:38-0500	real	launch	media --user-data-dir=/tmp/xenon-fullmode.ql77gj/prof-media --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940 --autoplay-policy=no-user-gesture-required	pid=0
+2026-12-02T22:34:39.732-05:00	real	activate	pid 17880	pid=17880
+2026-12-02T22:34:41.505-05:00	real	key	cmd+l	pid=17880
+2026-12-02T22:34:41.725-05:00	real	type	http://127.0.0.1:8797/xn-audio.html	pid=17880
+2026-12-02T22:34:46.622-05:00	real	key	return	pid=17880
+2026-12-02T22:34:47.737-05:00	real	click	1727,268 left	pid=17880
+2026-12-02T22:34:48.534-05:00	real	ax-action	^playing Pause Media	pid=17880

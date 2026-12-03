@@ -1,0 +1,21 @@
+2026-12-02T22:57:40-0500	real	launch	links --user-data-dir=/tmp/xenon-fullmode.H4g3cD/prof-links --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:57:43.387-05:00	real	activate	pid 24087	pid=24087
+2026-12-02T22:57:45.156-05:00	real	key	ctrl+cmd+n	pid=24087
+2026-12-02T22:57:45.572-05:00	real	type	Work	pid=24087
+2026-12-02T22:57:46.278-05:00	real	key	return	pid=24087
+2026-12-02T22:57:47.504-05:00	real	key	ctrl+1	pid=24087
+2026-12-02T22:57:47.718-05:00	real	key	cmd+,	pid=24087
+2026-12-02T22:57:48.066-05:00	real	click	2426,421 left	pid=24087
+2026-12-02T22:57:49.637-05:00	real	click	2687,756 left	pid=24087
+2026-12-02T22:57:50.240-05:00	real	type	fm-route	pid=24087
+2026-12-02T22:57:51.398-05:00	real	key	return	pid=24087
+2026-12-02T22:57:51.687-05:00	real	click	2433,813 left	pid=24087
+2026-12-02T22:57:52.150-05:00	real	click	2421,837 left	pid=24087
+2026-12-02T22:57:53.582-05:00	real	click	2633,813 left	pid=24087
+2026-12-02T22:57:54.515-05:00	real	key	cmd+w	pid=24087
+2026-12-02T22:57:54.726-05:00	real	key	cmd+l	pid=24087
+2026-12-02T22:57:54.949-05:00	real	type	http://127.0.0.1:8797/fm-links.html	pid=24087
+2026-12-02T22:57:59.928-05:00	real	key	return	pid=24087
+2026-12-02T22:58:00.223-05:00	real	click	2517,200 left	pid=24087
+2026-12-02T22:58:01.657-05:00	real	click	2582,131 left	pid=24087
+2026-12-02T22:58:03.987-05:00	real	key	cmd+q	pid=24087

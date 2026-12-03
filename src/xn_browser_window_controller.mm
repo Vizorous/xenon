@@ -2851,6 +2851,7 @@ static NSRect ScreenRectOf(NSView* view) {
   _pfPopup = popup;
   _pfTab = _model.store.activeTab;
   _pfTabURL = _pfTab.url;
+  NSString* suggestedURL = [suggestion.url copy];
   NSView* root = _root;
   [root addSubview:popup positioned:NSWindowAbove relativeTo:_sidebar];
   _pfTop = [popup.topAnchor constraintEqualToAnchor:root.topAnchor constant:48];
@@ -2882,7 +2883,12 @@ static NSRect ScreenRectOf(NSView* view) {
                   return;
                 }
                 XNTab* now = s->_model.store.activeTab;
-                if (now != s->_pfTab || (now.url != s->_pfTabURL && ![now.url isEqualToString:s->_pfTabURL])) {
+                // The popup is shown when the navigation commits, which can be
+                // before the model's tab shows that URL: arriving at the URL
+                // the suggestion is for is not leaving the page.
+                if (now != s->_pfTab ||
+                    (now.url != s->_pfTabURL && ![now.url isEqualToString:s->_pfTabURL] &&
+                     ![now.url isEqualToString:suggestedURL])) {
                   [s->_pfPopup dismiss];
                 }
               }];

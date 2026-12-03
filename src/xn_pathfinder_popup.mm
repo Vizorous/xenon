@@ -59,6 +59,10 @@ static NSInteger gReduceOverride = -1;
   return self;
 }
 
+// A labelled group, so VoiceOver (and UI automation) finds the suggestion; its
+// buttons stay its children.
+- (BOOL)isAccessibilityElement { return YES; }
+
 - (XNPathfinderSuggestion*)suggestion { return _suggestion; }
 - (XNGlassView*)glass { return _glass; }
 - (NSTextField*)titleLabel { return _title; }

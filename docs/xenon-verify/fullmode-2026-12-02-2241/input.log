@@ -1,0 +1,11 @@
+2026-12-02T22:41:45-0500	real	launch	links --user-data-dir=/tmp/xenon-fullmode.Y1HCOI/prof-links --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:41:46.492-05:00	real	activate	pid 20314	pid=20314
+2026-12-02T22:41:48.269-05:00	real	key	ctrl+cmd+n	pid=20314
+2026-12-02T22:41:48.704-05:00	real	type	Work	pid=20314
+2026-12-02T22:41:49.417-05:00	real	key	return	pid=20314
+2026-12-02T22:41:50.650-05:00	real	key	ctrl+1	pid=20314
+2026-12-02T22:41:50.870-05:00	real	key	cmd+,	pid=20314
+2026-12-02T22:41:51.210-05:00	real	click	2426,421 left	pid=20314
+2026-12-02T22:41:52.035-05:00	real	click	2687,806 left	pid=20314
+2026-12-02T22:41:52.579-05:00	real	type	fm-route	pid=20314
+2026-12-02T22:41:53.732-05:00	real	key	return	pid=20314

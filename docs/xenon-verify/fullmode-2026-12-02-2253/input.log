@@ -1,0 +1,19 @@
+2026-12-02T22:52:42-0500	real	launch	links --user-data-dir=/tmp/xenon-fullmode.QKr0TS/prof-links --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-02T22:52:48.699-05:00	real	activate	pid 22165	pid=22165
+2026-12-02T22:52:50.472-05:00	real	key	ctrl+cmd+n	pid=22165
+2026-12-02T22:52:50.895-05:00	real	type	Work	pid=22165
+2026-12-02T22:52:51.602-05:00	real	key	return	pid=22165
+2026-12-02T22:52:52.816-05:00	real	key	ctrl+1	pid=22165
+2026-12-02T22:52:53.044-05:00	real	key	cmd+,	pid=22165
+2026-12-02T22:52:53.417-05:00	real	click	2426,421 left	pid=22165
+2026-12-02T22:52:55.023-05:00	real	click	2687,756 left	pid=22165
+2026-12-02T22:52:55.625-05:00	real	type	fm-route	pid=22165
+2026-12-02T22:52:56.779-05:00	real	key	return	pid=22165
+2026-12-02T22:52:57.069-05:00	real	click	2433,813 left	pid=22165
+2026-12-02T22:52:57.525-05:00	real	click	2421,837 left	pid=22165
+2026-12-02T22:52:58.953-05:00	real	click	2633,813 left	pid=22165
+2026-12-02T22:52:59.870-05:00	real	key	cmd+w	pid=22165
+2026-12-02T22:53:00.069-05:00	real	key	cmd+l	pid=22165
+2026-12-02T22:53:00.273-05:00	real	type	http://127.0.0.1:8797/fm-links.html	pid=22165
+2026-12-02T22:53:05.244-05:00	real	key	return	pid=22165
+2026-12-02T22:53:05.528-05:00	real	click	2517,200 left	pid=22165
