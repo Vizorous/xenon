@@ -1,0 +1,61 @@
+--- a/device/bluetooth/bluetooth_adapter_mac.mm
++++ b/device/bluetooth/bluetooth_adapter_mac.mm
+@@ -24,10 +24,12 @@
+ #include "base/mac/scoped_ioobject.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/memory/ref_counted_delete_on_sequence.h"
++#include "base/no_destructor.h"
+ #include "base/notimplemented.h"
+ #include "base/numerics/safe_conversions.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/sys_string_conversions.h"
++#include "base/synchronization/lock.h"
+ #import "base/task/single_thread_task_runner.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/task/task_traits.h"
+@@ -57,8 +59,27 @@
+ 
+ namespace device {
+ class BluetoothDevicesConnectListenerBridge;
++
++namespace {
++
++// +[IOBluetoothDevice pairedDevices] is not safe to call from two threads at
++// once: when both create the same device, the loser is released inside
++// IOBluetooth's own lock and deadlocks on it, freezing the browser (seen on
++// macOS 27 when a passkey request starts the permission check on a worker
++// while the main thread polls the adapter). Every call goes through this lock.
++base::Lock& PairedDevicesLock() {
++  static base::NoDestructor<base::Lock> lock;
++  return *lock;
+ }
+ 
++NSArray* PairedDevices() {
++  base::AutoLock auto_lock(PairedDevicesLock());
++  return [IOBluetoothDevice pairedDevices];
++}
++
++}  // namespace
++}  // namespace device
++
+ @interface BluetoothDevicesConnectListener : NSObject {
+  @private
+   // Weak reference back to the C++ Bridge. This raw_ptr is safe to access
+@@ -415,7 +436,7 @@
+   // system permission is undetermined.
+   base::ThreadPool::PostTask(
+       FROM_HERE, {base::TaskPriority::BEST_EFFORT, base::MayBlock()},
+-      base::BindOnce([] { [IOBluetoothDevice pairedDevices]; }));
++      base::BindOnce([] { PairedDevices(); }));
+ }
+ 
+ void BluetoothAdapterMac::LazyInitialize() {
+@@ -603,7 +624,7 @@
+ 
+ void BluetoothAdapterMac::AddPairedDevices() {
+   uint32_t count = 0;
+-  for (IOBluetoothDevice* device in [IOBluetoothDevice pairedDevices]) {
++  for (IOBluetoothDevice* device in PairedDevices()) {
+     // pairedDevices sometimes includes unknown devices that are not paired.
+     // Radar issue with id 2282763004 has been filed about it.
+     if ([device isPaired]) {
