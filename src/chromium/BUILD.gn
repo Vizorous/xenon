@@ -70,6 +70,7 @@ source_set("chromium") {
     "xn_test_hooks.h",  # Xenon phase T
     "xn_test_hooks.mm",  # Xenon phase T
     "xn_selftest_gaps.inc",
+    "xn_selftest_compat.inc",
     "xn_shared_window.h",
     "xn_shared_window.mm",
     "xn_space_registry.h",

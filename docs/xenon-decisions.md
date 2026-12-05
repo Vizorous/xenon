@@ -957,3 +957,36 @@ The DEV limits were targets from an older baseline (BENCHMARKS.md: 345 MB browse
 - Harness lessons: the video overlay covers the display (use `XN_FULLMODE_VIDEO=0`); a stale `/tmp/xenon-fullmode.lock` needs `rmdir`; a Pathfinder rule only suggests a route when "Always route" is ticked or the page failed to open; a background pattern is only stored when the Space has a colour point; `fail()` now saves an AX dump (`ax-dump`, `~part` label match, `XN_AX_ROLE`, `click_role` added to the driver).
 - Standalone `--uitest` must run with `XN_TEST_SCREEN="Testing Display"` (plus the watchdog): without it the screen guard parks windows at -20000 and the settings-pane geometry checks fail and the run stalls. With it: 1941 checks, 0 failures. Quiet Helium `pathfinder` (32) and `settings` (92) phases: 0 failures.
 - Still the owner's: hide the sidebar with the header button, swipe between Spaces, confirm it stays hidden.
+
+## Passkeys, icon picker, thumbnails, Helium-compat phase (2026-12-05)
+
+- **Passkey freeze = IOBluetooth deadlock.** A WebAuthn request made the
+  browser ask IOBluetooth for `pairedDevices` on a thread that deadlocks.
+  `patches/xenon/xenon-bluetooth-deadlock.patch` removes that call. A WebAuthn
+  request now leaves the browser responsive (`helium-compat` check). The full
+  passkey UI flow (security key / hybrid / phone) is not proven by a test;
+  Touch ID / iCloud-keychain passkeys cannot work with ad-hoc signing (no
+  keychain-access-group entitlement).
+- **Space icon picker.** The icon of a Space / Profile is a string: an emoji, or
+  `"sf:<symbol.name>"` for an SF Symbol (no schema change; the registry stores
+  the string as is). `xn_space_icon.*` has the helpers (`XNSetIconLabel`,
+  `XNSetMenuItemIcon`, `XNNormalizeIcon`) and the catalog (1925 emoji the OS can
+  draw, ~4.7k symbols, recents in `XenonRecentIcons`); `xn_icon_picker.*` is the
+  360x400 popover view (search, Emoji | Symbols, categories, grid, skin tones on
+  right-click). `XNEmojiPickerButton` hosts it, with its old API kept. Every
+  place that shows a Space icon renders through the helpers.
+  Not done: the macOS system palette (Ctrl-Cmd-Space) is not wired to a button.
+- **Pattern thumbnails** are rendered at 3x zoom-out and downsampled (sharp,
+  not zoomed in); test `ThumbnailHasDetail`.
+- **macOS 27 and NSAlert capture.** `CGWindowListCreateImage` returns NULL for
+  any parked `NSAlertPanel`; `TestVisualVerify` notes it and falls back to
+  `RenderView` rather than failing.
+- **`helium-compat` quiet phase** (`chromium/xn_selftest_compat.inc`, 26
+  checks): history is recorded and `IDC_SHOW_HISTORY` opens a tab with a sidebar
+  row; docked DevTools sits inside the window and clear of the sidebar;
+  beforeunload on tab close (native "Leave site?" alert: Cancel keeps the tab,
+  Leave closes it); split view (`IDC_NEW_SPLIT_TAB`); a WebAuthn request does
+  not hang the browser. Run: `run_selftests.sh helium-compat`. (The name
+  `compat` is not used: it falls through to the whole legacy suite.) Not
+  covered: password save / fill, autofill popup, file upload, clipboard, page
+  context menu.

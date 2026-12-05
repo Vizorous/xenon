@@ -88,7 +88,7 @@ PHASES=("$@")
   shell-1 shell-2 shell-migrate \
   tabs-extra spaces-extra nav pagefeat downloads window-extra settings-persist-1 settings-persist-2 perf
   datasafety-kill-1 datasafety-kill-2 datasafety-corrupt datasafety-purge-1 datasafety-purge-2 \
-  gaps gaps-corrupt)
+  gaps gaps-corrupt helium-compat)
 # Opt-in only (named on the command line): soak (XN_SOAK_MIN, default 30 min),
 # tabs-crash (real chrome://crash), bench, onscreen, ubo, fullscreen.
 REPO="${REPO:-$(cd "$SRC/../.." && pwd)}"
@@ -124,7 +124,7 @@ for ph in "${PHASES[@]}"; do
     archive) run archive --archive-after=5 ;;
     # Phase T (chromium/xn_selftest_day.inc).
     nav) run nav --xenon-selftest-page-base=$BASE ${TLS:+--xenon-selftest-https-base=https://127.0.0.1:$HTTPS_PORT/} ;;
-    gaps|gaps-corrupt|tabs-extra|tabs-crash|spaces-extra|pagefeat|downloads|window-extra|datasafety-purge-1|datasafety-purge-2)
+    gaps|gaps-corrupt|helium-compat|tabs-extra|tabs-crash|spaces-extra|pagefeat|downloads|window-extra|datasafety-purge-1|datasafety-purge-2)
       run $ph --xenon-selftest-page-base=$BASE ;;
     settings-persist-1|settings-persist-2|datasafety-kill-1|datasafety-kill-2|datasafety-corrupt)
       run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE ;;

@@ -148,6 +148,10 @@
 #include "ui/base/page_transition_types.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_day.h"  // Xenon phase T
+#include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/history/history_service_factory.h"
+#include "components/history/core/browser/history_service.h"
+#include "base/task/cancelable_task_tracker.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_test_hooks.h"  // Xenon phase T
 
 // Private routing of the attached controller (its local event monitor);
@@ -536,6 +540,8 @@ BOOL g_saw_loading = NO;
 // naming its class, frame, state and the step (last Note) it appeared under.
 NSString* g_last_note = @"start";
 NSMutableSet<NSValue*>* g_stray_seen = nil;
+// helium-compat: Chromium's native "Leave site?" alert is expected.
+bool g_expect_leave_alert = false;
 
 NSScreen* SelfTestScreen() {
   std::string name = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
@@ -570,6 +576,10 @@ void ScanStrayWindows() {
         continue;
       }
       [g_stray_seen addObject:key];
+      if (g_expect_leave_alert && [w.delegate isKindOfClass:NSAlert.class] &&
+          [((NSAlert*)w.delegate).messageText hasPrefix:@"Leave"]) {
+        continue;
+      }
       if ([w.delegate isKindOfClass:NSAlert.class] &&
           [((NSAlert*)w.delegate).messageText containsString:@"unexpectedly quit while reopening"]) {
         // AppKit's restoration prompt (see DisableActivation): decline it.
@@ -8832,6 +8842,7 @@ void RunText();
 
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_day.inc"  // Xenon phase T
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_gaps.inc"  // Xenon phase G
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_compat.inc"  // Helium compat
 
 void RunScenario() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
@@ -8914,6 +8925,8 @@ void RunScenario() {
     RunSpacesMigrate(false);
   } else if (g_scenario == "spaces-migrate-2") {
     RunSpacesMigrate(true);
+  } else if (g_scenario == "helium-compat") {
+    RunCompat();
   } else if (g_scenario == "fullscreen") {
     Env e;
     if (MakeEnv(&e)) {
@@ -11952,7 +11965,7 @@ void MaybeStartSelfTest() {
       out == "shared" || out == "shared-close" || out == "shared-fs" ||
       out == "shared-frames" || out == "shared-pointer" || out == "shared-slide" ||
       out == "shell-1" ||
-      out == "shell-2" || out == "shell-migrate" || out == "text" || out == "gaps" || out == "gaps-corrupt" || IsDayScenario(out)) {
+      out == "shell-2" || out == "shell-migrate" || out == "text" || out == "gaps" || out == "gaps-corrupt" || out == "helium-compat" || IsDayScenario(out)) {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();
