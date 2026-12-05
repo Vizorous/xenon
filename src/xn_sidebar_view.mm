@@ -13,6 +13,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_icon.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 const CGFloat kXNSidebarWidth = 248;
@@ -1119,8 +1120,9 @@ static BOOL XNHasFocusRing(NSView* host) {
   if ((self = [super initWithFrame:NSZeroRect])) {
     self.toolTip = space.name;
     self.pressEffect = YES;
-    _emoji = XNLabel(space.emoji, [NSFont systemFontOfSize:kEmojiPointSize],
+    _emoji = XNLabel(@"", [NSFont systemFontOfSize:kEmojiPointSize],
                      XNTheme.primaryText);
+    XNSetIconLabel(_emoji, space.emoji);
     [self addSubview:_emoji];
     self.pressScaleView = _emoji;
     _dot = [[XNBoxView alloc] init];
@@ -1759,7 +1761,7 @@ static BOOL XNHasFocusRing(NSView* host) {
 }
 
 - (void)configureForSpace:(XNSpace*)space {
-  SetTextIfChanged(_emojiLabel, space.emoji);
+  XNSetIconLabel(_emojiLabel, space.emoji);
   SetTextIfChanged(_nameLabel, space.name);
   _nameLabel.textColor = [XNTheme textWithAlpha:0.58];
   [_chevronView setExpanded:!space.pinnedCollapsed animated:NO];
@@ -5444,10 +5446,10 @@ struct XNDropGap {
   NSArray<XNSpace*>* spaces = _model.spaceList.spaces;
   for (NSUInteger i = 0; i < spaces.count; ++i) {
     NSMenuItem* item = [[NSMenuItem alloc]
-        initWithTitle:[NSString stringWithFormat:@"%@  %@", spaces[i].emoji,
-                                                 spaces[i].name]
+        initWithTitle:spaces[i].name
                action:@selector(spaceMenuItemChosen:)
                             keyEquivalent:@""];
+    XNSetMenuItemIcon(item, spaces[i].emoji, spaces[i].name);
     item.target = self;
     item.tag = i;
     item.state = (NSInteger)i == _model.spaceList.currentSpaceIndex

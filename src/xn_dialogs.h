@@ -11,6 +11,7 @@
 #import <AppKit/AppKit.h>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_icon_picker.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -49,18 +50,22 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL focused;
 @end
 
-// Emoji choice button: shows the current emoji; a click opens an NSPopover
-// grid of emoji. There is no free-text entry.
+// Icon choice button: shows the current icon (an emoji or an SF Symbol, see
+// xn_space_icon.h); a click opens an NSPopover with the full emoji and
+// SF Symbol picker (search, categories, skin tones). There is no free-text
+// entry.
 @interface XNEmojiPickerButton : NSButton
+// A short curated set (the picker's suggestions).
 + (NSArray<NSString*>*)emojiChoices;
+// The persisted icon string: an emoji, or "sf:<symbol name>".
 @property(nonatomic, copy) NSString* emoji;
-// Called after the user picks an emoji.
+// Called after the user picks an icon.
 @property(nonatomic, copy, nullable) void (^onChange)(NSString* emoji);
 @property(nonatomic, readonly, nullable) NSPopover* pickerPopover;
-// One button per choice, in |emojiChoices| order (builds the grid lazily).
-@property(nonatomic, readonly) NSArray<NSButton*>* pickerButtons;
+// The popover's content (built on first use).
+@property(nonatomic, readonly) XNIconPickerView* pickerView;
 - (void)showPicker;
-// What a click on a grid button does: set |emoji|, close, notify.
+// What picking does: set |emoji|, close, notify.
 - (void)selectEmoji:(NSString*)emoji;
 @end
 

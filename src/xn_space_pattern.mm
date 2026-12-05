@@ -392,14 +392,20 @@ bool IsLight(NSColor* c) {
 }
 
 + (NSImage*)thumbnailForPattern:(NSString*)patternID size:(NSSize)size {
-  // Rendered once: the generator at a fixed seed over a neutral colour.
+  // Rendered once: the generator at a fixed seed over a neutral colour. The
+  // patterns are designed for window-sized canvases, so render a canvas 3x the
+  // thumbnail (same aspect) at 3x pixels and let the drawing handler
+  // downsample it; rendering at thumbnail size would show a few cells blown
+  // up, and upscaling a small bitmap would be pixelated.
+  constexpr CGFloat kZoomOut = 3;  // Canvas points per thumbnail point.
+  const CGSize canvas = CGSizeMake(size.width * kZoomOut, size.height * kZoomOut);
   CGImageRef generated = [XNSpaceGenerator
       createImageForStyle:patternID
                      seed:0x7A11u
                    points:@[ [NSColor colorWithSRGBRed:0.35 green:0.4 blue:0.55 alpha:1] ]
                      dark:NO
-                     size:size
-                    scale:2];
+                     size:canvas
+                    scale:3];
   id held = (__bridge_transfer id)generated;
   return [NSImage
        imageWithSize:size
@@ -410,9 +416,9 @@ bool IsLight(NSColor* c) {
         CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
         if (held) {
           CGContextSaveGState(ctx);
-          CGContextSetAlpha(ctx, 0.6);
-          CGContextDrawImage(ctx, CGRectMake(0, 0, size.width, size.height),
-                             (__bridge CGImageRef)held);
+          CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+          CGContextSetAlpha(ctx, 0.85);
+          CGContextDrawImage(ctx, rect, (__bridge CGImageRef)held);
           CGContextRestoreGState(ctx);
         }
         return YES;

@@ -8,6 +8,7 @@
 #include <cmath>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_icon.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 const NSTimeInterval kXNPathfinderPopupAnimationDuration = 0.25;
@@ -94,7 +95,8 @@ static NSInteger gReduceOverride = -1;
   _avatar.translatesAutoresizingMaskIntoConstraints = NO;
   _avatar.fillColor = t.color;
   _avatar.capsule = YES;
-  NSTextField* glyph = XNLabel(t.glyph ?: @"", [XNTheme fontOfSize:13 weight:NSFontWeightSemibold], NSColor.whiteColor);
+  NSTextField* glyph = XNLabel(@"", [XNTheme fontOfSize:13 weight:NSFontWeightSemibold], NSColor.whiteColor);
+  XNSetIconLabel(glyph, t.glyph);
   glyph.translatesAutoresizingMaskIntoConstraints = NO;
   [_avatar addSubview:glyph];
   XNActivate(@[

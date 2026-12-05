@@ -10,6 +10,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_icon.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_generator.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
@@ -357,8 +358,7 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
 @implementation XNEmojiPickerButton {
   NSString* _emoji;
   NSPopover* _popover;
-  NSArray<NSButton*>* _gridButtons;
-  NSView* _grid;
+  XNIconPickerView* _pickerView;
 }
 
 + (NSArray<NSString*>*)emojiChoices {
@@ -385,8 +385,8 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
     self.title = @"";
     self.wantsLayer = YES;
     self.focusRingType = NSFocusRingTypeNone;
-    self.toolTip = @"Choose emoji";
-    self.accessibilityLabel = @"Space emoji";
+    self.toolTip = @"Choose icon";
+    self.accessibilityLabel = @"Space icon";
     self.target = self;
     self.action = @selector(showPicker);
     _emoji = @"🚀";
@@ -401,75 +401,45 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
 }
 
 - (void)setEmoji:(NSString*)emoji {
-  if (!emoji.length) {
+  NSString* icon = XNNormalizeIcon(emoji);
+  if (!icon) {
     return;
   }
-  _emoji = [[emoji substringWithRange:[emoji rangeOfComposedCharacterSequenceAtIndex:0]]
-      copy];
+  _emoji = [icon copy];
   [self updateTitle];
 }
 
 - (void)updateTitle {
   NSMutableParagraphStyle* para = [[NSMutableParagraphStyle alloc] init];
   para.alignment = NSTextAlignmentCenter;
-  self.attributedTitle = [[NSAttributedString alloc]
-      initWithString:_emoji
-          attributes:@{
-            NSFontAttributeName : [NSFont systemFontOfSize:18],
-            NSParagraphStyleAttributeName : para,
-          }];
-  self.accessibilityValue = _emoji;
+  NSMutableAttributedString* title = [XNIconAttributedString(
+      _emoji, [NSFont systemFontOfSize:18], NSColor.labelColor) mutableCopy];
+  [title addAttribute:NSParagraphStyleAttributeName
+                value:para
+                range:NSMakeRange(0, title.length)];
+  self.attributedTitle = title;
+  self.accessibilityValue = XNIconIsSymbol(_emoji) ? XNIconSymbolName(_emoji) : _emoji;
 }
 
 - (void)viewDidChangeEffectiveAppearance {
   [super viewDidChangeEffectiveAppearance];
   ApplyFieldChrome(self, _popover.shown);
+  [self updateTitle];
 }
 
 - (NSPopover*)pickerPopover {
   return _popover;
 }
 
-- (void)buildGrid {
-  if (_grid) {
-    return;
+- (XNIconPickerView*)pickerView {
+  if (!_pickerView) {
+    _pickerView = [[XNIconPickerView alloc] initWithFrame:NSZeroRect];
+    __weak XNEmojiPickerButton* weakSelf = self;
+    _pickerView.onPick = ^(NSString* icon) {
+      [weakSelf selectEmoji:icon];
+    };
   }
-  NSArray<NSString*>* choices = [XNEmojiPickerButton emojiChoices];
-  constexpr NSInteger kCols = 8;
-  constexpr CGFloat kCell = 34, kPad = 10;
-  NSInteger rows = ((NSInteger)choices.count + kCols - 1) / kCols;
-  _grid = [[NSView alloc]
-      initWithFrame:NSMakeRect(0, 0, kCols * kCell + 2 * kPad,
-                               rows * kCell + 2 * kPad)];
-  NSMutableArray<NSButton*>* buttons = [NSMutableArray array];
-  for (NSInteger i = 0; i < (NSInteger)choices.count; ++i) {
-    NSInteger col = i % kCols, row = i / kCols;
-    NSButton* b = [[NSButton alloc]
-        initWithFrame:NSMakeRect(kPad + col * kCell,
-                                 _grid.frame.size.height - kPad - (row + 1) * kCell,
-                                 kCell, kCell)];
-    b.bordered = NO;
-    b.title = choices[i];
-    b.font = [NSFont systemFontOfSize:22];
-    b.tag = i;
-    b.target = self;
-    b.action = @selector(gridButtonClicked:);
-    b.accessibilityLabel = choices[i];
-    b.wantsLayer = YES;
-    b.layer.cornerRadius = 8;
-    [_grid addSubview:b];
-    [buttons addObject:b];
-  }
-  _gridButtons = buttons;
-}
-
-- (NSArray<NSButton*>*)pickerButtons {
-  [self buildGrid];
-  return _gridButtons;
-}
-
-- (void)gridButtonClicked:(NSButton*)sender {
-  [self selectEmoji:[XNEmojiPickerButton emojiChoices][sender.tag]];
+  return _pickerView;
 }
 
 - (void)showPicker {
@@ -477,13 +447,19 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
     [_popover close];
     return;
   }
-  [self buildGrid];
+  if (!self.window) {
+    return;  // A popover needs an on-screen anchor.
+  }
+  XNIconPickerView* picker = self.pickerView;
+  picker.currentIcon = _emoji;
+  picker.mode = XNIconIsSymbol(_emoji) ? XNIconPickerModeSymbols : XNIconPickerModeEmoji;
+  picker.query = @"";
   NSViewController* vc = [[NSViewController alloc] init];
-  vc.view = _grid;
+  vc.view = picker;
   _popover = [[NSPopover alloc] init];
   _popover.behavior = NSPopoverBehaviorTransient;
   _popover.contentViewController = vc;
-  _popover.contentSize = _grid.frame.size;
+  _popover.contentSize = picker.frame.size;
   _popover.appearance = self.effectiveAppearance;
   [_popover showRelativeToRect:self.bounds
                         ofView:self

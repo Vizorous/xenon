@@ -11,6 +11,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_generator.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_icon.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 using namespace xnsettings;
@@ -225,8 +226,9 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   NSMutableArray<NSView*>* rows = [NSMutableArray array];
   NSInteger index = 0;
   for (XNSpace* space in model.spaceList.spaces) {
-    NSTextField* emoji = XNLabel(space.emoji ?: @"", [XNTheme fontOfSize:18 weight:NSFontWeightRegular],
+    NSTextField* emoji = XNLabel(@"", [XNTheme fontOfSize:18 weight:NSFontWeightRegular],
                                  XNTheme.primaryText);
+    XNSetIconLabel(emoji, space.emoji);
     NSTextField* name = [[NSTextField alloc] init];
     name.translatesAutoresizingMaskIntoConstraints = NO;
     name.stringValue = space.name ?: @"";

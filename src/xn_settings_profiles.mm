@@ -17,6 +17,8 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_support.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_icon.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
@@ -69,13 +71,10 @@ NSTextField* Heading(NSString* text) {
   return XNLabel(text, [XNTheme fontOfSize:13 weight:NSFontWeightSemibold], XNTheme.primaryText);
 }
 
-// The first composed character of |text| (an emoji), or nil.
+// One icon: the first composed character of |text| (an emoji), or a whole
+// "sf:" symbol name; nil when blank.
 NSString* FirstGlyph(NSString* text) {
-  NSString* t = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-  if (!t.length) {
-    return nil;
-  }
-  return [t substringWithRange:[t rangeOfComposedCharacterSequenceAtIndex:0]];
+  return XNNormalizeIcon(text);
 }
 
 NSTextField* SheetField(NSString* value, NSString* placeholder, CGFloat width) {
@@ -488,7 +487,7 @@ NSString* XNRemoveProfileText() {
     cell.identifier = @"XNProfileRow";
   }
   XNProfileInfo* p = _profiles[(NSUInteger)row];
-  cell.emojiLabel.stringValue = p.emoji ?: @"👤";
+  XNSetIconLabel(cell.emojiLabel, p.emoji ?: @"👤");
   cell.nameLabel.stringValue = p.name;
   cell.accessibilityElement = YES;
   cell.accessibilityRole = NSAccessibilityRowRole;
@@ -514,7 +513,22 @@ NSString* XNRemoveProfileText() {
 
 - (void)updateTitle {
   XNProfileInfo* p = [self selectedProfile];
-  _title.stringValue = p ? [NSString stringWithFormat:@"%@  %@", p.emoji ?: @"👤", p.name] : @"";
+  if (!p) {
+    _title.stringValue = @"";
+  } else if (XNIconIsSymbol(p.emoji)) {
+    NSMutableAttributedString* t = [XNIconAttributedString(
+        p.emoji, _title.font ?: [NSFont systemFontOfSize:13],
+        _title.textColor ?: NSColor.labelColor) mutableCopy];
+    [t appendAttributedString:
+           [[NSAttributedString alloc]
+               initWithString:[@"  " stringByAppendingString:p.name]
+                   attributes:@{NSFontAttributeName : _title.font ?: [NSFont systemFontOfSize:13],
+                                NSForegroundColorAttributeName :
+                                    _title.textColor ?: NSColor.labelColor}]];
+    _title.attributedStringValue = t;
+  } else {
+    _title.stringValue = [NSString stringWithFormat:@"%@  %@", p.emoji ?: @"👤", p.name];
+  }
 }
 
 - (void)setSettingsEnabled:(BOOL)on {
@@ -715,8 +729,20 @@ NSString* XNRemoveProfileText() {
   alert.informativeText = @"A profile keeps its own history, logins, cookies and extensions. "
                           @"Its Space is created with it.";
   _sheetName = SheetField(@"", @"Name", 220);
-  _sheetEmoji = SheetField(@"", @"Emoji (optional)", 120);
-  NSStackView* fields = VStack(@[ _sheetName, _sheetEmoji ], 8);
+  _sheetEmoji = SheetField(@"", @"Icon (optional)", 168);
+  // The field holds the value (typed or picked); the button opens the full
+  // emoji / SF Symbol picker and writes into it.
+  XNEmojiPickerButton* picker =
+      [[XNEmojiPickerButton alloc] initWithFrame:NSMakeRect(0, 0, 44, 24)];
+  picker.translatesAutoresizingMaskIntoConstraints = NO;
+  [picker.widthAnchor constraintEqualToConstant:44].active = YES;
+  [picker.heightAnchor constraintEqualToConstant:24].active = YES;
+  picker.emoji = @"🙂";
+  NSTextField* pickedField = _sheetEmoji;
+  picker.onChange = ^(NSString* icon) {
+    pickedField.stringValue = icon;
+  };
+  NSStackView* fields = VStack(@[ _sheetName, HRow(@[ _sheetEmoji, picker ], 8) ], 8);
   fields.alignment = NSLayoutAttributeLeading;
   fields.translatesAutoresizingMaskIntoConstraints = YES;
   fields.frame = NSMakeRect(0, 0, 240, 56);

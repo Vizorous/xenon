@@ -15,6 +15,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_support.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_icon.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 using namespace xnsettings;
@@ -22,7 +23,9 @@ using namespace xnsettings;
 namespace {
 
 NSString* ProfileTitle(XNPathfinderProfile* p) {
-  return [NSString stringWithFormat:@"%@  %@", p.glyph ?: @"", p.name];
+  // A symbol icon is shown as the item's image, not text.
+  return XNIconIsSymbol(p.glyph) ? p.name
+                                 : [NSString stringWithFormat:@"%@  %@", p.glyph ?: @"", p.name];
 }
 
 // The same colour Pathfinder's own profile list gives a profile directory

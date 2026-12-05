@@ -16,6 +16,8 @@ mkdir -p "$OUT/obj" "$APP/Contents/MacOS"
 SOURCES=(
   "$XENON"/xn_theme.mm
   "$XENON"/xn_space_pattern.mm
+  "$XENON"/xn_space_icon.mm
+  "$XENON"/xn_icon_picker.mm
   "$XENON"/xn_space_generator.mm
   "$XENON"/xn_views.mm
   "$XENON"/xn_controls.mm
@@ -65,7 +67,7 @@ done
 
 echo "  LINK Xenon"
 xcrun clang++ -fobjc-arc -mmacosx-version-min=14.0 "${OBJS[@]}" \
-  -framework AppKit -framework Carbon -framework QuartzCore -framework Symbols \
+  -framework AppKit -framework CoreText -framework Carbon -framework QuartzCore -framework Symbols \
   -framework UniformTypeIdentifiers \
   -o "$APP/Contents/MacOS/Xenon"
 cp "$HERE/Info.plist" "$APP/Contents/Info.plist"
