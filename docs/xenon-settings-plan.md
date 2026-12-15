@@ -1,6 +1,6 @@
 # Xenon Settings: Safari-style preferences window (development plan)
 
-Status: phases A to E and G are implemented (A `89b605a`, B `28ea1a5`, C `1ac5dd5`, D `03efc7d`, E `baa8ba4`, G see git log: accessibility, dark/light, window restore, default browser and startup, docs). Phase F (shared profiles across Spaces) is not started. The single rebuild and the Helium selftests are still to run.
+Status: phases A to E and G are implemented (A `89b605a`, B `28ea1a5`, C `1ac5dd5`, D `03efc7d`, E `baa8ba4`, G see git log). Phase F is superseded by `docs/xenon-shell-plan.md` (one shell per window, one Space per profile; steps 1–6 committed through `1209d61`). Rebuild and quiet, standalone and full-mode suites ran on 2026-12-02: full mode 20/26 first run, then the 6 failures fixed and passing on rerun (`docs/xenon-decisions.md`, "Shell step 6b"). Still open: one clean 26/26 full-mode run in a single pass, and the owner's sidebar hide + swipe check.
 
 ## 1. Problem
 
