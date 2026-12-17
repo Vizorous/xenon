@@ -445,7 +445,7 @@ sc_set_entry_points() { # Cmd+, ; 3-dot "More options" > Settings ; one window e
 sc_set_profiles() { # Profiles pane: add, then remove a profile
   launch profiles
   drv key cmd+,; click_ax "Profiles"
-  click_ax "Add Profile"; expect_ax "Emoji (optional)" 5   # the sheet is up and its Name field is first responder
+  click_ax "Add Profile"; expect_ax "Icon (optional)" 5   # the sheet is up and its Name field is first responder
   drv type "Temp"; drv key return
   expect_ax "Temp" 5                           # the new row (AX label is the bare name)
   click_ax "Remove Profile"                    # the new profile is already selected
@@ -494,8 +494,10 @@ sc_feat_media() { # audio tab: Mute Tab / Pause Media icons on the row and their
   expect_row_action "^playing" "Pause Media"
   # Pause / Play first: Chromium's media session ignores a muted player, so a muted
   # tab loses its playback control (the mute control stays, as a way back to sound).
-  row_action "^playing" "Pause Media"; expect_row_action "^playing" "Play Media"
-  row_action "^playing" "Play Media"; expect_row_action "^playing" "Pause Media"
+  # The fixture page sets its title from the player state, so the row is titled
+  # "paused" while paused and "playing" again after Play.
+  row_action "^playing" "Pause Media"; expect_row_action "^paused" "Play Media"
+  row_action "^paused" "Play Media"; expect_row_action "^playing" "Pause Media"
   # Mute: a real click on the speaker icon (second from the right, after the close x).
   if [ -z "${DRY:-}" ]; then
     local x y w h

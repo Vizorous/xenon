@@ -8548,6 +8548,13 @@ void RunProfiles() {
   XNChromiumBrowserModel* betaModel = [group modelForSpace:betaSpace.identifier];
   TabStripModel* betaStrip = betaModel.browser ? betaModel.browser->GetTabStripModel() : nullptr;
   __block std::string passwordsURL;
+  auto allURLs = [&]() {
+    std::string all;
+    for (int i = 0; betaStrip && i < betaStrip->count(); ++i) {
+      all += betaStrip->GetWebContentsAt(i)->GetVisibleURL().spec() + " ";
+    }
+    return all;
+  };
   Check(betaStrip && WaitFor(^{
           for (int i = 0; i < betaStrip->count(); ++i) {
             const GURL& u = betaStrip->GetWebContentsAt(i)->GetVisibleURL();
@@ -8559,8 +8566,8 @@ void RunProfiles() {
           }
           return false;
         }, 10),
-        [NSString stringWithFormat:@"profiles: chrome://settings/passwords opens in Beta's browser (%s)",
-                                   passwordsURL.c_str()]);
+        [NSString stringWithFormat:@"profiles: chrome://settings/passwords opens in Beta's browser (%s; tabs: %s)",
+                                   passwordsURL.c_str(), allURLs().c_str()]);
   bool homeHasIt = false;
   for (int i = 0; i < home.browser->GetTabStripModel()->count(); ++i) {
     homeHasIt |= home.browser->GetTabStripModel()->GetWebContentsAt(i)->GetVisibleURL().SchemeIs("chrome");

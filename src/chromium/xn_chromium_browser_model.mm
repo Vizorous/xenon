@@ -3134,7 +3134,11 @@ gfx::Rect ScreenRectOfView(NSView* view) {
   if (!_browser) {
     return;
   }
-  if (subpage.length) {
+  if ([subpage isEqualToString:@"passwords"]) {
+    // Helium's settings page has no passwords route (it falls back to the
+    // settings root); the password manager is its own page.
+    chrome::ShowPasswordManager(_browser);
+  } else if (subpage.length) {
     chrome::ShowSettingsSubPage(_browser, base::SysNSStringToUTF8(subpage));
   } else {
     chrome::ShowSettings(_browser);
