@@ -135,6 +135,20 @@ XNBoxView* XNVerticalRule(CGFloat height, NSColor* color) {
   return rule;
 }
 
+// Tracking areas ignore view z-order: a view under a sibling that overlaps it
+// (the peeking sidebar over the top bar) still gets enter / exit events. The
+// pointer belongs to |view| only while a hit test at the event's point lands
+// in its own subtree (or finds nothing to dispute it).
+static BOOL XNEventCoveredByOtherView(NSView* view, NSEvent* event) {
+  NSView* content = view.window.contentView;
+  if (!content) {
+    return NO;
+  }
+  NSView* hit = [content hitTest:[content.superview convertPoint:event.locationInWindow
+                                                        fromView:nil]];
+  return hit && ![hit isDescendantOf:view] && ![view isDescendantOf:hit];
+}
+
 #pragma mark - XNBoxView
 
 @implementation XNBoxView {
@@ -353,7 +367,7 @@ static NSPoint gTestPointer = {NAN, NAN};
 }
 
 - (void)mouseEntered:(NSEvent*)event {
-  [self setHovered:YES];
+  [self setHovered:!XNEventCoveredByOtherView(self, event)];
 }
 
 - (void)mouseExited:(NSEvent*)event {
@@ -1265,7 +1279,7 @@ static float XNShownOpacity(CALayer* layer) {
 }
 
 - (void)mouseEntered:(NSEvent*)event {
-  _hovered = self.enabled;
+  _hovered = self.enabled && !XNEventCoveredByOtherView(self, event);
   self.needsDisplay = YES;
 }
 
@@ -1418,7 +1432,7 @@ constexpr double kMinShownProgress = 0.05;
       result = c;
       return;
     }
-    NSColor* accent = [NSColor.controlAccentColor
+    NSColor* accent = [XNTheme.accent
         colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     NSColor* c = dark ? [accent blendedColorWithFraction:0.35
                                                  ofColor:NSColor.whiteColor]

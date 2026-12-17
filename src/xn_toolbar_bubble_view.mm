@@ -979,6 +979,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     _seenCompleted = [NSMutableSet set];
     _knownCompleted = [NSMutableSet set];
     self.translatesAutoresizingMaskIntoConstraints = NO;
+    self.wantsLayer = YES;  // The Space rebind cross-fades this layer.
 
     // Glass with only the top corners rounded: the glass is taller than
     // the strip by its radius and the clip view cuts off the bottom
@@ -1495,8 +1496,8 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     [rows addObject:row];
   }
   [rows addObject:XNCreateSeparator()];
-  NSButton* manage = XNCreateTextButton(@"Manage Extensions", self,
-                                        @selector(manageExtensions:));
+  NSButton* manage = XNCreateSecondaryButton(@"Manage Extensions", self,
+                                             @selector(manageExtensions:));
   [rows addObject:manage];
   NSStackView* stack = VStack(rows, 6);
   for (NSView* v in rows) {
@@ -1696,8 +1697,8 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     [rows addObject:[self downloadRowForItem:item]];
   }
   [rows addObject:XNCreateSeparator()];
-  [rows addObject:XNCreateTextButton(@"Show all downloads", self,
-                                     @selector(showAllDownloads:))];
+  [rows addObject:XNCreateSecondaryButton(@"Show all downloads", self,
+                                          @selector(showAllDownloads:))];
   NSStackView* stack = VStack(rows, 6);
   for (NSView* v in rows) {
     if ([v isKindOfClass:XNBoxView.class] || [v isKindOfClass:NSBox.class]) {

@@ -49,6 +49,8 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 // The context handed to the coordinator: a weak handle on the tab.
 @interface XNPFContext : NSObject {
@@ -78,9 +80,11 @@ base::FilePath PathOfProfile(NSString* identifier) {
       base::FilePath::FromUTF8Unsafe(base::SysNSStringToUTF8(identifier)));
 }
 
-NSColor* ColorForName(NSString* name) {
-  NSUInteger h = name.hash;
-  return [NSColor colorWithHue:(h % 360) / 360.0 saturation:0.55 brightness:0.78 alpha:1];
+// The Space's own colour (its first background point), or the macOS accent
+// when it has none.
+NSColor* ColorForSpace(XNStoredSpace* space) {
+  NSString* hex = space.backgroundHexes.firstObject;
+  return (hex ? XNColorFromHexString(hex) : nil) ?: XNTheme.accent;
 }
 
 NSArray<XNPathfinderProfile*>* ListProfiles() {
@@ -93,12 +97,16 @@ NSArray<XNPathfinderProfile*>* ListProfiles() {
     }
     NSString* name = base::SysUTF16ToNSString(entry->GetName());
     NSString* ident = base::SysUTF8ToNSString(entry->GetPath().BaseName().AsUTF8Unsafe());
-    NSString* glyph = name.length ? [[name substringToIndex:1] uppercaseString] : @"?";
+    XNStoredSpace* space = [XNSpaceRegistry.shared spaceForProfileDir:ident];
+    // The Space's icon (emoji or symbol); the name's initial outside a Space.
+    NSString* glyph = space.emoji.length ? space.emoji
+                      : name.length      ? [[name substringToIndex:1] uppercaseString]
+                                         : @"?";
     const bool loaded = pm->GetProfileByPath(entry->GetPath()) != nullptr;
     [out addObject:[XNPathfinderProfile profileWithID:ident
                                                  name:name
                                                 glyph:glyph
-                                                color:ColorForName(ident)
+                                                color:ColorForSpace(space)
                                                loaded:loaded]];
   }
   return out;

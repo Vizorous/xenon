@@ -1017,6 +1017,7 @@ static BOOL XNHasFocusRing(NSView* host) {
     _tab = tab;
     self.cornerRadius = 10;
     self.pressEffect = YES;
+    self.pressStyle = XNPressStyleShrink;
     self.glassOnPress = YES;
     self.glassStyleClear = YES;
     self.restingGlass = YES;

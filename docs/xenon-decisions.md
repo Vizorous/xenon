@@ -58,8 +58,9 @@ Findings (no questions were asked). Constraints changed during the run: the user
 - Bleed cause: the page host's mask was its bounds widened by 10pt per side, so the sliding neighbour page showed 10pt past the sidebar. The host (edge to edge in the sidebar) now masks exactly to its bounds (masksToBounds + CAGradientLayer mask).
 - Edge fade: 9pt horizontal gradient mask on the page host only. Strong (edge alpha 0) only while pages move; at rest the mask is opaque, so the overlay scroller at the right edge and rows are never dimmed. Rows are inset 10pt, so the fade never touches resting text. The mask takes no hits. No vertical fade.
 - Header, footer, favorites do not move on a space switch; no mask added there.
-- Peek keep-open: left strip + sidebar + 50pt right margin (was 2pt). Peek only; docked unchanged.
-- Left exit: pointer outside the window with x <= left edge sets a sticky flag; the peek stays until the pointer re-enters (flag clears, normal rules) or a mouse press lands inside the window outside the region.
+- Peek keep-open: sidebar + 100pt right margin, and 100pt past the window's left edge (2026-12-17; was 50pt right and a sticky left-exit flag). Peek only; docked unchanged.
+- Peek open: the 8pt hot strip, or the pointer anywhere within 100pt left of the window (checked on the root's mouseExited:). A window whose left edge borders another display has no hard stop there, so a fast swipe skipped the strip and the peek opened only sometimes.
+- Peek over the top bar: NSTrackingAreas ignore view z-order, so the strip's buttons (XNBoxView, XNIconButton) hovered under the peeking sidebar. Their `mouseEntered:` now ignores events where the contentView hit test lands outside the view's own subtree. Hit testing and clicks were already correct. Native tooltips under the sidebar are not verified.
 - Customize popover (ApplicationDefined; closes via Done/Cancel only) holds the peek open regardless of pointer; closeCustomizePanel re-evaluates the pointer at once. Outside click does not close the popover (unchanged).
 
 ## Popover outside-click and sidebar background fade

@@ -10,6 +10,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_panes.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_support.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_shortcuts.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 using namespace xnsettings;
 
@@ -93,17 +94,17 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 - (void)drawRect:(NSRect)dirty {
   NSRect r = NSInsetRect(self.bounds, 0.5, 0.5);
   NSBezierPath* p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6];
-  NSColor* fill = _recording ? [NSColor.controlAccentColor colorWithAlphaComponent:0.18]
+  NSColor* fill = _recording ? [XNTheme.accent colorWithAlphaComponent:0.18]
                              : [NSColor.labelColor colorWithAlphaComponent:_readOnly ? 0.04 : 0.08];
   [fill setFill];
   [p fill];
-  NSColor* stroke = _recording ? NSColor.controlAccentColor
+  NSColor* stroke = _recording ? XNTheme.accent
                                : [NSColor.labelColor colorWithAlphaComponent:0.14];
   [stroke setStroke];
   p.lineWidth = _recording ? 1.5 : 1;
   [p stroke];
   NSColor* text = _readOnly ? NSColor.tertiaryLabelColor
-                  : (_comboText.length || _recording) ? (_customized ? NSColor.controlAccentColor
+                  : (_comboText.length || _recording) ? (_customized ? XNTheme.accent
                                                                      : NSColor.labelColor)
                                                       : NSColor.tertiaryLabelColor;
   NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
@@ -311,7 +312,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
                                                           ?: [[NSImage alloc] init]];
   icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:22
                                                                              weight:NSFontWeightRegular];
-  icon.contentTintColor = NSColor.controlAccentColor;
+  icon.contentTintColor = XNTheme.accent;
   NSTextField* title = XNLabel(@"Start with the basics", [XNTheme fontOfSize:14 weight:NSFontWeightSemibold],
                                XNTheme.primaryText);
   NSTextField* sub = XNLabel(@"Ten shortcuts cover most of what you do in Xenon every day.", SmallFont(),
@@ -572,7 +573,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
     p.accessibilityHelp = @"Toggles who gets the keys first when a page uses them too";
     p.identifier = identifier;
     p.state = website ? NSControlStateValueOn : NSControlStateValueOff;
-    p.contentTintColor = website ? NSColor.controlAccentColor : XNTheme.secondaryText;
+    p.contentTintColor = website ? XNTheme.accent : XNTheme.secondaryText;
     p.translatesAutoresizingMaskIntoConstraints = NO;
     [v addSubview:p];
     [constraints addObjectsFromArray:@[
@@ -666,7 +667,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   _recordingSearch = YES;
   _search.placeholderString = @"Press a shortcut…";
   _search.stringValue = @"";
-  _recordSearch.contentTintColor = NSColor.controlAccentColor;
+  _recordSearch.contentTintColor = XNTheme.accent;
   [self takeKeyboard];
 }
 

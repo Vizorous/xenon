@@ -3,6 +3,8 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_icon_picker.h"
 
+#import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+
 const NSInteger XNIconCategoryRecents = -2;
 const NSInteger XNIconCategoryAll = -1;
 
@@ -135,7 +137,7 @@ NSImage* StripImage(NSString* symbol, NSString* label) {
   NSRect r = NSInsetRect(self.bounds, 2, 2);
   if (_highlighted || _hover) {
     [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
-      [(_highlighted ? [NSColor.controlAccentColor colorWithAlphaComponent:0.35]
+      [(_highlighted ? [XNTheme.accent colorWithAlphaComponent:0.35]
                      : [NSColor.labelColor colorWithAlphaComponent:0.10]) setFill];
       [[NSBezierPath bezierPathWithRoundedRect:r xRadius:8 yRadius:8] fill];
     }];

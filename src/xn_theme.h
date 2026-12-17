@@ -61,7 +61,7 @@ BOOL XNIsDarkAppearance(NSAppearance* _Nullable appearance);
 @property(class, readonly) NSColor* privateGlassTint;
 
 // Controls.
-@property(class, readonly) NSColor* accent;       // #0a84ff
+@property(class, readonly) NSColor* accent;       // macOS accent colour
 @property(class, readonly) NSColor* destructive;  // #ff3b30
 @property(class, readonly) NSColor* fieldFill;
 @property(class, readonly) NSColor* fieldBorder;

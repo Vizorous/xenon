@@ -2539,6 +2539,17 @@ void TestSidebarToggleAndPeek(void) {
         @"peek: identical subview visibility to docked");
   Check([GlassDescription(c.sidebar) isEqualToString:dockedGlass],
         @"peek: same glass class, tint, radius; no fill or own shadow");
+  {
+    // Over the strip the peeking sidebar, not the top bar, takes the pointer.
+    NSRect sr = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
+    NSRect strip = [c.toolbar convertRect:c.toolbar.bounds toView:nil];
+    NSPoint over = NSMakePoint(NSMidX(sr), NSMidY(strip));
+    NSView* cv = w.contentView;
+    NSView* hit = [cv hitTest:[cv.superview convertPoint:over fromView:nil]];
+    Check(NSPointInRect(over, sr) && NSPointInRect(over, strip) && hit &&
+              [hit isDescendantOf:c.sidebar] && ![hit isDescendantOf:c.toolbar],
+          @"peek: over the top-bar strip the sidebar is hit, not the top bar");
+  }
   Snapshot(w, @"peek", c.sidebar);
 
   XNBoxView.testPointerLocationInWindow = NSMakePoint(120, 400);
@@ -2803,7 +2814,7 @@ void TestPeekSurvivesSwipe(void) {
 }
 
 void TestPeekKeepOpenZone(void) {
-  Note(@"scenario: peek keep-open zone, left exit, customize hold");
+  Note(@"scenario: peek keep-open zone both sides, left-edge exit, customize hold");
   XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
@@ -2821,30 +2832,25 @@ void TestPeekKeepOpenZone(void) {
   XNBoxView.testPointerLocationInWindow = NSMakePoint(right + 10, y);
   [c tickPointerWatch];
   Check(c.sidebarPeeking, @"10pt right of the sidebar edge keeps the peek");
-  XNBoxView.testPointerLocationInWindow = NSMakePoint(right + 49, y);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(right + 99, y);
   [c tickPointerWatch];
-  Check(c.sidebarPeeking, @"49pt right of the sidebar edge keeps the peek");
-  XNBoxView.testPointerLocationInWindow = NSMakePoint(right + 51, y);
+  Check(c.sidebarPeeking, @"99pt right of the sidebar edge keeps the peek");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(-99, y);
   [c tickPointerWatch];
-  Check(!c.sidebarPeeking, @"51pt right of the sidebar edge closes the peek");
+  Check(c.sidebarPeeking, @"99pt left of the window keeps the peek");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(right + 101, y);
+  [c tickPointerWatch];
+  Check(!c.sidebarPeeking, @"101pt right of the sidebar edge closes the peek");
   Spin(0.4);
 
-  // Left exit: the pointer goes past the window's left edge: stays open.
-  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
-  [c updatePeekFromPointer];
+  // A fast swipe past the left edge skips the hot strip: the exit opens it.
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(-60, y);
+  [c mouseExited:nil];
   Spin(0.4);
-  Check(c.sidebarPeeking, @"peek again");
-  XNBoxView.testPointerLocationInWindow = NSMakePoint(-6, 400);
+  Check(c.sidebarPeeking, @"exit past the left edge opens the peek");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(-101, y);
   [c tickPointerWatch];
-  Check(c.sidebarPeeking, @"left exit keeps the peek open");
-  Spin(0.3);
-  [c tickPointerWatch];
-  Check(c.sidebarPeeking, @"left exit keeps it open on later ticks");
-  XNBoxView.testPointerLocationInWindow = NSMakePoint(60, 400);
-  [c tickPointerWatch];
-  XNBoxView.testPointerLocationInWindow = NSMakePoint(right + 80, y);
-  [c tickPointerWatch];
-  Check(!c.sidebarPeeking, @"re-enter then leave right closes the peek");
+  Check(!c.sidebarPeeking, @"101pt left of the window closes the peek");
   Spin(0.4);
 
   // Customize popover holds the peek open.

@@ -226,12 +226,8 @@ static NSColor* Ink(CGFloat a) {
 }
 
 + (NSColor*)accent {
-  static NSColor* color;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    color = XNHex(0x0a84ff, 1);
-  });
-  return color;
+  // The user's System Settings accent, so Xenon matches the rest of macOS.
+  return NSColor.controlAccentColor;
 }
 + (NSColor*)destructive {
   static NSColor* color;

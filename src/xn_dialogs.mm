@@ -259,7 +259,7 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
     v.layer.backgroundColor =
         [NSColor.labelColor colorWithAlphaComponent:0.07].CGColor;
     v.layer.borderColor =
-        (focused ? NSColor.controlAccentColor
+        (focused ? XNTheme.accent
                  : [NSColor.labelColor colorWithAlphaComponent:0.16])
             .CGColor;
     v.layer.borderWidth = focused ? 1.5 : 0.5;
@@ -1066,7 +1066,7 @@ constexpr NSInteger kMaxPoints = 3;
     NSButton* b = _patternButtons[i];
     b.layer.borderWidth = on ? 2.5 : 1;
     b.layer.borderColor =
-        (on ? NSColor.controlAccentColor : NSColor.separatorColor).CGColor;
+        (on ? XNTheme.accent : NSColor.separatorColor).CGColor;
     b.accessibilityValue = on ? @"selected" : @"";
   }
   _slider.enabled = ![_patternID isEqualToString:@"none"];

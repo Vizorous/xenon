@@ -53,6 +53,8 @@ static NSInteger gReduceOverride = -1;
     self.layer.shadowOffset = CGSizeMake(0, -4);
     self.accessibilityRole = NSAccessibilityGroupRole;
     self.accessibilityLabel = @"Pathfinder suggestion";
+    // Always light text on a dark Space-coloured glass, whatever the page.
+    self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     _autoDismissInterval = s.kind == XNPathfinderSuggestionKindAuto ? kXNPathfinderToastAutoDismiss
                                                                     : kXNPathfinderPopupAutoDismiss;
     [self build];
@@ -83,7 +85,9 @@ static NSInteger gReduceOverride = -1;
   _glass.cornerRadius = 24;
   _glass.strength = 0.75;
   _glass.blur = 0.5;
-  _glass.tintColor = [t.color colorWithAlphaComponent:0.22];
+  // The Space colour, darkened so white text keeps its contrast on any page.
+  _glass.tintColor = [[t.color blendedColorWithFraction:0.6 ofColor:NSColor.blackColor]
+                         colorWithAlphaComponent:0.85];
   [self addSubview:_glass];
   XNPinEdges(_glass, self, NSEdgeInsetsZero);
 
@@ -122,13 +126,18 @@ static NSInteger gReduceOverride = -1;
     [items addObject:_undo];
   } else {
     if (_suggestion.offersCheckOthers) {
-      _checkOthers = XNCreateTextButton(@"Check other profiles", self, @selector(checkOthersClicked:));
+      _checkOthers = XNCreateSecondaryButton(@"Check other profiles", self, @selector(checkOthersClicked:));
       [items addObject:_checkOthers];
     }
-    _notNow = XNCreateTextButton(@"Not now", self, @selector(notNowClicked:));
+    _notNow = XNCreateSecondaryButton(@"Not now", self, @selector(notNowClicked:));
     _notNow.accessibilityLabel = @"Not now";
     _switch = XNCreatePrimaryButton(@"Switch", self, @selector(switchClicked:));
     _switch.keyEquivalent = @"";
+    // Liquid Glass tinted with the Space's colour, not a solid accent fill.
+    if (@available(macOS 26.0, *)) {
+      _switch.tintProminence = NSTintProminenceSecondary;
+      _switch.bezelColor = t.color;
+    }
     _switch.accessibilityLabel = [NSString stringWithFormat:@"Switch to %@", t.name];
     [items addObjectsFromArray:@[ _notNow, _switch ]];
   }

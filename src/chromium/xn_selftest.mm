@@ -2627,6 +2627,45 @@ void RunSelfTest() {
       NSView* onPage = chromiumHit(NSMakePoint(NSMaxX(sr) + 40, NSMidY(sr)));
       Check(onPage && onPage != c.pointerShield && ![onPage isDescendantOf:c.sidebar],
             @"peek: beside the sidebar Chromium's hit test finds the page");
+      // The top bar underneath gets none of it: the sidebar answers hit tests
+      // over the strip, and tracking-area entry (which ignores z-order) does
+      // not hover the strip's buttons there.
+      {
+        NSRect strip = RectInWindow(c.toolbar);
+        NSPoint overStrip = NSMakePoint(NSMidX(sr), NSMidY(strip));
+        Check(NSPointInRect(overStrip, strip) && NSPointInRect(overStrip, sr),
+              @"peek: the sidebar overlaps the top-bar strip");
+        NSView* stripHit = chromiumHit(overStrip);
+        Check(stripHit && [stripHit isDescendantOf:c.sidebar] &&
+                  ![stripHit isDescendantOf:c.toolbar],
+              [NSString stringWithFormat:@"peek: over the strip the sidebar, not the top bar, "
+                                         @"is hit (%@)",
+                                         stripHit.className]);
+        NSButton* under = nil;
+        for (NSButton* b in ViewsOfClass(c.toolbar, NSButton.class)) {
+          NSRect br = RectInWindow(b);
+          if (!b.hidden && NSWidth(br) > 0 && NSPointInRect(NSMakePoint(NSMidX(br), NSMidY(br)), sr)) {
+            under = b;
+            break;
+          }
+        }
+        Check(under, @"peek: a top-bar button sits under the sidebar");
+        if (under) {
+          NSRect br = RectInWindow(under);
+          NSEvent* enter = [NSEvent enterExitEventWithType:NSEventTypeMouseEntered
+                                                  location:NSMakePoint(NSMidX(br), NSMidY(br))
+                                             modifierFlags:0
+                                                 timestamp:NSProcessInfo.processInfo.systemUptime
+                                              windowNumber:w.windowNumber
+                                                   context:nil
+                                               eventNumber:0
+                                            trackingNumber:0
+                                                  userData:NULL];
+          [under mouseEntered:enter];
+          Check(![[under valueForKey:@"hovered"] boolValue],
+                @"peek: a top-bar button under the sidebar does not hover");
+        }
+      }
       // Sidebar views still get every event, and their hover works.
       Check(![c interceptEvent:MouseEvent(w, NSEventTypeMouseMoved, over)],
             @"peek: the interceptor does not consume mouse moves over the sidebar");
@@ -2670,7 +2709,7 @@ void RunSelfTest() {
     Check(c.sidebar.alphaValue == 0 && c.sidebar.clickThrough,
           @"peek: hidden sidebar fully faded and click-through");
 
-    // Keep-open zone: 49pt right stays, 51pt closes; left exit stays.
+    // Keep-open zone: 99pt either side stays, 101pt closes.
     XNBoxView.testPointerLocationInWindow =
         NSMakePoint(NSMinX(root) + 2, NSMidY(root));
     [c updatePeekFromPointer];
@@ -2678,21 +2717,29 @@ void RunSelfTest() {
     {
       CGFloat sbRight = NSMaxX(RectInWindow(c.sidebar));
       XNBoxView.testPointerLocationInWindow =
-          NSMakePoint(sbRight + 49, NSMidY(root));
+          NSMakePoint(sbRight + 99, NSMidY(root));
       [c tickPointerWatch];
-      Check(c.sidebarPeeking, @"peek: 49pt right of the sidebar keeps it open");
+      Check(c.sidebarPeeking, @"peek: 99pt right of the sidebar keeps it open");
       XNBoxView.testPointerLocationInWindow =
-          NSMakePoint(NSMinX(root) - 5, NSMidY(root));
+          NSMakePoint(NSMinX(root) - 99, NSMidY(root));
       [c tickPointerWatch];
-      Check(c.sidebarPeeking, @"peek: left exit keeps it open");
+      Check(c.sidebarPeeking, @"peek: 99pt left of the window keeps it open");
       XNBoxView.testPointerLocationInWindow =
-          NSMakePoint(sbRight - 20, NSMidY(root));
-      [c tickPointerWatch];
-      XNBoxView.testPointerLocationInWindow =
-          NSMakePoint(sbRight + 51, NSMidY(root));
+          NSMakePoint(NSMinX(root) - 101, NSMidY(root));
       [c tickPointerWatch];
       Spin(0.4);
-      Check(!c.sidebarPeeking, @"peek: 51pt right of the sidebar closes it");
+      Check(!c.sidebarPeeking, @"peek: 101pt left of the window closes it");
+      // A fast swipe past the left edge skips the hot strip: the exit opens it.
+      XNBoxView.testPointerLocationInWindow =
+          NSMakePoint(NSMinX(root) - 60, NSMidY(root));
+      [c mouseExited:nil];
+      Spin(0.4);
+      Check(c.sidebarPeeking, @"peek: exiting past the left edge opens it");
+      XNBoxView.testPointerLocationInWindow =
+          NSMakePoint(sbRight + 101, NSMidY(root));
+      [c tickPointerWatch];
+      Spin(0.4);
+      Check(!c.sidebarPeeking, @"peek: 101pt right of the sidebar closes it");
     }
 
     // Peek again, then click the toggle (in the peeking sidebar): docks.
@@ -10157,6 +10204,15 @@ void RunShellState(int part) {
   Check(SwitchToSpace(e, @"Home") && e.b == homeB, @"shell-1: switch to Home");
   Check(!e.c.sidebarVisible && !e.c.sidebarPeeking && ShellDocked(host, false),
         @"shell-1: after a switch the sidebar stays hidden, one sidebar and one strip");
+  {
+    // A rebind cross-fades the top bar instead of snapping it.
+    id<XNBrowserModelProtocol> shown = e.c.model;
+    e.c.model = XenonWindow::FromBrowser(isoB)->model();
+    const bool faded = [e.c.toolbar.layer animationForKey:kCATransition] != nil;
+    e.c.model = shown;
+    Spin(0.3);
+    Check(faded && OneShell(host), @"shell-1: a Space rebind cross-fades the top bar");
+  }
 
   // Swipes that land: Home to Iso, then back.
   for (NSInteger target : {isoID, homeID}) {

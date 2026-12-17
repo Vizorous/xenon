@@ -44,10 +44,14 @@ constexpr CGFloat kFloatingToggleSize = 24;
 constexpr CGFloat kTopHotZoneHeight = 4;
 constexpr CGFloat kRevealSlack = 10;
 // A peeked sidebar stays open while the pointer is within this distance to
-// the right of its edge.
-constexpr CGFloat kPeekKeepOpenMargin = 50;
+// the right of its edge or to the left of the window's edge. The left slack
+// also opens a peek: when the window's left edge borders another display, a
+// fast move crosses it without ever landing in the hot strip.
+constexpr CGFloat kPeekKeepOpenMargin = 100;
 constexpr NSTimeInterval kRevealDuration = 0.22;
 constexpr NSTimeInterval kConcealDuration = 0.18;
+// The top bar's contents cross-fade to the new Space instead of snapping.
+constexpr NSTimeInterval kSpaceToolbarFadeDuration = 0.2;
 constexpr NSTimeInterval kConcealDelay = 0.3;
 // Carbon: the undocumented menu bar reveal event (fraction in 'rvlf'), as in
 // chrome/browser/ui/cocoa/fullscreen/fullscreen_menubar_tracker.mm.
@@ -485,7 +489,6 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNIconButton* _floatToggle;
   // The window's sidebar docked / peek state, shared by every Space's chrome.
   XNShellState* _shell;
-  BOOL _peekLeftExit;  // Pointer left through the left edge: stay open.
   BOOL _hidePending;
   XNBubbleOverlayView* _overlay;
   XNFindBarView* _findBar;
@@ -721,6 +724,12 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [self hidePermissionPrompt];
   [self hidePathfinderSuggestion];
   [self hideFindBarAnimated:NO];
+  if (_model && _toolbar.layer) {
+    CATransition* fade = [CATransition animation];
+    fade.type = kCATransitionFade;
+    fade.duration = kSpaceToolbarFadeDuration;
+    [_toolbar.layer addAnimation:fade forKey:@"xn.spaceFade"];
+  }
   _model = model;
   _sidebar.model = model;
   _toolbar.model = model;
@@ -1196,6 +1205,15 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     [weakSelf updatePeekFromPointer];
   };
   [root addSubview:_hotZone];
+  // Leaving the window is the last event a fast swipe past the left edge
+  // produces; mouseExited: re-checks the peek from where the pointer landed.
+  [root addTrackingArea:[[NSTrackingArea alloc]
+                            initWithRect:NSZeroRect
+                                 options:NSTrackingMouseEnteredAndExited |
+                                         NSTrackingActiveAlways |
+                                         NSTrackingInVisibleRect
+                                   owner:self
+                                userInfo:nil]];
 
   // Browser fullscreen: the top edge reveals the toolbar strip.
   _topHotZone = [[XNPeekHotZoneView alloc] init];
@@ -2533,10 +2551,11 @@ static NSRect ScreenRectOf(NSView* view) {
   NSPoint p = [self revealPointer];
   NSView* root = _root;
   NSRect rootRect = [root convertRect:root.bounds toView:nil];
-  BOOL inWindow = NSPointInRect(p, rootRect);
+  const CGFloat left = NSMinX(rootRect) - kPeekKeepOpenMargin;
+  const BOOL inBand = p.y >= NSMinY(rootRect) && p.y <= NSMaxY(rootRect);
   if (!_shell.peeking) {
     // The "Peek at the sidebar on hover" setting (fullscreen always peeks).
-    if (inWindow && p.x <= NSMinX(rootRect) + kHotZoneWidth &&
+    if (inBand && p.x >= left && p.x <= NSMinX(rootRect) + kHotZoneWidth &&
         (_shell.peekEnabled || _shell.chromeMode != XNChromeModeNormal)) {
       [self beginPeek];
     }
@@ -2551,38 +2570,19 @@ static NSRect ScreenRectOf(NSView* view) {
     [self cancelPeekHide];
     return;
   }
-  // Peeking: the region is the left strip, the sidebar and a keep-open
-  // margin to its right.
+  // Peeking: the sidebar plus the keep-open margin on both sides.
   NSRect sidebarRect = [root convertRect:_sidebar.frame toView:nil];
-  NSRect region = NSMakeRect(NSMinX(rootRect), NSMinY(rootRect),
-                             NSMaxX(sidebarRect) + kPeekKeepOpenMargin -
-                                 NSMinX(rootRect),
-                             NSHeight(rootRect));
-  const BOOL inRegion = inWindow && NSPointInRect(p, region);
-  if (inRegion) {
-    _peekLeftExit = NO;  // Re-entered: normal rules apply again.
-    [self cancelPeekHide];
-    return;
-  }
-  // Leaving through the left edge keeps the peek until the pointer comes
-  // back and leaves another way, or the user clicks elsewhere.
-  if (!inWindow && p.x <= NSMinX(rootRect) && !_peekLeftExit) {
-    _peekLeftExit = YES;
-  }
-  if (_peekLeftExit) {
-    if (NSEvent.pressedMouseButtons != 0 && inWindow) {
-      _peekLeftExit = NO;
-      [self endPeek];  // Click elsewhere.
-    } else {
-      [self cancelPeekHide];
-    }
-    return;
-  }
-  if (NSEvent.pressedMouseButtons != 0) {
-    [self cancelPeekHide];  // Never slide away under a drag.
+  const CGFloat right = NSMaxX(sidebarRect) + kPeekKeepOpenMargin;
+  if ((inBand && p.x >= left && p.x <= right) ||
+      NSEvent.pressedMouseButtons != 0) {
+    [self cancelPeekHide];  // In the zone, or mid-drag: stay.
     return;
   }
   [self endPeek];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  [self updatePeekFromPointer];
 }
 
 - (void)beginPeek {
@@ -2590,7 +2590,6 @@ static NSRect ScreenRectOf(NSView* view) {
     return;
   }
   [self cancelPeekHide];
-  _peekLeftExit = NO;
   _shell.peeking = YES;
 }
 
