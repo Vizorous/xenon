@@ -81,6 +81,15 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 
 @interface XNToolbarBubbleView : NSView
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
+// |contentsOnly|: the strip's controls without the glass, taking no clicks:
+// the window controller lays one over the real strip's controls to cross-fade
+// them to another Space's during a Space slide.
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model contentsOnly:(BOOL)contentsOnly;
+@property(nonatomic, readonly, getter=isContentsOnly) BOOL contentsOnly;
+// Opacity of the controls only (buttons, omnibox); the glass keeps its own.
+@property(nonatomic) CGFloat contentsAlpha;
+// Puts |overlay| on the glass, exactly over the controls.
+- (void)addContentsOverlay:(NSView*)overlay;
 // Setting another model (a Space switch) redraws everything from its store.
 @property(nonatomic) id<XNBrowserModelProtocol> model;
 @property(nonatomic, readonly) XNOmniboxView* omnibox;

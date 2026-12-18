@@ -9842,7 +9842,12 @@ bool OneShell(XNWindowHost* host) {
   NSView* root = host.hostWindow.contentView;
   XNBrowserWindowController* shell = host.shell;
   NSArray* sidebars = ViewsOfClass(root, XNSidebarView.class);
-  NSArray* strips = ViewsOfClass(root, XNToolbarBubbleView.class);
+  // A Space slide's stand-in controls (contents only, on the strip's glass)
+  // are not a second strip.
+  NSArray* strips = [ViewsOfClass(root, XNToolbarBubbleView.class)
+      filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id v, NSDictionary*) {
+        return ![(XNToolbarBubbleView*)v isContentsOnly];
+      }]];
   const bool ok = shell && sidebars.count == 1 && sidebars.firstObject == shell.sidebar &&
                   strips.count == 1 && strips.firstObject == shell.toolbar &&
                   host.shownWindow && shell.model == host.shownWindow->model() &&
@@ -10212,13 +10217,59 @@ void RunShellState(int part) {
   Check(!e.c.sidebarVisible && !e.c.sidebarPeeking && ShellDocked(host, false),
         @"shell-1: after a switch the sidebar stays hidden, one sidebar and one strip");
   {
-    // A rebind cross-fades the top bar instead of snapping it.
-    id<XNBrowserModelProtocol> shown = e.c.model;
-    e.c.model = XenonWindow::FromBrowser(isoB)->model();
-    const bool faded = [e.c.toolbar.layer animationForKey:kCATransition] != nil;
-    e.c.model = shown;
+    // The top bar's controls cross-fade WITH the slide: Iso's fade in over
+    // Home's by the slide's progress (the glass only blends its colours), a
+    // cancel puts Home's back, a landing ends on the real strip, opaque.
+    XNSidebarView* sb = e.c.sidebar;
+    XNToolbarBubbleView* strip = e.c.toolbar;
+    id<XNBrowserModelProtocol> isoModel = XenonWindow::FromBrowser(isoB)->model();
+    [sb testSwipeToRaw:-100000];
+    Spin(0.05);
+    const CGFloat pitch = fabs(sb.spaceSwipeOffset);
+    [sb testSwipeToRaw:0];
+    [sb testReleaseSwipe];
+    Spin(0.6);
+    Check(pitch > 50 && !e.c.toolbarBlendContents && strip.contentsAlpha == 1,
+          [NSString stringWithFormat:@"shell-1: at rest no top-bar blend (pitch %.0f)", pitch]);
+    int off = 0, samples = 0;
+    NSMutableString* seen = [NSMutableString string];
+    for (CGFloat f : {0.3, 0.6}) {
+      [sb testSwipeToRaw:-pitch * f];
+      Spin(0.05);
+      const CGFloat p = e.c.shellState.swipeProgress;
+      XNToolbarBubbleView* ghost = e.c.toolbarBlendContents;
+      const bool ok = ghost && ghost.contentsOnly && ghost.model == isoModel &&
+                      ghost.superview && [ghost isDescendantOf:strip] &&
+                      fabs(ghost.alphaValue - p) < 0.02 &&
+                      fabs(strip.contentsAlpha - (1 - p)) < 0.02 && strip.alphaValue == 1 &&
+                      strip.glassView.alphaValue == 1 && fabs(p - f) < 0.1;
+      [seen appendFormat:@" p %.2f: Iso %.2f Home %.2f;", p, ghost.alphaValue,
+                         strip.contentsAlpha];
+      off += ok ? 0 : 1;
+      ++samples;
+    }
+    Check(samples == 2 && off == 0,
+          [NSString stringWithFormat:@"shell-1: mid-swipe the top bar's controls blend with the "
+                                     @"slide: Iso's = p, Home's = 1 - p, glass opaque (%@)", seen]);
+    [sb testSwipeToRaw:0];
+    [sb testReleaseSwipe];
+    Spin(0.6);
+    Check(!e.c.toolbarBlendContents && strip.contentsAlpha == 1 && e.c.model != isoModel &&
+              host.shownSpaceID == homeID,
+          @"shell-1: a cancelled swipe puts Home's top bar back, opaque, no stand-in left");
+    [sb testSwipeToRaw:-pitch * 0.6];
+    Spin(0.05);
+    [sb testReleaseSwipe];
+    bool landed = WaitFor(^{
+      return !host.liveSliding && !host.swapping && host.shownSpaceID == isoID;
+    }, 5);
+    Check(landed && !e.c.toolbarBlendContents && strip.contentsAlpha == 1 &&
+              e.c.model == isoModel && strip.model == isoModel && OneShell(host),
+          @"shell-1: a landed swipe ends on the real top bar bound to Iso, opaque, no stand-in");
     Spin(0.3);
-    Check(faded && OneShell(host), @"shell-1: a Space rebind cross-fades the top bar");
+    FollowShownWindow(e);
+    Check(SwitchToSpace(e, @"Home") && !e.c.toolbarBlendContents && e.c.toolbar.contentsAlpha == 1,
+          @"shell-1: a click switch back to Home ends on the real top bar too");
   }
 
   // Swipes that land: Home to Iso, then back.
@@ -10949,6 +11000,151 @@ SlideViews ReadSlideViews(NSView* home, NSView* iso) {
   return v;
 }
 
+// The sidebar's recycled rows act on the shown Space (the shell rebinds the
+// one sidebar's model on a switch), and an empty state takes part in the
+// slide like a page: page -> empty, empty -> page, empty -> empty.
+void SharedSlideRowsAndEmpty(Env& e, XNWindowHost* host, const std::string& base) {
+  FollowGroup(e, host);
+  const NSInteger homeID = RegisteredSpaceNamed(@"Home").identifier;
+  const NSInteger isoID = RegisteredSpaceNamed(@"Iso").identifier;
+  NSString* page = [@(base.c_str()) stringByAppendingString:@"xn-red.html"];
+  XNSidebarView* sb = e.c.sidebar;
+
+  // Selecting a tab through its row, in each Space (rows made while the
+  // other Space was bound), and the New Tab row.
+  for (NSString* name : @[ @"Iso", @"Home" ]) {
+    Check(SwitchToSpace(e, name), [NSString stringWithFormat:@"shared slide rows: %@ shown", name]);
+    id<XNBrowserModelProtocol> model = e.model;
+    if (model.store.space.tabs.count < 2) {
+      OpenURLTab(e, page, "xn-red.html");
+    }
+    XNTab* active = model.store.activeTab;
+    __block XNSidebarTabRow* target = nil;
+    WaitFor(^{
+      for (XNSidebarTabRow* row in ViewsOfClass(sb, XNSidebarTabRow.class)) {
+        if (row.tab && row.tab != active &&
+            [model.store.space.tabs indexOfObjectIdenticalTo:row.tab] != NSNotFound) {
+          target = row;
+          return true;
+        }
+      }
+      return false;
+    }, 3);
+    XNTab* wanted = target.tab;
+    if (target.onSelect) {
+      target.onSelect();
+    }
+    const bool selected = WaitFor(^{ return model.store.activeTab == wanted; }, 3);
+    Check(wanted && selected && e.c.model == model,
+          [NSString stringWithFormat:@"shared slide rows: in %@ a click on another tab's row "
+                                     @"selects it in %@'s own model", name, name]);
+    const NSUInteger before = model.store.space.tabs.count;
+    NSArray<NSView*>* cells = ViewsOfClass(sb, NSClassFromString(@"XNNewTabCell"));
+    XNBoxView* cell = (XNBoxView*)cells.firstObject;
+    // The shell opens the command bar for it; without that hook the row adds
+    // a tab through the sidebar's model itself (the path that kept a stale
+    // model).
+    void (^onNewTab)(void) = sb.onNewTab;
+    sb.onNewTab = nil;
+    if (cell.onClick) {
+      cell.onClick(nil);
+    }
+    sb.onNewTab = onNewTab;
+    const bool added = WaitFor(^{ return model.store.space.tabs.count == before + 1; }, 5);
+    Check(cell && added,
+          [NSString stringWithFormat:@"shared slide rows: in %@ the New Tab row opens a tab in "
+                                     @"%@ (%lu -> %lu)", name, name, (unsigned long)before,
+                                     (unsigned long)model.store.space.tabs.count]);
+    Spin(0.5);
+  }
+  // Home shown. Pitch of one Space.
+  [sb testSwipeToRaw:-100000];
+  Spin(0.05);
+  const CGFloat pitch = fabs(sb.spaceSwipeOffset);
+  [sb testSwipeToRaw:0];
+  [sb testReleaseSwipe];
+  Spin(0.6);
+  NSView* homeContent = xenon::SharedWindowContentOf([host proxyForSpace:homeID]);
+  NSView* isoContent = xenon::SharedWindowContentOf([host proxyForSpace:isoID]);
+  NSView* empty = e.c.emptyStateView;
+
+  // |dir| -1: toward Iso (the next Space), +1: toward Home. |emptyFrom|: the
+  // shown Space has its empty state; |emptyTo|: the target has.
+  auto midSlide = [&](CGFloat dir, bool emptyFrom, bool emptyTo, NSString* tag) {
+    NSMutableString* seen = [NSMutableString string];
+    int off = 0;
+    for (CGFloat f : {0.3, 0.6}) {
+      [sb testSwipeToRaw:dir * pitch * f];
+      Spin(0.05);
+      const CGFloat p = host.liveSlideProgress;
+      const CGFloat want = emptyFrom == emptyTo ? 1 : (emptyFrom ? 1 - p : p);
+      const CGFloat fill = e.c.backdropHoleFill;
+      const bool ok = host.liveSliding && fabs(p - f) < 0.1 && !empty.hidden &&
+                      fabs(empty.alphaValue - want) < 0.02 &&
+                      (emptyFrom == emptyTo ? !e.c.emptyStateBlending
+                                            : (e.c.emptyStateBlending &&
+                                               fabs(fill - want) < 0.02)) &&
+                      !host.fading;
+      [seen appendFormat:@" p %.2f: empty %.2f (want %.2f) hole fill %.2f;", p,
+                         empty.alphaValue, want, fill];
+      off += ok ? 0 : 1;
+    }
+    Check(off == 0, [NSString stringWithFormat:@"shared slide empty: %@: mid-gesture the live "
+                                               @"slide runs and the empty state's share follows "
+                                               @"the progress (%@)", tag, seen]);
+  };
+  auto cancelAndLand = [&](CGFloat dir, NSInteger fromID, NSInteger toID, bool emptyTo,
+                           NSString* tag) {
+    [sb testSwipeToRaw:0];
+    [sb testReleaseSwipe];
+    Spin(0.6);
+    const bool emptyFrom = e.c.emptyStateVisible;
+    Check(!host.liveSliding && host.shownSpaceID == fromID && !e.c.emptyStateBlending &&
+              empty.hidden == !emptyFrom && empty.alphaValue == 1 &&
+              e.c.backdropHoleFill == 0 && homeContent.alphaValue == 1 &&
+              isoContent.alphaValue == 1,
+          [NSString stringWithFormat:@"shared slide empty: %@: a cancel puts the shown Space's "
+                                     @"page area back exactly", tag]);
+    [sb testSwipeToRaw:dir * pitch * 0.6];
+    Spin(0.05);
+    [sb testReleaseSwipe];
+    __block int fades = 0;
+    const bool landed = WaitFor(^{
+      if (host.fading) {
+        ++fades;
+      }
+      return host.shownSpaceID == toID && !host.swapping && !host.liveSliding;
+    }, 5);
+    // No fade after the landing either (the empty state's own 0.25 s fade).
+    const bool emptyAnimating = [empty.layer animationForKey:@"opacity"] != nil;
+    Spin(0.4);
+    FollowGroup(e, host);
+    Check(landed && fades == 0 && !emptyAnimating && e.c.emptyStateVisible == emptyTo &&
+              empty.hidden == !emptyTo && empty.alphaValue == 1 && !e.c.emptyStateBlending &&
+              !e.c.toolbarBlendContents,
+          [NSString stringWithFormat:@"shared slide empty: %@: the landing shows the target at "
+                                     @"once, no crossfade or empty-state fade after the slide "
+                                     @"(%d fade samples, empty animating %d)", tag, fades,
+                                     emptyAnimating]);
+  };
+
+  XNChromiumBrowserModel* isoModel = [host modelForSpace:isoID];
+  XNChromiumBrowserModel* homeModel = [host modelForSpace:homeID];
+  [isoModel showEmptyState];
+  Spin(0.5);
+  Check(!isoModel.activeTab && homeModel.activeTab && host.shownSpaceID == homeID,
+        @"shared slide empty: Iso shows its empty state, Home a page");
+  midSlide(-1, false, true, @"page -> empty");
+  cancelAndLand(-1, homeID, isoID, true, @"page -> empty");
+  midSlide(1, true, false, @"empty -> page");
+  cancelAndLand(1, isoID, homeID, false, @"empty -> page");
+  [homeModel showEmptyState];
+  Spin(0.6);
+  Check(!homeModel.activeTab && e.c.emptyStateVisible, @"shared slide empty: Home empty too");
+  midSlide(-1, true, true, @"empty -> empty");
+  cancelAndLand(-1, homeID, isoID, true, @"empty -> empty");
+}
+
 // The pages blend with the sidebar's slide, in lockstep, in place; the
 // switch of Chromium's state happens only when the slide lands; the window's
 // first frame on screen is never a see-through hole (launch and Cmd+N).
@@ -11182,6 +11378,7 @@ void RunSharedSlide() {
     WaitFor(^{ return XNWindowHost.allHosts.count == 1; }, 15);
     Spin(0.5);
   }
+  SharedSlideRowsAndEmpty(e, host, base);
 }
 
 void RunSharedFrames() {

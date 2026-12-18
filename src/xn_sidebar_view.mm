@@ -3404,35 +3404,36 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 
 // Wires a freshly created table row. The row is recycled for other tabs, so
 // every handler resolves the tab (and its index) through the model when the
-// click happens, never from a captured index.
+// click happens, never from a captured index. Nor from a captured model: the
+// shell rebinds the sidebar to another Space's model on a switch and the
+// recycled rows stay, so the model is the sidebar's current one at the click.
 - (void)xn_setUpTabRow:(XNSidebarTabRow*)row {
-  __weak id<XNBrowserModelProtocol> weakModel = _model;
   __weak XNSidebarView* weakSelf = self;
   __weak XNSidebarTabRow* weakRow = row;
   NSInteger (^indexOfTab)(void) = ^NSInteger {
     XNTab* t = weakRow.tab;
-    NSUInteger idx = t ? [weakModel.store.space.tabs indexOfObjectIdenticalTo:t]
+    NSUInteger idx = t ? [weakSelf.model.store.space.tabs indexOfObjectIdenticalTo:t]
                        : NSNotFound;
     return idx == NSNotFound ? -1 : (NSInteger)idx;
   };
   row.onSelect = ^{
     NSInteger idx = indexOfTab();
-    if (idx >= 0) [weakModel selectTabAtIndex:idx];
+    if (idx >= 0) [weakSelf.model selectTabAtIndex:idx];
   };
   row.onClose = ^{
     NSInteger idx = indexOfTab();
-    if (idx >= 0) [weakModel closeTabAtIndex:idx];  // Unpins pinned tabs.
+    if (idx >= 0) [weakSelf.model closeTabAtIndex:idx];  // Unpins pinned tabs.
   };
   // Media buttons act on the row's tab and never select it.
   row.onToggleMute = ^{
-    id<XNBrowserModelProtocol> model = weakModel;
+    id<XNBrowserModelProtocol> model = weakSelf.model;
     XNTab* t = weakRow.tab;
     if (t) {
       [model toggleMuteForTab:t];
     }
   };
   row.onTogglePlayPause = ^{
-    id<XNBrowserModelProtocol> model = weakModel;
+    id<XNBrowserModelProtocol> model = weakSelf.model;
     XNTab* t = weakRow.tab;
     if (t) {
       [model togglePlayPauseForTab:t];
@@ -3544,7 +3545,6 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   }
   id<XNBrowserModelProtocol> model = _model;
   XNSpace* space = model.store.space;
-  __weak id<XNBrowserModelProtocol> weakModel = model;
   __weak XNSidebarView* weakSelf = self;
 
   // Favorite tiles, reused by tab identity. The selected favorite (if any)
@@ -3560,7 +3560,8 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
       __weak XNTab* weakFavorite = favorite;
       tile.onClick = ^(NSEvent* event) {
         XNTab* f = weakFavorite;
-        if (f) [weakModel selectFavorite:f];
+        // The sidebar's model at the click: tiles outlive a Space rebind.
+        if (f) [weakSelf.model selectFavorite:f];
       };
       tile.menuProvider = ^NSMenu* {
         XNTab* f = weakFavorite;
@@ -3571,14 +3572,14 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
         [weakSelf xn_beginFavoriteDrag:weakTile event:event start:start];
       };
       tile.mediaControls.onToggleMute = ^{
-        id<XNBrowserModelProtocol> m = weakModel;
+        id<XNBrowserModelProtocol> m = weakSelf.model;
         XNTab* f = weakFavorite;
         if (f) {
           [m toggleMuteForTab:f];
         }
       };
       tile.mediaControls.onTogglePlayPause = ^{
-        id<XNBrowserModelProtocol> m = weakModel;
+        id<XNBrowserModelProtocol> m = weakSelf.model;
         XNTab* f = weakFavorite;
         if (f) {
           [m togglePlayPauseForTab:f];
@@ -3702,7 +3703,6 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 
 // "+   New Tab" (Figma 1:101: pl 12, 13pt @ 75%), first in the tab list.
 - (XNBoxView*)makeNewTabRow {
-  __weak id<XNBrowserModelProtocol> weakModel = _model;
   __weak XNSidebarView* weakSelf = self;
   XNBoxView* newTab = [[XNNewTabCell alloc] init];
   newTab.cornerRadius = 10;
@@ -3731,7 +3731,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
     if (strongSelf.onNewTab) {
       strongSelf.onNewTab();
     } else {
-      [weakModel addNewTabWithURL:nil];
+      [strongSelf.model addNewTabWithURL:nil];  // The model at the click.
     }
   };
   return newTab;

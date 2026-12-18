@@ -2419,6 +2419,18 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   [host slideFromSpace:_spaceID toSpace:target progress:MIN(1, progress) side:to > from ? 1 : -1];
 }
 
+- (id<XNBrowserModelProtocol>)modelForSpaceAtIndex:(NSInteger)index {
+  if (!_spaceID) {
+    return index == 0 ? self : nil;  // A private window: its one Space.
+  }
+  const NSInteger sid = [self spaceIDAtIndex:index];
+  if (sid == _spaceID) {
+    return self;
+  }
+  XNWindowHost* host = _spaceID ? [XNWindowHost hostOfModel:self] : nil;
+  return sid ? [host modelForSpace:sid] : nil;
+}
+
 // Another Space is another profile, so another Browser: the host binds the
 // window's shell to it and shows its page as soon as it can.
 - (void)selectSpaceAtIndex:(NSInteger)index {

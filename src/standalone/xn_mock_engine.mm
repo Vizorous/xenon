@@ -553,6 +553,10 @@ NSString* Trimmed(NSString* s) {
 - (void)spaceSlideFromIndex:(NSInteger)from toIndex:(NSInteger)to progress:(CGFloat)progress {
 }
 
+- (id<XNBrowserModelProtocol>)modelForSpaceAtIndex:(NSInteger)index {
+  return (index >= 0 && index < (NSInteger)_window.engines.count) ? _window.engines[index] : nil;
+}
+
 - (void)addSpaceNamed:(NSString*)name {
   [self addSpaceNamed:name emoji:@"✨"];
 }

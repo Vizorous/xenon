@@ -50,8 +50,6 @@ constexpr CGFloat kRevealSlack = 10;
 constexpr CGFloat kPeekKeepOpenMargin = 100;
 constexpr NSTimeInterval kRevealDuration = 0.22;
 constexpr NSTimeInterval kConcealDuration = 0.18;
-// The top bar's contents cross-fade to the new Space instead of snapping.
-constexpr NSTimeInterval kSpaceToolbarFadeDuration = 0.2;
 constexpr NSTimeInterval kConcealDelay = 0.3;
 // Carbon: the undocumented menu bar reveal event (fraction in 'rvlf'), as in
 // chrome/browser/ui/cocoa/fullscreen/fullscreen_menubar_tracker.mm.
@@ -341,19 +339,40 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 // Radius of the hole's bottom corners; its top corners are square (the
 // toolbar strip sits flush on top of the page).
 @property(nonatomic) CGFloat holeRadius;
+// How much of the backdrop still covers the hole (0: the page shows through,
+// 1: closed). A Space slide between a page and an empty state blends it.
+@property(nonatomic) CGFloat holeFill;
 @end
 
 @implementation XNBackdropView {
-  CAShapeLayer* _mask;
+  CALayer* _mask;
+  CAShapeLayer* _outside;  // Everything but the hole, opaque.
+  CAShapeLayer* _fill;     // The hole, at |holeFill|.
 }
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
     self.wantsLayer = YES;
-    _mask = [CAShapeLayer layer];
-    _mask.fillRule = kCAFillRuleEvenOdd;
+    _mask = [CALayer layer];
+    _outside = [CAShapeLayer layer];
+    _outside.fillRule = kCAFillRuleEvenOdd;
+    _fill = [CAShapeLayer layer];
+    _fill.opacity = 0;
+    [_mask addSublayer:_outside];
+    [_mask addSublayer:_fill];
     self.layer.mask = _mask;
   }
   return self;
+}
+- (void)setHoleFill:(CGFloat)fill {
+  fill = std::clamp(fill, (CGFloat)0, (CGFloat)1);
+  if (fill == _holeFill) {
+    return;
+  }
+  _holeFill = fill;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _fill.opacity = fill;
+  [CATransaction commit];
 }
 - (void)setHoleRect:(NSRect)rect {
   _holeRect = rect;
@@ -368,7 +387,10 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   _mask.frame = self.layer.bounds;
+  _outside.frame = _mask.bounds;
+  _fill.frame = _mask.bounds;
   CGMutablePathRef path = CGPathCreateMutable();
+  CGMutablePathRef holePath = CGPathCreateMutable();
   CGPathAddRect(path, nullptr, self.layer.bounds);
   if (!NSIsEmptyRect(_holeRect)) {
     // The mask path is in the view's own (flipped, y down) coordinates, like
@@ -386,9 +408,16 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
     CGPathAddArcToPoint(path, nullptr, x1, bottom, x1 - r, bottom, r);
     CGPathAddArcToPoint(path, nullptr, x0, bottom, x0, bottom - r, r);
     CGPathCloseSubpath(path);
+    CGPathMoveToPoint(holePath, nullptr, x0, top);
+    CGPathAddLineToPoint(holePath, nullptr, x1, top);
+    CGPathAddArcToPoint(holePath, nullptr, x1, bottom, x1 - r, bottom, r);
+    CGPathAddArcToPoint(holePath, nullptr, x0, bottom, x0, bottom - r, r);
+    CGPathCloseSubpath(holePath);
   }
-  _mask.path = path;
+  _outside.path = path;
+  _fill.path = holePath;
   CGPathRelease(path);
+  CGPathRelease(holePath);
   [CATransaction commit];
 }
 - (NSView*)hitTest:(NSPoint)point {
@@ -481,6 +510,12 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNGlassView* _emptyGlass;  // Same glass as the sidebar and the strip.
   BOOL _emptyShown;          // Logical state (the fade may still run).
   NSUInteger _emptyFadeGeneration;
+  // Space slide (-blendSpaceFrom:to:progress:): the neighbour Space's top bar
+  // controls over the real ones, and the empty state blended by progress when
+  // exactly one of the two Spaces shows it.
+  XNToolbarBubbleView* _toolbarBlend;
+  BOOL _emptyBlending;
+  CGFloat _emptyBlendWeight;  // The empty state's share of the page area.
   NSLayoutConstraint* _sidebarLeading;
   NSLayoutConstraint* _webLeading;
   NSLayoutConstraint* _floatLeading;
@@ -724,18 +759,16 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [self hidePermissionPrompt];
   [self hidePathfinderSuggestion];
   [self hideFindBarAnimated:NO];
-  if (_model && _toolbar.layer) {
-    CATransition* fade = [CATransition animation];
-    fade.type = kCATransitionFade;
-    fade.duration = kSpaceToolbarFadeDuration;
-    [_toolbar.layer addAnimation:fade forKey:@"xn.spaceFade"];
-  }
+  // A slide to this Space already blended the top bar's contents and the
+  // empty state up to it (progress 1): the rebind lands on the same picture,
+  // then the blend's stand-ins go (no fade after the slide).
   _model = model;
   _sidebar.model = model;
   _toolbar.model = model;
   [self observeStores];
   [self applySpaceBackground];
   [self reload];
+  [self endContentsBlend];
   [self permissionPromptChanged:nil];
 }
 
@@ -983,7 +1016,15 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 // The backdrop hole shows the page; closed while the empty state shows (the
 // window backdrop is the empty panel's background).
 - (void)updateBackdropHole {
-  _backdropHole.holeRect = (_emptyShown || _pageHoleClosed) ? NSZeroRect : _web.frame;
+  if (_emptyBlending && !_pageHoleClosed) {
+    // Between a page and an empty state: the backdrop covers the page by the
+    // empty state's share, so the empty glass refracts the same mix.
+    _backdropHole.holeRect = _web.frame;
+    _backdropHole.holeFill = _emptyBlendWeight;
+  } else {
+    _backdropHole.holeRect = (_emptyShown || _pageHoleClosed) ? NSZeroRect : _web.frame;
+    _backdropHole.holeFill = 0;
+  }
   _backdropHole.holeRadius = self.contentsCornerRadius;
 }
 
@@ -1433,10 +1474,12 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
       // Back on the current space exactly (cancel / rubber-band / settle).
       [self restoreCurrentSpaceVisuals];
     }
+    [self endContentsBlend];
     return;
   }
   progress = MIN(1, progress);
   [_shell setSwipeTarget:to progress:progress];
+  [self blendContentsTo:to progress:progress];
   {
     NSColor* a = [self loadingBarColorOfSpaceAtIndex:from];
     NSColor* b = [self loadingBarColorOfSpaceAtIndex:to];
@@ -1758,8 +1801,14 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
     return;
   }
   _emptyShown = empty;
-  [self updateBackdropHole];
   const NSUInteger generation = ++_emptyFadeGeneration;
+  if (_emptyBlending) {
+    // A Space slide drives it: the rebind at its landing (or a change on
+    // either side mid-slide) re-applies the blend, no fade of its own.
+    [self applyEmptyBlend];
+    return;
+  }
+  [self updateBackdropHole];
   const BOOL animate = self.window.visible && _emptyState.superview &&
                        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
   _page.hidden = empty;  // Standalone: the mock page is not under the glass.
@@ -1800,6 +1849,109 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
                                              }
                                            }];
   [NSRunLoop.mainRunLoop addTimer:done forMode:NSRunLoopCommonModes];
+}
+
+#pragma mark Space slide: top bar and empty state
+
+// Every frame of a Space slide: the neighbour Space's top bar controls fade in
+// over the real ones as they fade out (the glass is blended with the colours),
+// and the empty state of whichever side shows one takes its share of the page
+// area, all by |progress|. Reduce Motion: nothing here, the rebind snaps.
+- (void)blendContentsTo:(NSInteger)to progress:(CGFloat)progress {
+  id<XNBrowserModelProtocol> target = [_model modelForSpaceAtIndex:to];
+  if (!target || target == _model ||
+      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    [self endContentsBlend];
+    return;
+  }
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  if (_toolbarBlend.model != target) {
+    [_toolbarBlend removeFromSuperview];
+    _toolbarBlend = [[XNToolbarBubbleView alloc] initWithModel:target contentsOnly:YES];
+    _toolbarBlend.alphaValue = 0;
+    [_toolbar addContentsOverlay:_toolbarBlend];
+    [_toolbar layoutSubtreeIfNeeded];
+  }
+  _toolbarBlend.alphaValue = progress;
+  _toolbar.contentsAlpha = 1 - progress;
+  [CATransaction commit];
+  [self blendEmptyStateTo:target progress:progress];
+}
+
+// Page <-> empty: the empty panel (and the backdrop behind it) fade over the
+// page by the empty Space's share. Empty <-> empty: the panel stays, only its
+// glass colours blend. Page <-> page: the window host blends the pages.
+- (void)blendEmptyStateTo:(id<XNBrowserModelProtocol>)target progress:(CGFloat)progress {
+  const BOOL toEmpty = target.store.activeTab == nil;
+  if (toEmpty == _emptyShown) {
+    if (_emptyBlending) {
+      [self endEmptyBlend];
+    }
+    return;
+  }
+  _emptyBlending = YES;
+  _emptyBlendWeight = _emptyShown ? 1 - progress : progress;
+  if (!_attached && _emptyShown) {
+    // Standalone: the incoming Space's page under the fading empty state.
+    _page.tab = target.store.activeTab;
+    _page.hidden = NO;
+  }
+  [self applyEmptyBlend];
+}
+
+- (void)applyEmptyBlend {
+  ++_emptyFadeGeneration;  // A running fade's end must not hide it.
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [_emptyState.layer removeAnimationForKey:@"opacity"];
+  _emptyState.hidden = NO;
+  _emptyState.alphaValue = _emptyBlendWeight;
+  [self updateBackdropHole];
+  [CATransaction commit];
+}
+
+// The empty state as the bound Space has it, no fade.
+- (void)endEmptyBlend {
+  if (!_emptyBlending) {
+    return;
+  }
+  _emptyBlending = NO;
+  _emptyBlendWeight = 0;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [_emptyState.layer removeAnimationForKey:@"opacity"];
+  _emptyState.alphaValue = 1;
+  _emptyState.hidden = !_emptyShown;
+  if (!_attached) {
+    _page.hidden = _emptyShown;
+    _page.tab = _model.store.activeTab;
+  }
+  [self updateBackdropHole];
+  [CATransaction commit];
+}
+
+// Puts the top bar and the empty state back on the bound Space (cancel, or
+// the landing's rebind).
+- (void)endContentsBlend {
+  if (_toolbarBlend) {
+    [_toolbarBlend removeFromSuperview];
+    _toolbarBlend = nil;
+  }
+  _toolbar.contentsAlpha = 1;
+  [self endEmptyBlend];
+}
+
+- (XNToolbarBubbleView*)toolbarBlendContents {
+  return _toolbarBlend;
+}
+
+- (BOOL)emptyStateBlending {
+  return _emptyBlending;
+}
+
+- (CGFloat)backdropHoleFill {
+  return _backdropHole ? _backdropHole.holeFill : -1;
 }
 
 // Standalone only. Skips the page redraw, title and cursor-rect work when the

@@ -140,6 +140,12 @@ CGFloat XNWindowCornerRadius(NSWindow* window);
 // The empty state's Liquid Glass (tint, strength, blur follow the space like
 // the sidebar's and the strip's).
 @property(nonatomic, readonly) XNGlassView* emptyStateGlass;
+// During a Space slide (tests): the neighbour Space's top bar controls laid
+// over the real ones (nil at rest), whether the empty state is blended with a
+// page, and how much of the page hole the backdrop covers (-1 standalone).
+@property(nonatomic, readonly, nullable) XNToolbarBubbleView* toolbarBlendContents;
+@property(nonatomic, readonly) BOOL emptyStateBlending;
+@property(nonatomic, readonly) CGFloat backdropHoleFill;
 - (BOOL)sidebarOwnsPointerAtWindowPoint:(NSPoint)windowPoint;
 // The window-level event interceptor (YES = consumed).
 - (BOOL)interceptEvent:(NSEvent*)event;

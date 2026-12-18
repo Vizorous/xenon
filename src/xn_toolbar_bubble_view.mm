@@ -953,6 +953,8 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   XNGlassView* _glass;
   NSLayoutConstraint* _glassOverhang;
   NSLayoutConstraint* _rowBottom;
+  NSStackView* _row;  // Every control of the strip, on the glass.
+  BOOL _contentsOnly;
   XNIconButton* _back;
   XNIconButton* _forward;
   XNIconButton* _reload;
@@ -974,38 +976,44 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 }
 
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model {
+  return [self initWithModel:model contentsOnly:NO];
+}
+
+- (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model contentsOnly:(BOOL)contentsOnly {
   if ((self = [super initWithFrame:NSMakeRect(0, 0, 800, kXNToolbarHeight)])) {
     _model = model;
+    _contentsOnly = contentsOnly;
     _seenCompleted = [NSMutableSet set];
     _knownCompleted = [NSMutableSet set];
     self.translatesAutoresizingMaskIntoConstraints = NO;
-    self.wantsLayer = YES;  // The Space rebind cross-fades this layer.
 
-    // Glass with only the top corners rounded: the glass is taller than
-    // the strip by its radius and the clip view cuts off the bottom
-    // corners (and the glass's bottom rim), so the square bottom edge
-    // meets the page seamlessly.
-    _clip = [[NSView alloc] initWithFrame:self.bounds];
-    _clip.translatesAutoresizingMaskIntoConstraints = NO;
-    _clip.wantsLayer = YES;
-    _clip.layer.masksToBounds = YES;
-    [self addSubview:_clip];
-    XNPinEdges(_clip, self, NSEdgeInsetsZero);
+    NSView* content = self;
+    if (!contentsOnly) {
+      // Glass with only the top corners rounded: the glass is taller than
+      // the strip by its radius and the clip view cuts off the bottom
+      // corners (and the glass's bottom rim), so the square bottom edge
+      // meets the page seamlessly.
+      _clip = [[NSView alloc] initWithFrame:self.bounds];
+      _clip.translatesAutoresizingMaskIntoConstraints = NO;
+      _clip.wantsLayer = YES;
+      _clip.layer.masksToBounds = YES;
+      [self addSubview:_clip];
+      XNPinEdges(_clip, self, NSEdgeInsetsZero);
 
-    _glass = [[XNGlassView alloc] initWithFrame:self.bounds];
-    _glass.translatesAutoresizingMaskIntoConstraints = NO;
-    [_clip addSubview:_glass];
-    _glassOverhang = [_glass.bottomAnchor constraintEqualToAnchor:_clip.bottomAnchor];
-    XNActivate(@[
-      [_glass.leadingAnchor constraintEqualToAnchor:_clip.leadingAnchor],
-      [_glass.trailingAnchor constraintEqualToAnchor:_clip.trailingAnchor],
-      [_glass.topAnchor constraintEqualToAnchor:_clip.topAnchor],
-      _glassOverhang,
-    ]);
+      _glass = [[XNGlassView alloc] initWithFrame:self.bounds];
+      _glass.translatesAutoresizingMaskIntoConstraints = NO;
+      [_clip addSubview:_glass];
+      _glassOverhang = [_glass.bottomAnchor constraintEqualToAnchor:_clip.bottomAnchor];
+      XNActivate(@[
+        [_glass.leadingAnchor constraintEqualToAnchor:_clip.leadingAnchor],
+        [_glass.trailingAnchor constraintEqualToAnchor:_clip.trailingAnchor],
+        [_glass.topAnchor constraintEqualToAnchor:_clip.topAnchor],
+        _glassOverhang,
+      ]);
 
-    XNStripContentView* content =
-        [[XNStripContentView alloc] initWithFrame:self.bounds];
-    _glass.contentView = content;
+      content = [[XNStripContentView alloc] initWithFrame:self.bounds];
+      _glass.contentView = content;
+    }
 
     _back = [XNIconButton buttonWithSymbol:@"chevron.left"
                                  pointSize:13
@@ -1074,6 +1082,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     [row setHuggingPriority:NSLayoutPriorityDefaultHigh
              forOrientation:NSLayoutConstraintOrientationHorizontal];
     [content addSubview:row];
+    _row = row;
     _rowBottom = [row.bottomAnchor constraintEqualToAnchor:content.bottomAnchor];
     XNActivate(@[
       [row.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
@@ -1082,7 +1091,9 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
       _rowBottom,
     ]);
 
-    self.cornerRadius = 12;
+    if (!contentsOnly) {
+      self.cornerRadius = 12;
+    }
     [self observeModel];
   }
   return self;
@@ -1128,7 +1139,34 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 }
 
 - (NSView*)hitTest:(NSPoint)point {
-  return _clickThrough ? nil : [super hitTest:point];
+  return (_clickThrough || _contentsOnly) ? nil : [super hitTest:point];
+}
+
+- (BOOL)isContentsOnly {
+  return _contentsOnly;
+}
+
+- (CGFloat)contentsAlpha {
+  return _row.alphaValue;
+}
+
+- (void)setContentsAlpha:(CGFloat)alpha {
+  _row.alphaValue = alpha;
+}
+
+- (void)addContentsOverlay:(NSView*)overlay {
+  NSView* content = _row.superview;
+  if (!content || overlay.superview == content) {
+    return;
+  }
+  overlay.translatesAutoresizingMaskIntoConstraints = NO;
+  [content addSubview:overlay positioned:NSWindowAbove relativeTo:_row];
+  XNActivate(@[
+    [overlay.leadingAnchor constraintEqualToAnchor:_row.leadingAnchor],
+    [overlay.trailingAnchor constraintEqualToAnchor:_row.trailingAnchor],
+    [overlay.topAnchor constraintEqualToAnchor:_row.topAnchor],
+    [overlay.bottomAnchor constraintEqualToAnchor:_row.bottomAnchor],
+  ]);
 }
 
 - (XNGlassView*)glassView {

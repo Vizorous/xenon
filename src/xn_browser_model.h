@@ -333,6 +333,11 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // towards the one at |to| (|to| == |from| or 0: at rest / cancelled).
 // Chromium moves the Spaces' pages with it.
 - (void)spaceSlideFromIndex:(NSInteger)from toIndex:(NSInteger)to progress:(CGFloat)progress;
+// The engine of the Space at |index| of |spaceList| (this one for its own
+// Space); nil while that Space has no engine yet. The shell reads a
+// neighbour's store through it to blend its top bar and empty state with a
+// slide.
+- (nullable id<XNBrowserModelProtocol>)modelForSpaceAtIndex:(NSInteger)index;
 
 #pragma mark Settings
 // Xenon's settings. With Chromium they are the xenon.* profile prefs, edited

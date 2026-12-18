@@ -474,6 +474,11 @@ void InstallOnce() {
   // fades out over it. Either way the page area shows
   // (1 - p) outgoing + p incoming.
   BOOL _liveNewAbove;
+  // The live slide's sides that show their empty state (no page): the shell
+  // blends its empty panel over the page area; the host keeps that side's
+  // page out of the picture.
+  BOOL _liveOldEmpty;
+  BOOL _liveNewEmpty;
   __weak NSView* _liveOldContent;
   __weak NSView* _liveNewContent;
   // The shown page has no frame yet: its Space's backdrop covers it.
@@ -1702,14 +1707,16 @@ void InstallOnce() {
   }
   NSView* oldContent = xenon::SharedWindowContentOf(oit->second.proxy);
   NSView* newContent = xenon::SharedWindowContentOf(nit->second.proxy);
-  // An empty state (no page, the backdrop is the panel) or a page still
-  // covered on either side: the pages cannot slide; the crossfade path runs.
   if (!oldContent || !newContent || oldContent.hidden ||
-      oldContent.superview != newContent.superview || _shell.emptyStateVisible ||
-      _shell.pageHoleClosed || _coveredSpace || ![nit->second.window->model() activeTab] ||
-      ![oit->second.window->model() activeTab]) {
+      oldContent.superview != newContent.superview) {
     return NO;
   }
+  // An empty state on either side takes part too: the shell fades its empty
+  // panel with the slide (-blendSpaceFrom:to:progress:), the host shows only
+  // the other side's page under it. A page still covered (not drawn yet)
+  // stays under the closed backdrop; the landing uncovers the incoming one.
+  const BOOL oldEmpty = _shell.emptyStateVisible || ![oit->second.window->model() activeTab];
+  const BOOL newEmpty = ![nit->second.window->model() activeTab];
   [self endFade];
   if (!(_swapping && _incoming == to)) {
     if (_swapping) {
@@ -1722,10 +1729,14 @@ void InstallOnce() {
   }
   NSArray<NSView*>* order = oldContent.superview.subviews;
   _liveNewAbove = [order indexOfObject:newContent] > [order indexOfObject:oldContent];
+  _liveOldEmpty = oldEmpty;
+  _liveNewEmpty = newEmpty;
   // Fully transparent first when it fades in, so it never flashes.
-  newContent.alphaValue = _liveNewAbove ? 0 : 1;
-  oldContent.alphaValue = 1;
-  newContent.hidden = NO;
+  newContent.alphaValue = _liveNewAbove && !oldEmpty ? 0 : 1;
+  oldContent.alphaValue = oldEmpty && !newEmpty ? 0 : 1;
+  if (!newEmpty) {
+    newContent.hidden = NO;  // An empty Space's hidden page stays out.
+  }
   _live = YES;
   _liveTo = to;
   _liveOldContent = oldContent;
@@ -1738,8 +1749,13 @@ void InstallOnce() {
   const CGFloat p = _liveProgress;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  // The pages stay in place; the upper one's opacity carries the blend.
-  if (_liveNewAbove) {
+  // The pages stay in place; the upper one's opacity carries the blend. A
+  // side with its empty state has no page in the picture: the shell's empty
+  // panel carries that blend.
+  if (_liveOldEmpty || _liveNewEmpty) {
+    _liveOldContent.alphaValue = _liveOldEmpty && !_liveNewEmpty ? 0 : 1;
+    _liveNewContent.alphaValue = 1;
+  } else if (_liveNewAbove) {
     _liveOldContent.alphaValue = 1;
     _liveNewContent.alphaValue = p;
   } else {

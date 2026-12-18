@@ -2845,7 +2845,8 @@ void TestPeekKeepOpenZone(void) {
 
   // A fast swipe past the left edge skips the hot strip: the exit opens it.
   XNBoxView.testPointerLocationInWindow = NSMakePoint(-60, y);
-  [c mouseExited:nil];
+  NSEvent* noEvent = nil;  // The handler reads only the pointer hook.
+  [c mouseExited:noEvent];
   Spin(0.4);
   Check(c.sidebarPeeking, @"exit past the left edge opens the peek");
   XNBoxView.testPointerLocationInWindow = NSMakePoint(-101, y);
@@ -3255,6 +3256,14 @@ void TestSpaceSwipeBlend(void) {
     Check(fabs(bg.patternLayer.opacity - (0.8 + (0.2 - 0.8) * p) * 0.34) < 0.01,
           [tag stringByAppendingString:@": pattern opacity = lerp"]);
     Check(!glass.tintAnimating, @"no post-hoc animation while swiping");
+    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+      XNToolbarBubbleView* ghost = c.toolbarBlendContents;
+      Check(ghost && ghost.contentsOnly && ghost.model == [model modelForSpaceAtIndex:
+                                                               [model.spaceList.spaces indexOfObject:second]] &&
+                fabs(ghost.alphaValue - p) < 0.02 && fabs(c.toolbar.contentsAlpha - (1 - p)) < 0.02,
+            [tag stringByAppendingString:@": top bar controls: the next Space's fade in by p, "
+                                         @"the shown Space's out by 1 - p"]);
+    }
   }
   // Swiping back blends back.
   [sb testSwipeToRaw:-pitch * 0.25];
@@ -3271,6 +3280,8 @@ void TestSpaceSwipeBlend(void) {
             fabs(glass.strength - 0.75) < 0.001 && glass.blur == 0 &&
             fabs(bg.patternLayer.opacity - 0.8 * 0.34) < 0.001,
         @"cancel: exactly the old space's colours");
+  Check(!c.toolbarBlendContents && c.toolbar.contentsAlpha == 1,
+        @"cancel: the top bar's own controls, opaque, no stand-in");
   // Release past the dead zone settles on the new space, ends exactly there,
   // blending live (no jump at the end).
   [sb testSwipeToRaw:-pitch * 0.5];
@@ -3291,6 +3302,34 @@ void TestSpaceSwipeBlend(void) {
             ColorDistance(glass.tintColor, newTint) < 0.001 &&
             fabs(glass.strength - 0.25) < 0.001 && fabs(glass.blur - 0.5) < 0.001,
         @"release: settles exactly on the new space's colours");
+  Check(!c.toolbarBlendContents && c.toolbar.contentsAlpha == 1 &&
+            c.toolbar.model == Shown(model),
+        @"release: the real top bar bound to the new space, opaque, no stand-in");
+  // An empty state takes part in the slide: the shown Space empty, the
+  // previous one with a page.
+  id<XNBrowserModelProtocol> shown = Shown(model);
+  while (shown.store.space.tabs.count > 0) {
+    [shown closeTabAtIndex:0];
+  }
+  Spin(0.6);
+  Check(c.emptyStateVisible && !c.emptyStateView.hidden, @"fixture: the shown space is empty");
+  if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    for (NSNumber* pn in @[ @0.3, @0.6 ]) {
+      const CGFloat p = pn.doubleValue;
+      [sb testSwipeToRaw:pitch * p];
+      Spin(0.02);
+      Check(c.emptyStateBlending && !c.emptyStateView.hidden &&
+                fabs(c.emptyStateView.alphaValue - (1 - p)) < 0.03,
+            [NSString stringWithFormat:@"p=%.2f: empty -> page: the empty state fades out by p "
+                                       @"(alpha %.2f)", p, c.emptyStateView.alphaValue]);
+    }
+    [sb testSwipeToRaw:1];
+    [sb testReleaseSwipe];
+    Spin(0.8);
+    Check(!c.emptyStateBlending && c.emptyStateVisible && !c.emptyStateView.hidden &&
+              c.emptyStateView.alphaValue == 1,
+          @"empty -> page cancelled: the empty state back, opaque");
+  }
   Dispose(c);
 }
 
