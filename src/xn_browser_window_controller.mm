@@ -444,6 +444,15 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   // controls over the real ones, and the empty state blended by progress when
   // exactly one of the two Spaces shows it.
   XNToolbarBubbleView* _toolbarBlend;
+  // Stand-in strips built ahead for the neighbour Spaces (idle time after a
+  // landing), hidden on the glass; a slide's first frame only shows one.
+  // Only the current Space's neighbours keep one (each holds its model).
+  NSMutableArray<XNToolbarBubbleView*>* _toolbarBlendSpares;
+  NSTimer* _slidePrebuildTimer;
+  // A command bar built ahead (idle time), hidden in the chrome: Cmd+T only
+  // shows it.
+  XNCommandBar* _spareCommandBar;
+  NSTimer* _spareCommandBarTimer;
   BOOL _emptyBlending;
   CGFloat _emptyBlendWeight;  // The empty state's share of the page area.
   NSLayoutConstraint* _sidebarLeading;
@@ -1703,6 +1712,8 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   // A full reload covers whatever was merged so far.
   _fullReloadPending = NO;
   [_pendingTabs removeAllObjects];
+  [self scheduleSlidePrebuild];
+  [self scheduleSpareCommandBar];
   [_sidebar reload];
   [_toolbar reload];
   [self updateLoadingBar];
@@ -1805,11 +1816,18 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   if (_toolbarBlend.model != target) {
-    [_toolbarBlend removeFromSuperview];
-    _toolbarBlend = [[XNToolbarBubbleView alloc] initWithModel:target contentsOnly:YES];
-    _toolbarBlend.alphaValue = 0;
-    [_toolbar addContentsOverlay:_toolbarBlend];
-    [_toolbar layoutSubtreeIfNeeded];
+    [self retireToolbarBlend];
+    XNToolbarBubbleView* ghost = [self takeToolbarBlendSpareForModel:target];
+    if (ghost) {
+      [ghost reload];  // Built a while ago: the Space's current page.
+      ghost.hidden = NO;
+    } else {
+      ghost = [[XNToolbarBubbleView alloc] initWithModel:target contentsOnly:YES];
+      ghost.alphaValue = 0;
+      [_toolbar addContentsOverlay:ghost];
+      [_toolbar layoutSubtreeIfNeeded];
+    }
+    _toolbarBlend = ghost;
   }
   _toolbarBlend.alphaValue = progress;
   _toolbar.contentsAlpha = 1 - progress;
@@ -1872,12 +1890,137 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 // Puts the top bar and the empty state back on the bound Space (cancel, or
 // the landing's rebind).
 - (void)endContentsBlend {
-  if (_toolbarBlend) {
-    [_toolbarBlend removeFromSuperview];
-    _toolbarBlend = nil;
-  }
+  [self retireToolbarBlend];
   _toolbar.contentsAlpha = 1;
   [self endEmptyBlend];
+}
+
+// The stand-in strip goes out of sight and is kept for a later slide to its
+// Space (dropped by -pruneToolbarBlendSpares unless that Space is a
+// neighbour of the shown one).
+- (void)retireToolbarBlend {
+  XNToolbarBubbleView* ghost = _toolbarBlend;
+  if (!ghost) {
+    return;
+  }
+  _toolbarBlend = nil;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  ghost.alphaValue = 0;
+  ghost.hidden = YES;
+  [CATransaction commit];
+  if (!_toolbarBlendSpares) {
+    _toolbarBlendSpares = [NSMutableArray array];
+  }
+  [_toolbarBlendSpares addObject:ghost];
+  [self scheduleSlidePrebuild];
+}
+
+- (nullable XNToolbarBubbleView*)takeToolbarBlendSpareForModel:(id<XNBrowserModelProtocol>)model {
+  for (XNToolbarBubbleView* ghost in _toolbarBlendSpares) {
+    if (ghost.model == model && ghost.superview) {
+      [_toolbarBlendSpares removeObject:ghost];
+      return ghost;
+    }
+  }
+  return nil;
+}
+
+// The models a slide from the shown Space can reach (its neighbours).
+- (NSArray<id<XNBrowserModelProtocol>>*)neighbourSpaceModels {
+  return [self slideSpaceModelsWithCurrent:NO];
+}
+
+// |current|: the shown Space's model too (its stand-in serves the slide back).
+- (NSArray<id<XNBrowserModelProtocol>>*)slideSpaceModelsWithCurrent:(BOOL)current {
+  NSMutableArray* out = [NSMutableArray array];
+  if (self.privateWindow) {
+    return out;
+  }
+  const NSInteger cur = _model.spaceList.currentSpaceIndex;
+  const NSInteger count = (NSInteger)_model.spaceList.spaces.count;
+  for (NSInteger i : {cur - 1, cur, cur + 1}) {
+    if (i < 0 || i >= count || (i == cur && !current)) {
+      continue;
+    }
+    id<XNBrowserModelProtocol> m = [_model modelForSpaceAtIndex:i];
+    if (m && (m != _model || current)) {
+      [out addObject:m];
+    }
+  }
+  return out;
+}
+
+// Spares of Spaces that are neither shown nor neighbours (or gone) go, and
+// with them the reference to their model.
+- (void)pruneToolbarBlendSpares {
+  if (!_toolbarBlendSpares.count) {
+    return;
+  }
+  NSArray* wanted = [self slideSpaceModelsWithCurrent:YES];
+  NSMutableSet* seen = [NSMutableSet set];
+  for (XNToolbarBubbleView* ghost in [_toolbarBlendSpares copy]) {
+    id m = ghost.model;
+    if (!m || ![wanted containsObject:m] || [seen containsObject:m] || !ghost.superview) {
+      [ghost removeFromSuperview];
+      [_toolbarBlendSpares removeObject:ghost];
+    } else {
+      [seen addObject:m];
+    }
+  }
+}
+
+- (void)scheduleSlidePrebuild {
+  if (_slidePrebuildTimer || !_toolbar) {
+    return;
+  }
+  __weak XNBrowserWindowController* weakSelf = self;
+  _slidePrebuildTimer = [NSTimer scheduledTimerWithTimeInterval:0.15
+                                                        repeats:NO
+                                                          block:^(NSTimer*) {
+                                                            XNBrowserWindowController* me = weakSelf;
+                                                            if (me) {
+                                                              me->_slidePrebuildTimer = nil;
+                                                              [me prebuildSlideStandIns];
+                                                            }
+                                                          }];
+  _slidePrebuildTimer.tolerance = 0.05;
+}
+
+// Idle time: a hidden stand-in strip for each neighbour Space, laid out, one
+// per turn.
+- (void)prebuildSlideStandIns {
+  [self pruneToolbarBlendSpares];
+  if (!self.window.visible || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    return;
+  }
+  if (_toolbarBlend || _shell.swipeProgress > 0) {
+    [self scheduleSlidePrebuild];  // Mid-slide: after it.
+    return;
+  }
+  for (id<XNBrowserModelProtocol> m in [self neighbourSpaceModels]) {
+    BOOL have = NO;
+    for (XNToolbarBubbleView* ghost in _toolbarBlendSpares) {
+      have |= ghost.model == m;
+    }
+    if (have) {
+      continue;
+    }
+    XNToolbarBubbleView* ghost = [[XNToolbarBubbleView alloc] initWithModel:m contentsOnly:YES];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    ghost.alphaValue = 0;
+    ghost.hidden = YES;
+    [_toolbar addContentsOverlay:ghost];
+    [_toolbar layoutSubtreeIfNeeded];
+    [CATransaction commit];
+    if (!_toolbarBlendSpares) {
+      _toolbarBlendSpares = [NSMutableArray array];
+    }
+    [_toolbarBlendSpares addObject:ghost];
+    [self scheduleSlidePrebuild];  // The next one on a later turn.
+    return;
+  }
 }
 
 - (XNToolbarBubbleView*)toolbarBlendContents {
@@ -1922,7 +2065,20 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
     [_commandBar.field selectText:nil];
     return;
   }
-  XNCommandBar* bar = [[XNCommandBar alloc] initWithModel:_model];
+  NSView* root = _root;
+  // Normally the spare built ahead (in the chrome, laid out, hidden): only
+  // its session starts here. Else one is built now.
+  XNCommandBar* bar = [self takeSpareCommandBar];
+  if (bar) {
+    if (root.subviews.lastObject != bar) {
+      [root addSubview:bar positioned:NSWindowAbove relativeTo:nil];  // Over later overlays.
+    }
+    bar.hidden = NO;
+    [bar prepareSession];
+  } else {
+    bar = [[XNCommandBar alloc] initWithModel:_model];
+    [self addCommandBarView:bar];
+  }
   bar.mode = mode;
   __weak XNBrowserWindowController* weakSelf = self;
   bar.onDismiss = ^{
@@ -1934,10 +2090,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
     }
   };
   _commandBar = bar;
-  NSView* root = _root;
-  [root addSubview:bar];
-  XNPinEdges(bar, root, NSEdgeInsetsZero);
-  [root layoutSubtreeIfNeeded];
+  [bar layoutSubtreeIfNeeded];
   // Centred on the browsing area (toolbar strip + page).
   bar.contentRect = [root
       convertRect:_shell.chromeMode == XNChromeModeNormal
@@ -1945,6 +2098,69 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
                       : _web.frame
            toView:bar];
   [bar presentWithText:text];
+}
+
+// Over the whole chrome, sized by its autoresizing mask (no constraints: no
+// layout pass of the chrome when it comes or moves to the front).
+- (void)addCommandBarView:(XNCommandBar*)bar {
+  bar.translatesAutoresizingMaskIntoConstraints = YES;
+  bar.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  bar.frame = _root.bounds;
+  [_root addSubview:bar positioned:NSWindowAbove relativeTo:nil];
+  [bar layoutSubtreeIfNeeded];
+}
+
+- (nullable XNCommandBar*)takeSpareCommandBar {
+  XNCommandBar* bar = _spareCommandBar;
+  _spareCommandBar = nil;
+  if (bar && bar.superview != _root) {
+    [bar removeFromSuperview];  // No longer in the chrome.
+    bar = nil;
+  }
+  bar.model = _model;  // The shown Space's (the spare outlives Space switches).
+  return bar;
+}
+
+- (void)dropSpareCommandBar {
+  [_spareCommandBar removeFromSuperview];
+  _spareCommandBar = nil;
+}
+
+// After the window settles (shown, a bar dismissed, a Space switch): a bar
+// for the next Cmd+T / Cmd+L, built and laid out off the key press.
+- (void)scheduleSpareCommandBar {
+  if (_spareCommandBarTimer || _spareCommandBar.superview == _root || !_root) {
+    return;
+  }
+  __weak XNBrowserWindowController* weakSelf = self;
+  _spareCommandBarTimer = [NSTimer scheduledTimerWithTimeInterval:0.4
+                                                          repeats:NO
+                                                            block:^(NSTimer*) {
+                                                              XNBrowserWindowController* me = weakSelf;
+                                                              if (me) {
+                                                                me->_spareCommandBarTimer = nil;
+                                                                [me buildSpareCommandBar];
+                                                              }
+                                                            }];
+  _spareCommandBarTimer.tolerance = 0.1;
+}
+
+- (void)buildSpareCommandBar {
+  if (!self.window.visible || !_model) {
+    return;  // The next reload once shown schedules it again.
+  }
+  if (_commandBar || _toolbarBlend || _shell.swipeProgress > 0) {
+    [self scheduleSpareCommandBar];  // Busy: later.
+    return;
+  }
+  if (_spareCommandBar.superview == _root) {
+    return;
+  }
+  [self dropSpareCommandBar];
+  XNCommandBar* bar = [[XNCommandBar alloc] initDeferringSessionWithModel:_model];
+  bar.hidden = YES;
+  [self addCommandBarView:bar];
+  _spareCommandBar = bar;
 }
 
 - (void)dismissCommandBar {
@@ -1955,6 +2171,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   _commandBar = nil;
   [bar dismissAnimated];
   [self.window makeFirstResponder:nil];
+  [self scheduleSpareCommandBar];
 }
 
 - (void)newTab:(id)sender {

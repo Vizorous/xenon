@@ -305,6 +305,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   id<XNAutocompleteSession> _session;
   // What the user typed (the field may also hold an inline completion).
   NSString* _userText;
+  BOOL _sessionPrepared;
 }
 
 + (BOOL)suppressDictationForTesting {
@@ -315,6 +316,14 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 }
 
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model {
+  if ((self = [self initDeferringSessionWithModel:model])) {
+    [self prepareSession];
+    [self reloadSuggestions];
+  }
+  return self;
+}
+
+- (instancetype)initDeferringSessionWithModel:(id<XNBrowserModelProtocol>)model {
   if ((self = [super initWithFrame:NSZeroRect])) {
     _model = model;
     _rows = [NSMutableArray array];
@@ -347,11 +356,27 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     _glass.contentView = content;
     [self buildContent:content];
     _userText = @"";
-    _session = [model makeAutocompleteSession];
-    [self observeSession];
-    [self reloadSuggestions];
   }
   return self;
+}
+
+- (id<XNBrowserModelProtocol>)model {
+  return _model;
+}
+
+- (void)setModel:(id<XNBrowserModelProtocol>)model {
+  if (!_sessionPrepared) {
+    _model = model;
+  }
+}
+
+- (void)prepareSession {
+  if (_sessionPrepared || _closing) {
+    return;
+  }
+  _sessionPrepared = YES;
+  _session = [_model makeAutocompleteSession];
+  [self observeSession];
 }
 
 - (void)buildContent:(NSView*)content {

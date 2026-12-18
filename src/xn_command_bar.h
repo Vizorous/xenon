@@ -85,6 +85,14 @@ extern const NSInteger kXNCommandBarRowCount;  // 6
 
 @interface XNCommandBar : NSView
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
+// Only the views: a bar built ahead of time (the window controller keeps one
+// hidden so Cmd+T just shows it). -prepareSession before presenting it.
+- (instancetype)initDeferringSessionWithModel:(id<XNBrowserModelProtocol>)model;
+// Starts the model's autocomplete session (once; -initWithModel: does).
+- (void)prepareSession;
+// The Space the bar works on; a spare follows the window's Space switches
+// (settable until -prepareSession).
+@property(nonatomic, weak, nullable) id<XNBrowserModelProtocol> model;
 @property(nonatomic) XNCommandBarMode mode;
 // Called when the bar wants to go away (Esc, click outside, after a commit).
 @property(nonatomic, copy, nullable) void (^onDismiss)(void);

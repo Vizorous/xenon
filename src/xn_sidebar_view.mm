@@ -2872,6 +2872,40 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 
 #pragma mark - XNSidebarView
 
+// A neighbour page kept for the next Space slide (see -xn_prebuildPages).
+@interface XNNeighbourPage : NSObject
+@property(nonatomic, strong) NSView* page;
+@property(nonatomic, strong) XNTabList* list;
+@property(nonatomic, copy) NSString* fingerprint;
+@end
+
+@implementation XNNeighbourPage
+@end
+
+namespace {
+
+// What a neighbour page shows of |space| (header, favorites, rows), at
+// |width| in |appearance|: a kept page is reused only while this is unchanged.
+NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance* appearance) {
+  NSMutableString* f = [NSMutableString stringWithFormat:@"%p|%ld|%@|%@|%d|%ld|%.1f|%@|%p", space,
+                                                         (long)space.identifier, space.name,
+                                                         space.emoji, space.pinnedCollapsed,
+                                                         (long)space.activeIndex, width,
+                                                         appearance.name, space.selectedFavorite];
+  auto add = ^(XNTab* t) {
+    [f appendFormat:@"|%p:%@:%@:%p:%p:%d%d%d%d%d%d%d%ld", t, t.title, t.url, t.favicon,
+                    t.faviconColor, t.pinned, t.loading, t.audible, t.muted, t.unloaded,
+                    t.isFavorite, t.isNewTabPage, (long)t.mediaPlaybackState];
+  };
+  [f appendString:@"|T"];
+  for (XNTab* t in space.tabs) add(t);
+  [f appendString:@"|F"];
+  for (XNTab* t in space.favorites) add(t);
+  return f;
+}
+
+}  // namespace
+
 @implementation XNSidebarView {
   XNWindowControlsView* _windowControls;
   XNGlassView* _glass;
@@ -2908,6 +2942,14 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   NSView* _neighbourPage;
   NSView* _neighbourSlot;  // Fixed-frame parent; its sublayerTransform offsets the page.
   NSInteger _neighbourIndex;
+  // Neighbour pages built ahead of a slide (idle time after a landing) or
+  // kept from one, by Space id; reused while the Space shows the same rows
+  // (fingerprint). Never in the view tree; dropped with their Space.
+  NSMutableDictionary<NSNumber*, XNNeighbourPage*>* _pageCache;
+  // The shown neighbour page's Space and what it showed when built.
+  NSInteger _neighbourSpaceID;
+  NSString* _neighbourFingerprint;
+  NSTimer* _pagePrebuildTimer;
   CGFloat _swipeRaw;
   CGFloat _swipeDisplay;
   NSInteger _swipeTarget;  // -1 = none (rubber band / idle).
@@ -3543,6 +3585,8 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   if (!_committing) {
     [self xn_cancelSwipeImmediately];
   }
+  [self xn_pruneKeptPages];
+  [self xn_schedulePagePrebuild];
   id<XNBrowserModelProtocol> model = _model;
   XNSpace* space = model.store.space;
   __weak XNSidebarView* weakSelf = self;
@@ -3770,6 +3814,13 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 // A real page for |space|: header + a table with its pinned rows, rule,
 // "New Tab" and rows (a second XNTabList, same widths and insets as live).
 - (NSView*)xn_buildPageForSpace:(XNSpace*)space {
+  XNTabList* list = nil;
+  NSView* page = [self xn_buildPageForSpace:space list:&list];
+  _neighbourList = list;
+  return page;
+}
+
+- (NSView*)xn_buildPageForSpace:(XNSpace*)space list:(XNTabList* __strong*)outList {
   XNFlippedView* page = [[XNFlippedView alloc] init];
   page.translatesAutoresizingMaskIntoConstraints = YES;
   page.wantsLayer = YES;
@@ -3777,9 +3828,10 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   XNSpaceHeaderView* header = [[XNSpaceHeaderView alloc] init];
   [header configureForSpace:space];
 
-  _neighbourList = [[XNTabList alloc] initWithSidebar:self interactive:NO];
-  [_neighbourList updateWithSpace:space selectedFavorite:nil animated:NO];
-  NSView* scroll = _neighbourList.container;
+  XNTabList* list = [[XNTabList alloc] initWithSidebar:self interactive:NO];
+  [list updateWithSpace:space selectedFavorite:nil animated:NO];
+  *outList = list;
+  NSView* scroll = list.container;
   NSView* favorites = [self xn_buildFavoritesViewForSpace:space];
   [page addSubview:favorites];
   [page addSubview:header];
@@ -3858,6 +3910,17 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 }
 
 - (void)xn_removeNeighbour {
+  // The page is kept for the next slide to its Space (the one just landed on,
+  // or one a cancelled swipe showed).
+  if (_neighbourPage && _neighbourFingerprint && _neighbourSpaceID) {
+    [self xn_keepPage:_neighbourPage
+                 list:_neighbourList
+          fingerprint:_neighbourFingerprint
+              spaceID:_neighbourSpaceID];
+  }
+  _neighbourFingerprint = nil;
+  _neighbourSpaceID = 0;
+  [_neighbourPage removeFromSuperview];
   [_neighbourSlot removeFromSuperview];
   _neighbourSlot = nil;
   _neighbourPage = nil;
@@ -3877,7 +3940,17 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
       neighbour != _model.spaceList.currentSpaceIndex) {
     if (!_neighbourPage || _neighbourIndex != neighbour) {
       [self xn_removeNeighbour];
-      _neighbourPage = [self xn_buildPageForSpace:_model.spaceList.spaces[neighbour]];
+      XNSpace* space = _model.spaceList.spaces[neighbour];
+      XNNeighbourPage* kept = [self xn_takeKeptPageForSpace:space];
+      if (kept) {
+        _neighbourPage = kept.page;
+        _neighbourList = kept.list;
+        _neighbourFingerprint = kept.fingerprint;
+      } else {
+        _neighbourFingerprint = [self xn_fingerprintForSpace:space];
+        _neighbourPage = [self xn_buildPageForSpace:space];
+      }
+      _neighbourSpaceID = space.identifier;
       _neighbourIndex = neighbour;
       _neighbourSlot = [[NSView alloc] initWithFrame:_pageMover.bounds];
       _neighbourSlot.wantsLayer = YES;
@@ -3912,6 +3985,118 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   if (_onSpaceSwipeProgress && !_suppressSwipeProgress) {
     _onSpaceSwipeProgress(cur, _neighbourPage ? _neighbourIndex : cur,
                           _neighbourPage ? MIN(1, fabs(disp) / pitch) : 0);
+  }
+}
+
+#pragma mark Neighbour pages kept for the next slide
+
+- (NSString*)xn_fingerprintForSpace:(XNSpace*)space {
+  return XNNeighbourPageFingerprint(space, NSWidth(_pageMover.bounds),
+                                    self.effectiveAppearance);
+}
+
+// |fingerprint|: what |page| showed when it was built.
+- (void)xn_keepPage:(NSView*)page
+               list:(XNTabList*)list
+        fingerprint:(NSString*)fingerprint
+            spaceID:(NSInteger)spaceID {
+  if (!page || !list || !fingerprint || spaceID == 0) {
+    return;
+  }
+  if (!_pageCache) {
+    _pageCache = [NSMutableDictionary dictionary];
+  }
+  XNNeighbourPage* kept = [[XNNeighbourPage alloc] init];
+  kept.page = page;
+  kept.list = list;
+  kept.fingerprint = fingerprint;
+  _pageCache[@(spaceID)] = kept;
+  [self xn_schedulePagePrebuild];
+}
+
+// The kept page of |space| if it still shows what |space| has (else nil;
+// either way the entry is gone: the page is about to be shown or is stale).
+- (nullable XNNeighbourPage*)xn_takeKeptPageForSpace:(XNSpace*)space {
+  if (space.identifier == 0) {
+    return nil;
+  }
+  NSNumber* key = @(space.identifier);
+  XNNeighbourPage* kept = _pageCache[key];
+  if (!kept) {
+    return nil;
+  }
+  [_pageCache removeObjectForKey:key];
+  return [kept.fingerprint isEqualToString:[self xn_fingerprintForSpace:space]] ? kept : nil;
+}
+
+// Only the current Space and its neighbours keep a page; a deleted Space's
+// page (and its tabs) goes at once.
+- (void)xn_pruneKeptPages {
+  if (!_pageCache.count) {
+    return;
+  }
+  NSArray<XNSpace*>* spaces = _model.spaceList.spaces;
+  const NSInteger cur = _model.spaceList.currentSpaceIndex;
+  NSMutableSet<NSNumber*>* wanted = [NSMutableSet set];
+  for (NSInteger i = cur - 1; i <= cur + 1; ++i) {
+    if (i >= 0 && i < (NSInteger)spaces.count) {
+      [wanted addObject:@(spaces[i].identifier)];
+    }
+  }
+  for (NSNumber* key in _pageCache.allKeys) {
+    if (![wanted containsObject:key]) {
+      [_pageCache removeObjectForKey:key];
+    }
+  }
+}
+
+// Builds the neighbours' pages after the window settles (a landing, a model
+// change), one per idle turn, so a slide's first frame only moves views.
+- (void)xn_schedulePagePrebuild {
+  if (_pagePrebuildTimer || !self.window || _model.spaceList.spaces.count < 2) {
+    return;
+  }
+  __weak XNSidebarView* weakSelf = self;
+  _pagePrebuildTimer = [NSTimer scheduledTimerWithTimeInterval:0.1
+                                                       repeats:NO
+                                                         block:^(NSTimer*) {
+                                                           XNSidebarView* me = weakSelf;
+                                                           if (me) {
+                                                             me->_pagePrebuildTimer = nil;
+                                                             [me xn_prebuildPages];
+                                                           }
+                                                         }];
+  _pagePrebuildTimer.tolerance = 0.05;
+}
+
+- (void)xn_prebuildPages {
+  if (!self.window || !self.window.visible) {
+    return;  // Shown again: the next landing / model change schedules it.
+  }
+  if (_animTimer || _gestureActive || _dragging || _landing || _favDragging || _committing ||
+      _neighbourPage || NSWidth(_pageMover.bounds) < 20) {
+    [self xn_schedulePagePrebuild];  // Busy: try again shortly.
+    return;
+  }
+  [self xn_pruneKeptPages];
+  NSArray<XNSpace*>* spaces = _model.spaceList.spaces;
+  const NSInteger cur = _model.spaceList.currentSpaceIndex;
+  for (NSInteger i : {cur - 1, cur + 1}) {
+    if (i < 0 || i >= (NSInteger)spaces.count) {
+      continue;
+    }
+    XNSpace* space = spaces[i];
+    XNNeighbourPage* kept = _pageCache[@(space.identifier)];
+    if (kept && [kept.fingerprint isEqualToString:[self xn_fingerprintForSpace:space]]) {
+      continue;
+    }
+    NSString* fingerprint = [self xn_fingerprintForSpace:space];
+    XNTabList* list = nil;
+    NSView* page = [self xn_buildPageForSpace:space list:&list];
+    page.frame = _pageMover.bounds;
+    [page layoutSubtreeIfNeeded];
+    [self xn_keepPage:page list:list fingerprint:fingerprint spaceID:space.identifier];
+    return;  // One page per turn; -xn_keepPage: schedules the next.
   }
 }
 

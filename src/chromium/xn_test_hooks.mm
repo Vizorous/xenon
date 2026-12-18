@@ -16,6 +16,7 @@
 #include "base/command_line.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "content/public/browser/web_contents.h"
@@ -180,6 +181,13 @@ double ProcessStart() {
 }
 
 - (void)trackSpaceSwitch:(double)frame interval:(double)interval {
+  if (browser_shutdown::IsTryingToQuit() || browser_shutdown::HasShutdownStarted()) {
+    // Quitting closes the windows one by one, which changes the shown / bound
+    // Spaces: that is teardown, not a Space switch (a Cmd+Q right after a
+    // switch otherwise logged its close work as a switch frame).
+    _switchUntil = 0;
+    return;
+  }
   BOOL swapping = NO;
   NSString* key = [self spaceKeyAndSwapping:&swapping];
   const BOOL changed = _spaceKey && ![key isEqualToString:_spaceKey];
