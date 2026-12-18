@@ -71,6 +71,7 @@ source_set("chromium") {
     "xn_test_hooks.mm",  # Xenon phase T
     "xn_selftest_gaps.inc",
     "xn_selftest_compat.inc",
+    "xn_selftest_switcher.inc",
     "xn_shared_window.h",
     "xn_shared_window.mm",
     "xn_space_registry.h",
@@ -138,6 +139,8 @@ source_set("chromium") {
     "//chrome/browser/ui/cocoa/xenon",
     "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/thumbnails",
+    "//components/viz/common",
     "//chrome/browser/ui/tabs:utils",
     "//chrome/browser/ui:recently_audible_helper",
     "//mojo/public/cpp/bindings",

@@ -210,6 +210,10 @@ typedef NS_ENUM(NSInteger, XNShortcutCheckResult) {
 // (Chromium's own accelerators): window key handling leaves them alone while
 // they are not customized.
 @property(nonatomic, copy, nullable) NSSet<NSString*>* hostDispatchedCommandIDs;
+// Commands whose host menu item carries a host key Xenon's default replaces
+// (Chromium's ⌃⇥ Next Tab, now the recent-tab switcher's): their items always
+// show Xenon's binding.
+@property(nonatomic, copy, nullable) NSSet<NSString*>* hostReplacedCommandIDs;
 @end
 
 #pragma mark - Applying
@@ -230,6 +234,10 @@ void XNShortcutApplyToMainMenu(void);
 BOOL XNShortcutPerformKeyEvent(NSEvent* event);
 // Tests: the last command XNShortcutPerformKeyEvent ran (nil before).
 NSString* _Nullable XNShortcutLastPerformedCommandID(void);
+// The key event XNShortcutPerformKeyEvent is running a command for (nil
+// otherwise, e.g. a menu click): the recent-tab switcher reads which
+// modifiers the user holds.
+NSEvent* _Nullable XNShortcutCurrentKeyEvent(void);
 
 #pragma mark - Search
 

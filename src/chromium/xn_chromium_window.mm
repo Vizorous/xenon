@@ -625,11 +625,11 @@ bool XenonWindow::HandleCommand(int command_id) {
       [controller closeTab:nil];
       return true;
     case IDC_SELECT_NEXT_TAB:
-    case IDC_CYCLE_TO_NEXT_TAB:  // Ctrl+Tab, Tab > Select Next Tab
+    case IDC_CYCLE_TO_NEXT_TAB:  // Tab > Next Tab (⌃⇥ is the recent-tab switcher)
       [controller selectNextTab:nil];
       return true;
     case IDC_SELECT_PREVIOUS_TAB:
-    case IDC_CYCLE_TO_PREV_TAB:  // Ctrl+Shift+Tab
+    case IDC_CYCLE_TO_PREV_TAB:
       [controller selectPreviousTab:nil];
       return true;
     case IDC_MOVE_TAB_NEXT:  // Ctrl+Shift+PgDn: within the sidebar section

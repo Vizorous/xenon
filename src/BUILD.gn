@@ -90,6 +90,8 @@ if (is_mac) {
       "xn_space_pattern.mm",
       "xn_space_store.h",
       "xn_space_store.mm",
+      "xn_tab_switcher.h",
+      "xn_tab_switcher.mm",
       "xn_theme.h",
       "xn_theme.mm",
       "xn_toolbar_bubble_view.h",

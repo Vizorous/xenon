@@ -59,6 +59,9 @@ typedef NS_ENUM(NSInteger, XNAppearanceChoice) {
 - (void)reloadPage:(nullable id)sender;          // IDC_RELOAD
 - (void)selectNextTab:(nullable id)sender;       // IDC_SELECT_NEXT_TAB
 - (void)selectPreviousTab:(nullable id)sender;   // IDC_SELECT_PREVIOUS_TAB
+// The recent-tab switcher (⌃⇥ / ⌃⇧⇥, held like ⌘⇥): tabs by last visit.
+- (void)selectNextRecentTab:(nullable id)sender;
+- (void)selectPreviousRecentTab:(nullable id)sender;
 - (void)selectTabByNumber:(nullable id)sender;   // IDC_SELECT_TAB_0..7
 - (void)selectNextSpace:(nullable id)sender;      // ⌘⌥→
 - (void)selectPreviousSpace:(nullable id)sender;  // ⌘⌥←

@@ -38,6 +38,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_space_generator.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_icon.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_tab_switcher.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
@@ -10146,6 +10147,143 @@ void TestShortcutsMenusAndKeys() {
   XNShortcutStore.shared = savedShared;
 }
 
+// The recent-tab switcher (⌃⇥ held like ⌘⇥) through the window's key
+// handling: MRU order, at most six, hold / advance / back / release, quick
+// tap, Esc, card click, one Space's tabs, rebinding.
+NSEvent* FlagsEvent(NSWindow* w, NSEventModifierFlags mods) {
+  return [NSEvent keyEventWithType:NSEventTypeFlagsChanged
+                          location:NSZeroPoint
+                     modifierFlags:mods
+                         timestamp:NSProcessInfo.processInfo.systemUptime
+                      windowNumber:w.windowNumber
+                           context:nil
+                        characters:@""
+       charactersIgnoringModifiers:@""
+                         isARepeat:NO
+                           keyCode:59];
+}
+
+void TestTabSwitcher() {
+  Note(@"scenario: recent-tab switcher");
+  XNShortcutStore* savedShared = XNShortcutStore.shared;
+  XNShortcutStore* store = [[XNShortcutStore alloc] init];
+  XNShortcutStore.shared = store;
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNTabSwitcher* sw = c.tabSwitcher;
+  const NSEventModifierFlags ctrl = NSEventModifierFlagControl;
+  NSEvent* (^tab)(void) = ^{
+    return KeyEvent(w, ctrl, @"\t", 48);
+  };
+  NSEvent* (^backTab)(void) = ^{
+    return KeyEvent(w, ctrl | NSEventModifierFlagShift, @"\x19", 48);
+  };
+  while (model.store.space.tabs.count < 8) {
+    [model addNewTabWithURL:[NSString stringWithFormat:@"https://site%lu.example/",
+                                                       (unsigned long)model.store.space.tabs.count]];
+  }
+  NSArray<XNTab*>* tabs = [model.store.space.tabs copy];
+  for (NSNumber* i in @[ @2, @0, @5, @3, @6, @1, @4 ]) {
+    [model selectTabAtIndex:i.integerValue];
+  }
+  NSArray<XNTab*>* recent = model.store.recentTabs;
+  Check(recent.count >= 7 && recent[0] == tabs[4] && recent[1] == tabs[1] && recent[2] == tabs[6] &&
+            recent[3] == tabs[3] && recent[4] == tabs[5] && recent[5] == tabs[0] && recent[6] == tabs[2],
+        @"switcher: the store lists tabs by last visit, not sidebar order");
+
+  // Hold ⌃, ⇥ ⇥ ⇧⇥ ⇧⇥ ⇧⇥ (wraps), release.
+  [w sendEvent:tab()];
+  Check(sw.active && sw.panel == nil && sw.selectedIndex == 1 && sw.tabs.count == 6,
+        @"switcher: ⌃⇥ starts it on the previous tab, six tabs, no panel yet");
+  Spin(0.35);
+  Layout(w);
+  NSView* panel = sw.panel;
+  Check(panel.superview && sw.cards.count == 6 && sw.cards[1].selected && !sw.cards[0].selected &&
+            sw.cards[1].showsThumbnail,
+        @"switcher: held, the panel shows six cards, the previous tab selected, with previews");
+  NSView* glassPanel = panel.subviews.firstObject;
+  NSRect pr = [glassPanel convertRect:glassPanel.bounds toView:nil];
+  NSRect wr = w.contentView.bounds;
+  Check(std::fabs(NSMidX(pr) - NSMidX(wr)) <= 1 && std::fabs(NSMidY(pr) - NSMidY(wr)) <= 1,
+        @"switcher: the panel is centred in the window");
+  [w sendEvent:tab()];
+  Check(sw.selectedIndex == 2 && sw.cards[2].selected, @"switcher: ⇥ advances");
+  [w sendEvent:backTab()];
+  [w sendEvent:backTab()];
+  [w sendEvent:backTab()];
+  Check(sw.selectedIndex == 5, @"switcher: ⇧⇥ goes back and wraps");
+  [w sendEvent:KeyEvent(w, ctrl, @"\t", 48)];  // To 0 (wrap forward).
+  [w sendEvent:tab()];
+  [w sendEvent:FlagsEvent(w, 0)];
+  Spin(0.1);
+  Check(!sw.active && sw.panel == nil && model.store.activeTab == tabs[1],
+        @"switcher: releasing ⌃ shows the selected tab and closes");
+
+  // Quick tap toggles, no panel.
+  const NSUInteger shown = sw.panelShowCount;
+  [w sendEvent:tab()];
+  [w sendEvent:FlagsEvent(w, 0)];
+  Spin(0.3);
+  Check(model.store.activeTab == tabs[4] && sw.panelShowCount == shown && !sw.active,
+        @"switcher: a quick ⌃⇥ tap toggles to the previous tab without the panel");
+  // Esc cancels.
+  [w sendEvent:tab()];
+  Spin(0.3);
+  [w sendEvent:KeyEvent(w, ctrl, @"\x1b", 53)];
+  [w sendEvent:FlagsEvent(w, 0)];
+  Spin(0.1);
+  Check(!sw.active && sw.panel == nil && model.store.activeTab == tabs[4], @"switcher: Esc cancels");
+  // A click on a card.
+  [w sendEvent:tab()];
+  Spin(0.3);
+  XNTab* clicked = sw.cards[3].tab;
+  sw.cards[3].onClick([NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                         location:NSZeroPoint
+                                    modifierFlags:ctrl
+                                        timestamp:0
+                                     windowNumber:w.windowNumber
+                                          context:nil
+                                      eventNumber:0
+                                       clickCount:1
+                                         pressure:0]);
+  Check(!sw.active && model.store.activeTab == clicked, @"switcher: clicking a card shows its tab");
+
+  // Another Space: its own tabs; a switch closes the panel.
+  [w sendEvent:tab()];
+  Spin(0.3);
+  [model selectSpaceAtIndex:1];
+  Layout(w);
+  Check(!sw.active && sw.panel == nil, @"switcher: a Space switch closes it");
+  XNMockEngine* other = (XNMockEngine*)c.model;
+  [other addNewTabWithURL:@"https://other.example/"];
+  [w sendEvent:tab()];
+  BOOL own = sw.active;
+  for (XNTab* t in sw.tabs) {
+    own &= [other.store.space.tabs indexOfObjectIdenticalTo:t] != NSNotFound ||
+           [other.store.favorites indexOfObjectIdenticalTo:t] != NSNotFound;
+  }
+  Check(other != model && own, @"switcher: lists only the shown Space's tabs");
+  [sw cancel];
+  [model selectSpaceAtIndex:0];
+  Layout(w);
+
+  // Rebound to ⌃⌥⇥: both are held, ⌃⇥ is free.
+  Check([store setCombo:[XNKeyCombo comboFromString:@"⌃⌥⇥"] forCommand:@"tab.recent.next"].ok,
+        @"switcher: rebinding Next Recent Tab to ⌃⌥⇥ is accepted");
+  [w sendEvent:tab()];
+  Check(!sw.active, @"switcher: the old ⌃⇥ no longer opens it");
+  XNTab* before = c.model.store.activeTab;
+  [w sendEvent:KeyEvent(w, ctrl | NSEventModifierFlagOption, @"\t", 48)];
+  Spin(0.3);
+  Check(sw.active && sw.panel, @"switcher: ⌃⌥⇥ opens it");
+  [w sendEvent:FlagsEvent(w, ctrl)];
+  Check(!sw.active && c.model.store.activeTab != before, @"switcher: releasing ⌥ (⌃ still down) switches");
+  [store resetAll];
+  Dispose(c);
+  XNShortcutStore.shared = savedShared;
+}
+
 void TestShortcutsPane() {
   Note(@"scenario: settings shortcuts pane");
   XNShortcutStore* savedShared = XNShortcutStore.shared;
@@ -11208,6 +11346,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPathfinderCoordinator);
   XN_RUN(TestShortcutsModel);
   XN_RUN(TestShortcutsMenusAndKeys);
+  XN_RUN(TestTabSwitcher);
   XN_RUN(TestShortcutsPane);
   XN_RUN(TestReviewFixes);
   XN_RUN(TestSettingsAccessibility);

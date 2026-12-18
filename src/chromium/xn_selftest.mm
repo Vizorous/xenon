@@ -127,6 +127,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_tab_switcher.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
@@ -4589,14 +4590,16 @@ void RunShortcutScenarios() {
   };
   [model selectTabAtIndex:0];
   Spin(0.3);
-  Check(PressKey(w, @"\t", 48, kCtrl), @"Ctrl+Tab is handled");
-  expect(@"SA", @"Ctrl+Tab skips the hidden favorite");
-  PressKey(w, @"\t", 48, kCtrl);
-  expect(@"SB", @"Ctrl+Tab");
-  PressKey(w, @"\t", 48, kCtrl);
-  expect(@"S0", @"Ctrl+Tab wraps within the space");
-  PressKey(w, @"\x19", 48, kCtrl | kShift);
-  expect(@"SB", @"Ctrl+Shift+Tab wraps back");
+  // ⌃⇥ is Xenon's recent-tab switcher (phase tab-switcher); ⌃PgDn / ⌃PgUp
+  // are Chromium's sidebar-order keys.
+  Check(PressKey(w, FnKey(NSPageDownFunctionKey), 121, kCtrl), @"Ctrl+PgDn is handled");
+  expect(@"SA", @"Ctrl+PgDn skips the hidden favorite");
+  PressKey(w, FnKey(NSPageDownFunctionKey), 121, kCtrl);
+  expect(@"SB", @"Ctrl+PgDn");
+  PressKey(w, FnKey(NSPageDownFunctionKey), 121, kCtrl);
+  expect(@"S0", @"Ctrl+PgDn wraps within the space");
+  PressKey(w, FnKey(NSPageUpFunctionKey), 116, kCtrl);
+  expect(@"SB", @"Ctrl+PgUp wraps back");
   PressKey(w, FnKey(NSRightArrowFunctionKey), 124, kCmd | kOpt);
   expect(@"S0", @"Cmd+Opt+Right = next tab");
   PressKey(w, FnKey(NSLeftArrowFunctionKey), 123, kCmd | kOpt);
@@ -8897,6 +8900,7 @@ void RunText();
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_day.inc"  // Xenon phase T
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_gaps.inc"  // Xenon phase G
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_compat.inc"  // Helium compat
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_switcher.inc"  // Recent-tab switcher
 
 void RunScenario() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
@@ -8929,6 +8933,8 @@ void RunScenario() {
     RunSettingsNoWindow();
   } else if (g_scenario == "shortcuts") {
     RunShortcuts();
+  } else if (g_scenario == "tab-switcher") {
+    RunTabSwitcher();
   } else if (g_scenario == "media") {
     RunMedia();
   } else if (g_scenario == "text") {
@@ -12218,7 +12224,7 @@ void MaybeStartSelfTest() {
       out == "fullscreen" || out == "ubo" || out == "archive" ||
       out == "loading" || out == "appearance" || out == "bench" ||
       out == "find" || out == "permissions" || out == "prompts" ||
-      out == "settings" || out == "shortcuts" || out == "media" || out == "crosswindow" ||
+      out == "settings" || out == "shortcuts" || out == "tab-switcher" || out == "media" || out == "crosswindow" ||
       out == "customize" || out == "onscreen" || out == "empty" ||
       out == "delspace" || out == "pathfinder" || out == "profiles" || out == "spaces-1" ||
       out == "spaces-2" || out == "spaces-migrate" || out == "spaces-migrate-2" ||

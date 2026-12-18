@@ -747,7 +747,8 @@ meaning is kept unless Xenon needs the key.
 | ⌘T | `IDC_NEW_TAB` | command bar (new tab) |
 | ⌘L, Open Location | `IDC_FOCUS_LOCATION`, `IDC_FOCUS_SEARCH` | command bar (current tab) |
 | ⌘W | `IDC_CLOSE_TAB` | closes the sidebar tab (or dismisses the bar) |
-| ⌃Tab / ⌃⇧Tab, Tab > Select Next / Previous Tab | `IDC_CYCLE_TO_NEXT_TAB` / `PREV` | next / previous tab of the **current space** (sidebar order, wraps; hidden favorite pages never count). MRU cycling is not offered |
+| ⌃⇥ / ⌃⇧⇥ | Xenon (Next / Previous Recent Tab) | the recent-tab switcher (`xn_tab_switcher.h`): the current Space's six most recently visited tabs, held like ⌘⇥, a tap toggles to the previous tab. Runs from the shell's key monitor before the page; Chromium's ⌃⇥ menu key is cleared |
+| Tab > Next / Previous Tab | `IDC_CYCLE_TO_NEXT_TAB` / `PREV` | next / previous tab of the **current space** (sidebar order, wraps; hidden favorite pages never count). No default key (rebindable) |
 | ⌘⇧] / ⌘⇧[, ⌃PgDn / ⌃PgUp, ⌘⌥→ / ⌘⌥← | `IDC_SELECT_NEXT_TAB` / `PREVIOUS` | same (⌘⌥← / → stay Chromium's tab keys, so spaces use ⌃⌘←/→) |
 | ⌘1...8, ⌘9 | `IDC_SELECT_TAB_n`, `IDC_SELECT_LAST_TAB` | n-th / last tab of the current space in sidebar order |
 | ⌃⇧PgDn / ⌃⇧PgUp, Tab > Move... | `IDC_MOVE_TAB_NEXT` / `PREVIOUS` | moves the tab one place in the sidebar (within its pinned / unpinned section) |
@@ -784,6 +785,17 @@ activation, so the bindings are re-synced on every modified key-down and on
 `NSWindowDidBecomeKey`. Chromium accelerators Xenon does not own (⌘W, ⌘1...9,
 ⌘P, ⌘F...) are a read-only list and count as conflicts. Selftest:
 `--xenon-selftest=shortcuts`.
+
+Recent-tab switcher (`xn_tab_switcher.{h,mm}`): each Space's store records
+the order tabs were shown in (`XNSpaceStore.recentTabs`, from every event's
+active tab; seeded once from the saved `lastActiveDate`). The commands Next /
+Previous Recent Tab (⌃⇥ / ⌃⇧⇥) start a session that holds the binding's ⌃ / ⌥ /
+⌘ (read from the key event, `XNShortcutCurrentKeyEvent`); while it runs the
+shell's key monitor gives it every key and flags change first, so the page sees
+none of them. Previews: `-[XNSpaceEngine thumbnailForTab:completion:]`
+(Chromium: a surface copy of the shown page, else `ThumbnailTabHelper`'s
+preview from when the tab was left). Selftest: `--xenon-selftest=tab-switcher`;
+standalone `TestTabSwitcher`.
 
 Menu bar: `XenonWindow` installs Xenon's items into Chromium's main menu once
 (`InstallMainMenuItems`, first window): a **Spaces** menu after Tab (New

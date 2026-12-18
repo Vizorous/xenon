@@ -514,8 +514,14 @@ XNShortcutCommand* ReadOnly(NSString* name, NSString* combo) {
             pf = XNShortcutCategoryPathfinder;
     [a addObject:Cmd(@"tab.new", @"New Tab", tabs, @"⌘T", @selector(newTab:))];
     [a addObject:Cmd(@"tab.search", @"Search Tabs", tabs, @"⇧⌘A", @selector(searchTabs:))];
-    [a addObject:Cmd(@"tab.next", @"Next Tab", tabs, @"⌃⇥", @selector(selectNextTab:))];
-    [a addObject:Cmd(@"tab.previous", @"Previous Tab", tabs, @"⌃⇧⇥", @selector(selectPreviousTab:))];
+    // ⌃⇥ is the recent-tab switcher (Arc); sidebar order keeps Chromium's
+    // ⌥⌘→ / ⇧⌘] and can get a key here.
+    [a addObject:Cmd(@"tab.recent.next", @"Next Recent Tab", tabs, @"⌃⇥",
+                     @selector(selectNextRecentTab:))];
+    [a addObject:Cmd(@"tab.recent.previous", @"Previous Recent Tab", tabs, @"⌃⇧⇥",
+                     @selector(selectPreviousRecentTab:))];
+    [a addObject:Cmd(@"tab.next", @"Next Tab", tabs, nil, @selector(selectNextTab:))];
+    [a addObject:Cmd(@"tab.previous", @"Previous Tab", tabs, nil, @selector(selectPreviousTab:))];
     [a addObject:Cmd(@"tab.pin", @"Pin or Unpin Tab", tabs, nil, @selector(togglePinTab:))];
     [a addObject:Cmd(@"tab.archive", @"Archive Tab", tabs, nil, @selector(archiveTab:))];
     [a addObject:Cmd(@"space.new", @"New Space", spaces, @"⌃⌘N", @selector(newSpace:))];
@@ -631,7 +637,7 @@ XNShortcutCommand* ReadOnly(NSString* name, NSString* combo) {
 + (NSArray<NSString*>*)essentialCommandIDs {
   return @[
     @"tab.new", @"nav.location", @"tab.search", @"sidebar.toggle", @"space.next", @"space.previous",
-    @"space.go.1", @"space.new", @"tab.next", @"window.settings",
+    @"space.go.1", @"space.new", @"tab.recent.next", @"window.settings",
   ];
 }
 
@@ -1131,6 +1137,7 @@ NSMapTable<NSMenuItem*, NSString*>* MainMenuCache() {
 __weak NSMenu* gCachedMainMenu;
 NSUInteger gCachedCount = 0;
 NSString* gLastPerformed;
+NSEvent* gCurrentEvent;  // The key event whose command is running.
 
 XNShortcutCommand* CommandForItem(NSMenuItem* item, XNShortcutStore* store) {
   if (item.separatorItem || !item.action) {
@@ -1152,7 +1159,8 @@ XNShortcutCommand* CommandForItem(NSMenuItem* item, XNShortcutStore* store) {
 }
 
 void ApplyToItem(NSMenuItem* item, XNShortcutCommand* c, XNShortcutStore* store) {
-  if (![store isCustomized:c.identifier] && ![Touched() objectForKey:item]) {
+  if (![store isCustomized:c.identifier] && ![Touched() objectForKey:item] &&
+      ![store.hostReplacedCommandIDs containsObject:c.identifier]) {
     return;  // At its default and never changed by Xenon: the host's.
   }
   XNKeyCombo* combo = [store comboForCommand:c.identifier];
@@ -1296,12 +1304,19 @@ BOOL XNShortcutPerformKeyEvent(NSEvent* event) {
     return NO;
   }
   if (event.ARepeat && c.spaceNumber == 0 && action != @selector(selectNextTab:) &&
-      action != @selector(selectPreviousTab:)) {
+      action != @selector(selectPreviousTab:) && action != @selector(selectNextRecentTab:) &&
+      action != @selector(selectPreviousRecentTab:)) {
     return YES;  // Held keys do not repeat commands (tab cycling excepted).
   }
   gLastPerformed = c.identifier;
+  gCurrentEvent = event;
   [NSApp sendAction:action to:target from:sender];
+  gCurrentEvent = nil;
   return YES;
+}
+
+NSEvent* XNShortcutCurrentKeyEvent(void) {
+  return gCurrentEvent;
 }
 
 NSString* XNShortcutLastPerformedCommandID(void) {

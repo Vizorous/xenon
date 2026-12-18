@@ -105,6 +105,11 @@ NS_ASSUME_NONNULL_BEGIN
             panelBlur:(CGFloat)panelBlur
              forSpace:(XNSpace*)space;
 - (void)selectTabAtIndex:(NSInteger)index;
+// A preview of |tab|'s page for the recent-tab switcher, nil when there is
+// none (|completion| runs on the main thread, maybe at once). Chromium: the
+// shown page is copied from its surface; any other tab gives the preview
+// Chromium took when it was last left (ThumbnailTabHelper).
+- (void)thumbnailForTab:(XNTab*)tab completion:(void (^)(NSImage* _Nullable image))completion;
 - (void)selectNextTab;
 - (void)selectPreviousTab;
 // Opens a tab (New Tab page when |url| is nil) and selects it. Returns the

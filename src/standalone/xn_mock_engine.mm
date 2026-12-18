@@ -697,6 +697,26 @@ NSString* Trimmed(NSString* s) {
   [self notify];
 }
 
+// The fake page's look: its colour wash and title. The New Tab page and
+// unloaded tabs have none (the switcher shows its placeholder).
+- (void)thumbnailForTab:(XNTab*)tab completion:(void (^)(NSImage*))completion {
+  if (tab.isNewTabPage || tab.unloaded) {
+    completion(nil);
+    return;
+  }
+  NSColor* color = tab.faviconColor;
+  NSString* title = tab.title;
+  completion([NSImage imageWithSize:NSMakeSize(320, 200)
+                            flipped:NO
+                     drawingHandler:^BOOL(NSRect rect) {
+                       [[color colorWithAlphaComponent:0.35] setFill];
+                       NSRectFill(rect);
+                       [title drawAtPoint:NSMakePoint(16, 160)
+                           withAttributes:@{NSFontAttributeName : [NSFont boldSystemFontOfSize:18]}];
+                       return YES;
+                     }]);
+}
+
 - (void)selectNextTab {
   NSInteger n = _space.tabs.count;
   if (n >= 2) {

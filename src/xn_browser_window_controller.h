@@ -31,6 +31,7 @@ extern NSString* const XNDeleteSpaceWarning;
 @class XNSpace;
 @class XNNewSpaceForm;
 @class XNCommandBar;
+@class XNTabSwitcher;
 @class XNSidebarView;
 @class XNCustomizeSpacePanel;
 @class XNSpace;
@@ -109,6 +110,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window);
 @property(nonatomic, readonly) XNToolbarBubbleView* toolbar;
 // The page-load progress line on the strip / page seam.
 @property(nonatomic, readonly) XNLoadingBarView* loadingBar;
+// The recent-tab switcher (⌃⇥, xn_tab_switcher.h).
+@property(nonatomic, readonly) XNTabSwitcher* tabSwitcher;
 // The open floating command bar (Cmd+T / Cmd+L), or nil.
 @property(nonatomic, readonly, nullable) XNCommandBar* commandBar;
 - (void)dismissCommandBar;

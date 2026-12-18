@@ -23,6 +23,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_shortcuts.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_tab_switcher.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
@@ -534,6 +535,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSLayoutConstraint* _permissionLeading;
   XNCommandBar* _commandBar;
   XNPathfinderPopupView* _pfPopup;
+  XNTabSwitcher* _tabSwitcher;
   NSLayoutConstraint* _pfTop;
   NSLayoutConstraint* _pfLeading;
   id _pfMonitor;
@@ -646,7 +648,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
           return [sb handleSpaceSwipeScrollEvent:e];
         };
     ((XNBrowserWindow*)self.window).eventInterceptor = ^BOOL(NSEvent* e) {
-      if ([weakSelf.sidebar handleTabDragEvent:e]) {
+      if ([weakSelf.sidebar handleTabDragEvent:e] || [weakSelf.tabSwitcher handleEvent:e]) {
         return YES;
       }
       // Settings > Shortcuts (same as the attached event monitor).
@@ -752,6 +754,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     [center removeObserver:self name:name object:nil];
   }
   // What the previous Space showed over its page is its own.
+  [_tabSwitcher cancel];
   [self dismissCommandBar];
   [self dismissBubble];
   [_toolbar closePopover];
@@ -840,6 +843,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                                   }]];
   };
   observe(NSWindowDidResizeNotification, @selector(windowDidResize:));
+  observe(NSWindowDidResignKeyNotification, @selector(windowDidResignKey:));
   observe(NSWindowWillEnterFullScreenNotification,
           @selector(windowWillEnterFullScreen:));
   observe(NSWindowDidEnterFullScreenNotification,
@@ -851,7 +855,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
   NSEventMask mask = NSEventMaskScrollWheel | NSEventMaskLeftMouseDown |
                      NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp |
-                     NSEventMaskKeyDown | NSEventMaskKeyUp;
+                     NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged;
   _eventMonitor = [NSEvent
       addLocalMonitorForEventsMatchingMask:mask
                                    handler:^NSEvent*(NSEvent* event) {
@@ -872,7 +876,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 // Same routing as XNBrowserWindow -sendEvent: (standalone).
 - (BOOL)interceptEvent:(NSEvent*)event {
-  if ([_sidebar handleTabDragEvent:event]) {
+  if ([_sidebar handleTabDragEvent:event] || [_tabSwitcher handleEvent:event]) {
     return YES;
   }
   if (_pfPopup && event.type == NSEventTypeKeyDown &&
@@ -1007,6 +1011,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     // stay hidden.
     [self setStandardWindowButtonsHidden:NO];
   }
+  [_tabSwitcher cancel];
   ((XNChromeHostView*)_root).onLayout = nil;
   [_root removeFromSuperview];
   _root = nil;
@@ -1086,6 +1091,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     backdropParent = root;
   }
   _root = root;
+  _tabSwitcher = [[XNTabSwitcher alloc] initWithHostView:root
+                                           modelProvider:^id<XNBrowserModelProtocol> {
+                                             return weakSelf.model;
+                                           }];
 
   // Window backdrop: an opaque base + Figma tint (1:61 / 1:134). Never a
   // behind-window blur: the glass panels refract what the window composites
@@ -2126,6 +2135,22 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 
 - (void)selectPreviousTab:(id)sender {
   [_model selectPreviousTab];
+}
+
+- (void)selectNextRecentTab:(id)sender {
+  [_tabSwitcher stepBy:1 event:XNShortcutCurrentKeyEvent()];
+}
+
+- (void)selectPreviousRecentTab:(id)sender {
+  [_tabSwitcher stepBy:-1 event:XNShortcutCurrentKeyEvent()];
+}
+
+- (XNTabSwitcher*)tabSwitcher {
+  return _tabSwitcher;
+}
+
+- (void)windowDidResignKey:(NSNotification*)notification {
+  [_tabSwitcher cancel];
 }
 
 - (void)selectTabByNumber:(id)sender {

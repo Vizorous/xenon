@@ -68,7 +68,11 @@
 #include "components/omnibox/browser/autocomplete_classifier.h"
 #include "components/omnibox/browser/autocomplete_match.h"
 #include "components/tabs/public/tab_interface.h"
+#include "chrome/browser/ui/thumbnails/thumbnail_tab_helper.h"
+#include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/render_widget_host_view.h"
+#include "skia/ext/skia_utils_mac.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
@@ -2609,6 +2613,32 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     return;
   }
   [self showTab:_space.tabs[index]];
+}
+
+- (void)thumbnailForTab:(XNTab*)tab completion:(void (^)(NSImage*))completion {
+  content::WebContents* contents = [self contentsForTab:tab];
+  content::RenderWidgetHostView* view = contents ? contents->GetRenderWidgetHostView() : nullptr;
+  if (view && view->IsShowing() && view->IsSurfaceAvailableForCopy()) {
+    // The shown page: Chromium's preview is only taken when a tab is left.
+    gfx::Size size = view->GetViewBounds().size();
+    const int width = std::min(size.width(), 480);
+    if (width > 0) {
+      view->CopyFromSurface(
+          gfx::Rect(), gfx::Size(width, size.height() * width / size.width()), base::TimeDelta(),
+          base::BindOnce(^(const content::CopyFromSurfaceResult& result) {
+            completion(result.has_value() ? skia::SkBitmapToNSImage(result->bitmap) : nil);
+          }));
+      return;
+    }
+  }
+  tabs::TabInterface* tabInterface =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  ThumbnailTabHelper* helper = tabInterface ? ThumbnailTabHelper::From(tabInterface) : nullptr;
+  scoped_refptr<ThumbnailImage> thumbnail = helper ? helper->thumbnail() : nullptr;
+  ThumbnailImage::CompressedThumbnailData jpeg = thumbnail ? thumbnail->data() : nullptr;
+  completion(jpeg ? [[NSImage alloc] initWithData:[NSData dataWithBytes:jpeg->data.data()
+                                                                 length:jpeg->data.size()]]
+                  : nil);
 }
 
 - (void)selectNextTab {

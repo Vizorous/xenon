@@ -80,7 +80,13 @@ void EnsureShortcuts() {
                                                              saver:^(NSDictionary* dict) {
                                                                Save(dict);
                                                              }];
-  store.hostDispatchedCommandIDs = [NSSet setWithArray:CommandMap().allKeys];
+  // Chromium binds ⌃⇥ / ⌃⇧⇥ to Next / Previous Tab; Xenon gives them to the
+  // recent-tab switcher, so those two are Xenon's to show and dispatch.
+  NSSet* replaced = [NSSet setWithArray:@[ @"tab.next", @"tab.previous" ]];
+  NSMutableSet* dispatched = [NSMutableSet setWithArray:CommandMap().allKeys];
+  [dispatched minusSet:replaced];
+  store.hostDispatchedCommandIDs = dispatched;
+  store.hostReplacedCommandIDs = replaced;
   store.hostMenuItemMatcher = ^BOOL(NSMenuItem* item, XNShortcutCommand* command) {
     NSNumber* idc = CommandMap()[command.identifier];
     if (!idc || item.tag != idc.integerValue || item.separatorItem) {

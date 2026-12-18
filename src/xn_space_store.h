@@ -88,6 +88,12 @@ typedef NS_ENUM(NSInteger, XNSpaceEventKind) {
 // The shown page's permission request, kept while the Space is hidden or not
 // bound yet: the shell shows it whenever it shows this store.
 @property(nonatomic, readonly, nullable) XNPermissionPrompt* permissionPrompt;
+// The Space's tabs and favorites by last activation, most recent (the shown
+// one) first; closed tabs drop out. Recorded from every event's |activeTab|,
+// so any path that shows a tab counts. The first state seeds it from the
+// tabs' |lastActiveDate| (saved in Xenon State), so a relaunch keeps the
+// order.
+@property(nonatomic, readonly) NSArray<XNTab*>* recentTabs;
 
 - (void)apply:(XNSpaceEvent*)event;
 @end
