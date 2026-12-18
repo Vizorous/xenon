@@ -90,6 +90,7 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_helium_settings.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
@@ -2145,6 +2146,41 @@ void RunAutocompleteScenarios(XenonWindow* xw) {
     KeyPress(w, @"\r", 36);
     Spin(0.5);
     Check(strip->count() == count && c.commandBar == nil, @"Cmd+L Enter stays in the tab");
+  }
+
+  // A long query stays on one line: it scrolls and fades at the edge it runs
+  // past, the field never grows a second line.
+  {
+    BarType(c, b, @"x");
+    Spin(0.2);
+    NSTextField* field = c.commandBar.field;
+    const CGFloat h0 = NSHeight(field.frame);
+    NSString* longText = @"https://drive.google.com/drive/folders/1E7yC6bN_5WusPYl_GxEolW3I4SfXLNDd"
+                         @"?dmr=1&ec=wgc-drive-hero-goto&long=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    c.commandBar.queryText = longText;
+    [c.window makeFirstResponder:field];
+    NSText* editor = field.currentEditor;
+    editor.selectedRange = NSMakeRange(longText.length, 0);
+    [editor scrollRangeToVisible:editor.selectedRange];
+    Spin(0.2);
+    [c.window.contentView layoutSubtreeIfNeeded];
+    XNEdgeFadeTextField* fade = [field isKindOfClass:XNEdgeFadeTextField.class] ? (XNEdgeFadeTextField*)field : nil;
+    [fade updateEdgeFade];
+    const NSRect used = [((NSTextView*)editor).layoutManager usedRectForTextContainer:((NSTextView*)editor).textContainer];
+    Check(fade && !field.cell.wraps && field.cell.isScrollable && fabs(NSHeight(field.frame) - h0) < 0.5 &&
+              NSHeight(used) < field.font.pointSize * 1.6 && fade.fadesLeadingEdge && !fade.fadesTrailingEdge,
+          [NSString stringWithFormat:@"command bar: a long URL stays on one line and fades at the edge "
+                                     @"(height %.1f -> %.1f, text height %.1f, fade lead %d trail %d)",
+                                     h0, NSHeight(field.frame), NSHeight(used), fade.fadesLeadingEdge,
+                                     fade.fadesTrailingEdge]);
+    editor.selectedRange = NSMakeRange(0, 0);
+    [editor scrollRangeToVisible:editor.selectedRange];
+    Spin(0.2);
+    [fade updateEdgeFade];
+    Check(fade && !fade.fadesLeadingEdge && fade.fadesTrailingEdge,
+          @"command bar: caret at the start: the text fades out at the trailing edge");
+    KeyPress(w, @"\x1b", 53);
+    Spin(0.3);
   }
 
   // Esc stops the controller; quick re-open / dismiss cycles are safe.
@@ -4547,8 +4583,16 @@ NSString* WriteCommandExtension() {
             error:nil];
   [@"chrome.commands.getAll(cs => chrome.action.setBadgeText({text:"
    @" cs.map(c => c.shortcut || '-').join('|')}));"
-   @"chrome.commands.onCommand.addListener(c => { if (c === 'mark')"
-   @" chrome.action.setBadgeText({text: 'MK'}); });"
+   @"chrome.commands.onCommand.addListener(c => { if (c !== 'mark') return;"
+   @" chrome.action.setBadgeText({text: 'MK'});"
+   // Then, as Bitwarden does on every tab update: re-set the same icon and
+   // badge over and over (40 x 50 ms). The toolbar must not redraw for it.
+   @" const cv = new OffscreenCanvas(16, 16); const g = cv.getContext('2d');"
+   @" g.fillStyle = '#1a73e8'; g.fillRect(2, 2, 12, 12);"
+   @" const img = g.getImageData(0, 0, 16, 16); let n = 0;"
+   @" const t = setInterval(() => { chrome.action.setIcon({imageData: img});"
+   @" chrome.action.setBadgeText({text: 'MK'}); if (++n >= 40) clearInterval(t); }, 50);"
+   @" });"
       writeToFile:[dir stringByAppendingPathComponent:@"bg.js"]
        atomically:YES
          encoding:NSUTF8StringEncoding
@@ -5021,6 +5065,45 @@ void RunShortcutScenarios() {
         return [ExtensionNamed(model, name).badgeText isEqualToString:@"MK"];
       }, 8);
       Check(badge, @"Ctrl+Shift+U runs the named command (chrome.commands.onCommand)");
+      // No blink: the same icon and badge set again and again keep the
+      // button's image and badge view (no toolbar rebuild).
+      if (badge) {
+        const bool wasPinned = ExtensionNamed(model, name).pinned;
+        if (!wasPinned) {
+          services->SetExtensionPinned(id, true);
+        }
+        auto findButton = ^XNExtensionButton* {
+          for (NSButton* bb in c.toolbar.extensionButtons) {
+            if ([bb.identifier isEqualToString:ext.identifier] &&
+                [bb isKindOfClass:XNExtensionButton.class]) {
+              return (XNExtensionButton*)bb;
+            }
+          }
+          return nil;
+        };
+        WaitFor(^{ return findButton() != nil && ExtensionNamed(model, name).icon != nil; }, 3);
+        Spin(0.3);  // The first setIcon calls land.
+        XNExtensionButton* eb = findButton();
+        NSImage* image0 = eb.image;
+        XNExtensionBadgeView* badge0 = eb.badgeView;
+        NSImage* icon0 = ExtensionNamed(model, name).icon;
+        const NSUInteger reloads0 = c.toolbar.extensionReloadCount;
+        Spin(1.0);
+        XNExtensionButton* eb1 = findButton();
+        // (Toolbar reloads may still happen: the "spin" fixture changes its
+        // badge every 40 ms. This button must not change.)
+        Check(eb && eb1 == eb && eb.image == image0 && badge0 && eb.badgeView == badge0 &&
+                  ExtensionNamed(model, name).icon == icon0,
+              [NSString stringWithFormat:@"extension: re-setting the same icon / badge keeps the button "
+                                         @"as is (image same %d, badge same %d, icon same %d, toolbar reloads %lu)",
+                                         eb.image == image0, eb.badgeView == badge0,
+                                         ExtensionNamed(model, name).icon == icon0,
+                                         (unsigned long)(c.toolbar.extensionReloadCount - reloads0)]);
+        if (!wasPinned && ExtensionNamed(model, name).pinned) {
+          services->SetExtensionPinned(id, false);
+        }
+        Spin(0.3);
+      }
       // _execute_action: popup anchored at Xenon's toolbar.
       PressKey(w, @"K", 40, kCmd | kShift);
       bool shown = WaitFor(^{ return ExtensionPopup::last_popup_for_testing() != nullptr; }, 8);
@@ -5323,6 +5406,17 @@ void RunPermissionScenarios() {
   if (view) {
     Check(view.allowOnceButton == nil && [view.allowButton.title isEqualToString:@"Allow"],
           @"permission: notifications offer Allow / Block only");
+    // Balanced choices: Allow is not an accent-filled Return default; Block and
+    // Allow sit side by side at one width.
+    BOOL filled = NO;
+    if (@available(macOS 26.0, *)) {
+      filled = view.allowButton.tintProminence == NSTintProminencePrimary;
+    }
+    Check(view.allowButton.keyEquivalent.length == 0 && !filled &&
+              fabs(NSWidth(view.allowButton.frame) - NSWidth(view.blockButton.frame)) < 1 &&
+              fabs(NSMidY([view.allowButton convertRect:view.allowButton.bounds toView:nil]) -
+                   NSMidY([view.blockButton convertRect:view.blockButton.bounds toView:nil])) < 1,
+          @"permission: Allow is no filled Return default; Block / Allow are equal and side by side");
     [view.allowButton performClick:nil];
     Check(waitPrompt(false) && waitTitle(@"notif:granted"),
           [NSString stringWithFormat:@"permission: Allow grants notifications (%@)", title()]);
@@ -5568,13 +5662,20 @@ void RunPromptsScenarios() {
     }
   }
 
-  // Sharing: Xenon's share button (the Chromium sharing hub is never shown).
+  // Sharing: Share in Xenon's ⋯ menu, the macOS share menu (the Chromium
+  // sharing hub is never shown). No toolbar button.
   {
-    NSButton* share = ButtonWithToolTip(c.toolbar, @"Share");
-    Check(share != nil && share.enabled && share.accessibilityLabel.length > 0,
-          @"prompts: Xenon share button exists with an accessibility label");
-    PromptLine(@"sharing", false, share ? RectInWindow(share) : NSZeroRect,
-               share ? A11yOf(share) : @"-", @"Xenon button -> NSSharingServicePicker (not popped up)");
+    __block NSMenu* shown = nil;
+    c.toolbar.menuPresenter = ^(NSMenu* m, NSView* anchor) {
+      shown = m;
+    };
+    [c.toolbar.moreButton performClick:nil];
+    c.toolbar.menuPresenter = nil;
+    NSMenuItem* share = [shown itemWithTitle:@"Share"];
+    Check(share != nil && share.enabled && (share.submenu != nil || share.action != nil) && !ButtonWithToolTip(c.toolbar, @"Share"),
+          @"prompts: Share is a macOS share menu in the ⋯ menu (no toolbar button)");
+    PromptLine(@"sharing", false, NSZeroRect, @"⋯ menu > Share",
+               @"NSSharingServicePicker standardShareMenuItem (not popped up)");
   }
 
   // JavaScript dialogs: tab-modal views dialogs.
@@ -6966,6 +7067,19 @@ void RunCustomize() {
     SavePNGOfView(panel.window.contentView.superview,
                   @"/tmp/xenon-live/helium-popover-render.png");
   }
+  // The emoji picker opens at once (Recents) and offers emoji.
+  if (panel.emojiButton) {
+    const CFTimeInterval start = CACurrentMediaTime();
+    [panel.emojiButton performClick:nil];
+    const CFTimeInterval ms = (CACurrentMediaTime() - start) * 1000;
+    Spin(0.4);
+    XNIconPickerView* picker = panel.emojiButton.pickerView;
+    Check(ms < 250 && panel.emojiButton.pickerPopover.shown && picker,
+          [NSString stringWithFormat:@"customize: the emoji picker opens fast (%.0f ms, shown %d)", ms,
+                                     (int)panel.emojiButton.pickerPopover.shown]);
+    [panel.emojiButton.pickerPopover close];
+    Spin(0.3);
+  }
   [e.c closeCustomizePanel];
   Spin(0.3);
   // Blur slider: a backdrop blur (within-window NSVisualEffectView faded in
@@ -7348,7 +7462,13 @@ void RunOnscreen() {
     panel.nameField.stringValue = @"Research";
     NSRect pr = panel.window.frame;
     ShotWin(w, [@"popover-" stringByAppendingString:mode]);
+    const CFTimeInterval clickStart = CACurrentMediaTime();
     [panel.emojiButton performClick:nil];
+    const CFTimeInterval clickMs = (CACurrentMediaTime() - clickStart) * 1000;
+    // The picker opens on its Recents page without building the SF Symbol
+    // catalog on the main thread (that took ~0.5-0.8 s).
+    Check(clickMs < 250, [NSString stringWithFormat:@"customize: the emoji picker opens fast (%.0f ms, %@)",
+                                                    clickMs, mode]);
     Spin(1.0);
     NSRect all = NSUnionRect(pr, w.frame);
     for (NSWindow* child in w.childWindows) {
@@ -7689,10 +7809,10 @@ void CheckSettingsEntry(NSString* name, id model, void (^open)(void)) {
                                    settings.model, model]);
   Check(ChromiumSettingsTabCount() == tabs,
         [NSString stringWithFormat:@"settings entry %@: no chrome://settings tab", name]);
-  Check(settings.window.toolbarStyle == NSWindowToolbarStylePreference && settings.window.toolbar.items.count == 6 &&
-            settings.panes.count == 6 && [settings.window.title isEqualToString:settings.currentPane.title] &&
+  Check(settings.window.toolbarStyle == NSWindowToolbarStylePreference && settings.window.toolbar.items.count == 7 &&
+            settings.panes.count == 7 && [settings.window.title isEqualToString:settings.currentPane.title] &&
             [settings.window.toolbar.selectedItemIdentifier isEqualToString:settings.currentPane.identifier],
-        [NSString stringWithFormat:@"settings entry %@: toolbar-tab window (six panes, title = pane)", name]);
+        [NSString stringWithFormat:@"settings entry %@: toolbar-tab window (seven panes, title = pane)", name]);
   Check(OnSelftestScreen(settings.window),
         [NSString stringWithFormat:@"settings entry %@: window on the test display", name]);
   open();
@@ -7942,6 +8062,24 @@ void RunSettingsScenarios() {
     }
     Check(same && links.cards.count == 2 && [links.scopeLabel.stringValue containsString:@"shared by all profiles"],
           @"settings: Links pane lists the model's profiles in the picker and says it is shared by all profiles");
+    // Routing is always automatic: no global Auto-routing / close-original
+    // switches, no per-rule Always box; a new rule's action is Auto.
+    Check(![links respondsToSelector:NSSelectorFromString(@"autoRoutingSwitch")] &&
+              ![links respondsToSelector:NSSelectorFromString(@"closeOriginalSwitch")] &&
+              ![XNPathfinderRuleRowView instancesRespondToSelector:NSSelectorFromString(@"alwaysCheckbox")] &&
+              [XNPathfinderRule new].action == XNPathfinderActionAuto,
+          @"settings: Links has no Auto-routing / close-original / Always options; rules default to Auto");
+    // Every switch row in the Links pane is the settings row height.
+    [links.window.contentView layoutSubtreeIfNeeded];
+    BOOL uniform = YES;
+    NSUInteger switches = 0;
+    for (NSSwitch* sw in @[ links.enabledSwitch, links.smartCheckSwitch ]) {
+      ++switches;
+      uniform = uniform && fabs(NSHeight(sw.superview.frame) - 36) < 0.5;
+    }
+    Check(uniform && switches == 2 && links.tableView.rowHeight == 36,
+          [NSString stringWithFormat:@"settings: Links rows are 36 pt (switch row %.1f, rule row %.1f)",
+                                     NSHeight(links.enabledSwitch.superview.frame), links.tableView.rowHeight]);
   }
   {
     // Advanced: the Chromium buttons and the data folder (the user data dir).
@@ -8072,12 +8210,34 @@ void RunSettingsScenarios() {
 
   // Presenter hook: ⋯ builds the menu and hands it to the presenter.
   __block bool presented = false;
+  __block NSMenu* shown = nil;
   tb.menuPresenter = ^(NSMenu* m, NSView* anchor) {
     presented = m.itemArray.count > 10 && anchor == tb.moreButton;
+    shown = m;
   };
   [tb.moreButton performClick:nil];
   tb.menuPresenter = nil;
   Check(presented, @"menu: ⋯ presents the menu under itself");
+  // Share is in the ⋯ menu (after Save Page As…), not a toolbar button.
+  {
+    NSInteger shareAt = [shown indexOfItemWithTitle:@"Share"];
+    NSInteger saveAt = [shown indexOfItemWithTitle:@"Save Page As…"];
+    BOOL buttonInBar = NO;
+    NSMutableArray<NSView*>* views = [NSMutableArray arrayWithObject:tb];
+    while (views.count) {
+      NSView* v = views.lastObject;
+      [views removeLastObject];
+      if ([v isKindOfClass:NSButton.class] && ([v.toolTip isEqualToString:@"Share"] ||
+                                               [((NSButton*)v).title isEqualToString:@"Share"])) {
+        buttonInBar = YES;
+      }
+      [views addObjectsFromArray:v.subviews];
+    }
+    Check(shareAt >= 0 && shareAt == saveAt + 1 && !buttonInBar,
+          [NSString stringWithFormat:@"menu: Share sits in the ⋯ menu after Save Page As… (at %ld, save %ld), "
+                                     @"no Share button in the top bar (%d)",
+                                     (long)shareAt, (long)saveAt, buttonInBar]);
+  }
   Snapshot(c.window, @"settings-toolbar");
 }
 
@@ -8450,6 +8610,61 @@ void RunProfiles() {
                                    pane.errorLabel.stringValue, wc.currentPane,
                                    wc.currentPane == pane]);
 
+  // Helium's setup (chrome://setup) never shows, for the first profile or a
+  // new one; Helium's settings are browser-wide (Settings > Privacy).
+  {
+    CheckNoOnboarding(@"profiles (Home + new Beta)");
+    Check(xenon::helium_settings::AttachedProfileCountForTesting() >= 2,
+          [NSString stringWithFormat:@"profiles: the Helium settings sync follows both profiles (%zu)",
+                                     xenon::helium_settings::AttachedProfileCountForTesting()]);
+    // Set in Xenon's Settings (Privacy pane): every profile follows.
+    [wc selectSection:XNSettingsSectionPrivacy];
+    XNPrivacyPane* privacy = (XNPrivacyPane*)wc.currentPane;
+    NSSwitch* bangs = [privacy isKindOfClass:XNPrivacyPane.class]
+                          ? [privacy switchForSetting:XNBrowserSettingBangs]
+                          : nil;
+    Check(bangs && bangs.state == NSControlStateValueOn && bangs.enabled &&
+              ![privacy switchForSetting:@"helium.services.browser_updates"] &&
+              privacy.crashReportingPopup.numberOfItems == 3,
+          @"settings: Privacy pane shows Helium's settings (bangs on), no automatic update toggle");
+    if (bangs) {
+      bangs.state = NSControlStateValueOff;
+      [bangs sendAction:bangs.action to:bangs.target];
+    }
+    Check(!homePrefs->GetBoolean(::prefs::kHeliumBangsEnabled) &&
+              !beta->GetPrefs()->GetBoolean(::prefs::kHeliumBangsEnabled) &&
+              [[home browserSettingValue:XNBrowserSettingBangs] isEqual:@NO],
+          [NSString stringWithFormat:@"profiles: turning bangs off in Settings applies to every profile "
+                                     @"(home %d beta %d)",
+                                     homePrefs->GetBoolean(::prefs::kHeliumBangsEnabled),
+                                     beta->GetPrefs()->GetBoolean(::prefs::kHeliumBangsEnabled)]);
+    // Changed in one profile's own prefs (its chrome://settings): the other
+    // follows, and the pane shows it.
+    beta->GetPrefs()->SetBoolean(::prefs::kHeliumGlobalPrivacyControl, true);
+    Spin(0.1);
+    NSSwitch* gpc = [privacy switchForSetting:XNBrowserSettingGlobalPrivacyControl];
+    Check(homePrefs->GetBoolean(::prefs::kHeliumGlobalPrivacyControl) &&
+              [[home browserSettingValue:XNBrowserSettingGlobalPrivacyControl] isEqual:@YES] &&
+              gpc.state == NSControlStateValueOn,
+          [NSString stringWithFormat:@"profiles: GPC turned on in Beta's prefs reaches Home and the pane "
+                                     @"(home %d, switch %ld)",
+                                     homePrefs->GetBoolean(::prefs::kHeliumGlobalPrivacyControl),
+                                     (long)gpc.state]);
+    // Helium services off: its dependent switches grey out.
+    [home setBrowserSetting:XNBrowserSettingHeliumServices value:@NO];
+    Check(!homePrefs->GetBoolean(::prefs::kHeliumServicesEnabled) &&
+              !beta->GetPrefs()->GetBoolean(::prefs::kHeliumServicesEnabled) &&
+              ![privacy switchForSetting:XNBrowserSettingExtensionProxy].enabled,
+          @"profiles: Helium services off applies to every profile; its options grey out");
+    [home setBrowserSetting:XNBrowserSettingHeliumServices value:@YES];
+    [home setBrowserSetting:XNBrowserSettingBangs value:@YES];
+    [home setBrowserSetting:XNBrowserSettingGlobalPrivacyControl value:@NO];
+    Check(homePrefs->GetBoolean(::prefs::kHeliumServicesEnabled) && beta->GetPrefs()->GetBoolean(::prefs::kHeliumBangsEnabled) &&
+              !beta->GetPrefs()->GetBoolean(::prefs::kHeliumGlobalPrivacyControl),
+          @"profiles: Helium settings restored in every profile");
+    [wc selectSection:XNSettingsSectionProfiles];
+  }
+
   // The Links pane's rule picker follows the profile list: add, rename, remove.
   XNPathfinderRule* betaRule = [XNPathfinderRule ruleWithPattern:@"beta-selftest.example" mode:XNPathfinderMatchModeText
                                                    targetProfile:betaDir
@@ -8508,6 +8723,16 @@ void RunProfiles() {
   {
     TemplateURLService* betaTurls = ChromeAutocompleteProviderClient(beta).GetTemplateURLService();
     TemplateURLService* homeTurls = ChromeAutocompleteProviderClient(homeProfile).GetTemplateURLService();
+    // Nobody chose an engine in this fresh profile: Xenon makes Google the
+    // default (Helium's own fallback is DuckDuckGo).
+    Check(WaitFor(^{
+            const TemplateURL* d = homeTurls ? homeTurls->GetDefaultSearchProvider() : nullptr;
+            return d && d->prepopulate_id() == 1;
+          }, 5),
+          [NSString stringWithFormat:@"profiles: Google is the default search engine of a new profile (%@)",
+                                     homeTurls && homeTurls->GetDefaultSearchProvider()
+                                         ? base::SysUTF16ToNSString(homeTurls->GetDefaultSearchProvider()->short_name())
+                                         : @"none"]);
     const TemplateURL* homeDsp = homeTurls ? homeTurls->GetDefaultSearchProvider() : nullptr;
     std::u16string homeKeyword = homeDsp ? homeDsp->keyword() : std::u16string();
     NSInteger other = -1;
@@ -9252,15 +9477,10 @@ void RunPathfinder() {
     Spin(0.3);
   };
 
-  // 1. Gate: a normal 200 does nothing, even with a matching rule.
+  // 1-2. No access gate for rules: a 200, 403, 401 and a 200 'You need
+  // access' page all ask (Ask rule), nothing routes before Switch.
   [store addRule:[XNPathfinderRule ruleWithPattern:@"/pf/" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAsk]];
-  OpenURLTab(e, [B stringByAppendingString:@"pf/ok"], "pf/ok");
-  Spin(1.0);
-  Check(e.c.pathfinderPopup == nil && ActiveURLOf(b2).find("pf/ok") == std::string::npos &&
-            group.shownWindow == e.xw,
-        @"pathfinder: a 200 page shows no popup and routes nowhere");
-  // 2. 403 / 401 / 200 'You need access' show the popup.
-  for (NSString* page in @[ @"pf/denied", @"pf/unauth", @"pf/needaccess" ]) {
+  for (NSString* page in @[ @"pf/ok", @"pf/denied", @"pf/unauth", @"pf/needaccess" ]) {
     OpenURLTab(e, [B stringByAppendingString:page], page.UTF8String);
     bool shown = WaitFor(^{ return e.c.pathfinderPopup != nil; }, 8);
     XNPathfinderPopupView* pop = e.c.pathfinderPopup;
@@ -9287,26 +9507,23 @@ void RunPathfinder() {
   Check(group.shownSpaceID == p2Space.identifier && ShownWindows().size() == 2,
         @"pathfinder: the window shows profile 2's Space (no extra window)");
   Spin(1.0);
-  Check(XenonWindow::FromBrowser(b2)->controller().pathfinderPopup == nil && e.strip->count() == tabsBefore,
-        @"pathfinder: loop guard: no popup in the target, original tab kept by default");
+  Check(XenonWindow::FromBrowser(b2)->controller().pathfinderPopup == nil &&
+            e.strip->count() == tabsBefore - 1,
+        [NSString stringWithFormat:@"pathfinder: loop guard: no popup in the target; the original tab, "
+                                   @"opened just for the link, is closed (%d of %lu tabs)",
+                                   e.strip->count(), (unsigned long)tabsBefore]);
   backHome();
-  // 4. Always-route + Auto: even a 200 routes, an undo toast shows, Undo closes the opened tab.
+  // 4. Auto: even a 200 routes, an undo toast shows, Undo closes the opened tab.
   while (store.rules.count) [store removeRuleAtIndex:0];
   XNPathfinderRule* autoRule = [XNPathfinderRule ruleWithPattern:@"/pf/ok" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAuto];
   [store addRule:autoRule];
-  OpenURLTab(e, [B stringByAppendingString:@"pf/ok?auto1"], "pf/ok?auto1");
-  Spin(1.0);
-  Check(ActiveURLOf(b2).find("pf/ok?auto1") == std::string::npos && e.c.pathfinderPopup == nil,
-        @"pathfinder: Auto rule without 'Always route' follows the gate (200 stays here)");
-  autoRule.alwaysRoute = YES;
-  [store ruleDidChange:autoRule];
   OpenURLTab(e, [B stringByAppendingString:@"pf/ok?auto2"], "pf/ok?auto2");
   bool routed = WaitFor(^{ return ActiveURLOf(b2).find("pf/ok?auto2") != std::string::npos; }, 10);
   // The window switches to profile 2's Space: the toast shows there.
   XNPathfinderPopupView* toast =
       XenonWindow::FromBrowser(b2)->controller().pathfinderPopup ?: e.c.pathfinderPopup;
   Check(routed && toast && toast.suggestion.kind == XNPathfinderSuggestionKindAuto && toast.undoButton,
-        @"pathfinder: Always + Auto routes a 200 with no prompt and shows an undo toast");
+        @"pathfinder: an Auto rule routes a 200 with no prompt and shows an undo toast");
   NSInteger tabs2 = b2->GetTabStripModel()->count();
   [toast.undoButton performClick:nil];
   WaitFor(^{ return b2->GetTabStripModel()->count() < tabs2; }, 10);

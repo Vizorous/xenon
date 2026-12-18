@@ -217,6 +217,7 @@ NSImage* StripImage(NSString* symbol, NSString* label) {
   if (!self) {
     return nil;
   }
+  [XNIconCatalog prewarm];
   _query = @"";
   _category = XNIconCategoryRecents;
   self.accessibilityLabel = @"Icon picker";

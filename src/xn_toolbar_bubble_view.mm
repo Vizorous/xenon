@@ -3,6 +3,8 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 
+#import <objc/runtime.h>
+
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -242,18 +244,36 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 // inside the bounds anyway).
 @implementation XNExtensionButton {
   XNExtensionBadgeView* _badgeView;
+  NSImage* _sourceIcon;
 }
 
 - (XNExtensionBadgeView*)badgeView {
   return _badgeView;
 }
 
+// The action's icon (identity: ChromiumServices hands out the same NSImage
+// while the pixels are unchanged). Only a different icon touches the button.
+- (void)setSourceIcon:(NSImage*)source sized:(NSImage* (^)(void))make {
+  if (self.image && source && source == _sourceIcon) {
+    return;
+  }
+  _sourceIcon = source;
+  self.image = make();
+}
+
+// Same badge (text and colours): the view stays as it is; extensions such as
+// Bitwarden re-set their badge on every tab update, and recreating the view
+// each time made it blink.
 - (void)configureWithAction:(XNExtensionAction*)action {
+  NSColor* fill = action.badgeBackgroundColor ?: XNHex(0x1a73e8, 1);
+  NSColor* text = action.badgeTextColor ?: XNHex(0xffffff, 1);
+  if (_badgeView && action.badgeText.length && [_badgeView.text isEqualToString:action.badgeText] &&
+      [_badgeView.textColor isEqual:text] && [_badgeView.fillColor isEqual:fill]) {
+    return;
+  }
   [_badgeView removeFromSuperview];
   _badgeView = nil;
   if (action.badgeText.length) {
-    NSColor* fill = action.badgeBackgroundColor ?: XNHex(0x1a73e8, 1);
-    NSColor* text = action.badgeTextColor ?: XNHex(0xffffff, 1);
     _badgeView = [[XNExtensionBadgeView alloc] initWithText:action.badgeText
                                                   textColor:text
                                                   fillColor:fill];
@@ -619,9 +639,12 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
       [_chip.heightAnchor constraintEqualToConstant:20],
       _hostAfterSecurity,
       [_host.centerYAnchor constraintEqualToAnchor:_pill.centerYAnchor],
+      // Host and path read as one URL ("mail.google.com/mail/u/0/"): no
+      // gap between them (-4 cancels the two labels' 2 pt text insets),
+      // on one baseline; the host is emphasised, the path dimmer.
       [_path.leadingAnchor constraintEqualToAnchor:_host.trailingAnchor
-                                          constant:6],
-      [_path.centerYAnchor constraintEqualToAnchor:_pill.centerYAnchor],
+                                          constant:-4],
+      [_path.firstBaselineAnchor constraintEqualToAnchor:_host.firstBaselineAnchor],
       [_path.trailingAnchor
           constraintLessThanOrEqualToAnchor:_pin.leadingAnchor
                                    constant:-6],
@@ -959,7 +982,6 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   XNIconButton* _forward;
   XNIconButton* _reload;
   XNDownloadsButton* _downloads;
-  XNIconButton* _share;
   XNIconButton* _more;
   XNIconButton* _puzzle;
   NSStackView* _extensionStack;
@@ -1050,12 +1072,6 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     _puzzle.toolTip = @"Extensions";
     NSStackView* extensions = HStack(@[ _extensionStack, _puzzle ], 0);
 
-    _share = [XNIconButton buttonWithSymbol:@"square.and.arrow.up"
-                                  pointSize:12
-                                      alpha:0.75
-                                     target:self
-                                     action:@selector(share:)];
-    _share.toolTip = @"Share";
     _downloads = [XNDownloadsButton buttonWithSymbol:@"arrow.down.circle"
                                            pointSize:13
                                                alpha:0.75
@@ -1068,12 +1084,12 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
                                     target:self
                                     action:@selector(showAppMenu:)];
     _more.toolTip = @"More";
-    for (XNIconButton* b in @[ _back, _forward, _reload, _puzzle, _share,
+    for (XNIconButton* b in @[ _back, _forward, _reload, _puzzle,
                                _downloads, _more ]) {
       b.diameter = kButtonSize;
     }
     NSStackView* row = HStack(
-        @[ nav, _omnibox, extensions, _share, _downloads, _more ], 2);
+        @[ nav, _omnibox, extensions, _downloads, _more ], 2);
     // No separator rules; extra spacing keeps the groups reading as groups.
     for (NSView* v in @[ nav, _omnibox, extensions ]) {
       [row setCustomSpacing:8 afterView:v];
@@ -1205,7 +1221,6 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   [_reload setSymbol:loading ? @"xmark" : @"arrow.clockwise" pointSize:12];
   XNSetToolTipIfChanged(_reload, loading ? @"Stop loading this page" : @"Reload");
   _reload.enabled = tab && !tab.isNewTabPage;
-  _share.enabled = tab && !tab.isNewTabPage;
   if (!_omnibox.editing) {
     [_omnibox reload];
   }
@@ -1217,8 +1232,28 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   [_model goBack];
 }
 
+// Share lives in the ⋯ menu (no toolbar button): the macOS share menu for
+// the page's URL, after "Save Page As…"; disabled on a New Tab page.
 - (NSMenu*)makeAppMenu {
-  return XNCreateBrowserAppMenu(_model, _commandTarget);
+  NSMenu* menu = XNCreateBrowserAppMenu(_model, _commandTarget);
+  XNTab* tab = _model.store.activeTab;
+  NSURL* url = tab && !tab.isNewTabPage ? [NSURL URLWithString:tab.url] : nil;
+  NSMenuItem* share = nil;
+  if (url) {
+    NSSharingServicePicker* picker = [[NSSharingServicePicker alloc] initWithItems:@[ url ]];
+    share = picker.standardShareMenuItem;
+    share.title = @"Share";
+    // The item does not own its picker: the menu keeps it alive.
+    static char kSharePickerKey;
+    objc_setAssociatedObject(menu, &kSharePickerKey, picker, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  } else {
+    share = [[NSMenuItem alloc] initWithTitle:@"Share" action:nil keyEquivalent:@""];
+    share.enabled = NO;
+  }
+  share.image = [NSImage imageWithSystemSymbolName:@"square.and.arrow.up" accessibilityDescription:nil];
+  NSInteger save = [menu indexOfItemWithTitle:@"Save Page As…"];
+  [menu insertItem:share atIndex:save >= 0 ? save + 1 : menu.numberOfItems];
+  return menu;
 }
 
 // The 3-dot menu: Chromium's app menu commands plus the Xenon ones.
@@ -1379,17 +1414,21 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   }
   NSUInteger position = 0;
   for (XNExtensionAction* action in actions) {
-    NSImage* icon = [ExtensionImage(action, kExtensionIconSize) copy];
-    icon.size = NSMakeSize(kExtensionIconSize, kExtensionIconSize);
+    NSImage* source = ExtensionImage(action, kExtensionIconSize);
+    NSImage* (^sized)(void) = ^NSImage* {
+      NSImage* icon = [source copy];
+      icon.size = NSMakeSize(kExtensionIconSize, kExtensionIconSize);
+      return icon;
+    };
     XNExtensionButton* b = action.identifier ? existing[action.identifier] : nil;
     if (b) {
       [existing removeObjectForKey:action.identifier];
-      b.image = icon;
     } else {
-      b = [XNExtensionButton buttonWithImage:icon
+      b = [XNExtensionButton buttonWithImage:sized()
                                       target:self
                                       action:@selector(extensionClicked:)];
     }
+    [b setSourceIcon:action.icon ? source : nil sized:sized];
     b.imageScaling = NSImageScaleProportionallyDown;
     b.diameter = kExtensionButtonWidth;
     b.pillHeight = kExtensionButtonHeight;
@@ -1563,18 +1602,6 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 - (void)manageExtensions:(id)sender {
   [self closePopover];
   [_model openExtensionsPage];
-}
-
-- (void)share:(id)sender {
-  NSURL* url = [NSURL URLWithString:_model.store.activeTab.url];
-  if (!url) {
-    return;
-  }
-  NSSharingServicePicker* picker =
-      [[NSSharingServicePicker alloc] initWithItems:@[ url ]];
-  [picker showRelativeToRect:_share.bounds
-                      ofView:_share
-               preferredEdge:NSRectEdgeMaxY];
 }
 
 #pragma mark Downloads

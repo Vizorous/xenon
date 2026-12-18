@@ -14,6 +14,8 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_space_icon.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
+#include <initializer_list>
+
 using namespace xnsettings;
 
 namespace {
@@ -101,7 +103,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
     _makeDefault = XNCreateSecondaryButton(@"Make Default", self, @selector(makeDefaultClicked:));
     _makeDefault.accessibilityLabel = @"Make Xenon the default browser";
     _makeDefault.accessibilityHelp = @"Asks macOS to open web links in Xenon";
-    NSView* row = HRow(@[ _defaultLabel, XNFlexibleSpacer(), _makeDefault ], 12);
+    NSView* row = SettingRow(@[ _defaultLabel, XNFlexibleSpacer(), _makeDefault ], 12);
     [views addObject:row];
     [wide addObject:row];
     [self showDefaultBrowserState:XNDefaultBrowserStateUnknown];
@@ -176,7 +178,6 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   NSMutableArray<NSTextField*>* _nameFields;
   NSMutableArray<NSPopUpButton*>* _stylePopups;
   NSMutableArray<NSSlider*>* _intensitySliders;
-  NSMutableArray<NSButton*>* _shuffleButtons;
   NSMutableArray<NSButton*>* _moveUpButtons;
   NSMutableArray<NSButton*>* _moveDownButtons;
   NSButton* _addSpace;
@@ -190,7 +191,6 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 - (NSArray<NSTextField*>*)spaceNameFields { return _nameFields ?: @[]; }
 - (NSArray<NSPopUpButton*>*)spaceStylePopups { return _stylePopups ?: @[]; }
 - (NSArray<NSSlider*>*)spaceIntensitySliders { return _intensitySliders ?: @[]; }
-- (NSArray<NSButton*>*)spaceShuffleButtons { return _shuffleButtons ?: @[]; }
 - (NSButton*)addSpaceButton { return _addSpace; }
 - (NSArray<NSButton*>*)spaceMoveUpButtons { return _moveUpButtons ?: @[]; }
 - (NSArray<NSButton*>*)spaceMoveDownButtons { return _moveDownButtons ?: @[]; }
@@ -203,8 +203,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   _scheme.accessibilityLabel = @"Appearance";
   NSView* schemeRow = FormRow(@"Appearance", _scheme);
   NSTextField* look = Note(@"Each space has its own background, pattern, glass level and blur. "
-                           @"Use Customize Space in the sidebar to change them. Patterns are "
-                           @"generated per space; Shuffle draws a new one.");
+                           @"Use Customize Space in the sidebar to change them.");
 
   NSMutableArray* views = [NSMutableArray arrayWithArray:@[ schemeRow, look ]];
   NSMutableArray* wide = [NSMutableArray arrayWithObject:schemeRow];
@@ -215,7 +214,6 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   _nameFields = [NSMutableArray array];
   _stylePopups = [NSMutableArray array];
   _intensitySliders = [NSMutableArray array];
-  _shuffleButtons = [NSMutableArray array];
   _moveUpButtons = [NSMutableArray array];
   _moveDownButtons = [NSMutableArray array];
   NSArray<NSString*>* styleIDs = [XNSpacePattern allPatternIDs];
@@ -256,16 +254,6 @@ constexpr NSInteger kMaxInlineSpaces = 6;
         [NSString stringWithFormat:@"Pattern intensity of space %@", space.name];
     [intensity.widthAnchor constraintEqualToConstant:80].active = YES;
     [_intensitySliders addObject:intensity];
-    NSButton* shuffle = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"shuffle"
-                                                         accessibilityDescription:@"Shuffle"]
-                                           target:self
-                                           action:@selector(spaceShuffle:)];
-    shuffle.tag = name.tag;
-    shuffle.bezelStyle = NSBezelStyleInline;
-    shuffle.enabled = ![space.patternID isEqualToString:@"none"];
-    shuffle.toolTip = @"New random pattern";
-    shuffle.accessibilityLabel = [NSString stringWithFormat:@"Shuffle pattern of space %@", space.name];
-    [_shuffleButtons addObject:shuffle];
     NSButton* (^moveButton)(NSString*, NSString*, SEL) = ^NSButton*(NSString* symbol, NSString* verb, SEL action) {
       NSButton* b = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:symbol
                                                          accessibilityDescription:verb]
@@ -283,7 +271,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
     down.enabled = [model canMoveSpace:space by:1];
     [_moveUpButtons addObject:up];
     [_moveDownButtons addObject:down];
-    [rows addObject:HRow(@[ emoji, name, style, intensity, shuffle, up, down ], 10)];
+    [rows addObject:SettingRow(@[ emoji, name, style, intensity, up, down ], 10)];
   }
   if (rows.count > (NSUInteger)kMaxInlineSpaces) {
     NSStackView* list = VStack(rows, 8);
@@ -300,7 +288,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
     scroll.documentView = doc;
     XNActivate(@[
       [doc.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor],
-      [scroll.heightAnchor constraintEqualToConstant:kMaxInlineSpaces * 36],
+      [scroll.heightAnchor constraintEqualToConstant:kMaxInlineSpaces * (kSettingsRowHeight + 8)],
     ]);
     [views addObject:scroll];
     [wide addObject:scroll];
@@ -386,8 +374,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
     opacity = XNSliderDefaultValue;
   }
   [self setSpace:space pattern:pattern opacity:opacity seed:seed];
-  if ((NSUInteger)sender.tag < _shuffleButtons.count) {
-    _shuffleButtons[(NSUInteger)sender.tag].enabled = ![pattern isEqualToString:@"none"];
+  if ((NSUInteger)sender.tag < _intensitySliders.count) {
     _intensitySliders[(NSUInteger)sender.tag].enabled = ![pattern isEqualToString:@"none"];
   }
 }
@@ -400,18 +387,6 @@ constexpr NSInteger kMaxInlineSpaces = 6;
            opacity:sender.doubleValue
               seed:space.backgroundSeed];
   }
-}
-
-- (void)spaceShuffle:(NSButton*)sender {
-  XNSpace* space = [self spaceForTag:sender.tag];
-  if (!space || [space.patternID isEqualToString:@"none"]) {
-    return;
-  }
-  uint32_t seed = [XNSpaceGenerator newSeed];
-  while (seed == space.backgroundSeed) {
-    seed = [XNSpaceGenerator newSeed];
-  }
-  [self setSpace:space pattern:space.patternID opacity:space.patternOpacity seed:seed];
 }
 
 @end
@@ -447,6 +422,171 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 
 @end
 
+
+#pragma mark - Privacy
+
+namespace {
+
+struct PrivacyToggle {
+  XNBrowserSettingKey __unsafe_unretained key;
+  NSString* __unsafe_unretained title;
+  BOOL needsServices;  // Greyed out while Helium services are off.
+};
+
+}  // namespace
+
+@implementation XNPrivacyPane {
+  NSMutableDictionary<XNBrowserSettingKey, NSSwitch*>* _switches;
+  NSTextField* _instance;
+  NSPopUpButton* _crash;
+  id _observer;
+}
+
+- (instancetype)init {
+  if ((self = [super initWithIdentifier:@"privacy" title:@"Privacy" symbolName:@"hand.raised"])) {
+    __weak XNPrivacyPane* weakSelf = self;
+    _observer = [NSNotificationCenter.defaultCenter addObserverForName:XNBrowserSettingsDidChangeNotification
+                                                                object:nil
+                                                                 queue:nil
+                                                            usingBlock:^(NSNotification*) {
+                                                              [weakSelf refreshValues];
+                                                            }];
+  }
+  return self;
+}
+
+- (void)dealloc {
+  if (_observer) {
+    [NSNotificationCenter.defaultCenter removeObserver:_observer];
+  }
+}
+
+- (NSSwitch*)switchForSetting:(XNBrowserSettingKey)key {
+  return _switches[key];
+}
+- (NSTextField*)servicesInstanceField { return _instance; }
+- (NSPopUpButton*)crashReportingPopup { return _crash; }
+
+static NSTextField* PrivacyHeading(NSString* text) {
+  return XNLabel(text, [XNTheme fontOfSize:15 weight:NSFontWeightSemibold], XNTheme.primaryText);
+}
+
+- (NSView*)buildView {
+  id<XNBrowserModelProtocol> model = self.model;
+  _switches = [NSMutableDictionary dictionary];
+  _instance = nil;
+  _crash = nil;
+  NSMutableArray* views = [NSMutableArray array];
+  NSMutableArray* wide = [NSMutableArray array];
+  auto add = [&](NSView* v, BOOL isWide) {
+    [views addObject:v];
+    if (isWide) {
+      [wide addObject:v];
+    }
+  };
+  auto toggles = [&](std::initializer_list<PrivacyToggle> list) {
+    for (const PrivacyToggle& t : list) {
+      NSSwitch* sw = XNCreateToggle(NO, self, @selector(toggleChanged:));
+      sw.identifier = t.key;
+      sw.accessibilityLabel = t.title;
+      _switches[t.key] = sw;
+      add(FormRow(t.title, sw), YES);
+    }
+  };
+
+  add(PrivacyHeading(@"Helium services"), NO);
+  toggles({
+      {XNBrowserSettingHeliumServices, @"Use Helium services", NO},
+      {XNBrowserSettingExtensionProxy, @"Install and update extensions through Helium", YES},
+      {XNBrowserSettingBangs, @"Bangs in the address bar (!w, !gh, …)", YES},
+      {XNBrowserSettingFilterLists, @"Keep ad-blocking filter lists up to date", YES},
+  });
+  _instance = [NSTextField textFieldWithString:@""];
+  _instance.translatesAutoresizingMaskIntoConstraints = NO;
+  _instance.placeholderString = @"Helium (default)";
+  _instance.target = self;
+  _instance.action = @selector(instanceChanged:);
+  _instance.accessibilityLabel = @"Services instance";
+  _instance.accessibilityHelp = @"The address of a self-hosted Helium services instance; empty uses Helium's own";
+  [_instance.widthAnchor constraintEqualToConstant:260].active = YES;
+  add(FormRow(@"Services instance", _instance), YES);
+  add(Note(@"Helium's own servers proxy extension downloads, bangs and filter lists so that "
+           @"Google and other parties never see your browser. Nothing is logged."),
+      NO);
+
+  add(PrivacyHeading(@"Privacy"), NO);
+  toggles({
+      {XNBrowserSettingGlobalPrivacyControl, @"Ask websites not to sell or share my data (GPC)", NO},
+      {XNBrowserSettingFingerprintNoise, @"Add noise to fingerprinting APIs", NO},
+  });
+
+  add(PrivacyHeading(@"Address bar"), NO);
+  toggles({
+      {XNBrowserSettingHistorySuggestions, @"Suggest pages from history", NO},
+      {XNBrowserSettingBookmarkSuggestions, @"Suggest bookmarks", NO},
+  });
+
+  add(PrivacyHeading(@"Crash reports"), NO);
+  _crash = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+  _crash.translatesAutoresizingMaskIntoConstraints = NO;
+  [_crash addItemsWithTitles:@[ @"Don't send", @"Ask before sending", @"Send automatically" ]];
+  _crash.itemArray[0].tag = XNCrashReportingModeOff;
+  _crash.itemArray[1].tag = XNCrashReportingModeAsk;
+  _crash.itemArray[2].tag = XNCrashReportingModeAutomatic;
+  _crash.target = self;
+  _crash.action = @selector(crashChanged:);
+  _crash.accessibilityLabel = @"Crash reports";
+  add(FormRow(@"When Xenon crashes", _crash), YES);
+
+  add(Note(@"These settings apply to every profile and Space."), NO);
+  (void)model;
+  [self refreshValues];
+  return WrapPane(views, wide);
+}
+
+- (void)refreshValues {
+  id<XNBrowserModelProtocol> model = self.model;
+  BOOL services = [[model browserSettingValue:XNBrowserSettingHeliumServices] boolValue];
+  for (XNBrowserSettingKey key in _switches) {
+    NSSwitch* sw = _switches[key];
+    id value = [model browserSettingValue:key];
+    sw.state = [value boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+    BOOL needsServices = key == XNBrowserSettingExtensionProxy || key == XNBrowserSettingBangs ||
+                         key == XNBrowserSettingFilterLists;
+    sw.enabled = model && value && ![model isBrowserSettingManaged:key] && (!needsServices || services);
+  }
+  if (_instance) {
+    id v = [model browserSettingValue:XNBrowserSettingServicesInstance];
+    NSString* text = [v isKindOfClass:NSString.class] ? v : @"";
+    if (_instance.currentEditor == nil && ![_instance.stringValue isEqualToString:text]) {
+      _instance.stringValue = text;
+    }
+    _instance.enabled = model && services && ![model isBrowserSettingManaged:XNBrowserSettingServicesInstance];
+  }
+  if (_crash) {
+    [_crash selectItemWithTag:[[model browserSettingValue:XNBrowserSettingCrashReporting] integerValue]];
+    _crash.enabled = model && ![model isBrowserSettingManaged:XNBrowserSettingCrashReporting];
+  }
+}
+
+- (void)toggleChanged:(NSSwitch*)sender {
+  [self.model setBrowserSetting:sender.identifier value:@(sender.state == NSControlStateValueOn)];
+  [self refreshValues];
+}
+
+- (void)instanceChanged:(NSTextField*)sender {
+  NSString* text = [sender.stringValue
+      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  [self.model setBrowserSetting:XNBrowserSettingServicesInstance value:text];
+  [self refreshValues];
+}
+
+- (void)crashChanged:(NSPopUpButton*)sender {
+  [self.model setBrowserSetting:XNBrowserSettingCrashReporting value:@(sender.selectedItem.tag)];
+  [self refreshValues];
+}
+
+@end
 
 #pragma mark - Advanced
 
@@ -495,7 +635,7 @@ static NSTextField* SectionHeading(NSString* text) {
   if (model) {
     _chromium = XNCreateSecondaryButton(@"Chromium Settings…", self, @selector(openChromiumSettings:));
     _privacy = XNCreateSecondaryButton(@"Chromium Privacy Settings…", self, @selector(openChromiumPrivacy:));
-    [views addObject:HRow(@[ _chromium, _privacy ], 10)];
+    [views addObject:SettingRow(@[ _chromium, _privacy ], 10)];
   }
   [views addObject:Note(@"The full browser settings: search engines, passwords, extensions, "
                         @"privacy and security.")];
@@ -517,7 +657,7 @@ static NSTextField* SectionHeading(NSString* text) {
   NSURL* folder = self.dataFolderURL;
   _dataFolder.enabled = folder != nil && ([folder checkResourceIsReachableAndReturnError:nil] ||
                                           self.openFolderHandler != nil);
-  [views addObject:HRow(@[ _reset, _dataFolder ], 10)];
+  [views addObject:SettingRow(@[ _reset, _dataFolder ], 10)];
   [views addObject:Note(@"Reset puts Xenon's settings back to their defaults (sidebar, peek, archive "
                         @"time, colour scheme). Spaces, tabs, favorites, profiles and link rules are "
                         @"kept.")];

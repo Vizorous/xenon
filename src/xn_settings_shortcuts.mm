@@ -18,8 +18,8 @@ namespace {
 
 const CGFloat kListCardWidth = 404;
 const CGFloat kExplainerWidth = 248;
-const CGFloat kTableHeight = 300;
-const CGFloat kRowHeight = 30;
+const CGFloat kTableHeight = 360;
+const CGFloat kRowHeight = kSettingsRowHeight;
 const NSEventModifierFlags kMods = NSEventModifierFlagControl | NSEventModifierFlagOption |
                                    NSEventModifierFlagShift | NSEventModifierFlagCommand;
 
@@ -155,22 +155,6 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 }
 @end
 
-// Search field cell leaving room for the record button on the right.
-@interface XNRecordSearchFieldCell : NSSearchFieldCell
-@end
-@implementation XNRecordSearchFieldCell
-- (NSRect)searchTextRectForBounds:(NSRect)rect {
-  NSRect r = [super searchTextRectForBounds:rect];
-  r.size.width = MAX(0, r.size.width - 22);
-  return r;
-}
-- (NSRect)cancelButtonRectForBounds:(NSRect)rect {
-  NSRect r = [super cancelButtonRectForBounds:rect];
-  r.origin.x -= 22;
-  return r;
-}
-@end
-
 #pragma mark - Pane
 
 @interface XNShortcutsPane () <NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate>
@@ -184,7 +168,6 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   NSTableView* _table;
   NSTextField* _empty;
   NSTextField* _warning;
-  NSButton* _essentials;
   NSWindow* _sheet;
   NSArray<NSString*>* _essentialsLines;
   NSButton* _resetAll;
@@ -234,7 +217,6 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 - (NSArray<XNShortcutSection*>*)shownSections { return _sections ?: @[]; }
 - (NSTextField*)emptyLabel { return _empty; }
 - (NSTextField*)warningLabel { return _warning; }
-- (NSButton*)essentialsButton { return _essentials; }
 - (NSWindow*)essentialsSheet { return _sheet; }
 - (NSArray<NSString*>*)essentialsLines { return _essentialsLines ?: @[]; }
 - (NSButton*)resetAllButton { return _resetAll; }
@@ -293,45 +275,20 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   _catcher = [[XNShortcutKeyCatcher alloc] initWithFrame:NSZeroRect];
   _catcher.pane = self;
 
-  NSView* banner = [self buildBanner];
   NSView* list = [self buildListCard];
   NSView* explainer = [self buildExplainer];
-  _cards = @[ banner, list, explainer ];
+  _cards = @[ list, explainer ];
   NSStackView* body = HRow(@[ list, explainer ], 12);
   body.alignment = NSLayoutAttributeTop;
-  NSView* container = WrapPane(@[ banner, body ], @[ banner ]);
+  NSView* container = WrapPane(@[ body ], @[]);
   [container addSubview:_catcher];
   [explainer.heightAnchor constraintEqualToAnchor:list.heightAnchor].active = YES;
   [self reloadRows];
   return container;
 }
 
-- (NSView*)buildBanner {
-  NSImageView* icon = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"keyboard"
-                                                                 accessibilityDescription:nil]
-                                                          ?: [[NSImage alloc] init]];
-  icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:22
-                                                                             weight:NSFontWeightRegular];
-  icon.contentTintColor = XNTheme.accent;
-  NSTextField* title = XNLabel(@"Start with the basics", [XNTheme fontOfSize:14 weight:NSFontWeightSemibold],
-                               XNTheme.primaryText);
-  NSTextField* sub = XNLabel(@"Ten shortcuts cover most of what you do in Xenon every day.", SmallFont(),
-                             XNTheme.secondaryText);
-  _essentials = XNCreateSecondaryButton(@"Learn the Essential Shortcuts", self, @selector(showEssentials:));
-  NSStackView* text = VStack(@[ title, sub ], 2);
-  NSStackView* row = HRow(@[ icon, text, XNFlexibleSpacer(), _essentials ], 12);
-  row.edgeInsets = NSEdgeInsetsMake(12, 16, 12, 16);
-  return Card(row, 0);
-}
-
 - (NSView*)buildListCard {
-  _search = [[NSSearchField alloc] initWithFrame:NSMakeRect(0, 0, 300, 24)];
-  XNRecordSearchFieldCell* cell = [[XNRecordSearchFieldCell alloc] initTextCell:@""];
-  cell.editable = YES;
-  cell.scrollable = YES;
-  cell.bezeled = YES;
-  cell.bezelStyle = NSTextFieldRoundedBezel;
-  _search.cell = cell;
+  _search = [[NSSearchField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];
   _search.placeholderString = @"Search by name or shortcut";
   _search.translatesAutoresizingMaskIntoConstraints = NO;
   _search.delegate = self;
@@ -339,23 +296,20 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   _search.action = @selector(searchChanged:);
   _search.sendsSearchStringImmediately = YES;
   _search.accessibilityLabel = @"Search shortcuts";
-  _recordSearch = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"record.circle"
-                                                        accessibilityDescription:@"Record a shortcut"]
-                                                ?: [[NSImage alloc] init]
-                                     target:self
-                                     action:@selector(recordSearchClicked:)];
-  _recordSearch.bordered = NO;
-  _recordSearch.translatesAutoresizingMaskIntoConstraints = NO;
-  _recordSearch.toolTip = @"Press a shortcut to find the command that uses it";
-  _recordSearch.accessibilityLabel = @"Record a shortcut to search for";
-  _recordSearch.contentTintColor = XNTheme.secondaryText;
-  [_search addSubview:_recordSearch];
-  XNActivate(@[
-    [_recordSearch.trailingAnchor constraintEqualToAnchor:_search.trailingAnchor constant:-5],
-    [_recordSearch.centerYAnchor constraintEqualToAnchor:_search.centerYAnchor],
-    [_recordSearch.widthAnchor constraintEqualToConstant:18],
-    [_recordSearch.heightAnchor constraintEqualToConstant:18],
-  ]);
+  // Search by shortcut: a labelled button next to the field (a bare record
+  // glyph inside the field did not say what it does). While it listens it
+  // turns accent and says so; the next key combination becomes the query.
+  _recordSearch = XNCreateSecondaryButton(@"Search by Keys", self, @selector(recordSearchClicked:));
+  _recordSearch.image = [NSImage imageWithSystemSymbolName:@"keyboard" accessibilityDescription:nil];
+  _recordSearch.imagePosition = NSImageLeading;
+  _recordSearch.imageHugsTitle = YES;
+  _recordSearch.toolTip = @"Click, then press a key combination to find the command that uses it";
+  _recordSearch.accessibilityLabel = @"Search by shortcut";
+  _recordSearch.accessibilityHelp = @"Press a key combination to find the command bound to it";
+  [_recordSearch setContentCompressionResistancePriority:NSLayoutPriorityRequired
+                                          forOrientation:NSLayoutConstraintOrientationHorizontal];
+  [_search setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+  NSStackView* searchRow = SettingRow(@[ _search, _recordSearch ], 8);
 
   _mode = [NSSegmentedControl segmentedControlWithLabels:@[ @"Name", @"Shortcut", @"Both" ]
                                             trackingMode:NSSegmentSwitchTrackingSelectOne
@@ -398,9 +352,9 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   _warning.preferredMaxLayoutWidth = kListCardWidth - 32;
   _warning.hidden = YES;
 
-  NSStackView* stack = VStack(@[ _search, _mode, scroll, _warning ], 8);
+  NSStackView* stack = VStack(@[ searchRow, _mode, scroll, _warning ], 8);
   stack.edgeInsets = NSEdgeInsetsMake(12, 12, 12, 12);
-  FillWidth(stack, @[ _search, _mode, scroll ]);
+  FillWidth(stack, @[ searchRow, _mode, scroll ]);
   [stack addSubview:_empty];
   XNActivate(@[
     [_empty.centerXAnchor constraintEqualToAnchor:scroll.centerXAnchor],
@@ -665,10 +619,24 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   (void)self.view;
   [self cancelRecording];
   _recordingSearch = YES;
-  _search.placeholderString = @"Press a shortcut…";
+  _search.placeholderString = @"Press the keys now (Esc cancels)";
   _search.stringValue = @"";
-  _recordSearch.contentTintColor = XNTheme.accent;
+  [self showRecordSearchListening:YES];
   [self takeKeyboard];
+}
+
+// The Search by Keys button while it listens: accent, "Press Keys…".
+- (void)showRecordSearchListening:(BOOL)on {
+  if (!_recordSearch) return;
+  _recordSearch.title = on ? @"Press Keys…" : @"Search by Keys";
+  _recordSearch.image = [NSImage imageWithSystemSymbolName:on ? @"record.circle.fill" : @"keyboard"
+                                  accessibilityDescription:nil];
+  _recordSearch.contentTintColor = on ? XNTheme.accent : nil;
+  if (@available(macOS 26.0, *)) {
+    _recordSearch.tintProminence = on ? NSTintProminencePrimary : NSTintProminenceAutomatic;
+    _recordSearch.bezelColor = on ? XNTheme.accent : nil;
+  }
+  _recordSearch.accessibilityValue = on ? @"listening" : nil;
 }
 
 - (void)takeKeyboard {
@@ -682,7 +650,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   _recordingID = nil;
   _recordingSearch = NO;
   _search.placeholderString = @"Search by name or shortcut";
-  _recordSearch.contentTintColor = XNTheme.secondaryText;
+  [self showRecordSearchListening:NO];
   if (wasRecording && _catcher.window.firstResponder == _catcher) {
     _endingRecording = YES;
     [_catcher.window makeFirstResponder:nil];
@@ -944,7 +912,6 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   _table = nil;
   _empty = nil;
   _warning = nil;
-  _essentials = nil;
   _resetAll = nil;
   _more = nil;
   _moreMenu = nil;

@@ -31,14 +31,15 @@ typedef NS_ENUM(NSInteger, XNSettingsSection) {
   XNSettingsSectionProfiles = 2,
   XNSettingsSectionLinks = 3,
   XNSettingsSectionShortcuts = 4,
-  XNSettingsSectionAdvanced = 5,
+  // Helium's settings, browser-wide (services, privacy, suggestions, crash).
+  XNSettingsSectionPrivacy = 5,
+  XNSettingsSectionAdvanced = 6,
   // Entry points that do not name a pane (Cmd+, the app menu): the pane shown
   // when the window was last used (General the first time).
   XNSettingsSectionLastUsed = -1,
   // Legacy ids (same panes as above).
   XNSettingsSectionSpaces = XNSettingsSectionAppearance,
   XNSettingsSectionPathfinder = XNSettingsSectionLinks,
-  XNSettingsSectionPrivacy = XNSettingsSectionAdvanced,
 };
 extern const NSInteger kXNSettingsSectionCount;
 NSString* XNSettingsSectionTitle(XNSettingsSection section);
@@ -57,7 +58,6 @@ extern NSNotificationName const XNSettingsDidResetNotification;
 @property(nonatomic, readonly) NSPopUpButton* modePopup;
 @property(nonatomic, readonly) NSPopUpButton* targetPopup;
 @property(nonatomic, readonly) NSPopUpButton* actionPopup;
-@property(nonatomic, readonly) NSButton* alwaysCheckbox;
 @property(nonatomic, readonly) NSButton* duplicateButton;
 @property(nonatomic, readonly) NSButton* deleteButton;
 // The pattern is not valid for the mode (shown in red with the reason as the
@@ -92,8 +92,6 @@ extern NSNotificationName const XNSettingsDidResetNotification;
 - (void)reloadProfiles;
 @property(nonatomic, readonly) XNPathfinderStore* store;
 @property(nonatomic, readonly) NSSwitch* enabledSwitch;
-@property(nonatomic, readonly) NSSwitch* autoRoutingSwitch;
-@property(nonatomic, readonly) NSSwitch* closeOriginalSwitch;
 @property(nonatomic, readonly) NSSwitch* smartCheckSwitch;
 @property(nonatomic, readonly) NSTextField* privacyNoticeLabel;
 @property(nonatomic, readonly) NSSearchField* searchField;

@@ -79,11 +79,11 @@ typedef NS_ENUM(NSInteger, XNPathfinderAction) {
 // Display name of the target when the rule was saved (shown if the profile
 // is gone).
 @property(nonatomic, copy, nullable) NSString* targetProfileName;
+// Default Auto (a new rule routes at once, with an undo toast); Ask shows the
+// suggestion popup instead. A matching rule always routes: there is no
+// per-rule "Always" and no access gate for rules (only the smart check looks
+// at whether this profile could open the page).
 @property(nonatomic) XNPathfinderAction action;
-// "Always route, even if this profile can open it" (default NO). Off: the rule
-// only fires when the current profile did not get a normal 200 page (access
-// problem gate, see XNPathfinderNavigation).
-@property(nonatomic) BOOL alwaysRoute;
 // nil when the pattern is valid for its mode, else a short reason (empty
 // pattern, bad regular expression).
 @property(nonatomic, readonly, nullable) NSString* validityError;
@@ -170,8 +170,8 @@ typedef NS_ENUM(NSInteger, XNPathfinderDecisionKind) {
 @property(nonatomic, copy, nullable) NSString* title;
 // YES when this profile did NOT load the page normally: status other than
 // 200, a redirect to a sign-in page (accounts.google.com), or a 200 whose
-// title is an access-error page ("You need access"). The gate every rule
-// without |alwaysRoute| and the smart check pass through.
+// title is an access-error page ("You need access"). The smart check's
+// gate (rules do not look at it).
 @property(nonatomic, readonly) BOOL hasAccessProblem;
 // YES when a 200 response still waits for its title (the caller re-asks at
 // the end of the load).
@@ -201,13 +201,12 @@ typedef NS_ENUM(NSInteger, XNPathfinderDecisionKind) {
 
 // Master switch (default YES). Off: nothing routes or asks.
 @property(nonatomic) BOOL enabled;
-// Global "Auto routing" switch (default YES). Off: Auto rules ask instead.
-@property(nonatomic) BOOL autoRoutingEnabled;
 // "Check access across profiles" (default NO; opt-in).
 @property(nonatomic) BOOL smartCheckEnabled;
-// Close the original tab after "Switch" when it was opened for this link
-// (default NO: keep it).
-@property(nonatomic) BOOL closeOriginalTab;
+// Routing is always automatic (no global switch: an Auto rule always routes)
+// and "Switch" always closes the original tab when it was opened just for the
+// link. An Auto route keeps it, so Undo can go back to it. The retired
+// "autoRouting" / "closeOriginal" / per-rule "always" keys are dropped on load.
 
 @property(nonatomic, readonly) NSArray<XNPathfinderRule*>* rules;
 // Host-supplied profile list (display data; loaded flag).

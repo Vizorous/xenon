@@ -42,9 +42,11 @@ NSInteger ArchiveIndexForInterval(NSTimeInterval interval) {
 }
 
 constexpr CGFloat kListWidth = 220;
-constexpr CGFloat kListHeight = 300;
+// The list card never gets shorter than this; it runs the full height of the
+// settings column next to it.
+constexpr CGFloat kListMinHeight = 300;
 constexpr CGFloat kColumnGap = 22;
-constexpr CGFloat kRowHeight = 44;
+constexpr CGFloat kRowHeight = kSettingsRowHeight;
 // The pane's content width (kPaneWidth less WrapPane's 28 pt insets) less the
 // list and the gap.
 constexpr CGFloat kColumnWidth = kPaneWidth - 56 - kListWidth - kColumnGap;
@@ -220,6 +222,9 @@ NSString* XNRemoveProfileText() {
   NSView* column = [self buildSettingsColumn];
   NSStackView* main = HRow(@[ list, column ], kColumnGap);
   main.alignment = NSLayoutAttributeTop;
+  // The list takes the full height of the row (the settings column sets it),
+  // instead of a fixed-height card floating next to a taller column.
+  [list.heightAnchor constraintEqualToAnchor:main.heightAnchor].active = YES;
   NSTextField* scope =
       Note(@"Settings on the right belong to the selected profile only. The sidebar, appearance, "
            @"Links rules and shortcuts are shared by every profile.");
@@ -282,13 +287,13 @@ NSString* XNRemoveProfileText() {
     [footer.heightAnchor constraintEqualToConstant:26],
   ]);
 
-  XNGlassView* card = [[XNGlassView alloc] initWithFrame:NSMakeRect(0, 0, kListWidth, kListHeight)];
+  XNGlassView* card = [[XNGlassView alloc] initWithFrame:NSMakeRect(0, 0, kListWidth, kListMinHeight)];
   card.translatesAutoresizingMaskIntoConstraints = NO;
   card.cornerRadius = 12;
   card.contentView = content;
   XNActivate(@[
     [card.widthAnchor constraintEqualToConstant:kListWidth],
-    [card.heightAnchor constraintEqualToConstant:kListHeight],
+    [card.heightAnchor constraintGreaterThanOrEqualToConstant:kListMinHeight],
   ]);
   return card;
 }
@@ -329,7 +334,7 @@ NSString* XNRemoveProfileText() {
   _engines.accessibilityLabel = @"Search engine";
   NSView* engineRow = FormRow(@"Search engine", _engines);
   _searchSettings = XNCreateSecondaryButton(@"Search Settings…", self, @selector(searchSettingsClicked:));
-  NSStackView* searchButtonRow = HRow(@[ XNFlexibleSpacer(), _searchSettings ], 0);
+  NSStackView* searchButtonRow = SettingRow(@[ XNFlexibleSpacer(), _searchSettings ], 0);
   _suggest = XNCreateToggle(YES, self, @selector(suggestChanged:));
   _suggest.accessibilityLabel = @"Include search engine suggestions";
   NSView* suggestRow = FormRow(@"Include search engine suggestions", _suggest);
@@ -391,7 +396,7 @@ NSString* XNRemoveProfileText() {
     icon.translatesAutoresizingMaskIntoConstraints = NO;
     icon.contentTintColor = XNTheme.secondaryText;
     [icon.widthAnchor constraintEqualToConstant:18].active = YES;
-    NSStackView* row = HRow(@[ icon, b ], 8);
+    NSStackView* row = SettingRow(@[ icon, b ], 8);
     [b.heightAnchor constraintEqualToConstant:24].active = YES;
     [_dataRows addObject:b];
     [views addObject:row];

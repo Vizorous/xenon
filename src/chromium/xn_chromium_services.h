@@ -39,6 +39,7 @@
 #include "components/download/content/public/all_download_item_notifier.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/image/image_skia.h"
 
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 
@@ -99,6 +100,9 @@ class ChromiumServices : public ToolbarActionsModel::Observer,
 
   // Extensions.
   NSArray<XNExtensionAction*>* ExtensionActions();
+  // The NSImage for |skia|: the cached one while the pixels are unchanged.
+  NSImage* CachedExtensionIconFor(const std::string& id,
+                                  const gfx::ImageSkia& skia);
   bool RunExtensionAction(const std::string& id, const gfx::Rect& screen_rect);
   void SetExtensionPinned(const std::string& id, bool pinned);
   // Test hook: the action's view model reports a visible popup.
@@ -166,6 +170,16 @@ class ChromiumServices : public ToolbarActionsModel::Observer,
   // Badge-less action icons (Chromium's view model composites the badge into
   // its icon; Xenon draws the badge itself).
   std::map<std::string, std::unique_ptr<XenonIconFactoryHolder>> icon_factories_;
+  // The NSImage last handed out per action, with the ImageSkia it came from.
+  // Extensions such as Bitwarden call chrome.action.setIcon / setBadgeText
+  // on every tab update with the same pixels; a fresh NSImage each time made
+  // the toolbar see a "new" icon and redraw the button (a visible blink).
+  // An unchanged icon keeps its NSImage (identity = "same icon").
+  struct CachedExtensionIcon {
+    gfx::ImageSkia skia;
+    NSImage* __strong image = nil;
+  };
+  std::map<std::string, CachedExtensionIcon> extension_icons_;
 
   std::unique_ptr<download::AllDownloadItemNotifier> download_notifier_;
   bool downloads_update_pending_ = false;

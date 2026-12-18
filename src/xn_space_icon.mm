@@ -350,14 +350,29 @@ constexpr NSUInteger kMaxRecents = 24;
   return nameHits;
 }
 
+// Emoji and symbols are indexed apart: an emoji lookup (the picker's Recents
+// on open) must not build the symbol catalog, whose availability check costs
+// ~0.5-0.8 s (one NSImage per SF Symbol) and made the picker slow to open.
 + (XNIconEntry*)entryForIcon:(NSString*)icon {
   NSString* n = XNNormalizeIcon(icon);
   if (!n) {
     return nil;
   }
-  static NSDictionary<NSString*, XNIconEntry*>* index;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
+  if (XNIconIsSymbol(n)) {
+    static NSDictionary<NSString*, XNIconEntry*>* symbolIndex;
+    static dispatch_once_t symbolOnce;
+    dispatch_once(&symbolOnce, ^{
+      NSMutableDictionary* d = [NSMutableDictionary dictionary];
+      for (XNIconEntry* e in [self symbols]) {
+        d[e.icon] = e;
+      }
+      symbolIndex = d;
+    });
+    return symbolIndex[n];
+  }
+  static NSDictionary<NSString*, XNIconEntry*>* emojiIndex;
+  static dispatch_once_t emojiOnce;
+  dispatch_once(&emojiOnce, ^{
     NSMutableDictionary* d = [NSMutableDictionary dictionary];
     for (XNIconEntry* e in [self emoji]) {
       d[e.icon] = e;
@@ -371,12 +386,21 @@ constexpr NSUInteger kMaxRecents = 24;
                                             mask:0];
       }
     }
-    for (XNIconEntry* e in [self symbols]) {
-      d[e.icon] = e;
-    }
-    index = d;
+    emojiIndex = d;
   });
-  return index[n];
+  return emojiIndex[n];
+}
+
++ (void)prewarm {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      @autoreleasepool {
+        [self entryForIcon:@"\U0001F600"];
+        [self entryForIcon:XNIconForSymbolName(@"star")];
+      }
+    });
+  });
 }
 
 + (NSArray<NSString*>*)recents {

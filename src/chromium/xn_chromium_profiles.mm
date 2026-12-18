@@ -28,9 +28,11 @@
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
+#include "components/search_engines/default_search_manager.h"
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_service.h"
 
+#import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_window_host.h"
 
@@ -105,6 +107,37 @@ void WhenTemplateURLsLoaded(const base::FilePath& path,
 }
 
 }  // namespace
+
+namespace xenon {
+
+// Google's prepopulated engine id (template_url_prepopulate_data).
+constexpr int kGooglePrepopulateID = 1;
+
+void EnsureGoogleDefaultSearch(Profile* profile) {
+  if (!profile || profile->IsOffTheRecord() || profile->IsGuestSession()) {
+    return;
+  }
+  WhenTemplateURLsLoaded(profile->GetPath(), 50, ^(Profile* ready) {
+    TemplateURLService* turls = ready ? TemplateURLsOf(ready) : nullptr;
+    if (!turls || !turls->loaded()) {
+      return;
+    }
+    // A choice the user made (Settings > Profiles, chrome://settings) is a
+    // user value of the default-search pref: kept. So are policy and
+    // extension defaults.
+    if (ready->GetPrefs()->HasPrefPath(DefaultSearchManager::kDefaultSearchProviderDataPrefName) ||
+        turls->is_default_search_managed() || turls->IsExtensionControlledDefaultSearch()) {
+      return;
+    }
+    const TemplateURL* dsp = turls->GetDefaultSearchProvider();
+    if (dsp && dsp->prepopulate_id() == kGooglePrepopulateID) {
+      return;
+    }
+    turls->SetUserSelectedDefaultSearchProviderByPrepopulateId(kGooglePrepopulateID);
+  });
+}
+
+}  // namespace xenon
 
 @implementation XNChromiumBrowserModel (XNProfiles)
 

@@ -49,8 +49,29 @@ inline NSStackView* HRow(NSArray<NSView*>* views, CGFloat spacing) {
 }
 
 // "label ............ control".
+// Every settings row (a label and its control, a list row, a button row) is
+// this tall, in every pane, so switches, pop-ups, buttons and fields line up
+// to one rhythm. Taller content (a wrapped note, a stacked control) keeps its
+// natural height: the row grows, it is never squashed.
+inline constexpr CGFloat kSettingsRowHeight = 36;
+
+inline void ApplyRowHeight(NSView* row) {
+  [row.heightAnchor constraintGreaterThanOrEqualToConstant:kSettingsRowHeight].active = YES;
+  NSLayoutConstraint* exact = [row.heightAnchor constraintEqualToConstant:kSettingsRowHeight];
+  // Above a stack view's hugging (750), below the content's required fit.
+  exact.priority = NSLayoutPriorityDefaultHigh + 10;
+  exact.active = YES;
+}
+
+// HRow at the uniform row height.
+inline NSStackView* SettingRow(NSArray<NSView*>* views, CGFloat spacing) {
+  NSStackView* s = HRow(views, spacing);
+  ApplyRowHeight(s);
+  return s;
+}
+
 inline NSStackView* FormRow(NSString* title, NSView* control) {
-  return HRow(@[ Body(title), XNFlexibleSpacer(), control ], 12);
+  return SettingRow(@[ Body(title), XNFlexibleSpacer(), control ], 12);
 }
 
 inline NSStackView* VStack(NSArray<NSView*>* views, CGFloat spacing) {

@@ -115,7 +115,7 @@ NSString* const kRuleDragType = @"net.imput.xenon.pathfinder-rule";
 @end
 
 namespace {
-const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlwaysW = 40, kIconW = 26;
+const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW = 26;
 }
 
 @implementation XNPathfinderRuleRowView {
@@ -128,7 +128,6 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
   NSPopUpButton* _mode;
   NSPopUpButton* _target;
   NSPopUpButton* _action;
-  NSButton* _always;
   NSButton* _duplicate;
   NSButton* _delete;
   XNBoxView* _highlight;
@@ -172,9 +171,6 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
     _action.target = self;
     _action.action = @selector(actionChanged:);
     _action.accessibilityLabel = @"Action";
-    _always = XNCreateCheckbox(@"", rule.alwaysRoute, self, @selector(alwaysChanged:));
-    _always.toolTip = @"Always route, even if this profile can open it";
-    _always.accessibilityLabel = @"Always route, even if this profile can open it";
     _duplicate = [NSButton buttonWithImage:[XNTheme symbol:@"plus.square.on.square" pointSize:13 weight:NSFontWeightRegular]
                                     target:self
                                     action:@selector(duplicateClicked:)];
@@ -187,7 +183,7 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
     _delete.bordered = NO;
     _delete.toolTip = @"Delete";
     _delete.accessibilityLabel = @"Delete rule";
-    for (NSView* v in @[ _enabled, _always, _duplicate, _delete ]) {
+    for (NSView* v in @[ _enabled, _duplicate, _delete ]) {
       v.translatesAutoresizingMaskIntoConstraints = NO;
     }
     XNActivate(@[
@@ -195,11 +191,10 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
       [_mode.widthAnchor constraintEqualToConstant:kModeW],
       [_target.widthAnchor constraintEqualToConstant:kTargetW],
       [_action.widthAnchor constraintEqualToConstant:kActionW],
-      [_always.widthAnchor constraintEqualToConstant:kAlwaysW],
       [_duplicate.widthAnchor constraintEqualToConstant:kIconW],
       [_delete.widthAnchor constraintEqualToConstant:kIconW],
     ]);
-    NSStackView* row = HRow(@[ _enabled, _pattern, _mode, _target, _action, _always, _duplicate, _delete ], 8);
+    NSStackView* row = HRow(@[ _enabled, _pattern, _mode, _target, _action, _duplicate, _delete ], 8);
     [self addSubview:row];
     XNPinEdges(row, self, NSEdgeInsetsMake(0, 6, 0, 6));
     [self reloadTargets];
@@ -214,7 +209,6 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
 - (NSPopUpButton*)modePopup { return _mode; }
 - (NSPopUpButton*)targetPopup { return _target; }
 - (NSPopUpButton*)actionPopup { return _action; }
-- (NSButton*)alwaysCheckbox { return _always; }
 - (NSButton*)duplicateButton { return _duplicate; }
 - (NSButton*)deleteButton { return _delete; }
 - (BOOL)isInvalid { return _rule.validityError != nil; }
@@ -280,8 +274,6 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
   _target.accessibilityHelp = @"The profile that opens matching links";
   _action.accessibilityLabel = [NSString stringWithFormat:@"Action for %@", name];
   _action.accessibilityHelp = @"Ask first, open automatically, or ignore matching links";
-  _always.accessibilityLabel = [NSString stringWithFormat:@"Always route %@, even if this profile can open it", name];
-  _always.accessibilityHelp = _always.toolTip;
   _duplicate.accessibilityLabel = [NSString stringWithFormat:@"Duplicate rule %@", name];
   _duplicate.accessibilityHelp = @"Adds a copy of this rule below it";
   _delete.accessibilityLabel = [NSString stringWithFormat:@"Delete rule %@", name];
@@ -318,11 +310,6 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
 
 - (void)controlTextDidChange:(NSNotification*)note {
   _rule.pattern = _pattern.stringValue;
-  [self commit];
-}
-
-- (void)alwaysChanged:(NSButton*)sender {
-  _rule.alwaysRoute = sender.state == NSControlStateValueOn;
   [self commit];
 }
 
@@ -377,8 +364,6 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
   id _modelObserver;
   id _registryObserver;
   NSSwitch* _enabledSwitch;
-  NSSwitch* _autoSwitch;
-  NSSwitch* _closeSwitch;
   NSSwitch* _smartSwitch;
   NSTextField* _privacyNotice;
   NSSearchField* _search;
@@ -514,8 +499,6 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
 
 - (XNPathfinderStore*)store { return _store; }
 - (NSSwitch*)enabledSwitch { return _enabledSwitch; }
-- (NSSwitch*)autoRoutingSwitch { return _autoSwitch; }
-- (NSSwitch*)closeOriginalSwitch { return _closeSwitch; }
 - (NSSwitch*)smartCheckSwitch { return _smartSwitch; }
 - (NSTextField*)privacyNoticeLabel { return _privacyNotice; }
 - (NSSearchField*)searchField { return _search; }
@@ -534,12 +517,8 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
 
 - (void)build {
   _enabledSwitch = XNCreateToggle(_store.enabled, self, @selector(switchChanged:));
-  _autoSwitch = XNCreateToggle(_store.autoRoutingEnabled, self, @selector(switchChanged:));
-  _closeSwitch = XNCreateToggle(_store.closeOriginalTab, self, @selector(switchChanged:));
   _smartSwitch = XNCreateToggle(_store.smartCheckEnabled, self, @selector(switchChanged:));
   _enabledSwitch.accessibilityLabel = @"Enable Pathfinder";
-  _autoSwitch.accessibilityLabel = @"Auto routing";
-  _closeSwitch.accessibilityLabel = @"Close the original tab";
   _smartSwitch.accessibilityLabel = @"Check access across profiles";
 
   _privacyNotice = Note(
@@ -558,9 +537,9 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
   _add = XNCreateSecondaryButton(@"Add Rule", self, @selector(addRuleClicked:));
   _add.accessibilityLabel = @"Add rule";
 
-  NSTextField* hdr[6];
-  NSString* titles[6] = {@"", @"Pattern", @"Match", @"Profile", @"Action", @"Always"};
-  for (int i = 0; i < 6; ++i) {
+  NSTextField* hdr[5];
+  NSString* titles[5] = {@"", @"Pattern", @"Match", @"Profile", @"Action"};
+  for (int i = 0; i < 5; ++i) {
     hdr[i] = XNLabel(titles[i], [XNTheme fontOfSize:11 weight:NSFontWeightMedium], XNTheme.secondaryText);
   }
   // The pattern column takes the slack, as the row's pattern field does.
@@ -570,17 +549,16 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
     [hdr[2].widthAnchor constraintEqualToConstant:kModeW],
     [hdr[3].widthAnchor constraintEqualToConstant:kTargetW],
     [hdr[4].widthAnchor constraintEqualToConstant:kActionW],
-    [hdr[5].widthAnchor constraintEqualToConstant:kAlwaysW],
   ]);
   NSView* tail = [[NSView alloc] init];
   tail.translatesAutoresizingMaskIntoConstraints = NO;
   [tail.widthAnchor constraintEqualToConstant:kIconW * 2 + 8].active = YES;
-  NSStackView* header = HRow(@[ hdr[0], hdr[1], hdr[2], hdr[3], hdr[4], hdr[5], tail ], 8);
+  NSStackView* header = HRow(@[ hdr[0], hdr[1], hdr[2], hdr[3], hdr[4], tail ], 8);
   header.edgeInsets = NSEdgeInsetsMake(0, 6, 0, 6);
 
   _table = [[NSTableView alloc] init];
   _table.headerView = nil;
-  _table.rowHeight = 40;
+  _table.rowHeight = kSettingsRowHeight;
   _table.intercellSpacing = NSMakeSize(0, 2);
   _table.backgroundColor = NSColor.clearColor;
   _table.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
@@ -619,10 +597,10 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
   _import = XNCreateTextButton(@"Import…", self, @selector(importClicked:));
   _export = XNCreateTextButton(@"Export…", self, @selector(exportClicked:));
 
-  NSTextField* subtitle = Note(@"Send links to the profile they belong to. The first matching rule wins; "
-                               @"rules apply to the top-level page only, never in private windows, "
-                               @"and only when this profile could not open the page (not a normal "
-                               @"200), unless the rule's Always box is ticked.");
+  NSTextField* subtitle = Note(@"Send links to the profile they belong to. The first matching rule wins "
+                               @"and routes the link automatically (Auto, with Undo), or asks first if "
+                               @"you set the rule to Ask. Rules apply to the top-level page only, never "
+                               @"in private windows. A link opened just for the route closes its tab.");
   _scope = Note(@"Links rules are shared by all profiles: they are kept once for the whole app, "
                 @"not per profile.");
   _scope.font = [XNTheme fontOfSize:12 weight:NSFontWeightMedium];
@@ -632,19 +610,17 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
   _missingBanner.accessibilityLabel = @"Rules with a missing profile";
 
   NSStackView* r1 = FormRow(@"Enable Pathfinder", _enabledSwitch);
-  NSStackView* r2 = FormRow(@"Auto routing (Auto rules open the link without asking)", _autoSwitch);
-  NSStackView* r3 = FormRow(@"Close the original tab after switching, if it was opened for the link", _closeSwitch);
   NSStackView* r4 = FormRow(@"Check access across profiles (Google Docs, Drive…)", _smartSwitch);
-  NSStackView* toolbar = HRow(@[ _search, _add ], 8);
-  NSStackView* test = HRow(@[ _testField ], 8);
-  NSStackView* bottom = HRow(@[ _testResult, XNFlexibleSpacer(), _import, _export ], 8);
+  NSStackView* toolbar = SettingRow(@[ _search, _add ], 8);
+  NSStackView* test = SettingRow(@[ _testField ], 8);
+  NSStackView* bottom = SettingRow(@[ _testResult, XNFlexibleSpacer(), _import, _export ], 8);
 
   // Card 1: the switches. Card 2: the rules.
   NSTextField* routingTitle = CardHeading(@"Routing");
-  NSStackView* routing = VStack(@[ routingTitle, r1, r2, r3, r4, _privacyNotice ], 8);
+  NSStackView* routing = VStack(@[ routingTitle, r1, r4, _privacyNotice ], 8);
   routing.edgeInsets = NSEdgeInsetsMake(12, 14, 14, 14);
   [routing setCustomSpacing:4 afterView:routingTitle];
-  FillWidth(routing, @[ r1, r2, r3, r4, _privacyNotice ]);
+  FillWidth(routing, @[ r1, r4, _privacyNotice ]);
   XNGlassView* routingCard = GlassCard(routing);
 
   NSTextField* rulesTitle = CardHeading(@"Rules");
@@ -681,8 +657,6 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kAlway
   BOOL on = sender.state == NSControlStateValueOn;
   _selfChange = YES;
   if (sender == _enabledSwitch) _store.enabled = on;
-  else if (sender == _autoSwitch) _store.autoRoutingEnabled = on;
-  else if (sender == _closeSwitch) _store.closeOriginalTab = on;
   else if (sender == _smartSwitch) _store.smartCheckEnabled = on;
   _selfChange = NO;
 }
@@ -700,8 +674,6 @@ static NSString* Trim(NSString* s) {
 - (void)reloadRules {
   [self reloadProfiles];
   _enabledSwitch.state = _store.enabled ? NSControlStateValueOn : NSControlStateValueOff;
-  _autoSwitch.state = _store.autoRoutingEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-  _closeSwitch.state = _store.closeOriginalTab ? NSControlStateValueOn : NSControlStateValueOff;
   _smartSwitch.state = _store.smartCheckEnabled ? NSControlStateValueOn : NSControlStateValueOff;
   NSString* q = Trim(_search.stringValue);
   NSMutableArray* visible = [NSMutableArray array];
@@ -744,7 +716,7 @@ static NSString* Trim(NSString* s) {
   XNPathfinderRule* r = [XNPathfinderRule ruleWithPattern:@""
                                                      mode:XNPathfinderMatchModeText
                                             targetProfile:_profiles.firstObject.identifier
-                                                   action:XNPathfinderActionAsk];
+                                                   action:XNPathfinderActionAuto];
   if ([self filtering]) {
     _search.stringValue = @"";
   }

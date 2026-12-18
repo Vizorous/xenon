@@ -13,6 +13,29 @@ NSString* const XNNewTabURL = @"xenon://newtab";
 NSNotificationName const XNBrowserModelSettingsDidChangeNotification =
     @"XNBrowserModelSettingsDidChangeNotification";
 
+XNBrowserSettingKey const XNBrowserSettingHeliumServices = @"helium.services.enabled";
+XNBrowserSettingKey const XNBrowserSettingExtensionProxy = @"helium.services.ext_proxy";
+XNBrowserSettingKey const XNBrowserSettingBangs = @"helium.services.bangs";
+XNBrowserSettingKey const XNBrowserSettingFilterLists = @"helium.services.ublock_assets";
+XNBrowserSettingKey const XNBrowserSettingServicesInstance = @"helium.services.origin_override";
+XNBrowserSettingKey const XNBrowserSettingGlobalPrivacyControl = @"helium.global_privacy_control";
+XNBrowserSettingKey const XNBrowserSettingFingerprintNoise = @"helium.noise.enabled";
+XNBrowserSettingKey const XNBrowserSettingHistorySuggestions =
+    @"helium.omnibox.autocomplete.history_enabled";
+XNBrowserSettingKey const XNBrowserSettingBookmarkSuggestions =
+    @"helium.omnibox.autocomplete.bookmark_enabled";
+XNBrowserSettingKey const XNBrowserSettingCrashReporting = @"helium.crash_reporting.mode";
+NSNotificationName const XNBrowserSettingsDidChangeNotification = @"XNBrowserSettingsDidChangeNotification";
+
+NSArray<XNBrowserSettingKey>* XNBrowserSettingKeys(void) {
+  return @[
+    XNBrowserSettingHeliumServices, XNBrowserSettingExtensionProxy, XNBrowserSettingBangs,
+    XNBrowserSettingFilterLists, XNBrowserSettingServicesInstance, XNBrowserSettingGlobalPrivacyControl,
+    XNBrowserSettingFingerprintNoise, XNBrowserSettingHistorySuggestions,
+    XNBrowserSettingBookmarkSuggestions, XNBrowserSettingCrashReporting
+  ];
+}
+
 const NSTimeInterval XNArchiveIntervalDefault = 12 * 60 * 60;
 const NSInteger kXNMaxFavorites = 12;
 

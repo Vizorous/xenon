@@ -21,7 +21,74 @@
 
 namespace {
 constexpr CGFloat kPromptWidth = 320;
-constexpr CGFloat kPromptInset = 18;
+constexpr CGFloat kPromptInset = 16;
+constexpr CGFloat kBadgeSize = 36;
+
+// Same family as the sidebar / top bar: the bubble is Liquid Glass; the
+// permission's symbol sits in an accent-tinted squircle badge (like a macOS
+// alert's icon), the request reads as a title + subtitle next to it, and the
+// choices are equal glass buttons. Nothing is pre-selected: no accent-filled
+// default, no Return key equivalent; Allow only carries an accent title.
+NSView* Badge(NSString* symbol) {
+  XNBoxView* badge = [[XNBoxView alloc] init];
+  badge.translatesAutoresizingMaskIntoConstraints = NO;
+  badge.cornerRadius = 10;
+  badge.fillColor = [XNTheme.accent colorWithAlphaComponent:0.16];
+  badge.borderColor = [XNTheme.accent colorWithAlphaComponent:0.22];
+  badge.borderWidth = 0.5;
+  NSImageView* icon = [NSImageView
+      imageViewWithImage:[XNTheme symbol:symbol pointSize:17 weight:NSFontWeightMedium]
+                             ?: [[NSImage alloc] init]];
+  icon.translatesAutoresizingMaskIntoConstraints = NO;
+  icon.contentTintColor = XNTheme.accent;
+  icon.accessibilityElement = NO;
+  [badge addSubview:icon];
+  XNActivate(@[
+    [badge.widthAnchor constraintEqualToConstant:kBadgeSize],
+    [badge.heightAnchor constraintEqualToConstant:kBadgeSize],
+    [icon.centerXAnchor constraintEqualToAnchor:badge.centerXAnchor],
+    [icon.centerYAnchor constraintEqualToAnchor:badge.centerYAnchor],
+  ]);
+  badge.accessibilityElement = NO;
+  return badge;
+}
+
+NSString* Capitalized(NSString* text) {
+  if (!text.length) {
+    return text ?: @"";
+  }
+  return [[text substringToIndex:1].localizedUppercaseString
+      stringByAppendingString:[text substringFromIndex:1]];
+}
+
+NSButton* ChoiceButton(NSString* title, BOOL emphasized) {
+  NSButton* b = XNCreateSecondaryButton(title, nil, nil);
+  b.controlSize = NSControlSizeLarge;
+  b.font = [XNTheme fontOfSize:13 weight:emphasized ? NSFontWeightSemibold : NSFontWeightMedium];
+  if (emphasized) {
+    b.attributedTitle = [[NSAttributedString alloc]
+        initWithString:title
+            attributes:@{
+              NSFontAttributeName : b.font,
+              NSForegroundColorAttributeName : XNTheme.accent,
+            }];
+  }
+  b.keyEquivalent = @"";
+  return b;
+}
+
+NSStackView* Stack(NSArray<NSView*>* views,
+                   NSUserInterfaceLayoutOrientation orientation,
+                   CGFloat spacing) {
+  NSStackView* s = [NSStackView stackViewWithViews:views];
+  s.orientation = orientation;
+  s.alignment = orientation == NSUserInterfaceLayoutOrientationHorizontal
+                    ? NSLayoutAttributeCenterY
+                    : NSLayoutAttributeLeading;
+  s.spacing = spacing;
+  s.translatesAutoresizingMaskIntoConstraints = NO;
+  return s;
+}
 }  // namespace
 
 @implementation XNPermissionPromptView {
@@ -35,75 +102,96 @@ constexpr CGFloat kPromptInset = 18;
 }
 
 - (instancetype)initWithPrompt:(XNPermissionPrompt*)prompt {
+  const CGFloat inner = kPromptWidth - 2 * kPromptInset;
+  const CGFloat textWidth = inner - kBadgeSize - 12 - 24 - 4;
+  const BOOL single = prompt.lines.count == 1;
+
   NSTextField* title =
-      XNLabel(prompt.title, [XNTheme fontOfSize:14 weight:NSFontWeightSemibold],
+      XNLabel(prompt.title, [XNTheme fontOfSize:13 weight:NSFontWeightSemibold],
               XNTheme.primaryText);
   title.lineBreakMode = NSLineBreakByWordWrapping;
   title.maximumNumberOfLines = 2;
-  title.preferredMaxLayoutWidth = kPromptWidth - 2 * kPromptInset - 28;
+  title.preferredMaxLayoutWidth = textWidth;
   title.accessibilityRole = NSAccessibilityStaticTextRole;
   [title setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
-                                  forOrientation:
-                                      NSLayoutConstraintOrientationHorizontal];
+                                  forOrientation:NSLayoutConstraintOrientationHorizontal];
 
   XNIconButton* close = [XNIconButton buttonWithSymbol:@"xmark"
-                                             pointSize:11
-                                                 alpha:0.6
+                                             pointSize:10
+                                                 alpha:0.55
                                                 target:nil
                                                 action:nil];
   close.diameter = 24;
   close.toolTip = @"Dismiss (Esc)";
   close.accessibilityLabel = @"Dismiss permission request";
 
-  NSStackView* header =
-      [NSStackView stackViewWithViews:@[ title, XNFlexibleSpacer(), close ]];
-  header.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-  header.alignment = NSLayoutAttributeTop;
-  header.spacing = 8;
-  header.translatesAutoresizingMaskIntoConstraints = NO;
-
-  NSMutableArray<NSView*>* views = [NSMutableArray arrayWithObject:header];
   NSMutableArray<NSTextField*>* labels = [NSMutableArray array];
+  NSMutableArray<NSView*>* headerText = [NSMutableArray arrayWithObject:title];
+  NSMutableArray<NSView*>* listRows = [NSMutableArray array];
   for (XNPermissionLine* line in prompt.lines) {
-    NSImageView* icon = [NSImageView
-        imageViewWithImage:[XNTheme symbol:line.symbol
-                                 pointSize:15
-                                    weight:NSFontWeightRegular]];
-    icon.contentTintColor = [XNTheme textWithAlpha:0.75];
-    icon.translatesAutoresizingMaskIntoConstraints = NO;
-    icon.accessibilityElement = NO;
-    [icon.widthAnchor constraintEqualToConstant:22].active = YES;
-    NSTextField* label =
-        XNLabel(line.text, [XNTheme fontOfSize:13 weight:NSFontWeightRegular],
-                XNTheme.primaryText);
+    NSTextField* label = XNLabel(Capitalized(line.text),
+                                 [XNTheme fontOfSize:13 weight:NSFontWeightRegular],
+                                 single ? XNTheme.secondaryText : XNTheme.primaryText);
     label.lineBreakMode = NSLineBreakByWordWrapping;
     label.maximumNumberOfLines = 3;
-    label.preferredMaxLayoutWidth = kPromptWidth - 2 * kPromptInset - 30;
     [labels addObject:label];
-    NSStackView* row = [NSStackView stackViewWithViews:@[ icon, label ]];
-    row.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    row.alignment = NSLayoutAttributeCenterY;
-    row.spacing = 8;
-    row.translatesAutoresizingMaskIntoConstraints = NO;
-    [views addObject:row];
+    if (single) {
+      // One request: its text is the subtitle under the title.
+      label.preferredMaxLayoutWidth = textWidth;
+      [headerText addObject:label];
+      continue;
+    }
+    NSImageView* icon = [NSImageView
+        imageViewWithImage:[XNTheme symbol:line.symbol pointSize:13 weight:NSFontWeightRegular]
+                               ?: [[NSImage alloc] init]];
+    icon.contentTintColor = XNTheme.secondaryText;
+    icon.translatesAutoresizingMaskIntoConstraints = NO;
+    icon.accessibilityElement = NO;
+    [icon.widthAnchor constraintEqualToConstant:20].active = YES;
+    label.preferredMaxLayoutWidth = inner - 24 - 28;
+    [listRows addObject:Stack(@[ icon, label ], NSUserInterfaceLayoutOrientationHorizontal, 8)];
   }
 
-  NSButton* allow = XNCreatePrimaryButton(prompt.allowTitle, nil, nil);
-  NSButton* once = prompt.allowOnceTitle
-                       ? XNCreateSecondaryButton(prompt.allowOnceTitle, nil, nil)
-                       : nil;
-  NSButton* block = XNCreateSecondaryButton(prompt.blockTitle, nil, nil);
-  allow.keyEquivalent = @"\r";
-  NSMutableArray<NSView*>* buttons = [NSMutableArray arrayWithObject:allow];
-  if (once) {
-    [buttons addObject:once];
+  NSString* badgeSymbol = single ? prompt.lines.firstObject.symbol : @"hand.raised";
+  NSStackView* text = Stack(headerText, NSUserInterfaceLayoutOrientationVertical, 2);
+  NSStackView* header = Stack(@[ Badge(badgeSymbol ?: @"hand.raised"), text, XNFlexibleSpacer(), close ],
+                              NSUserInterfaceLayoutOrientationHorizontal, 12);
+  header.alignment = NSLayoutAttributeTop;
+  [header setCustomSpacing:4 afterView:text];
+  [text.widthAnchor constraintLessThanOrEqualToConstant:textWidth].active = YES;
+  // The title block centres on the badge when it is one or two short lines.
+  [text.centerYAnchor constraintEqualToAnchor:header.views.firstObject.centerYAnchor].priority =
+      NSLayoutPriorityDefaultLow;
+
+  NSMutableArray<NSView*>* views = [NSMutableArray arrayWithObject:header];
+  if (listRows.count) {
+    // Several requests: listed on a faint inset panel.
+    NSStackView* list = Stack(listRows, NSUserInterfaceLayoutOrientationVertical, 8);
+    list.edgeInsets = NSEdgeInsetsMake(10, 12, 10, 12);
+    XNBoxView* panel = [[XNBoxView alloc] init];
+    panel.translatesAutoresizingMaskIntoConstraints = NO;
+    panel.cornerRadius = 12;
+    panel.fillColor = [XNTheme textWithAlpha:0.05];
+    [panel addSubview:list];
+    XNPinEdges(list, panel, NSEdgeInsetsZero);
+    [views addObject:panel];
   }
-  [buttons addObject:block];
-  NSStackView* buttonStack = [NSStackView stackViewWithViews:buttons];
-  buttonStack.orientation = NSUserInterfaceLayoutOrientationVertical;
-  buttonStack.alignment = NSLayoutAttributeLeading;
-  buttonStack.spacing = 8;
-  buttonStack.translatesAutoresizingMaskIntoConstraints = NO;
+
+  NSButton* allow = ChoiceButton(prompt.allowTitle, YES);
+  NSButton* once = prompt.allowOnceTitle ? ChoiceButton(prompt.allowOnceTitle, NO) : nil;
+  NSButton* block = ChoiceButton(prompt.blockTitle, NO);
+  NSArray<NSButton*>* buttons;
+  NSStackView* buttonStack;
+  if (once) {
+    // Three choices: full-width rows, the lasting grant first.
+    buttons = @[ allow, once, block ];
+    buttonStack = Stack(buttons, NSUserInterfaceLayoutOrientationVertical, 8);
+  } else {
+    // Two: side by side, equal widths, Allow on the trailing side (macOS).
+    buttons = @[ block, allow ];
+    buttonStack = Stack(buttons, NSUserInterfaceLayoutOrientationHorizontal, 8);
+    buttonStack.distribution = NSStackViewDistributionFillEqually;
+  }
   [views addObject:buttonStack];
 
   if ((self = [super initWithArrangedViews:views width:kPromptWidth])) {
@@ -116,13 +204,14 @@ constexpr CGFloat kPromptInset = 18;
     _close = close;
     self.stack.edgeInsets =
         NSEdgeInsetsMake(kPromptInset, kPromptInset, kPromptInset, kPromptInset);
-    self.stack.spacing = 12;
-    const CGFloat inner = kPromptWidth - 2 * kPromptInset;
+    self.stack.spacing = 14;
     for (NSView* v in views) {
       [v.widthAnchor constraintEqualToConstant:inner].active = YES;
     }
-    for (NSButton* b in buttons) {
-      [b.widthAnchor constraintEqualToConstant:inner].active = YES;
+    if (once) {
+      for (NSButton* b in buttons) {
+        [b.widthAnchor constraintEqualToConstant:inner].active = YES;
+      }
     }
     for (NSButton* b in @[ allow, block, close ]) {
       b.target = self;
@@ -132,6 +221,10 @@ constexpr CGFloat kPromptInset = 18;
     once.action = @selector(allowOnceClicked:);
     block.action = @selector(blockClicked:);
     close.action = @selector(closeClicked:);
+    // Tab order: the lasting grant, then the others.
+    allow.nextKeyView = once ?: block;
+    once.nextKeyView = block;
+    block.nextKeyView = allow;
     self.accessibilityElement = YES;  // a plain NSView is otherwise skipped by AX
     self.accessibilityRole = NSAccessibilityGroupRole;
     self.accessibilityLabel =

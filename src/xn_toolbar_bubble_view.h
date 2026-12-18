@@ -6,8 +6,9 @@
 // corners are concentric with the window and its square bottom edge sits
 // flush on the page, so strip + page read as one rounded container. It holds
 // back / forward / reload, the omnibox (security icon, URL, pin),
-// extension actions, share, downloads, settings (gear: opens chrome://settings)
-// and "more" (3 dots: the browser app menu, XNCreateBrowserAppMenu). The
+// extension actions, downloads, settings (gear: opens chrome://settings)
+// and "more" (3 dots: the browser app menu, XNCreateBrowserAppMenu, plus
+// Share, the macOS share menu for the page). The
 // sidebar's own gear keeps the Xenon menu.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_TOOLBAR_BUBBLE_VIEW_H_

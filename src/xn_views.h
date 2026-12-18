@@ -70,6 +70,14 @@ typedef NS_ENUM(NSInteger, XNPressStyle) {
 @property(nonatomic, copy, nullable) void (^onHoverChanged)(BOOL hovered);
 @end
 
+// Soft colour pools over the plain backdrop (no space background), where the
+// sidebar and the strip sit: something for their Liquid Glass to blur and
+// refract, like a wallpaper behind a Finder sidebar. Light pastels or deep
+// tones per appearance; never takes clicks. Also behind the Settings window's
+// glass card.
+@interface XNBackdropWashView : NSView
+@end
+
 // Flipped plain container (scroll view documents, overlays).
 @interface XNFlippedView : NSView
 @end
@@ -166,6 +174,17 @@ BOOL XNLiquidGlassAvailable(void);
 @property(nonatomic, strong) NSColor* textColor;
 @property(nonatomic) CGFloat fadeLength;  // Default 24.
 @property(nonatomic, readonly) BOOL fading;  // Whether the mask is active.
+@end
+
+// Single-line text field that never wraps: long text scrolls horizontally
+// and fades out over |fadeLength| points at the edge it continues past (the
+// trailing edge, and the leading one while scrolled). Re-evaluated on text,
+// selection, scroll and size changes, while editing and at rest.
+@interface XNEdgeFadeTextField : NSTextField
+@property(nonatomic) CGFloat fadeLength;  // Default 28.
+@property(nonatomic, readonly) BOOL fadesLeadingEdge;
+@property(nonatomic, readonly) BOOL fadesTrailingEdge;
+- (void)updateEdgeFade;
 @end
 
 // Circular 32pt borderless icon button with a hover fill. Mirrors the round

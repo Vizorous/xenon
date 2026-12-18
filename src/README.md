@@ -19,7 +19,7 @@ integration").
 | Space switcher (emoji, collapses to dots) | `XNSpaceSwitcherView` |
 | Selected-state Liquid Glass | `XNSelectableBoxView` |
 | Fading title label | `XNFadingLabel` |
-| Settings window (Cmd+, / gear; Safari-style toolbar tabs General, Appearance, Profiles, Links, Shortcuts, Advanced) | `XNSettingsWindowController` (`xn_settings_window.{h,mm}`); panes: `XNSettingsPane` protocol / `XNSettingsPaneBase` (`xn_settings_pane.{h,mm}`), `XNGeneralPane`... `XNAdvancedPane` (`xn_settings_panes.{h,mm}`), Pathfinder editor (`xn_settings_pathfinder_view.mm`), layout helpers (`xn_settings_support.h`) |
+| Settings window (Cmd+, / gear; Safari-style toolbar tabs General, Appearance, Profiles, Links, Shortcuts, Privacy, Advanced) | `XNSettingsWindowController` (`xn_settings_window.{h,mm}`); panes: `XNSettingsPane` protocol / `XNSettingsPaneBase` (`xn_settings_pane.{h,mm}`), `XNGeneralPane`... `XNAdvancedPane` (`xn_settings_panes.{h,mm}`), Pathfinder editor (`xn_settings_pathfinder_view.mm`), layout helpers (`xn_settings_support.h`) |
 | Pathfinder suggestion pill under the omnibox | `XNPathfinderPopupView` (`xn_pathfinder_popup.{h,mm}`) |
 | Web contents (radius = window radius - 8, bottom corners only) | `XNMockPageView` in `webContentsContainer` (standalone); Chromium's contents through the backdrop hole (attached) |
 | Command bar (Cmd+T / Cmd+L) | `XNCommandBar` |
@@ -882,12 +882,16 @@ key window's screen): the app menu's Settings… and Cmd+, (AppController
 (3-dot menu, DevTools, popups) and the sidebar menu; the
 Chromium page is still there (Advanced pane: "Chromium Settings…", "Chromium
 Privacy Settings…", and chrome://settings). The window is a Safari-style
-preferences window: an `NSToolbar` (`NSWindowToolbarStylePreference`) of six
+preferences window: an `NSToolbar` (`NSWindowToolbarStylePreference`) of seven
 selectable items picks one pane (General, Appearance, Profiles, Links,
-Shortcuts, Advanced; the window title is the pane name), panes cross-fade and
+Shortcuts, Privacy, Advanced; the window title is the pane name), panes cross-fade and
 the window height follows the pane (timer-driven, top edge and width fixed,
-Reduce Motion: instant). Old section ids still work (`Spaces` is Appearance,
-`Pathfinder` is Links, `Privacy` is Advanced). New panes implement
+Reduce Motion: instant). The window sits on the browser's own backdrop (base,
+Space tint, wash; full-size content view, transparent title bar) with the
+pane on a Liquid Glass card like the sidebar's. Every row is 36 pt
+(`kSettingsRowHeight`, `SettingRow` / `FormRow` in `xn_settings_support.h`);
+taller content keeps its natural height. Old section ids still work (`Spaces`
+is Appearance, `Pathfinder` is Links). New panes implement
 `XNSettingsPane` (identifier, title, SF Symbol, view, fittingHeight,
 willShow / didHide). Profiles pane (`xn_settings_profiles.mm`): the profiles ("N Spaces" each;
 add with a new Space or moving an existing one, rename, remove with all its
@@ -900,7 +904,21 @@ loaded first if needed; failures show inline. Selftest phase `profiles`.
 General (`XNGeneralPane`): default browser (model `checkDefaultBrowser:` /
 `makeDefaultBrowser:`, Chromium `shell_integration::DefaultBrowserWorker`),
 On startup (`startupBehavior`, `session.restore_on_startup` on every loaded
-profile), sidebar and peek. Polish: every control, row and pane is
+profile), sidebar and peek. Privacy (`XNPrivacyPane`): Helium's own settings,
+browser-wide (one value for every profile and Space): Helium services and
+what they may do (extension proxy, bangs, filter lists, services instance),
+Global Privacy Control, fingerprinting noise, history / bookmark suggestions,
+crash reports. These are what Helium's onboarding (chrome://setup, never shown
+in Xenon) and its per-profile settings offer. Model: `browserSettingValue:` /
+`setBrowserSetting:value:` (`XNBrowserSettingKey` = Helium pref name);
+Chromium: `chromium/xn_helium_settings.{h,mm}` keeps the value in local state
+(`xenon.helium_settings`), writes it to every loaded profile and to each
+profile loaded later (ProfileManagerObserver), and carries a change made in
+one profile's chrome://settings to the others; crash mode is local state
+already (`helium::SetCrashReportingMode`). Every attached profile also records
+onboarding as done. Deliberately left out: the automatic browser update toggle
+(`helium.services.browser_updates`), to become a Xenon General setting later.
+Polish: every control, row and pane is
 labelled for VoiceOver (base pass in `xn_settings_pane.mm`; the standalone test
 `TestSettingsAccessibility` fails on an unlabelled control); Tab / Shift-Tab are
 handled by the window and walk the pane's controls in reading order, table
@@ -908,9 +926,12 @@ rows included (`-keyViewOrder`); the window remembers its top-left corner and
 last pane in `Xenon Settings Window.plist` (user data dir; `stateFileURL`,
 `XNSettingsSectionLastUsed`). Summary: docs/xenon-settings-menu.md, decisions in
 docs/xenon-decisions.md ("Phase G").
-Pathfinder routes a link to another profile when the
-current profile could not open it (status other than 200, sign-in redirect,
-"You need access" title) unless the rule says "Always route". Model and
+Pathfinder routing is always automatic: a matching rule routes at once (with
+Undo) unless its action is Ask (then the popup asks); new rules are Auto.
+There is no global auto-routing switch, no per-rule "Always" and no "close the
+original tab" option: a tab opened only for the routed link always closes
+(Switch), an Auto route keeps it for Undo. Retired keys (`always`,
+`autoRouting`, `closeOriginal`) are dropped on load. Model and
 matcher: `xn_pathfinder.{h,mm}`; popup: `xn_pathfinder_popup.{h,mm}`; Chromium
 bridge: `chromium/xn_chromium_pathfinder.{h,mm}` (rules in local state pref
 `xenon.pathfinder`). Details and assumptions: docs/xenon-decisions.md

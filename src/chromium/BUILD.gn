@@ -61,6 +61,8 @@ source_set("chromium") {
     "xn_chromium_services.mm",
     "xn_chromium_window.h",
     "xn_chromium_window.mm",
+    "xn_helium_settings.h",
+    "xn_helium_settings.mm",
     "xn_profile_state.h",
     "xn_profile_state.mm",
     "xn_selftest.h",

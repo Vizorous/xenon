@@ -380,6 +380,8 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
 - (instancetype)initWithFrame:(NSRect)frame {
   self = [super initWithFrame:frame];
   if (self) {
+    // Build the icon catalogs off the main thread before the picker opens.
+    [XNIconCatalog prewarm];
     self.bordered = NO;
     self.bezelStyle = NSBezelStyleRegularSquare;
     self.title = @"";

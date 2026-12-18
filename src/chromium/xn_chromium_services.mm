@@ -47,6 +47,8 @@
 #include "ui/base/models/image_model.h"
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/image/image_skia.h"
+#include "ui/gfx/image/image_skia_rep.h"
+#include "ui/gfx/skia_util.h"
 #include "ui/views/bubble/bubble_anchor.h"
 #include "ui/views/bubble/bubble_border.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
@@ -220,6 +222,7 @@ ChromiumServices::~ChromiumServices() {
   HideExtensionPopups();
   icon_subscriptions_.clear();
   icon_factories_.clear();
+  extension_icons_.clear();
   action_view_models_.clear();
   if (anchor_ && anchor_->parent()) {
     anchor_->parent()->RemoveChildViewT(anchor_.get());
@@ -380,6 +383,7 @@ void ChromiumServices::SyncExtensionViewModels() {
       it->second->HidePopup();
       icon_subscriptions_.erase(it->first);
       icon_factories_.erase(it->first);
+      extension_icons_.erase(it->first);
       it = action_view_models_.erase(it);
     } else {
       ++it;
@@ -435,9 +439,45 @@ void ChromiumServices::OnToolbarActionsModelShutdown() {
   HideExtensionPopups();
   icon_subscriptions_.clear();
   icon_factories_.clear();
+  extension_icons_.clear();
   action_view_models_.clear();
   actions_observation_.Reset();
   actions_model_ = nullptr;
+}
+
+namespace {
+// Whether two icons have the same pixels at every scale either has.
+bool SameIconPixels(const gfx::ImageSkia& a, const gfx::ImageSkia& b) {
+  if (a.BackedBySameObjectAs(b)) {
+    return true;
+  }
+  const std::vector<gfx::ImageSkiaRep> ra = a.image_reps();
+  const std::vector<gfx::ImageSkiaRep> rb = b.image_reps();
+  if (ra.empty() || ra.size() != rb.size() || a.size() != b.size()) {
+    return false;
+  }
+  for (const gfx::ImageSkiaRep& rep : ra) {
+    auto match = std::ranges::find_if(rb, [&](const gfx::ImageSkiaRep& other) {
+      return other.scale() == rep.scale();
+    });
+    if (match == rb.end() || rep.is_null() || match->is_null() ||
+        !gfx::BitmapsAreEqual(rep.GetBitmap(), match->GetBitmap())) {
+      return false;
+    }
+  }
+  return true;
+}
+}  // namespace
+
+NSImage* ChromiumServices::CachedExtensionIconFor(const std::string& id,
+                                                  const gfx::ImageSkia& skia) {
+  CachedExtensionIcon& cached = extension_icons_[id];
+  if (cached.image && SameIconPixels(cached.skia, skia)) {
+    return cached.image;
+  }
+  cached.skia = skia;
+  cached.image = gfx::Image(skia).ToNSImage();
+  return cached.image;
 }
 
 NSArray<XNExtensionAction*>* ChromiumServices::ExtensionActions() {
@@ -460,6 +500,7 @@ NSArray<XNExtensionAction*>* ChromiumServices::ExtensionActions() {
     const extensions::Extension* extension = vm->GetExtension();
     if (!extension) {
       icon_factories_.erase(id);
+      extension_icons_.erase(id);
       return nil;
     }
     XNExtensionAction* action = [[XNExtensionAction alloc] init];
@@ -498,7 +539,7 @@ NSArray<XNExtensionAction*>* ChromiumServices::ExtensionActions() {
       gfx::ImageSkia skia = icon.AsImageSkia();
       if (!skia.isNull()) {
         skia.EnsureRepsForSupportedScales();
-        action.icon = gfx::Image(skia).ToNSImage();
+        action.icon = CachedExtensionIconFor(id, skia);
       }
     }
     std::string text = ext_action->GetDisplayBadgeText(tab_id);

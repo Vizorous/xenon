@@ -27,6 +27,38 @@ extern NSString* const XNNewTabURL;
 // observer.
 extern NSNotificationName const XNBrowserModelSettingsDidChangeNotification;
 
+// Browser-wide Helium settings (Settings > Privacy). One value for the whole
+// browser, not per profile: with Chromium, Xenon keeps it in local state and
+// writes it to every loaded profile's prefs (and to each profile loaded
+// later), and a change made in one profile's chrome://settings is carried to
+// the others. The key is the Helium pref name. Boolean settings hold an
+// NSNumber (BOOL); the services instance an NSString (empty: Helium's own);
+// crash reporting an NSNumber (XNCrashReportingMode). The automatic browser
+// update toggle (helium.services.browser_updates) is deliberately not here:
+// it will become a Xenon General setting.
+typedef NSString* XNBrowserSettingKey NS_TYPED_ENUM;
+extern XNBrowserSettingKey const XNBrowserSettingHeliumServices;     // helium.services.enabled
+extern XNBrowserSettingKey const XNBrowserSettingExtensionProxy;     // helium.services.ext_proxy
+extern XNBrowserSettingKey const XNBrowserSettingBangs;              // helium.services.bangs
+extern XNBrowserSettingKey const XNBrowserSettingFilterLists;        // helium.services.ublock_assets
+extern XNBrowserSettingKey const XNBrowserSettingServicesInstance;   // helium.services.origin_override
+extern XNBrowserSettingKey const XNBrowserSettingGlobalPrivacyControl;  // helium.global_privacy_control
+extern XNBrowserSettingKey const XNBrowserSettingFingerprintNoise;   // helium.noise.enabled
+extern XNBrowserSettingKey const XNBrowserSettingHistorySuggestions;   // helium.omnibox.autocomplete.history_enabled
+extern XNBrowserSettingKey const XNBrowserSettingBookmarkSuggestions;  // helium.omnibox.autocomplete.bookmark_enabled
+extern XNBrowserSettingKey const XNBrowserSettingCrashReporting;     // helium.crash_reporting.mode (local state)
+// Every key above, in Settings order.
+NSArray<XNBrowserSettingKey>* XNBrowserSettingKeys(void);
+// Helium's crash reporting modes.
+typedef NS_ENUM(NSInteger, XNCrashReportingMode) {
+  XNCrashReportingModeOff = -1,
+  XNCrashReportingModeAsk = 0,
+  XNCrashReportingModeAutomatic = 1,
+};
+// Posted (object nil) when a browser-wide setting changed, from Xenon's
+// Settings or from any profile's chrome://settings.
+extern NSNotificationName const XNBrowserSettingsDidChangeNotification;
+
 // Most favorite tiles a model holds (the row wraps every 4).
 extern const NSInteger kXNMaxFavorites;  // 12
 
@@ -354,6 +386,15 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // Settings window's "Open data folder"; nil: the app's Application Support
 // folder.
 - (nullable NSURL*)dataFolderURL;
+
+#pragma mark Browser-wide Helium settings (Settings > Privacy)
+// The browser-wide value of |key| (see XNBrowserSettingKey); nil: unknown key.
+- (nullable id)browserSettingValue:(XNBrowserSettingKey)key;
+// Sets it for the whole browser (every profile, now and later). Turning
+// Helium services on also records the services consent in every profile.
+- (void)setBrowserSetting:(XNBrowserSettingKey)key value:(id)value;
+// Set by a policy: the control is off.
+- (BOOL)isBrowserSettingManaged:(XNBrowserSettingKey)key;
 
 #pragma mark Default browser and startup (Settings > General)
 // Checks whether this app is the default browser (Chromium:

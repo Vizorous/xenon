@@ -241,14 +241,13 @@ static NSString* ActionName(XNPathfinderAction a) {
     _identifier = NSUUID.UUID.UUIDString;
     _enabled = YES;
     _pattern = @"";
-    _action = XNPathfinderActionAsk;
+    _action = XNPathfinderActionAuto;
   }
   return self;
 }
 
 - (id)copyWithZone:(NSZone*)zone {
   XNPathfinderRule* r = [[XNPathfinderRule alloc] init];
-  r.alwaysRoute = _alwaysRoute;
   r.identifier = _identifier;
   r.enabled = _enabled;
   r.pattern = _pattern;
@@ -274,7 +273,6 @@ static NSString* ActionName(XNPathfinderAction a) {
     @"pattern" : _pattern,
     @"mode" : ModeName(_mode),
     @"action" : ActionName(_action),
-    @"always" : @(_alwaysRoute),
   } mutableCopy];
   if (_targetProfileID) {
     d[@"profile"] = _targetProfileID;
@@ -303,12 +301,9 @@ static NSString* ActionName(XNPathfinderAction a) {
            : [mode isEqualToString:@"regex"]  ? XNPathfinderMatchModeRegex
                                               : XNPathfinderMatchModeText;
   NSString* action = [dict[@"action"] isKindOfClass:NSString.class] ? dict[@"action"] : @"";
-  r.action = [action isEqualToString:@"auto"]     ? XNPathfinderActionAuto
+  r.action = [action isEqualToString:@"ask"]      ? XNPathfinderActionAsk
              : [action isEqualToString:@"ignore"] ? XNPathfinderActionIgnore
-                                                  : XNPathfinderActionAsk;
-  if ([dict[@"always"] isKindOfClass:NSNumber.class]) {
-    r.alwaysRoute = [dict[@"always"] boolValue];
-  }
+                                                  : XNPathfinderActionAuto;
   if ([dict[@"profile"] isKindOfClass:NSString.class] && [dict[@"profile"] length]) {
     r.targetProfileID = dict[@"profile"];
   }
@@ -414,7 +409,6 @@ static XNPathfinderStore* gSharedStore;
     _loader = [loader copy];
     _saver = [saver copy];
     _enabled = YES;
-    _autoRoutingEnabled = YES;
     _loopGuardSeconds = 30;
     _routed = [NSMutableDictionary dictionary];
     _extra = @{};
@@ -447,9 +441,7 @@ static XNPathfinderStore* gSharedStore;
   NSMutableDictionary* d = [_extra mutableCopy];
   d[@"version"] = @(kXNPathfinderSchemaVersion);
   d[@"enabled"] = @(_enabled);
-  d[@"autoRouting"] = @(_autoRoutingEnabled);
   d[@"smartCheck"] = @(_smartCheckEnabled);
-  d[@"closeOriginal"] = @(_closeOriginalTab);
   d[@"rules"] = rules;
   return d;
 }
@@ -460,18 +452,14 @@ static XNPathfinderStore* gSharedStore;
   _loading = YES;
   [_rules removeAllObjects];
   _enabled = YES;
-  _autoRoutingEnabled = YES;
   _smartCheckEnabled = NO;
-  _closeOriginalTab = NO;
   NSDictionary* d = [dict isKindOfClass:NSDictionary.class] ? dict : @{};
   auto flag = ^(NSString* key, BOOL fallback) {
     id v = d[key];
     return [v isKindOfClass:NSNumber.class] ? [v boolValue] : fallback;
   };
   _enabled = flag(@"enabled", YES);
-  _autoRoutingEnabled = flag(@"autoRouting", YES);
   _smartCheckEnabled = flag(@"smartCheck", NO);
-  _closeOriginalTab = flag(@"closeOriginal", NO);
   NSMutableSet* seen = [NSMutableSet set];
   if ([d[@"rules"] isKindOfClass:NSArray.class]) {
     for (id item in d[@"rules"]) {
@@ -487,6 +475,7 @@ static XNPathfinderStore* gSharedStore;
     }
   }
   NSMutableDictionary* extra = [NSMutableDictionary dictionary];
+  // Known keys, plus the retired settings (always on now), which are dropped.
   NSSet* known = [NSSet setWithObjects:@"version", @"enabled", @"autoRouting", @"smartCheck",
                                        @"closeOriginal", @"rules", nil];
   for (NSString* key in d) {
@@ -512,9 +501,7 @@ static XNPathfinderStore* gSharedStore;
 }
 
 - (void)setEnabled:(BOOL)v { if (v != _enabled) { _enabled = v; [self commit]; } }
-- (void)setAutoRoutingEnabled:(BOOL)v { if (v != _autoRoutingEnabled) { _autoRoutingEnabled = v; [self commit]; } }
 - (void)setSmartCheckEnabled:(BOOL)v { if (v != _smartCheckEnabled) { _smartCheckEnabled = v; [self commit]; } }
-- (void)setCloseOriginalTab:(BOOL)v { if (v != _closeOriginalTab) { _closeOriginalTab = v; [self commit]; } }
 
 #pragma mark Rules
 
@@ -651,13 +638,9 @@ static XNPathfinderStore* gSharedStore;
   XNPathfinderProfile* target = [self profileWithID:rule.targetProfileID];
   if (!target) return none(@"target profile missing");
   if ([target.identifier isEqualToString:nav.sourceProfileID]) return none(@"already in the target profile");
-  if (!rule.alwaysRoute && !nav.hasAccessProblem) {
-    return none(nav.awaitingTitle ? @"page loaded (title pending)" : @"profile can open the page");
-  }
   d.target = target;
-  d.kind = (rule.action == XNPathfinderActionAuto && _autoRoutingEnabled)
-               ? XNPathfinderDecisionAuto
-               : XNPathfinderDecisionAsk;
+  d.kind = rule.action == XNPathfinderActionAuto ? XNPathfinderDecisionAuto
+                                                 : XNPathfinderDecisionAsk;
   return d;
 }
 
@@ -1043,11 +1026,11 @@ static NSString* HostForSuggestion(NSString* url) {
   XNPathfinderStore* store = _store;
   __weak XNPathfinderCoordinator* weakSelf = self;
   s.onSwitch = ^(XNPathfinderProfile* p) {
-    [weakSelf routeURL:url toProfile:p context:context closeOriginal:store.closeOriginalTab showToast:nil];
+    [weakSelf routeURL:url toProfile:p context:context closeOriginal:YES showToast:nil];
   };
   s.onAlways = ^(XNPathfinderProfile* p) {
     [store addSiteRuleForHost:HostForSuggestion(url) targetProfile:p.identifier action:XNPathfinderActionAuto];
-    [weakSelf routeURL:url toProfile:p context:context closeOriginal:store.closeOriginalTab showToast:nil];
+    [weakSelf routeURL:url toProfile:p context:context closeOriginal:YES showToast:nil];
   };
   s.onNever = ^{
     [store addSiteRuleForHost:HostForSuggestion(url) targetProfile:nil action:XNPathfinderActionIgnore];

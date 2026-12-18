@@ -462,13 +462,13 @@ sc_set_links_rule() { # Links: rule for fm-route -> profile "Work"; a click rout
   # Pathfinder is on by default (a click here would turn it off).
   click_ax "Add rule"; expect_ax "^Profile for" 5; drv type "fm-route"; drv key return
   click_ax "^Profile for"; click_menuitem "~Work"
-  # A rule only suggests when "always" is set or the page failed to open.
-  sleep 1; click_ax "^Always route"; sleep 0.5
+  # New rules are Auto: a matching link routes at once (the popup offers Undo).
+  sleep 0.5
   drv key cmd+w
   goto_url "${BASE}fm-links.html"; wait_url fm-links.html >/dev/null
   drv click "$PAGE_X" "$((WIN_Y + 140))"   # link to fm-route.html
   expect_ax "Pathfinder suggestion" 5
-  click_ax "^Switch to Work"
+  expect_ax "^Undo" 5
   sleep 2
   [ -z "${DRY:-}" ] && { grep -rl "fm-route" "$PROF"/*/"Xenon State" 2>/dev/null | grep -qv '/Default/' ||
                          fail "fm-route did not land in the Work profile"; }

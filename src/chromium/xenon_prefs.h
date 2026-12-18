@@ -47,6 +47,10 @@ inline constexpr char kSpaces[] = "xenon.spaces";
 // xn_shortcuts.h). Local state: one set of shortcuts for every profile.
 inline constexpr char kShortcuts[] = "xenon.shortcuts";
 
+// Helium's own settings, kept browser-wide (a dictionary: Helium pref name ->
+// value; xn_helium_settings.h). Local state: written to every profile.
+inline constexpr char kHeliumSettings[] = "xenon.helium_settings";
+
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
 
 // Xenon has no Helium onboarding (chrome://setup). Called right after the

@@ -15,7 +15,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_support.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
-const NSInteger kXNSettingsSectionCount = 6;
+const NSInteger kXNSettingsSectionCount = 7;
 NSNotificationName const XNSettingsDidResetNotification = @"XNSettingsDidReset";
 
 namespace {
@@ -40,10 +40,10 @@ NSScreen* ScreenOfFrame(NSRect frame) {
   return best;
 }
 
-NSString* const kPaneIdentifiers[] = {@"general", @"appearance", @"profiles",
-                                      @"links",   @"shortcuts",  @"advanced"};
-NSString* const kPaneTitles[] = {@"General", @"Appearance", @"Profiles",
-                                 @"Links",   @"Shortcuts",  @"Advanced"};
+NSString* const kPaneIdentifiers[] = {@"general",   @"appearance", @"profiles", @"links",
+                                      @"shortcuts", @"privacy",    @"advanced"};
+NSString* const kPaneTitles[] = {@"General",   @"Appearance", @"Profiles", @"Links",
+                                 @"Shortcuts", @"Privacy",    @"Advanced"};
 
 }  // namespace
 
@@ -66,7 +66,7 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (NSTimeInterval)animationResizeTime:(NSRect)newFrame { return 0.18; }
 
-// Cmd+1...6 pick a pane, Cmd+W closes. A key recorder (Shortcuts pane) that
+// Cmd+1...7 pick a pane, Cmd+W closes. A key recorder (Shortcuts pane) that
 // has the keyboard gets every key equivalent first.
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
   id fr = self.firstResponder;
@@ -190,7 +190,8 @@ static XNSettingsWindowController* gSharedSettingsController;
     _store = XNPathfinderStore.shared;
     _panes = @[
       [[XNGeneralPane alloc] init],   [[XNAppearancePane alloc] init], [[XNProfilesPane alloc] init],
-      [[XNLinksPane alloc] init],     [[XNShortcutsPane alloc] init],  [[XNAdvancedPane alloc] init],
+      [[XNLinksPane alloc] init],     [[XNShortcutsPane alloc] init],  [[XNPrivacyPane alloc] init],
+      [[XNAdvancedPane alloc] init],
     ];
     [self buildChrome];
     [self buildToolbar];
@@ -353,9 +354,26 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
 #pragma mark Chrome
 
 - (void)buildChrome {
+  // The browser window's backdrop (xn_browser_window_controller.mm): an
+  // opaque base, the Figma tint and soft colour pools, under the whole window
+  // (the toolbar too: full-size content, transparent title bar), so the glass
+  // card has something to refract and the window reads like the sidebar
+  // instead of a flat black / grey sheet.
+  NSWindow* window = self.window;
+  window.styleMask |= NSWindowStyleMaskFullSizeContentView;
+  window.titlebarAppearsTransparent = YES;
+  window.backgroundColor = XNTheme.windowBase;
   XNBoxView* root = [[XNBoxView alloc] init];
-  root.fillColor = XNTheme.galleryBackground;
-  self.window.contentView = root;
+  root.fillColor = XNTheme.windowBase;
+  window.contentView = root;
+  XNBoxView* tint = [[XNBoxView alloc] init];
+  tint.fillColor = XNTheme.windowTint;
+  [root addSubview:tint];
+  XNPinEdges(tint, root, NSEdgeInsetsZero);
+  XNBackdropWashView* wash = [[XNBackdropWashView alloc] init];
+  wash.translatesAutoresizingMaskIntoConstraints = NO;
+  [root addSubview:wash];
+  XNPinEdges(wash, root, NSEdgeInsetsZero);
 
   _glass = [[XNGlassView alloc] init];
   _glass.translatesAutoresizingMaskIntoConstraints = NO;
@@ -371,14 +389,28 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   host.cornerRadius = 16;
   // Light: mostly opaque white, so the secondary text keeps its contrast over a
   // dark backdrop (the glass behind is translucent). Dark: a faint shade.
-  host.fillColor = XNDynamicColor(XNRGBA(255, 255, 255, 0.8), XNRGBA(1, 1, 1, 0.06));
+  host.fillColor = XNDynamicColor(XNRGBA(255, 255, 255, 0.62), XNRGBA(1, 1, 1, 0.06));
   host.borderColor = XNTheme.toolbarSeparator;
   host.borderWidth = 0.5;
   host.clipsContent = YES;
   _host = host;
   _glass.contentView = host;
   XNPinEdges(host, _glass, NSEdgeInsetsZero);
-  XNPinEdges(_glass, root, NSEdgeInsetsMake(kCardInset, kCardInset, kCardInset, kCardInset));
+  // Below the title bar and toolbar (the content view runs under them).
+  NSLayoutGuide* layout = (NSLayoutGuide*)window.contentLayoutGuide;
+  XNActivate(@[
+    [_glass.topAnchor constraintEqualToAnchor:layout.topAnchor constant:kCardInset],
+    [_glass.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:kCardInset],
+    [_glass.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-kCardInset],
+    [_glass.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-kCardInset],
+  ]);
+}
+
+// Title bar + toolbar height: the content view runs under them.
+- (CGFloat)chromeHeight {
+  NSWindow* w = self.window;
+  const CGFloat h = NSHeight(w.frame) - NSHeight(w.contentLayoutRect);
+  return h > 0 ? h : 0;
 }
 
 - (void)buildToolbar {
@@ -788,9 +820,11 @@ static void CollectKeyViews(NSView* view, NSMutableArray<NSView*>* out) {
 // The frame that shows the current pane: top edge and left edge fixed, width
 // fixed; kept inside the screen's visible frame.
 - (NSRect)frameForCurrentPane {
-  CGFloat height = self.currentPane.fittingHeight + 2 * kCardInset;
+  // Full-size content: the frame is the card plus its insets plus the title
+  // bar and toolbar (measured, not derived from the style mask).
+  CGFloat height = self.currentPane.fittingHeight + 2 * kCardInset + [self chromeHeight];
   NSRect cur = self.window.frame;
-  NSRect f = [self.window frameRectForContentRect:NSMakeRect(0, 0, kXNSettingsPaneWidth + 2 * kCardInset, height)];
+  NSRect f = NSMakeRect(0, 0, kXNSettingsPaneWidth + 2 * kCardInset, height);
   f.origin.x = cur.origin.x;
   f.origin.y = NSMaxY(cur) - NSHeight(f);
   NSScreen* screen = self.window.screen;

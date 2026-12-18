@@ -60,6 +60,7 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_helium_settings.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
@@ -532,6 +533,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     // Real browser: neutral symbols instead of coloured placeholder boxes.
     XNTheme.symbolPlaceholders = YES;
     xenon::PrepareProfileState(browser->GetProfile());
+    xenon::EnsureGoogleDefaultSearch(browser->GetProfile());
+    // Helium's settings are browser-wide (and its setup page never shows).
+    xenon::helium_settings::Start();
     [self observePrefs];
     _state = [XNProfileState stateForProfile:browser->GetProfile()];
     [_state.windowModels addObject:self];
@@ -3267,6 +3271,52 @@ static XNDefaultBrowserState MapDefaultState(shell_integration::DefaultWebClient
 - (BOOL)startupBehaviorManaged {
   PrefService* prefs = [self prefs];
   return prefs && SessionStartupPref::TypeIsManaged(prefs);
+}
+
+#pragma mark Browser-wide Helium settings
+
+- (id)browserSettingValue:(XNBrowserSettingKey)key {
+  if (![XNBrowserSettingKeys() containsObject:key]) {
+    return nil;
+  }
+  Profile* profile = _browser ? _browser->GetProfile() : nullptr;
+  base::Value v = xenon::helium_settings::Get(profile, base::SysNSStringToUTF8(key));
+  if (v.is_bool()) {
+    return @(v.GetBool());
+  }
+  if (v.is_int()) {
+    return @(v.GetInt());
+  }
+  if (v.is_string()) {
+    return base::SysUTF8ToNSString(v.GetString());
+  }
+  return nil;
+}
+
+- (void)setBrowserSetting:(XNBrowserSettingKey)key value:(id)value {
+  if (![XNBrowserSettingKeys() containsObject:key] || !value) {
+    return;
+  }
+  base::Value v;
+  id current = [self browserSettingValue:key];
+  if ([value isKindOfClass:NSString.class]) {
+    v = base::Value(base::SysNSStringToUTF8(value));
+  } else if ([value isKindOfClass:NSNumber.class] && [key isEqualToString:XNBrowserSettingCrashReporting]) {
+    v = base::Value([value intValue]);
+  } else if ([value isKindOfClass:NSNumber.class]) {
+    v = base::Value([value boolValue]);
+  } else {
+    return;
+  }
+  if ([current isEqual:value]) {
+    return;
+  }
+  xenon::helium_settings::Set(base::SysNSStringToUTF8(key), std::move(v));
+}
+
+- (BOOL)isBrowserSettingManaged:(XNBrowserSettingKey)key {
+  Profile* profile = _browser ? _browser->GetProfile() : nullptr;
+  return xenon::helium_settings::IsManaged(profile, base::SysNSStringToUTF8(key));
 }
 
 - (NSURL*)dataFolderURL {

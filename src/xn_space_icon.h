@@ -78,6 +78,9 @@ void XNSetMenuItemIcon(NSMenuItem* item, NSString* _Nullable icon, NSString* nam
                               in:(NSArray<XNIconEntry*>*)pool;
 // The entry for a persisted icon string, or nil.
 + (XNIconEntry* _Nullable)entryForIcon:(NSString* _Nullable)icon;
+// Builds the emoji and symbol catalogs on a background queue (once), so the
+// picker opens without the ~0.5 s symbol availability scan on the main thread.
++ (void)prewarm;
 
 // Most recently picked icons first (persisted in user defaults).
 @property(class, nonatomic, readonly) NSArray<NSString*>* recents;

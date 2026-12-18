@@ -363,7 +363,8 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   search.contentTintColor = [XNTheme textWithAlpha:0.5];
   [content addSubview:search];
 
-  _field = [[NSTextField alloc] init];
+  // Single line: a long URL scrolls and fades at the edge, never wraps.
+  _field = [[XNEdgeFadeTextField alloc] init];
   _field.translatesAutoresizingMaskIntoConstraints = NO;
   _field.bordered = NO;
   _field.bezeled = NO;

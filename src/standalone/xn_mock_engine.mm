@@ -1309,6 +1309,44 @@ NSString* Trimmed(NSString* s) {
   return _window.mockStartupBehaviorManaged;
 }
 
+// Browser-wide (shared by every mock engine, as Chromium's local state).
+static NSMutableDictionary<XNBrowserSettingKey, id>* MockBrowserSettings() {
+  static NSMutableDictionary* settings;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    settings = [@{
+      XNBrowserSettingHeliumServices : @YES,
+      XNBrowserSettingExtensionProxy : @YES,
+      XNBrowserSettingBangs : @YES,
+      XNBrowserSettingFilterLists : @YES,
+      XNBrowserSettingServicesInstance : @"",
+      XNBrowserSettingGlobalPrivacyControl : @NO,
+      XNBrowserSettingFingerprintNoise : @YES,
+      XNBrowserSettingHistorySuggestions : @YES,
+      XNBrowserSettingBookmarkSuggestions : @YES,
+      XNBrowserSettingCrashReporting : @(XNCrashReportingModeAsk),
+    } mutableCopy];
+  });
+  return settings;
+}
+
+- (id)browserSettingValue:(XNBrowserSettingKey)key {
+  return MockBrowserSettings()[key];
+}
+
+- (void)setBrowserSetting:(XNBrowserSettingKey)key value:(id)value {
+  if (!MockBrowserSettings()[key] || !value || [MockBrowserSettings()[key] isEqual:value]) {
+    return;
+  }
+  MockBrowserSettings()[key] = value;
+  [NSNotificationCenter.defaultCenter postNotificationName:XNBrowserSettingsDidChangeNotification
+                                                    object:nil];
+}
+
+- (BOOL)isBrowserSettingManaged:(XNBrowserSettingKey)key {
+  return NO;
+}
+
 - (void)openSettingsPage:(NSString*)subpage {
   [_window recordSettingsPage:subpage profile:nil];
 }

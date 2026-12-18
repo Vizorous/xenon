@@ -1,9 +1,9 @@
 // Copyright 2026 The Lithium Authors
 // Use of this source code is governed by a BSD-style license.
 //
-// The panes of Xenon's Settings window, in toolbar order. General, Appearance,
-// Profiles, Links (the Pathfinder editor) and Advanced are real; Shortcuts is
-// a placeholder with its final structure (a later phase fills it).
+// The panes of Xenon's Settings window, in toolbar order: General, Appearance,
+// Profiles, Links (the Pathfinder editor), Shortcuts, Privacy (Helium's
+// settings, browser-wide) and Advanced.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_SETTINGS_PANES_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_XN_SETTINGS_PANES_H_
@@ -39,11 +39,10 @@ NS_ASSUME_NONNULL_BEGIN
 @interface XNAppearancePane : XNSettingsPaneBase
 @property(nonatomic, readonly, nullable) NSPopUpButton* schemePopup;
 @property(nonatomic, readonly) NSArray<NSTextField*>* spaceNameFields;
-// Per Space (same order as the model): pattern style popup, intensity and
-// Shuffle (new seed for the generated pattern).
+// Per Space (same order as the model): pattern style popup and intensity.
+// No Shuffle here (a new random pattern is Customize Space's job).
 @property(nonatomic, readonly) NSArray<NSPopUpButton*>* spaceStylePopups;
 @property(nonatomic, readonly) NSArray<NSSlider*>* spaceIntensitySliders;
-@property(nonatomic, readonly) NSArray<NSButton*>* spaceShuffleButtons;
 @property(nonatomic, readonly, nullable) NSButton* addSpaceButton;
 // Reorder (one per Space row, in order): move the Space up / down the list.
 @property(nonatomic, readonly) NSArray<NSButton*>* spaceMoveUpButtons;
@@ -104,9 +103,9 @@ NSString* XNRemoveProfileText();
 @property(nonatomic, readonly, nullable) XNPathfinderSettingsView* pathfinderView;
 @end
 
-// The shortcut editor (xn_settings_shortcuts.mm): a "Start with the basics"
-// banner with the essentials cheat sheet; a glass card with the search field
-// (record button inside), the Name / Shortcut / Both control and the grouped
+// The shortcut editor (xn_settings_shortcuts.mm): a glass card with the search
+// field and its "Search by Keys" button (record a combination to find its
+// command), the Name / Shortcut / Both control and the grouped
 // list (row: name, priority toggle for combos pages use, key capsule); an
 // explainer card with Reset All Shortcuts and a "…" menu (export, import,
 // restore a category). Bindings live in |shortcutStore| (default: the shared
@@ -124,7 +123,6 @@ NSString* XNRemoveProfileText();
 @property(nonatomic, readonly, nullable) NSTextField* emptyLabel;
 // Inline conflict / refusal / import message (hidden when empty).
 @property(nonatomic, readonly, nullable) NSTextField* warningLabel;
-@property(nonatomic, readonly, nullable) NSButton* essentialsButton;
 // The cheat sheet while it is up, and its rows ("name<TAB>keys").
 @property(nonatomic, readonly, nullable) NSWindow* essentialsSheet;
 @property(nonatomic, readonly) NSArray<NSString*>* essentialsLines;
@@ -161,6 +159,22 @@ NSString* XNRemoveProfileText();
 // Tests: replace the save / open panels (return nil to cancel).
 @property(nonatomic, copy, nullable) NSURL* _Nullable (^exportURLHandler)(void);
 @property(nonatomic, copy, nullable) NSURL* _Nullable (^importURLHandler)(void);
+@end
+
+// Helium's settings, browser-wide (one value for every profile and Space; see
+// XNBrowserSettingKey): Helium services and what they may do, privacy
+// signals, address bar suggestions, crash reports. This is what Helium's
+// onboarding (chrome://setup, never shown in Xenon) and its per-profile
+// settings pages offer. Not the automatic update toggle (a later General
+// setting).
+@interface XNPrivacyPane : XNSettingsPaneBase
+// The switch for a boolean key (nil: not built yet, or not a boolean key).
+- (nullable NSSwitch*)switchForSetting:(XNBrowserSettingKey)key;
+@property(nonatomic, readonly, nullable) NSTextField* servicesInstanceField;
+@property(nonatomic, readonly, nullable) NSPopUpButton* crashReportingPopup;
+// Every control shows the model's value again (also on
+// XNBrowserSettingsDidChangeNotification).
+- (void)refreshValues;
 @end
 
 // Chromium Settings / Privacy buttons, developer options, reset, data folder.

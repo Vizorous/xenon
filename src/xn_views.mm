@@ -1640,3 +1640,257 @@ constexpr double kMinShownProgress = 0.05;
 }
 
 @end
+
+#pragma mark - XNBackdropWashView
+
+@implementation XNBackdropWashView {
+  NSArray<CAGradientLayer*>* _pools;
+}
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.wantsLayer = YES;
+    self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
+    NSMutableArray* pools = [NSMutableArray array];
+    // Top-left (under the sidebar's top), top-right (the strip), bottom-left.
+    const CGPoint centers[3] = {{0.06, 0.96}, {0.82, 1.0}, {0.04, 0.08}};
+    for (int i = 0; i < 3; ++i) {
+      CAGradientLayer* g = [CAGradientLayer layer];
+      g.type = kCAGradientLayerRadial;
+      g.locations = @[ @0, @0.5, @1 ];
+      g.startPoint = centers[i];
+      g.endPoint = CGPointMake(centers[i].x + 0.75, centers[i].y + 0.75);
+      [self.layer addSublayer:g];
+      [pools addObject:g];
+    }
+    _pools = pools;
+    [self applyColors];
+  }
+  return self;
+}
+- (BOOL)isFlipped {
+  return NO;
+}
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+- (void)applyColors {
+  const BOOL dark = XNIsDarkAppearance(self.effectiveAppearance);
+  NSArray<NSColor*>* colors =
+      dark ? @[ XNRGBA(72, 92, 160, 0.42), XNRGBA(122, 74, 128, 0.34),
+                XNRGBA(46, 112, 112, 0.30) ]
+           : @[ XNRGBA(170, 192, 240, 0.55), XNRGBA(232, 186, 216, 0.45),
+                XNRGBA(178, 224, 212, 0.45) ];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  for (NSUInteger i = 0; i < _pools.count; ++i) {
+    NSColor* c = colors[i];
+    _pools[i].colors = @[
+      (id)c.CGColor,
+      (id)[c colorWithAlphaComponent:c.alphaComponent * 0.45].CGColor,
+      (id)[c colorWithAlphaComponent:0].CGColor
+    ];
+  }
+  [CATransaction commit];
+}
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self applyColors];
+}
+- (void)layout {
+  [super layout];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  for (CALayer* l in _pools) {
+    l.frame = self.layer.bounds;
+  }
+  [CATransaction commit];
+}
+@end
+
+#pragma mark - XNEdgeFadeTextField
+
+@implementation XNEdgeFadeTextField {
+  BOOL _fadeLeading;
+  BOOL _fadeTrailing;
+  CAGradientLayer* _fadeMask;
+  __weak NSTextView* _observedEditor;
+  BOOL _updateQueued;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    [self xn_setUpEdgeFade];
+  }
+  return self;
+}
+
+- (void)xn_setUpEdgeFade {
+  _fadeLength = 28;
+  self.wantsLayer = YES;
+  self.usesSingleLineMode = YES;
+  self.maximumNumberOfLines = 1;
+  self.lineBreakMode = NSLineBreakByClipping;
+  self.cell.wraps = NO;
+  self.cell.scrollable = YES;
+}
+
+- (BOOL)fadesLeadingEdge {
+  return _fadeLeading;
+}
+- (BOOL)fadesTrailingEdge {
+  return _fadeTrailing;
+}
+
+- (void)setFadeLength:(CGFloat)fadeLength {
+  _fadeLength = fadeLength;
+  [self updateEdgeFade];
+}
+
+- (void)setStringValue:(NSString*)stringValue {
+  [super setStringValue:stringValue];
+  [self queueEdgeFadeUpdate];
+}
+
+- (void)setFont:(NSFont*)font {
+  [super setFont:font];
+  [self queueEdgeFadeUpdate];
+}
+
+- (void)layout {
+  [super layout];
+  [self updateEdgeFade];
+}
+
+- (void)textDidBeginEditing:(NSNotification*)note {
+  [super textDidBeginEditing:note];
+  [self observeEditor];
+  [self queueEdgeFadeUpdate];
+}
+
+- (void)textDidChange:(NSNotification*)note {
+  [super textDidChange:note];
+  [self observeEditor];
+  [self queueEdgeFadeUpdate];
+}
+
+- (void)textDidEndEditing:(NSNotification*)note {
+  [super textDidEndEditing:note];
+  [self stopObservingEditor];
+  [self queueEdgeFadeUpdate];
+}
+
+- (BOOL)becomeFirstResponder {
+  BOOL ok = [super becomeFirstResponder];
+  [self observeEditor];
+  [self queueEdgeFadeUpdate];
+  return ok;
+}
+
+// The field editor scrolls inside its clip view (caret moves, selection,
+// typing at the end): follow its selection and the clip view's bounds.
+- (void)observeEditor {
+  NSTextView* editor = [self.currentEditor isKindOfClass:NSTextView.class] ? (NSTextView*)self.currentEditor : nil;
+  if (!editor || editor == _observedEditor) {
+    return;
+  }
+  [self stopObservingEditor];
+  _observedEditor = editor;
+  NSNotificationCenter* nc = NSNotificationCenter.defaultCenter;
+  [nc addObserver:self
+         selector:@selector(editorMoved:)
+             name:NSTextViewDidChangeSelectionNotification
+           object:editor];
+  if ([editor.superview isKindOfClass:NSClipView.class]) {
+    editor.superview.postsBoundsChangedNotifications = YES;
+    [nc addObserver:self
+           selector:@selector(editorMoved:)
+               name:NSViewBoundsDidChangeNotification
+             object:editor.superview];
+  }
+}
+
+- (void)stopObservingEditor {
+  NSTextView* editor = _observedEditor;
+  if (!editor) {
+    return;
+  }
+  NSNotificationCenter* nc = NSNotificationCenter.defaultCenter;
+  [nc removeObserver:self name:NSTextViewDidChangeSelectionNotification object:editor];
+  if (editor.superview) {
+    [nc removeObserver:self name:NSViewBoundsDidChangeNotification object:editor.superview];
+  }
+  _observedEditor = nil;
+}
+
+- (void)dealloc {
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)editorMoved:(NSNotification*)note {
+  [self queueEdgeFadeUpdate];
+}
+
+// After the field editor has scrolled to the caret (it does so after the
+// change that triggered us).
+- (void)queueEdgeFadeUpdate {
+  [self updateEdgeFade];
+  if (_updateQueued) {
+    return;
+  }
+  _updateQueued = YES;
+  __weak XNEdgeFadeTextField* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    XNEdgeFadeTextField* s = weakSelf;
+    if (s) {
+      s->_updateQueued = NO;
+      [s updateEdgeFade];
+    }
+  });
+}
+
+- (void)updateEdgeFade {
+  BOOL leading = NO, trailing = NO;
+  const CGFloat width = NSWidth(self.bounds);
+  NSTextView* editor = [self.currentEditor isKindOfClass:NSTextView.class] ? (NSTextView*)self.currentEditor : nil;
+  if (editor && [editor.superview isKindOfClass:NSClipView.class]) {
+    NSRect visible = editor.superview.bounds;
+    [editor.layoutManager ensureLayoutForTextContainer:editor.textContainer];
+    NSRect used = [editor.layoutManager usedRectForTextContainer:editor.textContainer];
+    const CGFloat contentRight = NSMinX(editor.frame) + editor.textContainerInset.width +
+                                 editor.textContainer.lineFragmentPadding + NSMaxX(used);
+    leading = NSMinX(visible) > 0.5;
+    trailing = contentRight - NSMaxX(visible) > 0.5;
+  } else if (self.stringValue.length && width > 0) {
+    NSRect title = [self.cell titleRectForBounds:self.bounds];
+    trailing = self.attributedStringValue.size.width > NSWidth(title) + 0.5;
+  }
+  const CGFloat f = width > 0 ? MIN(_fadeLength, width / 3) / width : 0;
+  if (leading == _fadeLeading && trailing == _fadeTrailing &&
+      (!_fadeMask || CGRectEqualToRect(_fadeMask.frame, self.layer.bounds))) {
+    return;
+  }
+  _fadeLeading = leading;
+  _fadeTrailing = trailing;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  if (!leading && !trailing) {
+    self.layer.mask = nil;
+    _fadeMask = nil;
+  } else {
+    if (!_fadeMask) {
+      _fadeMask = [CAGradientLayer layer];
+      _fadeMask.startPoint = CGPointMake(0, 0.5);
+      _fadeMask.endPoint = CGPointMake(1, 0.5);
+    }
+    id clear = (id)NSColor.clearColor.CGColor;
+    id black = (id)NSColor.blackColor.CGColor;
+    _fadeMask.colors = @[ leading ? clear : black, black, black, trailing ? clear : black ];
+    _fadeMask.locations = @[ @0, @(f), @(1 - f), @1 ];
+    _fadeMask.frame = self.layer.bounds;
+    self.layer.mask = _fadeMask;
+  }
+  [CATransaction commit];
+}
+
+@end
+

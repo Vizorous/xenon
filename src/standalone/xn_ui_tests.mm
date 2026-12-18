@@ -3712,22 +3712,18 @@ void TestProceduralBackgrounds(void) {
     Spin(0.3);
   }
 
-  // Settings > Appearance: style popup, intensity and Shuffle per Space.
+  // Settings > Appearance: style popup and intensity per Space (no Shuffle:
+  // that stays in Customize Space).
   {
     XNAppearancePane* pane = [[XNAppearancePane alloc] init];
     pane.model = model;
     (void)pane.view;
     const NSUInteger idx = [model.spaceList.spaces indexOfObject:space];
     Check(pane.spaceStylePopups.count == model.spaceList.spaces.count &&
-              pane.spaceShuffleButtons.count == model.spaceList.spaces.count &&
               pane.spaceIntensitySliders.count == model.spaceList.spaces.count &&
               [pane.spaceStylePopups[idx].titleOfSelectedItem isEqualToString:@"Waves"] &&
-              pane.spaceShuffleButtons[idx].accessibilityLabel.length,
-          @"Settings Appearance: style popup / intensity / Shuffle per Space");
-    const uint32_t before = space.backgroundSeed;
-    [pane.spaceShuffleButtons[idx] performClick:nil];
-    Check(space.backgroundSeed != before && space.backgroundSeed != 0,
-          @"Settings Shuffle: new seed");
+              ![pane respondsToSelector:NSSelectorFromString(@"spaceShuffleButtons")],
+          @"Settings Appearance: style popup / intensity per Space, no random-pattern Shuffle");
     NSPopUpButton* popup = pane.spaceStylePopups[idx];
     [popup selectItemAtIndex:(NSInteger)[[XNSpacePattern allPatternIDs] indexOfObject:XNPatternBlobs]];
     [popup sendAction:popup.action to:popup.target];
@@ -8755,18 +8751,17 @@ void TestPathfinderStoreAndGate() {
   XNPathfinderStore* s = MakeStore();
   XNPathfinderRule* r1 = [XNPathfinderRule ruleWithPattern:@"*://docs.google.com/*" mode:XNPathfinderMatchModeWildcard targetProfile:@"Profile 2" action:XNPathfinderActionAsk];
   XNPathfinderRule* r2 = [XNPathfinderRule ruleWithPattern:@"corp.example" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAuto];
-  r2.alwaysRoute = YES;
   [s addRule:r1];
   [s addRule:r2];
   Check([s.rules[0].targetProfileName isEqualToString:@"Work"], @"store: target display name stamped");
   NSString* docURL = @"https://docs.google.com/document/d/ABC123/edit";
-  // Gate: a real 200 does nothing.
-  Check([s decisionForNavigation:Nav(docURL, 200, @"My Doc")].kind == XNPathfinderDecisionNone,
-        @"gate: 200 with a document title: no popup, no route");
-  Check([s decisionForNavigation:Nav(docURL, 200, @"My Doc")].reason.length > 0, @"gate: reason given");
-  Check([s decisionForNavigation:Nav(docURL, 200, nil)].kind == XNPathfinderDecisionNone &&
+  // No access gate for rules: a matching rule routes even a good 200 (the
+  // gate is the smart check's only).
+  Check([s decisionForNavigation:Nav(docURL, 200, @"My Doc")].kind == XNPathfinderDecisionAsk,
+        @"rules: a 200 with a document title still routes (Ask rule asks)");
+  Check([s decisionForNavigation:Nav(docURL, 200, nil)].kind == XNPathfinderDecisionAsk &&
             Nav(docURL, 200, nil).awaitingTitle && !Nav(docURL, 200, @"x").awaitingTitle,
-        @"gate: 200 without a title yet waits for it");
+        @"rules: no wait for the title; awaitingTitle still reported for the smart check");
   Check([s decisionForNavigation:Nav(docURL, 401, nil)].kind == XNPathfinderDecisionAsk, @"gate: 401 proceeds");
   Check([s decisionForNavigation:Nav(docURL, 403, nil)].kind == XNPathfinderDecisionAsk, @"gate: 403 proceeds");
   Check([s decisionForNavigation:Nav(docURL, 404, nil)].kind == XNPathfinderDecisionAsk &&
@@ -8777,14 +8772,9 @@ void TestPathfinderStoreAndGate() {
   Check([s decisionForNavigation:redirect].kind == XNPathfinderDecisionAsk, @"gate: sign-in redirect (final host) proceeds");
   Check([s decisionForNavigation:Nav(docURL, 200, @"You need access")].kind == XNPathfinderDecisionAsk,
         @"gate: 200 with an access-error title proceeds");
-  // Override switch.
-  Check([s decisionForNavigation:Nav(@"https://corp.example/home", 200, @"Home")].kind == XNPathfinderDecisionAuto,
-        @"gate: 'Always route' rule routes a good 200 (Auto)");
-  r2.alwaysRoute = NO;
-  Check([s decisionForNavigation:Nav(@"https://corp.example/home", 200, @"Home")].kind == XNPathfinderDecisionNone &&
+  Check([s decisionForNavigation:Nav(@"https://corp.example/home", 200, @"Home")].kind == XNPathfinderDecisionAuto &&
             [s decisionForNavigation:Nav(@"https://corp.example/home", 403, nil)].kind == XNPathfinderDecisionAuto,
-        @"gate: Auto follows the gate unless Always is on");
-  r2.alwaysRoute = YES;
+        @"rules: an Auto rule always routes automatically (no Always flag, no global switch)");
   // Guards.
   XNPathfinderNavigation* n = Nav(docURL, 403, nil);
   n.privateWindow = YES;
@@ -8809,10 +8799,10 @@ void TestPathfinderStoreAndGate() {
   Check(![s wasRecentlyRouted:docURL] && [s decisionForNavigation:Nav(docURL, 403, nil)].kind == XNPathfinderDecisionAsk,
         @"loop guard expires");
   s.clock = nil;
-  s.autoRoutingEnabled = NO;
-  Check([s decisionForNavigation:Nav(@"https://corp.example/", 403, nil)].kind == XNPathfinderDecisionAsk,
-        @"global auto routing off: Auto rules ask");
-  s.autoRoutingEnabled = YES;
+  Check(![s respondsToSelector:NSSelectorFromString(@"setAutoRoutingEnabled:")] &&
+            ![s respondsToSelector:NSSelectorFromString(@"setCloseOriginalTab:")] &&
+            [XNPathfinderRule new].action == XNPathfinderActionAuto,
+        @"no global auto-routing / close-original settings; a new rule defaults to Auto");
   s.enabled = NO;
   Check([s decisionForNavigation:Nav(docURL, 403, nil)].kind == XNPathfinderDecisionNone, @"master switch off");
   s.enabled = YES;
@@ -8842,15 +8832,13 @@ void TestPathfinderStoreAndGate() {
   // Persistence and migration.
   __block NSDictionary* saved = nil;
   XNPathfinderStore* p = [[XNPathfinderStore alloc] initWithLoader:^NSDictionary*{ return saved; } saver:^(NSDictionary* d) { saved = d; }];
-  r1.alwaysRoute = YES;
   [p addRule:r1];
   p.smartCheckEnabled = YES;
-  p.closeOriginalTab = YES;
   Check([saved[@"version"] integerValue] == kXNPathfinderSchemaVersion && [saved[@"rules"] count] == 1 && [saved[@"smartCheck"] boolValue],
         @"persistence: versioned dictionary saved on every change");
   XNPathfinderStore* q = [[XNPathfinderStore alloc] initWithLoader:^NSDictionary*{ return saved; } saver:nil];
-  Check(q.rules.count == 1 && q.rules[0].alwaysRoute && q.smartCheckEnabled && q.closeOriginalTab && q.enabled && q.autoRoutingEnabled &&
-            [q.rules[0].pattern isEqualToString:r1.pattern],
+  Check(q.rules.count == 1 && q.rules[0].action == XNPathfinderActionAsk && q.smartCheckEnabled && q.enabled &&
+            [q.rules[0].pattern isEqualToString:r1.pattern] && !saved[@"autoRouting"] && !saved[@"closeOriginal"],
         @"persistence: reload restores rules and settings");
   NSMutableDictionary* future = [saved mutableCopy];
   future[@"version"] = @99;
@@ -8858,12 +8846,17 @@ void TestPathfinderStoreAndGate() {
   XNPathfinderStore* f = [[XNPathfinderStore alloc] initWithLoader:^NSDictionary*{ return future; } saver:nil];
   Check([f dictionaryRepresentation][@"newThing"] != nil, @"migration: unknown keys of a newer version survive");
   XNPathfinderStore* empty = [[XNPathfinderStore alloc] initWithLoader:^NSDictionary*{ return @{ @"rules" : @[ @{ @"pattern" : @"x" }, @{ @"nope" : @1 }, @5 ] }; } saver:nil];
-  Check(empty.rules.count == 1 && empty.enabled && empty.autoRoutingEnabled && !empty.smartCheckEnabled && !empty.closeOriginalTab &&
-            empty.rules[0].mode == XNPathfinderMatchModeText && empty.rules[0].action == XNPathfinderActionAsk && !empty.rules[0].alwaysRoute,
-        @"migration: missing keys get defaults, malformed rules are skipped, defaults are off");
+  Check(empty.rules.count == 1 && empty.enabled && !empty.smartCheckEnabled &&
+            empty.rules[0].mode == XNPathfinderMatchModeText && empty.rules[0].action == XNPathfinderActionAuto,
+        @"migration: missing keys get defaults (action Auto), malformed rules are skipped");
+  XNPathfinderStore* retired = [[XNPathfinderStore alloc]
+      initWithLoader:^NSDictionary*{ return @{ @"autoRouting" : @NO, @"closeOriginal" : @NO, @"rules" : @[] }; }
+               saver:nil];
+  Check(![retired dictionaryRepresentation][@"autoRouting"] && ![retired dictionaryRepresentation][@"closeOriginal"],
+        @"migration: the retired auto-routing / close-original keys are dropped");
   XNPathfinderStore* imp = MakeStore();
   NSData* json = [p exportJSON];
-  Check([imp importJSON:json replace:NO] == 1 && imp.rules.count == 1 && imp.rules[0].alwaysRoute &&
+  Check([imp importJSON:json replace:NO] == 1 && imp.rules.count == 1 && imp.rules[0].action == XNPathfinderActionAsk &&
             [imp importJSON:[@"nonsense" dataUsingEncoding:NSUTF8StringEncoding] replace:NO] == -1 && imp.rules.count == 1,
         @"import / export JSON round trip; garbage rejected");
 }
@@ -8960,10 +8953,10 @@ void TestSettingsWindow() {
   [wc.window orderOut:nil];
   wc.animationsEnabled = NO;
   [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
-  Check(wc.window.isVisible && wc.panes.count == (NSUInteger)kXNSettingsSectionCount && kXNSettingsSectionCount == 6 &&
+  Check(wc.window.isVisible && wc.panes.count == (NSUInteger)kXNSettingsSectionCount && kXNSettingsSectionCount == 7 &&
             wc.currentSection == XNSettingsSectionGeneral,
-        @"settings: window shows with six panes");
-  NSArray* expectedTitles = @[ @"General", @"Appearance", @"Profiles", @"Links", @"Shortcuts", @"Advanced" ];
+        @"settings: window shows with seven panes");
+  NSArray* expectedTitles = @[ @"General", @"Appearance", @"Profiles", @"Links", @"Shortcuts", @"Privacy", @"Advanced" ];
   NSMutableArray* titles = [NSMutableArray array];
   for (NSInteger i = 0; i < kXNSettingsSectionCount; ++i) [titles addObject:XNSettingsSectionTitle((XNSettingsSection)i)];
   Check([titles isEqualToArray:expectedTitles], @"settings: section names");
@@ -8971,16 +8964,16 @@ void TestSettingsWindow() {
   for (id<XNSettingsPane> p in wc.panes) [paneTitles addObject:p.title];
   Check([paneTitles isEqualToArray:expectedTitles], @"settings: pane order and titles");
   Check(XNSettingsSectionSpaces == XNSettingsSectionAppearance && XNSettingsSectionPathfinder == XNSettingsSectionLinks &&
-            XNSettingsSectionPrivacy == XNSettingsSectionAdvanced,
-        @"settings: old section ids map to the new panes");
-  // Toolbar: preference style, six selectable items with icon and label.
+            XNSettingsSectionPrivacy == 5 && XNSettingsSectionAdvanced == 6,
+        @"settings: old section ids map to the new panes; Privacy is its own pane");
+  // Toolbar: preference style, seven selectable items with icon and label.
   NSToolbar* tb = wc.window.toolbar;
-  Check(tb && wc.window.toolbarStyle == NSWindowToolbarStylePreference && tb.items.count == 6, @"settings: preference-style toolbar with six items");
-  BOOL itemsOk = tb.items.count == 6;
+  Check(tb && wc.window.toolbarStyle == NSWindowToolbarStylePreference && tb.items.count == 7, @"settings: preference-style toolbar with seven items");
+  BOOL itemsOk = tb.items.count == 7;
   for (NSUInteger i = 0; itemsOk && i < tb.items.count; ++i) {
     NSToolbarItem* it = tb.items[i];
     itemsOk = [it.label isEqualToString:expectedTitles[i]] && it.image != nil && it.target && it.action &&
-              [tb.delegate toolbarSelectableItemIdentifiers:tb].count == 6 && [it.itemIdentifier isEqualToString:wc.panes[i].identifier];
+              [tb.delegate toolbarSelectableItemIdentifiers:tb].count == 7 && [it.itemIdentifier isEqualToString:wc.panes[i].identifier];
   }
   Check(itemsOk, @"settings: toolbar items are labelled, have an SF Symbol and an action");
   Check([tb.selectedItemIdentifier isEqualToString:@"general"] && [wc.window.title isEqualToString:@"General"],
@@ -9115,11 +9108,13 @@ void TestSettingsWindow() {
   pv.smartCheckSwitch.state = NSControlStateValueOn;
   [pv.smartCheckSwitch sendAction:pv.smartCheckSwitch.action to:pv.smartCheckSwitch.target];
   Check(store.smartCheckEnabled, @"rules: smart check switch writes the store");
-  pv.autoRoutingSwitch.state = NSControlStateValueOff;
-  [pv.autoRoutingSwitch sendAction:pv.autoRoutingSwitch.action to:pv.autoRoutingSwitch.target];
-  Check(!store.autoRoutingEnabled, @"rules: global Auto routing switch writes the store");
+  Check(![pv respondsToSelector:NSSelectorFromString(@"autoRoutingSwitch")] &&
+            ![pv respondsToSelector:NSSelectorFromString(@"closeOriginalSwitch")],
+        @"rules: no global Auto routing or close-original switches (always on)");
   [pv.addButton performClick:nil];
-  Check(store.rules.count == 1 && pv.rowViews.count == 1 && pv.emptyLabel.hidden && pv.rowViews[0].invalid, @"rules: Add makes an (invalid, empty) row");
+  Check(store.rules.count == 1 && pv.rowViews.count == 1 && pv.emptyLabel.hidden && pv.rowViews[0].invalid &&
+            store.rules[0].action == XNPathfinderActionAuto,
+        @"rules: Add makes an (invalid, empty) row whose action is Auto");
   XNPathfinderRuleRowView* row = pv.rowViews[0];
   row.patternField.stringValue = @"docs.google.com";
   [row performSelector:@selector(controlTextDidChange:) withObject:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:row.patternField]];
@@ -9137,12 +9132,9 @@ void TestSettingsWindow() {
   [row.targetPopup sendAction:row.targetPopup.action to:row.targetPopup.target];
   [row.actionPopup selectItemAtIndex:1];
   [row.actionPopup sendAction:row.actionPopup.action to:row.actionPopup.target];
-  row.alwaysCheckbox.state = NSControlStateValueOn;
-  [row.alwaysCheckbox sendAction:row.alwaysCheckbox.action to:row.alwaysCheckbox.target];
-  Check([store.rules[0].targetProfileID isEqualToString:@"mock-profile-personal"] && store.rules[0].action == XNPathfinderActionAuto && store.rules[0].alwaysRoute &&
-            !row.alwaysCheckbox.state == NO,
-        @"rules: profile popup, action popup and the Always switch write the rule");
-  Check(!row.alwaysCheckbox.state == NO && [row.alwaysCheckbox.toolTip containsString:@"even if this profile can open it"], @"rules: Always switch is labelled");
+  Check([store.rules[0].targetProfileID isEqualToString:@"mock-profile-personal"] && store.rules[0].action == XNPathfinderActionAuto &&
+            ![row respondsToSelector:NSSelectorFromString(@"alwaysCheckbox")],
+        @"rules: profile popup and action popup write the rule; no per-rule Always box");
   [row.actionPopup selectItemAtIndex:2];
   [row.actionPopup sendAction:row.actionPopup.action to:row.actionPopup.target];
   Check(!row.targetPopup.enabled, @"rules: Ignore disables the profile popup");
@@ -9782,42 +9774,36 @@ void TestPathfinderCoordinator() {
   XNFakeHost* host = [[XNFakeHost alloc] init];
   co.host = host;
   [store addRule:[XNPathfinderRule ruleWithPattern:@"docs.google.com" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAsk]];
-  // Gate on user rules.
+  // No gate on user rules: a matching rule acts on every load (the access
+  // gate is the smart check's only).
   [co handleNavigation:Nav(doc, 200, @"Plan") context:@"tab"];
-  Check(host.shown.count == 0 && host.opened.count == 0 && prober.log.count == 0, @"gate: a real 200 does nothing (no popup, no route, no probe)");
+  Check(host.shown.count == 1 && host.shown[0].kind == XNPathfinderSuggestionKindAsk &&
+            [host.shown[0].target.identifier isEqualToString:@"Profile 2"] && prober.log.count == 0,
+        @"rules: a matching Ask rule asks even for a good 200 (no probe)");
   [co handleNavigation:Nav(doc, 403, nil) context:@"tab"];
-  Check(host.shown.count == 1 && host.shown[0].kind == XNPathfinderSuggestionKindAsk && [host.shown[0].target.identifier isEqualToString:@"Profile 2"], @"gate: 403 shows the Ask popup");
   [co handleNavigation:Nav(doc, 401, nil) context:@"tab"];
   XNPathfinderNavigation* red = Nav(doc, 200, @"Sign in");
   red.finalURL = @"https://accounts.google.com/signin";
   [co handleNavigation:red context:@"tab"];
   [co handleNavigation:Nav(doc, 200, @"You need access") context:@"tab"];
-  Check(host.shown.count == 4, @"gate: 401, sign-in redirect and access-error title all proceed");
+  Check(host.shown.count == 5, @"rules: 403, 401, sign-in redirect and access-error title ask too");
   XNPathfinderSuggestion* ask = host.shown[0];
   ask.onSwitch(ask.target);
-  Check([host.opened.lastObject isEqualToString:[doc stringByAppendingString:@" -> Profile 2"]] && ![host.closeFlags.lastObject boolValue], @"switch: opens the URL in the target, keeps the original tab by default");
+  Check([host.opened.lastObject isEqualToString:[doc stringByAppendingString:@" -> Profile 2"]] && [host.closeFlags.lastObject boolValue],
+        @"switch: opens the URL in the target and always closes the original tab (if opened for the link)");
   Check([store wasRecentlyRouted:doc], @"switch: loop guard armed");
   [co handleNavigation:Nav(doc, 403, nil) context:@"tab"];
-  Check(host.shown.count == 4, @"loop guard: the routed URL does not prompt again");
-  store.closeOriginalTab = YES;
-  store.loopGuardSeconds = 0;
-  host.shown[1].onSwitch(host.shown[1].target);
-  Check([host.closeFlags.lastObject boolValue], @"switch: closes the original tab when the setting is on");
-  store.closeOriginalTab = NO;
-  store.loopGuardSeconds = 30;
-  // Always-route override and Auto.
+  Check(host.shown.count == 5, @"loop guard: the routed URL does not prompt again");
+  // Auto.
   XNPathfinderRule* corp = [XNPathfinderRule ruleWithPattern:@"corp.example" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAuto];
   [store insertRule:corp atIndex:0];
   [co handleNavigation:Nav(@"https://corp.example/a", 200, @"Home") context:@"tab"];
-  NSUInteger openedBefore = host.opened.count;
-  Check(openedBefore == 2, @"auto: a good 200 does not auto-route without the Always switch");
+  Check(host.opened.count == 2 && host.shown.lastObject.kind == XNPathfinderSuggestionKindAuto,
+        @"auto: an Auto rule routes a good 200 without a prompt and shows an undo toast");
   [co handleNavigation:Nav(@"https://corp.example/b", 403, nil) context:@"tab"];
-  Check(host.opened.count == 3 && host.shown.lastObject.kind == XNPathfinderSuggestionKindAuto, @"auto: gate passed, routes without prompt and shows an undo toast");
+  Check(host.opened.count == 3 && host.shown.lastObject.kind == XNPathfinderSuggestionKindAuto, @"auto: routes a 403 too");
   host.shown.lastObject.onUndo();
   Check(host.undone == 1 && [store wasRecentlyRouted:@"https://corp.example/b"], @"auto: Undo closes the opened tab and does not re-route");
-  corp.alwaysRoute = YES;
-  [co handleNavigation:Nav(@"https://corp.example/c", 200, @"Home") context:@"tab"];
-  Check(host.opened.count == 4 && [host.opened.lastObject containsString:@"corp.example/c"], @"always route: Auto routes even a good 200");
   [store removeRuleAtIndex:0];
   // Site rules from the popup.
   host.shown.lastObject.onAlways(TestProfiles()[1]);
@@ -10300,15 +10286,16 @@ void TestShortcutsPane() {
   Check([pane isKindOfClass:XNShortcutsPane.class] && [sw.title isEqualToString:@"Shortcuts"] && pane.shortcutStore == store,
         @"shortcuts pane: shows on the shared store");
   [sw.contentView layoutSubtreeIfNeeded];
-  Check(pane.cards.count == 3 && [pane.cards[0] isKindOfClass:XNGlassView.class] && [pane.cards[1] isKindOfClass:XNGlassView.class] &&
-            [pane.cards[2] isKindOfClass:XNGlassView.class] && pane.cards[1].window == sw &&
-            NSMaxX([pane.cards[2] convertRect:pane.cards[2].bounds toView:nil]) <= NSWidth(sw.contentView.frame) + 1,
-        @"shortcuts pane: banner, list and explainer are glass cards inside the window");
-  Check([pane.essentialsButton.title isEqualToString:@"Learn the Essential Shortcuts"] && pane.searchField &&
-            pane.recordSearchButton.superview == pane.searchField && pane.modeControl.segmentCount == 3 &&
+  Check(pane.cards.count == 2 && [pane.cards[0] isKindOfClass:XNGlassView.class] && [pane.cards[1] isKindOfClass:XNGlassView.class] &&
+            pane.cards[1].window == sw &&
+            NSMaxX([pane.cards[1] convertRect:pane.cards[1].bounds toView:nil]) <= NSWidth(sw.contentView.frame) + 1,
+        @"shortcuts pane: list and explainer are glass cards inside the window (no basics banner)");
+  Check(![pane respondsToSelector:NSSelectorFromString(@"essentialsButton")] && pane.searchField &&
+            pane.recordSearchButton.superview == pane.searchField.superview &&
+            [pane.recordSearchButton.title isEqualToString:@"Search by Keys"] && pane.modeControl.segmentCount == 3 &&
             pane.modeControl.selectedSegment == XNShortcutSearchModeBoth && [pane.resetAllButton.title isEqualToString:@"Reset All Shortcuts"] &&
             pane.moreButton,
-        @"shortcuts pane: banner button, search with record button, Name/Shortcut/Both (Both), Reset All, … menu");
+        @"shortcuts pane: search with a labelled Search by Keys button beside it, Name/Shortcut/Both (Both), Reset All, … menu");
   CGFloat fit = pane.fittingHeight;
   Check(fit > 380 && fit < 760, [NSString stringWithFormat:@"shortcuts pane: fitting height %.0f", fit]);
   Check([pane.shownSections.firstObject.title isEqualToString:@"Tabs"] &&
