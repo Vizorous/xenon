@@ -176,6 +176,18 @@ BOOL CanDrawEmoji(NSString* emoji) {
   return ok;
 }
 
+// Names of the SF Symbols this macOS ships (CoreGlyphs' own index, the one
+// gen_symbol_data.py reads), or nil if it cannot be read. Checking a name here
+// costs a dictionary lookup; asking NSImage for each symbol loaded and cached
+// every glyph: ~0.8 s and ~550 MB of browser memory that was never given back.
+NSDictionary* AvailableSymbolNames() {
+  NSURL* url = [NSURL fileURLWithPath:@"/System/Library/CoreServices/CoreGlyphs.bundle/"
+                                      @"Contents/Resources/name_availability.plist"];
+  NSDictionary* plist = [NSDictionary dictionaryWithContentsOfURL:url];
+  NSDictionary* names = [plist isKindOfClass:NSDictionary.class] ? plist[@"symbols"] : nil;
+  return [names isKindOfClass:NSDictionary.class] && names.count ? names : nil;
+}
+
 NSString* const kRecentsKey = @"XenonRecentIcons";
 constexpr NSUInteger kMaxRecents = 24;
 
@@ -247,9 +259,11 @@ constexpr NSUInteger kMaxRecents = 24;
   dispatch_once(&once, ^{
     NSMutableArray* out = [NSMutableArray arrayWithCapacity:std::size(kSymbolRows)];
     NSArray<NSString*>* cats = [self symbolCategories];
+    NSDictionary* available = AvailableSymbolNames();
     for (const SymbolRow& r : kSymbolRows) {
       NSString* n = S(r.name);
-      if (![NSImage imageWithSystemSymbolName:n accessibilityDescription:nil]) {
+      if (available ? !available[n]
+                    : ![NSImage imageWithSystemSymbolName:n accessibilityDescription:nil]) {
         continue;  // newer than this macOS
       }
       NSString* group = @"";
@@ -353,6 +367,7 @@ constexpr NSUInteger kMaxRecents = 24;
 // Emoji and symbols are indexed apart: an emoji lookup (the picker's Recents
 // on open) must not build the symbol catalog, whose availability check costs
 // ~0.5-0.8 s (one NSImage per SF Symbol) and made the picker slow to open.
+// (Now a name lookup in CoreGlyphs' index, a few ms; the split stays.)
 + (XNIconEntry*)entryForIcon:(NSString*)icon {
   NSString* n = XNNormalizeIcon(icon);
   if (!n) {
