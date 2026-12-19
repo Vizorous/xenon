@@ -128,9 +128,9 @@ typedef NS_ENUM(NSInteger, XNPressStyle) {
 NSColor* _Nullable XNLerpColor(NSColor* _Nullable a, NSColor* _Nullable b,
                                CGFloat t, NSAppearance* appearance);
 
-// Gives a SHOWN NSPopover the command bar's glass + frost: laid over the system
-// popover background (the popover frame's own glass), under the content,
-// rounded like that background. Safe to call again; no effect when the popover is not shown.
+// Gives a SHOWN NSPopover the shared Xenon material, the command bar's plain
+// default glass: laid under the content in place of the system popover glass
+// (hidden), rounded like it. Safe to call again; no effect when the popover is not shown.
 void XNApplyCommandBarMaterialToPopover(NSPopover* popover);
 
 // YES when real Liquid Glass (NSGlassEffectView) is available (macOS 26+).

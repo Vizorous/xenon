@@ -74,20 +74,13 @@ NSButton* NativeButton(NSString* title, BOOL isDefault) {
     self.shadow.shadowBlurRadius = 40;
     self.shadow.shadowOffset = NSMakeSize(0, -16);
 
-    // The command bar's material (glass + frost), built inline as there.
+    // The shared Xenon material: plain default glass (as the command bar).
     _glass = [[XNGlassView alloc] initWithFrame:self.bounds];
     _glass.cornerRadius = 20;
-    _glass.glassStyleClear = NO;
-    _glass.strength = 1;
-    _glass.blur = 1;
     [self addSubview:_glass];
     XNPinEdges(_glass, self, NSEdgeInsetsZero);
 
     XNBoxView* content = [[XNBoxView alloc] initWithFrame:self.bounds];
-    content.cornerRadius = 20;
-    content.fillColor = XNDynamicColor(XNRGBA(250, 250, 252, 0.72), XNRGBA(38, 38, 42, 0.70));
-    content.borderColor = XNDynamicColor(XNRGBA(0, 0, 0, 0.10), XNRGBA(255, 255, 255, 0.14));
-    content.borderWidth = 0.5;
     _glass.contentView = content;
 
     _stack = [NSStackView stackViewWithViews:views];

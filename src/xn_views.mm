@@ -757,29 +757,21 @@ void XNApplyCommandBarMaterialToPopover(NSPopover* popover) {
     }
   } @catch (NSException*) {
   }
-  // The command bar's old material (glass + frost, built inline exactly as in
-  // xn_command_bar.mm), zero-origin, placed under the content, above the
-  // system background.
+  // The shared Xenon material: plain default glass (as the command bar), zero
+  // origin, laid under the content. The system popover glass beneath it is
+  // hidden so the two do not stack.
   const NSRect zero = NSMakeRect(0, 0, NSWidth(frameView.bounds), NSHeight(frameView.bounds));
   XNGlassView* material = [[XNGlassView alloc] initWithFrame:zero];
   material.cornerRadius = radius;
-  material.glassStyleClear = NO;
-  material.strength = 1;
-  material.blur = 1;
   material.identifier = @"xn.popoverMaterial";
   material.passthrough = YES;
   material.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   if (system) {
     [frameView addSubview:material positioned:NSWindowAbove relativeTo:system];
+    system.hidden = YES;
   } else {
     [frameView addSubview:material positioned:NSWindowBelow relativeTo:content];
   }
-  XNBoxView* frost = [[XNBoxView alloc] initWithFrame:zero];
-  frost.cornerRadius = radius;
-  frost.fillColor = XNDynamicColor(XNRGBA(250, 250, 252, 0.72), XNRGBA(38, 38, 42, 0.70));
-  frost.borderColor = XNDynamicColor(XNRGBA(0, 0, 0, 0.10), XNRGBA(255, 255, 255, 0.14));
-  frost.borderWidth = 0.5;
-  material.contentView = frost;
 }
 
 BOOL XNLiquidGlassAvailable(void) {
