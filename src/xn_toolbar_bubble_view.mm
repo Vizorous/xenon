@@ -1396,7 +1396,7 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
               XNTheme.primaryText);
   NSTextField* state = XNLabel(
       secure ? @"Connection is secure" : @"Connection is not secure",
-      [XNTheme fontOfSize:12 weight:NSFontWeightRegular], XNTheme.secondaryText);
+      [XNTheme fontOfSize:12 weight:NSFontWeightRegular], XNSecondaryTextColor());
   NSButton* cookies = XNCreateTextButton(@"Cookies and site data", nil, nil);
   NSButton* settings = XNCreateTextButton(@"Site settings", nil, nil);
   NSStackView* stack = VStack(
@@ -1550,7 +1550,7 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
       [NSString stringWithFormat:@"Can read and change data on %@",
                                  [NSURL URLWithString:_model.store.activeTab.url].host
                                      ?: @"this site"],
-      [XNTheme fontOfSize:11 weight:NSFontWeightRegular], XNTheme.secondaryText);
+      [XNTheme fontOfSize:11 weight:NSFontWeightRegular], XNSecondaryTextColor());
   NSTextField* allowLabel =
       XNLabel(@"Allow on this site",
               [XNTheme fontOfSize:13 weight:NSFontWeightRegular],
@@ -1578,7 +1578,7 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   if (actions.count == 0) {
     [rows addObject:XNLabel(@"No extensions installed",
                             [XNTheme fontOfSize:12 weight:NSFontWeightRegular],
-                            XNTheme.secondaryText)];
+                            XNSecondaryTextColor())];
   }
   __weak XNToolbarBubbleView* weakSelf = self;
   for (XNExtensionAction* action in actions) {
@@ -1612,7 +1612,7 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
     XNSetSize(icon, kExtensionIconSize, kExtensionIconSize);
     NSTextField* name =
         XNLabel(action.name, [XNTheme fontOfSize:13 weight:NSFontWeightRegular],
-                action.disabled ? XNTheme.secondaryText : XNTheme.primaryText);
+                action.disabled ? XNSecondaryTextColor() : XNTheme.primaryText);
     name.lineBreakMode = NSLineBreakByTruncatingTail;
     [name setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                    forOrientation:
@@ -1761,7 +1761,7 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   NSTextField* sub =
       XNLabel(DownloadDetail(item), [XNTheme fontOfSize:11 weight:NSFontWeightRegular],
               item.state == XNDownloadStateInterrupted ? XNTheme.destructive
-                                                       : XNTheme.secondaryText);
+                                                       : XNSecondaryTextColor());
   sub.lineBreakMode = NSLineBreakByTruncatingTail;
   NSMutableArray* lines = [NSMutableArray arrayWithObjects:title, sub, nil];
   NSProgressIndicator* bar = nil;
@@ -1826,7 +1826,7 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   if (items.count == 0) {
     [rows addObject:XNLabel(@"No downloads yet",
                             [XNTheme fontOfSize:12 weight:NSFontWeightRegular],
-                            XNTheme.secondaryText)];
+                            XNSecondaryTextColor())];
   }
   NSUInteger shown = 0;
   for (XNDownloadItem* item in items) {

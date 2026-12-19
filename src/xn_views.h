@@ -281,6 +281,19 @@ void XNSetSize(NSView* view, CGFloat width, CGFloat height);
 void XNSetToolTipIfChanged(NSView* view, NSString* _Nullable tip);
 void XNSetHiddenIfChanged(NSView* view, BOOL hidden);
 void XNSetConstantIfChanged(NSLayoutConstraint* constraint, CGFloat constant);
+// The small grey text colour of popovers and bubbles: exactly the command
+// bar's "Search or enter address" placeholder colour (text at 38%), dynamic for
+// light / dark.
+NSColor* XNSecondaryTextColor(void);
+
+// Smooth 3-colour diagonal stops: |first| -> |primary| over [0, plateauStart],
+// the primary alone over the middle, |primary| -> |last| over the last
+// [1 - plateauStart, 1]. Each transition is interpolated in OKLab with a
+// smoothstep ease over 10 steps, so there are no visible bands.
+void XNGradientStops(NSColor* primary, NSColor* first, NSColor* last, CGFloat plateauStart,
+                     NSArray<NSColor*>* _Nullable* _Nonnull colors,
+                     NSArray<NSNumber*>* _Nullable* _Nonnull locations);
+
 // A flexible spacer for stack views.
 NSView* XNFlexibleSpacer(void);
 // 1pt wide / tall rule using XNTheme.toolbarSeparator.

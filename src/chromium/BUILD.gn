@@ -96,6 +96,7 @@ source_set("chromium") {
     "//services/network/public/cpp",
     "//services/network/public/mojom",
     "//components/permissions",
+    "//chrome/browser/permissions/system",
     "//components/strings",
     "//components/url_formatter",
     "//chrome/browser/ui/find_bar",

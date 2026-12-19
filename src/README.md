@@ -849,9 +849,18 @@ find pasteboard stay Chromium's. `chromium/xn_chromium_permission_prompt.mm`:
 the top of `CreatePermissionPrompt`) shows `XNPermissionPromptView` under the lock
 (`-showPermissionPrompt:`), or only a chip in the omnibox for quiet requests;
 Allow / Allow this time / Block / X call `Accept` / `AcceptThisTime` / `Deny` /
-`Dismiss`; a tab switch destroys it and Chromium rebuilds it. See `PROMPTS.md`
+`Dismiss`; a tab switch destroys it and Chromium rebuilds it. The page embedded
+permission element (`<usermedia>`, e.g. Meet's "Use camera") gets
+`XenonEmbeddedPermissionPrompt`, Chromium's `EmbeddedPermissionPrompt` flow in
+the same view: one screen per `EmbeddedPermissionPromptFlowModel::Variant` (ask,
+previously allowed / not allowed, administrator, waiting for the macOS prompt,
+macOS has it off with a System Settings button), the same delegate calls, the
+page dimmed by an `XNPermissionScrimView` (a click dismisses), anchored under the
+element; a tab switch ignores the request. Pointer / keyboard lock and the
+geolocation accuracy chooser stay Chromium's. See `PROMPTS.md`
 for every other built-in bar and prompt. Selftests: `--xenon-selftest=find`,
-`=permissions`, `=prompts` (all also run in the default self-test except prompts).
+`=permissions`, `=pepc` (fixture server, fake macOS permissions), `=prompts`
+(all also run in the default self-test except prompts and pepc).
 
 ### Hooks (patches/xenon/xenon-chromium-hooks.patch)
 

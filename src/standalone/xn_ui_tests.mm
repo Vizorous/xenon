@@ -8049,21 +8049,22 @@ void TestCustomizeSpaceColor(void) {
         @"background view shows the 3 points and the pattern");
   Check(bg.colorLayer.sublayers.count == 1 &&
             [bg.colorLayer.sublayers.firstObject isKindOfClass:CAGradientLayer.class] &&
-            ((CAGradientLayer*)bg.colorLayer.sublayers.firstObject).colors.count == 4 &&
+            ((CAGradientLayer*)bg.colorLayer.sublayers.firstObject).colors.count >= 20 &&
             !bg.patternLayer.hidden && bg.patternLayer.opacity > 0,
         @"3-point background: one diagonal gradient layer + visible pattern layer");
   {
-    // A real 45 degree diagonal: top-left (0, 1) -> bottom-right, perpendicular
-    // iso-lines in pixel space whatever the layer's aspect.
+    // The corner-to-corner diagonal of the actual frame: colour 2 at the
+    // top-left (0, 1), colour 3 at the bottom-right (1, 0); OKLab-smoothed
+    // stops, the primary alone over the middle.
     CAGradientLayer* g = (CAGradientLayer*)bg.colorLayer.sublayers.firstObject;
-    CGSize sz = g.bounds.size;
-    CGFloat dx = (g.endPoint.x - g.startPoint.x) * sz.width;
-    CGFloat dy = (g.endPoint.y - g.startPoint.y) * sz.height;
     NSArray* loc = g.locations;
-    Check(sz.width > 10 && fabs(dx + dy) < 0.5 && dx > 0 && g.startPoint.x == 0 &&
-              g.startPoint.y == 1 && loc.count == 4 &&
-              fabs([loc[1] doubleValue] - 0.25) < 1e-6 && fabs([loc[2] doubleValue] - 0.75) < 1e-6,
-          @"background gradient: 45 degrees top-left to bottom-right, 25/50/25 stops");
+    Check(g.bounds.size.width > 10 && g.startPoint.x == 0 && g.startPoint.y == 1 &&
+              g.endPoint.x == 1 && g.endPoint.y == 0 && loc.count == g.colors.count &&
+              loc.count >= 20 && [loc.firstObject doubleValue] == 0 &&
+              fabs([loc.lastObject doubleValue] - 1) < 1e-9 &&
+              fabs([loc[loc.count / 2 - 1] doubleValue] - 0.3) < 1e-6 &&
+              fabs([loc[loc.count / 2] doubleValue] - 0.7) < 1e-6,
+          @"background gradient: corner-to-corner diagonal, smooth feathered stops");
   }
   [model setBackgroundPoints:@[ RGB(0.9, 0.3, 0.4), RGB(0.3, 0.5, 0.95) ]
                    patternID:@"nonsense"

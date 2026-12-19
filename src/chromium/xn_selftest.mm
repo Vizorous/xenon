@@ -73,6 +73,8 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_services.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "chrome/browser/permissions/system/platform_handle.h"
+#include "chrome/browser/permissions/system/system_permission_settings.h"
 #include "chrome/browser/ui/find_bar/find_bar.h"
 #include "chrome/browser/infobars/simple_alert_infobar_creator.h"
 #include "components/infobars/content/content_infobar_manager.h"
@@ -9443,6 +9445,326 @@ void RunPopoverClick() {
   ResetXenon(e);
 }
 
+// ---------------------------------------------------------------------------
+// `--xenon-selftest=pepc`: the page embedded permission element
+// (<usermedia type=camera>, as Meet's "Use camera") gets Xenon's
+// element-anchored prompt, not Chromium's Views bubble, for every screen of
+// Chromium's flow. The macOS side is a fake PlatformHandle: no real camera,
+// no TCC prompt, no System Settings.
+
+class FakeSystemPermissions : public system_permission_settings::PlatformHandle {
+ public:
+  bool can_prompt = false;
+  bool denied = false;
+  int opened_settings = 0;
+  int requests = 0;
+  std::vector<system_permission_settings::SystemPermissionResponseCallback> pending;
+
+  bool CanPrompt(ContentSettingsType) override { return can_prompt; }
+  bool IsDenied(ContentSettingsType) override { return denied; }
+  bool IsAllowed(ContentSettingsType) override { return !denied && !can_prompt; }
+  void IsDeniedFresh(
+      ContentSettingsType,
+      system_permission_settings::SystemPermissionDeniedCallback callback) override {
+    std::move(callback).Run(denied);
+  }
+  void OpenSystemSettings(content::WebContents*, ContentSettingsType) override {
+    ++opened_settings;
+  }
+  void Request(
+      ContentSettingsType,
+      system_permission_settings::SystemPermissionResponseCallback callback) override {
+    ++requests;
+    pending.push_back(std::move(callback));
+  }
+  std::unique_ptr<system_permission_settings::ScopedObservation> Observe(
+      system_permission_settings::SystemPermissionChangedCallback) override {
+    return nullptr;
+  }
+};
+
+void RunPepcScenarios() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: page embedded permission element prompt");
+  if (PageBase().empty()) {
+    Check(false, @"pepc: needs --xenon-selftest-page-base (fixture server)");
+    return;
+  }
+  ResetXenon(e);
+  XNBrowserWindowController* c = e.c;
+  NSWindow* w = c.window;
+  TabStripModel* strip = e.strip;
+  Profile* profile = e.b->GetProfile();
+  HostContentSettingsMap* map = HostContentSettingsMapFactory::GetForProfile(profile);
+  map->ClearSettingsForOneType(ContentSettingsType::MEDIASTREAM_CAMERA);
+  static FakeSystemPermissions fake;
+  system_permission_settings::SetInstanceForTesting(&fake);
+
+  const std::string url = PageBase() + "xn-pepc.html";
+  const GURL origin(url);
+  [e.model addNewTabWithURL:base::SysUTF8ToNSString(url)];
+  WaitFor(^{ return ActiveTitle(strip) == "pepc" && ActiveDoneLoading(strip); }, 10);
+  Check(ActiveTitle(strip) == "pepc", @"pepc: fixture page loaded");
+  content::WebContents* page = strip->GetActiveWebContents();
+  auto title = ^{ return base::SysUTF8ToNSString(ActiveTitle(strip)); };
+  // The element's centre in window coordinates (its rect from the page).
+  RunJS(page, @"rect()", false);
+  WaitFor(^{ return [title() hasPrefix:@"rect:"]; }, 5);
+  NSArray<NSString*>* parts =
+      [[title() substringFromIndex:MIN((NSUInteger)5, title().length)]
+          componentsSeparatedByString:@","];
+  NSRect css = parts.count == 4 ? NSMakeRect(parts[0].doubleValue, parts[1].doubleValue,
+                                             parts[2].doubleValue, parts[3].doubleValue)
+                                : NSZeroRect;
+  Check(NSWidth(css) > 10 && NSHeight(css) > 10,
+        [NSString stringWithFormat:@"pepc: <usermedia> laid out (%@)", title()]);
+  NSView* pageView = page->GetNativeView().GetNativeNSView();
+  auto toWindow = ^NSRect(NSRect r) {
+    NSRect v = NSMakeRect(NSMinX(r), pageView.isFlipped ? NSMinY(r)
+                                                        : NSHeight(pageView.bounds) - NSMaxY(r),
+                          NSWidth(r), NSHeight(r));
+    return [pageView convertRect:v toView:nil];
+  };
+  const NSRect element = toWindow(css);
+  const NSPoint elementCenter = NSMakePoint(NSMidX(element), NSMidY(element));
+
+  auto waitPrompt = ^(bool shown) {
+    return WaitFor(^{ return (c.permissionPromptView != nil) == shown; }, 6);
+  };
+  auto setting = ^ContentSetting(bool* one_time) {
+    content_settings::SettingInfo info;
+    ContentSetting cs = map->GetContentSetting(
+        origin, origin, ContentSettingsType::MEDIASTREAM_CAMERA, &info);
+    if (one_time) {
+      *one_time = info.metadata.session_model() ==
+                  content_settings::mojom::SessionModel::ONE_TIME;
+    }
+    return cs;
+  };
+  auto persisted = ^bool {
+    const base::DictValue& exceptions = profile->GetPrefs()->GetDict(
+        "profile.content_settings.exceptions.media_stream_camera");
+    for (const auto [key, value] : exceptions) {
+      if (key.find("127.0.0.1") != std::string::npos) {
+        return true;
+      }
+    }
+    return false;
+  };
+  __block NSSet<NSWindow*>* before = nil;
+  // Clicks the element (a trusted in-process mouse click, the window is never
+  // activated) and waits for Xenon's prompt; no Views widget may appear.
+  auto clickElement = ^bool(NSString* label) {
+    Spin(0.7);  // The element refuses a second request within 500ms.
+    before = [NSSet setWithArray:NSApp.windows];
+    DirectClick(c, elementCenter);
+    const bool shown = waitPrompt(true);
+    Spin(0.3);
+    bool views_widget = false;
+    for (NSWindow* win in NewWindows(before)) {
+      if ([win.className containsString:@"NativeWidget"]) {
+        views_widget = true;
+      }
+    }
+    Check(shown && !views_widget && c.permissionPromptView.prompt.elementAnchored,
+          [NSString stringWithFormat:@"pepc: %@: clicking the element shows Xenon's "
+                                     @"element-anchored prompt, no Views bubble",
+                                     label]);
+    return shown;
+  };
+  auto choiceTitles = ^NSString* {
+    NSMutableArray* out = [NSMutableArray array];
+    for (NSButton* b in c.permissionPromptView.choiceButtons) {
+      [out addObject:b.title];
+    }
+    return [out componentsJoinedByString:@" | "];
+  };
+  auto pressChoice = ^(NSUInteger i) {
+    NSArray<NSButton*>* buttons = c.permissionPromptView.choiceButtons;
+    if (i < buttons.count) {
+      [buttons[i] performClick:nil];
+    }
+  };
+  auto camState = ^NSString* {
+    RunJS(page, @"cam()", false);
+    WaitFor(^{ return [title() hasPrefix:@"cam:"]; }, 5);
+    NSString* t = title();
+    RunJS(page, @"document.title='pepc'", false);
+    WaitFor(^{ return ActiveTitle(strip) == "pepc"; }, 3);
+    return t;
+  };
+
+  // 1. Ask: "Allow while visiting the site" (Return default) / "Allow this
+  // time", the X. Anchored under the element, the page dimmed behind.
+  if (clickElement(@"ask")) {
+    XNPermissionPromptView* view = c.permissionPromptView;
+    Check(view.choiceButtons.count == 2 &&
+              [view.choiceButtons[0].title isEqualToString:@"Allow while visiting the site"] &&
+              [view.choiceButtons[1].title isEqualToString:@"Allow this time"] &&
+              [view.allowButton.keyEquivalent isEqualToString:@"\r"] &&
+              view.allowButton == view.choiceButtons[0],
+          [NSString stringWithFormat:@"pepc: ask offers %@ (Allow is the Return default)",
+                                     choiceTitles()]);
+    Check([view.titleLabel.stringValue containsString:@"127.0.0.1"] &&
+              view.lineLabels.count == 1 &&
+              [view.lineLabels[0].stringValue.lowercaseString containsString:@"camera"],
+          [NSString stringWithFormat:@"pepc: ask title '%@' line '%@'",
+                                     view.titleLabel.stringValue,
+                                     view.lineLabels.firstObject.stringValue]);
+    const NSRect r = RectInWindow(view);
+    Check((NSMaxY(r) <= NSMinY(element) + 0.5 || NSMinY(r) >= NSMaxY(element) - 0.5) &&
+              NSMinX(r) < NSMaxX(element) && NSMaxX(r) > NSMinX(element) &&
+              fabs(NSMaxY(r) - NSMinY(element)) < 40,
+          [NSString stringWithFormat:@"pepc: prompt %@ anchored under the element %@",
+                                     NSStringFromRect(r), NSStringFromRect(element)]);
+    NSView* hit = [FrameView(w) hitTest:elementCenter];
+    Check([hit isKindOfClass:XNPermissionScrimView.class],
+          [NSString stringWithFormat:@"pepc: a scrim covers the page (hit %@)", hit.className]);
+    Snapshot(w, @"pepc-ask");
+    pressChoice(1);  // Allow this time.
+    bool one_time = false;
+    Check(waitPrompt(false) && setting(&one_time) == CONTENT_SETTING_ALLOW && one_time,
+          [NSString stringWithFormat:@"pepc: 'Allow this time' grants once (one-time %d)",
+                                     one_time]);
+    Check(!persisted(), @"pepc: the one-time grant is not persisted in prefs");
+    Check([camState() isEqualToString:@"cam:granted"], @"pepc: the page sees camera granted");
+    Check(fake.requests == 0 && fake.opened_settings == 0,
+          @"pepc: no macOS prompt / System Settings while macOS allows the camera");
+  }
+
+  // 2. Previously granted: Continue allowing / Stop allowing (= Deny).
+  if (clickElement(@"previously granted")) {
+    XNPermissionPromptView* view = c.permissionPromptView;
+    Check(view.choiceButtons.count == 2 &&
+              [view.choiceButtons[0].title isEqualToString:@"Continue allowing"] &&
+              [view.choiceButtons[1].title isEqualToString:@"Stop allowing"] &&
+              [view.titleLabel.stringValue containsString:@"allowed"],
+          [NSString stringWithFormat:@"pepc: previously granted '%@': %@",
+                                     view.titleLabel.stringValue, choiceTitles()]);
+    pressChoice(0);  // Continue allowing: acknowledge, nothing changes.
+    bool one_time = false;
+    Check(waitPrompt(false) && setting(&one_time) == CONTENT_SETTING_ALLOW && one_time,
+          @"pepc: 'Continue allowing' keeps the grant");
+  }
+  if (clickElement(@"stop allowing")) {
+    pressChoice(1);
+    Check(waitPrompt(false) && setting(nullptr) == CONTENT_SETTING_BLOCK,
+          @"pepc: 'Stop allowing' blocks the camera");
+  }
+
+  // 3. Previously denied: Continue not allowing / Allow this time; the X and
+  // the scrim dismiss and keep the block.
+  if (clickElement(@"previously denied")) {
+    XNPermissionPromptView* view = c.permissionPromptView;
+    Check(view.choiceButtons.count == 2 &&
+              [view.choiceButtons[0].title isEqualToString:@"Continue not allowing"] &&
+              [view.choiceButtons[1].title isEqualToString:@"Allow this time"],
+          [NSString stringWithFormat:@"pepc: previously denied '%@': %@",
+                                     view.titleLabel.stringValue, choiceTitles()]);
+    [view.closeButton performClick:nil];
+    Check(waitPrompt(false) && setting(nullptr) == CONTENT_SETTING_BLOCK,
+          @"pepc: the X dismisses, the block stays");
+  }
+  if (clickElement(@"scrim")) {
+    DirectClick(c, NSMakePoint(NSMinX(RectInWindow(c.webContentsContainer)) + 30,
+                               NSMinY(RectInWindow(c.webContentsContainer)) + 30));
+    Check(waitPrompt(false) && setting(nullptr) == CONTENT_SETTING_BLOCK,
+          @"pepc: a click on the dimmed page dismisses, the block stays");
+  }
+  if (clickElement(@"esc")) {
+    KeyPress(w, @"\e", 53);
+    Check(waitPrompt(false), @"pepc: Esc dismisses");
+  }
+  if (clickElement(@"continue not allowing")) {
+    pressChoice(0);
+    Check(waitPrompt(false) && setting(nullptr) == CONTENT_SETTING_BLOCK,
+          @"pepc: 'Continue not allowing' keeps the block");
+  }
+  if (clickElement(@"denied, allow this time")) {
+    pressChoice(1);
+    bool one_time = false;
+    Check(waitPrompt(false) && setting(&one_time) == CONTENT_SETTING_ALLOW && one_time &&
+              !persisted(),
+          @"pepc: 'Allow this time' after a block grants once, not persisted");
+  }
+
+  // 4. Ask, "Allow while visiting the site": a lasting grant.
+  map->ClearSettingsForOneType(ContentSettingsType::MEDIASTREAM_CAMERA);
+  if (clickElement(@"allow")) {
+    KeyPress(w, @"\r", 36);  // Return: the default.
+    bool one_time = true;
+    Check(waitPrompt(false) && setting(&one_time) == CONTENT_SETTING_ALLOW && !one_time &&
+              persisted(),
+          @"pepc: Return ('Allow while visiting the site') grants durably");
+  }
+
+  // 5. macOS has the camera off for the app: "Camera is off" screen with the
+  // System Settings button; back in the window, the flow moves on.
+  map->ClearSettingsForOneType(ContentSettingsType::MEDIASTREAM_CAMERA);
+  fake.denied = true;
+  if (clickElement(@"os settings")) {
+    XNPermissionPromptView* view = c.permissionPromptView;
+    Check(view.choiceButtons.count == 1 &&
+              [view.choiceButtons[0].title containsString:@"settings"],
+          [NSString stringWithFormat:@"pepc: OS denied '%@': %@", view.titleLabel.stringValue,
+                                     choiceTitles()]);
+    pressChoice(0);
+    Spin(0.3);
+    Check(fake.opened_settings == 1 && c.permissionPromptView == view,
+          @"pepc: the button opens System Settings (fake) and the prompt stays");
+    fake.denied = false;
+    [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidBecomeKeyNotification
+                                                      object:w];
+    Check(WaitFor(^{ return c.permissionPromptView != nil && c.permissionPromptView != view &&
+                            c.permissionPromptView.choiceButtons.count == 2; }, 6),
+          [NSString stringWithFormat:@"pepc: back in the window with macOS allowing, the ask "
+                                     @"screen follows (%@)", choiceTitles()]);
+    [c.permissionPromptView.closeButton performClick:nil];
+    Check(waitPrompt(false) && setting(nullptr) == CONTENT_SETTING_ASK,
+          @"pepc: dismissing the ask screen leaves the camera undecided");
+  }
+
+  // 6. macOS not yet asked: Allow, then the waiting screen (spinner, no
+  // buttons) while the (fake) macOS prompt is up; its answer finishes it.
+  fake.can_prompt = true;
+  if (clickElement(@"os prompt")) {
+    pressChoice(0);
+    Check(WaitFor(^{ return c.permissionPromptView.progressIndicator != nil; }, 6) &&
+              c.permissionPromptView.choiceButtons.count == 0 && fake.requests == 1,
+          [NSString stringWithFormat:@"pepc: after Allow, the 'needs permission' screen "
+                                     @"waits for macOS ('%@', requests %d)",
+                                     c.permissionPromptView.titleLabel.stringValue,
+                                     fake.requests]);
+    Snapshot(w, @"pepc-os-prompt");
+    fake.can_prompt = false;
+    for (auto& callback : fake.pending) {
+      std::move(callback).Run();
+    }
+    fake.pending.clear();
+    Check(waitPrompt(false) && setting(nullptr) == CONTENT_SETTING_ALLOW,
+          @"pepc: macOS answered: the prompt closes, the grant stays");
+  }
+
+  // 7. Switching tabs drops the request (kDestroyPromptAndIgnoreRequest).
+  map->ClearSettingsForOneType(ContentSettingsType::MEDIASTREAM_CAMERA);
+  if (clickElement(@"tab switch")) {
+    XNTab* pepcTab = e.model.store.activeTab;
+    OpenPage(e, @"OtherTab", @"white");
+    Check(waitPrompt(false), @"pepc: switching tabs closes the prompt");
+    [e.model selectTab:pepcTab];
+    Spin(0.8);
+    Check(c.permissionPromptView == nil && setting(nullptr) == CONTENT_SETTING_ASK,
+          @"pepc: coming back, the request is gone (ignored), nothing decided");
+  }
+
+  system_permission_settings::SetInstanceForTesting(nullptr);
+  map->ClearSettingsForOneType(ContentSettingsType::MEDIASTREAM_CAMERA);
+  ResetXenon(e);
+}
+
 void RunScenario() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
   [NSFileManager.defaultManager createDirectoryAtPath:g_out_dir
@@ -9467,6 +9789,8 @@ void RunScenario() {
     RunFindBarScenarios();
   } else if (g_scenario == "permissions") {
     RunPermissionScenarios();
+  } else if (g_scenario == "pepc") {
+    RunPepcScenarios();
   } else if (g_scenario == "prompts") {
     RunPromptsScenarios();
   } else if (g_scenario == "settings") {
@@ -12760,7 +13084,7 @@ void MaybeStartSelfTest() {
       out == "favorites" || out == "windows" || out == "app" ||
       out == "fullscreen" || out == "ubo" || out == "archive" ||
       out == "loading" || out == "appearance" || out == "bench" ||
-      out == "find" || out == "permissions" || out == "prompts" ||
+      out == "find" || out == "permissions" || out == "pepc" || out == "prompts" ||
       out == "settings" || out == "shortcuts" || out == "tab-switcher" || out == "media" || out == "crosswindow" ||
       out == "customize" || out == "cmdbar-look" || out == "onscreen" || out == "empty" ||
       out == "delspace" || out == "pathfinder" || out == "profiles" || out == "spaces-1" ||

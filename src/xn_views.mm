@@ -728,6 +728,69 @@ static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4
 
 #pragma mark - XNSelectableBoxView
 
+// OKLab (Bjorn Ottosson) mixing for smooth gradients.
+static void XNToOKLab(NSColor* c, double lab[4]) {
+  NSColor* x = [c colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: c;
+  auto dec = [](double v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); };
+  double r = dec(x.redComponent), g = dec(x.greenComponent), b = dec(x.blueComponent);
+  double l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  double m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  double s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  lab[0] = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+  lab[1] = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+  lab[2] = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+  lab[3] = x.alphaComponent;
+}
+
+static NSColor* XNFromOKLab(const double lab[4]) {
+  double l_ = lab[0] + 0.3963377774 * lab[1] + 0.2158037573 * lab[2];
+  double m_ = lab[0] - 0.1055613458 * lab[1] - 0.0638541728 * lab[2];
+  double s_ = lab[0] - 0.0894841775 * lab[1] - 1.2914855480 * lab[2];
+  double l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+  double rgb[3] = {4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+                   -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+                   -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s};
+  double out[3];
+  for (int i = 0; i < 3; ++i) {
+    double v = std::min(1.0, std::max(0.0, rgb[i]));
+    out[i] = v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055;
+  }
+  return [NSColor colorWithSRGBRed:out[0] green:out[1] blue:out[2] alpha:lab[3]];
+}
+
+void XNGradientStops(NSColor* primary, NSColor* first, NSColor* last, CGFloat plateauStart,
+                     NSArray<NSColor*>** colors, NSArray<NSNumber*>** locations) {
+  constexpr int kSteps = 10;
+  double a[4], p[4], z[4];
+  XNToOKLab(first, a);
+  XNToOKLab(primary, p);
+  XNToOKLab(last, z);
+  NSMutableArray<NSColor*>* cs = [NSMutableArray array];
+  NSMutableArray<NSNumber*>* ls = [NSMutableArray array];
+  for (int side = 0; side < 2; ++side) {
+    const double* from = side ? p : a;
+    const double* to = side ? z : p;
+    for (int i = 0; i <= kSteps; ++i) {
+      double u = (double)i / kSteps;
+      double t = u * u * (3 - 2 * u);  // Smoothstep: no visible bands.
+      double lab[4];
+      for (int k = 0; k < 4; ++k) {
+        lab[k] = from[k] + (to[k] - from[k]) * t;
+      }
+      [cs addObject:XNFromOKLab(lab)];
+      double span = plateauStart;
+      double loc = side ? (1 - plateauStart) + span * u : span * u;
+      [ls addObject:@(loc)];
+    }
+  }
+  *colors = cs;
+  *locations = ls;
+}
+
+NSColor* XNSecondaryTextColor(void) {
+  return [XNTheme textWithAlpha:0.38];  // As the command bar's placeholder.
+}
+
 void XNApplyCommandBarMaterialToPopover(NSPopover* popover) {
   NSView* content = popover.contentViewController.view;
   NSView* frameView = content.superview;  // NSPopoverFrame.

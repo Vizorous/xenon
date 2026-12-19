@@ -147,7 +147,7 @@ NSButton* NativeButton(NSString* title, BOOL isDefault) {
   NSTextField* subtitle =
       XNLabel(@"Xenon will remember this password.",
               [XNTheme fontOfSize:12 weight:NSFontWeightRegular],
-              XNTheme.secondaryText);
+              XNSecondaryTextColor());
   XNTextFieldView* user = XNCreateTextfield(@"Username", NO);
   user.stringValue = username;
   XNTextFieldView* pass = XNCreateTextfield(@"Password", YES);
@@ -2088,29 +2088,37 @@ constexpr NSInteger kSchemeCount = 5;
   }
 }
 
-// A true 45 degree diagonal, top-left to bottom-right on screen (this view is
-// flipped, so +y is down; the points are in pixels, so the angle is exact on
-// any rectangle): colour 2, the primary, colour 3, in equal bands (thirds; with
-// two colours the secondary sits at both ends).
+// The same diagonal as the Space background, scaled to the chip: colour 2 at
+// the top-left corner, the primary over the middle, colour 3 at the
+// bottom-right corner, OKLab-smoothed. Like the background's unit-square
+// gradient, the iso-lines run parallel to the other diagonal, so the
+// direction is perpendicular to it (this view is flipped: +y is down).
 static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   if (cs.count == 1) {
     [cs[0] setFill];
     [shape fill];
     return;
   }
-  NSColor* primary = cs[0];
-  NSColor* first = cs.count > 1 ? cs[1] : primary;
+  NSColor* first = cs.count > 1 ? cs[1] : cs[0];
   NSColor* last = cs.count > 2 ? cs[2] : first;
-  NSGradient* g = [[NSGradient alloc]
-      initWithColors:@[ first, primary, last ]
-         atLocations:(const CGFloat[]){1.0 / 6, 0.5, 5.0 / 6}
-          colorSpace:NSColorSpace.sRGBColorSpace];
-  CGFloat half = (NSWidth(r) + NSHeight(r)) / 4;
-  NSPoint c = NSMakePoint(NSMidX(r), NSMidY(r));
+  NSArray<NSColor*>* colors;
+  NSArray<NSNumber*>* locations;
+  // Chips show roughly equal bands: a narrow primary plateau, wide feathering.
+  XNGradientStops(cs[0], first, last, 0.4, &colors, &locations);
+  CGFloat loc[64];
+  for (NSUInteger i = 0; i < locations.count && i < 64; ++i) {
+    loc[i] = locations[i].doubleValue;
+  }
+  NSGradient* g = [[NSGradient alloc] initWithColors:colors
+                                         atLocations:loc
+                                          colorSpace:NSColorSpace.sRGBColorSpace];
+  CGFloat w = NSWidth(r), h = NSHeight(r);
+  CGFloat k = 2 * w * h / (w * w + h * h);
+  NSPoint tl = NSMakePoint(NSMinX(r), NSMinY(r));
   [NSGraphicsContext saveGraphicsState];
   [shape addClip];
-  [g drawFromPoint:NSMakePoint(c.x - half, c.y - half)
-           toPoint:NSMakePoint(c.x + half, c.y + half)
+  [g drawFromPoint:tl
+           toPoint:NSMakePoint(tl.x + k * h, tl.y + k * w)
            options:NSGradientDrawsBeforeStartingLocation | NSGradientDrawsAfterEndingLocation];
   [NSGraphicsContext restoreGraphicsState];
 }
@@ -2390,7 +2398,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
 
   NSTextField* patternLabel = XNLabel(
       @"Pattern", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
-      XNTheme.secondaryText);
+      XNSecondaryTextColor());
   patternLabel.frame = NSMakeRect(kPanelPad, y, contentWidth, 16);
   [self addSubview:patternLabel];
   y += 22;
@@ -2425,7 +2433,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
 
   NSTextField* intensityLabel = XNLabel(
       @"Intensity", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
-      XNTheme.secondaryText);
+      XNSecondaryTextColor());
   intensityLabel.frame = NSMakeRect(kPanelPad, y + 2, 64, 16);
   [self addSubview:intensityLabel];
   _slider = XNCreateSlider(space.patternOpacity);
@@ -2438,7 +2446,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
 
   NSTextField* glassLabel = XNLabel(
       @"Glass", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
-      XNTheme.secondaryText);
+      XNSecondaryTextColor());
   glassLabel.frame = NSMakeRect(kPanelPad, y + 2, 64, 16);
   [self addSubview:glassLabel];
   _glassSlider = XNCreateSlider(space.glassLevel);
@@ -2451,7 +2459,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
 
   NSTextField* blurLabel = XNLabel(
       @"Blur", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
-      XNTheme.secondaryText);
+      XNSecondaryTextColor());
   blurLabel.frame = NSMakeRect(kPanelPad, y + 2, 64, 16);
   [self addSubview:blurLabel];
   _blurSlider = XNCreateSlider(space.panelBlur);
@@ -2692,7 +2700,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
       @"Each maps 1:1 to a views::CreateX() factory → NSView on macOS 26 "
       @"(Liquid Glass bezels).",
       [XNTheme fontOfSize:12 weight:NSFontWeightRegular],
-      XNTheme.secondaryText);
+      XNSecondaryTextColor());
 
   NSStackView* buttons = Row(@[
     XNCreatePrimaryButton(@"Continue", nil, nil),

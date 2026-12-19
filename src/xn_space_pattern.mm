@@ -11,6 +11,7 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_space_generator.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
 // A CATransition is always stored under this key, whatever key it is added with.
 NSString* const kXNSpaceCrossfadeKey = kCATransition;
@@ -1001,24 +1002,38 @@ static void AnimateLayerValue(CALayer* layer, NSString* keyPath, id to,
   [self setColorLayersForPoints:_points duration:duration];
 }
 
-// Stops of the diagonal: colour 2 (top-left), the primary, colour 3 (bottom-right).
-// With two points colour 2 is both ends.
+// Stops of the diagonal: colour 2 (top-left), the primary, colour 3
+// (bottom-right); with two points colour 2 is both ends. OKLab-smoothed, the
+// primary dominant over the middle with the boundaries feathered wide.
 static NSArray* DiagonalStops(NSArray<NSColor*>* c) {
   NSColor* first = c.count > 1 ? c[1] : c[0];
   NSColor* last = c.count > 2 ? c[2] : first;
-  return @[ (id)first.CGColor, (id)c[0].CGColor, (id)c[0].CGColor, (id)last.CGColor ];
+  NSArray<NSColor*>* colors;
+  NSArray<NSNumber*>* locations;
+  XNGradientStops(c[0], first, last, 0.3, &colors, &locations);
+  NSMutableArray* cg = [NSMutableArray array];
+  for (NSColor* x in colors) {
+    [cg addObject:(id)x.CGColor];
+  }
+  return cg;
 }
 
-// A CAGradientLayer measures its unit-square gradient before stretching it to
-// the layer, so a plain (0,1)->(1,0) is only 45 degrees on a square. This
-// runs the gradient from the top-left corner (t = 0) along a true 45 degree
-// (down-right) direction to the bottom-right corner (t = 1): layer coordinates
-// are y-up here, so the top-left is (0, 1).
-static void ConfigureDiagonal(CAGradientLayer* g, CGSize size) {
-  CGFloat w = MAX(size.width, 1), h = MAX(size.height, 1);
-  CGFloat k = (w + h) / (w * w + h * h);
+static NSArray* DiagonalLocations() {
+  NSArray<NSColor*>* colors;
+  NSArray<NSNumber*>* locations;
+  XNGradientStops(NSColor.blackColor, NSColor.blackColor, NSColor.blackColor, 0.3, &colors,
+                  &locations);
+  return locations;
+}
+
+// The corner-to-corner diagonal of the actual frame (about 29.4 degrees on a
+// 16:9 view): a CAGradientLayer's unit-square gradient runs top-left to
+// bottom-right and is stretched to the layer, so the colour at the top-left
+// corner is colour 2 and at the bottom-right colour 3, whatever the aspect.
+// Layer coordinates are y-up here, so the top-left is (0, 1).
+static void ConfigureDiagonal(CAGradientLayer* g, CGSize) {
   g.startPoint = CGPointMake(0, 1);
-  g.endPoint = CGPointMake(k * w, 1 - k * h);
+  g.endPoint = CGPointMake(1, 0);
 }
 
 // Colour layers for |points| (same structure as built): animated over
@@ -1059,7 +1074,7 @@ static void ConfigureDiagonal(CAGradientLayer* g, CGSize size) {
     CAGradientLayer* g = [CAGradientLayer layer];
     g.frame = b;
     g.colors = DiagonalStops(c);
-    g.locations = @[ @0, @0.25, @0.75, @1 ];
+    g.locations = DiagonalLocations();
     ConfigureDiagonal(g, b.size);
     [_colorLayer addSublayer:g];
   }

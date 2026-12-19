@@ -488,6 +488,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNPermissionPromptView* _permissionBubble;
   NSLayoutConstraint* _permissionTop;
   NSLayoutConstraint* _permissionLeading;
+  XNPermissionScrimView* _permissionScrim;  // element-anchored prompts only
   XNCommandBar* _commandBar;
   XNPathfinderPopupView* _pfPopup;
   XNTabSwitcher* _tabSwitcher;
@@ -3164,6 +3165,28 @@ static NSRect ScreenRectOf(NSView* view) {
       [[XNPermissionPromptView alloc] initWithPrompt:_permissionPrompt];
   NSView* root = _root;
   [root addSubview:_permissionBubble positioned:NSWindowAbove relativeTo:_sidebar];
+  if (_permissionPrompt.elementAnchored && _webClip.superview) {
+    // As Chromium's content scrim: the page is dimmed and takes no input
+    // while the element's prompt is up; a click on it dismisses the prompt.
+    _permissionScrim = [[XNPermissionScrimView alloc] init];
+    _permissionScrim.translatesAutoresizingMaskIntoConstraints = NO;
+    _permissionScrim.wantsLayer = YES;
+    _permissionScrim.layer.cornerRadius = _webClip.cornerRadius;
+    _permissionScrim.layer.maskedCorners = _webClip.layer.maskedCorners;
+    XNPermissionPrompt* prompt = _permissionPrompt;
+    _permissionScrim.onClick = ^{
+      if (prompt.onScrimClick) {
+        prompt.onScrimClick();
+      }
+    };
+    [root addSubview:_permissionScrim positioned:NSWindowBelow relativeTo:_permissionBubble];
+    XNActivate(@[
+      [_permissionScrim.topAnchor constraintEqualToAnchor:_webClip.topAnchor],
+      [_permissionScrim.bottomAnchor constraintEqualToAnchor:_webClip.bottomAnchor],
+      [_permissionScrim.leadingAnchor constraintEqualToAnchor:_webClip.leadingAnchor],
+      [_permissionScrim.trailingAnchor constraintEqualToAnchor:_webClip.trailingAnchor],
+    ]);
+  }
   _permissionTop = [_permissionBubble.topAnchor constraintEqualToAnchor:root.topAnchor
                                                                constant:48];
   _permissionLeading =
@@ -3177,7 +3200,7 @@ static NSRect ScreenRectOf(NSView* view) {
     context.duration = 0.15;
     self->_permissionBubble.animator.alphaValue = 1;
   }];
-  [self.window makeFirstResponder:_permissionBubble.allowButton];
+  [self.window makeFirstResponder:_permissionBubble.allowButton ?: (NSView*)_permissionBubble];
 }
 
 - (void)closePermissionBubble {
@@ -3192,6 +3215,8 @@ static NSRect ScreenRectOf(NSView* view) {
   }
   [_permissionBubble removeFromSuperview];
   _permissionBubble = nil;
+  [_permissionScrim removeFromSuperview];
+  _permissionScrim = nil;
   _permissionTop = nil;
   _permissionLeading = nil;
 }
@@ -3220,6 +3245,41 @@ static NSRect ScreenRectOf(NSView* view) {
                             ? NSWidth(_permissionBubble.frame)
                             : 320;
   left = MAX(8, MIN(left, NSWidth(root.bounds) - width - 8));
+  NSRect element = _permissionPrompt.anchorRectInScreen
+                       ? _permissionPrompt.anchorRectInScreen()
+                       : NSZeroRect;
+  if (!NSIsEmptyRect(element) && self.window) {
+    // Element-anchored (Chromium's kNearElement placement): centred under
+    // the element, else above it, inside the page; clamped to it otherwise.
+    const NSSize size = NSWidth(_permissionBubble.frame) > 0 ? _permissionBubble.frame.size
+                                                            : _permissionBubble.fittingSize;
+    const CGFloat gap = 8;
+    NSRect e = [root convertRect:[self.window convertRectFromScreen:element] fromView:nil];
+    NSRect page = _webClip.superview ? [root convertRect:_webClip.bounds fromView:_webClip]
+                                     : root.bounds;
+    // Top-down coordinates (constraints run from the root's top).
+    auto topOf = [&](NSRect r) {
+      return root.isFlipped ? NSMinY(r) : NSHeight(root.bounds) - NSMaxY(r);
+    };
+    auto bottomOf = [&](NSRect r) {
+      return root.isFlipped ? NSMaxY(r) : NSHeight(root.bounds) - NSMinY(r);
+    };
+    const CGFloat pageTop = topOf(page), pageBottom = bottomOf(page);
+    CGFloat x = NSMidX(e) - size.width / 2;
+    if (x < NSMinX(page) + gap) {
+      x = NSMinX(e);
+    } else if (x + size.width > NSMaxX(page) - gap) {
+      x = NSMaxX(e) - size.width;
+    }
+    x = MAX(NSMinX(page) + gap, MIN(x, NSMaxX(page) - size.width - gap));
+    CGFloat y = bottomOf(e) + gap;
+    if (y + size.height > pageBottom - gap) {
+      const CGFloat above = topOf(e) - gap - size.height;
+      y = above >= pageTop + gap ? above : MAX(pageTop + gap, pageBottom - gap - size.height);
+    }
+    left = MAX(8, x);
+    top = MAX(pageTop, y);
+  }
   XNSetConstantIfChanged(_permissionLeading, left);
   XNSetConstantIfChanged(_permissionTop, top);
 }

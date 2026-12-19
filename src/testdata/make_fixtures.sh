@@ -67,6 +67,15 @@ page('fav.html', '<link rel=icon href="data:image/svg+xml,%3Csvg xmlns=%27http:/
 page('xn-popup.html', '<!doctype html><title>XNPopup</title><body style="background:#fff">popup</body>')
 page('xn-red.html', '<!doctype html><title>xn-red.html</title><body style="margin:0;height:100vh;background:#dc2828"></body>')
 page('xn-blue.html', '<!doctype html><title>xn-blue.html</title><body style="margin:0;height:100vh;background:#2850dc"></body>')
+# Phase pepc: the page embedded permission element, as Meet's "Use camera"
+# (<usermedia type=camera>: needs --enable-blink-features=UserMediaElementLegacy).
+page('xn-pepc.html', '<!doctype html><title>pepc</title><body style="margin:0;background:#fff">'
+     '<div style="position:absolute;left:240px;top:200px"><usermedia id=p type="camera"></usermedia></div>'
+     '<script>const p=document.getElementById("p");'
+     'function rect(){const r=p.getBoundingClientRect();'
+     'document.title="rect:"+[r.left,r.top,r.width,r.height].map(Math.round).join(",")}'
+     'function cam(){navigator.permissions.query({name:"camera"}).then(s=>{document.title="cam:"+s.state})}'
+     '</script></body>')
 page('xn-app.html', '<!doctype html><title>XNPopup</title><body style="background:#fff">app</body>')
 for n in ('quokka', 'narwhal', 'pangolin', 'wombat'):
     page('ac-%s.html' % n, '<!doctype html><title>ac-%s</title><body>%s</body>' % (n, n))
