@@ -518,8 +518,13 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   id<XNBrowserModelProtocol> _model;
   XNBoxView* _pill;
   XNIconButton* _security;
+  // One label: host (medium, primary) + path (regular, dim) as attributed
+  // runs, so text layout spaces them and the path truncates first.
   NSTextField* _host;
-  NSTextField* _path;
+  NSString* _urlHost;
+  NSString* _urlRest;
+  BOOL _urlPlaceholder;
+  NSColor* _caretColor;
   NSTextField* _editor;
   XNToggleSymbolButton* _pin;
   NSString* _urlBeforeEditing;
@@ -564,16 +569,10 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 
     _host = XNLabel(@"", [XNTheme fontOfSize:13 weight:NSFontWeightMedium],
                     XNTheme.primaryText);
-    _path = XNLabel(@"", [XNTheme fontOfSize:13 weight:NSFontWeightRegular],
-                    [XNTheme textWithAlpha:0.5]);
     [_host setContentCompressionResistancePriority:NSLayoutPriorityDefaultHigh
                                     forOrientation:
                                         NSLayoutConstraintOrientationHorizontal];
-    [_path setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
-                                    forOrientation:
-                                        NSLayoutConstraintOrientationHorizontal];
     [_pill addSubview:_host];
-    [_pill addSubview:_path];
 
     _editor = [[NSTextField alloc] init];
     _editor.translatesAutoresizingMaskIntoConstraints = NO;
@@ -639,13 +638,9 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
       [_chip.heightAnchor constraintEqualToConstant:20],
       _hostAfterSecurity,
       [_host.centerYAnchor constraintEqualToAnchor:_pill.centerYAnchor],
-      // Host and path read as one URL ("mail.google.com/mail/u/0/"): no
-      // gap between them (-4 cancels the two labels' 2 pt text insets),
-      // on one baseline; the host is emphasised, the path dimmer.
-      [_path.leadingAnchor constraintEqualToAnchor:_host.trailingAnchor
-                                          constant:-4],
-      [_path.firstBaselineAnchor constraintEqualToAnchor:_host.firstBaselineAnchor],
-      [_path.trailingAnchor
+      // Host and path are one attributed label ("mail.google.com/mail/u/0/"),
+      // so there is no gap or overlap between them.
+      [_host.trailingAnchor
           constraintLessThanOrEqualToAnchor:_pin.leadingAnchor
                                    constant:-6],
       [_editor.leadingAnchor constraintEqualToAnchor:_host.leadingAnchor],
@@ -677,6 +672,9 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 - (void)viewDidChangeEffectiveAppearance {
   [super viewDidChangeEffectiveAppearance];
   [self applyChipColors];
+  if (_urlHost) {
+    [self applyUrlText];
+  }
 }
 
 - (void)applyChipColors {
@@ -744,6 +742,45 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   [self reload];
 }
 
+// Rebuilds the label's attributed string only when text or style changed.
+- (void)setUrlHost:(NSString*)host rest:(NSString*)rest placeholder:(BOOL)ph {
+  _urlHost = [host copy];
+  _urlRest = [rest copy];
+  _urlPlaceholder = ph;
+  [self applyUrlText];
+}
+
+- (void)applyUrlText {
+  NSMutableParagraphStyle* para = [[NSMutableParagraphStyle alloc] init];
+  para.lineBreakMode = NSLineBreakByTruncatingTail;
+  NSDictionary* hostAttrs = @{
+    NSFontAttributeName : [XNTheme fontOfSize:13
+                                       weight:_urlPlaceholder
+                                                  ? NSFontWeightRegular
+                                                  : NSFontWeightMedium],
+    NSForegroundColorAttributeName : _urlPlaceholder
+        ? [XNTheme textWithAlpha:0.45]
+        : XNTheme.primaryText,
+    NSParagraphStyleAttributeName : para,
+  };
+  NSMutableAttributedString* text = [[NSMutableAttributedString alloc]
+      initWithString:_urlHost ?: @""
+          attributes:hostAttrs];
+  if (_urlRest.length) {
+    [text appendAttributedString:[[NSAttributedString alloc]
+                                     initWithString:_urlRest
+                                         attributes:@{
+      NSFontAttributeName : [XNTheme fontOfSize:13
+                                         weight:NSFontWeightRegular],
+      NSForegroundColorAttributeName : [XNTheme textWithAlpha:0.5],
+      NSParagraphStyleAttributeName : para,
+    }]];
+  }
+  if (![_host.attributedStringValue isEqualToAttributedString:text]) {
+    _host.attributedStringValue = text;
+  }
+}
+
 - (void)reload {
   XNTab* tab = _model.store.activeTab;
   BOOL ntp = !tab || tab.isNewTabPage;
@@ -766,23 +803,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   }
   // Reloads come with every model change: touch a field only when it differs.
   NSString* hostText = ntp ? @"Search or enter address" : host;
-  if (![_host.stringValue isEqualToString:hostText]) {
-    _host.stringValue = hostText;
-  }
-  NSFont* hostFont = [XNTheme fontOfSize:13
-                                  weight:ntp ? NSFontWeightRegular
-                                             : NSFontWeightMedium];
-  if (![_host.font isEqual:hostFont]) {
-    _host.font = hostFont;
-  }
-  NSColor* hostColor =
-      ntp ? [XNTheme textWithAlpha:0.45] : XNTheme.primaryText;
-  if (![_host.textColor isEqual:hostColor]) {
-    _host.textColor = hostColor;
-  }
-  if (![_path.stringValue isEqualToString:rest]) {
-    _path.stringValue = rest;
-  }
+  [self setUrlHost:hostText rest:rest placeholder:ntp];
 
   XNSecurityState security = ntp ? XNSecurityStateNone : tab.securityState;
   switch (security) {
@@ -855,10 +876,24 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   _editor.stringValue = _urlBeforeEditing;
   _editor.hidden = NO;
   _host.hidden = YES;
-  _path.hidden = YES;
   [self setSecuritySymbol:@"magnifyingglass" tint:[XNTheme textWithAlpha:0.6]];
   [self.window makeFirstResponder:_editor];
   [self selectEditorText];
+  [self applyCaretColor];
+}
+
+- (void)setCaretColor:(NSColor*)color {
+  _caretColor = color;
+  if (_editing) {
+    [self applyCaretColor];
+  }
+}
+
+- (void)applyCaretColor {
+  if ([_editor.currentEditor isKindOfClass:NSTextView.class]) {
+    ((NSTextView*)_editor.currentEditor).insertionPointColor =
+        _caretColor ?: NSColor.textInsertionPointColor;
+  }
 }
 
 // -selectText: resigns and re-acquires the field editor, which posts
@@ -875,9 +910,11 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     return;
   }
   _editing = NO;
+  if ([_editor.currentEditor isKindOfClass:NSTextView.class]) {
+    ((NSTextView*)_editor.currentEditor).insertionPointColor = NSColor.textInsertionPointColor;
+  }
   _editor.hidden = YES;
   _host.hidden = NO;
-  _path.hidden = NO;
   if (self.window.firstResponder == _editor.currentEditor) {
     [self.window makeFirstResponder:nil];
   }

@@ -291,7 +291,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   NSView* _panel;
   CALayer* _shadowLayer;
   XNGlassView* _glass;
-  NSTextField* _field;
+  XNEdgeFadeTextField* _field;
   XNGlassView* _micGlass;
   XNIconButton* _mic;
   NSMutableArray<XNCommandBarRow*>* _rows;
@@ -1030,6 +1030,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   _dim.layer.opacity = 0;
   [self.window makeFirstResponder:_field];
   [_field selectText:nil];
+  [_field applyCaretColor];
   [self animateToScale:1 alpha:1 duration:kAppearDuration completion:nil];
 }
 

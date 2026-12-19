@@ -7354,6 +7354,85 @@ void DirectClick(XNBrowserWindowController* c, NSPoint p) {
   Spin(0.1);
 }
 
+// Command bar with a URL selected: the field editor's view / layer tree is
+// logged, the caret colour checked; holds while /tmp/xenon-hold exists so a
+// capture from outside (screencapture in the caller's shell) can be taken.
+void CommandBarLook(Env& e) {
+  XNBrowserWindowController* c = e.c;
+  NSWindow* w = c.window;
+  id<XNBrowserModelProtocol> model = e.model;
+  chrome::ExecuteCommand(e.b, IDC_FOCUS_LOCATION);
+  Spin(0.6);
+  XNCommandBar* bar = c.commandBar;
+  Check(bar != nil, @"command bar opens");
+  bar.queryText = @"https://meet.google.com/home";
+  [w makeFirstResponder:bar.field];
+  [bar.field selectText:nil];
+  [bar.field applyCaretColor];
+  Spin(0.6);
+  NSTextView* fe = (NSTextView*)bar.field.currentEditor;
+  __block void (^dump)(NSView*, int) = nil;
+  dump = ^(NSView* v, int depth) {
+    CALayer* l = v.layer;
+    Note([NSString stringWithFormat:@"cmdbar tree %*s%@ frame=%@ layer=%@ border=%.1f bg=%d mask=%d sub=%lu",
+                                    depth * 2, "", v.className, NSStringFromRect(v.frame),
+                                    l.className, l.borderWidth, l.backgroundColor != nil,
+                                    l.mask != nil, (unsigned long)l.sublayers.count]);
+    for (NSView* sv in v.subviews) {
+      dump(sv, depth + 1);
+    }
+  };
+  dump(bar.field, 0);
+  for (CALayer* sl in fe.layer.sublayers) {
+    Note([NSString stringWithFormat:@"cmdbar editor sublayer %@ frame=%@ bg=%@ hidden=%d",
+                                    sl.className, NSStringFromRect(sl.frame),
+                                    sl.backgroundColor, (int)sl.hidden]);
+  }
+  for (CALayer* sl in bar.field.layer.sublayers) {
+    Note([NSString stringWithFormat:@"cmdbar field sublayer %@ frame=%@ bg=%@ hidden=%d",
+                                    sl.className, NSStringFromRect(sl.frame),
+                                    sl.backgroundColor, (int)sl.hidden]);
+  }
+  NSColor* spaceColor = XNCleanBackgroundPoints(model.store.space.backgroundPoints).firstObject;
+  Check(spaceColor && [fe.insertionPointColor isEqual:spaceColor],
+        @"command bar caret takes the Space's colour");
+  Note([NSString stringWithFormat:@"cmdbar editor=%@ insertionPointColor=%@ superview=%@",
+                                  fe.className, fe.insertionPointColor, fe.superview.className]);
+  // Hold for an external window capture while /tmp/xenon-hold exists.
+  [fe setSelectedRange:NSMakeRange(fe.string.length, 0)];
+  for (int i = 0; i < 300 && [NSFileManager.defaultManager fileExistsAtPath:@"/tmp/xenon-hold"]; ++i) {
+    Spin(0.2);
+  }
+  [c dismissCommandBar];
+  Spin(0.4);
+}
+
+void RunCommandBarLook() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: cmdbar-look");
+  ResetXenon(e);
+  NSScreen* test = BuiltInScreen();
+  if (!test) {
+    Check(false, @"cmdbar-look: pass --xenon-selftest-screen=<display name>");
+    return;
+  }
+  NSRect vis = test.visibleFrame;
+  [e.c.window setFrame:NSMakeRect(vis.origin.x + 80, vis.origin.y + 40, 1180, 780) display:YES];
+  [e.c.window orderBack:nil];
+  Spin(1.0);
+  XNSpace* space = e.model.store.space;
+  [e.model setBackgroundPoints:@[
+    [NSColor colorWithSRGBRed:0.95 green:0.35 blue:0.45 alpha:1],
+    [NSColor colorWithSRGBRed:0.25 green:0.45 blue:0.95 alpha:1]
+  ] patternID:XNPatternTopography patternOpacity:0.6 forSpace:space];
+  Spin(0.5);
+  CommandBarLook(e);
+  ResetXenon(e);
+}
+
 void RunOnscreen() {
   Env e;
   if (!MakeEnv(&e)) {
@@ -7667,6 +7746,7 @@ void RunOnscreen() {
                                                      inbetween]);
     Check(!flash, @"crossfade: no frame outside the two backgrounds (no flash)");
   }
+  CommandBarLook(e);
   ResetXenon(e);
 }
 
@@ -9170,6 +9250,8 @@ void RunScenario() {
     RunLoading();
   } else if (g_scenario == "customize") {
     RunCustomize();
+  } else if (g_scenario == "cmdbar-look") {
+    RunCommandBarLook();
   } else if (g_scenario == "onscreen") {
     RunOnscreen();
   } else if (g_scenario == "appearance") {
@@ -12442,7 +12524,7 @@ void MaybeStartSelfTest() {
       out == "loading" || out == "appearance" || out == "bench" ||
       out == "find" || out == "permissions" || out == "prompts" ||
       out == "settings" || out == "shortcuts" || out == "tab-switcher" || out == "media" || out == "crosswindow" ||
-      out == "customize" || out == "onscreen" || out == "empty" ||
+      out == "customize" || out == "cmdbar-look" || out == "onscreen" || out == "empty" ||
       out == "delspace" || out == "pathfinder" || out == "profiles" || out == "spaces-1" ||
       out == "spaces-2" || out == "spaces-migrate" || out == "spaces-migrate-2" ||
       out == "shared" || out == "shared-close" || out == "shared-fs" ||

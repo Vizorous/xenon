@@ -1715,6 +1715,7 @@ constexpr double kMinShownProgress = 0.05;
   CAGradientLayer* _fadeMask;
   __weak NSTextView* _observedEditor;
   BOOL _updateQueued;
+  NSColor* _caretColor;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -1741,6 +1742,33 @@ constexpr double kMinShownProgress = 0.05;
   return _fadeTrailing;
 }
 
+- (NSColor*)caretColor {
+  return _caretColor;
+}
+
+- (void)setCaretColor:(NSColor*)color {
+  if (_caretColor == color || [_caretColor isEqual:color]) {
+    return;
+  }
+  _caretColor = color;
+  [self applyCaretColor];
+}
+
+// The field editor is shared by every field of the window: colour it while
+// this field edits, put the system colour back when it stops.
+- (void)applyCaretColor {
+  NSTextView* editor = [self.currentEditor isKindOfClass:NSTextView.class]
+                           ? (NSTextView*)self.currentEditor
+                           : nil;
+  if (!editor) {
+    return;
+  }
+  NSColor* want = _caretColor ?: NSColor.textInsertionPointColor;
+  if (![editor.insertionPointColor isEqual:want]) {
+    editor.insertionPointColor = want;
+  }
+}
+
 - (void)setFadeLength:(CGFloat)fadeLength {
   _fadeLength = fadeLength;
   [self updateEdgeFade];
@@ -1763,6 +1791,7 @@ constexpr double kMinShownProgress = 0.05;
 
 - (void)textDidBeginEditing:(NSNotification*)note {
   [super textDidBeginEditing:note];
+  [self applyCaretColor];
   [self observeEditor];
   [self queueEdgeFadeUpdate];
 }
@@ -1774,6 +1803,10 @@ constexpr double kMinShownProgress = 0.05;
 }
 
 - (void)textDidEndEditing:(NSNotification*)note {
+  // Back to the system colour for the next field using the shared editor.
+  if ([self.currentEditor isKindOfClass:NSTextView.class]) {
+    ((NSTextView*)self.currentEditor).insertionPointColor = NSColor.textInsertionPointColor;
+  }
   [super textDidEndEditing:note];
   [self stopObservingEditor];
   [self queueEdgeFadeUpdate];
@@ -1781,6 +1814,7 @@ constexpr double kMinShownProgress = 0.05;
 
 - (BOOL)becomeFirstResponder {
   BOOL ok = [super becomeFirstResponder];
+  [self applyCaretColor];
   [self observeEditor];
   [self queueEdgeFadeUpdate];
   return ok;
@@ -1848,7 +1882,34 @@ constexpr double kMinShownProgress = 0.05;
   });
 }
 
+// The field editor's text layer is taller than the field (26.5 pt in a 21 pt
+// field) and its clip view reaches 3 pt past the field on every side; the
+// layer's bottom edge showed as a 1 px grey line under the text, exactly as
+// wide as the text. Clip the editor to the field's own bounds.
+- (void)trimEditorOverhang {
+  NSTextView* editor = [self.currentEditor isKindOfClass:NSTextView.class] ? (NSTextView*)self.currentEditor : nil;
+  NSView* clip = editor.superview;
+  if (!editor || ![clip isKindOfClass:NSClipView.class]) {
+    return;
+  }
+  clip.wantsLayer = YES;
+  NSRect rect = [clip convertRect:self.bounds fromView:self];
+  CALayer* mask = clip.layer.mask;
+  if (!mask) {
+    mask = [CALayer layer];
+    mask.backgroundColor = NSColor.blackColor.CGColor;
+  }
+  if (!NSEqualRects(mask.frame, rect) || clip.layer.mask != mask) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    mask.frame = rect;
+    clip.layer.mask = mask;
+    [CATransaction commit];
+  }
+}
+
 - (void)updateEdgeFade {
+  [self trimEditorOverhang];
   BOOL leading = NO, trailing = NO;
   const CGFloat width = NSWidth(self.bounds);
   NSTextView* editor = [self.currentEditor isKindOfClass:NSTextView.class] ? (NSTextView*)self.currentEditor : nil;

@@ -185,6 +185,10 @@ BOOL XNLiquidGlassAvailable(void);
 @property(nonatomic, readonly) BOOL fadesLeadingEdge;
 @property(nonatomic, readonly) BOOL fadesTrailingEdge;
 - (void)updateEdgeFade;
+// Insertion point colour while editing (nil: the system's). Applied to the
+// shared field editor on focus and restored when editing ends.
+@property(nonatomic, strong, nullable) NSColor* caretColor;
+- (void)applyCaretColor;
 @end
 
 // Circular 32pt borderless icon button with a hover fill. Mirrors the round

@@ -1315,6 +1315,15 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _loadingBar.barColor = (space && !self.privateWindow)
       ? XNCleanBackgroundPoints(space.backgroundPoints).firstObject
       : nil;
+  [self updateCaretColors];
+}
+
+// Text cursors (command bar, inline URL editor) take the Space's colour, like
+// the loading bar; nil (no colour / private window): the system's.
+- (void)updateCaretColors {
+  NSColor* color = _loadingBar.barColor;
+  _toolbar.omnibox.caretColor = color;
+  _commandBar.field.caretColor = color;
 }
 
 // Shows the current space's background behind the sidebar and the chrome;
@@ -2061,8 +2070,10 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   if (_commandBar) {
     _commandBar.mode = mode;
     _commandBar.queryText = text;
+    [self updateCaretColors];
     [self.window makeFirstResponder:_commandBar.field];
     [_commandBar.field selectText:nil];
+    [_commandBar.field applyCaretColor];
     return;
   }
   NSView* root = _root;
@@ -2090,6 +2101,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
     }
   };
   _commandBar = bar;
+  [self updateCaretColors];
   [bar layoutSubtreeIfNeeded];
   // Centred on the browsing area (toolbar strip + page).
   bar.contentRect = [root

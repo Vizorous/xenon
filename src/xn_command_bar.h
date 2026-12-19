@@ -13,6 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @protocol XNBrowserModelProtocol;
 @class XNTab;
+@class XNEdgeFadeTextField;
 
 typedef NS_ENUM(NSInteger, XNCommandBarMode) {
   XNCommandBarModeNewTab,      // Enter opens a new tab (Cmd+T).
@@ -125,7 +126,7 @@ extern const NSInteger kXNCommandBarRowCount;  // 6
 
 // Test hooks.
 @property(nonatomic, readonly) NSView* panel;
-@property(nonatomic, readonly) NSTextField* field;
+@property(nonatomic, readonly) XNEdgeFadeTextField* field;
 @property(nonatomic, readonly) NSArray<NSView*>* rowViews;
 // The model's autocomplete session while the bar is up (nil for the mock and
 // after dismissal).

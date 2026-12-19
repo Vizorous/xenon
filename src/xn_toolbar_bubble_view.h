@@ -57,6 +57,8 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 @property(nonatomic) id<XNBrowserModelProtocol> model;
 - (void)reload;
 - (void)beginEditing;
+// Insertion point colour of the inline URL editor (nil: the system's).
+@property(nonatomic, strong, nullable) NSColor* caretColor;
 // When set, clicking the URL pill calls this instead of editing inline.
 @property(nonatomic, copy, nullable) void (^onOpenRequest)(void);
 // Called by the security button when the model has no real page info.
