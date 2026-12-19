@@ -29,7 +29,7 @@ DRIVER="$REPO/build/fullmode/xn_driver"
 THRESHOLDS="$FM/thresholds.env"
 APP="$SRC/out/Default/Xenon.app"
 DRY=""; ONLY=""; LIST=""
-DISPLAY_NAME="Testing Display"
+DISPLAY_NAME="${XN_TEST_SCREEN:-Testing Display}"  # the driver also accepts "<name> (N)" unless XN_TEST_SCREEN is set
 PORT=8797; CDP_PORT=9333
 while [ $# -gt 0 ]; do
   case "$1" in

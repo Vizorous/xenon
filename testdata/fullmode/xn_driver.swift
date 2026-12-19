@@ -105,13 +105,29 @@ func allDisplays() -> [DisplayInfo] {
   return out
 }
 
+// "Testing Display" also matches "Testing Display (N)" (macOS renames duplicates). With
+// XN_TEST_SCREEN set the name must match exactly. Several matches: the largest area wins.
+func displayNameMatches(_ n: String, _ want: String) -> Bool {
+  if n == want { return true }
+  if ProcessInfo.processInfo.environment["XN_TEST_SCREEN"] != nil { return false }
+  guard n.hasPrefix(want + " ("), n.hasSuffix(")") else { return false }
+  let digits = n.dropFirst(want.count + 2).dropLast()
+  return !digits.isEmpty && digits.allSatisfy { $0.isASCII && $0.isNumber }
+}
+
+var loggedDisplayChoice = false
 func testDisplay() -> DisplayInfo {
-  let matches = allDisplays().filter { $0.name == opt.displayName }
-  if matches.count != 1 {
-    die(3, matches.isEmpty ? "display \"\(opt.displayName)\" not found"
-                           : "display name \"\(opt.displayName)\" is ambiguous")
+  // NSScreen.screens lists online displays only.
+  let matches = allDisplays().filter { displayNameMatches($0.name, opt.displayName) }
+  if matches.isEmpty { die(3, "display \"\(opt.displayName)\" not found") }
+  let best = matches.max { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }!
+  if !loggedDisplayChoice {
+    loggedDisplayChoice = true
+    FileHandle.standardError.write(
+      "xn_driver: display \"\(best.name)\" (id \(best.id)) chosen from \(matches.count) match(es)\n"
+        .data(using: .utf8)!)
   }
-  return matches[0]
+  return best
 }
 
 // A point is accepted only strictly inside the display (1 pt margin), never
