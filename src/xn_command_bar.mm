@@ -348,12 +348,27 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     _shadowLayer = [CALayer layer];
     [_panel.layer addSublayer:_shadowLayer];
 
+    // Same material as the find bar (xn_find_bar_view.mm): Regular glass,
+    // fully, over a within-window backdrop blur, under a frosted fill and a
+    // hairline rim, so it stays legible over any page.
     _glass = [[XNGlassView alloc] initWithFrame:_panel.bounds];
     _glass.cornerRadius = kPanelRadius;
+    _glass.glassStyleClear = NO;
+    _glass.strength = 1;
+    _glass.blur = 1;
     _glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [_panel addSubview:_glass];
-    XNFlippedView* content = [[XNFlippedView alloc] init];
-    _glass.contentView = content;
+    XNBoxView* frost = [[XNBoxView alloc] initWithFrame:_panel.bounds];
+    frost.cornerRadius = kPanelRadius;
+    frost.fillColor = XNDynamicColor(XNRGBA(250, 250, 252, 0.72),
+                                     XNRGBA(38, 38, 42, 0.70));
+    frost.borderColor = XNDynamicColor(XNRGBA(0, 0, 0, 0.10),
+                                       XNRGBA(255, 255, 255, 0.14));
+    frost.borderWidth = 0.5;
+    _glass.contentView = frost;
+    XNFlippedView* content = [[XNFlippedView alloc] initWithFrame:frost.bounds];
+    content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [frost addSubview:content];
     [self buildContent:content];
     _userText = @"";
   }

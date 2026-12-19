@@ -83,6 +83,9 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 @class XNGlassView;
 
 @interface XNToolbarBubbleView : NSView
+// The view an NSPopover shows for |view| (20pt padding, sized at |width|);
+// the gallery frames the popover tiles with it.
++ (NSView*)popoverHostForContent:(NSView*)view width:(CGFloat)width;
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model;
 // |contentsOnly|: the strip's controls without the glass, taking no clicks:
 // the window controller lays one over the real strip's controls to cross-fade

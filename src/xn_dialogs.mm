@@ -31,6 +31,17 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
   return s;
 }
 
+// Flat native macOS push button (rounded bezel), as in the toolbar popovers.
+NSButton* NativeButton(NSString* title, BOOL isDefault) {
+  NSButton* b = [NSButton buttonWithTitle:title target:nil action:nil];
+  b.translatesAutoresizingMaskIntoConstraints = NO;
+  b.bezelStyle = NSBezelStyleRounded;
+  b.controlSize = NSControlSizeLarge;
+  b.font = [XNTheme fontOfSize:13 weight:NSFontWeightMedium];
+  b.keyEquivalent = isDefault ? @"\r" : @"\e";
+  return b;
+}
+
 }  // namespace
 
 #pragma mark - XNDialogBubbleView
@@ -142,11 +153,9 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
               [XNTheme fontOfSize:11 weight:NSFontWeightRegular],
               XNTheme.destructive);
   NSButton* remember = XNCreateCheckbox(@"Remember my choice", YES, nil, nil);
-  NSButton* cancel = XNCreateSecondaryButton(@"Cancel", nil, nil);
-  NSButton* save = XNCreatePrimaryButton(@"Save", nil, nil);
-  save.keyEquivalent = @"\r";
-  cancel.keyEquivalent = @"\e";
-  NSStackView* buttons = Row(@[ XNFlexibleSpacer(), cancel, save ], 8);
+  NSButton* cancel = NativeButton(@"Cancel", NO);
+  NSButton* save = NativeButton(@"Save", YES);
+  NSStackView* buttons = Row(@[ XNFlexibleSpacer(), cancel, save ], 10);
 
   if ((self = [super initWithArrangedViews:@[
          title, subtitle, user, pass, error, remember, buttons
@@ -161,9 +170,20 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
     cancel.action = @selector(cancel:);
     save.target = self;
     save.action = @selector(save:);
-    [buttons.widthAnchor constraintEqualToAnchor:self.stack.widthAnchor
-                                        constant:-40]
-        .active = YES;
+    // One grid: every row spans the content width (stack width - 2 * 20),
+    // so fields, checkbox and buttons share both edges.
+    for (NSView* v in @[ user, pass, buttons ]) {
+      [v.widthAnchor constraintEqualToAnchor:self.stack.widthAnchor
+                                    constant:-40]
+          .active = YES;
+    }
+    [cancel.widthAnchor constraintEqualToAnchor:save.widthAnchor].active = YES;
+    [save.widthAnchor constraintEqualToConstant:96].active = YES;
+    [self.stack setCustomSpacing:4 afterView:title];
+    [self.stack setCustomSpacing:18 afterView:subtitle];
+    [self.stack setCustomSpacing:10 afterView:user];
+    [self.stack setCustomSpacing:12 afterView:pass];
+    [self.stack setCustomSpacing:18 afterView:remember];
     [self validate];
   }
   return self;

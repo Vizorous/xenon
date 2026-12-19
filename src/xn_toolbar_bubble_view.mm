@@ -948,12 +948,26 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 
 #pragma mark - Popover content
 
-// Hosts a plain view in a popover: 16pt margins, sized to fit at |width|.
+// Hosts a plain view in a popover: 20pt margins (as XNDialogBubbleView), sized to fit at |width|.
 // The view can be swapped while shown (live lists).
 @interface XNPopoverContent : NSViewController
 - (instancetype)initWithView:(NSView*)view width:(CGFloat)width;
 - (void)replaceView:(NSView*)view;
 @end
+
+static const CGFloat kPopoverPad = 20;
+static const CGFloat kPopoverRowHeight = 36;
+
+// A flat native macOS button (rounded bezel), full width of its column.
+static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
+  NSButton* b = [NSButton buttonWithTitle:title target:target action:action];
+  b.translatesAutoresizingMaskIntoConstraints = NO;
+  b.bezelStyle = NSBezelStyleRounded;
+  b.controlSize = NSControlSizeLarge;
+  b.font = [XNTheme fontOfSize:13 weight:NSFontWeightMedium];
+  b.accessibilityLabel = title;
+  return b;
+}
 
 @implementation XNPopoverContent {
   NSView* _content;
@@ -983,11 +997,12 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   _content.translatesAutoresizingMaskIntoConstraints = NO;
   XNActivate(@[
     [_content.leadingAnchor constraintEqualToAnchor:root.leadingAnchor
-                                           constant:16],
-    [_content.topAnchor constraintEqualToAnchor:root.topAnchor constant:16],
-    [_content.widthAnchor constraintEqualToConstant:_width - 32],
+                                           constant:kPopoverPad],
+    [_content.topAnchor constraintEqualToAnchor:root.topAnchor
+                                       constant:kPopoverPad],
+    [_content.widthAnchor constraintEqualToConstant:_width - 2 * kPopoverPad],
   ]);
-  CGFloat height = std::ceil(_content.fittingSize.height) + 32;
+  CGFloat height = std::ceil(_content.fittingSize.height) + 2 * kPopoverPad;
   NSSize size = NSMakeSize(_width, height);
   [root setFrameSize:size];
   self.preferredContentSize = size;
@@ -1322,6 +1337,14 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   }
 }
 
++ (NSView*)popoverHostForContent:(NSView*)view width:(CGFloat)width {
+  XNPopoverContent* c = [[XNPopoverContent alloc] initWithView:view width:width];
+  NSView* host = c.view;
+  objc_setAssociatedObject(host, "xn.popoverContent", c,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  return host;
+}
+
 - (void)showPopoverWithView:(NSView*)view
                       width:(CGFloat)width
                  relativeTo:(NSView*)anchor
@@ -1548,7 +1571,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 
 - (NSView*)extensionsMenuView {
   NSTextField* header =
-      XNLabel(@"Extensions", [XNTheme fontOfSize:13 weight:NSFontWeightSemibold],
+      XNLabel(@"Extensions", [XNTheme fontOfSize:15 weight:NSFontWeightSemibold],
               XNTheme.primaryText);
   NSMutableArray<NSView*>* rows = [NSMutableArray arrayWithObject:header];
   NSArray<XNExtensionAction*>* actions = _model.store.extensionActions;
@@ -1559,10 +1582,14 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   }
   __weak XNToolbarBubbleView* weakSelf = self;
   for (XNExtensionAction* action in actions) {
-    XNBoxView* row = [[XNBoxView alloc] init];
+    XNSelectableBoxView* row = [[XNSelectableBoxView alloc] init];
     row.translatesAutoresizingMaskIntoConstraints = NO;
-    row.cornerRadius = 6;
-    row.hoverFillColor = XNTheme.iconHoverFill;
+    row.cornerRadius = 10;
+    row.pressEffect = YES;
+    row.pressStyle = XNPressStyleShrink;
+    row.glassOnPress = YES;
+    row.glassStyleClear = YES;
+    row.hoverFillColor = XNTheme.tabHoverFill;
     row.identifier = action.identifier;
     NSString* identifier = action.identifier;
     row.onClick = ^(NSEvent* event) {
@@ -1592,30 +1619,37 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
                                        NSLayoutConstraintOrientationHorizontal];
     XNIconButton* pin =
         [XNIconButton buttonWithSymbol:action.pinned ? @"pin.fill" : @"pin"
-                             pointSize:11
+                             pointSize:12
                                  alpha:0.6
                                 target:self
                                 action:@selector(extensionPinClicked:)];
-    pin.diameter = 24;
+    pin.diameter = 26;
     pin.identifier = action.identifier;
     pin.toolTip = action.pinned ? @"Unpin from toolbar" : @"Pin to toolbar";
     if (action.pinned) {
       pin.enabledTint = XNTheme.primaryText;
     }
-    NSStackView* line = HStack(@[ icon, name, XNFlexibleSpacer(), pin ], 8);
-    line.edgeInsets = NSEdgeInsetsMake(0, 6, 0, 2);
+    // Visible when pinned or while the row is hovered.
+    BOOL pinned = action.pinned;
+    pin.alphaValue = pinned ? 1 : 0;
+    __weak XNIconButton* weakPin = pin;
+    row.onHoverChanged = ^(BOOL hovered) {
+      weakPin.animator.alphaValue = (pinned || hovered) ? 1 : 0;
+    };
+    NSStackView* line = HStack(@[ icon, name, XNFlexibleSpacer(), pin ], 10);
+    line.edgeInsets = NSEdgeInsetsMake(0, 10, 0, 6);
     [row addSubview:line];
     XNPinEdges(line, row, NSEdgeInsetsZero);
-    [row.heightAnchor constraintEqualToConstant:30].active = YES;
+    [row.heightAnchor constraintEqualToConstant:kPopoverRowHeight].active = YES;
     [rows addObject:row];
   }
-  [rows addObject:XNCreateSeparator()];
-  NSButton* manage = XNCreateSecondaryButton(@"Manage Extensions", self,
-                                             @selector(manageExtensions:));
-  [rows addObject:manage];
-  NSStackView* stack = VStack(rows, 6);
+  [rows addObject:FlatNativeButton(@"Manage Extensions", self,
+                                   @selector(manageExtensions:))];
+  NSStackView* stack = VStack(rows, 4);
+  [stack setCustomSpacing:12 afterView:header];
+  [stack setCustomSpacing:12 afterView:rows[rows.count - 2]];
   for (NSView* v in rows) {
-    if ([v isKindOfClass:XNBoxView.class] || [v isKindOfClass:NSBox.class]) {
+    if (v != header) {
       [v.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active = YES;
     }
   }
@@ -1624,7 +1658,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 
 - (void)showExtensionsMenu:(id)sender {
   [self showPopoverWithView:[self extensionsMenuView]
-                      width:300
+                      width:320
                  relativeTo:_puzzle
                        kind:XNToolbarPopoverExtensionsMenu];
 }
@@ -1695,14 +1729,18 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 }
 
 - (NSView*)downloadRowForItem:(XNDownloadItem*)item {
-  XNBoxView* row = [[XNBoxView alloc] init];
+  XNSelectableBoxView* row = [[XNSelectableBoxView alloc] init];
   row.translatesAutoresizingMaskIntoConstraints = NO;
-  row.cornerRadius = 8;
+  row.cornerRadius = 10;
   row.identifier = item.identifier;
   __weak XNToolbarBubbleView* weakSelf = self;
   NSString* identifier = item.identifier;
   if (item.state == XNDownloadStateComplete) {
-    row.hoverFillColor = XNTheme.iconHoverFill;
+    row.pressEffect = YES;
+    row.pressStyle = XNPressStyleShrink;
+    row.glassOnPress = YES;
+    row.glassStyleClear = YES;
+    row.hoverFillColor = XNTheme.tabHoverFill;
     row.onClick = ^(NSEvent* event) {
       [weakSelf performDownloadAction:@selector(openDownload:)
                            identifier:identifier];
@@ -1711,7 +1749,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   }
   NSImageView* icon = [NSImageView imageViewWithImage:FileIcon(item.fileName)];
   icon.imageScaling = NSImageScaleProportionallyUpOrDown;
-  XNSetSize(icon, 28, 28);
+  XNSetSize(icon, 24, 24);
   if (item.state == XNDownloadStateCancelled ||
       item.state == XNDownloadStateInterrupted) {
     icon.alphaValue = 0.45;
@@ -1720,13 +1758,11 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
       XNLabel(item.fileName, [XNTheme fontOfSize:13 weight:NSFontWeightMedium],
               XNTheme.primaryText);
   title.lineBreakMode = NSLineBreakByTruncatingMiddle;
-  [title setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
-                                  forOrientation:
-                                      NSLayoutConstraintOrientationHorizontal];
   NSTextField* sub =
       XNLabel(DownloadDetail(item), [XNTheme fontOfSize:11 weight:NSFontWeightRegular],
               item.state == XNDownloadStateInterrupted ? XNTheme.destructive
                                                        : XNTheme.secondaryText);
+  sub.lineBreakMode = NSLineBreakByTruncatingTail;
   NSMutableArray* lines = [NSMutableArray arrayWithObjects:title, sub, nil];
   NSProgressIndicator* bar = nil;
   if (item.state == XNDownloadStateInProgress) {
@@ -1734,55 +1770,56 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     bar = XNCreateProgressBar(f < 0 ? 0 : f);
     bar.indeterminate = f < 0;
     bar.controlSize = NSControlSizeSmall;
-    [lines insertObject:bar atIndex:1];
+    [lines addObject:bar];
   }
-  NSStackView* text = VStack(lines, 3);
-  [text setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
-                                 forOrientation:
-                                     NSLayoutConstraintOrientationHorizontal];
+  NSStackView* text = VStack(lines, 2);
+  text.alignment = NSLayoutAttributeLeading;
+  [text setCustomSpacing:5 afterView:sub];
+  for (NSView* t in lines) {
+    [t setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                forOrientation:
+                                    NSLayoutConstraintOrientationHorizontal];
+  }
+  [text setContentHuggingPriority:1
+                   forOrientation:NSLayoutConstraintOrientationHorizontal];
   if (bar) {
     [bar.widthAnchor constraintEqualToAnchor:text.widthAnchor].active = YES;
   }
   NSMutableArray* views = [NSMutableArray arrayWithObjects:icon, text, nil];
-  // The text column takes all free width; buttons sit at the trailing edge.
-  [text setContentHuggingPriority:1
-                   forOrientation:NSLayoutConstraintOrientationHorizontal];
   if (item.state == XNDownloadStateInProgress) {
     XNIconButton* cancel = [XNIconButton buttonWithSymbol:@"xmark.circle.fill"
-                                                pointSize:13
-                                                    alpha:0.45
+                                                pointSize:14
+                                                    alpha:0.5
                                                    target:self
                                                    action:@selector(cancelDownloadClicked:)];
-    cancel.diameter = 24;
+    cancel.diameter = 26;
     cancel.toolTip = @"Cancel";
     cancel.identifier = item.identifier;
     [views addObject:cancel];
   } else if (item.state == XNDownloadStateComplete) {
     XNIconButton* reveal = [XNIconButton buttonWithSymbol:@"magnifyingglass"
-                                                pointSize:11
+                                                pointSize:12
                                                     alpha:0.6
                                                    target:self
                                                    action:@selector(revealDownloadClicked:)];
-    reveal.diameter = 24;
+    reveal.diameter = 26;
     reveal.toolTip = @"Show in Finder";
     reveal.identifier = item.identifier;
     [views addObject:reveal];
   }
-  NSStackView* line = HStack(views, 10);
+  NSStackView* line = HStack(views, 12);
   line.distribution = NSStackViewDistributionFill;
-  line.edgeInsets = NSEdgeInsetsMake(6, 6, 6, 4);
-  if (bar) {
-    [bar setContentHuggingPriority:1
-                    forOrientation:NSLayoutConstraintOrientationHorizontal];
-  }
+  line.edgeInsets = NSEdgeInsetsMake(6, 10, 6, 8);
   [row addSubview:line];
   XNPinEdges(line, row, NSEdgeInsetsZero);
+  [row.heightAnchor constraintGreaterThanOrEqualToConstant:kPopoverRowHeight]
+      .active = YES;
   return row;
 }
 
 - (NSView*)downloadsView {
   NSTextField* header =
-      XNLabel(@"Downloads", [XNTheme fontOfSize:13 weight:NSFontWeightSemibold],
+      XNLabel(@"Downloads", [XNTheme fontOfSize:15 weight:NSFontWeightSemibold],
               XNTheme.primaryText);
   NSMutableArray<NSView*>* rows = [NSMutableArray arrayWithObject:header];
   NSArray<XNDownloadItem*>* items = _model.store.downloads;
@@ -1798,12 +1835,13 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     }
     [rows addObject:[self downloadRowForItem:item]];
   }
-  [rows addObject:XNCreateSeparator()];
-  [rows addObject:XNCreateSecondaryButton(@"Show all downloads", self,
-                                          @selector(showAllDownloads:))];
-  NSStackView* stack = VStack(rows, 6);
+  [rows addObject:FlatNativeButton(@"Show all downloads", self,
+                                   @selector(showAllDownloads:))];
+  NSStackView* stack = VStack(rows, 4);
+  [stack setCustomSpacing:12 afterView:header];
+  [stack setCustomSpacing:12 afterView:rows[rows.count - 2]];
   for (NSView* v in rows) {
-    if ([v isKindOfClass:XNBoxView.class] || [v isKindOfClass:NSBox.class]) {
+    if (v != header) {
       [v.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active = YES;
     }
   }
@@ -1812,7 +1850,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 
 - (void)showDownloads:(id)sender {
   [self showPopoverWithView:[self downloadsView]
-                      width:340
+                      width:360
                  relativeTo:_downloads
                        kind:XNToolbarPopoverDownloads];
   [self reloadDownloads];  // Clears the "finished" dot.
