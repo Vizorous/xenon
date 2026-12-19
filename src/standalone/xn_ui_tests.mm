@@ -7856,16 +7856,29 @@ void TestCustomizeSpaceColor(void) {
       Check(panel.disc.activeIndex == 0, @"point chip selects the active puck");
     }
 
-    // Presets: 20 gradients + 40 colours, scheme-based, one shared L each.
+    // Presets: one carousel row: 10 vivid colours, 10 gradients, 30 more colours.
     {
       XNColorDiscView* d = panel.disc;
       NSArray<NSDictionary*>* grads = [XNColorDiscView gradientPresets];
       NSArray<NSDictionary*>* cols = [XNColorDiscView colorPresets];
-      Check(grads.count == 20 && cols.count == 40 && panel.gradientGrid.itemCount == 20 &&
-                panel.colorGrid.itemCount == 40,
-            @"presets: 20 gradients and 40 colours in the swatch grids");
+      NSArray<NSDictionary*>* ordered = [XNColorDiscView orderedPresets];
+      Check(grads.count == 10 && cols.count == 40 && ordered.count == 50 &&
+                panel.presetGrid.itemCount == 50,
+            @"presets: 10 gradients, 40 colours, one 50-swatch carousel row");
+      BOOL orderOK = YES;
+      for (NSInteger i = 0; i < 50; ++i) {
+        NSDictionary* g = ordered[i];
+        BOOL isGrad = [grads containsObject:g];
+        BOOL expectGrad = i >= 10 && i < 20;
+        orderOK = orderOK && isGrad == expectGrad;
+        if (i < 10) {
+          // Vivid: the colour presets' vivid tone (L 0.70, higher chroma).
+          orderOK = orderOK && fabs([g[@"lightness"] doubleValue] - 0.70) < 1e-6;
+        }
+      }
+      Check(orderOK, @"presets: 10 vivid colours first, then the gradients, then the other colours");
       BOOL fit = YES, sharedL = YES, offsetsOK = YES, inGamut = YES;
-      for (NSDictionary* g in [grads arrayByAddingObjectsFromArray:cols]) {
+      for (NSDictionary* g in ordered) {
         XNColorScheme sc = (XNColorScheme)[g[@"scheme"] integerValue];
         NSArray<NSNumber*>* off = [XNColorDiscView hueOffsetsForScheme:sc
                                                                 spread:[g[@"spread"] doubleValue]];
@@ -7892,51 +7905,52 @@ void TestCustomizeSpaceColor(void) {
       Check(sharedL, @"presets: every point of a preset shares the preset's lightness");
       Check(offsetsOK, @"presets: hue offsets match the scheme");
       Check(inGamut, @"presets: colours are inside sRGB (chroma not reduced)");
-      // Applying: scheme, selector, colours, selection.
-      NSDictionary* g = grads[0];  // Analogous
-      [panel.gradientGrid pickItemAtIndex:0];
+      // Applying: a gradient (index 10), then a colour (index 0).
+      NSDictionary* g = ordered[10];
+      [panel.presetGrid pickItemAtIndex:10];
       NSArray<NSColor*>* want = [XNColorDiscView colorsForPreset:g];
-      BOOL same = d.points.count == want.count && d.scheme == XNColorSchemeAnalogous &&
-                  panel.schemeControl.selectedSegment == XNColorSchemeAnalogous;
+      XNColorScheme gs = (XNColorScheme)[g[@"scheme"] integerValue];
+      BOOL same = d.points.count == want.count && d.scheme == gs &&
+                  panel.schemeControl.selectedSegment == (NSInteger)gs;
       for (NSUInteger i = 0; same && i < want.count; ++i) {
         same = SameColor(d.points[i], want[i], panel);
       }
-      Check(same && panel.gradientGrid.selectedIndex == 0 && panel.colorGrid.selectedIndex == -1 &&
-                space.backgroundPoints.count == 3,
+      Check(same && panel.presetGrid.selectedIndex == 10 &&
+                space.backgroundPoints.count == want.count,
             @"clicking a gradient preset sets scheme, selector, colours and its selection");
-      NSDictionary* c = cols[4];
-      [panel.colorGrid pickItemAtIndex:4];
+      [panel.presetGrid pickItemAtIndex:0];
       Check(d.scheme == XNColorSchemeMonochromatic && d.points.count == 1 &&
-                SameColor(d.points[0], [XNColorDiscView colorsForPreset:c][0], panel) &&
-                panel.schemeControl.selectedSegment == 0 && panel.colorGrid.selectedIndex == 4,
+                SameColor(d.points[0], [XNColorDiscView colorsForPreset:ordered[0]][0], panel) &&
+                panel.schemeControl.selectedSegment == 0 && panel.presetGrid.selectedIndex == 0,
             @"clicking a colour preset sets Monochromatic and that colour");
       [d moveActivePuckToUnitPoint:NSMakePoint(0.2, 0.2)];
-      Check(panel.colorGrid.selectedIndex == -1, @"editing the colour clears the preset selection");
-      // Carousels: one row, paged by the chevrons.
-      XNSwatchCarousel* gc = panel.gradientCarousel;
-      XNSwatchCarousel* cc = panel.colorCarousel;
-      Check(gc.pageCount == 5 && cc.pageCount == 5 && gc.page == 0 && cc.page == 0 &&
-                !gc.previousButton.enabled && gc.nextButton.enabled &&
-                [gc.previousButton.accessibilityLabel isEqualToString:@"Previous gradients"] &&
-                [gc.nextButton.accessibilityLabel isEqualToString:@"Next gradients"] &&
-                [cc.previousButton.accessibilityLabel isEqualToString:@"Previous colors"] &&
-                [cc.nextButton.accessibilityLabel isEqualToString:@"Next colors"],
-            @"carousels: 5 pages each, first page, previous disabled, labelled arrows");
-      [gc.nextButton performClick:nil];
-      Check(gc.page == 1 && gc.previousButton.enabled && cc.page == 0, @"next arrow pages forward");
-      for (int i = 0; i < 5; ++i) [gc.nextButton performClick:nil];
-      Check(gc.page == 4 && !gc.nextButton.enabled && gc.previousButton.enabled,
+      Check(panel.presetGrid.selectedIndex == -1, @"editing the colour clears the preset selection");
+      // The carousel: 7 per page, paged by the chevrons.
+      XNSwatchCarousel* pc = panel.presetCarousel;
+      NSInteger pages = (50 + pc.itemsPerPage - 1) / pc.itemsPerPage;
+      Check(pc.itemsPerPage >= 6 && pc.itemsPerPage <= 8 && pc.pageCount == pages && pc.page == 0 &&
+                !pc.previousButton.enabled && pc.nextButton.enabled &&
+                [pc.previousButton.accessibilityLabel isEqualToString:@"Previous presets"] &&
+                [pc.nextButton.accessibilityLabel isEqualToString:@"Next presets"] &&
+                !((NSButton*)pc.nextButton).isBordered,
+            @"carousel: 6-8 per page, first page, previous disabled, labelled borderless arrows");
+      [pc.nextButton performClick:nil];
+      Check(pc.page == 1 && pc.previousButton.enabled, @"next arrow pages forward");
+      for (NSInteger i = 0; i < pages + 2; ++i) [pc.nextButton performClick:nil];
+      Check(pc.page == pages - 1 && !pc.nextButton.enabled && pc.previousButton.enabled,
             @"next arrow stops and disables on the last page");
-      [gc.previousButton performClick:nil];
-      Check(gc.page == 3, @"previous arrow pages back");
+      [pc.previousButton performClick:nil];
+      Check(pc.page == pages - 2, @"previous arrow pages back");
       Spin(0.35);
-      Check(fabs(NSMinX(gc.grid.frame) + 3 * gc.itemsPerPage * (46 + 8)) < 1,
+      Check(fabs(NSMinX(pc.grid.frame) + (pages - 2) * pc.itemsPerPage * (26 + 4.5)) < 1,
             @"the strip has slid to the page's offset");
-      [gc.grid pickItemAtIndex:17];  // Page 4.
-      Check(gc.page == 4 && gc.grid.selectedIndex == 17,
+      NSInteger far = 45;  // The last page.
+      [pc setPage:0 animated:NO];
+      [pc.grid pickItemAtIndex:far];
+      Check(pc.page == far / pc.itemsPerPage && pc.grid.selectedIndex == far,
             @"a selected preset on another page scrolls its page into view");
-      [gc.grid pickItemAtIndex:0];
-      Check(gc.page == 0 && gc.grid.selectedIndex == 0, @"selecting a preset on page 0 returns there");
+      [pc.grid pickItemAtIndex:0];
+      Check(pc.page == 0 && pc.grid.selectedIndex == 0, @"selecting a preset on page 0 returns there");
     }
 
     // Patterns + intensity.
@@ -8033,9 +8047,24 @@ void TestCustomizeSpaceColor(void) {
   Check(bg.points.count == 3 && [bg.patternID isEqualToString:@"dots"] &&
             SameColor(bg.points[1], RGB(0.3, 0.5, 0.95)),
         @"background view shows the 3 points and the pattern");
-  Check(bg.colorLayer.sublayers.count == 3 && !bg.patternLayer.hidden &&
-            bg.patternLayer.opacity > 0,
-        @"3-point mesh: three blobs + visible pattern layer");
+  Check(bg.colorLayer.sublayers.count == 1 &&
+            [bg.colorLayer.sublayers.firstObject isKindOfClass:CAGradientLayer.class] &&
+            ((CAGradientLayer*)bg.colorLayer.sublayers.firstObject).colors.count == 4 &&
+            !bg.patternLayer.hidden && bg.patternLayer.opacity > 0,
+        @"3-point background: one diagonal gradient layer + visible pattern layer");
+  {
+    // A real 45 degree diagonal: top-left (0, 1) -> bottom-right, perpendicular
+    // iso-lines in pixel space whatever the layer's aspect.
+    CAGradientLayer* g = (CAGradientLayer*)bg.colorLayer.sublayers.firstObject;
+    CGSize sz = g.bounds.size;
+    CGFloat dx = (g.endPoint.x - g.startPoint.x) * sz.width;
+    CGFloat dy = (g.endPoint.y - g.startPoint.y) * sz.height;
+    NSArray* loc = g.locations;
+    Check(sz.width > 10 && fabs(dx + dy) < 0.5 && dx > 0 && g.startPoint.x == 0 &&
+              g.startPoint.y == 1 && loc.count == 4 &&
+              fabs([loc[1] doubleValue] - 0.25) < 1e-6 && fabs([loc[2] doubleValue] - 0.75) < 1e-6,
+          @"background gradient: 45 degrees top-left to bottom-right, 25/50/25 stops");
+  }
   [model setBackgroundPoints:@[ RGB(0.9, 0.3, 0.4), RGB(0.3, 0.5, 0.95) ]
                    patternID:@"nonsense"
               patternOpacity:0.4

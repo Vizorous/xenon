@@ -1318,10 +1318,10 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   }
   [self.window makeKeyAndOrderFront:nil];
   const NSRect b = _more.bounds;
-  XNPopUpMenuPassingClickThrough(
-      menu,
-      NSMakePoint(NSMaxX(b) + 4 - menu.size.width, _more.isFlipped ? NSMaxY(b) + 4 : -4), _more,
-      _more);
+  [menu popUpMenuPositioningItem:nil
+                      atLocation:NSMakePoint(NSMaxX(b) + 4 - menu.size.width,
+                                             _more.isFlipped ? NSMaxY(b) + 4 : -4)
+                          inView:_more];
 }
 
 - (void)goForward:(id)sender {

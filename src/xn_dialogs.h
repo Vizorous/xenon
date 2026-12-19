@@ -110,8 +110,10 @@ typedef NS_ENUM(NSInteger, XNColorScheme) {
 // Presets: dictionaries with name, scheme (XNColorScheme), hue (degrees),
 // chroma, lightness and spread (degrees). Gradients use a 2-3 point scheme;
 // colours are Monochromatic. Every point of a preset shares its lightness.
-+ (NSArray<NSDictionary*>*)gradientPresets;  // 20
++ (NSArray<NSDictionary*>*)gradientPresets;  // 10
 + (NSArray<NSDictionary*>*)colorPresets;     // 40
+// The row shown: 10 vivid colours, the 10 gradients, the other 30 colours.
++ (NSArray<NSDictionary*>*)orderedPresets;     // 50
 + (NSArray<NSColor*>*)colorsForPreset:(NSDictionary*)preset;
 // Applies scheme, primary and lightness; the knobs glide and onChange fires.
 - (void)applyPreset:(NSDictionary*)preset;
@@ -165,13 +167,12 @@ typedef NS_ENUM(NSInteger, XNColorScheme) {
 // One row holding every preset swatch (gradient chips or single-colour
 // dots) with hover, press and selection states and one accessibility radio
 // button per swatch. XNSwatchCarousel shows it a page at a time.
-// Items: the colours of a preset, primary first. Gradient chips draw a 45
-// degree bottom-left to top-right blend: secondary 1, the primary over the
-// middle 60%, secondary 2.
+// Items: the colours of a preset, primary first. Gradient chips draw a true
+// 45 degree top-left to bottom-right blend in equal bands: colour 2, the
+// primary, colour 3 (two colours: the secondary at both ends).
 @interface XNSwatchGridView : NSView
 @property(nonatomic, copy) NSArray<NSArray<NSColor*>*>* items;
 @property(nonatomic, copy) NSArray<NSString*>* names;
-@property(nonatomic) BOOL dots;  // Single-colour dots instead of gradient chips.
 @property(nonatomic) NSInteger selectedIndex;  // -1: none.
 @property(nonatomic, readonly) NSInteger itemCount;
 @property(nonatomic, copy, nullable) void (^onPick)(NSInteger index);
@@ -209,12 +210,10 @@ typedef NS_ENUM(NSInteger, XNColorScheme) {
 @property(nonatomic, readonly) NSArray<NSButton*>* pointButtons;  // Per point.
 // Icon-only scheme selector (5 segments; none selected for a Custom set).
 @property(nonatomic, readonly) XNSchemeSelector* schemeControl;
-// Preset swatches: 20 gradients and 40 single colours (the one matching the
+// Preset swatches: one carousel of 10 vivid colours, 10 gradients and 30 more colours (the one matching the
 // current colours is selected).
-@property(nonatomic, readonly) XNSwatchGridView* gradientGrid;
-@property(nonatomic, readonly) XNSwatchGridView* colorGrid;
-@property(nonatomic, readonly) XNSwatchCarousel* gradientCarousel;
-@property(nonatomic, readonly) XNSwatchCarousel* colorCarousel;
+@property(nonatomic, readonly) XNSwatchGridView* presetGrid;
+@property(nonatomic, readonly) XNSwatchCarousel* presetCarousel;
 @property(nonatomic, readonly) NSArray<NSButton*>* patternButtons;  // 14.
 // New seed for the generated pattern (disabled for "none").
 @property(nonatomic, readonly) NSSlider* intensitySlider;

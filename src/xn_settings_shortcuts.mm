@@ -11,6 +11,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_support.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_shortcuts.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
 using namespace xnsettings;
 

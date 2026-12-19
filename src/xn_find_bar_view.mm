@@ -43,11 +43,19 @@ constexpr CGFloat kFindBarHeight = 40;
     // glass, fully (no Clear layer), over a within-window backdrop blur,
     // under a frosted fill and a hairline rim. The page still tints it, the
     // text never sits on raw page pixels.
-    _glass = XNCreateCommandBarMaterial(self.bounds, kFindBarHeight / 2);
+    _glass = [[XNGlassView alloc] initWithFrame:self.bounds];
+    _glass.cornerRadius = kFindBarHeight / 2;
+    _glass.glassStyleClear = NO;
+    _glass.strength = 1;
+    _glass.blur = 1;
     [self addSubview:_glass];
     XNPinEdges(_glass, self, NSEdgeInsetsZero);
-    XNBoxView* content = (XNBoxView*)_glass.contentView;
+    XNBoxView* content = [[XNBoxView alloc] initWithFrame:self.bounds];
     content.capsule = YES;
+    content.fillColor = XNDynamicColor(XNRGBA(250, 250, 252, 0.72), XNRGBA(38, 38, 42, 0.70));
+    content.borderColor = XNDynamicColor(XNRGBA(0, 0, 0, 0.10), XNRGBA(255, 255, 255, 0.14));
+    content.borderWidth = 0.5;
+    _glass.contentView = content;
 
     NSImageView* magnifier = [NSImageView
         imageViewWithImage:[XNTheme symbol:@"magnifyingglass"

@@ -74,11 +74,21 @@ NSButton* NativeButton(NSString* title, BOOL isDefault) {
     self.shadow.shadowBlurRadius = 40;
     self.shadow.shadowOffset = NSMakeSize(0, -16);
 
-    // The command bar's material (shared helper).
-    _glass = XNCreateCommandBarMaterial(self.bounds, 20);
+    // The command bar's material (glass + frost), built inline as there.
+    _glass = [[XNGlassView alloc] initWithFrame:self.bounds];
+    _glass.cornerRadius = 20;
+    _glass.glassStyleClear = NO;
+    _glass.strength = 1;
+    _glass.blur = 1;
     [self addSubview:_glass];
     XNPinEdges(_glass, self, NSEdgeInsetsZero);
-    XNBoxView* content = (XNBoxView*)_glass.contentView;
+
+    XNBoxView* content = [[XNBoxView alloc] initWithFrame:self.bounds];
+    content.cornerRadius = 20;
+    content.fillColor = XNDynamicColor(XNRGBA(250, 250, 252, 0.72), XNRGBA(38, 38, 42, 0.70));
+    content.borderColor = XNDynamicColor(XNRGBA(0, 0, 0, 0.10), XNRGBA(255, 255, 255, 0.14));
+    content.borderWidth = 0.5;
+    _glass.contentView = content;
 
     _stack = [NSStackView stackViewWithViews:views];
     _stack.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -815,7 +825,7 @@ OKLCH OKLCHFromColor(NSColor* color) {
   return @[];
 }
 
-// 20 gradients: 2-3 colours that share one OKLCH lightness, hue offsets from
+// 10 gradients: 2-3 colours that share one OKLCH lightness, hue offsets from
 // one of the schemes, chroma checked to sit inside sRGB for every point.
 + (NSArray<NSDictionary*>*)gradientPresets {
   struct Row { NSString* name; XNColorScheme scheme; double hue, chroma, L, spread; };
@@ -823,23 +833,13 @@ OKLCH OKLCHFromColor(NSColor* color) {
     {@"Sunset", XNColorSchemeAnalogous, 45, 0.147, 0.75, 35},
     {@"Ocean", XNColorSchemeAnalogous, 235, 0.117, 0.72, 30},
     {@"Aurora", XNColorSchemeAnalogous, 165, 0.127, 0.78, 40},
-    {@"Lavender Haze", XNColorSchemeAnalogous, 300, 0.120, 0.74, 30},
-    {@"Peach Fizz", XNColorSchemeAnalogous, 30, 0.096, 0.82, 30},
-    {@"Citrus", XNColorSchemeAnalogous, 95, 0.103, 0.84, 35},
-    {@"Berry Mix", XNColorSchemeAnalogous, 350, 0.170, 0.65, 30},
-    {@"Mint Lagoon", XNColorSchemeAnalogous, 185, 0.110, 0.80, 35},
     {@"Dusk", XNColorSchemeComplementary, 270, 0.130, 0.68, 0},
     {@"Coral Reef", XNColorSchemeComplementary, 25, 0.117, 0.72, 0},
     {@"Teal and Amber", XNColorSchemeComplementary, 200, 0.116, 0.72, 0},
-    {@"Fresh Lime", XNColorSchemeComplementary, 130, 0.129, 0.80, 0},
-    {@"Plum and Gold", XNColorSchemeComplementary, 330, 0.140, 0.70, 0},
-    {@"Cotton Candy", XNColorSchemeSplitComplementary, 350, 0.110, 0.82, 30},
     {@"Tropical", XNColorSchemeSplitComplementary, 15, 0.140, 0.74, 35},
     {@"Iris", XNColorSchemeSplitComplementary, 280, 0.130, 0.70, 30},
-    {@"Meadow", XNColorSchemeSplitComplementary, 140, 0.114, 0.78, 30},
     {@"Carnival", XNColorSchemeTriadic, 30, 0.138, 0.72, 0},
     {@"Primary Pop", XNColorSchemeTriadic, 265, 0.150, 0.68, 0},
-    {@"Pastel Triad", XNColorSchemeTriadic, 340, 0.090, 0.86, 0},
   };
   static NSArray* presets;
   static dispatch_once_t once;
@@ -917,6 +917,31 @@ OKLCH OKLCHFromColor(NSColor* color) {
     presets = out;
   });
   return presets;
+}
+
+// One row: 10 vivid single colours, the 10 gradients, then the other 30
+// single colours (light and deep tones, two more vivid hues, the neutrals).
++ (NSArray<NSDictionary*>*)orderedPresets {
+  static NSArray* ordered;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSArray<NSDictionary*>* cols = [self colorPresets];
+    // Colours are hue-major, three tones per hue (light, vivid, deep), then
+    // the neutrals: the vivid tone of a hue is index 3h + 1.
+    const int vividHues[10] = {0, 1, 2, 4, 5, 7, 8, 9, 10, 11};
+    NSMutableIndexSet* picked = [NSMutableIndexSet indexSet];
+    NSMutableArray* out = [NSMutableArray array];
+    for (int h : vividHues) {
+      [picked addIndex:3 * h + 1];
+      [out addObject:cols[3 * h + 1]];
+    }
+    [out addObjectsFromArray:[self gradientPresets]];
+    [cols enumerateObjectsUsingBlock:^(NSDictionary* c, NSUInteger i, BOOL*) {
+      if (![picked containsIndex:i]) [out addObject:c];
+    }];
+    ordered = out;
+  });
+  return ordered;
 }
 
 // The preset's colours in scheme order (primary first).
@@ -1957,20 +1982,21 @@ constexpr NSInteger kSchemeCount = 5;
   return (NSInteger)_items.count;
 }
 
+// One shape for every swatch: a rounded chip.
 - (NSSize)itemSize {
-  return _dots ? NSMakeSize(20, 20) : NSMakeSize(46, 28);
+  return NSMakeSize(26, 26);
 }
 
 - (CGFloat)gap {
-  return _dots ? 6.5 : 8;
+  return 4.5;
 }
 
 - (CGFloat)stride {
   return [self itemSize].width + [self gap];
 }
 
-+ (CGFloat)heightForDots:(BOOL)dots {
-  return (dots ? 20 : 28) + 8;
++ (CGFloat)rowHeight {
+  return 26 + 8;
 }
 
 - (NSRect)rectForIndex:(NSInteger)i {
@@ -1993,7 +2019,7 @@ constexpr NSInteger kSchemeCount = 5;
   }
   _radios = radios;
   [self setFrameSize:NSMakeSize(4 + _items.count * [self stride],
-                                [XNSwatchGridView heightForDots:_dots])];
+                                [XNSwatchGridView rowHeight])];
   self.needsDisplay = YES;
 }
 
@@ -2069,8 +2095,10 @@ constexpr NSInteger kSchemeCount = 5;
   }
 }
 
-// 45 degrees, bottom-left to top-right on screen (this view is flipped, so
-// +y is down): secondary 1, the primary over the middle 60%, secondary 2.
+// A true 45 degree diagonal, top-left to bottom-right on screen (this view is
+// flipped, so +y is down; the points are in pixels, so the angle is exact on
+// any rectangle): colour 2, the primary, colour 3, in equal bands (thirds; with
+// two colours the secondary sits at both ends).
 static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   if (cs.count == 1) {
     [cs[0] setFill];
@@ -2081,15 +2109,15 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   NSColor* first = cs.count > 1 ? cs[1] : primary;
   NSColor* last = cs.count > 2 ? cs[2] : first;
   NSGradient* g = [[NSGradient alloc]
-      initWithColors:@[ first, primary, primary, last ]
-         atLocations:(const CGFloat[]){0, 0.2, 0.8, 1}
+      initWithColors:@[ first, primary, last ]
+         atLocations:(const CGFloat[]){1.0 / 6, 0.5, 5.0 / 6}
           colorSpace:NSColorSpace.sRGBColorSpace];
   CGFloat half = (NSWidth(r) + NSHeight(r)) / 4;
   NSPoint c = NSMakePoint(NSMidX(r), NSMidY(r));
   [NSGraphicsContext saveGraphicsState];
   [shape addClip];
-  [g drawFromPoint:NSMakePoint(c.x - half, c.y + half)
-           toPoint:NSMakePoint(c.x + half, c.y - half)
+  [g drawFromPoint:NSMakePoint(c.x - half, c.y - half)
+           toPoint:NSMakePoint(c.x + half, c.y + half)
            options:NSGradientDrawsBeforeStartingLocation | NSGradientDrawsAfterEndingLocation];
   [NSGraphicsContext restoreGraphicsState];
 }
@@ -2103,9 +2131,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
     }
     BOOL pressed = i == _pressed && i == _hover;
     NSRect body = pressed ? NSInsetRect(r, 1.5, 1.5) : r;
-    NSBezierPath* shape =
-        _dots ? [NSBezierPath bezierPathWithOvalInRect:body]
-              : [NSBezierPath bezierPathWithRoundedRect:body xRadius:8 yRadius:8];
+    NSBezierPath* shape = [NSBezierPath bezierPathWithRoundedRect:body xRadius:8 yRadius:8];
     // Items hold the primary first, then the secondaries; the carousel feeds
     // them as is.
     FillSwatch(shape, body, _items[i]);
@@ -2114,8 +2140,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
     [shape stroke];
     if (i == _selectedIndex || i == _hover) {
       NSRect ring = NSInsetRect(r, -3, -3);
-      NSBezierPath* rp = _dots ? [NSBezierPath bezierPathWithOvalInRect:ring]
-                               : [NSBezierPath bezierPathWithRoundedRect:ring xRadius:11 yRadius:11];
+      NSBezierPath* rp = [NSBezierPath bezierPathWithRoundedRect:ring xRadius:11 yRadius:11];
       rp.lineWidth = i == _selectedIndex ? 2 : 1.25;
       [(i == _selectedIndex ? NSColor.labelColor
                             : [NSColor.labelColor colorWithAlphaComponent:0.35]) setStroke];
@@ -2142,7 +2167,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
                      perPage:(NSInteger)perPage
                         noun:(NSString*)noun
                        width:(CGFloat)width {
-  CGFloat h = [XNSwatchGridView heightForDots:grid.dots];
+  CGFloat h = [XNSwatchGridView rowHeight];
   if ((self = [super initWithFrame:NSMakeRect(0, 0, width, h)])) {
     _grid = grid;
     _perPage = perPage;
@@ -2158,6 +2183,8 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
                                     action:@selector(nextPage:)];
     for (XNIconButton* b in @[ _prev, _next ]) {
       b.diameter = 22;
+      b.bordered = NO;
+      b.focusRingType = NSFocusRingTypeNone;
       b.translatesAutoresizingMaskIntoConstraints = YES;
     }
     _prev.frame = NSMakeRect(0, (h - 22) / 2, 22, 22);
@@ -2266,10 +2293,8 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   XNColorDiscView* _disc;
   NSMutableArray<NSButton*>* _pointButtons;
   XNSchemeSelector* _schemeControl;
-  XNSwatchGridView* _gradientGrid;
-  XNSwatchGridView* _colorGrid;
-  XNSwatchCarousel* _gradientCarousel;
-  XNSwatchCarousel* _colorCarousel;
+  XNSwatchGridView* _presetGrid;
+  XNSwatchCarousel* _presetCarousel;
   NSArray<NSButton*>* _patternButtons;
   uint32_t _seed;
   NSSlider* _slider;
@@ -2340,68 +2365,33 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   [self addSubview:_schemeControl];
   y += 28 + 12;
 
-  // Presets: two one-row carousels, gradients (scheme-based) and single colours.
+  // Presets: one carousel row, no section labels: 10 vivid colours, the 10
+  // scheme-based gradients, then the other colours.
   {
-    NSArray<NSDictionary*>* grads = [XNColorDiscView gradientPresets];
-    NSArray<NSDictionary*>* cols = [XNColorDiscView colorPresets];
-    NSTextField* gl = XNLabel(@"Gradients", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
-                              XNTheme.secondaryText);
-    gl.frame = NSMakeRect(kPanelPad, y, contentWidth, 16);
-    [self addSubview:gl];
-    y += 20;
-    _gradientGrid = [[XNSwatchGridView alloc] initWithFrame:NSZeroRect];
-    _gradientGrid.accessibilityLabel = @"Gradient presets";
-    NSMutableArray* gItems = [NSMutableArray array];
-    NSMutableArray* gNames = [NSMutableArray array];
-    for (NSDictionary* g in grads) {
-      // Primary first, then the secondaries; the swatch draws secondary 1,
-      // primary, secondary 2 along a 45 degree diagonal.
-      NSArray<NSColor*>* c = [XNColorDiscView colorsForPreset:g];
-      [gItems addObject:c];
-      [gNames addObject:g[@"name"]];
+    NSArray<NSDictionary*>* presets = [XNColorDiscView orderedPresets];
+    _presetGrid = [[XNSwatchGridView alloc] initWithFrame:NSZeroRect];
+    _presetGrid.accessibilityLabel = @"Colour and gradient presets";
+    NSMutableArray* items = [NSMutableArray array];
+    NSMutableArray* names = [NSMutableArray array];
+    for (NSDictionary* g in presets) {
+      // Primary first, then the secondaries; the chip draws colour 2, the
+      // primary, colour 3 in equal bands on a 45 degree diagonal.
+      [items addObject:[XNColorDiscView colorsForPreset:g]];
+      [names addObject:g[@"name"]];
     }
-    _gradientGrid.items = gItems;
-    _gradientGrid.names = gNames;
-    _gradientCarousel = [[XNSwatchCarousel alloc] initWithGrid:_gradientGrid
-                                                       perPage:4
-                                                          noun:@"gradients"
-                                                         width:contentWidth];
-    _gradientCarousel.frame = NSMakeRect(kPanelPad, y, contentWidth, NSHeight(_gradientCarousel.frame));
-    [self addSubview:_gradientCarousel];
-    y += NSHeight(_gradientCarousel.frame) + 10;
-
-    NSTextField* cl = XNLabel(@"Colors", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
-                              XNTheme.secondaryText);
-    cl.frame = NSMakeRect(kPanelPad, y, contentWidth, 16);
-    [self addSubview:cl];
-    y += 20;
-    _colorGrid = [[XNSwatchGridView alloc] initWithFrame:NSZeroRect];
-    _colorGrid.dots = YES;
-    _colorGrid.accessibilityLabel = @"Colour presets";
-    NSMutableArray* cItems = [NSMutableArray array];
-    NSMutableArray* cNames = [NSMutableArray array];
-    for (NSDictionary* c in cols) {
-      [cItems addObject:[XNColorDiscView colorsForPreset:c]];
-      [cNames addObject:c[@"name"]];
-    }
-    _colorGrid.items = cItems;
-    _colorGrid.names = cNames;
-    _colorCarousel = [[XNSwatchCarousel alloc] initWithGrid:_colorGrid
-                                                    perPage:8
-                                                       noun:@"colors"
-                                                      width:contentWidth];
-    _colorCarousel.frame = NSMakeRect(kPanelPad, y, contentWidth, NSHeight(_colorCarousel.frame));
-    [self addSubview:_colorCarousel];
-    y += NSHeight(_colorCarousel.frame) + 22;
-
+    _presetGrid.items = items;
+    _presetGrid.names = names;
+    _presetCarousel = [[XNSwatchCarousel alloc] initWithGrid:_presetGrid
+                                                     perPage:7
+                                                        noun:@"presets"
+                                                       width:contentWidth];
+    _presetCarousel.frame = NSMakeRect(kPanelPad, y, contentWidth, NSHeight(_presetCarousel.frame));
+    [self addSubview:_presetCarousel];
+    y += NSHeight(_presetCarousel.frame) + 22;
     __weak XNCustomizeSpacePanel* weak = self;
-    _gradientGrid.onPick = ^(NSInteger i) {
+    _presetGrid.onPick = ^(NSInteger i) {
       XNCustomizeSpacePanel* me = weak;
-      [me->_disc applyPreset:grads[i]];
-    };
-    _colorGrid.onPick = ^(NSInteger i) {
-      XNCustomizeSpacePanel* me = weak;
-      [me->_disc applyPreset:cols[i]];
+      [me->_disc applyPreset:presets[i]];
     };
   }
 
@@ -2495,10 +2485,8 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
 - (XNColorDiscView*)disc { return _disc; }
 - (NSArray<NSButton*>*)pointButtons { return _pointButtons; }
 - (XNSchemeSelector*)schemeControl { return _schemeControl; }
-- (XNSwatchGridView*)gradientGrid { return _gradientGrid; }
-- (XNSwatchGridView*)colorGrid { return _colorGrid; }
-- (XNSwatchCarousel*)gradientCarousel { return _gradientCarousel; }
-- (XNSwatchCarousel*)colorCarousel { return _colorCarousel; }
+- (XNSwatchGridView*)presetGrid { return _presetGrid; }
+- (XNSwatchCarousel*)presetCarousel { return _presetCarousel; }
 - (NSArray<NSButton*>*)patternButtons { return _patternButtons; }
 - (NSColor*)spaceTint { return _colorTouched ? _disc.points.firstObject : nil; }
 - (NSSlider*)intensitySlider { return _slider; }
@@ -2554,14 +2542,11 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   }
   _schemeControl.selectedSegment =
       _disc.scheme == XNColorSchemeCustom ? -1 : (NSInteger)_disc.scheme;
-  NSInteger gSel = _colorTouched ? [self matchingPresetIn:[XNColorDiscView gradientPresets]] : -1;
-  NSInteger cSel = _colorTouched ? [self matchingPresetIn:[XNColorDiscView colorPresets]] : -1;
-  BOOL gNew = gSel != _gradientGrid.selectedIndex, cNew = cSel != _colorGrid.selectedIndex;
-  _gradientGrid.selectedIndex = gSel;
-  _colorGrid.selectedIndex = cSel;
+  NSInteger sel = _colorTouched ? [self matchingPresetIn:[XNColorDiscView orderedPresets]] : -1;
+  BOOL selNew = sel != _presetGrid.selectedIndex;
+  _presetGrid.selectedIndex = sel;
   // A matching preset on another page: scroll to its page.
-  if (gNew) [_gradientCarousel showSelectedPage];
-  if (cNew) [_colorCarousel showSelectedPage];
+  if (selNew) [_presetCarousel showSelectedPage];
   NSArray<NSString*>* ids = [XNSpacePattern allPatternIDs];
   for (NSUInteger i = 0; i < _patternButtons.count; ++i) {
     BOOL on = [ids[i] isEqualToString:_patternID];

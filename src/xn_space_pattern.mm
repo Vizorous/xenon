@@ -801,6 +801,9 @@ static CGFloat GlassTintAlphaForLevel(CGFloat level) {
   [self layoutPatternLayer:_patternLayerB];
   for (CALayer* l in _colorLayer.sublayers) {
     l.frame = _colorLayer.bounds;
+    if ([l isKindOfClass:CAGradientLayer.class]) {
+      ConfigureDiagonal((CAGradientLayer*)l, _colorLayer.bounds.size);
+    }
   }
   [CATransaction commit];
 }
@@ -998,6 +1001,26 @@ static void AnimateLayerValue(CALayer* layer, NSString* keyPath, id to,
   [self setColorLayersForPoints:_points duration:duration];
 }
 
+// Stops of the diagonal: colour 2 (top-left), the primary, colour 3 (bottom-right).
+// With two points colour 2 is both ends.
+static NSArray* DiagonalStops(NSArray<NSColor*>* c) {
+  NSColor* first = c.count > 1 ? c[1] : c[0];
+  NSColor* last = c.count > 2 ? c[2] : first;
+  return @[ (id)first.CGColor, (id)c[0].CGColor, (id)c[0].CGColor, (id)last.CGColor ];
+}
+
+// A CAGradientLayer measures its unit-square gradient before stretching it to
+// the layer, so a plain (0,1)->(1,0) is only 45 degrees on a square. This
+// runs the gradient from the top-left corner (t = 0) along a true 45 degree
+// (down-right) direction to the bottom-right corner (t = 1): layer coordinates
+// are y-up here, so the top-left is (0, 1).
+static void ConfigureDiagonal(CAGradientLayer* g, CGSize size) {
+  CGFloat w = MAX(size.width, 1), h = MAX(size.height, 1);
+  CGFloat k = (w + h) / (w * w + h * h);
+  g.startPoint = CGPointMake(0, 1);
+  g.endPoint = CGPointMake(k * w, 1 - k * h);
+}
+
 // Colour layers for |points| (same structure as built): animated over
 // |duration|, or set directly when it is 0.
 - (void)setColorLayersForPoints:(NSArray<NSColor*>*)points
@@ -1006,26 +1029,9 @@ static void AnimateLayerValue(CALayer* layer, NSString* keyPath, id to,
   NSArray<CALayer*>* subs = _colorLayer.sublayers;
   if (c.count == 1) {
     AnimateLayerValue(_colorLayer, @"backgroundColor", (id)c[0].CGColor, duration);
-  } else if (c.count == 2 && subs.count == 1) {
-    AnimateLayerValue(subs[0], @"colors",
-                      @[ (id)c[0].CGColor, (id)c[1].CGColor ], duration);
-  } else if (c.count == 3 && subs.count == 3) {
-    CGFloat r = 0, gg = 0, bb = 0;
-    for (NSColor* p in c) {
-      CGFloat pr, pg, pb;
-      RGBOf(p, &pr, &pg, &pb);
-      r += pr / 3; gg += pg / 3; bb += pb / 3;
-    }
-    AnimateLayerValue(_colorLayer, @"backgroundColor",
-                      (id)[NSColor colorWithSRGBRed:r green:gg blue:bb alpha:0.94].CGColor,
-                      duration);
-    for (int i = 0; i < 3; ++i) {
-      AnimateLayerValue(subs[i], @"colors", @[
-        (id)[c[i] colorWithAlphaComponent:1].CGColor,
-        (id)[c[i] colorWithAlphaComponent:0.55].CGColor,
-        (id)[c[i] colorWithAlphaComponent:0].CGColor
-      ], duration);
-    }
+  } else if (c.count >= 2 && subs.count == 1) {
+    AnimateLayerValue(_colorLayer, @"backgroundColor", (id)c[0].CGColor, duration);
+    AnimateLayerValue(subs[0], @"colors", DiagonalStops(c), duration);
   }
 }
 
@@ -1045,37 +1051,17 @@ static void AnimateLayerValue(CALayer* layer, NSString* keyPath, id to,
   CGRect b = _colorLayer.bounds;
   if (c.count == 1) {
     _colorLayer.backgroundColor = c[0].CGColor;
-  } else if (c.count == 2) {
+  } else {
+    // 2 or 3 points: one real 45 degree diagonal, colour 2 at the top-left,
+    // the primary over the middle 50%, colour 3 (or colour 2 again) at the
+    // bottom-right. The primary also sits underneath as the base colour.
+    _colorLayer.backgroundColor = c[0].CGColor;
     CAGradientLayer* g = [CAGradientLayer layer];
     g.frame = b;
-    g.colors = @[ (id)c[0].CGColor, (id)c[1].CGColor ];
-    g.startPoint = CGPointMake(0, 1);  // Top-left (y up).
-    g.endPoint = CGPointMake(1, 0);
+    g.colors = DiagonalStops(c);
+    g.locations = @[ @0, @0.25, @0.75, @1 ];
+    ConfigureDiagonal(g, b.size);
     [_colorLayer addSublayer:g];
-  } else {
-    CGFloat r = 0, gg = 0, bb = 0;
-    for (NSColor* p in c) {
-      CGFloat pr, pg, pb;
-      RGBOf(p, &pr, &pg, &pb);
-      r += pr / 3; gg += pg / 3; bb += pb / 3;
-    }
-    _colorLayer.backgroundColor =
-        [NSColor colorWithSRGBRed:r green:gg blue:bb alpha:0.94].CGColor;
-    const CGPoint centers[3] = {{0.12, 0.88}, {0.95, 0.65}, {0.45, 0.02}};
-    for (int i = 0; i < 3; ++i) {
-      CAGradientLayer* g = [CAGradientLayer layer];
-      g.frame = b;
-      g.type = kCAGradientLayerRadial;
-      g.colors = @[
-        (id)[c[i] colorWithAlphaComponent:1].CGColor,
-        (id)[c[i] colorWithAlphaComponent:0.55].CGColor,
-        (id)[c[i] colorWithAlphaComponent:0].CGColor
-      ];
-      g.locations = @[ @0, @0.45, @1 ];
-      g.startPoint = centers[i];
-      g.endPoint = CGPointMake(centers[i].x + 1.0, centers[i].y + 1.0);
-      [_colorLayer addSublayer:g];
-    }
   }
 }
 

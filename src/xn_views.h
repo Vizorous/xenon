@@ -128,15 +128,9 @@ typedef NS_ENUM(NSInteger, XNPressStyle) {
 NSColor* _Nullable XNLerpColor(NSColor* _Nullable a, NSColor* _Nullable b,
                                CGFloat t, NSAppearance* appearance);
 
-// The command bar's material, shared by the command bar, find bar, dialog
-// bubbles and popovers so they cannot drift apart: Regular glass at strength
-// 1 over a full backdrop blur, under a frosted fill and a hairline rim. The
-// returned glass hosts its content in |contentView|, which is the frost
-// XNBoxView (put subviews in it).
-XNGlassView* XNCreateCommandBarMaterial(NSRect frame, CGFloat cornerRadius);
-// Gives a SHOWN NSPopover the same material: lays it over the system popover
-// background (the popover frame's own glass), under the content, rounded like
-// that background. Safe to call again; no effect when the popover is not shown.
+// Gives a SHOWN NSPopover the command bar's glass + frost: laid over the system
+// popover background (the popover frame's own glass), under the content,
+// rounded like that background. Safe to call again; no effect when the popover is not shown.
 void XNApplyCommandBarMaterialToPopover(NSPopover* popover);
 
 // YES when real Liquid Glass (NSGlassEffectView) is available (macOS 26+).
@@ -287,31 +281,6 @@ void XNSetSize(NSView* view, CGFloat width, CGFloat height);
 void XNSetToolTipIfChanged(NSView* view, NSString* _Nullable tip);
 void XNSetHiddenIfChanged(NSView* view, BOOL hidden);
 void XNSetConstantIfChanged(NSLayoutConstraint* constraint, CGFloat constant);
-// What to do with the click that ended a menu's tracking. AppKit swallows a
-// mouse-down outside a popped-up NSMenu (it only dismisses the menu); Xenon
-// hands it on like a normal click. Pure decision, no side effects:
-// |ending| is the event that ended tracking, |startEvent| the current event
-// when tracking began (a stale one never counts), |itemChosen| whether an item
-// action ran, |excluded| a view whose area only closes the menu (the button
-// that opened it). Returns the window the click belongs to (one of this app's)
-// and the click's point in it, or nil when nothing should be re-dispatched.
-NSWindow* _Nullable XNMenuClickThroughTarget(NSEvent* _Nullable ending,
-                                             NSEvent* _Nullable startEvent,
-                                             BOOL itemChosen,
-                                             NSView* _Nullable excluded,
-                                             NSPoint* _Nullable windowPoint);
-// The mouse-down to send to |window| for |ending| at |windowPoint|.
-NSEvent* XNMenuClickThroughEvent(NSEvent* ending, NSWindow* window, NSPoint windowPoint);
-// [menu popUpMenuPositioningItem:nil atLocation:location inView:view], then,
-// when the menu was dismissed by a click elsewhere in this app (not on
-// |excluded|, no item chosen), sends that click to the window under it.
-// Returns YES when a click was passed on.
-BOOL XNPopUpMenuPassingClickThrough(NSMenu* menu, NSPoint location, NSView* view,
-                                    NSView* _Nullable excluded);
-// Test hook: called with the ending event (may be nil) and whether it was
-// passed on, after every XNPopUpMenuPassingClickThrough.
-extern void (^_Nullable XNMenuClickThroughObserver)(NSEvent* _Nullable ending, BOOL passed);
-
 // A flexible spacer for stack views.
 NSView* XNFlexibleSpacer(void);
 // 1pt wide / tall rule using XNTheme.toolbarSeparator.

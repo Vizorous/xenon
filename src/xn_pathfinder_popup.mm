@@ -10,6 +10,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_icon.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
 const NSTimeInterval kXNPathfinderPopupAnimationDuration = 0.25;
 const NSTimeInterval kXNPathfinderPopupAutoDismiss = 8;
@@ -296,7 +297,9 @@ static NSInteger gReduceOverride = -1;
 
 - (void)optionsClicked:(NSButton*)sender {
   [_timer invalidate];  // A menu is up: hold the popup.
-  [_menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight(sender.bounds) + 4) inView:sender];
+  [_menu popUpMenuPositioningItem:nil
+                       atLocation:NSMakePoint(0, NSHeight(sender.bounds) + 4)
+                           inView:sender];
   if (!_finished) {
     [self startAutoDismiss];
   }
