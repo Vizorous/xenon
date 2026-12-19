@@ -310,6 +310,28 @@ if [ -z "$DRY" ] && [ $PREFLIGHT_FAIL -eq 0 ]; then
   RUNNER=$$
   ( sleep "$RUN_TIMEOUT"; echo "RUN TIMEOUT" > "$RUN/ABORT"
     pkill -9 -f -- "--user-data-dir=$TMPROOT"; kill -TERM "$RUNNER" ) & WATCHDOG=$!
+
+  # Warm-up: the first exec of a newly written app bundle (a fresh link, or
+  # just a clone of it) stalls about 1.2 s in the kernel before dyld runs its
+  # first instruction (`sample` shows the main thread at _dyld_start for the
+  # whole stall; a second launch of the same file: ~350 ms). No app code runs
+  # then, and a user pays it once per installed binary. day-launch measures a
+  # cold *profile* start (STARTUP_COLD_WINDOW_MS), so the binary runs once
+  # here: background launch on the Testing Display, no input, killed once its
+  # window is up. Its time is logged, not judged.
+  WARM="$TMPROOT/prof-warmup"; mkdir -p "$WARM"
+  echo '{"browser":{"confirm_to_quit":false}}' > "$WARM/Local State"
+  printf '%s\treal\tlaunch\twarm-up %s (no input)\tpid=0\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$APP" >> "$INPUT_LOG"
+  open -g -n "$APP" --args --user-data-dir="$WARM" --use-mock-keychain --no-first-run \
+    --no-default-browser-check --disable-background-networking --disable-component-update \
+    --window-position="$((DISP_X + 80)),$((DISP_Y + 60))" --window-size=1200,800 \
+    --xenon-perf-log="$RUN/warmup-perf.log" about:blank
+  for _ in $(seq 1 400); do grep -q '"startup"' "$RUN/warmup-perf.log" 2>/dev/null && break; sleep 0.05; done
+  WARM_MS=$(sed -n 's/.*"event":"startup","ms":\([0-9.]*\).*/\1/p' "$RUN/warmup-perf.log" 2>/dev/null | head -1)
+  sleep 1
+  pkill -TERM -f -- "--user-data-dir=$WARM" 2>/dev/null; sleep 2
+  pkill -9 -f -- "--user-data-dir=$WARM" 2>/dev/null
+  check ok "warm-up launch: first exec of this binary, process start -> window ${WARM_MS:-?} ms (not judged)"
 fi
 
 start_recorder() { # rolling short chunks of the Testing Display region; kept only on failure

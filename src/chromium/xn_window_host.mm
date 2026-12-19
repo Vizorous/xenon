@@ -73,6 +73,8 @@ constexpr double kHoldSeconds = 3;
 // The backdrop covers a shown page that has no frame yet for at most this
 // long (then the page shows, ready or not).
 constexpr double kCoverCapSeconds = 4;
+// The shown page takes the focus this long after a reveal (the frame after).
+constexpr double kFocusDelaySeconds = 0.012;
 // Give up waiting for a Space's member after this long.
 constexpr double kSwitchTimeoutSeconds = 20;
 // A close the user asked for that leaves members behind (a beforeunload
@@ -1561,12 +1563,14 @@ void InstallOnce() {
   }
   if (_hostWindow.keyWindow) {
     // The page takes the focus (as Arc), unless the Space shows no page.
-    content::WebContents* contents =
-        incoming.browser ? incoming.browser->GetTabStripModel()->GetActiveWebContents()
-                         : nullptr;
-    if (contents && !_shell.commandBar) {
-      contents->Focus();
-    }
+    // One frame later: in the key window the focus change (first responder,
+    // text input context, the renderer's focus) is main-thread work the
+    // landing frame of a slide does not need.
+    __weak XNWindowHost* weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kFocusDelaySeconds * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+                     [weakSelf focusShownPageOfSpace:sid];
+                   });
   } else {
     // The app is not active: Chromium still treats the shown Space as the
     // last active one (menus, links from other apps, last-used profile).
@@ -1583,6 +1587,20 @@ void InstallOnce() {
     });
   }
   [self pump];
+}
+
+- (void)focusShownPageOfSpace:(NSInteger)sid {
+  if (_closing || Quitting() || _shown != sid || !_hostWindow.keyWindow || _shell.commandBar) {
+    return;
+  }
+  auto it = _members.find(sid);
+  if (it == _members.end() || !it->second.browser) {
+    return;
+  }
+  if (content::WebContents* contents =
+          it->second.browser->GetTabStripModel()->GetActiveWebContents()) {
+    contents->Focus();
+  }
 }
 
 // Crossfades the page views from member |from| to |sid| (already _shown; the

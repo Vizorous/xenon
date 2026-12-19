@@ -11,6 +11,9 @@
 //   {"event":"space_switch_frame","ms":16.7,"t":...}  every display frame
 //                                                      interval while a Space
 //                                                      switch is in progress
+//                                                      (a window opening or
+//                                                      closing, or a quit, is
+//                                                      not a switch)
 //   {"event":"space_switch","ms":412.0,"frames":24,"worst_ms":33.1,
 //    "dropped":2,"t":...}                              one per switch
 //   {"event":"tab_open","ms":180.3,"url":"...","t":...}  tab inserted -> its

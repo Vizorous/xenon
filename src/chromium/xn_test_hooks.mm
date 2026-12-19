@@ -13,9 +13,12 @@
 #include <string>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/command_line.h"
+#include "base/functional/bind.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -72,6 +75,9 @@ double ProcessStart() {
   double _lastFrame;
   // Space switch tracking.
   NSString* _spaceKey;
+  NSUInteger _windowCount;  // Hosts + Xenon windows when _spaceKey was taken.
+  BOOL _closingAll;         // Cmd+Q / Quit: chrome::OnClosingAllBrowsers(true).
+  base::CallbackListSubscription _closingAllSubscription;
   double _switchUntil;
   double _switchStart;
   int _switchFrames;
@@ -90,6 +96,16 @@ double ProcessStart() {
 @synthesize statePath = _statePath;
 
 - (void)start {
+  // A quit starts with "closing all browsers" (on the Mac before
+  // browser_shutdown::IsTryingToQuit() is set); from then on window changes
+  // are teardown, never a Space switch.
+  __weak XNTestHooks* weakSelf = self;
+  _closingAllSubscription = chrome::AddClosingAllBrowsersCallback(base::BindRepeating(^(bool closing) {
+    XNTestHooks* me = weakSelf;
+    if (me) {
+      me->_closingAll = closing;
+    }
+  }));
   if (_perfPath.length) {
     [NSFileManager.defaultManager createFileAtPath:_perfPath contents:nil attributes:nil];
     _perf = [NSFileHandle fileHandleForWritingAtPath:_perfPath];
@@ -149,10 +165,12 @@ double ProcessStart() {
   _nextStateCheck = 0;  // Check on the next frame.
 }
 
-// "<shown space id per host>|<bound space index per window>".
-- (NSString*)spaceKeyAndSwapping:(BOOL*)swapping {
+// "<shown space id per host>|<bound space index per window>". |windows|: the
+// number of hosts and Xenon windows it was taken from.
+- (NSString*)spaceKeyAndSwapping:(BOOL*)swapping windows:(NSUInteger*)windows {
   NSMutableArray* parts = [NSMutableArray array];
   *swapping = NO;
+  *windows = XNWindowHost.allHosts.count + xenon::XenonWindow::All().size();
   for (XNWindowHost* host in XNWindowHost.allHosts) {
     [parts addObject:[NSString stringWithFormat:@"h%ld", (long)host.shownSpaceID]];
     *swapping |= host.swapping;
@@ -181,7 +199,7 @@ double ProcessStart() {
 }
 
 - (void)trackSpaceSwitch:(double)frame interval:(double)interval {
-  if (browser_shutdown::IsTryingToQuit() || browser_shutdown::HasShutdownStarted()) {
+  if (_closingAll || browser_shutdown::IsTryingToQuit() || browser_shutdown::HasShutdownStarted()) {
     // Quitting closes the windows one by one, which changes the shown / bound
     // Spaces: that is teardown, not a Space switch (a Cmd+Q right after a
     // switch otherwise logged its close work as a switch frame).
@@ -189,9 +207,15 @@ double ProcessStart() {
     return;
   }
   BOOL swapping = NO;
-  NSString* key = [self spaceKeyAndSwapping:&swapping];
-  const BOOL changed = _spaceKey && ![key isEqualToString:_spaceKey];
+  NSUInteger windows = 0;
+  NSString* key = [self spaceKeyAndSwapping:&swapping windows:&windows];
+  // A window that opened or closed changes the key too, but a Space switch
+  // never changes the set of windows (the full-mode run's Cmd+Q right after
+  // the switches logged its close work as one ~55 ms "switch" frame, 1 s
+  // after the last switch had ended).
+  const BOOL changed = _spaceKey && ![key isEqualToString:_spaceKey] && windows == _windowCount;
   _spaceKey = key;
+  _windowCount = windows;
   const BOOL active = frame < _switchUntil;
   if (changed || swapping) {
     if (!active) {

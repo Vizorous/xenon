@@ -848,6 +848,51 @@ void RunDayPerf() {
   }
   DayPerf(@"tab_open_commit_median_ms", DayPercentile(opens, 0.5), DayThreshold(@"TAB_OPEN_COMMIT_MS", 1200), @"ms");
   DayPerf(@"tab_open_commit_max_ms", DayPercentile(opens, 1), 0, @"ms");
+  // Cmd+T -> command bar: the key through the window's key-equivalent path,
+  // to the end of the run-loop turn that commits the bar's first frame
+  // (AppKit layout and display, then the Core Animation commit).
+  {
+    std::vector<double> bars, renders;
+    NSWindow* w = e.c.window;
+    for (int i = 0; i < 5; ++i) {
+      Spin(0.7);  // The spare bar is built 0.4 s after the last dismiss.
+      __block double committed = 0;
+      CFRunLoopObserverRef obs = CFRunLoopObserverCreateWithHandler(
+          kCFAllocatorDefault, kCFRunLoopBeforeWaiting, false, INT_MAX,
+          ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+            committed = NowS();
+          });
+      const double t0 = NowS();
+      [w performKeyEquivalent:ShortcutKey(w, kCmd, @"t", 17)];
+      CFRunLoopAddObserver(CFRunLoopGetMain(), obs, kCFRunLoopCommonModes);
+      // A 1 ms no-op animation in the same commit: its completion comes back
+      // once the render server has drawn a frame of that commit.
+      __block double rendered = 0;
+      if (NSView* bar = e.c.commandBar) {
+        [CATransaction begin];
+        [CATransaction setCompletionBlock:^{
+          rendered = NowS();
+        }];
+        CABasicAnimation* probe = [CABasicAnimation animationWithKeyPath:@"zPosition"];
+        probe.fromValue = @0;
+        probe.toValue = @0;
+        probe.duration = 0.001;
+        [bar.layer addAnimation:probe forKey:@"xn.perf.probe"];
+        [CATransaction commit];
+      }
+      WaitFor(^{ return committed > 0; }, 2);
+      WaitFor(^{ return rendered > 0; }, 2);
+      renders.push_back(rendered > 0 ? (rendered - t0) * 1000 : 99999);
+      CFRunLoopRemoveObserver(CFRunLoopGetMain(), obs, kCFRunLoopCommonModes);
+      CFRelease(obs);
+      bars.push_back(e.c.commandBar && committed > 0 ? (committed - t0) * 1000 : 99999);
+      if (e.c.commandBar) [e.c dismissCommandBar];
+    }
+    DayPerf(@"tab_open_bar_frame_median_ms", DayPercentile(bars, 0.5), 0, @"ms");
+    DayPerf(@"tab_open_bar_frame_max_ms", DayPercentile(bars, 1), 0, @"ms");
+    DayPerf(@"tab_open_bar_rendered_median_ms", DayPercentile(renders, 0.5), 0, @"ms");
+    DayPerf(@"tab_open_bar_rendered_max_ms", DayPercentile(renders, 1), 0, @"ms");
+  }
   ResetXenon(e);
   auto memory = [&](int n) {
     Spin(3);
