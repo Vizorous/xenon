@@ -39,10 +39,6 @@ constexpr CGFloat kFindBarHeight = 40;
     self.accessibilityRole = NSAccessibilityGroupRole;
     self.accessibilityLabel = @"Find in page";
 
-    // Legible over any page (a white form, a saturated hero image): Regular
-    // glass, fully (no Clear layer), over a within-window backdrop blur,
-    // under a frosted fill and a hairline rim. The page still tints it, the
-    // text never sits on raw page pixels.
     // The shared Xenon material: plain default glass (as the command bar),
     // the controls hosted directly on it.
     _glass = [[XNGlassView alloc] initWithFrame:self.bounds];
@@ -191,7 +187,9 @@ constexpr CGFloat kFindBarHeight = 40;
   _prev.enabled = has_match;
   _next.enabled = has_match;
   _count.textColor = (total == 0 && _field.stringValue.length)
-                         ? XNTheme.destructive
+                         // A light rose, not the stark system red: pastel in dark,
+                         // a softer coral in light; text only, no fill.
+                         ? XNDynamicColor(XNRGBA(230, 90, 90, 1), XNRGBA(255, 120, 120, 1))
                          : XNTheme.secondaryText;
 }
 
