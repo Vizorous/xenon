@@ -7670,40 +7670,71 @@ void TestCustomizeSpaceColor(void) {
       [panel.emojiButton selectEmoji:space.emoji];
     }
 
-    // Disc mapping: centre white, rim dark, mid saturated.
-    NSColor* centre = [XNColorDiscView colorForUnitPoint:NSMakePoint(0, 0)];
-    NSColor* mid = [XNColorDiscView colorForUnitPoint:NSMakePoint(0.5, 0)];
-    NSColor* rim = [XNColorDiscView colorForUnitPoint:NSMakePoint(0.97, 0)];
-    Check(centre.brightnessComponent > 0.99 && centre.saturationComponent < 0.01,
-          @"disc centre is white");
-    Check(mid.saturationComponent > 0.99 && mid.brightnessComponent > 0.99,
-          @"disc mid radius is fully saturated");
-    Check(rim.brightnessComponent < 0.2, @"disc outer edge is dark");
-    CGFloat h1 = [XNColorDiscView colorForUnitPoint:NSMakePoint(0.5, 0)].hueComponent;
-    CGFloat h2 = [XNColorDiscView colorForUnitPoint:NSMakePoint(0, 0.5)].hueComponent;
+    // OKLCH wheel: centre grey, rim chromatic, angle = hue, L from the slider.
+    NSColor* centre = [XNColorDiscView colorForLightness:0.7 unitPoint:NSMakePoint(0, 0)];
+    NSColor* mid = [XNColorDiscView colorForLightness:0.7 unitPoint:NSMakePoint(0.5, 0)];
+    NSColor* dark = [XNColorDiscView colorForLightness:0.2 unitPoint:NSMakePoint(0.5, 0)];
+    Check(centre.saturationComponent < 0.01, @"wheel centre is grey");
+    Check(mid.saturationComponent > 0.2, @"wheel mid radius is chromatic");
+    Check(dark.brightnessComponent < mid.brightnessComponent, @"lower L is darker");
+    CGFloat h1 = [XNColorDiscView colorForLightness:0.7 unitPoint:NSMakePoint(0.5, 0)].hueComponent;
+    CGFloat h2 = [XNColorDiscView colorForLightness:0.7 unitPoint:NSMakePoint(0, 0.5)].hueComponent;
     Check(fabs(h1 - h2) > 0.2, @"angle changes hue");
-    Check(panel.disc.window && [panel.disc renderedColorAtUnitPoint:NSMakePoint(0, 0)]
-                                       .brightnessComponent > 0.97 &&
-              [panel.disc renderedColorAtUnitPoint:NSMakePoint(0.95, 0)]
-                      .brightnessComponent < 0.3,
-          @"cached disc bitmap: white centre, dark rim");
-    NSPoint u = [XNColorDiscView unitPointForColor:rim];
-    Check(fabs(u.x - 0.97) < 0.02 && fabs(u.y) < 0.02, @"colour <-> disc point round trips");
+    {
+      NSColor* src = RGB(0.9, 0.3, 0.4);
+      CGFloat L, C, h;
+      [XNColorDiscView getOKLCHForColor:src lightness:&L chroma:&C hue:&h];
+      NSColor* back = [XNColorDiscView colorWithOKLCHLightness:L chroma:C hue:h];
+      Check(SameColor(src, back) && L > 0.4 && L < 0.8 && C > 0.1,
+            @"sRGB <-> OKLCH round trips");
+      NSColor* white = [XNColorDiscView colorWithOKLCHLightness:1 chroma:0 hue:0];
+      Check(white.brightnessComponent > 0.999 && white.saturationComponent < 0.001,
+            @"OKLCH L=1 is white");
+    }
+    Check(panel.disc.window && panel.disc.lightnessSlider &&
+              [panel.disc renderedColorAtUnitPoint:NSMakePoint(0, 0)].saturationComponent < 0.03 &&
+              [panel.disc renderedColorAtUnitPoint:NSMakePoint(0.7, 0)].saturationComponent > 0.1,
+          @"cached wheel bitmap: grey centre, chromatic outside");
+    CGFloat lightBefore = panel.disc.activeLightness;
+    [panel.disc setActiveLightness:0.15];
+    Check(fabs(panel.disc.activeLightness - 0.15) < 1e-6 &&
+              [panel.disc renderedColorAtUnitPoint:NSMakePoint(0, 0)].brightnessComponent < 0.3 &&
+              panel.disc.points[0].brightnessComponent < lightBefore,
+          @"lightness slider darkens the wheel and the point");
+    {
+      // The knob is free: requested hue/chroma, never moved by lightness.
+      [panel.disc moveActivePuckToUnitPoint:NSMakePoint(0.9, 0.1)];
+      NSPoint k0 = [panel.disc centerOfPuckAtIndex:0];
+      NSPoint dc = NSMakePoint(NSMidX(panel.disc.bounds), 0);
+      [panel.disc setActiveLightness:0.95];
+      NSPoint k1 = [panel.disc centerOfPuckAtIndex:0];
+      [panel.disc setActiveLightness:0.1];
+      NSPoint k2 = [panel.disc centerOfPuckAtIndex:0];
+      (void)dc;
+      Check(fabs(k0.x - k1.x) < 0.01 && fabs(k0.y - k1.y) < 0.01 &&
+                fabs(k0.x - k2.x) < 0.01 && fabs(k0.y - k2.y) < 0.01,
+            @"changing lightness never moves the knob");
+      NSPoint cc = [panel.disc centerOfPuckAtIndex:0];
+      Check(hypot(k0.x - (NSMidX(panel.disc.bounds)), 0) > 0 && cc.x > NSMidX(panel.disc.bounds) + 90,
+            @"knob sits at the requested outer radius, not snapped to the gamut edge");
+    }
+    [panel.disc setActiveLightness:lightBefore];
+    NSPoint u = [XNColorDiscView unitPointForColor:mid];
+    Check(fabs(u.x - 0.5) < 0.02 && fabs(u.y) < 0.02, @"colour <-> wheel point round trips");
 
     [panel.disc moveActivePuckToUnitPoint:NSMakePoint(0.9, 0.1)];
     Spin(0.2);
     Check(space.backgroundPoints.count == 1 &&
-              space.backgroundPoints[0].brightnessComponent < 0.4 &&
+              space.backgroundPoints[0].saturationComponent > 0.2 &&
               bg.hasBackground && !bg.hidden,
-          @"moving the puck to the outer disc sets a dark one-point background live");
+          @"moving the puck to the outer wheel sets a chromatic one-point background live");
     Check(SurfacesAreGlass(c, YES) && BackdropBehindGlass(c, YES),
           @"live preview: the background lies behind the sidebar / strip glass, lightly tinted");
     Check(c.customizePanel == panel && panel.window.visible,
           @"popover stays open while the background changes");
     [panel.disc moveActivePuckToUnitPoint:NSMakePoint(0, 0)];
-    Check(space.backgroundPoints[0].saturationComponent < 0.02 &&
-              space.backgroundPoints[0].brightnessComponent > 0.98,
-          @"puck at the centre gives white");
+    Check(space.backgroundPoints[0].saturationComponent < 0.02,
+          @"puck at the centre gives grey");
     // Real drag through synthesized events.
     NSPoint start = [panel.disc centerOfPuckAtIndex:0];
     NSPoint target = NSMakePoint(start.x + 40, start.y);
@@ -7736,7 +7767,28 @@ void TestCustomizeSpaceColor(void) {
               space.backgroundPoints[0].saturationComponent > 0.1,
           @"dragging the puck moves it and updates the model");
 
-    // Gradient points.
+    // Gradient points share one lightness.
+    [panel.addPointButton performClick:nil];
+    [panel.addPointButton performClick:nil];
+    {
+      Check(panel.disc.points.count == 3, @"three gradient points");
+      NSPoint kp[3];
+      for (NSInteger i = 0; i < 3; ++i) kp[i] = [panel.disc centerOfPuckAtIndex:i];
+      [panel.disc setActiveLightness:0.4];
+      BOOL allL = YES, still = YES;
+      for (NSInteger i = 0; i < 3; ++i) {
+        CGFloat L, C, h;
+        [XNColorDiscView getOKLCHForColor:panel.disc.points[i] lightness:&L chroma:&C hue:&h];
+        // Chroma can be gamut-mapped, but L is exact up to 8-bit rounding.
+        allL = allL && fabs(L - 0.4) < 0.01;
+        NSPoint k = [panel.disc centerOfPuckAtIndex:i];
+        still = still && fabs(k.x - kp[i].x) < 0.01 && fabs(k.y - kp[i].y) < 0.01;
+      }
+      Check(allL, @"setting L sets every point's lightness");
+      Check(still, @"changing the shared L moves no knob");
+      [panel.removePointButton performClick:nil];
+      [panel.removePointButton performClick:nil];
+    }
     [panel.addPointButton performClick:nil];
     Check(panel.disc.points.count == 2 && space.backgroundPoints.count == 2 &&
               panel.disc.activeIndex == 1,
@@ -7746,7 +7798,7 @@ void TestCustomizeSpaceColor(void) {
               !panel.addPointButton.enabled,
           @"+ adds a 3rd point; add disabled at 3");
     [panel.disc moveActivePuckToUnitPoint:NSMakePoint(-0.5, 0)];
-    Check(SameColor(space.backgroundPoints[2], [XNColorDiscView colorForUnitPoint:NSMakePoint(-0.5, 0)]) &&
+    Check(SameColor(space.backgroundPoints[2], panel.disc.points[2]) &&
               bg.points.count == 3,
           @"moving puck 3 changes only point 3; background shows 3 points");
     [panel.pointButtons[0] performClick:nil];

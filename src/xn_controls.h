@@ -57,6 +57,10 @@ constexpr double XNSliderSnapRange = 0.03;
 // |value| snapped to the detent when within XNSliderSnapRange of it.
 double XNSliderSnappedValue(double value);
 NSSlider* XNCreateSlider(double value);  // 0...1, detent at 0.75
+// Colours the knob (and the filled track) of a slider from XNCreateSlider;
+// nil: the system look.
+void XNSetSliderTint(NSSlider* slider, NSColor* _Nullable tint);
+NSColor* _Nullable XNSliderTint(NSSlider* slider);
 NSProgressIndicator* XNCreateProgressBar(double fraction);  // 0...1
 NSProgressIndicator* XNCreateThrobber(void);
 NSBox* XNCreateSeparator(void);

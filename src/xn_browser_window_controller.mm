@@ -1074,6 +1074,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                                            modelProvider:^id<XNBrowserModelProtocol> {
                                              return weakSelf.model;
                                            }];
+  _tabSwitcher.spaceColorProvider = ^NSColor* {
+    return weakSelf.loadingBar.barColor;  // The Space's first colour.
+  };
 
   // Window backdrop: an opaque base + Figma tint (1:61 / 1:134). Never a
   // behind-window blur: the glass panels refract what the window composites
@@ -1365,6 +1368,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   NSColor* color = _loadingBar.barColor;
   _toolbar.omnibox.caretColor = color;
   _commandBar.field.caretColor = color;
+  _commandBar.spaceColor = color;
 }
 
 // Shows the current space's background behind the sidebar and the chrome;
@@ -2451,6 +2455,11 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
                        ofView:anchor
                 preferredEdge:NSRectEdgeMaxX];
   [panel.window makeFirstResponder:panel.nameField];
+  // Caret at the end, nothing selected (makeFirstResponder: selects all).
+  if ([panel.nameField.currentEditor isKindOfClass:NSTextView.class]) {
+    NSTextView* editor = (NSTextView*)panel.nameField.currentEditor;
+    editor.selectedRange = NSMakeRange(editor.string.length, 0);
+  }
   // A click anywhere outside the popover (and its emoji picker) dismisses it
   // like Done. The monitor, not NSPopoverBehaviorTransient, so the emoji
   // sub-popover, colour panel and sliders never close it.

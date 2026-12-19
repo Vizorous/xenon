@@ -48,6 +48,8 @@ NS_ASSUME_NONNULL_BEGIN
 // label-colour wash with a hairline border that turns accent when editing.
 @interface XNGlassTextField : NSTextField
 @property(nonatomic, readonly) BOOL focused;
+// Focus ring, caret and selection colour (nil: the accent / system).
+@property(nonatomic, strong, nullable) NSColor* tintColor;
 @end
 
 // Icon choice button: shows the current icon (an emoji or an SF Symbol, see
@@ -55,6 +57,8 @@ NS_ASSUME_NONNULL_BEGIN
 // SF Symbol picker (search, categories, skin tones). There is no free-text
 // entry.
 @interface XNEmojiPickerButton : NSButton
+// Focus ring colour (nil: the accent).
+@property(nonatomic, strong, nullable) NSColor* tintColor;
 // A short curated set (the picker's suggestions).
 + (NSArray<NSString*>*)emojiChoices;
 // The persisted icon string: an emoji, or "sf:<symbol name>".
@@ -87,12 +91,23 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)installInAlert:(NSAlert*)alert;
 @end
 
-// Colour disc: white in the centre, saturated hues around it (angle = hue),
-// darker toward the rim. Up to 3 draggable pucks, one active.
+// OKLCH colour wheel: angle = hue, radius = chroma (centre grey, rim 0.33),
+// drawn at the active point's lightness with out-of-gamut chroma clamped to
+// sRGB. A lightness slider sits below the wheel. Up to 3 draggable knobs, one
+// active; colours are emitted as sRGB NSColors.
 @interface XNColorDiscView : NSView
-// Maps a point of the unit disc (-1...1 each axis, +y up) to a colour, and back.
-+ (NSColor*)colorForUnitPoint:(NSPoint)p;
+// Preferred view height (wheel + slider) for any width of ~268.
++ (CGFloat)preferredHeight;
+// Colour at a point of the unit wheel (-1...1 each axis, +y up) at |lightness|.
++ (NSColor*)colorForLightness:(CGFloat)lightness unitPoint:(NSPoint)p;
+// Unit-wheel point (hue, chroma) of a colour; lightness is not part of it.
 + (NSPoint)unitPointForColor:(NSColor*)color;
+// OKLab/OKLCH helpers (hue in radians). The colour is gamut-clamped sRGB.
++ (NSColor*)colorWithOKLCHLightness:(CGFloat)L chroma:(CGFloat)C hue:(CGFloat)h;
++ (void)getOKLCHForColor:(NSColor*)color
+               lightness:(CGFloat*)L
+                  chroma:(CGFloat*)C
+                     hue:(CGFloat*)h;
 @property(nonatomic, copy) NSArray<NSColor*>* points;  // 1...3
 @property(nonatomic) NSInteger activeIndex;
 // Called on every change from the user (drag or programmatic hook).
@@ -101,6 +116,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)moveActivePuckToUnitPoint:(NSPoint)p;
 // Colour of the cached bitmap at |p| on the unit disc, for tests.
 - (NSColor*)renderedColorAtUnitPoint:(NSPoint)p;
+// Lightness (0...1) of the active point; setting it notifies.
+@property(nonatomic, readonly) CGFloat activeLightness;
+- (void)setActiveLightness:(CGFloat)lightness;
+@property(nonatomic, readonly) NSView* lightnessSlider;
 // Centre of puck |index| in the view's coordinates.
 - (NSPoint)centerOfPuckAtIndex:(NSInteger)index;
 @end
@@ -113,6 +132,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSTextField* nameField;
 @property(nonatomic, readonly) XNEmojiPickerButton* emojiButton;
 @property(nonatomic, readonly) XNColorDiscView* disc;
+// The Space colour the fields and slider knobs take (nil: none chosen yet).
+@property(nonatomic, readonly, nullable) NSColor* spaceTint;
 @property(nonatomic, readonly) NSArray<NSButton*>* pointButtons;  // Per point.
 @property(nonatomic, readonly) NSButton* addPointButton;
 @property(nonatomic, readonly) NSButton* removePointButton;

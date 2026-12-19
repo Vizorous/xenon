@@ -1151,7 +1151,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   tab.bookmarked = !ntp && _services &&
                    _services->IsBookmarked(contents->GetLastCommittedURL());
   tab.title = title;
-  tab.loading = contents->IsLoading();
+  // Like Chrome's tab strip: the throbber follows ShouldShowLoadingUI(), which
+  // is false for same-document navigations (pushState, #fragment) and
+  // background fetches; IsLoading() alone is true for those too.
+  tab.loading = contents->ShouldShowLoadingUI();
   tab.loadProgress = tab.loading ? contents->GetLoadProgress() : 0;
   tab.canGoBack = contents->GetController().CanGoBack();
   tab.canGoForward = contents->GetController().CanGoForward();

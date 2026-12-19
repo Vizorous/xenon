@@ -117,6 +117,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
@@ -7045,6 +7046,22 @@ void RunCustomize() {
                                                   NSMakePoint(20, 20))];
   Check(e.c.customizePanel == panel, @"popover: press inside keeps it open");
   Check(panel.points.count == 3, @"popover shows 3 gradient points");
+  {
+    NSTextView* ed = (NSTextView*)panel.nameField.currentEditor;
+    Check(ed && ed.selectedRange.length == 0 && ed.selectedRange.location == ed.string.length,
+          @"popover: the name opens with the caret at the end, nothing selected");
+    NSColor* tint = panel.spaceTint;
+    Check(tint && [((XNGlassTextField*)panel.nameField).tintColor isEqual:tint] &&
+              [panel.emojiButton.tintColor isEqual:tint] &&
+              [XNSliderTint(panel.intensitySlider) isEqual:tint] &&
+              [XNSliderTint(panel.glassSlider) isEqual:tint] &&
+              [XNSliderTint(panel.blurSlider) isEqual:tint],
+          @"popover: name / emoji focus ring and the three slider knobs take the Space colour");
+    Check(ed && [ed.insertionPointColor isEqual:tint] &&
+              [ed.selectedTextAttributes[NSBackgroundColorAttributeName]
+                  isEqual:[tint colorWithAlphaComponent:0.35]],
+          @"popover: the name's caret and selection take the Space colour");
+  }
   // Live preview: the popover (anchored in the sidebar) stays up while the
   // background is cleared and set again.
   [e.model setBackgroundPoints:@[]
@@ -7396,6 +7413,10 @@ void CommandBarLook(Env& e) {
   NSColor* spaceColor = XNCleanBackgroundPoints(model.store.space.backgroundPoints).firstObject;
   Check(spaceColor && [fe.insertionPointColor isEqual:spaceColor],
         @"command bar caret takes the Space's colour");
+  Check(spaceColor && [bar.spaceColor isEqual:spaceColor] &&
+            [fe.selectedTextAttributes[NSBackgroundColorAttributeName]
+                isEqual:[spaceColor colorWithAlphaComponent:0.35]],
+        @"command bar row selection and text selection take the Space's colour");
   Note([NSString stringWithFormat:@"cmdbar editor=%@ insertionPointColor=%@ superview=%@",
                                   fe.className, fe.insertionPointColor, fe.superview.className]);
   // Hold for an external window capture while /tmp/xenon-hold exists.

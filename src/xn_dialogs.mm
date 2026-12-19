@@ -5,7 +5,10 @@
 
 #import <QuartzCore/QuartzCore.h>
 
+#include <algorithm>
+#include <cmath>
 #include <iterator>
+#include <vector>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
@@ -286,17 +289,27 @@ NSButton* NativeButton(NSString* title, BOOL isDefault) {
 namespace {
 
 // Translucent field chrome shared by the name field and the emoji button.
-void ApplyFieldChrome(NSView* v, BOOL focused) {
+void ApplyFieldChrome(NSView* v, BOOL focused, NSColor* tint = nil) {
   [v.effectiveAppearance performAsCurrentDrawingAppearance:^{
     v.layer.backgroundColor =
         [NSColor.labelColor colorWithAlphaComponent:0.07].CGColor;
     v.layer.borderColor =
-        (focused ? XNTheme.accent
+        (focused ? (tint ?: XNTheme.accent)
                  : [NSColor.labelColor colorWithAlphaComponent:0.16])
             .CGColor;
     v.layer.borderWidth = focused ? 1.5 : 0.5;
   }];
   v.layer.cornerRadius = 9;
+}
+
+// Caret and selection of a field editor in |tint| (nil: the system's).
+void ApplyEditorTint(NSTextView* editor, NSColor* tint) {
+  editor.insertionPointColor = tint ?: NSColor.textInsertionPointColor;
+  editor.selectedTextAttributes = tint
+      ? @{NSBackgroundColorAttributeName : [tint colorWithAlphaComponent:0.35],
+          NSForegroundColorAttributeName : NSColor.textColor}
+      : @{NSBackgroundColorAttributeName : NSColor.selectedTextBackgroundColor,
+          NSForegroundColorAttributeName : NSColor.selectedTextColor};
 }
 
 }  // namespace
@@ -332,6 +345,15 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
 
 @implementation XNGlassTextField {
   BOOL _focused;
+}
+@synthesize tintColor = _tintColor;
+
+- (void)setTintColor:(NSColor*)tint {
+  _tintColor = tint;
+  ApplyFieldChrome(self, _focused, tint);
+  if ([self.currentEditor isKindOfClass:NSTextView.class]) {
+    ApplyEditorTint((NSTextView*)self.currentEditor, tint);
+  }
 }
 
 + (Class)cellClass {
@@ -369,20 +391,26 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
   BOOL ok = [super becomeFirstResponder];
   if (ok) {
     _focused = YES;
-    ApplyFieldChrome(self, YES);
+    ApplyFieldChrome(self, YES, _tintColor);
+    if ([self.currentEditor isKindOfClass:NSTextView.class]) {
+      ApplyEditorTint((NSTextView*)self.currentEditor, _tintColor);
+    }
   }
   return ok;
 }
 
 - (void)textDidEndEditing:(NSNotification*)n {
+  if ([self.currentEditor isKindOfClass:NSTextView.class]) {
+    ApplyEditorTint((NSTextView*)self.currentEditor, nil);  // Shared editor.
+  }
   [super textDidEndEditing:n];
   _focused = NO;
-  ApplyFieldChrome(self, NO);
+  ApplyFieldChrome(self, NO, _tintColor);
 }
 
 - (void)viewDidChangeEffectiveAppearance {
   [super viewDidChangeEffectiveAppearance];
-  ApplyFieldChrome(self, _focused);
+  ApplyFieldChrome(self, _focused, _tintColor);
 }
 
 @end
@@ -392,6 +420,7 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
   NSPopover* _popover;
   XNIconPickerView* _pickerView;
 }
+@synthesize tintColor = _tintColor;
 
 + (NSArray<NSString*>*)emojiChoices {
   static NSArray<NSString*>* choices;
@@ -407,6 +436,11 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
     ];
   });
   return choices;
+}
+
+- (void)setTintColor:(NSColor*)tint {
+  _tintColor = tint;
+  ApplyFieldChrome(self, _popover.shown, tint);
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -457,7 +491,7 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
 
 - (void)viewDidChangeEffectiveAppearance {
   [super viewDidChangeEffectiveAppearance];
-  ApplyFieldChrome(self, _popover.shown);
+  ApplyFieldChrome(self, _popover.shown, _tintColor);
   [self updateTitle];
 }
 
@@ -498,13 +532,13 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
   [_popover showRelativeToRect:self.bounds
                         ofView:self
                  preferredEdge:NSRectEdgeMaxY];
-  ApplyFieldChrome(self, YES);
+  ApplyFieldChrome(self, YES, _tintColor);
 }
 
 - (void)selectEmoji:(NSString*)emoji {
   self.emoji = emoji;
   [_popover close];
-  ApplyFieldChrome(self, NO);
+  ApplyFieldChrome(self, NO, _tintColor);
   if (_onChange) {
     _onChange(_emoji);
   }
@@ -558,74 +592,308 @@ void ApplyFieldChrome(NSView* v, BOOL focused) {
 
 namespace {
 
-constexpr CGFloat kDiscMinBrightness = 0.08;
 constexpr CGFloat kDiscPuckRadius = 11;
-constexpr CGFloat kDiscInset = 14;
+constexpr CGFloat kDiscWheelDiameter = 220;
+constexpr CGFloat kDiscWheelTop = 8;
+constexpr CGFloat kDiscSliderGap = 14;
+constexpr CGFloat kDiscSliderHeight = 22;
+constexpr CGFloat kDiscSliderInset = 14;
+constexpr CGFloat kDiscBottomPad = 6;
+// Chroma at the wheel's rim. sRGB tops out near 0.323 (magenta-blue).
+constexpr double kDiscMaxChroma = 0.33;
+constexpr int kHueBins = 1024;
 
-NSColor* SRGBFromHSB(CGFloat h, CGFloat s, CGFloat v) {
-  h = h - floor(h);
-  CGFloat r = v, g = v, b = v;
-  if (s > 0) {
-    CGFloat sector = h * 6;
-    int i = (int)floor(sector);
-    CGFloat f = sector - i;
-    CGFloat p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f));
-    switch (i % 6) {
-      case 0: r = v; g = t; b = p; break;
-      case 1: r = q; g = v; b = p; break;
-      case 2: r = p; g = v; b = t; break;
-      case 3: r = p; g = q; b = v; break;
-      case 4: r = t; g = p; b = v; break;
-      default: r = v; g = p; b = q; break;
-    }
+// OKLab / OKLCH <-> sRGB (Bjorn Ottosson, https://bottosson.github.io/posts/oklab/).
+struct OKLCH {
+  double L, C, h;  // L 0...1, C >= 0, h radians.
+};
+
+inline double SRGBDecode(double v) {
+  return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
+}
+
+inline double SRGBEncode(double v) {
+  v = std::min(1.0, std::max(0.0, v));
+  return v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055;
+}
+
+// Linear sRGB (may be out of gamut) for an OKLab colour.
+void LinearSRGBFromOKLab(double L, double a, double b, double rgb[3]) {
+  double l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  double m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  double s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+  double l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+  rgb[0] = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+  rgb[1] = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+  rgb[2] = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+}
+
+OKLCH OKLCHFromSRGB(double r, double g, double b) {
+  double lr = SRGBDecode(r), lg = SRGBDecode(g), lb = SRGBDecode(b);
+  double l = cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+  double m = cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+  double s = cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+  double L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+  double A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+  double B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+  return {L, hypot(A, B), atan2(B, A)};
+}
+
+bool InGamut(double L, double C, double h) {
+  double rgb[3];
+  LinearSRGBFromOKLab(L, C * cos(h), C * sin(h), rgb);
+  const double eps = 1e-5;
+  return rgb[0] >= -eps && rgb[0] <= 1 + eps && rgb[1] >= -eps && rgb[1] <= 1 + eps &&
+         rgb[2] >= -eps && rgb[2] <= 1 + eps;
+}
+
+// Largest chroma (<= kDiscMaxChroma) in the sRGB gamut at |L|, |h|.
+double MaxChromaInGamut(double L, double h) {
+  if (L <= 0 || L >= 1) {
+    return 0;
   }
-  return [NSColor colorWithSRGBRed:r green:g blue:b alpha:1];
+  if (InGamut(L, kDiscMaxChroma, h)) {
+    return kDiscMaxChroma;
+  }
+  double lo = 0, hi = kDiscMaxChroma;
+  for (int i = 0; i < 20; ++i) {
+    double mid = (lo + hi) / 2;
+    (InGamut(L, mid, h) ? lo : hi) = mid;
+  }
+  return lo;
+}
+
+// Encoded sRGB (0...1) of an OKLCH colour with chroma clamped to the gamut.
+void SRGBFromOKLCH(double L, double C, double h, double out[3], double maxC = -1) {
+  L = std::min(1.0, std::max(0.0, L));
+  if (maxC < 0) {
+    maxC = MaxChromaInGamut(L, h);
+  }
+  C = std::min(C, maxC);
+  double rgb[3];
+  LinearSRGBFromOKLab(L, C * cos(h), C * sin(h), rgb);
+  for (int i = 0; i < 3; ++i) {
+    out[i] = SRGBEncode(rgb[i]);
+  }
+}
+
+NSColor* ColorFromOKLCH(double L, double C, double h) {
+  double o[3];
+  SRGBFromOKLCH(L, C, h, o);
+  return [NSColor colorWithSRGBRed:o[0] green:o[1] blue:o[2] alpha:1];
+}
+
+OKLCH OKLCHFromColor(NSColor* color) {
+  NSColor* c = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  CGFloat r = 1, g = 1, b = 1, a = 1;
+  [c getRed:&r green:&g blue:&b alpha:&a];
+  return OKLCHFromSRGB(r, g, b);
 }
 
 }  // namespace
 
-@implementation XNColorDiscView {
-  NSArray<NSColor*>* _points;
-  NSBitmapImageRep* _bitmap;
-  CGFloat _bitmapDiameter;
+// Horizontal lightness slider; the track shows the active colour's hue and
+// chroma from black to white.
+@interface XNLightnessSlider : NSView
+@property(nonatomic) CGFloat value;  // 0...1
+@property(nonatomic) double hue;
+@property(nonatomic) double chroma;
+@property(nonatomic, copy) void (^onChange)(CGFloat value);
+@end
+
+@implementation XNLightnessSlider {
   BOOL _dragging;
-}
-
-// Radius 0...0.5: white -> fully saturated. 0.5...1: saturated -> dark.
-+ (NSColor*)colorForUnitPoint:(NSPoint)p {
-  CGFloat r = MIN(1.0, hypot(p.x, p.y));
-  CGFloat hue = r < 1e-6 ? 0 : atan2(p.y, p.x) / (2 * M_PI);
-  if (r <= 0.5) {
-    return SRGBFromHSB(hue, r / 0.5, 1);
-  }
-  CGFloat t = (r - 0.5) / 0.5;
-  return SRGBFromHSB(hue, 1, 1 - t * (1 - kDiscMinBrightness));
-}
-
-+ (NSPoint)unitPointForColor:(NSColor*)color {
-  NSColor* c = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-  CGFloat h = 0, s = 0, b = 1, a = 1;
-  [c getHue:&h saturation:&s brightness:&b alpha:&a];
-  CGFloat r;
-  if (s < 0.999) {
-    r = s * 0.5;
-  } else {
-    r = 0.5 + MIN(1.0, (1 - b) / (1 - kDiscMinBrightness)) * 0.5;
-  }
-  CGFloat angle = h * 2 * M_PI;
-  return NSMakePoint(r * cos(angle), r * sin(angle));
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
-    _points = @[ [NSColor colorWithSRGBRed:0.35 green:0.55 blue:1 alpha:1] ];
+    self.accessibilityRole = NSAccessibilitySliderRole;
+    self.accessibilityLabel = @"Lightness";
+    _value = 0.7;
+  }
+  return self;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  return YES;
+}
+
+- (NSRect)trackRect {
+  CGFloat r = NSHeight(self.bounds) / 2;
+  return NSMakeRect(r, NSMidY(self.bounds) - 6, NSWidth(self.bounds) - 2 * r, 12);
+}
+
+- (void)setValue:(CGFloat)value {
+  _value = std::min<CGFloat>(1, std::max<CGFloat>(0, value));
+  self.needsDisplay = YES;
+}
+
+- (void)setHue:(double)hue {
+  _hue = hue;
+  self.needsDisplay = YES;
+}
+
+- (void)setChroma:(double)chroma {
+  _chroma = chroma;
+  self.needsDisplay = YES;
+}
+
+- (void)moveToPoint:(NSPoint)p {
+  NSRect t = [self trackRect];
+  self.value = (p.x - NSMinX(t)) / NSWidth(t);
+  if (_onChange) {
+    _onChange(_value);
+  }
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  _dragging = YES;
+  [self moveToPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+}
+
+- (void)mouseDragged:(NSEvent*)event {
+  if (_dragging) {
+    [self moveToPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+  }
+}
+
+- (void)mouseUp:(NSEvent*)event {
+  _dragging = NO;
+}
+
+- (void)drawRect:(NSRect)dirty {
+  NSRect t = [self trackRect];
+  NSMutableArray<NSColor*>* colors = [NSMutableArray array];
+  const int n = 24;
+  for (int i = 0; i <= n; ++i) {
+    [colors addObject:ColorFromOKLCH((double)i / n, _chroma, _hue)];
+  }
+  NSBezierPath* track = [NSBezierPath bezierPathWithRoundedRect:t xRadius:6 yRadius:6];
+  [[[NSGradient alloc] initWithColors:colors] drawInBezierPath:track angle:0];
+  [[NSColor colorWithWhite:0.5 alpha:0.35] setStroke];
+  NSBezierPath* edge = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(t, 0.5, 0.5)
+                                                       xRadius:5.5
+                                                       yRadius:5.5];
+  edge.lineWidth = 1;
+  [edge stroke];
+  CGFloat x = NSMinX(t) + _value * NSWidth(t);
+  CGFloat kr = 9;
+  NSRect knob = NSMakeRect(x - kr, NSMidY(self.bounds) - kr, kr * 2, kr * 2);
+  NSShadow* shadow = [[NSShadow alloc] init];
+  shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.4];
+  shadow.shadowBlurRadius = 3;
+  shadow.shadowOffset = NSMakeSize(0, -1);
+  [NSGraphicsContext saveGraphicsState];
+  [shadow set];
+  [NSColor.whiteColor setFill];
+  [[NSBezierPath bezierPathWithOvalInRect:knob] fill];
+  [NSGraphicsContext restoreGraphicsState];
+  [ColorFromOKLCH(_value, _chroma, _hue) setFill];
+  [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(knob, 2.5, 2.5)] fill];
+}
+
+- (id)accessibilityValue {
+  return @(lround(_value * 100));
+}
+
+- (BOOL)accessibilityPerformIncrement {
+  self.value = _value + 0.05;
+  if (_onChange) {
+    _onChange(_value);
+  }
+  return YES;
+}
+
+- (BOOL)accessibilityPerformDecrement {
+  self.value = _value - 0.05;
+  if (_onChange) {
+    _onChange(_value);
+  }
+  return YES;
+}
+
+@end
+
+@implementation XNColorDiscView {
+  NSArray<NSColor*>* _points;
+  // Requested OKLCH per point; the chroma is clamped to the sRGB gamut for the
+  // colour and the knob, but kept so a lightness change can restore it.
+  std::vector<OKLCH> _lch;
+  NSBitmapImageRep* _bitmap;  // Cached wheel at one lightness and size.
+  NSInteger _bitmapLightnessKey;
+  XNLightnessSlider* _slider;
+  BOOL _dragging;
+}
+
++ (CGFloat)preferredHeight {
+  return kDiscWheelTop + kDiscWheelDiameter + kDiscSliderGap + kDiscSliderHeight +
+         kDiscBottomPad;
+}
+
++ (NSColor*)colorForLightness:(CGFloat)lightness unitPoint:(NSPoint)p {
+  CGFloat r = MIN(1.0, hypot(p.x, p.y));
+  return ColorFromOKLCH(lightness, r * kDiscMaxChroma, atan2(p.y, p.x));
+}
+
++ (NSColor*)colorWithOKLCHLightness:(CGFloat)L chroma:(CGFloat)C hue:(CGFloat)h {
+  return ColorFromOKLCH(L, C, h);
+}
+
++ (void)getOKLCHForColor:(NSColor*)color
+               lightness:(CGFloat*)L
+                  chroma:(CGFloat*)C
+                     hue:(CGFloat*)h {
+  OKLCH v = OKLCHFromColor(color);
+  if (L) *L = v.L;
+  if (C) *C = v.C;
+  if (h) *h = v.h;
+}
+
++ (NSPoint)unitPointForColor:(NSColor*)color {
+  OKLCH v = OKLCHFromColor(color);
+  CGFloat r = MIN(1.0, v.C / kDiscMaxChroma);
+  return NSMakePoint(r * cos(v.h), r * sin(v.h));
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    _bitmapLightnessKey = -1;
     self.accessibilityRole = NSAccessibilityGroupRole;
     self.accessibilityLabel = @"Colour picker";
     self.accessibilityHelp =
-        @"Drag the markers to choose colours. White is in the centre, dark "
-        @"colours are toward the edge.";
+        @"Drag the marker around the wheel to choose hue and chroma, and use "
+        @"the lightness slider below it.";
+    _slider = [[XNLightnessSlider alloc]
+        initWithFrame:NSMakeRect(kDiscSliderInset, kDiscBottomPad,
+                                 MAX(40, NSWidth(frame) - 2 * kDiscSliderInset),
+                                 kDiscSliderHeight)];
+    _slider.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
+    __weak XNColorDiscView* weakSelf = self;
+    _slider.onChange = ^(CGFloat v) {
+      [weakSelf setActiveLightness:v];
+    };
+    [self addSubview:_slider];
+    self.points = @[ [NSColor colorWithSRGBRed:0.35 green:0.55 blue:1 alpha:1] ];
   }
   return self;
+}
+
+- (NSView*)lightnessSlider {
+  return _slider;
+}
+
+- (NSColor*)colorForLCHAtIndex:(NSInteger)i {
+  return ColorFromOKLCH(_lch[i].L, _lch[i].C, _lch[i].h);
+}
+
+- (void)syncSlider {
+  if (_lch.empty()) {
+    return;
+  }
+  const OKLCH& v = _lch[_activeIndex];
+  _slider.value = v.L;
+  _slider.hue = v.h;
+  _slider.chroma = v.C;
 }
 
 - (NSArray<NSColor*>*)points {
@@ -633,17 +901,90 @@ NSColor* SRGBFromHSB(CGFloat h, CGFloat s, CGFloat v) {
 }
 
 - (void)setPoints:(NSArray<NSColor*>*)points {
-  _points = points.count ? [points copy] : @[ NSColor.whiteColor ];
-  if (_points.count > 3) {
-    _points = [_points subarrayWithRange:NSMakeRange(0, 3)];
+  NSArray<NSColor*>* next = points.count ? [points copy] : @[ NSColor.whiteColor ];
+  if (next.count > 3) {
+    next = [next subarrayWithRange:NSMakeRange(0, 3)];
   }
+  std::vector<OKLCH> lch;
+  BOOL used[8] = {NO};
+  BOOL anyKept = NO;
+  double keptL = 0;
+  for (NSUInteger i = 0; i < next.count; ++i) {
+    NSInteger old = -1;  // Same colour as an earlier point: keep its request.
+    for (NSUInteger j = 0; j < _lch.size() && j < _points.count; ++j) {
+      if ([_points[j] isEqual:next[i]] && !used[j]) {
+        old = j;
+        break;
+      }
+    }
+    if (old >= 0) {
+      used[old] = YES;
+      anyKept = YES;
+      keptL = _lch[old].L;
+      lch.push_back(_lch[old]);
+      continue;
+    }
+    OKLCH v = OKLCHFromColor(next[i]);
+    if (v.C < 1e-4) {
+      v.h = i < _lch.size() ? _lch[i].h : 0;  // Grey: no hue of its own.
+      v.C = 0;
+    }
+    lch.push_back(v);
+  }
+  // All points share one lightness: an earlier point's when any is kept,
+  // else the average of the loaded colours. Hue and chroma stay per point.
+  double shared = 0;
+  if (anyKept) {
+    shared = keptL;
+  } else {
+    for (const OKLCH& v : lch) {
+      shared += v.L;
+    }
+    shared /= lch.size();
+  }
+  for (OKLCH& v : lch) {
+    v.L = shared;
+  }
+  _lch = lch;
+  NSMutableArray* colors = [NSMutableArray array];
+  for (NSUInteger i = 0; i < _lch.size(); ++i) {
+    [colors addObject:[self colorForLCHAtIndex:i]];
+  }
+  _points = colors;
   _activeIndex = MIN(_activeIndex, (NSInteger)_points.count - 1);
+  [self syncSlider];
   self.needsDisplay = YES;
 }
 
 - (void)setActiveIndex:(NSInteger)index {
   _activeIndex = MAX(0, MIN(index, (NSInteger)_points.count - 1));
+  [self syncSlider];
   self.needsDisplay = YES;
+}
+
+- (CGFloat)activeLightness {
+  return _lch[_activeIndex].L;
+}
+
+// One lightness for every point: the slider sets it for all of them. Hue and
+// chroma, hence the knob positions, do not change.
+- (void)setActiveLightness:(CGFloat)L {
+  CGFloat shared = std::min<CGFloat>(1, std::max<CGFloat>(0, L));
+  NSMutableArray* next = [NSMutableArray array];
+  for (NSUInteger i = 0; i < _lch.size(); ++i) {
+    _lch[i].L = shared;
+    [next addObject:[self colorForLCHAtIndex:i]];
+  }
+  _points = next;
+  if (_slider.value != shared) {
+    _slider.value = shared;
+  }
+  _slider.hue = _lch[_activeIndex].h;
+  _slider.chroma = _lch[_activeIndex].C;
+  self.needsDisplay = YES;
+  if (_onChange) {
+    _onChange();
+  }
 }
 
 - (BOOL)isFlipped {
@@ -654,12 +995,13 @@ NSColor* SRGBFromHSB(CGFloat h, CGFloat s, CGFloat v) {
   return YES;
 }
 
-- (NSPoint)discCenter {
-  return NSMakePoint(NSMidX(self.bounds), NSMidY(self.bounds));
+- (CGFloat)discRadius {
+  return MIN(kDiscWheelDiameter / 2, (NSWidth(self.bounds) - 16) / 2);
 }
 
-- (CGFloat)discRadius {
-  return MIN(NSWidth(self.bounds), NSHeight(self.bounds)) / 2 - kDiscInset;
+- (NSPoint)discCenter {
+  return NSMakePoint(NSMidX(self.bounds),
+                     NSHeight(self.bounds) - kDiscWheelTop - [self discRadius]);
 }
 
 - (NSPoint)viewPointForUnit:(NSPoint)u {
@@ -680,19 +1022,34 @@ NSColor* SRGBFromHSB(CGFloat h, CGFloat s, CGFloat v) {
   return u;
 }
 
+// Knob position: the requested hue (angle) and chroma (radius). Never snapped
+// to the gamut edge and independent of lightness; only the colour is mapped.
+- (NSPoint)unitPointAtIndex:(NSInteger)i {
+  const OKLCH& v = _lch[i];
+  CGFloat r = MIN(1.0, v.C / kDiscMaxChroma);
+  return NSMakePoint(r * cos(v.h), r * sin(v.h));
+}
+
 - (NSPoint)centerOfPuckAtIndex:(NSInteger)index {
-  return [self viewPointForUnit:[XNColorDiscView
-                                    unitPointForColor:_points[index]]];
+  return [self viewPointForUnit:[self unitPointAtIndex:index]];
 }
 
 - (void)moveActivePuckToUnitPoint:(NSPoint)p {
   CGFloat len = hypot(p.x, p.y);
   if (len > 1) {
     p = NSMakePoint(p.x / len, p.y / len);
+    len = 1;
+  }
+  OKLCH& v = _lch[_activeIndex];
+  v.C = len * kDiscMaxChroma;
+  if (len > 1e-4) {
+    v.h = atan2(p.y, p.x);
   }
   NSMutableArray* next = [_points mutableCopy];
-  next[_activeIndex] = [XNColorDiscView colorForUnitPoint:p];
+  next[_activeIndex] = [self colorForLCHAtIndex:_activeIndex];
   _points = next;
+  _slider.hue = v.h;
+  _slider.chroma = v.C;
   self.needsDisplay = YES;
   if (_onChange) {
     _onChange();
@@ -738,10 +1095,19 @@ NSColor* SRGBFromHSB(CGFloat h, CGFloat s, CGFloat v) {
   _dragging = NO;
 }
 
+// The wheel at the active lightness, cached until the lightness or size
+// changes. Out-of-gamut points show the gamut-clamped colour.
 - (NSBitmapImageRep*)bitmapForDiameter:(CGFloat)diameter scale:(CGFloat)scale {
   NSInteger px = MAX(1, (NSInteger)ceil(diameter * scale));
-  if (_bitmap && _bitmap.pixelsWide == px) {
+  double L = _lch.empty() ? 0.7 : _lch[_activeIndex].L;
+  NSInteger key = lround(L * 1000);
+  if (_bitmap && _bitmap.pixelsWide == px && _bitmapLightnessKey == key) {
     return _bitmap;
+  }
+  L = key / 1000.0;
+  double maxC[kHueBins + 1];
+  for (int i = 0; i <= kHueBins; ++i) {
+    maxC[i] = MaxChromaInGamut(L, 2 * M_PI * i / kHueBins - M_PI);
   }
   NSBitmapImageRep* rep = [[NSBitmapImageRep alloc]
       initWithBitmapDataPlanes:NULL
@@ -758,26 +1124,35 @@ NSColor* SRGBFromHSB(CGFloat h, CGFloat s, CGFloat v) {
   CGFloat half = px / 2.0;
   for (NSInteger y = 0; y < px; ++y) {
     for (NSInteger x = 0; x < px; ++x) {
-      CGFloat ux = (x + 0.5 - half) / half;
-      CGFloat uy = (half - (y + 0.5)) / half;
-      CGFloat len = hypot(ux, uy);
+      double ux = (x + 0.5 - half) / half;
+      double uy = (half - (y + 0.5)) / half;
+      double len = hypot(ux, uy);
       uint8_t* o = data + y * rep.bytesPerRow + x * 4;
-      if (len > 1) {
+      // Feather the rim over ~1px; the draw clip is antialiased as well.
+      double cover = std::min(1.0, std::max(0.0, (1 - len) * half + 0.5));
+      if (cover <= 0) {
         o[0] = o[1] = o[2] = o[3] = 0;
         continue;
       }
-      NSColor* c = [XNColorDiscView colorForUnitPoint:NSMakePoint(ux, uy)];
-      CGFloat r, g, b, a;
-      [c getRed:&r green:&g blue:&b alpha:&a];
-      o[0] = (uint8_t)lround(r * 255);
-      o[1] = (uint8_t)lround(g * 255);
-      o[2] = (uint8_t)lround(b * 255);
-      o[3] = 255;
+      double h = atan2(uy, ux);
+      double f = (h + M_PI) / (2 * M_PI) * kHueBins;
+      int i0 = std::min(kHueBins - 1, (int)f);
+      double t = f - i0;
+      double mc = maxC[i0] * (1 - t) + maxC[i0 + 1] * t;
+      double rgb[3];
+      SRGBFromOKLCH(L, std::min(len, 1.0) * kDiscMaxChroma, h, rgb, mc);
+      o[0] = (uint8_t)lround(rgb[0] * 255);
+      o[1] = (uint8_t)lround(rgb[1] * 255);
+      o[2] = (uint8_t)lround(rgb[2] * 255);
+      o[3] = (uint8_t)lround(cover * 255);
     }
   }
   rep.size = NSMakeSize(diameter, diameter);
-  _bitmap = rep;
-  return rep;
+  NSBitmapImageRep* tagged =
+      [rep bitmapImageRepByRetaggingWithColorSpace:NSColorSpace.sRGBColorSpace];
+  _bitmap = tagged ?: rep;
+  _bitmapLightnessKey = key;
+  return _bitmap;
 }
 
 - (NSColor*)renderedColorAtUnitPoint:(NSPoint)p {
@@ -791,9 +1166,11 @@ NSColor* SRGBFromHSB(CGFloat h, CGFloat s, CGFloat v) {
 - (void)drawRect:(NSRect)dirty {
   NSPoint c = [self discCenter];
   CGFloat R = [self discRadius];
-  CGFloat scale = self.window.backingScaleFactor ?: 2;
+  CGFloat scale = MAX(2.0, self.window.backingScaleFactor);
   NSBitmapImageRep* rep = [self bitmapForDiameter:R * 2 scale:scale];
   NSRect discRect = NSMakeRect(c.x - R, c.y - R, R * 2, R * 2);
+  NSGraphicsContext.currentContext.shouldAntialias = YES;
+  NSGraphicsContext.currentContext.imageInterpolation = NSImageInterpolationHigh;
   [NSGraphicsContext saveGraphicsState];
   [[NSBezierPath bezierPathWithOvalInRect:discRect] addClip];
   [rep drawInRect:discRect
@@ -809,11 +1186,9 @@ NSColor* SRGBFromHSB(CGFloat h, CGFloat s, CGFloat v) {
   [rim stroke];
 
   for (NSInteger i = 0; i < (NSInteger)_points.count; ++i) {
-    BOOL active = i == _activeIndex;
-    if (i == _activeIndex) {
-      continue;
+    if (i != _activeIndex) {
+      [self drawPuck:i active:NO];
     }
-    [self drawPuck:i active:active];
   }
   [self drawPuck:_activeIndex active:YES];
 }
@@ -842,8 +1217,7 @@ NSColor* SRGBFromHSB(CGFloat h, CGFloat s, CGFloat v) {
   }
   if (_points.count > 1) {
     NSString* n = [NSString stringWithFormat:@"%ld", (long)i + 1];
-    NSColor* ink = [_points[i] brightnessComponent] > 0.6 ? NSColor.blackColor
-                                                           : NSColor.whiteColor;
+    NSColor* ink = _lch[i].L > 0.62 ? NSColor.blackColor : NSColor.whiteColor;
     NSDictionary* attrs = @{
       NSFontAttributeName : [NSFont systemFontOfSize:10 weight:NSFontWeightBold],
       NSForegroundColorAttributeName : ink
@@ -908,7 +1282,8 @@ constexpr NSInteger kMaxPoints = 3;
   y += 28 + 12;
 
   _disc = [[XNColorDiscView alloc]
-      initWithFrame:NSMakeRect(kPanelPad, y, contentWidth, contentWidth)];
+      initWithFrame:NSMakeRect(kPanelPad, y, contentWidth,
+                                       [XNColorDiscView preferredHeight])];
   _disc.autoresizingMask = NSViewNotSizable;
   if (space.backgroundPoints.count) {
     _disc.points = space.backgroundPoints;
@@ -918,7 +1293,7 @@ constexpr NSInteger kMaxPoints = 3;
     [weakSelf discChanged];
   };
   [self addSubview:_disc];
-  y += contentWidth + 8;
+  y += [XNColorDiscView preferredHeight] + 8;
 
   _pointButtons = [NSMutableArray array];
   for (NSInteger i = 0; i < kMaxPoints; ++i) {
@@ -1057,6 +1432,7 @@ constexpr NSInteger kMaxPoints = 3;
 - (NSButton*)addPointButton { return _addButton; }
 - (NSButton*)removePointButton { return _removeButton; }
 - (NSArray<NSButton*>*)patternButtons { return _patternButtons; }
+- (NSColor*)spaceTint { return _colorTouched ? _disc.points.firstObject : nil; }
 - (NSSlider*)intensitySlider { return _slider; }
 - (NSSlider*)glassSlider { return _glassSlider; }
 - (CGFloat)glassLevel { return _glassSlider.doubleValue; }
@@ -1075,7 +1451,19 @@ constexpr NSInteger kMaxPoints = 3;
   return _emojiButton.emoji;
 }
 
+// The Space's colour (its first point; none until one is chosen) tints the
+// name / emoji fields, their caret and selection, and the slider knobs.
+- (void)applySpaceTint {
+  NSColor* tint = _colorTouched ? _disc.points.firstObject : nil;
+  ((XNGlassTextField*)_nameField).tintColor = tint;
+  _emojiButton.tintColor = tint;
+  for (NSSlider* sl in @[ _slider, _glassSlider, _blurSlider ]) {
+    XNSetSliderTint(sl, tint);
+  }
+}
+
 - (void)refreshControls {
+  [self applySpaceTint];
   NSInteger count = _disc.points.count;
   for (NSInteger i = 0; i < kMaxPoints; ++i) {
     NSButton* b = _pointButtons[i];
@@ -1133,10 +1521,15 @@ constexpr NSInteger kMaxPoints = 3;
   if ((NSInteger)_disc.points.count >= kMaxPoints) {
     return;
   }
-  NSPoint u = [XNColorDiscView unitPointForColor:_disc.points[_disc.activeIndex]];
-  CGFloat hue = atan2(u.y, u.x) / (2 * M_PI) + 1.0 / 3;
+  CGFloat L = 0.7, C = 0, hue = 0;
+  [XNColorDiscView getOKLCHForColor:_disc.points[_disc.activeIndex]
+                          lightness:&L
+                             chroma:&C
+                                hue:&hue];
   NSMutableArray* next = [_disc.points mutableCopy];
-  [next addObject:SRGBFromHSB(hue, 0.7, 1)];
+  [next addObject:[XNColorDiscView colorWithOKLCHLightness:L
+                                                    chroma:MAX(C, 0.12)
+                                                       hue:hue + 2.1]];
   _disc.points = next;
   _disc.activeIndex = next.count - 1;
   [self discChanged];

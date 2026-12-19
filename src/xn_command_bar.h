@@ -127,6 +127,9 @@ extern const NSInteger kXNCommandBarRowCount;  // 6
 // Test hooks.
 @property(nonatomic, readonly) NSView* panel;
 @property(nonatomic, readonly) XNEdgeFadeTextField* field;
+// The active Space's colour: tints the selected row and the text selection
+// (nil: the neutral look).
+@property(nonatomic, strong, nullable) NSColor* spaceColor;
 @property(nonatomic, readonly) NSArray<NSView*>* rowViews;
 // The model's autocomplete session while the bar is up (nil for the mock and
 // after dismissal).

@@ -106,9 +106,34 @@ double XNSliderSnappedValue(double value) {
 
 // Slider cell with one tick mark, at 0.75, that the knob snaps to.
 @interface XNDetentSliderCell : NSSliderCell
+@property(nonatomic, strong, nullable) NSColor* knobTint;
 @end
 
 @implementation XNDetentSliderCell
+// Tinted: a knob disc in the colour with a thin white rim and a soft shadow
+// (the native knob's proportions); untinted: the system knob.
+- (void)drawKnob:(NSRect)knobRect {
+  if (!_knobTint) {
+    [super drawKnob:knobRect];
+    return;
+  }
+  NSRect r = NSInsetRect(knobRect, 2.5, 2.5);
+  CGFloat d = MIN(NSWidth(r), NSHeight(r));
+  r = NSMakeRect(NSMidX(r) - d / 2, NSMidY(r) - d / 2, d, d);
+  [NSGraphicsContext saveGraphicsState];
+  NSShadow* shadow = [[NSShadow alloc] init];
+  shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.3];
+  shadow.shadowBlurRadius = 2;
+  shadow.shadowOffset = NSMakeSize(0, -0.5);
+  [shadow set];
+  NSBezierPath* disc = [NSBezierPath bezierPathWithOvalInRect:r];
+  [_knobTint setFill];
+  [disc fill];
+  [NSGraphicsContext restoreGraphicsState];
+  [[NSColor colorWithWhite:1 alpha:0.9] setStroke];
+  disc.lineWidth = 1.5;
+  [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(r, 0.75, 0.75)] stroke];
+}
 - (NSInteger)numberOfTickMarks {
   return 1;
 }
@@ -153,6 +178,21 @@ NSSlider* XNCreateSlider(double value) {
                                         action:nil];
   slider.translatesAutoresizingMaskIntoConstraints = NO;
   return slider;
+}
+
+void XNSetSliderTint(NSSlider* slider, NSColor* tint) {
+  if ([slider.cell isKindOfClass:XNDetentSliderCell.class]) {
+    XNDetentSliderCell* cell = slider.cell;
+    cell.knobTint = tint;
+    slider.trackFillColor = tint;  // nil: the system's.
+    slider.needsDisplay = YES;
+  }
+}
+
+NSColor* XNSliderTint(NSSlider* slider) {
+  return [slider.cell isKindOfClass:XNDetentSliderCell.class]
+             ? ((XNDetentSliderCell*)slider.cell).knobTint
+             : nil;
 }
 
 NSProgressIndicator* XNCreateProgressBar(double fraction) {

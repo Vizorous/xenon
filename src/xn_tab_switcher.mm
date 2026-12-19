@@ -65,7 +65,8 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 
 @interface XNTabSwitcherCard ()
 @property(nonatomic, readwrite) BOOL selected;
-- (instancetype)initWithTab:(XNTab*)tab width:(CGFloat)width;
+@property(nonatomic, readwrite) XNFadingLabel* titleLabel;
+- (instancetype)initWithTab:(XNTab*)tab width:(CGFloat)width tint:(nullable NSColor*)tint;
 - (void)setThumbnail:(nullable NSImage*)image;
 @end
 
@@ -73,13 +74,15 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   XNTabSwitcherThumbnail* _thumbnail;
   NSImageView* _placeholderIcon;
 }
+@synthesize titleLabel = _titleLabel;
 
-- (instancetype)initWithTab:(XNTab*)tab width:(CGFloat)width {
+- (instancetype)initWithTab:(XNTab*)tab width:(CGFloat)width tint:(NSColor*)tint {
   const CGFloat thumbWidth = width - 2 * kCardInset;
   const CGFloat thumbHeight = std::round(thumbWidth * kThumbAspect);
   if ((self = [super initWithFrame:NSMakeRect(0, 0, width,
                                               thumbHeight + kTitleHeight + 3 * kCardInset)])) {
     _tab = tab;
+    _selectionColor = tint ?: XNTheme.accent;
     self.cornerRadius = 14;
     self.hoverFillColor = [XNTheme textWithAlpha:0.06];
     _thumbnail = [[XNTabSwitcherThumbnail alloc]
@@ -102,9 +105,12 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     icon.imageScaling = NSImageScaleProportionallyUpOrDown;
     icon.frame = NSMakeRect(kCardInset + 2, titleY + 1, 16, 16);
     [self addSubview:icon];
-    NSTextField* title = XNLabel(tab.title.length ? tab.title : tab.url,
-                                 [XNTheme fontOfSize:12.5 weight:NSFontWeightMedium], XNTheme.primaryText);
-    title.lineBreakMode = NSLineBreakByTruncatingTail;
+    // Long titles fade out at the trailing edge (no "..."), like sidebar rows.
+    XNFadingLabel* title = [[XNFadingLabel alloc] initWithText:tab.title.length ? tab.title : tab.url
+                                                          font:[XNTheme fontOfSize:12.5 weight:NSFontWeightMedium]
+                                                         color:XNTheme.primaryText];
+    title.translatesAutoresizingMaskIntoConstraints = YES;
+    _titleLabel = title;
     title.frame = NSMakeRect(NSMaxX(icon.frame) + 6, titleY, width - NSMaxX(icon.frame) - 6 - kCardInset,
                              kTitleHeight);
     [self addSubview:title];
@@ -118,8 +124,8 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 
 - (void)setSelected:(BOOL)selected {
   _selected = selected;
-  self.fillColor = selected ? [XNTheme.accent colorWithAlphaComponent:0.2] : nil;
-  self.borderColor = selected ? XNTheme.accent : nil;
+  self.fillColor = selected ? [_selectionColor colorWithAlphaComponent:0.2] : nil;
+  self.borderColor = selected ? _selectionColor : nil;
   self.borderWidth = selected ? 2.5 : 0;
   self.accessibilitySelected = selected;
 }
@@ -327,8 +333,9 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   glass.contentView = content;
   NSSize cardSize = NSZeroSize;
   id<XNBrowserModelProtocol> model = _model;
+  NSColor* spaceColor = _spaceColorProvider ? _spaceColorProvider() : nil;
   for (NSInteger i = 0; i < n; ++i) {
-    XNTabSwitcherCard* card = [[XNTabSwitcherCard alloc] initWithTab:_tabs[i] width:cardWidth];
+    XNTabSwitcherCard* card = [[XNTabSwitcherCard alloc] initWithTab:_tabs[i] width:cardWidth tint:spaceColor];
     cardSize = card.frame.size;
     card.frameOrigin = NSMakePoint(kPanelPadding + i * (cardWidth + kGap), kPanelPadding);
     card.onClick = ^(NSEvent*) {

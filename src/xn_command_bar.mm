@@ -92,6 +92,8 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 #pragma mark - Row
 
 @interface XNCommandBarRow : XNSelectableBoxView
+// The Space colour the selected row takes (nil: the neutral selection).
+@property(nonatomic, strong, nullable) NSColor* spaceColor;
 - (void)configureWith:(nullable XNSuggestion*)s
                 model:(nullable id<XNBrowserModelProtocol>)model;
 @end
@@ -274,8 +276,16 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 - (void)setSelected:(BOOL)selected {
   [super setSelected:selected];
   BOOL glass = XNSelectableBoxView.usesGlassSelection;
-  self.fillColor = (selected && !glass) ? XNTheme.tabActiveFill : nil;
+  self.fillColor = (selected && !glass)
+                       ? (_spaceColor ? [_spaceColor colorWithAlphaComponent:0.26] : XNTheme.tabActiveFill)
+                       : nil;
   [self applyText];
+}
+
+- (void)setSpaceColor:(NSColor*)color {
+  _spaceColor = color;
+  self.selectedTint = color ? [color colorWithAlphaComponent:0.32] : XNTheme.selectionGlassTint;
+  [self setSelected:self.selected];
 }
 
 @end
@@ -478,6 +488,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
                                     constant:kInputHeight + 1 + kListInset +
                                              i * kRowHeight + 1],
     ]);
+    row.spaceColor = _spaceColor;
     [_rows addObject:row];
   }
 }
@@ -685,6 +696,13 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 
 - (NSArray<XNSuggestion*>*)suggestions {
   return _suggestions;
+}
+
+- (void)setSpaceColor:(NSColor*)color {
+  _spaceColor = color;
+  for (XNCommandBarRow* row in _rows) {
+    row.spaceColor = color;
+  }
 }
 
 - (NSInteger)selectedIndex {

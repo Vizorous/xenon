@@ -29,8 +29,12 @@ extern const NSInteger kXNTabSwitcherMaxTabs;  // 6
 @interface XNTabSwitcherCard : XNBoxView
 @property(nonatomic, readonly) XNTab* tab;
 @property(nonatomic, readonly) BOOL selected;
+// The selection ring / fill colour: the Space colour (accent when none).
+@property(nonatomic, readonly) NSColor* selectionColor;
 // A page preview arrived (else the placeholder shows).
 @property(nonatomic, readonly) BOOL showsThumbnail;
+// The title; fades out at the trailing edge when too long (.fading).
+@property(nonatomic, readonly) XNFadingLabel* titleLabel;
 @end
 
 @interface XNTabSwitcher : NSObject
@@ -41,6 +45,9 @@ extern const NSInteger kXNTabSwitcherMaxTabs;  // 6
                    modelProvider:(id<XNBrowserModelProtocol> _Nullable (^)(void))modelProvider
     NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
+
+// The shown Space's colour for the selection highlight (nil: accent).
+@property(nonatomic, copy, nullable) NSColor* _Nullable (^spaceColorProvider)(void);
 
 // How long a held shortcut waits before the panel shows (0.18 s).
 @property(class, nonatomic) NSTimeInterval showDelay;

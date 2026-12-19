@@ -1767,6 +1767,15 @@ constexpr double kMinShownProgress = 0.05;
   if (![editor.insertionPointColor isEqual:want]) {
     editor.insertionPointColor = want;
   }
+  // Text selection: a tint of the same colour (readable on light and dark).
+  NSDictionary* attrs = _caretColor
+      ? @{NSBackgroundColorAttributeName : [_caretColor colorWithAlphaComponent:0.35],
+          NSForegroundColorAttributeName : NSColor.textColor}
+      : @{NSBackgroundColorAttributeName : NSColor.selectedTextBackgroundColor,
+          NSForegroundColorAttributeName : NSColor.selectedTextColor};
+  if (![editor.selectedTextAttributes isEqualToDictionary:attrs]) {
+    editor.selectedTextAttributes = attrs;
+  }
 }
 
 - (void)setFadeLength:(CGFloat)fadeLength {
@@ -1805,7 +1814,12 @@ constexpr double kMinShownProgress = 0.05;
 - (void)textDidEndEditing:(NSNotification*)note {
   // Back to the system colour for the next field using the shared editor.
   if ([self.currentEditor isKindOfClass:NSTextView.class]) {
-    ((NSTextView*)self.currentEditor).insertionPointColor = NSColor.textInsertionPointColor;
+    NSTextView* editor = (NSTextView*)self.currentEditor;
+    editor.insertionPointColor = NSColor.textInsertionPointColor;
+    editor.selectedTextAttributes = @{
+      NSBackgroundColorAttributeName : NSColor.selectedTextBackgroundColor,
+      NSForegroundColorAttributeName : NSColor.selectedTextColor
+    };
   }
   [super textDidEndEditing:note];
   [self stopObservingEditor];

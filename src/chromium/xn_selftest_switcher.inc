@@ -104,6 +104,12 @@ void RunTabSwitcher() {
   Spin(0.3);
   Check(!sw.active && !sw.panel && e.model.store.activeTab == TabTitled(home, @"H5"),
         @"tab-switcher: Esc cancels (no switch)");
+  // Same-document navigations never show the tab's loading state (Chrome's
+  // ShouldShowLoadingUI()); a pending real navigation does not run here.
+  EvalJS(page, @"history.pushState({}, '', '#spa'); location.hash = 'two'; 'ok'");
+  Spin(0.3);
+  Check(!e.model.store.activeTab.loading && !page->ShouldShowLoadingUI(),
+        @"tab-switcher: pushState / fragment navigations do not set the tab loading");
   Send(c, ShortcutKey(w, 0, @"x", 7));
   NSString* keys = EvalJS(page, @"xnKeys.join(',')");
   Check(keys && [keys rangeOfString:@"Tab"].location == NSNotFound &&
@@ -142,6 +148,14 @@ void RunTabSwitcher() {
   Check(sw.selectedIndex == 2, @"tab-switcher: ⇥ advances");
   for (int i = 0; i < 3; ++i) {
     Send(c, TabKey(w, NSEventTypeKeyDown, ctrlShift));
+  }
+  {
+    NSColor* want = c.loadingBar.barColor ?: XNTheme.accent;
+    XNTabSwitcherCard* sel = sw.cards[5];
+    Check([sel.selectionColor isEqual:want] && [sel.borderColor isEqual:want],
+          @"tab-switcher: the selected card is ringed in the Space colour");
+    Check(sw.cards.firstObject.titleLabel != nil && !sw.cards.firstObject.titleLabel.fading,
+          @"tab-switcher: short titles do not fade");
   }
   Check(sw.selectedIndex == 5 && sw.cards[5].selected, @"tab-switcher: ⇧⇥ goes back and wraps to the last card");
   Send(c, TabKey(w, NSEventTypeKeyDown, ctrlShift));
