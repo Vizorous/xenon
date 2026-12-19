@@ -708,14 +708,25 @@ OKLCH OKLCHFromColor(NSColor* color) {
 @end
 
 @implementation XNLightnessSlider {
-  BOOL _dragging;
+  NSSlider* _native;
 }
 
+// A native (Liquid Glass) slider for the knob and behaviour, over a gradient
+// track drawn underneath it; the native track is left unfilled and faint.
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
-    self.accessibilityRole = NSAccessibilitySliderRole;
-    self.accessibilityLabel = @"Lightness";
     _value = 0.7;
+    _native = [NSSlider sliderWithValue:_value
+                               minValue:0
+                               maxValue:1
+                                 target:self
+                                 action:@selector(nativeChanged:)];
+    _native.continuous = YES;
+    _native.trackFillColor = NSColor.clearColor;
+    _native.accessibilityLabel = @"Lightness";
+    _native.frame = self.bounds;
+    _native.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self addSubview:_native];
   }
   return self;
 }
@@ -724,13 +735,25 @@ OKLCH OKLCHFromColor(NSColor* color) {
   return YES;
 }
 
-- (NSRect)trackRect {
-  CGFloat r = NSHeight(self.bounds) / 2;
-  return NSMakeRect(r, NSMidY(self.bounds) - 6, NSWidth(self.bounds) - 2 * r, 12);
+- (NSRect)gradientRect {
+  NSRect tr = [_native.cell trackRect];
+  if (NSIsEmptyRect(tr)) {
+    tr = NSInsetRect(self.bounds, 6, 0);
+  }
+  return NSMakeRect(NSMinX(tr), NSMidY(self.bounds) - 5, NSWidth(tr), 10);
+}
+
+- (void)nativeChanged:(NSSlider*)sender {
+  _value = sender.doubleValue;
+  self.needsDisplay = YES;
+  if (_onChange) {
+    _onChange(_value);
+  }
 }
 
 - (void)setValue:(CGFloat)value {
   _value = std::min<CGFloat>(1, std::max<CGFloat>(0, value));
+  _native.doubleValue = _value;
   self.needsDisplay = YES;
 }
 
@@ -744,78 +767,21 @@ OKLCH OKLCHFromColor(NSColor* color) {
   self.needsDisplay = YES;
 }
 
-- (void)moveToPoint:(NSPoint)p {
-  NSRect t = [self trackRect];
-  self.value = (p.x - NSMinX(t)) / NSWidth(t);
-  if (_onChange) {
-    _onChange(_value);
-  }
-}
-
-- (void)mouseDown:(NSEvent*)event {
-  _dragging = YES;
-  [self moveToPoint:[self convertPoint:event.locationInWindow fromView:nil]];
-}
-
-- (void)mouseDragged:(NSEvent*)event {
-  if (_dragging) {
-    [self moveToPoint:[self convertPoint:event.locationInWindow fromView:nil]];
-  }
-}
-
-- (void)mouseUp:(NSEvent*)event {
-  _dragging = NO;
-}
-
 - (void)drawRect:(NSRect)dirty {
-  NSRect t = [self trackRect];
+  NSRect t = [self gradientRect];
   NSMutableArray<NSColor*>* colors = [NSMutableArray array];
   const int n = 24;
   for (int i = 0; i <= n; ++i) {
     [colors addObject:ColorFromOKLCH((double)i / n, _chroma, _hue)];
   }
-  NSBezierPath* track = [NSBezierPath bezierPathWithRoundedRect:t xRadius:6 yRadius:6];
+  NSBezierPath* track = [NSBezierPath bezierPathWithRoundedRect:t xRadius:5 yRadius:5];
   [[[NSGradient alloc] initWithColors:colors] drawInBezierPath:track angle:0];
   [[NSColor colorWithWhite:0.5 alpha:0.35] setStroke];
   NSBezierPath* edge = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(t, 0.5, 0.5)
-                                                       xRadius:5.5
-                                                       yRadius:5.5];
+                                                       xRadius:4.5
+                                                       yRadius:4.5];
   edge.lineWidth = 1;
   [edge stroke];
-  CGFloat x = NSMinX(t) + _value * NSWidth(t);
-  CGFloat kr = 9;
-  NSRect knob = NSMakeRect(x - kr, NSMidY(self.bounds) - kr, kr * 2, kr * 2);
-  NSShadow* shadow = [[NSShadow alloc] init];
-  shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.4];
-  shadow.shadowBlurRadius = 3;
-  shadow.shadowOffset = NSMakeSize(0, -1);
-  [NSGraphicsContext saveGraphicsState];
-  [shadow set];
-  [NSColor.whiteColor setFill];
-  [[NSBezierPath bezierPathWithOvalInRect:knob] fill];
-  [NSGraphicsContext restoreGraphicsState];
-  [ColorFromOKLCH(_value, _chroma, _hue) setFill];
-  [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(knob, 2.5, 2.5)] fill];
-}
-
-- (id)accessibilityValue {
-  return @(lround(_value * 100));
-}
-
-- (BOOL)accessibilityPerformIncrement {
-  self.value = _value + 0.05;
-  if (_onChange) {
-    _onChange(_value);
-  }
-  return YES;
-}
-
-- (BOOL)accessibilityPerformDecrement {
-  self.value = _value - 0.05;
-  if (_onChange) {
-    _onChange(_value);
-  }
-  return YES;
 }
 
 @end
@@ -1955,7 +1921,8 @@ constexpr NSInteger kSchemeCount = 5;
 
 @end
 
-// ---- Swatch grid for the colour presets (gradient chips or single dots).
+// ---- Swatch strip for the colour presets (gradient chips or single dots),
+// one row holding every swatch; XNSwatchCarousel pages it.
 
 @implementation XNSwatchGridView {
   NSInteger _hover;
@@ -1968,7 +1935,6 @@ constexpr NSInteger kSchemeCount = 5;
     _hover = -1;
     _pressed = -1;
     _selectedIndex = -1;
-    _columns = 5;
     self.accessibilityRole = NSAccessibilityRadioGroupRole;
     [self addTrackingArea:[[NSTrackingArea alloc]
                               initWithRect:NSZeroRect
@@ -1993,25 +1959,24 @@ constexpr NSInteger kSchemeCount = 5;
 }
 
 - (NSSize)itemSize {
-  return _dots ? NSMakeSize(20, 20) : NSMakeSize(floor((NSWidth(self.bounds) - (_columns - 1) * 8) / _columns), 26);
+  return _dots ? NSMakeSize(20, 20) : NSMakeSize(46, 28);
 }
 
 - (CGFloat)gap {
-  NSSize sz = [self itemSize];
-  return _columns > 1 ? (NSWidth(self.bounds) - _columns * sz.width) / (_columns - 1) : 0;
+  return _dots ? 6.5 : 8;
 }
 
-+ (CGFloat)heightForCount:(NSInteger)count columns:(NSInteger)columns dots:(BOOL)dots {
-  NSInteger rows = (count + columns - 1) / columns;
-  CGFloat h = dots ? 20 : 26;
-  return rows * h + MAX(0, rows - 1) * 8;
+- (CGFloat)stride {
+  return [self itemSize].width + [self gap];
+}
+
++ (CGFloat)heightForDots:(BOOL)dots {
+  return (dots ? 20 : 28) + 8;
 }
 
 - (NSRect)rectForIndex:(NSInteger)i {
   NSSize sz = [self itemSize];
-  CGFloat gap = [self gap];
-  return NSMakeRect((i % _columns) * (sz.width + gap), (i / _columns) * (sz.height + 8),
-                    sz.width, sz.height);
+  return NSMakeRect(4 + i * [self stride], 4, sz.width, sz.height);
 }
 
 - (void)setItems:(NSArray<NSArray<NSColor*>*>*)items {
@@ -2028,6 +1993,8 @@ constexpr NSInteger kSchemeCount = 5;
     [radios addObject:r];
   }
   _radios = radios;
+  [self setFrameSize:NSMakeSize(4 + _items.count * [self stride],
+                                [XNSwatchGridView heightForDots:_dots])];
   self.needsDisplay = YES;
 }
 
@@ -2103,6 +2070,31 @@ constexpr NSInteger kSchemeCount = 5;
   }
 }
 
+// 45 degrees, bottom-left to top-right on screen (this view is flipped, so
+// +y is down): secondary 1, the primary over the middle 60%, secondary 2.
+static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
+  if (cs.count == 1) {
+    [cs[0] setFill];
+    [shape fill];
+    return;
+  }
+  NSColor* primary = cs[0];
+  NSColor* first = cs.count > 1 ? cs[1] : primary;
+  NSColor* last = cs.count > 2 ? cs[2] : first;
+  NSGradient* g = [[NSGradient alloc]
+      initWithColors:@[ first, primary, primary, last ]
+         atLocations:(const CGFloat[]){0, 0.2, 0.8, 1}
+          colorSpace:NSColorSpace.sRGBColorSpace];
+  CGFloat half = (NSWidth(r) + NSHeight(r)) / 4;
+  NSPoint c = NSMakePoint(NSMidX(r), NSMidY(r));
+  [NSGraphicsContext saveGraphicsState];
+  [shape addClip];
+  [g drawFromPoint:NSMakePoint(c.x - half, c.y + half)
+           toPoint:NSMakePoint(c.x + half, c.y - half)
+           options:NSGradientDrawsBeforeStartingLocation | NSGradientDrawsAfterEndingLocation];
+  [NSGraphicsContext restoreGraphicsState];
+}
+
 - (void)drawRect:(NSRect)dirty {
   NSGraphicsContext.currentContext.shouldAntialias = YES;
   for (NSInteger i = 0; i < (NSInteger)_items.count; ++i) {
@@ -2114,27 +2106,157 @@ constexpr NSInteger kSchemeCount = 5;
     NSRect body = pressed ? NSInsetRect(r, 1.5, 1.5) : r;
     NSBezierPath* shape =
         _dots ? [NSBezierPath bezierPathWithOvalInRect:body]
-              : [NSBezierPath bezierPathWithRoundedRect:body xRadius:7 yRadius:7];
-    NSArray<NSColor*>* cs = _items[i];
-    if (cs.count == 1) {
-      [cs[0] setFill];
-      [shape fill];
-    } else {
-      [[[NSGradient alloc] initWithColors:cs] drawInBezierPath:shape angle:0];
-    }
+              : [NSBezierPath bezierPathWithRoundedRect:body xRadius:8 yRadius:8];
+    // Items hold the primary first, then the secondaries; the carousel feeds
+    // them as is.
+    FillSwatch(shape, body, _items[i]);
     [[NSColor colorWithWhite:0.5 alpha:0.35] setStroke];
     shape.lineWidth = 0.5;
     [shape stroke];
     if (i == _selectedIndex || i == _hover) {
       NSRect ring = NSInsetRect(r, -3, -3);
       NSBezierPath* rp = _dots ? [NSBezierPath bezierPathWithOvalInRect:ring]
-                               : [NSBezierPath bezierPathWithRoundedRect:ring xRadius:9 yRadius:9];
+                               : [NSBezierPath bezierPathWithRoundedRect:ring xRadius:11 yRadius:11];
       rp.lineWidth = i == _selectedIndex ? 2 : 1.25;
       [(i == _selectedIndex ? NSColor.labelColor
                             : [NSColor.labelColor colorWithAlphaComponent:0.35]) setStroke];
       [rp stroke];
     }
   }
+}
+
+@end
+
+// One row of swatches, a page at a time, with chevron buttons at the sides.
+@implementation XNSwatchCarousel {
+  XNSwatchGridView* _grid;
+  NSView* _clip;
+  NSInteger _perPage;
+  NSInteger _page;
+  XNIconButton* _prev;
+  XNIconButton* _next;
+  CGFloat _swipe;
+  BOOL _swipeLocked;
+}
+
+- (instancetype)initWithGrid:(XNSwatchGridView*)grid
+                     perPage:(NSInteger)perPage
+                        noun:(NSString*)noun
+                       width:(CGFloat)width {
+  CGFloat h = [XNSwatchGridView heightForDots:grid.dots];
+  if ((self = [super initWithFrame:NSMakeRect(0, 0, width, h)])) {
+    _grid = grid;
+    _perPage = perPage;
+    _prev = [XNIconButton buttonWithSymbol:@"chevron.left"
+                                 pointSize:11
+                                     alpha:0.75
+                                    target:self
+                                    action:@selector(previousPage:)];
+    _next = [XNIconButton buttonWithSymbol:@"chevron.right"
+                                 pointSize:11
+                                     alpha:0.75
+                                    target:self
+                                    action:@selector(nextPage:)];
+    for (XNIconButton* b in @[ _prev, _next ]) {
+      b.diameter = 22;
+      b.translatesAutoresizingMaskIntoConstraints = YES;
+    }
+    _prev.frame = NSMakeRect(0, (h - 22) / 2, 22, 22);
+    _next.frame = NSMakeRect(width - 22, (h - 22) / 2, 22, 22);
+    _prev.accessibilityLabel = [@"Previous " stringByAppendingString:noun];
+    _next.accessibilityLabel = [@"Next " stringByAppendingString:noun];
+    _prev.toolTip = _prev.accessibilityLabel;
+    _next.toolTip = _next.accessibilityLabel;
+    _clip = [[NSView alloc] initWithFrame:NSMakeRect(26, 0, width - 52, h)];
+    _clip.wantsLayer = YES;
+    _clip.layer.masksToBounds = YES;
+    [self addSubview:_clip];
+    [_clip addSubview:grid];
+    [self addSubview:_prev];
+    [self addSubview:_next];
+    [self setPage:0 animated:NO];
+  }
+  return self;
+}
+
+- (XNSwatchGridView*)grid {
+  return _grid;
+}
+- (NSButton*)previousButton {
+  return _prev;
+}
+- (NSButton*)nextButton {
+  return _next;
+}
+- (NSInteger)page {
+  return _page;
+}
+- (NSInteger)pageCount {
+  return MAX(1, (_grid.itemCount + _perPage - 1) / _perPage);
+}
+- (NSInteger)itemsPerPage {
+  return _perPage;
+}
+
+- (void)setPage:(NSInteger)page animated:(BOOL)animated {
+  page = MAX(0, MIN(page, self.pageCount - 1));
+  _page = page;
+  NSPoint origin = NSMakePoint(-page * _perPage * [_grid stride], 0);
+  if (animated && !ReduceMotion() && self.window) {
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+      ctx.duration = kSchemeGlide;
+      ctx.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.2:0.9:0.3:1.0];
+      ctx.allowsImplicitAnimation = YES;
+      [_grid.animator setFrameOrigin:origin];
+    }];
+  } else {
+    [_grid setFrameOrigin:origin];
+  }
+  _prev.enabled = page > 0;
+  _next.enabled = page < self.pageCount - 1;
+}
+
+- (void)setPage:(NSInteger)page {
+  [self setPage:page animated:NO];
+}
+
+// The page holding the selected swatch (when there is one).
+- (void)showSelectedPage {
+  if (_grid.selectedIndex >= 0) {
+    [self setPage:_grid.selectedIndex / _perPage animated:YES];
+  }
+}
+
+- (void)previousPage:(id)sender {
+  [self setPage:_page - 1 animated:YES];
+}
+
+- (void)nextPage:(id)sender {
+  [self setPage:_page + 1 animated:YES];
+}
+
+- (void)scrollWheel:(NSEvent*)e {
+  if (fabs(e.scrollingDeltaX) <= fabs(e.scrollingDeltaY)) {
+    [super scrollWheel:e];
+    return;
+  }
+  if (e.phase == NSEventPhaseBegan || e.phase == NSEventPhaseMayBegin) {
+    _swipe = 0;
+    _swipeLocked = NO;
+  }
+  if (_swipeLocked) {
+    return;
+  }
+  _swipe += e.scrollingDeltaX;
+  if (fabs(_swipe) > 24) {
+    [self setPage:_page + (_swipe < 0 ? 1 : -1) animated:YES];  // Swipe left: next.
+    _swipe = 0;
+    _swipeLocked = YES;  // One page per gesture.
+  }
+}
+
+- (BOOL)isFlipped {
+  return YES;
 }
 
 @end
@@ -2147,6 +2269,8 @@ constexpr NSInteger kSchemeCount = 5;
   XNSchemeSelector* _schemeControl;
   XNSwatchGridView* _gradientGrid;
   XNSwatchGridView* _colorGrid;
+  XNSwatchCarousel* _gradientCarousel;
+  XNSwatchCarousel* _colorCarousel;
   NSArray<NSButton*>* _patternButtons;
   uint32_t _seed;
   NSSlider* _slider;
@@ -2217,44 +2341,42 @@ constexpr NSInteger kSchemeCount = 5;
   [self addSubview:_schemeControl];
   y += 28 + 12;
 
-  // Presets: gradients (scheme-based) and single colours in one scrollable area.
+  // Presets: two one-row carousels, gradients (scheme-based) and single colours.
   {
-    constexpr CGFloat kPresetViewH = 150;
     NSArray<NSDictionary*>* grads = [XNColorDiscView gradientPresets];
     NSArray<NSDictionary*>* cols = [XNColorDiscView colorPresets];
-    CGFloat gridW = contentWidth - 8;
-    CGFloat gh = [XNSwatchGridView heightForCount:grads.count columns:5 dots:NO];
-    CGFloat ch = [XNSwatchGridView heightForCount:cols.count columns:10 dots:YES];
-    XNFlippedView* doc = [[XNFlippedView alloc]
-        initWithFrame:NSMakeRect(0, 0, contentWidth, 18 + gh + 14 + 18 + ch + 6)];
     NSTextField* gl = XNLabel(@"Gradients", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
                               XNTheme.secondaryText);
-    gl.frame = NSMakeRect(0, 0, gridW, 16);
-    [doc addSubview:gl];
-    _gradientGrid = [[XNSwatchGridView alloc] initWithFrame:NSMakeRect(4, 22, gridW - 4, gh)];
-    _gradientGrid.columns = 5;
+    gl.frame = NSMakeRect(kPanelPad, y, contentWidth, 16);
+    [self addSubview:gl];
+    y += 20;
+    _gradientGrid = [[XNSwatchGridView alloc] initWithFrame:NSZeroRect];
     _gradientGrid.accessibilityLabel = @"Gradient presets";
     NSMutableArray* gItems = [NSMutableArray array];
     NSMutableArray* gNames = [NSMutableArray array];
     for (NSDictionary* g in grads) {
+      // Primary first, then the secondaries; the swatch draws secondary 1,
+      // primary, secondary 2 along a 45 degree diagonal.
       NSArray<NSColor*>* c = [XNColorDiscView colorsForPreset:g];
-      // Display order: side colours around the primary for the 3-point arcs.
-      if (c.count == 3 && [g[@"scheme"] integerValue] != XNColorSchemeTriadic) {
-        c = @[ c[1], c[0], c[2] ];
-      }
       [gItems addObject:c];
       [gNames addObject:g[@"name"]];
     }
     _gradientGrid.items = gItems;
     _gradientGrid.names = gNames;
-    [doc addSubview:_gradientGrid];
-    CGFloat cy = 22 + gh + 14;
+    _gradientCarousel = [[XNSwatchCarousel alloc] initWithGrid:_gradientGrid
+                                                       perPage:4
+                                                          noun:@"gradients"
+                                                         width:contentWidth];
+    _gradientCarousel.frame = NSMakeRect(kPanelPad, y, contentWidth, NSHeight(_gradientCarousel.frame));
+    [self addSubview:_gradientCarousel];
+    y += NSHeight(_gradientCarousel.frame) + 10;
+
     NSTextField* cl = XNLabel(@"Colors", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
                               XNTheme.secondaryText);
-    cl.frame = NSMakeRect(0, cy, gridW, 16);
-    [doc addSubview:cl];
-    _colorGrid = [[XNSwatchGridView alloc] initWithFrame:NSMakeRect(4, cy + 22, gridW - 4, ch)];
-    _colorGrid.columns = 10;
+    cl.frame = NSMakeRect(kPanelPad, y, contentWidth, 16);
+    [self addSubview:cl];
+    y += 20;
+    _colorGrid = [[XNSwatchGridView alloc] initWithFrame:NSZeroRect];
     _colorGrid.dots = YES;
     _colorGrid.accessibilityLabel = @"Colour presets";
     NSMutableArray* cItems = [NSMutableArray array];
@@ -2265,10 +2387,14 @@ constexpr NSInteger kSchemeCount = 5;
     }
     _colorGrid.items = cItems;
     _colorGrid.names = cNames;
-    [doc addSubview:_colorGrid];
-    NSRect df = doc.frame;
-    df.size.height = cy + 22 + ch + 6;
-    doc.frame = df;
+    _colorCarousel = [[XNSwatchCarousel alloc] initWithGrid:_colorGrid
+                                                    perPage:8
+                                                       noun:@"colors"
+                                                      width:contentWidth];
+    _colorCarousel.frame = NSMakeRect(kPanelPad, y, contentWidth, NSHeight(_colorCarousel.frame));
+    [self addSubview:_colorCarousel];
+    y += NSHeight(_colorCarousel.frame) + 22;
+
     __weak XNCustomizeSpacePanel* weak = self;
     _gradientGrid.onPick = ^(NSInteger i) {
       XNCustomizeSpacePanel* me = weak;
@@ -2278,17 +2404,6 @@ constexpr NSInteger kSchemeCount = 5;
       XNCustomizeSpacePanel* me = weak;
       [me->_disc applyPreset:cols[i]];
     };
-    NSScrollView* scroll = [[NSScrollView alloc]
-        initWithFrame:NSMakeRect(kPanelPad, y, contentWidth, kPresetViewH)];
-    scroll.hasVerticalScroller = YES;
-    scroll.autohidesScrollers = YES;
-    scroll.scrollerStyle = NSScrollerStyleOverlay;
-    scroll.drawsBackground = NO;
-    scroll.borderType = NSNoBorder;
-    scroll.documentView = doc;
-    scroll.accessibilityLabel = @"Colour presets";
-    [self addSubview:scroll];
-    y += kPresetViewH + 22;
   }
 
   NSTextField* patternLabel = XNLabel(
@@ -2383,6 +2498,8 @@ constexpr NSInteger kSchemeCount = 5;
 - (XNSchemeSelector*)schemeControl { return _schemeControl; }
 - (XNSwatchGridView*)gradientGrid { return _gradientGrid; }
 - (XNSwatchGridView*)colorGrid { return _colorGrid; }
+- (XNSwatchCarousel*)gradientCarousel { return _gradientCarousel; }
+- (XNSwatchCarousel*)colorCarousel { return _colorCarousel; }
 - (NSArray<NSButton*>*)patternButtons { return _patternButtons; }
 - (NSColor*)spaceTint { return _colorTouched ? _disc.points.firstObject : nil; }
 - (NSSlider*)intensitySlider { return _slider; }
@@ -2438,8 +2555,14 @@ constexpr NSInteger kSchemeCount = 5;
   }
   _schemeControl.selectedSegment =
       _disc.scheme == XNColorSchemeCustom ? -1 : (NSInteger)_disc.scheme;
-  _gradientGrid.selectedIndex = _colorTouched ? [self matchingPresetIn:[XNColorDiscView gradientPresets]] : -1;
-  _colorGrid.selectedIndex = _colorTouched ? [self matchingPresetIn:[XNColorDiscView colorPresets]] : -1;
+  NSInteger gSel = _colorTouched ? [self matchingPresetIn:[XNColorDiscView gradientPresets]] : -1;
+  NSInteger cSel = _colorTouched ? [self matchingPresetIn:[XNColorDiscView colorPresets]] : -1;
+  BOOL gNew = gSel != _gradientGrid.selectedIndex, cNew = cSel != _colorGrid.selectedIndex;
+  _gradientGrid.selectedIndex = gSel;
+  _colorGrid.selectedIndex = cSel;
+  // A matching preset on another page: scroll to its page.
+  if (gNew) [_gradientCarousel showSelectedPage];
+  if (cNew) [_colorCarousel showSelectedPage];
   NSArray<NSString*>* ids = [XNSpacePattern allPatternIDs];
   for (NSUInteger i = 0; i < _patternButtons.count; ++i) {
     BOOL on = [ids[i] isEqualToString:_patternID];

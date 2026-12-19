@@ -162,18 +162,38 @@ typedef NS_ENUM(NSInteger, XNColorScheme) {
 - (NSString*)toolTipForSegment:(NSInteger)i;
 @end
 
-// Compact swatch grid: gradient chips or single-colour dots; hover, press and
-// selection states, one accessibility radio button per swatch.
+// One row holding every preset swatch (gradient chips or single-colour
+// dots) with hover, press and selection states and one accessibility radio
+// button per swatch. XNSwatchCarousel shows it a page at a time.
+// Items: the colours of a preset, primary first. Gradient chips draw a 45
+// degree bottom-left to top-right blend: secondary 1, the primary over the
+// middle 60%, secondary 2.
 @interface XNSwatchGridView : NSView
-@property(nonatomic, copy) NSArray<NSArray<NSColor*>*>* items;  // Colours per swatch.
+@property(nonatomic, copy) NSArray<NSArray<NSColor*>*>* items;
 @property(nonatomic, copy) NSArray<NSString*>* names;
-@property(nonatomic) NSInteger columns;
 @property(nonatomic) BOOL dots;  // Single-colour dots instead of gradient chips.
 @property(nonatomic) NSInteger selectedIndex;  // -1: none.
 @property(nonatomic, readonly) NSInteger itemCount;
 @property(nonatomic, copy, nullable) void (^onPick)(NSInteger index);
-+ (CGFloat)heightForCount:(NSInteger)count columns:(NSInteger)columns dots:(BOOL)dots;
 - (void)pickItemAtIndex:(NSInteger)index;
+@end
+
+// A paged one-row carousel of swatches with previous / next chevron buttons
+// (disabled at the ends). The page slides (no slide with Reduce Motion);
+// a horizontal trackpad swipe pages too.
+@interface XNSwatchCarousel : NSView
+- (instancetype)initWithGrid:(XNSwatchGridView*)grid
+                     perPage:(NSInteger)perPage
+                        noun:(NSString*)noun
+                       width:(CGFloat)width;
+@property(nonatomic, readonly) XNSwatchGridView* grid;
+@property(nonatomic) NSInteger page;
+@property(nonatomic, readonly) NSInteger pageCount;
+@property(nonatomic, readonly) NSInteger itemsPerPage;
+@property(nonatomic, readonly) NSButton* previousButton;
+@property(nonatomic, readonly) NSButton* nextButton;
+- (void)setPage:(NSInteger)page animated:(BOOL)animated;
+- (void)showSelectedPage;
 @end
 
 // Content of the Customize Space popover: name, emoji, colour disc with up to
@@ -193,6 +213,8 @@ typedef NS_ENUM(NSInteger, XNColorScheme) {
 // current colours is selected).
 @property(nonatomic, readonly) XNSwatchGridView* gradientGrid;
 @property(nonatomic, readonly) XNSwatchGridView* colorGrid;
+@property(nonatomic, readonly) XNSwatchCarousel* gradientCarousel;
+@property(nonatomic, readonly) XNSwatchCarousel* colorCarousel;
 @property(nonatomic, readonly) NSArray<NSButton*>* patternButtons;  // 14.
 // New seed for the generated pattern (disabled for "none").
 @property(nonatomic, readonly) NSSlider* intensitySlider;

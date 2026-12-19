@@ -104,49 +104,13 @@ double XNSliderSnappedValue(double value) {
              : value;
 }
 
-// Slider cell with one tick mark, at 0.75, that the knob snaps to.
+// Native slider cell (macOS 26 Liquid Glass knob and track, drawn by the
+// system) that only adds the 0.75 detent: the knob snaps to it while dragging.
+// No tick marks: a custom tick would force the legacy rendering.
 @interface XNDetentSliderCell : NSSliderCell
-@property(nonatomic, strong, nullable) NSColor* knobTint;
 @end
 
 @implementation XNDetentSliderCell
-// Tinted: a knob disc in the colour with a thin white rim and a soft shadow
-// (the native knob's proportions); untinted: the system knob.
-- (void)drawKnob:(NSRect)knobRect {
-  if (!_knobTint) {
-    [super drawKnob:knobRect];
-    return;
-  }
-  NSRect r = NSInsetRect(knobRect, 2.5, 2.5);
-  CGFloat d = MIN(NSWidth(r), NSHeight(r));
-  r = NSMakeRect(NSMidX(r) - d / 2, NSMidY(r) - d / 2, d, d);
-  [NSGraphicsContext saveGraphicsState];
-  NSShadow* shadow = [[NSShadow alloc] init];
-  shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.3];
-  shadow.shadowBlurRadius = 2;
-  shadow.shadowOffset = NSMakeSize(0, -0.5);
-  [shadow set];
-  NSBezierPath* disc = [NSBezierPath bezierPathWithOvalInRect:r];
-  [_knobTint setFill];
-  [disc fill];
-  [NSGraphicsContext restoreGraphicsState];
-  [[NSColor colorWithWhite:1 alpha:0.9] setStroke];
-  disc.lineWidth = 1.5;
-  [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(r, 0.75, 0.75)] stroke];
-}
-- (NSInteger)numberOfTickMarks {
-  return 1;
-}
-- (double)tickMarkValueAtIndex:(NSInteger)index {
-  return XNSliderDefaultValue;
-}
-- (NSRect)rectOfTickMarkAtIndex:(NSInteger)index {
-  NSRect track = [self trackRect];
-  CGFloat knob = [self knobThickness];
-  CGFloat x = NSMinX(track) + knob / 2 +
-              XNSliderDefaultValue * (NSWidth(track) - knob);
-  return NSMakeRect(x - 1, NSMinY(track), 2, NSHeight(track));
-}
 - (BOOL)continueTracking:(NSPoint)lastPoint
                       at:(NSPoint)currentPoint
                   inView:(NSView*)controlView {
@@ -180,19 +144,13 @@ NSSlider* XNCreateSlider(double value) {
   return slider;
 }
 
+// The Space tint goes through the native API: the filled part of the track.
 void XNSetSliderTint(NSSlider* slider, NSColor* tint) {
-  if ([slider.cell isKindOfClass:XNDetentSliderCell.class]) {
-    XNDetentSliderCell* cell = slider.cell;
-    cell.knobTint = tint;
-    slider.trackFillColor = tint;  // nil: the system's.
-    slider.needsDisplay = YES;
-  }
+  slider.trackFillColor = tint;  // nil: the system's.
 }
 
 NSColor* XNSliderTint(NSSlider* slider) {
-  return [slider.cell isKindOfClass:XNDetentSliderCell.class]
-             ? ((XNDetentSliderCell*)slider.cell).knobTint
-             : nil;
+  return slider.trackFillColor;
 }
 
 NSProgressIndicator* XNCreateProgressBar(double fraction) {

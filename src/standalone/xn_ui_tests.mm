@@ -1213,9 +1213,9 @@ void TestNewSpaceForm(void) {
 
   // Detent sliders.
   NSSlider* sl = XNCreateSlider(XNSliderDefaultValue);
-  Check(sl.numberOfTickMarks == 1 && fabs([sl tickMarkValueAtIndex:0] - 0.75) < 1e-9 &&
-            fabs(sl.doubleValue - 0.75) < 1e-9,
-        @"slider: default 0.75 with a tick marker at 0.75");
+  Check(sl.numberOfTickMarks == 0 && fabs(sl.doubleValue - 0.75) < 1e-9 &&
+            [sl.cell isKindOfClass:NSSliderCell.class],
+        @"slider: native glass slider, default 0.75, no custom tick marks");
   Check(XNSliderSnappedValue(0.77) == 0.75 && XNSliderSnappedValue(0.73) == 0.75 &&
             XNSliderSnappedValue(0.7) == 0.7 && XNSliderSnappedValue(0.9) == 0.9,
         @"slider: values near 0.75 snap to it, others do not");
@@ -7646,12 +7646,12 @@ void TestCustomizeSpaceColor(void) {
     Check(fabs(panel.glassSlider.doubleValue - 0.75) < 1e-6 &&
               fabs(panel.blurSlider.doubleValue - 0.75) < 1e-6 &&
               fabs(panel.intensitySlider.doubleValue - 0.75) < 1e-6 &&
-              panel.glassSlider.numberOfTickMarks == 1 &&
-              panel.blurSlider.numberOfTickMarks == 1 &&
-              panel.intensitySlider.numberOfTickMarks == 1 &&
+              panel.glassSlider.numberOfTickMarks == 0 &&
+              panel.blurSlider.numberOfTickMarks == 0 &&
+              panel.intensitySlider.numberOfTickMarks == 0 &&
               fabs(space.glassLevel - 0.75) < 1e-6 && fabs(space.panelBlur - 0.75) < 1e-6 &&
               fabs(space.patternOpacity - 0.75) < 1e-6,
-          @"customize: model defaults and all sliders at 0.75 with a tick at 0.75");
+          @"customize: model defaults and all sliders at 0.75 (native, no ticks)");
     Check([panel.emojiButton isKindOfClass:XNEmojiPickerButton.class] &&
               [panel.nameField isKindOfClass:XNGlassTextField.class] &&
               [panel.resolvedEmoji isEqual:space.emoji],
@@ -7912,6 +7912,31 @@ void TestCustomizeSpaceColor(void) {
             @"clicking a colour preset sets Monochromatic and that colour");
       [d moveActivePuckToUnitPoint:NSMakePoint(0.2, 0.2)];
       Check(panel.colorGrid.selectedIndex == -1, @"editing the colour clears the preset selection");
+      // Carousels: one row, paged by the chevrons.
+      XNSwatchCarousel* gc = panel.gradientCarousel;
+      XNSwatchCarousel* cc = panel.colorCarousel;
+      Check(gc.pageCount == 5 && cc.pageCount == 5 && gc.page == 0 && cc.page == 0 &&
+                !gc.previousButton.enabled && gc.nextButton.enabled &&
+                [gc.previousButton.accessibilityLabel isEqualToString:@"Previous gradients"] &&
+                [gc.nextButton.accessibilityLabel isEqualToString:@"Next gradients"] &&
+                [cc.previousButton.accessibilityLabel isEqualToString:@"Previous colors"] &&
+                [cc.nextButton.accessibilityLabel isEqualToString:@"Next colors"],
+            @"carousels: 5 pages each, first page, previous disabled, labelled arrows");
+      [gc.nextButton performClick:nil];
+      Check(gc.page == 1 && gc.previousButton.enabled && cc.page == 0, @"next arrow pages forward");
+      for (int i = 0; i < 5; ++i) [gc.nextButton performClick:nil];
+      Check(gc.page == 4 && !gc.nextButton.enabled && gc.previousButton.enabled,
+            @"next arrow stops and disables on the last page");
+      [gc.previousButton performClick:nil];
+      Check(gc.page == 3, @"previous arrow pages back");
+      Spin(0.35);
+      Check(fabs(NSMinX(gc.grid.frame) + 3 * gc.itemsPerPage * (46 + 8)) < 1,
+            @"the strip has slid to the page's offset");
+      [gc.grid pickItemAtIndex:17];  // Page 4.
+      Check(gc.page == 4 && gc.grid.selectedIndex == 17,
+            @"a selected preset on another page scrolls its page into view");
+      [gc.grid pickItemAtIndex:0];
+      Check(gc.page == 0 && gc.grid.selectedIndex == 0, @"selecting a preset on page 0 returns there");
     }
 
     // Patterns + intensity.
