@@ -3683,17 +3683,11 @@ void TestProceduralBackgrounds(void) {
   [(NSButton*)c.sidebar.customizeButton performClick:nil];
   Spin(0.3);
   XNCustomizeSpacePanel* panel = c.customizePanel;
-  Check(panel && panel.shuffleButton.enabled && panel.seed == seed, @"popover: Shuffle enabled");
+  (void)firstHash;
+  Check(panel && panel.seed == seed &&
+            ![panel respondsToSelector:NSSelectorFromString(@"shuffleButton")],
+        @"popover: no Shuffle button; seed kept");
   if (panel) {
-    [panel.shuffleButton performClick:nil];
-    Spin(0.05);
-    [XNSpaceGenerator waitForRendersWithTimeout:3];
-    Layout(w);
-    Check(space.backgroundSeed != seed && space.backgroundSeed != 0 &&
-              panel.seed == space.backgroundSeed && bg.patternSeed == space.backgroundSeed,
-          [NSString stringWithFormat:@"Shuffle: new seed %u", space.backgroundSeed]);
-    Check(bg.generatedPatternImage && HashImage(bg.generatedPatternImage) != firstHash,
-          @"Shuffle: new picture");
     // A legacy Space that picks another style gets a seed.
     [c closeCustomizePanel];
     Spin(0.3);
@@ -7640,10 +7634,10 @@ void TestCustomizeSpaceColor(void) {
   Check(panel != nil, @"customize popover open");
   if (panel) {
     Check([panel.nameField.stringValue isEqualToString:space.name] &&
-              panel.patternButtons.count == 14 && panel.shuffleButton.accessibilityLabel.length &&
+              panel.patternButtons.count == 14 &&
               panel.nameField.accessibilityLabel.length &&
               panel.disc.accessibilityLabel.length &&
-              panel.addPointButton.accessibilityLabel.length &&
+              panel.schemeControl.accessibilityLabel.length &&
               panel.intensitySlider.accessibilityLabel.length &&
               [panel.patternButtons[3].accessibilityLabel hasPrefix:@"Pattern: "],
           @"popover has name, disc, 14 patterns, Shuffle, slider, with VoiceOver labels");
@@ -7767,50 +7761,158 @@ void TestCustomizeSpaceColor(void) {
               space.backgroundPoints[0].saturationComponent > 0.1,
           @"dragging the puck moves it and updates the model");
 
-    // Gradient points share one lightness.
-    [panel.addPointButton performClick:nil];
-    [panel.addPointButton performClick:nil];
+    // Colour schemes: offsets from the primary, primary kept, shared L.
     {
-      Check(panel.disc.points.count == 3, @"three gradient points");
+      XNColorDiscView* d = panel.disc;
+      Check(panel.schemeControl.segmentCount == 5 && panel.schemeControl.selectedSegment == 0 &&
+                d.scheme == XNColorSchemeMonochromatic && d.points.count == 1,
+            @"scheme selector: 5 icon segments, Monochromatic at start");
+      Check(panel.schemeControl.segmentCount == 5, @"five segments");
+      BOOL iconsOnly = YES;
+      for (NSInteger i = 0; i < 5; ++i) {
+        iconsOnly = iconsOnly && [panel.schemeControl imageForSegment:i].isTemplate &&
+                    [panel.schemeControl labelForSegment:i].length == 0 &&
+                    [panel.schemeControl toolTipForSegment:i].length;
+      }
+      Check(iconsOnly, @"scheme segments: template icons, no text, tooltips");
+      [d setActiveLightness:0.62];
+      NSColor* primary = d.points[0];
+      CGFloat pL, pC, pH;
+      [XNColorDiscView getOKLCHForColor:primary lightness:&pL chroma:&pC hue:&pH];
+      struct Case { XNColorScheme s; NSInteger n; double off[2]; } cases[] = {
+          {XNColorSchemeComplementary, 2, {180, 0}},
+          {XNColorSchemeSplitComplementary, 3, {150, 210}},
+          {XNColorSchemeAnalogous, 3, {30, -30}},
+          {XNColorSchemeTriadic, 3, {120, 240}},
+          {XNColorSchemeMonochromatic, 1, {0, 0}},
+      };
+      for (auto& cs : cases) {
+        panel.schemeControl.selectedSegment = cs.s;
+        [panel.schemeControl sendAction:panel.schemeControl.action to:panel.schemeControl.target];
+        BOOL ok = d.scheme == cs.s && (NSInteger)d.points.count == cs.n &&
+                  space.backgroundPoints.count == (NSUInteger)cs.n && SameColor(d.points[0], primary, panel);
+        for (NSInteger i = 1; i < cs.n; ++i) {
+          CGFloat L, C, h;
+          [XNColorDiscView getOKLCHForColor:d.points[i] lightness:&L chroma:&C hue:&h];
+          double diff = fmod((h - pH) * 180 / M_PI + 720, 360);
+          double want = fmod(cs.off[i - 1] + 360, 360);
+          ok = ok && fabs(diff - want) < 2 && fabs(L - pL) < 0.012;
+        }
+        Check(ok, [NSString stringWithFormat:@"scheme %ld: hue offsets from the primary, primary and shared L kept", (long)cs.s]);
+      }
+      // Dragging keeps the scheme: primary rotates the set; chroma follows.
+      panel.schemeControl.selectedSegment = XNColorSchemeTriadic;
+      [panel.schemeControl sendAction:panel.schemeControl.action to:panel.schemeControl.target];
+      d.activeIndex = 0;
+      [d moveActivePuckToUnitPoint:NSMakePoint(0, 0.4)];
+      CGFloat h0, h1, h2, tmp;
+      [XNColorDiscView getOKLCHForColor:d.points[0] lightness:&tmp chroma:&tmp hue:&h0];
+      [XNColorDiscView getOKLCHForColor:d.points[1] lightness:&tmp chroma:&tmp hue:&h1];
+      [XNColorDiscView getOKLCHForColor:d.points[2] lightness:&tmp chroma:&tmp hue:&h2];
+      Check(fabs(fmod((h1 - h0) * 180 / M_PI + 720, 360) - 120) < 2 &&
+                fabs(fmod((h2 - h0) * 180 / M_PI + 720, 360) - 240) < 2 &&
+                fabs(fmod(h0 * 180 / M_PI + 720, 360) - 90) < 2,
+            @"dragging the primary rotates the whole triad");
+      d.activeIndex = 1;
+      [d moveActivePuckToUnitPoint:NSMakePoint(0.4, 0)];
+      [XNColorDiscView getOKLCHForColor:d.points[0] lightness:&tmp chroma:&tmp hue:&h0];
+      Check(fabs(fmod(h0 * 180 / M_PI + 720, 360) - 240) < 2, @"dragging a triad secondary rotates the set");
+      panel.schemeControl.selectedSegment = XNColorSchemeAnalogous;
+      [panel.schemeControl sendAction:panel.schemeControl.action to:panel.schemeControl.target];
+      d.activeIndex = 1;
+      CGFloat before = d.schemeSpread;
+      double a = (fmod(h0 * 180 / M_PI + 720, 360) + 50) * M_PI / 180;
+      [d moveActivePuckToUnitPoint:NSMakePoint(0.4 * cos(a), 0.4 * sin(a))];
+      CGFloat ha, hb;
+      [XNColorDiscView getOKLCHForColor:d.points[1] lightness:&tmp chroma:&tmp hue:&ha];
+      [XNColorDiscView getOKLCHForColor:d.points[2] lightness:&tmp chroma:&tmp hue:&hb];
+      [XNColorDiscView getOKLCHForColor:d.points[0] lightness:&tmp chroma:&tmp hue:&h0];
+      Check(fabs(d.schemeSpread - 50) < 2 && before == 30 &&
+                fabs(fmod((ha - h0) * 180 / M_PI + 720, 360) - 50) < 2 &&
+                fabs(fmod((h0 - hb) * 180 / M_PI + 720, 360) - 50) < 2,
+            @"dragging an analogous secondary sets the spread symmetrically");
+      // Shared lightness and still knobs.
       NSPoint kp[3];
-      for (NSInteger i = 0; i < 3; ++i) kp[i] = [panel.disc centerOfPuckAtIndex:i];
-      [panel.disc setActiveLightness:0.4];
+      for (NSInteger i = 0; i < 3; ++i) kp[i] = [d centerOfPuckAtIndex:i];
+      [d setActiveLightness:0.4];
       BOOL allL = YES, still = YES;
       for (NSInteger i = 0; i < 3; ++i) {
         CGFloat L, C, h;
-        [XNColorDiscView getOKLCHForColor:panel.disc.points[i] lightness:&L chroma:&C hue:&h];
-        // Chroma can be gamut-mapped, but L is exact up to 8-bit rounding.
+        [XNColorDiscView getOKLCHForColor:d.points[i] lightness:&L chroma:&C hue:&h];
         allL = allL && fabs(L - 0.4) < 0.01;
-        NSPoint k = [panel.disc centerOfPuckAtIndex:i];
+        NSPoint k = [d centerOfPuckAtIndex:i];
         still = still && fabs(k.x - kp[i].x) < 0.01 && fabs(k.y - kp[i].y) < 0.01;
       }
       Check(allL, @"setting L sets every point's lightness");
       Check(still, @"changing the shared L moves no knob");
-      [panel.removePointButton performClick:nil];
-      [panel.removePointButton performClick:nil];
+      [d setPoints:@[ RGB(0.9, 0.3, 0.4), RGB(0.3, 0.5, 0.95), RGB(0.3, 0.8, 0.5) ]];
+      Check(d.scheme == XNColorSchemeCustom,
+            @"an arbitrary colour set loads as Custom");
+      [d setPoints:@[ primary ]];
+      Check(d.scheme == XNColorSchemeMonochromatic, @"one colour loads as Monochromatic");
+      [d setActiveLightness:0.62];
+      d.activeIndex = 0;
+      [panel.pointButtons[0] performClick:nil];
+      Check(panel.disc.activeIndex == 0, @"point chip selects the active puck");
     }
-    [panel.addPointButton performClick:nil];
-    Check(panel.disc.points.count == 2 && space.backgroundPoints.count == 2 &&
-              panel.disc.activeIndex == 1,
-          @"+ adds a 2nd point, active, model has 2 points");
-    [panel.addPointButton performClick:nil];
-    Check(panel.disc.points.count == 3 && space.backgroundPoints.count == 3 &&
-              !panel.addPointButton.enabled,
-          @"+ adds a 3rd point; add disabled at 3");
-    [panel.disc moveActivePuckToUnitPoint:NSMakePoint(-0.5, 0)];
-    Check(SameColor(space.backgroundPoints[2], panel.disc.points[2]) &&
-              bg.points.count == 3,
-          @"moving puck 3 changes only point 3; background shows 3 points");
-    [panel.pointButtons[0] performClick:nil];
-    Check(panel.disc.activeIndex == 0, @"point chip selects the active puck");
-    [panel.removePointButton performClick:nil];
-    Check(panel.disc.points.count == 2 && space.backgroundPoints.count == 2,
-          @"- removes the active point");
-    [panel.removePointButton performClick:nil];
-    [panel.removePointButton performClick:nil];
-    Check(panel.disc.points.count == 1 && !panel.removePointButton.enabled &&
-              space.backgroundPoints.count == 1,
-          @"cannot go below one point");
+
+    // Presets: 20 gradients + 40 colours, scheme-based, one shared L each.
+    {
+      XNColorDiscView* d = panel.disc;
+      NSArray<NSDictionary*>* grads = [XNColorDiscView gradientPresets];
+      NSArray<NSDictionary*>* cols = [XNColorDiscView colorPresets];
+      Check(grads.count == 20 && cols.count == 40 && panel.gradientGrid.itemCount == 20 &&
+                panel.colorGrid.itemCount == 40,
+            @"presets: 20 gradients and 40 colours in the swatch grids");
+      BOOL fit = YES, sharedL = YES, offsetsOK = YES, inGamut = YES;
+      for (NSDictionary* g in [grads arrayByAddingObjectsFromArray:cols]) {
+        XNColorScheme sc = (XNColorScheme)[g[@"scheme"] integerValue];
+        NSArray<NSNumber*>* off = [XNColorDiscView hueOffsetsForScheme:sc
+                                                                spread:[g[@"spread"] doubleValue]];
+        BOOL grad = [grads containsObject:g];
+        fit = fit && sc != XNColorSchemeCustom &&
+              (grad ? (off.count >= 2 && off.count <= 3 && sc != XNColorSchemeMonochromatic)
+                    : (off.count == 1 && sc == XNColorSchemeMonochromatic));
+        NSArray<NSColor*>* cs = [XNColorDiscView colorsForPreset:g];
+        CGFloat L0, C0, h0;
+        [XNColorDiscView getOKLCHForColor:cs[0] lightness:&L0 chroma:&C0 hue:&h0];
+        for (NSUInteger i = 0; i < cs.count; ++i) {
+          CGFloat L, C, h;
+          [XNColorDiscView getOKLCHForColor:cs[i] lightness:&L chroma:&C hue:&h];
+          sharedL = sharedL && fabs(L - [g[@"lightness"] doubleValue]) < 0.012;
+          inGamut = inGamut && C > [g[@"chroma"] doubleValue] * 0.93 - 0.004;
+          if (i > 0 && C > 0.03) {
+            double want = fmod(off[i].doubleValue * 180 / M_PI + 720, 360);
+            double got = fmod((h - h0) * 180 / M_PI + 720, 360);
+            offsetsOK = offsetsOK && fabs(want - got) < 2.5;
+          }
+        }
+      }
+      Check(fit, @"presets: gradients use 2-3 point schemes, colours are Monochromatic");
+      Check(sharedL, @"presets: every point of a preset shares the preset's lightness");
+      Check(offsetsOK, @"presets: hue offsets match the scheme");
+      Check(inGamut, @"presets: colours are inside sRGB (chroma not reduced)");
+      // Applying: scheme, selector, colours, selection.
+      NSDictionary* g = grads[0];  // Analogous
+      [panel.gradientGrid pickItemAtIndex:0];
+      NSArray<NSColor*>* want = [XNColorDiscView colorsForPreset:g];
+      BOOL same = d.points.count == want.count && d.scheme == XNColorSchemeAnalogous &&
+                  panel.schemeControl.selectedSegment == XNColorSchemeAnalogous;
+      for (NSUInteger i = 0; same && i < want.count; ++i) {
+        same = SameColor(d.points[i], want[i], panel);
+      }
+      Check(same && panel.gradientGrid.selectedIndex == 0 && panel.colorGrid.selectedIndex == -1 &&
+                space.backgroundPoints.count == 3,
+            @"clicking a gradient preset sets scheme, selector, colours and its selection");
+      NSDictionary* c = cols[4];
+      [panel.colorGrid pickItemAtIndex:4];
+      Check(d.scheme == XNColorSchemeMonochromatic && d.points.count == 1 &&
+                SameColor(d.points[0], [XNColorDiscView colorsForPreset:c][0], panel) &&
+                panel.schemeControl.selectedSegment == 0 && panel.colorGrid.selectedIndex == 4,
+            @"clicking a colour preset sets Monochromatic and that colour");
+      [d moveActivePuckToUnitPoint:NSMakePoint(0.2, 0.2)];
+      Check(panel.colorGrid.selectedIndex == -1, @"editing the colour clears the preset selection");
+    }
 
     // Patterns + intensity.
     [panel selectPatternAtIndex:2];

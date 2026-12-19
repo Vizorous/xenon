@@ -95,7 +95,32 @@ NS_ASSUME_NONNULL_BEGIN
 // drawn at the active point's lightness with out-of-gamut chroma clamped to
 // sRGB. A lightness slider sits below the wheel. Up to 3 draggable knobs, one
 // active; colours are emitted as sRGB NSColors.
+typedef NS_ENUM(NSInteger, XNColorScheme) {
+  XNColorSchemeMonochromatic = 0,       // 1 colour
+  XNColorSchemeComplementary,           // primary, +180
+  XNColorSchemeSplitComplementary,      // primary, +180 -/+ spread (150 / 210)
+  XNColorSchemeAnalogous,               // primary, +spread, -spread (30)
+  XNColorSchemeTriadic,                 // primary, +120, +240
+  XNColorSchemeCustom,                  // free points (none of the above)
+};
+
 @interface XNColorDiscView : NSView
+// Hue offsets (radians) from the primary for |scheme|; |spread| in degrees is
+// used by Split-Complementary and Analogous.
+// Presets: dictionaries with name, scheme (XNColorScheme), hue (degrees),
+// chroma, lightness and spread (degrees). Gradients use a 2-3 point scheme;
+// colours are Monochromatic. Every point of a preset shares its lightness.
++ (NSArray<NSDictionary*>*)gradientPresets;  // 20
++ (NSArray<NSDictionary*>*)colorPresets;     // 40
++ (NSArray<NSColor*>*)colorsForPreset:(NSDictionary*)preset;
+// Applies scheme, primary and lightness; the knobs glide and onChange fires.
+- (void)applyPreset:(NSDictionary*)preset;
++ (NSArray<NSNumber*>*)hueOffsetsForScheme:(XNColorScheme)scheme spread:(CGFloat)spread;
+// Point 0 is the primary. Setting a scheme rebuilds the other points from the
+// primary's hue/chroma and the shared lightness, and notifies. |points| set
+// from outside derive the scheme (Custom when none fits).
+@property(nonatomic) XNColorScheme scheme;
+@property(nonatomic, readonly) CGFloat schemeSpread;  // Degrees.
 // Preferred view height (wheel + slider) for any width of ~268.
 + (CGFloat)preferredHeight;
 // Colour at a point of the unit wheel (-1...1 each axis, +y up) at |lightness|.
@@ -124,6 +149,33 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSPoint)centerOfPuckAtIndex:(NSInteger)index;
 @end
 
+// Icon-only radio group for the colour scheme: a rounded track, 5 template-icon
+// buttons and a pill that glides to the selected one (no glide with Reduce
+// Motion). -1 selects none (a Custom colour set).
+@interface XNSchemeSelector : NSControl
+@property(nonatomic) NSInteger selectedSegment;
+@property(nonatomic, readonly) NSInteger segmentCount;
+// The Space colour the pill takes (nil: neutral).
+@property(nonatomic, strong, nullable) NSColor* tintColor;
+- (NSImage*)imageForSegment:(NSInteger)i;
+- (NSString*)labelForSegment:(NSInteger)i;  // Always empty: icons only.
+- (NSString*)toolTipForSegment:(NSInteger)i;
+@end
+
+// Compact swatch grid: gradient chips or single-colour dots; hover, press and
+// selection states, one accessibility radio button per swatch.
+@interface XNSwatchGridView : NSView
+@property(nonatomic, copy) NSArray<NSArray<NSColor*>*>* items;  // Colours per swatch.
+@property(nonatomic, copy) NSArray<NSString*>* names;
+@property(nonatomic) NSInteger columns;
+@property(nonatomic) BOOL dots;  // Single-colour dots instead of gradient chips.
+@property(nonatomic) NSInteger selectedIndex;  // -1: none.
+@property(nonatomic, readonly) NSInteger itemCount;
+@property(nonatomic, copy, nullable) void (^onPick)(NSInteger index);
++ (CGFloat)heightForCount:(NSInteger)count columns:(NSInteger)columns dots:(BOOL)dots;
+- (void)pickItemAtIndex:(NSInteger)index;
+@end
+
 // Content of the Customize Space popover: name, emoji, colour disc with up to
 // 3 gradient points, pattern (style) grid, Shuffle and intensity. Background
 // edits are reported live through |onBackgroundChanged|.
@@ -135,11 +187,14 @@ NS_ASSUME_NONNULL_BEGIN
 // The Space colour the fields and slider knobs take (nil: none chosen yet).
 @property(nonatomic, readonly, nullable) NSColor* spaceTint;
 @property(nonatomic, readonly) NSArray<NSButton*>* pointButtons;  // Per point.
-@property(nonatomic, readonly) NSButton* addPointButton;
-@property(nonatomic, readonly) NSButton* removePointButton;
+// Icon-only scheme selector (5 segments; none selected for a Custom set).
+@property(nonatomic, readonly) XNSchemeSelector* schemeControl;
+// Preset swatches: 20 gradients and 40 single colours (the one matching the
+// current colours is selected).
+@property(nonatomic, readonly) XNSwatchGridView* gradientGrid;
+@property(nonatomic, readonly) XNSwatchGridView* colorGrid;
 @property(nonatomic, readonly) NSArray<NSButton*>* patternButtons;  // 14.
 // New seed for the generated pattern (disabled for "none").
-@property(nonatomic, readonly) NSButton* shuffleButton;
 @property(nonatomic, readonly) NSSlider* intensitySlider;
 @property(nonatomic, readonly) NSString* resolvedEmoji;
 // Current background choice. Empty points until a colour is first touched.
@@ -162,9 +217,6 @@ NS_ASSUME_NONNULL_BEGIN
 // Esc / Return in the name field: close the popover (edits are kept).
 @property(nonatomic, copy, nullable) void (^onDismiss)(void);
 - (void)selectPatternAtIndex:(NSInteger)index;
-- (void)shuffle;
-- (void)addPoint;
-- (void)removeActivePoint;
 @end
 
 @interface XNControlsGalleryWindowController : NSWindowController

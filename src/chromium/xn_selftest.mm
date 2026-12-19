@@ -5407,17 +5407,17 @@ void RunPermissionScenarios() {
   if (view) {
     Check(view.allowOnceButton == nil && [view.allowButton.title isEqualToString:@"Allow"],
           @"permission: notifications offer Allow / Block only");
-    // Balanced choices: Allow is not an accent-filled Return default; Block and
-    // Allow sit side by side at one width.
+    // Balanced choices: Allow is the (native, unfilled-title) Return default;
+    // Block and Allow sit side by side at one width.
     BOOL filled = NO;
     if (@available(macOS 26.0, *)) {
       filled = view.allowButton.tintProminence == NSTintProminencePrimary;
     }
-    Check(view.allowButton.keyEquivalent.length == 0 && !filled &&
+    Check([view.allowButton.keyEquivalent isEqualToString:@"\r"] && !filled &&
               fabs(NSWidth(view.allowButton.frame) - NSWidth(view.blockButton.frame)) < 1 &&
               fabs(NSMidY([view.allowButton convertRect:view.allowButton.bounds toView:nil]) -
                    NSMidY([view.blockButton convertRect:view.blockButton.bounds toView:nil])) < 1,
-          @"permission: Allow is no filled Return default; Block / Allow are equal and side by side");
+          @"permission: Allow is the Return default; Block / Allow are equal and side by side");
     [view.allowButton performClick:nil];
     Check(waitPrompt(false) && waitTitle(@"notif:granted"),
           [NSString stringWithFormat:@"permission: Allow grants notifications (%@)", title()]);

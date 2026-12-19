@@ -20,15 +20,15 @@
 @end
 
 namespace {
-constexpr CGFloat kPromptWidth = 320;
-constexpr CGFloat kPromptInset = 16;
+constexpr CGFloat kPromptWidth = 340;
+constexpr CGFloat kPromptInset = 20;
 constexpr CGFloat kBadgeSize = 36;
 
-// Same family as the sidebar / top bar: the bubble is Liquid Glass; the
-// permission's symbol sits in an accent-tinted squircle badge (like a macOS
-// alert's icon), the request reads as a title + subtitle next to it, and the
-// choices are equal glass buttons. Nothing is pre-selected: no accent-filled
-// default, no Return key equivalent; Allow only carries an accent title.
+// Same family as the save-password bubble and the toolbar popovers: Liquid
+// Glass, 20pt insets, a 15pt semibold title with a secondary subtitle (4pt
+// apart), 18pt between sections. The permission's symbol sits in an
+// accent-tinted squircle badge; the choices are flat native rounded buttons
+// of one size across the row, and Allow is the default.
 NSView* Badge(NSString* symbol) {
   XNBoxView* badge = [[XNBoxView alloc] init];
   badge.translatesAutoresizingMaskIntoConstraints = NO;
@@ -61,19 +61,15 @@ NSString* Capitalized(NSString* text) {
       stringByAppendingString:[text substringFromIndex:1]];
 }
 
-NSButton* ChoiceButton(NSString* title, BOOL emphasized) {
-  NSButton* b = XNCreateSecondaryButton(title, nil, nil);
+// Flat native rounded push button, as in the save-password bubble and the
+// toolbar popovers. Allow is the default (Return); Esc closes the prompt.
+NSButton* ChoiceButton(NSString* title, BOOL isDefault) {
+  NSButton* b = [NSButton buttonWithTitle:title target:nil action:nil];
+  b.translatesAutoresizingMaskIntoConstraints = NO;
+  b.bezelStyle = NSBezelStyleRounded;
   b.controlSize = NSControlSizeLarge;
-  b.font = [XNTheme fontOfSize:13 weight:emphasized ? NSFontWeightSemibold : NSFontWeightMedium];
-  if (emphasized) {
-    b.attributedTitle = [[NSAttributedString alloc]
-        initWithString:title
-            attributes:@{
-              NSFontAttributeName : b.font,
-              NSForegroundColorAttributeName : XNTheme.accent,
-            }];
-  }
-  b.keyEquivalent = @"";
+  b.font = [XNTheme fontOfSize:13 weight:NSFontWeightMedium];
+  b.keyEquivalent = isDefault ? @"\r" : @"";
   return b;
 }
 
@@ -107,7 +103,7 @@ NSStackView* Stack(NSArray<NSView*>* views,
   const BOOL single = prompt.lines.count == 1;
 
   NSTextField* title =
-      XNLabel(prompt.title, [XNTheme fontOfSize:13 weight:NSFontWeightSemibold],
+      XNLabel(prompt.title, [XNTheme fontOfSize:15 weight:NSFontWeightSemibold],
               XNTheme.primaryText);
   title.lineBreakMode = NSLineBreakByWordWrapping;
   title.maximumNumberOfLines = 2;
@@ -130,7 +126,7 @@ NSStackView* Stack(NSArray<NSView*>* views,
   NSMutableArray<NSView*>* listRows = [NSMutableArray array];
   for (XNPermissionLine* line in prompt.lines) {
     NSTextField* label = XNLabel(Capitalized(line.text),
-                                 [XNTheme fontOfSize:13 weight:NSFontWeightRegular],
+                                 [XNTheme fontOfSize:single ? 12 : 13 weight:NSFontWeightRegular],
                                  single ? XNTheme.secondaryText : XNTheme.primaryText);
     label.lineBreakMode = NSLineBreakByWordWrapping;
     label.maximumNumberOfLines = 3;
@@ -153,7 +149,7 @@ NSStackView* Stack(NSArray<NSView*>* views,
   }
 
   NSString* badgeSymbol = single ? prompt.lines.firstObject.symbol : @"hand.raised";
-  NSStackView* text = Stack(headerText, NSUserInterfaceLayoutOrientationVertical, 2);
+  NSStackView* text = Stack(headerText, NSUserInterfaceLayoutOrientationVertical, 4);
   NSStackView* header = Stack(@[ Badge(badgeSymbol ?: @"hand.raised"), text, XNFlexibleSpacer(), close ],
                               NSUserInterfaceLayoutOrientationHorizontal, 12);
   header.alignment = NSLayoutAttributeTop;
@@ -187,7 +183,7 @@ NSStackView* Stack(NSArray<NSView*>* views,
     buttons = @[ allow, once, block ];
     buttonStack = Stack(buttons, NSUserInterfaceLayoutOrientationVertical, 8);
   } else {
-    // Two: side by side, equal widths, Allow on the trailing side (macOS).
+    // Two: side by side, equal widths filling the row, Allow trailing.
     buttons = @[ block, allow ];
     buttonStack = Stack(buttons, NSUserInterfaceLayoutOrientationHorizontal, 8);
     buttonStack.distribution = NSStackViewDistributionFillEqually;
@@ -204,7 +200,7 @@ NSStackView* Stack(NSArray<NSView*>* views,
     _close = close;
     self.stack.edgeInsets =
         NSEdgeInsetsMake(kPromptInset, kPromptInset, kPromptInset, kPromptInset);
-    self.stack.spacing = 14;
+    self.stack.spacing = 18;
     for (NSView* v in views) {
       [v.widthAnchor constraintEqualToConstant:inner].active = YES;
     }

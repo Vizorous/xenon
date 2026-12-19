@@ -158,7 +158,9 @@ NSButton* NativeButton(NSString* title, BOOL isDefault) {
   NSButton* remember = XNCreateCheckbox(@"Remember my choice", YES, nil, nil);
   NSButton* cancel = NativeButton(@"Cancel", NO);
   NSButton* save = NativeButton(@"Save", YES);
-  NSStackView* buttons = Row(@[ XNFlexibleSpacer(), cancel, save ], 10);
+  // Two equal buttons filling the row, 8pt apart; Save is the default.
+  NSStackView* buttons = Row(@[ cancel, save ], 8);
+  buttons.distribution = NSStackViewDistributionFillEqually;
 
   if ((self = [super initWithArrangedViews:@[
          title, subtitle, user, pass, error, remember, buttons
@@ -180,8 +182,6 @@ NSButton* NativeButton(NSString* title, BOOL isDefault) {
                                     constant:-40]
           .active = YES;
     }
-    [cancel.widthAnchor constraintEqualToAnchor:save.widthAnchor].active = YES;
-    [save.widthAnchor constraintEqualToConstant:96].active = YES;
     [self.stack setCustomSpacing:4 afterView:title];
     [self.stack setCustomSpacing:18 afterView:subtitle];
     [self.stack setCustomSpacing:10 afterView:user];
@@ -601,6 +601,12 @@ constexpr CGFloat kDiscSliderInset = 14;
 constexpr CGFloat kDiscBottomPad = 6;
 // Chroma at the wheel's rim. sRGB tops out near 0.323 (magenta-blue).
 constexpr double kDiscMaxChroma = 0.33;
+constexpr CFTimeInterval kSchemeGlide = 0.25;
+
+bool ReduceMotion() {
+  return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+
 constexpr int kHueBins = 1024;
 
 // OKLab / OKLCH <-> sRGB (Bjorn Ottosson, https://bottosson.github.io/posts/oklab/).
@@ -823,6 +829,296 @@ OKLCH OKLCHFromColor(NSColor* color) {
   NSInteger _bitmapLightnessKey;
   XNLightnessSlider* _slider;
   BOOL _dragging;
+  XNColorScheme _scheme;
+  double _spread;  // Degrees; Analogous and Split-Complementary only.
+  // Knob glide after a scheme switch (unit-wheel start points, empty: idle).
+  std::vector<NSPoint> _animFrom;
+  CFTimeInterval _animStart;
+  NSTimer* _animTimer;
+}
+
++ (NSArray<NSNumber*>*)hueOffsetsForScheme:(XNColorScheme)scheme spread:(CGFloat)spread {
+  double s = spread * M_PI / 180;
+  switch (scheme) {
+    case XNColorSchemeMonochromatic: return @[ @0 ];
+    case XNColorSchemeComplementary: return @[ @0, @(M_PI) ];
+    case XNColorSchemeSplitComplementary: return @[ @0, @(M_PI - s), @(M_PI + s) ];
+    case XNColorSchemeAnalogous: return @[ @0, @(s), @(-s) ];
+    case XNColorSchemeTriadic: return @[ @0, @(2 * M_PI / 3), @(4 * M_PI / 3) ];
+    case XNColorSchemeCustom: break;
+  }
+  return @[];
+}
+
+// 20 gradients: 2-3 colours that share one OKLCH lightness, hue offsets from
+// one of the schemes, chroma checked to sit inside sRGB for every point.
++ (NSArray<NSDictionary*>*)gradientPresets {
+  struct Row { NSString* name; XNColorScheme scheme; double hue, chroma, L, spread; };
+  static const Row rows[] = {
+    {@"Sunset", XNColorSchemeAnalogous, 45, 0.147, 0.75, 35},
+    {@"Ocean", XNColorSchemeAnalogous, 235, 0.117, 0.72, 30},
+    {@"Aurora", XNColorSchemeAnalogous, 165, 0.127, 0.78, 40},
+    {@"Lavender Haze", XNColorSchemeAnalogous, 300, 0.120, 0.74, 30},
+    {@"Peach Fizz", XNColorSchemeAnalogous, 30, 0.096, 0.82, 30},
+    {@"Citrus", XNColorSchemeAnalogous, 95, 0.103, 0.84, 35},
+    {@"Berry Mix", XNColorSchemeAnalogous, 350, 0.170, 0.65, 30},
+    {@"Mint Lagoon", XNColorSchemeAnalogous, 185, 0.110, 0.80, 35},
+    {@"Dusk", XNColorSchemeComplementary, 270, 0.130, 0.68, 0},
+    {@"Coral Reef", XNColorSchemeComplementary, 25, 0.117, 0.72, 0},
+    {@"Teal and Amber", XNColorSchemeComplementary, 200, 0.116, 0.72, 0},
+    {@"Fresh Lime", XNColorSchemeComplementary, 130, 0.129, 0.80, 0},
+    {@"Plum and Gold", XNColorSchemeComplementary, 330, 0.140, 0.70, 0},
+    {@"Cotton Candy", XNColorSchemeSplitComplementary, 350, 0.110, 0.82, 30},
+    {@"Tropical", XNColorSchemeSplitComplementary, 15, 0.140, 0.74, 35},
+    {@"Iris", XNColorSchemeSplitComplementary, 280, 0.130, 0.70, 30},
+    {@"Meadow", XNColorSchemeSplitComplementary, 140, 0.114, 0.78, 30},
+    {@"Carnival", XNColorSchemeTriadic, 30, 0.138, 0.72, 0},
+    {@"Primary Pop", XNColorSchemeTriadic, 265, 0.150, 0.68, 0},
+    {@"Pastel Triad", XNColorSchemeTriadic, 340, 0.090, 0.86, 0},
+  };
+  static NSArray* presets;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSMutableArray* out = [NSMutableArray array];
+    for (const Row& r : rows) {
+      [out addObject:@{
+        @"name" : r.name, @"scheme" : @(r.scheme), @"hue" : @(r.hue),
+        @"chroma" : @(r.chroma), @"lightness" : @(r.L), @"spread" : @(r.spread)
+      }];
+    }
+    presets = out;
+  });
+  return presets;
+}
+
+// 40 single colours (Monochromatic): 12 hues at a light, a vivid and a deep
+// tone, plus four neutrals.
++ (NSArray<NSDictionary*>*)colorPresets {
+  struct Row { double hue, chroma, L; };
+  static const Row rows[] = {
+    {25, 0.096, 0.82},
+    {25, 0.150, 0.70},
+    {25, 0.140, 0.52},
+    {55, 0.100, 0.82},
+    {55, 0.150, 0.70},
+    {55, 0.122, 0.52},
+    {85, 0.100, 0.82},
+    {85, 0.136, 0.70},
+    {85, 0.101, 0.52},
+    {110, 0.100, 0.82},
+    {110, 0.145, 0.70},
+    {110, 0.108, 0.52},
+    {140, 0.100, 0.82},
+    {140, 0.150, 0.70},
+    {140, 0.140, 0.52},
+    {165, 0.100, 0.82},
+    {165, 0.140, 0.70},
+    {165, 0.104, 0.52},
+    {195, 0.100, 0.82},
+    {195, 0.113, 0.70},
+    {195, 0.084, 0.52},
+    {225, 0.100, 0.82},
+    {225, 0.126, 0.70},
+    {225, 0.094, 0.52},
+    {255, 0.087, 0.82},
+    {255, 0.150, 0.70},
+    {255, 0.140, 0.52},
+    {285, 0.089, 0.82},
+    {285, 0.150, 0.70},
+    {285, 0.140, 0.52},
+    {315, 0.100, 0.82},
+    {315, 0.150, 0.70},
+    {315, 0.140, 0.52},
+    {350, 0.100, 0.82},
+    {350, 0.150, 0.70},
+    {350, 0.140, 0.52},
+    {260, 0.012, 0.92},
+    {260, 0.012, 0.74},
+    {260, 0.012, 0.54},
+    {260, 0.012, 0.34}
+  };
+  static NSArray* presets;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSMutableArray* out = [NSMutableArray array];
+    NSInteger n = 1;
+    for (const Row& r : rows) {
+      [out addObject:@{
+        @"name" : [NSString stringWithFormat:@"Colour %ld", (long)n++],
+        @"scheme" : @(XNColorSchemeMonochromatic), @"hue" : @(r.hue),
+        @"chroma" : @(r.chroma), @"lightness" : @(r.L), @"spread" : @0
+      }];
+    }
+    presets = out;
+  });
+  return presets;
+}
+
+// The preset's colours in scheme order (primary first).
++ (NSArray<NSColor*>*)colorsForPreset:(NSDictionary*)preset {
+  XNColorScheme scheme = (XNColorScheme)[preset[@"scheme"] integerValue];
+  double hue = [preset[@"hue"] doubleValue] * M_PI / 180;
+  NSMutableArray* colors = [NSMutableArray array];
+  for (NSNumber* o in [self hueOffsetsForScheme:scheme spread:[preset[@"spread"] doubleValue]]) {
+    [colors addObject:ColorFromOKLCH([preset[@"lightness"] doubleValue],
+                                     [preset[@"chroma"] doubleValue], hue + o.doubleValue)];
+  }
+  return colors;
+}
+
+// Sets scheme, spread, primary hue/chroma and the shared lightness at once;
+// the knobs glide and the selector follows (through onChange).
+- (void)applyPreset:(NSDictionary*)preset {
+  std::vector<NSPoint> from;
+  for (NSUInteger i = 0; i < _lch.size(); ++i) {
+    from.push_back([self unitPointAtIndex:i]);
+  }
+  _scheme = (XNColorScheme)[preset[@"scheme"] integerValue];
+  double spread = [preset[@"spread"] doubleValue];
+  if (spread > 0) {
+    _spread = spread;
+  }
+  _lch.assign(1, OKLCH{[preset[@"lightness"] doubleValue], [preset[@"chroma"] doubleValue],
+                       [preset[@"hue"] doubleValue] * M_PI / 180});
+  _activeIndex = 0;
+  [self regenerateFromPrimary];
+  [self startKnobGlideFrom:from];
+  if (_onChange) {
+    _onChange();
+  }
+}
+
+- (XNColorScheme)scheme {
+  return _scheme;
+}
+
+- (CGFloat)schemeSpread {
+  return _spread;
+}
+
+// Primary (point 0) keeps its hue/chroma; the others are rebuilt from it with
+// the shared lightness. Chroma is shared across the scheme.
+- (void)regenerateFromPrimary {
+  NSArray<NSNumber*>* off = [XNColorDiscView hueOffsetsForScheme:_scheme spread:_spread];
+  OKLCH primary = _lch[0];
+  std::vector<OKLCH> next;
+  for (NSNumber* o in off) {
+    next.push_back({primary.L, primary.C, primary.h + o.doubleValue});
+  }
+  _lch = next;
+  NSMutableArray* colors = [NSMutableArray array];
+  for (NSUInteger i = 0; i < _lch.size(); ++i) {
+    [colors addObject:[self colorForLCHAtIndex:i]];
+  }
+  _points = colors;
+  _activeIndex = MIN(_activeIndex, (NSInteger)_points.count - 1);
+  [self syncSlider];
+  self.needsDisplay = YES;
+}
+
+- (void)setScheme:(XNColorScheme)scheme {
+  if (scheme == XNColorSchemeCustom) {
+    _scheme = scheme;
+    self.needsDisplay = YES;
+    return;
+  }
+  std::vector<NSPoint> from;
+  for (NSUInteger i = 0; i < _lch.size(); ++i) {
+    from.push_back([self unitPointAtIndex:i]);
+  }
+  _scheme = scheme;
+  [self regenerateFromPrimary];
+  [self startKnobGlideFrom:from];
+  if (_onChange) {
+    _onChange();
+  }
+}
+
+// Knobs glide (polar: hue sweeps the short way, chroma blends) to their new
+// places with the same ease-out as the selector pill; none with Reduce Motion.
+- (void)startKnobGlideFrom:(std::vector<NSPoint>)from {
+  if (ReduceMotion() || !self.window || from.empty()) {
+    return;
+  }
+  _animFrom = from;
+  _animStart = CACurrentMediaTime();
+  [_animTimer invalidate];
+  __weak XNColorDiscView* weak = self;
+  _animTimer = [NSTimer timerWithTimeInterval:1.0 / 60
+                                      repeats:YES
+                                        block:^(NSTimer* t) {
+    XNColorDiscView* me = weak;
+    if (!me || CACurrentMediaTime() - me->_animStart >= kSchemeGlide) {
+      [t invalidate];
+      if (me) {
+        me->_animFrom.clear();
+        me->_animTimer = nil;
+        me.needsDisplay = YES;
+      }
+      return;
+    }
+    me.needsDisplay = YES;
+  }];
+  [[NSRunLoop mainRunLoop] addTimer:_animTimer forMode:NSRunLoopCommonModes];
+}
+
+- (NSPoint)drawUnitPointAtIndex:(NSInteger)i {
+  NSPoint to = [self unitPointAtIndex:i];
+  if (_animFrom.empty()) {
+    return to;
+  }
+  double t = std::min(1.0, (CACurrentMediaTime() - _animStart) / kSchemeGlide);
+  double e = 1 - pow(1 - t, 3);
+  NSPoint from = i < (NSInteger)_animFrom.size() ? _animFrom[i] : _animFrom[0];
+  double r0 = hypot(from.x, from.y), r1 = hypot(to.x, to.y);
+  double a0 = r0 > 1e-4 ? atan2(from.y, from.x) : atan2(to.y, to.x);
+  double a1 = r1 > 1e-4 ? atan2(to.y, to.x) : a0;
+  double d = fmod(a1 - a0, 2 * M_PI);
+  if (d > M_PI) d -= 2 * M_PI;
+  if (d < -M_PI) d += 2 * M_PI;
+  double a = a0 + d * e, r = r0 + (r1 - r0) * e;
+  return NSMakePoint(r * cos(a), r * sin(a));
+}
+
+// Derives the scheme of the current points from their hues relative to the
+// first one (Custom when none fits).
+- (void)detectScheme {
+  _scheme = XNColorSchemeCustom;
+  if (_lch.size() == 1) {
+    _scheme = XNColorSchemeMonochromatic;
+    return;
+  }
+  auto wrap = [](double a) {
+    a = fmod(a, 2 * M_PI);
+    return a < 0 ? a + 2 * M_PI : a;
+  };
+  const double tol = 4 * M_PI / 180;
+  if (_lch.size() == 2) {
+    if (fabs(wrap(_lch[1].h - _lch[0].h) - M_PI) < tol) {
+      _scheme = XNColorSchemeComplementary;
+    }
+    return;
+  }
+  if (_lch.size() != 3) {
+    return;
+  }
+  double a = wrap(_lch[1].h - _lch[0].h), b = wrap(_lch[2].h - _lch[0].h);
+  if (fabs(a - 2 * M_PI / 3) < tol && fabs(b - 4 * M_PI / 3) < tol) {
+    _scheme = XNColorSchemeTriadic;
+    return;
+  }
+  // Split: 180 -/+ s. Analogous: +s / -s (s as a), symmetric around the primary.
+  if (fabs((a + b) - 2 * M_PI) < tol * 2 && a < M_PI && b > M_PI &&
+      a > 5 * M_PI / 180 && a < 90 * M_PI / 180) {
+    _scheme = XNColorSchemeAnalogous;
+    _spread = a * 180 / M_PI;
+    return;
+  }
+  if (fabs((a + b) - 2 * M_PI) < tol * 2 && a > M_PI / 2 && a < M_PI &&
+      b > M_PI && a < 175 * M_PI / 180) {
+    _scheme = XNColorSchemeSplitComplementary;
+    _spread = 180 - a * 180 / M_PI;
+  }
 }
 
 + (CGFloat)preferredHeight {
@@ -858,6 +1154,8 @@ OKLCH OKLCHFromColor(NSColor* color) {
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
     _bitmapLightnessKey = -1;
+    _scheme = XNColorSchemeMonochromatic;
+    _spread = 30;
     self.accessibilityRole = NSAccessibilityGroupRole;
     self.accessibilityLabel = @"Colour picker";
     self.accessibilityHelp =
@@ -952,6 +1250,7 @@ OKLCH OKLCHFromColor(NSColor* color) {
   }
   _points = colors;
   _activeIndex = MIN(_activeIndex, (NSInteger)_points.count - 1);
+  [self detectScheme];
   [self syncSlider];
   self.needsDisplay = YES;
 }
@@ -1034,22 +1333,52 @@ OKLCH OKLCHFromColor(NSColor* color) {
   return [self viewPointForUnit:[self unitPointAtIndex:index]];
 }
 
+// Free for Custom point sets. In a scheme the set moves as one: the primary
+// rotates everything (offsets kept); a secondary of Analogous / Split changes
+// the spread symmetrically, one of Complementary / Triadic rotates the set.
+// Chroma is shared by the whole scheme and follows the dragged knob's radius.
 - (void)moveActivePuckToUnitPoint:(NSPoint)p {
   CGFloat len = hypot(p.x, p.y);
   if (len > 1) {
     p = NSMakePoint(p.x / len, p.y / len);
     len = 1;
   }
-  OKLCH& v = _lch[_activeIndex];
-  v.C = len * kDiscMaxChroma;
-  if (len > 1e-4) {
-    v.h = atan2(p.y, p.x);
+  double C = len * kDiscMaxChroma;
+  if (_scheme == XNColorSchemeCustom) {
+    OKLCH& v = _lch[_activeIndex];
+    v.C = C;
+    if (len > 1e-4) {
+      v.h = atan2(p.y, p.x);
+    }
+    NSMutableArray* next = [_points mutableCopy];
+    next[_activeIndex] = [self colorForLCHAtIndex:_activeIndex];
+    _points = next;
+  } else {
+    double h = len > 1e-4 ? atan2(p.y, p.x) : _lch[_activeIndex].h;
+    NSArray<NSNumber*>* off = [XNColorDiscView hueOffsetsForScheme:_scheme spread:_spread];
+    double primaryHue = _lch[0].h;
+    if (_activeIndex == 0 || len <= 1e-4) {
+      primaryHue = _activeIndex == 0 ? h : primaryHue;
+    } else if (_scheme == XNColorSchemeAnalogous || _scheme == XNColorSchemeSplitComplementary) {
+      double o = fmod(h - primaryHue, 2 * M_PI);
+      if (o < 0) o += 2 * M_PI;
+      double s;
+      if (_scheme == XNColorSchemeAnalogous) {
+        s = _activeIndex == 1 ? (o < M_PI ? o : o - 2 * M_PI) : (o > M_PI ? 2 * M_PI - o : -o);
+        _spread = std::min(90.0, std::max(10.0, s * 180 / M_PI));
+      } else {
+        s = _activeIndex == 1 ? M_PI - o : o - M_PI;
+        _spread = std::min(80.0, std::max(10.0, s * 180 / M_PI));
+      }
+    } else {
+      primaryHue = h - [off[_activeIndex] doubleValue];
+    }
+    _lch[0].h = primaryHue;
+    _lch[0].C = C;
+    [self regenerateFromPrimary];
   }
-  NSMutableArray* next = [_points mutableCopy];
-  next[_activeIndex] = [self colorForLCHAtIndex:_activeIndex];
-  _points = next;
-  _slider.hue = v.h;
-  _slider.chroma = v.C;
+  _slider.hue = _lch[_activeIndex].h;
+  _slider.chroma = _lch[_activeIndex].C;
   self.needsDisplay = YES;
   if (_onChange) {
     _onChange();
@@ -1185,7 +1514,32 @@ OKLCH OKLCHFromColor(NSColor* color) {
   rim.lineWidth = 1;
   [rim stroke];
 
-  for (NSInteger i = 0; i < (NSInteger)_points.count; ++i) {
+  // Harmony diagram lines between the knobs (antialiased, subtle).
+  if (_points.count > 1) {
+    // Analogous is a chain side - primary - side, not a closed triangle.
+    BOOL chain = _scheme == XNColorSchemeAnalogous && _points.count == 3;
+    NSInteger order[3] = {chain ? 1 : 0, chain ? 0 : 1, 2};
+    NSBezierPath* lines = [NSBezierPath bezierPath];
+    for (NSInteger n = 0; n < (NSInteger)_points.count; ++n) {
+      NSPoint k = [self viewPointForUnit:[self drawUnitPointAtIndex:order[n]]];
+      n == 0 ? [lines moveToPoint:k] : [lines lineToPoint:k];
+    }
+    if (_points.count > 2 && !chain) {
+      [lines closePath];
+    }
+    lines.lineWidth = 1.25;
+    lines.lineJoinStyle = NSLineJoinStyleRound;
+    [NSGraphicsContext saveGraphicsState];
+    NSShadow* glow = [[NSShadow alloc] init];
+    glow.shadowColor = [NSColor colorWithWhite:0 alpha:0.35];
+    glow.shadowBlurRadius = 1.5;
+    glow.shadowOffset = NSZeroSize;
+    [glow set];
+    [[NSColor.labelColor colorWithAlphaComponent:0.6] setStroke];
+    [lines stroke];
+    [NSGraphicsContext restoreGraphicsState];
+  }
+  for (NSInteger i = (NSInteger)_points.count - 1; i >= 0; --i) {
     if (i != _activeIndex) {
       [self drawPuck:i active:NO];
     }
@@ -1194,8 +1548,9 @@ OKLCH OKLCHFromColor(NSColor* color) {
 }
 
 - (void)drawPuck:(NSInteger)i active:(BOOL)active {
-  NSPoint p = [self centerOfPuckAtIndex:i];
-  CGFloat r = active ? kDiscPuckRadius : kDiscPuckRadius - 2;
+  NSPoint p = [self viewPointForUnit:[self drawUnitPointAtIndex:i]];
+  // The primary (point 0) is the larger knob.
+  CGFloat r = i == 0 ? kDiscPuckRadius : kDiscPuckRadius - 3;
   NSRect rect = NSMakeRect(p.x - r, p.y - r, r * 2, r * 2);
   NSShadow* shadow = [[NSShadow alloc] init];
   shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.4];
@@ -1215,17 +1570,6 @@ OKLCH OKLCHFromColor(NSColor* color) {
     ring.lineWidth = 1.5;
     [ring stroke];
   }
-  if (_points.count > 1) {
-    NSString* n = [NSString stringWithFormat:@"%ld", (long)i + 1];
-    NSColor* ink = _lch[i].L > 0.62 ? NSColor.blackColor : NSColor.whiteColor;
-    NSDictionary* attrs = @{
-      NSFontAttributeName : [NSFont systemFontOfSize:10 weight:NSFontWeightBold],
-      NSForegroundColorAttributeName : ink
-    };
-    NSSize sz = [n sizeWithAttributes:attrs];
-    [n drawAtPoint:NSMakePoint(p.x - sz.width / 2, p.y - sz.height / 2)
-        withAttributes:attrs];
-  }
 }
 
 @end
@@ -1238,15 +1582,572 @@ constexpr CGFloat kPanelPad = 16;
 constexpr NSInteger kMaxPoints = 3;
 }  // namespace
 
+namespace {
+
+NSArray<NSString*>* SchemeNames() {
+  return @[
+    @"Monochromatic", @"Complementary", @"Split-Complementary", @"Analogous", @"Triadic"
+  ];
+}
+
+// Template glyph: dots on an imaginary circle joined by thin lines, no outline.
+NSImage* SchemeIcon(XNColorScheme scheme) {
+  NSArray<NSNumber*>* off = [XNColorDiscView
+      hueOffsetsForScheme:scheme
+                   spread:scheme == XNColorSchemeAnalogous ? 75 : 30];  // Icon only: wider
+  NSImage* img = [NSImage imageWithSize:NSMakeSize(20, 16)
+                                flipped:NO
+                         drawingHandler:^BOOL(NSRect r) {
+    NSPoint c = NSMakePoint(NSMidX(r), NSMidY(r));
+    CGFloat R = scheme == XNColorSchemeAnalogous ? 9 : 5.5;  // Analogous: wide arc.
+    NSMutableArray<NSValue*>* pts = [NSMutableArray array];
+    for (NSNumber* o in off) {
+      CGFloat a = M_PI / 2 + M_PI / 4 + o.doubleValue;  // Turned 45 degrees.
+      [pts addObject:[NSValue valueWithPoint:NSMakePoint(c.x + R * cos(a), c.y + R * sin(a))]];
+    }
+    // Optical centring: the glyph's bounding box (dot centres) sits at the
+    // icon centre, whatever the scheme (a lone dot, an arc, a triangle).
+    CGFloat minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    for (NSValue* v in pts) {
+      minX = std::min(minX, v.pointValue.x);
+      maxX = std::max(maxX, v.pointValue.x);
+      minY = std::min(minY, v.pointValue.y);
+      maxY = std::max(maxY, v.pointValue.y);
+    }
+    CGFloat dx = c.x - (minX + maxX) / 2, dy = c.y - (minY + maxY) / 2;
+    for (NSUInteger i = 0; i < pts.count; ++i) {
+      NSPoint q = pts[i].pointValue;
+      pts[i] = [NSValue valueWithPoint:NSMakePoint(q.x + dx, q.y + dy)];
+    }
+    [NSColor.blackColor setStroke];
+    [NSColor.blackColor setFill];
+    if (pts.count > 1) {
+      // Analogous is a chain side - primary - side, not a closed triangle.
+      BOOL chain = scheme == XNColorSchemeAnalogous && pts.count == 3;
+      NSUInteger order[3] = {chain ? 1u : 0u, chain ? 0u : 1u, 2u};
+      NSBezierPath* line = [NSBezierPath bezierPath];
+      for (NSUInteger k = 0; k < pts.count; ++k) {
+        NSPoint q = pts[order[k]].pointValue;
+        k == 0 ? [line moveToPoint:q] : [line lineToPoint:q];
+      }
+      if (pts.count > 2 && !chain) {
+        [line closePath];
+      }
+      line.lineWidth = 1;
+      [line stroke];
+    }
+    for (NSUInteger i = 0; i < pts.count; ++i) {
+      NSPoint p = pts[i].pointValue;
+      CGFloat d = i == 0 ? 2.3 : 1.7;
+      [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(p.x - d, p.y - d, d * 2, d * 2)] fill];
+    }
+    return YES;
+  }];
+  [img setTemplate:YES];
+  return img;
+}
+
+NSArray<NSImage*>* SchemeIcons() {
+  NSMutableArray* icons = [NSMutableArray array];
+  for (NSInteger i = 0; i < 5; ++i) {
+    NSImage* img = SchemeIcon((XNColorScheme)i);
+    img.accessibilityDescription = SchemeNames()[i];
+    [icons addObject:img];
+  }
+  return icons;
+}
+
+}  // namespace
+
+// ---- Scheme selector: rounded track, 5 icon buttons, a pill that glides.
+
+namespace {
+constexpr CGFloat kSchemeCellW = 34;
+constexpr CGFloat kSchemeH = 28;
+constexpr CGFloat kSchemeInset = 2;
+constexpr NSInteger kSchemeCount = 5;
+}  // namespace
+
+@interface XNSchemeRadio : NSAccessibilityElement
+@property(nonatomic, copy) void (^onPress)(void);
+@end
+@implementation XNSchemeRadio
+- (BOOL)accessibilityPerformPress {
+  if (_onPress) {
+    _onPress();
+  }
+  return YES;
+}
+@end
+
+@implementation XNSchemeSelector {
+  NSInteger _selected;
+  NSInteger _hover;
+  NSInteger _pressed;
+  CALayer* _pill;
+  CALayer* _hoverLayer;
+  NSMutableArray<CALayer*>* _iconLayers;
+  NSArray<NSImage*>* _icons;
+  NSArray<XNSchemeRadio*>* _radios;
+  NSColor* _tint;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  frame.size = NSMakeSize(kSchemeCellW * kSchemeCount + 2 * kSchemeInset, kSchemeH);
+  if ((self = [super initWithFrame:frame])) {
+    _selected = 0;
+    _hover = -1;
+    _pressed = -1;
+    _icons = SchemeIcons();
+    self.wantsLayer = YES;
+    self.layer.cornerRadius = kSchemeH / 2;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    _hoverLayer = [CALayer layer];
+    _hoverLayer.cornerRadius = (kSchemeH - 2 * kSchemeInset) / 2;
+    _hoverLayer.opacity = 0;
+    [self.layer addSublayer:_hoverLayer];
+    _pill = [CALayer layer];
+    _pill.cornerRadius = (kSchemeH - 2 * kSchemeInset) / 2;
+    [self.layer addSublayer:_pill];
+    _iconLayers = [NSMutableArray array];
+    NSMutableArray* radios = [NSMutableArray array];
+    for (NSInteger i = 0; i < kSchemeCount; ++i) {
+      CALayer* icon = [CALayer layer];
+      icon.frame = [self iconRectForIndex:i];
+      CALayer* mask = [CALayer layer];
+      mask.frame = icon.bounds;
+      mask.contentsScale = 2;
+      NSRect r = NSMakeRect(0, 0, 40, 32);
+      CGImageRef cg = [_icons[i] CGImageForProposedRect:&r context:nil hints:nil];
+      mask.contents = (__bridge id)cg;
+      icon.mask = mask;
+      [self.layer addSublayer:icon];
+      [_iconLayers addObject:icon];
+      [self addToolTipRect:[self cellRectForIndex:i] owner:self userData:(void*)(intptr_t)i];
+      XNSchemeRadio* radio = [[XNSchemeRadio alloc] init];
+      radio.accessibilityRole = NSAccessibilityRadioButtonRole;
+      radio.accessibilityLabel = SchemeNames()[i];
+      radio.accessibilityParent = self;
+      radio.accessibilityFrameInParentSpace = [self cellRectForIndex:i];
+      __weak XNSchemeSelector* weak = self;
+      radio.onPress = ^{
+        [weak chooseSegment:i];
+      };
+      [radios addObject:radio];
+    }
+    _radios = radios;
+    self.accessibilityRole = NSAccessibilityRadioGroupRole;
+    self.accessibilityLabel = @"Colour scheme";
+    self.focusRingType = NSFocusRingTypeDefault;
+    [self layoutSelectionAnimated:NO];
+    [self applyColors];
+    NSTrackingArea* ta = [[NSTrackingArea alloc]
+        initWithRect:self.bounds
+             options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
+                     NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+               owner:self
+            userInfo:nil];
+    [self addTrackingArea:ta];
+  }
+  return self;
+}
+
+- (NSRect)cellRectForIndex:(NSInteger)i {
+  return NSMakeRect(kSchemeInset + i * kSchemeCellW, kSchemeInset, kSchemeCellW,
+                    kSchemeH - 2 * kSchemeInset);
+}
+
+- (NSRect)iconRectForIndex:(NSInteger)i {
+  NSRect c = [self cellRectForIndex:i];
+  return NSMakeRect(NSMidX(c) - 10, NSMidY(c) - 8, 20, 16);
+}
+
+- (NSInteger)segmentCount {
+  return kSchemeCount;
+}
+
+- (NSImage*)imageForSegment:(NSInteger)i {
+  return _icons[i];
+}
+
+- (NSString*)labelForSegment:(NSInteger)i {
+  return @"";  // Icons only.
+}
+
+- (NSString*)toolTipForSegment:(NSInteger)i {
+  return SchemeNames()[i];
+}
+
+- (NSString*)view:(NSView*)view
+    stringForToolTip:(NSToolTipTag)tag
+               point:(NSPoint)point
+            userData:(void*)data {
+  return SchemeNames()[(NSInteger)(intptr_t)data];
+}
+
+- (NSArray*)accessibilityChildren {
+  return _radios;
+}
+
+- (NSInteger)selectedSegment {
+  return _selected;
+}
+
+- (void)setSelectedSegment:(NSInteger)i {
+  if (i == _selected) {
+    return;
+  }
+  _selected = i;
+  [self layoutSelectionAnimated:YES];
+}
+
+- (NSColor*)tintColor {
+  return _tint;
+}
+
+- (void)setTintColor:(NSColor*)tint {
+  _tint = tint;
+  [self applyColors];
+}
+
+- (BOOL)acceptsFirstResponder {
+  return YES;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  return YES;
+}
+
+- (BOOL)isFlipped {
+  return NO;
+}
+
+- (void)drawFocusRingMask {
+  [[NSBezierPath bezierPathWithRoundedRect:self.bounds
+                                   xRadius:kSchemeH / 2
+                                   yRadius:kSchemeH / 2] fill];
+}
+
+- (NSRect)focusRingMaskBounds {
+  return self.bounds;
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self applyColors];
+}
+
+// Colours resolved for the current appearance. The layers animate colour
+// changes themselves, which cross-fades the icon tints.
+- (void)applyColors {
+  [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    BOOL tinted = _tint != nil;
+    self.layer.backgroundColor = [NSColor.labelColor colorWithAlphaComponent:0.08].CGColor;
+    _pill.backgroundColor = (tinted ? _tint : [NSColor.labelColor colorWithAlphaComponent:0.16])
+                                .CGColor;
+    _hoverLayer.backgroundColor = [NSColor.labelColor colorWithAlphaComponent:0.1].CGColor;
+    NSColor* onPill = NSColor.labelColor;
+    if (tinted) {
+      NSColor* t = [_tint colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      onPill = t.brightnessComponent > 0.62 && t.saturationComponent < 0.8 ? NSColor.blackColor
+                                                                              : NSColor.whiteColor;
+    }
+    for (NSInteger i = 0; i < kSchemeCount; ++i) {
+      _iconLayers[i].backgroundColor =
+          (i == _selected ? onPill : NSColor.secondaryLabelColor).CGColor;
+    }
+  }];
+}
+
+- (void)layoutSelectionAnimated:(BOOL)animated {
+  BOOL animate = animated && !ReduceMotion() && self.window;
+  [CATransaction begin];
+  if (animate) {
+    [CATransaction setAnimationDuration:kSchemeGlide];
+    [CATransaction
+        setAnimationTimingFunction:[CAMediaTimingFunction functionWithControlPoints:0.2:0.9:0.3:1.0]];
+  } else {
+    [CATransaction setDisableActions:YES];
+  }
+  _pill.hidden = _selected < 0;
+  if (_selected >= 0) {
+    _pill.frame = [self cellRectForIndex:_selected];
+  }
+  [self applyColors];
+  [CATransaction commit];
+  self.accessibilityValue = _selected >= 0 ? SchemeNames()[_selected] : nil;
+  for (NSInteger i = 0; i < kSchemeCount; ++i) {
+    _radios[i].accessibilityValue = @(i == _selected);
+  }
+  self.needsDisplay = YES;
+}
+
+- (NSInteger)indexForPoint:(NSPoint)p {
+  NSInteger i = (NSInteger)floor((p.x - kSchemeInset) / kSchemeCellW);
+  return i >= 0 && i < kSchemeCount && p.y >= 0 && p.y <= kSchemeH ? i : -1;
+}
+
+- (void)setHover:(NSInteger)i pressed:(BOOL)pressed {
+  _hover = i;
+  [CATransaction begin];
+  [CATransaction setAnimationDuration:0.12];
+  if (i >= 0 && i != _selected) {
+    _hoverLayer.frame = [self cellRectForIndex:i];
+    _hoverLayer.opacity = pressed ? 1 : 0.55;
+  } else {
+    _hoverLayer.opacity = 0;
+  }
+  [CATransaction commit];
+}
+
+- (void)mouseEntered:(NSEvent*)e {
+  [self mouseMoved:e];
+}
+
+- (void)mouseMoved:(NSEvent*)e {
+  [self setHover:[self indexForPoint:[self convertPoint:e.locationInWindow fromView:nil]]
+         pressed:NO];
+}
+
+- (void)mouseExited:(NSEvent*)e {
+  [self setHover:-1 pressed:NO];
+}
+
+- (void)mouseDown:(NSEvent*)e {
+  _pressed = [self indexForPoint:[self convertPoint:e.locationInWindow fromView:nil]];
+  [self setHover:_pressed pressed:YES];
+}
+
+- (void)mouseDragged:(NSEvent*)e {
+  NSInteger i = [self indexForPoint:[self convertPoint:e.locationInWindow fromView:nil]];
+  [self setHover:i == _pressed ? i : -1 pressed:i == _pressed];
+}
+
+- (void)mouseUp:(NSEvent*)e {
+  NSInteger i = [self indexForPoint:[self convertPoint:e.locationInWindow fromView:nil]];
+  NSInteger pressed = _pressed;
+  _pressed = -1;
+  [self setHover:i pressed:NO];
+  if (i >= 0 && i == pressed) {
+    [self chooseSegment:i];
+  }
+}
+
+- (void)chooseSegment:(NSInteger)i {
+  self.selectedSegment = i;
+  [self sendAction:self.action to:self.target];
+}
+
+- (void)keyDown:(NSEvent*)e {
+  NSString* k = e.charactersIgnoringModifiers;
+  NSInteger cur = _selected < 0 ? 0 : _selected;
+  if (k.length && [k characterAtIndex:0] == NSLeftArrowFunctionKey && cur > 0) {
+    [self chooseSegment:cur - 1];
+  } else if (k.length && [k characterAtIndex:0] == NSRightArrowFunctionKey &&
+             cur < kSchemeCount - 1) {
+    [self chooseSegment:cur + 1];
+  } else if ([k isEqualToString:@" "] && _selected < 0) {
+    [self chooseSegment:0];
+  } else {
+    [super keyDown:e];
+  }
+}
+
+@end
+
+// ---- Swatch grid for the colour presets (gradient chips or single dots).
+
+@implementation XNSwatchGridView {
+  NSInteger _hover;
+  NSInteger _pressed;
+  NSArray<XNSchemeRadio*>* _radios;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    _hover = -1;
+    _pressed = -1;
+    _selectedIndex = -1;
+    _columns = 5;
+    self.accessibilityRole = NSAccessibilityRadioGroupRole;
+    [self addTrackingArea:[[NSTrackingArea alloc]
+                              initWithRect:NSZeroRect
+                                   options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
+                                           NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+                                     owner:self
+                                  userInfo:nil]];
+  }
+  return self;
+}
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  return YES;
+}
+
+- (NSInteger)itemCount {
+  return (NSInteger)_items.count;
+}
+
+- (NSSize)itemSize {
+  return _dots ? NSMakeSize(20, 20) : NSMakeSize(floor((NSWidth(self.bounds) - (_columns - 1) * 8) / _columns), 26);
+}
+
+- (CGFloat)gap {
+  NSSize sz = [self itemSize];
+  return _columns > 1 ? (NSWidth(self.bounds) - _columns * sz.width) / (_columns - 1) : 0;
+}
+
++ (CGFloat)heightForCount:(NSInteger)count columns:(NSInteger)columns dots:(BOOL)dots {
+  NSInteger rows = (count + columns - 1) / columns;
+  CGFloat h = dots ? 20 : 26;
+  return rows * h + MAX(0, rows - 1) * 8;
+}
+
+- (NSRect)rectForIndex:(NSInteger)i {
+  NSSize sz = [self itemSize];
+  CGFloat gap = [self gap];
+  return NSMakeRect((i % _columns) * (sz.width + gap), (i / _columns) * (sz.height + 8),
+                    sz.width, sz.height);
+}
+
+- (void)setItems:(NSArray<NSArray<NSColor*>*>*)items {
+  _items = [items copy];
+  NSMutableArray* radios = [NSMutableArray array];
+  for (NSUInteger i = 0; i < _items.count; ++i) {
+    XNSchemeRadio* r = [[XNSchemeRadio alloc] init];
+    r.accessibilityRole = NSAccessibilityRadioButtonRole;
+    r.accessibilityParent = self;
+    __weak XNSwatchGridView* weak = self;
+    r.onPress = ^{
+      [weak pickItemAtIndex:(NSInteger)i];
+    };
+    [radios addObject:r];
+  }
+  _radios = radios;
+  self.needsDisplay = YES;
+}
+
+- (void)setNames:(NSArray<NSString*>*)names {
+  _names = [names copy];
+  for (NSUInteger i = 0; i < _radios.count && i < names.count; ++i) {
+    _radios[i].accessibilityLabel = names[i];
+  }
+}
+
+- (void)setSelectedIndex:(NSInteger)i {
+  if (i == _selectedIndex) {
+    return;
+  }
+  _selectedIndex = i;
+  for (NSUInteger k = 0; k < _radios.count; ++k) {
+    _radios[k].accessibilityValue = @((NSInteger)k == i);
+  }
+  self.needsDisplay = YES;
+}
+
+- (NSArray*)accessibilityChildren {
+  for (NSUInteger i = 0; i < _radios.count; ++i) {
+    _radios[i].accessibilityFrameInParentSpace = [self rectForIndex:i];
+  }
+  return _radios;
+}
+
+- (NSInteger)indexForPoint:(NSPoint)p {
+  for (NSInteger i = 0; i < (NSInteger)_items.count; ++i) {
+    if (NSPointInRect(p, NSInsetRect([self rectForIndex:i], -3, -3))) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+- (void)pickItemAtIndex:(NSInteger)i {
+  if (i >= 0 && i < (NSInteger)_items.count && _onPick) {
+    _onPick(i);
+  }
+}
+
+- (void)mouseMoved:(NSEvent*)e {
+  NSInteger i = [self indexForPoint:[self convertPoint:e.locationInWindow fromView:nil]];
+  if (i != _hover) {
+    _hover = i;
+    self.needsDisplay = YES;
+  }
+}
+
+- (void)mouseEntered:(NSEvent*)e {
+  [self mouseMoved:e];
+}
+
+- (void)mouseExited:(NSEvent*)e {
+  _hover = -1;
+  self.needsDisplay = YES;
+}
+
+- (void)mouseDown:(NSEvent*)e {
+  _pressed = [self indexForPoint:[self convertPoint:e.locationInWindow fromView:nil]];
+  self.needsDisplay = YES;
+}
+
+- (void)mouseUp:(NSEvent*)e {
+  NSInteger i = [self indexForPoint:[self convertPoint:e.locationInWindow fromView:nil]];
+  NSInteger pressed = _pressed;
+  _pressed = -1;
+  self.needsDisplay = YES;
+  if (i >= 0 && i == pressed) {
+    [self pickItemAtIndex:i];
+  }
+}
+
+- (void)drawRect:(NSRect)dirty {
+  NSGraphicsContext.currentContext.shouldAntialias = YES;
+  for (NSInteger i = 0; i < (NSInteger)_items.count; ++i) {
+    NSRect r = [self rectForIndex:i];
+    if (!NSIntersectsRect(r, NSInsetRect(dirty, -6, -6))) {
+      continue;
+    }
+    BOOL pressed = i == _pressed && i == _hover;
+    NSRect body = pressed ? NSInsetRect(r, 1.5, 1.5) : r;
+    NSBezierPath* shape =
+        _dots ? [NSBezierPath bezierPathWithOvalInRect:body]
+              : [NSBezierPath bezierPathWithRoundedRect:body xRadius:7 yRadius:7];
+    NSArray<NSColor*>* cs = _items[i];
+    if (cs.count == 1) {
+      [cs[0] setFill];
+      [shape fill];
+    } else {
+      [[[NSGradient alloc] initWithColors:cs] drawInBezierPath:shape angle:0];
+    }
+    [[NSColor colorWithWhite:0.5 alpha:0.35] setStroke];
+    shape.lineWidth = 0.5;
+    [shape stroke];
+    if (i == _selectedIndex || i == _hover) {
+      NSRect ring = NSInsetRect(r, -3, -3);
+      NSBezierPath* rp = _dots ? [NSBezierPath bezierPathWithOvalInRect:ring]
+                               : [NSBezierPath bezierPathWithRoundedRect:ring xRadius:9 yRadius:9];
+      rp.lineWidth = i == _selectedIndex ? 2 : 1.25;
+      [(i == _selectedIndex ? NSColor.labelColor
+                            : [NSColor.labelColor colorWithAlphaComponent:0.35]) setStroke];
+      [rp stroke];
+    }
+  }
+}
+
+@end
+
 @implementation XNCustomizeSpacePanel {
   NSTextField* _nameField;
   XNEmojiPickerButton* _emojiButton;
   XNColorDiscView* _disc;
   NSMutableArray<NSButton*>* _pointButtons;
-  NSButton* _addButton;
-  NSButton* _removeButton;
+  XNSchemeSelector* _schemeControl;
+  XNSwatchGridView* _gradientGrid;
+  XNSwatchGridView* _colorGrid;
   NSArray<NSButton*>* _patternButtons;
-  NSButton* _shuffleButton;
   uint32_t _seed;
   NSSlider* _slider;
   NSSlider* _glassSlider;
@@ -1297,7 +2198,7 @@ constexpr NSInteger kMaxPoints = 3;
 
   _pointButtons = [NSMutableArray array];
   for (NSInteger i = 0; i < kMaxPoints; ++i) {
-    NSButton* b = [[NSButton alloc] initWithFrame:NSMakeRect(kPanelPad + i * 34, y, 28, 28)];
+    NSButton* b = [[NSButton alloc] initWithFrame:NSMakeRect(0, y, 28, 28)];
     b.title = @"";
     b.bordered = NO;
     b.tag = i;
@@ -1308,43 +2209,93 @@ constexpr NSInteger kMaxPoints = 3;
     [self addSubview:b];
     [_pointButtons addObject:b];
   }
-  _removeButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"minus"
-                                                    accessibilityDescription:@"Remove colour"]
-                                     target:self
-                                     action:@selector(removeActivePoint)];
-  _removeButton.frame = NSMakeRect(kPanelPad + contentWidth - 64, y, 28, 28);
-  _removeButton.toolTip = @"Remove colour point";
-  _removeButton.accessibilityLabel = @"Remove colour point";
-  _addButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"plus"
-                                                   accessibilityDescription:@"Add colour"]
-                                  target:self
-                                  action:@selector(addPoint)];
-  _addButton.frame = NSMakeRect(kPanelPad + contentWidth - 28, y, 28, 28);
-  _addButton.toolTip = @"Add colour point (up to 3)";
-  _addButton.accessibilityLabel = @"Add colour point";
-  [self addSubview:_removeButton];
-  [self addSubview:_addButton];
-  y += 28 + 14;
+  y += 28 + 12;  // The selector sits below the chips row.
+  _schemeControl = [[XNSchemeSelector alloc]
+      initWithFrame:NSMakeRect((kPanelWidth - 174) / 2, y, 174, 28)];
+  _schemeControl.target = self;
+  _schemeControl.action = @selector(schemeChanged:);
+  [self addSubview:_schemeControl];
+  y += 28 + 12;
+
+  // Presets: gradients (scheme-based) and single colours in one scrollable area.
+  {
+    constexpr CGFloat kPresetViewH = 150;
+    NSArray<NSDictionary*>* grads = [XNColorDiscView gradientPresets];
+    NSArray<NSDictionary*>* cols = [XNColorDiscView colorPresets];
+    CGFloat gridW = contentWidth - 8;
+    CGFloat gh = [XNSwatchGridView heightForCount:grads.count columns:5 dots:NO];
+    CGFloat ch = [XNSwatchGridView heightForCount:cols.count columns:10 dots:YES];
+    XNFlippedView* doc = [[XNFlippedView alloc]
+        initWithFrame:NSMakeRect(0, 0, contentWidth, 18 + gh + 14 + 18 + ch + 6)];
+    NSTextField* gl = XNLabel(@"Gradients", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
+                              XNTheme.secondaryText);
+    gl.frame = NSMakeRect(0, 0, gridW, 16);
+    [doc addSubview:gl];
+    _gradientGrid = [[XNSwatchGridView alloc] initWithFrame:NSMakeRect(4, 22, gridW - 4, gh)];
+    _gradientGrid.columns = 5;
+    _gradientGrid.accessibilityLabel = @"Gradient presets";
+    NSMutableArray* gItems = [NSMutableArray array];
+    NSMutableArray* gNames = [NSMutableArray array];
+    for (NSDictionary* g in grads) {
+      NSArray<NSColor*>* c = [XNColorDiscView colorsForPreset:g];
+      // Display order: side colours around the primary for the 3-point arcs.
+      if (c.count == 3 && [g[@"scheme"] integerValue] != XNColorSchemeTriadic) {
+        c = @[ c[1], c[0], c[2] ];
+      }
+      [gItems addObject:c];
+      [gNames addObject:g[@"name"]];
+    }
+    _gradientGrid.items = gItems;
+    _gradientGrid.names = gNames;
+    [doc addSubview:_gradientGrid];
+    CGFloat cy = 22 + gh + 14;
+    NSTextField* cl = XNLabel(@"Colors", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
+                              XNTheme.secondaryText);
+    cl.frame = NSMakeRect(0, cy, gridW, 16);
+    [doc addSubview:cl];
+    _colorGrid = [[XNSwatchGridView alloc] initWithFrame:NSMakeRect(4, cy + 22, gridW - 4, ch)];
+    _colorGrid.columns = 10;
+    _colorGrid.dots = YES;
+    _colorGrid.accessibilityLabel = @"Colour presets";
+    NSMutableArray* cItems = [NSMutableArray array];
+    NSMutableArray* cNames = [NSMutableArray array];
+    for (NSDictionary* c in cols) {
+      [cItems addObject:[XNColorDiscView colorsForPreset:c]];
+      [cNames addObject:c[@"name"]];
+    }
+    _colorGrid.items = cItems;
+    _colorGrid.names = cNames;
+    [doc addSubview:_colorGrid];
+    NSRect df = doc.frame;
+    df.size.height = cy + 22 + ch + 6;
+    doc.frame = df;
+    __weak XNCustomizeSpacePanel* weak = self;
+    _gradientGrid.onPick = ^(NSInteger i) {
+      XNCustomizeSpacePanel* me = weak;
+      [me->_disc applyPreset:grads[i]];
+    };
+    _colorGrid.onPick = ^(NSInteger i) {
+      XNCustomizeSpacePanel* me = weak;
+      [me->_disc applyPreset:cols[i]];
+    };
+    NSScrollView* scroll = [[NSScrollView alloc]
+        initWithFrame:NSMakeRect(kPanelPad, y, contentWidth, kPresetViewH)];
+    scroll.hasVerticalScroller = YES;
+    scroll.autohidesScrollers = YES;
+    scroll.scrollerStyle = NSScrollerStyleOverlay;
+    scroll.drawsBackground = NO;
+    scroll.borderType = NSNoBorder;
+    scroll.documentView = doc;
+    scroll.accessibilityLabel = @"Colour presets";
+    [self addSubview:scroll];
+    y += kPresetViewH + 22;
+  }
 
   NSTextField* patternLabel = XNLabel(
       @"Pattern", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
       XNTheme.secondaryText);
-  patternLabel.frame = NSMakeRect(kPanelPad, y, contentWidth - 90, 16);
+  patternLabel.frame = NSMakeRect(kPanelPad, y, contentWidth, 16);
   [self addSubview:patternLabel];
-  _shuffleButton = [NSButton buttonWithTitle:@"Shuffle" target:self action:@selector(shuffle)];
-  _shuffleButton.image = [NSImage imageWithSystemSymbolName:@"shuffle"
-                                   accessibilityDescription:nil];
-  _shuffleButton.imagePosition = NSImageLeading;
-  _shuffleButton.bezelStyle = NSBezelStyleInline;
-  _shuffleButton.controlSize = NSControlSizeSmall;
-  _shuffleButton.font = [XNTheme fontOfSize:11 weight:NSFontWeightMedium];
-  [_shuffleButton sizeToFit];
-  NSRect sf = _shuffleButton.frame;
-  _shuffleButton.frame = NSMakeRect(kPanelPad + contentWidth - sf.size.width, y - 3,
-                                    sf.size.width, 20);
-  _shuffleButton.toolTip = @"New random pattern";
-  _shuffleButton.accessibilityLabel = @"Shuffle pattern";
-  [self addSubview:_shuffleButton];
   y += 22;
 
   NSArray<NSString*>* ids = [XNSpacePattern allPatternIDs];
@@ -1429,8 +2380,9 @@ constexpr NSInteger kMaxPoints = 3;
 - (XNEmojiPickerButton*)emojiButton { return _emojiButton; }
 - (XNColorDiscView*)disc { return _disc; }
 - (NSArray<NSButton*>*)pointButtons { return _pointButtons; }
-- (NSButton*)addPointButton { return _addButton; }
-- (NSButton*)removePointButton { return _removeButton; }
+- (XNSchemeSelector*)schemeControl { return _schemeControl; }
+- (XNSwatchGridView*)gradientGrid { return _gradientGrid; }
+- (XNSwatchGridView*)colorGrid { return _colorGrid; }
 - (NSArray<NSButton*>*)patternButtons { return _patternButtons; }
 - (NSColor*)spaceTint { return _colorTouched ? _disc.points.firstObject : nil; }
 - (NSSlider*)intensitySlider { return _slider; }
@@ -1440,7 +2392,6 @@ constexpr NSInteger kMaxPoints = 3;
 - (CGFloat)panelBlur { return _blurSlider.doubleValue; }
 - (NSString*)patternID { return _patternID; }
 - (uint32_t)seed { return _seed; }
-- (NSButton*)shuffleButton { return _shuffleButton; }
 - (CGFloat)patternOpacity { return _slider.doubleValue; }
 
 - (NSArray<NSColor*>*)points {
@@ -1456,6 +2407,7 @@ constexpr NSInteger kMaxPoints = 3;
 - (void)applySpaceTint {
   NSColor* tint = _colorTouched ? _disc.points.firstObject : nil;
   ((XNGlassTextField*)_nameField).tintColor = tint;
+  _schemeControl.tintColor = tint;
   _emojiButton.tintColor = tint;
   for (NSSlider* sl in @[ _slider, _glassSlider, _blurSlider ]) {
     XNSetSliderTint(sl, tint);
@@ -1468,20 +2420,26 @@ constexpr NSInteger kMaxPoints = 3;
   for (NSInteger i = 0; i < kMaxPoints; ++i) {
     NSButton* b = _pointButtons[i];
     b.hidden = i >= count;
+    // The visible chips are centred in the panel.
+    CGFloat rowW = count * 28 + (count - 1) * 6;
+    b.frame = NSMakeRect((kPanelWidth - rowW) / 2 + i * 34, NSMinY(b.frame), 28, 28);
     if (i < count) {
       b.layer.backgroundColor = _disc.points[i].CGColor;
       b.layer.borderWidth = i == _disc.activeIndex ? 2.5 : 1;
       b.layer.borderColor = (i == _disc.activeIndex ? NSColor.labelColor
                                                     : NSColor.tertiaryLabelColor)
                                 .CGColor;
-      NSString* label = [NSString stringWithFormat:@"Colour point %ld", (long)i + 1];
+      NSString* label = i == 0 ? @"Primary colour"
+                               : [NSString stringWithFormat:@"Colour %ld", (long)i + 1];
       b.toolTip = label;
       b.accessibilityLabel = label;
       b.accessibilityValue = i == _disc.activeIndex ? @"selected" : @"";
     }
   }
-  _addButton.enabled = count < kMaxPoints;
-  _removeButton.enabled = count > 1;
+  _schemeControl.selectedSegment =
+      _disc.scheme == XNColorSchemeCustom ? -1 : (NSInteger)_disc.scheme;
+  _gradientGrid.selectedIndex = _colorTouched ? [self matchingPresetIn:[XNColorDiscView gradientPresets]] : -1;
+  _colorGrid.selectedIndex = _colorTouched ? [self matchingPresetIn:[XNColorDiscView colorPresets]] : -1;
   NSArray<NSString*>* ids = [XNSpacePattern allPatternIDs];
   for (NSUInteger i = 0; i < _patternButtons.count; ++i) {
     BOOL on = [ids[i] isEqualToString:_patternID];
@@ -1492,7 +2450,28 @@ constexpr NSInteger kMaxPoints = 3;
     b.accessibilityValue = on ? @"selected" : @"";
   }
   _slider.enabled = ![_patternID isEqualToString:@"none"];
-  _shuffleButton.enabled = ![_patternID isEqualToString:@"none"];
+}
+
+// Index of the preset whose colours equal the current ones, else -1.
+- (NSInteger)matchingPresetIn:(NSArray<NSDictionary*>*)presets {
+  NSArray<NSColor*>* now = _disc.points;
+  for (NSUInteger i = 0; i < presets.count; ++i) {
+    NSArray<NSColor*>* c = [XNColorDiscView colorsForPreset:presets[i]];
+    if (c.count != now.count) {
+      continue;
+    }
+    BOOL same = YES;
+    for (NSUInteger k = 0; k < c.count && same; ++k) {
+      CGFloat r1, g1, b1, a1, r2, g2, b2, a2;
+      [[c[k] colorUsingColorSpace:NSColorSpace.sRGBColorSpace] getRed:&r1 green:&g1 blue:&b1 alpha:&a1];
+      [[now[k] colorUsingColorSpace:NSColorSpace.sRGBColorSpace] getRed:&r2 green:&g2 blue:&b2 alpha:&a2];
+      same = fabs(r1 - r2) < 0.012 && fabs(g1 - g2) < 0.012 && fabs(b1 - b2) < 0.012;
+    }
+    if (same) {
+      return (NSInteger)i;
+    }
+  }
+  return -1;
 }
 
 - (void)viewDidChangeEffectiveAppearance {
@@ -1517,33 +2496,10 @@ constexpr NSInteger kMaxPoints = 3;
   [self refreshControls];
 }
 
-- (void)addPoint {
-  if ((NSInteger)_disc.points.count >= kMaxPoints) {
-    return;
+- (void)schemeChanged:(XNSchemeSelector*)sender {
+  if (sender.selectedSegment >= 0) {
+    _disc.scheme = (XNColorScheme)sender.selectedSegment;  // Notifies.
   }
-  CGFloat L = 0.7, C = 0, hue = 0;
-  [XNColorDiscView getOKLCHForColor:_disc.points[_disc.activeIndex]
-                          lightness:&L
-                             chroma:&C
-                                hue:&hue];
-  NSMutableArray* next = [_disc.points mutableCopy];
-  [next addObject:[XNColorDiscView colorWithOKLCHLightness:L
-                                                    chroma:MAX(C, 0.12)
-                                                       hue:hue + 2.1]];
-  _disc.points = next;
-  _disc.activeIndex = next.count - 1;
-  [self discChanged];
-}
-
-- (void)removeActivePoint {
-  if (_disc.points.count <= 1) {
-    return;
-  }
-  NSMutableArray* next = [_disc.points mutableCopy];
-  [next removeObjectAtIndex:_disc.activeIndex];
-  _disc.points = next;
-  _disc.activeIndex = MIN(_disc.activeIndex, (NSInteger)next.count - 1);
-  [self discChanged];
 }
 
 - (void)selectPatternAtIndex:(NSInteger)index {
@@ -1561,19 +2517,6 @@ constexpr NSInteger kMaxPoints = 3;
   if (![_patternID isEqualToString:@"none"] && _slider.doubleValue < 0.05) {
     _slider.doubleValue = XNSliderDefaultValue;
   }
-  [self refreshControls];
-  [self notify];
-}
-
-- (void)shuffle {
-  if ([_patternID isEqualToString:@"none"]) {
-    return;
-  }
-  uint32_t next = [XNSpaceGenerator newSeed];
-  while (next == _seed) {
-    next = [XNSpaceGenerator newSeed];
-  }
-  _seed = next;
   [self refreshControls];
   [self notify];
 }
