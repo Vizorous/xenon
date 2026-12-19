@@ -2454,6 +2454,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   [popover showRelativeToRect:anchor.bounds
                        ofView:anchor
                 preferredEdge:NSRectEdgeMaxX];
+  XNApplyCommandBarMaterialToPopover(popover);
   [panel.window makeFirstResponder:panel.nameField];
   // Caret at the end, nothing selected (makeFirstResponder: selects all).
   if ([panel.nameField.currentEditor isKindOfClass:NSTextView.class]) {

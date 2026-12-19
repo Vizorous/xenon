@@ -728,6 +728,61 @@ static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4
 
 #pragma mark - XNSelectableBoxView
 
+XNGlassView* XNCreateCommandBarMaterial(NSRect frame, CGFloat cornerRadius) {
+  XNGlassView* glass = [[XNGlassView alloc] initWithFrame:frame];
+  glass.cornerRadius = cornerRadius;
+  glass.glassStyleClear = NO;
+  glass.strength = 1;
+  glass.blur = 1;
+  XNBoxView* frost = [[XNBoxView alloc] initWithFrame:frame];
+  frost.cornerRadius = cornerRadius;
+  frost.fillColor = XNDynamicColor(XNRGBA(250, 250, 252, 0.72), XNRGBA(38, 38, 42, 0.70));
+  frost.borderColor = XNDynamicColor(XNRGBA(0, 0, 0, 0.10), XNRGBA(255, 255, 255, 0.14));
+  frost.borderWidth = 0.5;
+  glass.contentView = frost;
+  return glass;
+}
+
+void XNApplyCommandBarMaterialToPopover(NSPopover* popover) {
+  NSView* content = popover.contentViewController.view;
+  NSView* frameView = content.superview;  // NSPopoverFrame.
+  if (!content.window || !frameView) {
+    return;
+  }
+  for (NSView* v in frameView.subviews) {
+    if ([v.identifier isEqualToString:@"xn.popoverMaterial"]) {
+      return;
+    }
+  }
+  // The system background: the frame's own glass view (the first subview that
+  // is not the content). The material goes right above it.
+  NSView* system = nil;
+  for (NSView* v in frameView.subviews) {
+    if (v != content && ![content isDescendantOf:v] &&
+        [NSStringFromClass(v.class) containsString:@"Glass"]) {
+      system = v;
+      break;
+    }
+  }
+  CGFloat radius = 20;
+  @try {
+    NSNumber* r = [system valueForKey:@"cornerRadius"];
+    if ([r isKindOfClass:NSNumber.class] && r.doubleValue > 1) {
+      radius = r.doubleValue;
+    }
+  } @catch (NSException*) {
+  }
+  XNGlassView* material = XNCreateCommandBarMaterial(frameView.bounds, radius);
+  material.identifier = @"xn.popoverMaterial";
+  material.passthrough = YES;
+  material.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  if (system) {
+    [frameView addSubview:material positioned:NSWindowAbove relativeTo:system];
+  } else {
+    [frameView addSubview:material positioned:NSWindowBelow relativeTo:content];
+  }
+}
+
 BOOL XNLiquidGlassAvailable(void) {
   if (@available(macOS 26.0, *)) {
     return YES;
@@ -1969,3 +2024,77 @@ constexpr double kMinShownProgress = 0.05;
 
 @end
 
+
+#pragma mark - Menu click-through
+
+void (^XNMenuClickThroughObserver)(NSEvent*, BOOL) = nil;
+
+static BOOL XNIsMouseDown(NSEvent* e) {
+  return e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeRightMouseDown ||
+         e.type == NSEventTypeOtherMouseDown;
+}
+
+NSWindow* XNMenuClickThroughTarget(NSEvent* ending, NSEvent* startEvent, BOOL itemChosen,
+                                   NSView* excluded, NSPoint* windowPoint) {
+  if (!ending || itemChosen || ending == startEvent || !XNIsMouseDown(ending)) {
+    return nil;
+  }
+  if (startEvent && ending.timestamp <= startEvent.timestamp) {
+    return nil;
+  }
+  // The window under the click, by screen point: |ending.window| can be the
+  // (gone) menu window, or nil when the click was in another app.
+  const NSPoint screen = ending.window ? [ending.window convertPointToScreen:ending.locationInWindow]
+                                       : ending.locationInWindow;
+  const NSInteger number = [NSWindow windowNumberAtPoint:screen belowWindowWithWindowNumber:0];
+  NSWindow* window = [NSApp windowWithWindowNumber:number];
+  if (!window || window.ignoresMouseEvents || !window.contentView) {
+    return nil;
+  }
+  const NSPoint p = [window convertPointFromScreen:screen];
+  if (excluded && excluded.window == window) {
+    NSView* content = window.contentView;
+    NSView* hit = [content hitTest:[content.superview convertPoint:p fromView:nil]];
+    if (hit && [hit isDescendantOf:excluded]) {
+      return nil;
+    }
+  }
+  if (windowPoint) {
+    *windowPoint = p;
+  }
+  return window;
+}
+
+NSEvent* XNMenuClickThroughEvent(NSEvent* ending, NSWindow* window, NSPoint windowPoint) {
+  return [NSEvent mouseEventWithType:ending.type
+                            location:windowPoint
+                       modifierFlags:ending.modifierFlags
+                           timestamp:ending.timestamp
+                        windowNumber:window.windowNumber
+                             context:nil
+                         eventNumber:ending.eventNumber
+                          clickCount:ending.clickCount
+                            pressure:1];
+}
+
+BOOL XNPopUpMenuPassingClickThrough(NSMenu* menu, NSPoint location, NSView* view, NSView* excluded) {
+  NSEvent* start = NSApp.currentEvent;
+  __block BOOL chosen = NO;
+  id token = [NSNotificationCenter.defaultCenter
+      addObserverForName:NSMenuDidSendActionNotification
+                  object:menu
+                   queue:nil
+              usingBlock:^(NSNotification*) { chosen = YES; }];
+  [menu popUpMenuPositioningItem:nil atLocation:location inView:view];
+  [NSNotificationCenter.defaultCenter removeObserver:token];
+  NSEvent* ending = NSApp.currentEvent;
+  NSPoint p = NSZeroPoint;
+  NSWindow* window = XNMenuClickThroughTarget(ending, start, chosen, excluded, &p);
+  if (window) {
+    [window sendEvent:XNMenuClickThroughEvent(ending, window, p)];
+  }
+  if (XNMenuClickThroughObserver) {
+    XNMenuClickThroughObserver(ending, window != nil);
+  }
+  return window != nil;
+}

@@ -74,13 +74,11 @@ NSButton* NativeButton(NSString* title, BOOL isDefault) {
     self.shadow.shadowBlurRadius = 40;
     self.shadow.shadowOffset = NSMakeSize(0, -16);
 
-    _glass = [[XNGlassView alloc] initWithFrame:self.bounds];
-    _glass.cornerRadius = 20;
+    // The command bar's material (shared helper).
+    _glass = XNCreateCommandBarMaterial(self.bounds, 20);
     [self addSubview:_glass];
     XNPinEdges(_glass, self, NSEdgeInsetsZero);
-
-    XNBoxView* content = [[XNBoxView alloc] initWithFrame:self.bounds];
-    _glass.contentView = content;
+    XNBoxView* content = (XNBoxView*)_glass.contentView;
 
     _stack = [NSStackView stackViewWithViews:views];
     _stack.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -532,6 +530,7 @@ void ApplyEditorTint(NSTextView* editor, NSColor* tint) {
   [_popover showRelativeToRect:self.bounds
                         ofView:self
                  preferredEdge:NSRectEdgeMaxY];
+  XNApplyCommandBarMaterialToPopover(_popover);
   ApplyFieldChrome(self, YES, _tintColor);
 }
 
