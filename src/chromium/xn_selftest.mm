@@ -661,6 +661,17 @@ void Spin(NSTimeInterval seconds) {
   ScanStrayWindows();
   // Model changes reload the UI once per run-loop pass; apply a pending one.
   [XNBrowserWindowController flushAllPendingReloads];
+  // The self-test body runs inside a base task (RunAndQuit), so a delayed
+  // task it posts on this thread (the synthesized key events run Chromium
+  // code synchronously, e.g. FindRequestManager's 400 ms delay for short
+  // find text) is not handed to the pump: the work deduplicator is "in
+  // DoWork" and leaves the wake-up to the end of that DoWork, which never
+  // comes while we spin a native nested loop. It ran only when some unrelated
+  // immediate task happened to arrive (seconds later on a quiet page). An
+  // empty immediate task runs a nested DoWork, which schedules the pending
+  // delayed wake-up. Real input arrives outside any task and is not affected.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+                                                              base::DoNothing());
   [NSRunLoop.currentRunLoop
       runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
 }
