@@ -9207,6 +9207,210 @@ void RunText();
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_compat.inc"  // Helium compat
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_switcher.inc"  // Recent-tab switcher
 
+// popover-click: a press inside a toolbar popover (puzzle, downloads) stays
+// in the popover; the page under it never gets it.
+void ProbePopoverClicks(Env& e, NSString* kind) {
+  XNBrowserWindowController* c = e.c;
+  content::WebContents* page = e.strip->GetActiveWebContents();
+  NSView* root = PopoverView(c);
+  NSWindow* pw = root.window;
+  Check(pw != nil && pw.parentWindow == c.window,
+        [NSString stringWithFormat:@"popover-click: %@ popover is shown, a child of the browser window", kind]);
+  if (!pw) {
+    return;
+  }
+  // The window server's hit test (alpha-aware: it skips alpha-0 pixels of a
+  // non-opaque window) finds the popover at every point of its content.
+  const NSRect bubble = [pw convertRectToScreen:[root convertRect:root.bounds toView:nil]];
+  int miss = 0;
+  for (int y = 0; y < 6; ++y) {
+    for (int x = 0; x < 6; ++x) {
+      NSPoint p = NSMakePoint(NSMinX(bubble) + (x + 0.5) * NSWidth(bubble) / 6,
+                              NSMinY(bubble) + (y + 0.5) * NSHeight(bubble) / 6);
+      miss += [NSWindow windowNumberAtPoint:p belowWindowWithWindowNumber:0] != pw.windowNumber;
+    }
+  }
+  Check(miss == 0, [NSString stringWithFormat:@"popover-click: the window server finds the %@ popover "
+                                              @"over all of it (%d of 36 points elsewhere)",
+                                              kind, miss]);
+  // A page listener counting presses; a press on the page itself is seen.
+  RunJS(page,
+        @"window.__xnDowns=0;document.title='d0';if(!window.__xnListening){window.__xnListening=1;"
+        @"addEventListener('mousedown',e=>{document.title='d'+(++window.__xnDowns)},true);"
+        @"addEventListener('click',e=>e.stopPropagation(),true)}",
+        false);
+  WaitFor(^{ return ActiveTitle(e.strip) == "d0"; }, 3);
+  {
+    NSRect hole = RectInWindow(c.webContentsContainer);
+    NSPoint inPage = NSMakePoint(NSMinX(hole) + 40, NSMinY(hole) + 40);
+    NSView* target = [FrameView(c.window) hitTest:inPage];
+    [target mouseDown:MouseEvent(c.window, NSEventTypeLeftMouseDown, inPage)];
+    [target mouseUp:MouseEvent(c.window, NSEventTypeLeftMouseUp, inPage)];
+    Check(WaitFor(^{ return ActiveTitle(e.strip) == "d1"; }, 2),
+          [NSString stringWithFormat:@"popover-click: control: a press on the page reaches it (%s)",
+                                     ActiveTitle(e.strip).c_str()]);
+    RunJS(page, @"window.__xnDowns=0;document.title='d0'", false);
+    WaitFor(^{ return ActiveTitle(e.strip) == "d0"; }, 3);
+  }
+  // Presses in the popover, as AppKit dispatches them in an active app: the
+  // view the popover window hit-tests (unhandled ones walk its responder
+  // chain: popover, its window, the browser window).
+  NSPoint points[] = {[root convertPoint:NSMakePoint(6, 6) toView:nil],
+                      [root convertPoint:NSMakePoint(NSMidX(root.bounds), NSMaxY(root.bounds) - 6)
+                                  toView:nil],
+                      [root.subviews.firstObject convertPoint:NSMakePoint(4, 4) toView:nil]};
+  for (NSPoint p : points) {
+    NSView* hit = [pw.contentView.superview hitTest:p];
+    [hit mouseDown:MouseEvent(pw, NSEventTypeLeftMouseDown, p)];
+    [hit mouseUp:MouseEvent(pw, NSEventTypeLeftMouseUp, p)];
+    Spin(0.3);
+  }
+  Check(ActiveTitle(e.strip) == "d0",
+        [NSString stringWithFormat:@"popover-click: presses inside the %@ popover never reach the page (%s)",
+                                   kind, ActiveTitle(e.strip).c_str()]);
+  // A press (or move) that still lands in the browser window under the
+  // popover stops at the pointer shield: Chromium's own hit test does not
+  // find the page there either.
+  {
+    NSPoint q = [c.window convertPointFromScreen:NSMakePoint(NSMidX(bubble), NSMidY(bubble))];
+    NSView* hit = [FrameView(c.window) hitTest:q];
+    NSView* chromiumHit = [c.window.contentView hitTest:[c.window.contentView.superview convertPoint:q
+                                                                                           fromView:nil]];
+    Check(hit == c.pointerShield && chromiumHit == c.pointerShield,
+          [NSString stringWithFormat:@"popover-click: under the %@ popover the browser window hits the "
+                                     @"pointer shield, not the page (%@ / %@)",
+                                     kind, hit.className, chromiumHit.className]);
+    [hit mouseDown:MouseEvent(c.window, NSEventTypeLeftMouseDown, q)];
+    [hit mouseUp:MouseEvent(c.window, NSEventTypeLeftMouseUp, q)];
+    Spin(0.3);
+    Check(ActiveTitle(e.strip) == "d0",
+          [NSString stringWithFormat:@"popover-click: a press in the browser window under the %@ "
+                                     @"popover never reaches the page (%s)",
+                                     kind, ActiveTitle(e.strip).c_str()]);
+    NSPoint beside = [c.window convertPointFromScreen:NSMakePoint(NSMinX(bubble) - 40, NSMidY(bubble))];
+    NSView* pageHit = [FrameView(c.window) hitTest:beside];
+    Check([pageHit.className containsString:@"RenderWidgetHostView"],
+          [NSString stringWithFormat:@"popover-click: beside the %@ popover the page is hit (%@)", kind,
+                                     pageHit.className]);
+  }
+}
+
+// The downloads popover keeps its height while a row is pressed, when the
+// list is rebuilt with the same rows, and a click on a finished row opens it
+// and closes the popover in one step.
+void ProbeDownloadsPopoverHeight(Env& e) {
+  XNBrowserWindowController* c = e.c;
+  id<XNBrowserModelProtocol> model = e.model;
+  Profile* profile = e.b->GetProfile();
+  base::FilePath dir("/tmp/xenon-selftest-downloads-popover");
+  {
+    base::ScopedAllowBlockingForTesting allow;
+    base::DeletePathRecursively(dir);
+    base::CreateDirectory(dir);
+  }
+  DownloadPrefs::FromBrowserContext(profile)->SetDownloadPath(dir);
+  profile->GetPrefs()->SetBoolean(prefs::kPromptForDownload, false);
+  NSString* base = base::SysUTF8ToNSString(PageBase());
+  for (int i = 0; i < 2; ++i) {
+    NSUInteger before = model.store.downloads.count;
+    [model navigateActiveTabTo:[base stringByAppendingString:@"xenon-test.bin"]];
+    WaitFor(^{ return model.store.downloads.count > before; }, 10);
+  }
+  WaitFor(^{
+    NSUInteger done = 0;
+    for (XNDownloadItem* d in model.store.downloads) {
+      done += d.state == XNDownloadStateComplete;
+    }
+    return done >= 2;
+  }, 15);
+  Check(model.store.downloads.count >= 2,
+        [NSString stringWithFormat:@"popover-click: two finished downloads (%lu)",
+                                   (unsigned long)model.store.downloads.count]);
+  [c.toolbar showDownloads:nil];
+  Spin(0.8);
+  NSView* root = PopoverView(c);
+  NSWindow* pw = root.window;
+  const CGFloat h0 = NSHeight(pw.frame);
+  XNSelectableBoxView* (^finishedRow)(void) = ^XNSelectableBoxView*(void) {
+    for (XNSelectableBoxView* r in ViewsOfClass(PopoverView(c), XNSelectableBoxView.class)) {
+      if ([r.toolTip isEqualToString:@"Open"]) {
+        return r;
+      }
+    }
+    return nil;
+  };
+  XNSelectableBoxView* row = finishedRow();
+  Check(row != nil, @"popover-click: the downloads popover lists a finished row");
+  if (row) {
+    // Press (the row's shrink and glass), release outside (nothing opens).
+    NSPoint p = [row convertPoint:NSMakePoint(NSMidX(row.bounds), NSMidY(row.bounds)) toView:nil];
+    [row mouseDown:MouseEvent(pw, NSEventTypeLeftMouseDown, p)];
+    Spin(0.4);
+    const CGFloat pressed = NSHeight(pw.frame);
+    [row mouseUp:MouseEvent(pw, NSEventTypeLeftMouseUp, NSMakePoint(-50, -50))];
+    Spin(0.4);
+    Check(pressed == h0 && NSHeight(pw.frame) == h0 && c.toolbar.popover.shown,
+          [NSString stringWithFormat:@"popover-click: pressing a download row keeps the popover and its "
+                                     @"height (%.0f, %.0f, %.0f)",
+                                     h0, pressed, NSHeight(pw.frame)]);
+  }
+  // The rebuild an item update causes, same rows.
+  for (int i = 0; i < 3; ++i) {
+    [NSNotificationCenter.defaultCenter postNotificationName:XNSpaceStoreDownloadsDidChangeNotification
+                                                      object:model];
+    Spin(0.4);
+  }
+  Check(NSHeight(PopoverView(c).window.frame) == h0,
+        [NSString stringWithFormat:@"popover-click: rebuilding the downloads list with the same rows "
+                                   @"keeps the popover height (%.0f -> %.0f)",
+                                   h0, NSHeight(PopoverView(c).window.frame)]);
+  // A full click on a finished row (opening stubbed: never launch an app).
+  row = finishedRow();
+  if (row) {
+    Method m = class_getInstanceMethod(object_getClass(model), @selector(openDownload:));
+    __block int opened = 0;
+    IMP original = method_setImplementation(
+        m, imp_implementationWithBlock(^(id self_, XNDownloadItem* item) {
+          ++opened;
+        }));
+    pw = row.window;
+    NSPoint p = [row convertPoint:NSMakePoint(NSMidX(row.bounds), NSMidY(row.bounds)) toView:nil];
+    [row mouseDown:MouseEvent(pw, NSEventTypeLeftMouseDown, p)];
+    [row mouseUp:MouseEvent(pw, NSEventTypeLeftMouseUp, p)];
+    Spin(0.4);
+    method_setImplementation(m, original);
+    Check(opened == 1 && !c.toolbar.popover && !pw.visible,
+          [NSString stringWithFormat:@"popover-click: clicking a finished row opens it once and closes "
+                                     @"the popover (opened %d)",
+                                     opened]);
+  }
+  [c.toolbar closePopover];
+  Spin(0.3);
+}
+
+void RunPopoverClick() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: popover-click");
+  ResetXenon(e);
+  OpenPage(e, @"PopoverPage", @"white");
+  Spin(0.8);
+  [e.c.toolbar showExtensionsMenu:nil];
+  Spin(0.8);
+  ProbePopoverClicks(e, @"extensions");
+  [e.c.toolbar closePopover];
+  Spin(0.3);
+  [e.c.toolbar showDownloads:nil];
+  Spin(0.8);
+  ProbePopoverClicks(e, @"downloads");
+  [e.c.toolbar closePopover];
+  Spin(0.3);
+  ProbeDownloadsPopoverHeight(e);
+  ResetXenon(e);
+}
+
 void RunScenario() {
   base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop allow;
   [NSFileManager.defaultManager createDirectoryAtPath:g_out_dir
@@ -9270,6 +9474,8 @@ void RunScenario() {
     RunSpaces1();
   } else if (g_scenario == "spaces-2") {
     RunSpaces2();
+  } else if (g_scenario == "popover-click") {
+    RunPopoverClick();
   } else if (g_scenario == "shared") {
     RunShared();
   } else if (g_scenario == "shared-close") {
@@ -12529,7 +12735,7 @@ void MaybeStartSelfTest() {
       out == "spaces-2" || out == "spaces-migrate" || out == "spaces-migrate-2" ||
       out == "shared" || out == "shared-close" || out == "shared-fs" ||
       out == "shared-frames" || out == "shared-pointer" || out == "shared-slide" ||
-      out == "shell-1" ||
+      out == "shell-1" || out == "popover-click" ||
       out == "shell-2" || out == "shell-migrate" || out == "text" || out == "gaps" || out == "gaps-corrupt" || out == "helium-compat" || IsDayScenario(out)) {
     g_scenario = out;
     if (out == "bench") {

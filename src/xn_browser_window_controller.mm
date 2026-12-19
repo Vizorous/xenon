@@ -394,7 +394,9 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 // Topmost subview of Chromium's contentView: it only exists to make
 // [contentView hitTest:] answer "not the page" over the visible sidebar (see
 // -installPointerShield). Real events never reach it: the window hit-tests
-// from the frame view, where the Xenon host is above this.
+// from the frame view, where the Xenon host is above this. The one exception
+// is a point under a toolbar popover (another window): a press there that
+// still lands in this window ends here, never in the page.
 @interface XNPointerShieldView : NSView
 @property(nonatomic, copy) BOOL (^ownsPoint)(NSPoint windowPoint);
 @end
@@ -403,6 +405,21 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 - (NSView*)hitTest:(NSPoint)point {
   NSPoint inWindow = [self.superview convertPoint:point toView:nil];
   return (_ownsPoint && _ownsPoint(inWindow)) ? self : nil;
+}
+// Swallowed: NSView would hand them up to Chromium's content view.
+- (void)mouseDown:(NSEvent*)event {
+}
+- (void)mouseUp:(NSEvent*)event {
+}
+- (void)mouseDragged:(NSEvent*)event {
+}
+- (void)rightMouseDown:(NSEvent*)event {
+}
+- (void)rightMouseUp:(NSEvent*)event {
+}
+- (void)otherMouseDown:(NSEvent*)event {
+}
+- (void)otherMouseUp:(NSEvent*)event {
 }
 @end
 
@@ -865,6 +882,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 }
 
 - (BOOL)sidebarOwnsPointerAtWindowPoint:(NSPoint)p {
+  // A toolbar popover (puzzle, downloads) is its own window over the page:
+  // the page never takes a pointer event at a point it covers.
+  if ([self toolbarPopoverCoversWindowPoint:p]) {
+    return YES;
+  }
   // Pathfinder's popup floats over the page: it owns the pointer too.
   if (_pfPopup.superview && !_pfPopup.hidden &&
       NSPointInRect([_pfPopup convertPoint:p fromView:nil], _pfPopup.bounds)) {
@@ -879,6 +901,25 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     return NO;
   }
   return NSPointInRect([_sidebar convertPoint:p fromView:nil], _sidebar.bounds);
+}
+
+- (BOOL)toolbarPopoverCoversWindowPoint:(NSPoint)p {
+  for (XNToolbarBubbleView* toolbar in @[ _toolbar ?: (id)NSNull.null, _toolbarBlend ?: (id)NSNull.null ]) {
+    if (![toolbar isKindOfClass:XNToolbarBubbleView.class]) {
+      continue;
+    }
+    NSView* content = toolbar.popover.shown ? toolbar.popover.contentViewController.view : nil;
+    NSWindow* popoverWindow = content.window;
+    if (!popoverWindow || !self.window) {
+      continue;
+    }
+    const NSRect bubble = [popoverWindow convertRectToScreen:[content convertRect:content.bounds
+                                                                           toView:nil]];
+    if (NSPointInRect([self.window convertPointToScreen:p], bubble)) {
+      return YES;
+    }
+  }
+  return NO;
 }
 
 - (void)installPointerShield {

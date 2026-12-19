@@ -603,7 +603,13 @@ sidebar's progress and following the finger, cancel blends back and puts the
 incoming page back to sleep, release rides the spring and swaps Chromium's
 state only on landing, a click slide blends the pages too; the window's
 first frame at launch and after Cmd+N has its chrome and a drawn or covered
-page area). A slide driven by the sidebar blends the two Spaces' page views
+page area), `popover-click` (puzzle and downloads popovers: the window
+server's alpha-aware hit test finds the popover over all of its content,
+presses inside it never reach the page, a press or move that lands in the
+browser window under it stops at the pointer shield while the page beside it
+still takes clicks; with two real downloads the popover keeps its height
+while a row is pressed and across same-row rebuilds, and a click on a
+finished row opens it once, stubbed, and closes the popover). A slide driven by the sidebar blends the two Spaces' page views
 in place with its progress (`-slideFromSpace:toSpace:progress:side:`, the
 upper view's opacity; the shell's backdrop above both shows only the page
 area); a shown page without a frame is covered by the backdrop

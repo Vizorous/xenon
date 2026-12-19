@@ -115,7 +115,7 @@ for ph in "${PHASES[@]}"; do
     # The window's shell state (XNShellState); -2 is the restart.
     shell-1|shell-2|shell-migrate) run $ph --profile-directory=Default ;;
     # One native window for every Space (XNWindowHost).
-    shared|shared-close|shared-fs|shared-frames|shared-pointer|shared-slide|tab-switcher)
+    shared|shared-close|shared-fs|shared-frames|shared-pointer|shared-slide|tab-switcher|popover-click)
       run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE \
         --load-extension="$EXTS" \
         --disable-features=DisableLoadExtensionCommandLineSwitch ;;
