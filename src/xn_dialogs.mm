@@ -38,6 +38,10 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
 @implementation XNDialogBubbleView {
   XNGlassView* _glass;
   CGFloat _width;
+  // Set while intrinsicContentSize measures the stack: that measuring can
+  // ask this view for its size again; it gets the last size, not a loop.
+  BOOL _measuring;
+  NSSize _lastSize;
 }
 
 - (instancetype)initWithArrangedViews:(NSArray<NSView*>*)views {
@@ -85,9 +89,17 @@ NSStackView* Row(NSArray<NSView*>* views, CGFloat spacing) {
 }
 
 - (NSSize)intrinsicContentSize {
+  if (_measuring) {
+    return _lastSize.height > 0
+               ? _lastSize
+               : NSMakeSize(_width, NSViewNoIntrinsicMetric);
+  }
+  _measuring = YES;
   [_stack layoutSubtreeIfNeeded];
   NSSize fit = _stack.fittingSize;
-  return NSMakeSize(_width, fit.height);
+  _measuring = NO;
+  _lastSize = NSMakeSize(_width, fit.height);
+  return _lastSize;
 }
 
 - (void)shake {
