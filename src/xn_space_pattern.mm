@@ -36,8 +36,8 @@ namespace {
 
 // Pattern strength 1.0 maps to this layer opacity: subtle even at full.
 constexpr CGFloat kMaxPatternAlpha = 0.34;
-constexpr CGFloat kMixLight = 0.52;  // Toward white in light appearance.
-constexpr CGFloat kMixDark = 0.55;   // Toward black in dark appearance.
+constexpr CGFloat kMixLight = 0.30;  // Toward white in light appearance.
+constexpr CGFloat kMixDark = 0.30;   // Toward black in dark appearance.
 
 struct PatternInfo {
   NSString* const* id;
@@ -515,17 +515,67 @@ static NSString* PatternIdentity(NSString* pid, uint32_t seed) {
   return [NSString stringWithFormat:@"%@#%u", pid, seed];
 }
 
-// Light appearance washes the colour toward white, dark toward black, so the
-// regular text and glass tokens stay readable on every colour.
-static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
+// Appearance adaptation in OKLab: lightness moves toward black (dark) or white
+// (light) by |t|, so the regular text and glass tokens stay readable on every
+// colour, while the chroma (a, b) is mostly kept (scaled by 1 - 0.35 t) so the
+// background holds more of its colour at the same darkness. A result outside
+// sRGB loses chroma at fixed lightness and hue until it fits.
+static void SRGBToOKLab(double r, double g, double b, double lab[3]) {
+  auto dec = [](double v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); };
+  double lr = dec(r), lg = dec(g), lb = dec(b);
+  double l = cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+  double m = cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+  double ss = cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+  lab[0] = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * ss;
+  lab[1] = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * ss;
+  lab[2] = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * ss;
+}
+
+static void OKLabToLinear(double L, double a, double b, double rgb[3]) {
+  double l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  double m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  double s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+  double l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+  rgb[0] = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+  rgb[1] = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+  rgb[2] = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+}
+
+static NSColor* AdaptOKLab(NSColor* c, BOOL dark) {
   CGFloat r, g, b;
   RGBOf(c, &r, &g, &b);
-  CGFloat t = dark ? kMixDark : kMixLight;
-  CGFloat target = dark ? 0 : 1;
-  return [NSColor colorWithSRGBRed:r + (target - r) * t
-                             green:g + (target - g) * t
-                              blue:b + (target - b) * t
-                             alpha:0.94];
+  const double t = dark ? kMixDark : kMixLight;
+  double lab[3];
+  SRGBToOKLab(r, g, b, lab);
+  const double L = lab[0] + ((dark ? 0.0 : 1.0) - lab[0]) * t;
+  const double chroma = 1 - 0.35 * t;
+  auto fits = [&](double k, double rgb[3]) {
+    OKLabToLinear(L, lab[1] * chroma * k, lab[2] * chroma * k, rgb);
+    const double eps = 1e-5;
+    return rgb[0] >= -eps && rgb[0] <= 1 + eps && rgb[1] >= -eps && rgb[1] <= 1 + eps &&
+           rgb[2] >= -eps && rgb[2] <= 1 + eps;
+  };
+  double rgb[3];
+  double k = 1;
+  if (!fits(1, rgb)) {
+    double lo = 0, hi = 1;
+    for (int i = 0; i < 20; ++i) {
+      double mid = (lo + hi) / 2;
+      (fits(mid, rgb) ? lo : hi) = mid;
+    }
+    k = lo;
+    fits(k, rgb);
+  }
+  double out[3];
+  for (int i = 0; i < 3; ++i) {
+    double v = std::min(1.0, std::max(0.0, rgb[i]));
+    out[i] = v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055;
+  }
+  return [NSColor colorWithSRGBRed:out[0] green:out[1] blue:out[2] alpha:0.94];
+}
+
+static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
+  return AdaptOKLab(c, dark);
 }
 
 @implementation XNSpaceBackgroundView {
@@ -951,17 +1001,9 @@ static CGFloat GlassTintAlphaForLevel(CGFloat level) {
                 }];
 }
 
-// Light appearance washes the colour toward white, dark toward black, so the
-// regular text and glass tokens stay readable on every colour.
+// Appearance adaptation (OKLab; see AdaptOKLab).
 - (NSColor*)adapted:(NSColor*)c dark:(BOOL)dark {
-  CGFloat r, g, b;
-  RGBOf(c, &r, &g, &b);
-  CGFloat t = dark ? kMixDark : kMixLight;
-  CGFloat target = dark ? 0 : 1;
-  return [NSColor colorWithSRGBRed:r + (target - r) * t
-                             green:g + (target - g) * t
-                              blue:b + (target - b) * t
-                             alpha:0.94];
+  return AdaptOKLab(c, dark);
 }
 
 // Colours for the current points, adapted to the appearance.
