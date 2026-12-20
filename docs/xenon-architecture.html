@@ -1,0 +1,698 @@
+<title>Xenon Architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: sticky tab bar over one working view at a time; map = diagram + detail rail. */
+:root {
+  --bg: #f4f5f8; --panel: #ffffff; --ink: #161a22; --muted: #5d6474; --line: #d9dde6;
+  --accent: #4b5bd6;            /* Xenon shell */
+  --chromium: #138a7c;          /* Chromium side */
+  --data: #b7791f;              /* persisted data */
+  --os: #6b7280;                /* macOS / AppKit */
+  --hi: #ffe58a; --hi-ink: #3d2f00; --warn: #c2410c;
+  --tint-accent: #eef0ff; --tint-chromium: #e6f5f2; --tint-data: #fbf1df; --tint-os: #eff0f3;
+  --display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --body: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f1218; --panel: #171b23; --ink: #e8ebf2; --muted: #9aa2b4; --line: #2b313d;
+  --accent: #8d99ff; --chromium: #3cc4b2; --data: #e0a94a; --os: #9ca3af;
+  --hi: #5a4a00; --hi-ink: #ffe9a3; --warn: #fb923c;
+  --tint-accent: #1d2140; --tint-chromium: #11302c; --tint-data: #33270f; --tint-os: #20242c;
+  color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f1218; --panel: #171b23; --ink: #e8ebf2; --muted: #9aa2b4; --line: #2b313d;
+  --accent: #8d99ff; --chromium: #3cc4b2; --data: #e0a94a; --os: #9ca3af;
+  --hi: #5a4a00; --hi-ink: #ffe9a3; --warn: #fb923c;
+  --tint-accent: #1d2140; --tint-chromium: #11302c; --tint-data: #33270f; --tint-os: #20242c;
+  color-scheme: dark }
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--ink); font: 14px/1.5 var(--body); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--panel) }
+.wrap { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); max-width: 1320px; margin: 0 auto }
+header.top { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5 }
+header.top .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding-block: 12px }
+h1 { font: 700 20px/1.2 var(--display); margin: 0; letter-spacing: -0.01em }
+h1 small { font: 500 12px var(--mono); color: var(--muted); margin-left: 8px; letter-spacing: 0 }
+nav.tabs { display: flex; flex-wrap: wrap; gap: 4px }
+nav.tabs a { font: 500 13px var(--body); color: var(--muted); text-decoration: none; padding: 6px 10px; border-radius: 6px }
+nav.tabs a:hover { color: var(--ink); background: var(--bg) }
+nav.tabs a[aria-current="page"] { color: var(--accent); background: var(--tint-accent) }
+nav.tabs a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+main .wrap { padding-block: 20px 48px; display: grid; gap: 16px }
+h2 { font: 600 18px/1.25 var(--display); margin: 0; text-wrap: balance }
+h3 { font: 600 14px/1.3 var(--display); margin: 0 }
+p { margin: 0; max-width: 72ch }
+.lede { color: var(--muted) }
+code, .mono { font: 12px/1.45 var(--mono) }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--muted) }
+.legend span { display: inline-flex; align-items: center; gap: 6px }
+.sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1.5px solid }
+.sw.shell { background: var(--tint-accent); border-color: var(--accent) }
+.sw.chromium { background: var(--tint-chromium); border-color: var(--chromium) }
+.sw.data { background: var(--tint-data); border-color: var(--data) }
+.sw.os { background: var(--tint-os); border-color: var(--os) }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start }
+@media (max-width: 980px) { .split { grid-template-columns: minmax(0, 1fr) } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0 }
+.diagram { overflow-x: auto }
+.diagram svg { display: block; width: 100%; min-width: 860px; height: auto }
+svg .node rect { stroke-width: 1.5 }
+svg .node { cursor: pointer }
+svg .node text { font-family: var(--body); pointer-events: none }
+svg .node .t1 { font-size: 13px; font-weight: 600; fill: var(--ink) }
+svg .node .t2 { font-size: 10.5px; fill: var(--muted); font-family: var(--mono) }
+svg .node.shell rect { fill: var(--tint-accent); stroke: var(--accent) }
+svg .node.chromium rect { fill: var(--tint-chromium); stroke: var(--chromium) }
+svg .node.data rect { fill: var(--tint-data); stroke: var(--data) }
+svg .node.os rect { fill: var(--tint-os); stroke: var(--os) }
+svg .node:hover rect, svg .node.sel rect { stroke-width: 3 }
+svg .node.hl rect { fill: var(--hi); stroke-width: 3 }
+svg .node.hl .t1 { fill: var(--hi-ink) }
+svg .node.dim { opacity: 0.28 }
+svg .frame { fill: none; stroke: var(--line); stroke-dasharray: 5 4; stroke-width: 1.5 }
+svg .frame-label { font: 600 11px var(--mono); fill: var(--muted); letter-spacing: 0.04em }
+svg .edge path { fill: none; stroke: var(--muted); stroke-width: 1.4; opacity: 0.55 }
+svg .edge.cmd path { stroke: var(--accent) }
+svg .edge.data path { stroke: var(--data) }
+svg .edge.chromium path { stroke: var(--chromium) }
+svg .edge text { font: 10px var(--mono); fill: var(--muted); opacity: 0; paint-order: stroke; stroke: var(--panel); stroke-width: 3px }
+svg .edge.on path { opacity: 1; stroke-width: 2.6 }
+svg .edge.on text { fill: var(--ink); font-weight: 500; opacity: 1 }
+svg .edge.off { opacity: 0.12 }
+svg .arrow { fill: var(--muted) }
+.detail h3 { font-size: 16px; margin-bottom: 4px }
+.detail .kind { font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted) }
+.detail section { display: grid; gap: 6px; margin-top: 14px }
+.detail ul { margin: 0; padding-left: 18px; display: grid; gap: 4px }
+.detail li { font-size: 13px }
+.chip { display: inline-block; font: 500 11px var(--mono); padding: 2px 6px; border-radius: 4px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); margin: 0 4px 4px 0; overflow-wrap: anywhere }
+.flowbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+select, button, input[type="search"] { font: 500 13px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px }
+button { cursor: pointer }
+button:hover { border-color: var(--accent) }
+button[disabled] { opacity: 0.4; cursor: default }
+.steps { counter-reset: s; list-style: none; padding: 0; margin: 0; display: grid; gap: 6px }
+.steps li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 8px; padding: 8px; border-radius: 8px; cursor: pointer; border: 1px solid transparent }
+.steps li::before { counter-increment: s; content: counter(s); font: 600 12px var(--mono); color: var(--muted); text-align: right; padding-top: 1px }
+.steps li.cur { background: var(--hi); color: var(--hi-ink); border-color: transparent }
+.steps li.cur::before { color: var(--hi-ink) }
+.steps li:hover:not(.cur) { border-color: var(--line) }
+.steps .ref { font: 11px var(--mono); color: inherit; opacity: 0.75; overflow-wrap: anywhere }
+.note { border-left: 3px solid var(--warn); padding: 6px 10px; background: var(--bg); border-radius: 0 6px 6px 0; font-size: 13px }
+.stacks { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px }
+.stack { display: flex; flex-direction: column-reverse; gap: 6px }
+.plate { border: 1.5px solid; border-radius: 8px; padding: 8px 12px; cursor: pointer; display: grid; gap: 2px; transition: transform .15s ease }
+.plate:hover, .plate.sel { transform: translateX(6px) }
+.plate b { font: 600 13px var(--display) }
+.plate span { font: 11px var(--mono); color: var(--muted); overflow-wrap: anywhere }
+.plate.shell { background: var(--tint-accent); border-color: var(--accent) }
+.plate.chromium { background: var(--tint-chromium); border-color: var(--chromium) }
+.plate.os { background: var(--tint-os); border-color: var(--os) }
+.plate.data { background: var(--tint-data); border-color: var(--data) }
+.zlabel { font: 500 11px var(--mono); color: var(--muted); display: flex; justify-content: space-between }
+.tablewrap { overflow-x: auto }
+table { border-collapse: collapse; width: 100%; font-size: 13px }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line) }
+th { font: 600 12px var(--display); color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap }
+td code { white-space: nowrap }
+td .wrapcode { white-space: normal; overflow-wrap: anywhere }
+.pill { display: inline-block; font: 600 11px var(--mono); padding: 1px 7px; border-radius: 999px; border: 1.5px solid }
+.pill.shell { color: var(--accent); border-color: var(--accent) }
+.pill.chromium { color: var(--chromium); border-color: var(--chromium) }
+.pill.data { color: var(--data); border-color: var(--data) }
+.pill.warn { color: var(--warn); border-color: var(--warn) }
+.series { display: flex; height: 28px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line) }
+.series div { display: flex; align-items: center; justify-content: center; font: 500 11px var(--mono); color: var(--ink); min-width: 0; overflow: hidden; white-space: nowrap }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px }
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; font-size: 13px }
+.kv dt { color: var(--muted) }
+.kv dd { margin: 0 }
+@media (prefers-reduced-motion: reduce) { .plate { transition: none } }
+</style>
+
+<header class="top">
+  <div class="wrap">
+    <h1>Xenon Architecture <small>macos-fresh · 2026-12-02</small></h1>
+    <nav class="tabs" aria-label="Views">
+      <a href="#map">Map</a>
+      <a href="#flows">Flows</a>
+      <a href="#layers">Layers</a>
+      <a href="#data">Data</a>
+      <a href="#chromium">Chromium hooks</a>
+      <a href="#state">State ownership</a>
+      <a href="#build">Build &amp; tests</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+
+    <section id="v-map" class="view">
+      <div class="card" style="display:grid;gap:10px">
+        <h2>How the pieces connect</h2>
+        <p class="lede">One macOS window (the host) has one shell: one Xenon view set plus its <code>XNShellState</code>. Each Space is one profile with a Chromium <code>Browser</code>, an engine (<code>XNSpaceEngine</code>, commands in) and an <code>XNSpaceStore</code> built one way from the engine's events. Switching rebinds the shell to another Space's engine. Design: <code>docs/xenon-shell-plan.md</code>. Click any box for what it owns, who it talks to and where it lives in the source.</p>
+        <div class="legend">
+          <span><i class="sw shell"></i>Xenon UI (AppKit, ObjC++)</span>
+          <span><i class="sw chromium"></i>Chromium / Helium</span>
+          <span><i class="sw data"></i>Persisted data</span>
+          <span><i class="sw os"></i>macOS / AppKit</span>
+        </div>
+      </div>
+      <div class="split" style="margin-top:16px">
+        <div class="card diagram" id="map-diagram"></div>
+        <aside class="card detail" id="map-detail" aria-live="polite"></aside>
+      </div>
+    </section>
+
+    <section id="v-flows" class="view" hidden>
+      <div class="card" style="display:grid;gap:10px">
+        <h2>Follow a flow step by step</h2>
+        <p class="lede">Pick a flow, then step through it. The boxes involved light up on the map and the step names the function that runs.</p>
+        <div class="flowbar">
+          <label for="flow-pick" class="mono" style="color:var(--muted)">Flow</label>
+          <select id="flow-pick"></select>
+          <button id="flow-prev" type="button">Previous</button>
+          <button id="flow-next" type="button">Next</button>
+          <span id="flow-pos" class="mono" style="color:var(--muted)"></span>
+        </div>
+      </div>
+      <div class="split" style="margin-top:16px">
+        <div class="card diagram" id="flow-diagram"></div>
+        <aside class="card" style="display:grid;gap:10px">
+          <h3 id="flow-title"></h3>
+          <p id="flow-sum" class="lede" style="font-size:13px"></p>
+          <ol class="steps" id="flow-steps"></ol>
+          <div id="flow-note"></div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="v-layers" class="view" hidden>
+      <div class="card" style="display:grid;gap:10px">
+        <h2>How the views are stacked</h2>
+        <p class="lede">Bottom of each column is the back, top is the front. Chromium's page view sits <em>under</em> Xenon's chrome and shows through a hole cut in Xenon's backdrop. Click a layer for details.</p>
+      </div>
+      <div class="split" style="margin-top:16px">
+        <div class="stacks">
+          <div class="card" style="display:grid;gap:10px">
+            <h3>Host window content view</h3>
+            <div class="zlabel"><span>back</span><span>front ↑</span></div>
+            <div class="stack" id="stack-host"></div>
+          </div>
+          <div class="card" style="display:grid;gap:10px">
+            <h3>The shell's chrome root</h3>
+            <div class="zlabel"><span>back</span><span>front ↑</span></div>
+            <div class="stack" id="stack-root"></div>
+          </div>
+        </div>
+        <aside class="card detail" id="layer-detail" aria-live="polite"></aside>
+      </div>
+    </section>
+
+    <section id="v-data" class="view" hidden>
+      <div class="card" style="display:grid;gap:10px">
+        <h2>Where data lives on disk</h2>
+        <p class="lede">Tabs are not restored by Chromium: session restore is switched off for normal windows, so <code>Xenon State</code> in each profile is the only copy of tabs, pins, folders, favorites and the archive.</p>
+      </div>
+      <div class="card tablewrap" style="margin-top:16px">
+        <table id="data-table">
+          <thead><tr><th>Store</th><th>Location</th><th>Owner</th><th>Holds</th><th>Written</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="v-chromium" class="view" hidden>
+      <div class="card" style="display:grid;gap:10px">
+        <h2>Where Xenon plugs into Chromium</h2>
+        <p class="lede">Xenon's own code is new files under <code>chrome/browser/ui/cocoa/xenon/</code>. Everything it changes inside Chromium is in <code>xenon-chromium-hooks.patch</code>, each hook behind <code>BUILDFLAG(ENABLE_XENON_UI)</code> and the <code>kXenonUI</code> feature.</p>
+        <div class="flowbar">
+          <label for="hook-q" class="mono" style="color:var(--muted)">Filter</label>
+          <input id="hook-q" type="search" placeholder="file, function or topic" style="min-width:min(320px,100%)">
+        </div>
+      </div>
+      <div class="card tablewrap" style="margin-top:16px">
+        <table id="hook-table">
+          <thead><tr><th>Area</th><th>Chromium file</th><th>What the hook does</th><th>Xenon entry point</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="v-state" class="view" hidden>
+      <div class="card" style="display:grid;gap:10px">
+        <h2>Who owns which state</h2>
+        <p class="lede">Each piece of state has one owner. <span class="pill shell">window</span> state lives in the shell and is untouched by switches; <span class="pill data">Space</span> state lives in that Space's store or registry and changes only through engine events or Space commands.</p>
+      </div>
+      <div class="card tablewrap" style="margin-top:16px">
+        <table id="state-table">
+          <thead><tr><th>State</th><th>Owner</th><th>Changed by</th><th>Saved in</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="v-build" class="view" hidden>
+      <div class="grid2">
+        <div class="card" style="display:grid;gap:12px">
+          <h2>Patch layering</h2>
+          <p class="lede">Patches apply in order from <code>patches/series.merged</code> (371 entries). Xenon's three patches come last, on top of Helium and ungoogled-chromium.</p>
+          <div class="series" id="series-bar" role="img" aria-label="Patch counts by layer"></div>
+          <dl class="kv" id="series-kv"></dl>
+        </div>
+        <div class="card" style="display:grid;gap:12px">
+          <h2>Two builds of the same UI</h2>
+          <dl class="kv">
+            <dt>Standalone</dt><dd><code>standalone/</code>: plain AppKit app; one <code>XNMockEngine</code> per Space feeding its own <code>XNSpaceStore</code>, listed by <code>XNMockWindow</code>, plus <code>XNMockPageView</code>. Used by the <code>--uitest</code> suite.</dd>
+            <dt>Helium</dt><dd><code>chromium/</code>: <code>XNChromiumBrowserModel</code> engines over real <code>Browser</code>s, plus the hooks. Built with <code>helium_build -j 6</code> into <code>out/Default</code> or <code>out/Release</code>.</dd>
+            <dt>Gating</dt><dd><code>enable_xenon_ui = is_mac</code> (<code>xenon.gni</code>); runtime <code>kXenonUI</code>, on by default.</dd>
+          </dl>
+        </div>
+        <div class="card" style="display:grid;gap:12px">
+          <h2>Test modes</h2>
+          <dl class="kv">
+            <dt>Standalone</dt><dd><code>--uitest</code>, in-process synthesized events, windows on Testing Display, guarded by <code>screen_watchdog</code>.</dd>
+            <dt>Selftest</dt><dd><code>--xenon-selftest=&lt;phase&gt;</code> inside Helium, one throwaway profile per phase, fixtures on <code>127.0.0.1:8799</code>; about 50 phases via <code>run_selftests.sh</code>.</dd>
+            <dt>Full mode</dt><dd><code>testdata/run_fullmode.sh</code> with <code>XN_FULLMODE=1</code>: real mouse and keyboard from <code>xn_driver.swift</code>, Testing Display only, owner away. Last run: 18 of 26 pass.</dd>
+          </dl>
+        </div>
+        <div class="card" style="display:grid;gap:12px">
+          <h2>Largest files</h2>
+          <div class="tablewrap">
+            <table id="size-table"><thead><tr><th>File</th><th style="text-align:right">Lines</th></tr></thead><tbody></tbody></table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<script>
+const N = {
+  appkit:   {g:"os", x:30, y:24, w:230, h:54, t:"AppKit · AppController", s:"main menu, NSApp events",
+    what:"The macOS app object and Chromium's AppController. Owns the menu bar; Xenon adds a Spaces menu, Archive Tab, Toggle Sidebar and Recently Archived, and removes the Profiles menu.",
+    owns:["Main menu (rewritten by XNShortcutApplyToMenu)","Last-used profile (setLastProfile:)"],
+    talks:["XNHostWindow: delivers events and key equivalents","Responder chain: nil-targeted menu actions reach the window's one shell"],
+    files:["chromium/xn_chromium_window.mm:395 InstallMainMenuItems","app_controller_mac.mm (hook: no Profiles menu, native Settings)"]},
+  shortcuts:{g:"shell", x:290, y:24, w:240, h:54, t:"Shortcut & Pathfinder stores", s:"XNShortcutStore · XNPathfinderStore",
+    what:"App-wide singletons. Shortcuts rewrite menu key equivalents and decide whether Xenon or the website gets a key first. Pathfinder routes links to the right profile.",
+    owns:["Custom key bindings","Link routing rules"],
+    talks:["Local State (xenon.shortcuts, xenon.pathfinder)","The shell's interceptEvent: (shortcut priority)"],
+    files:["xn_shortcuts.mm","xn_pathfinder.mm","chromium/xn_chromium_shortcuts.mm","chromium/xn_chromium_pathfinder.mm"]},
+  settings: {g:"shell", x:560, y:24, w:250, h:54, t:"Native Settings window", s:"XNSettingsWindowController",
+    what:"Safari-style window with General, Appearance, Profiles, Links, Shortcuts, Advanced. One shared instance. General sets the sidebar and peek defaults in XNShellState (applied to every open window); Space settings go to the bound engine.",
+    owns:["Pane UI","Last pane and window position (Xenon Settings Window.plist)"],
+    talks:["XNShellState class defaults (sidebar, peek)","The shown Space's engine (model, weak)","XNSpaceRegistry, shortcut and Pathfinder stores"],
+    files:["xn_settings_window.mm","xn_settings_panes.mm","chromium/xn_chromium_window.mm:113 ShowSettingsWindowFor"]},
+  chromeset:{g:"chromium", x:840, y:24, w:330, h:54, t:"chrome://settings", s:"Appearance › Xenon card",
+    what:"Chromium's WebUI settings. The Xenon card edits the same profile prefs as the native window through settingsPrivate, so both stay in step without a custom handler.",
+    owns:["Search engines, passwords, extensions and other Chromium settings"],
+    talks:["Profile prefs and Local State via settingsPrivate (allowlisted in prefs_util.cc)"],
+    files:["resources/settings/appearance_page/appearance_xenon_page.*","extensions/api/settings_private/prefs_util.cc"]},
+  host:     {g:"shell", x:290, y:120, w:620, h:62, t:"XNWindowHost · XNHostWindow", s:"chromium/xn_window_host.mm · xn_shared_window.mm",
+    what:"One per window: the one real NSWindow, one member (Browser + engine) per Space, and the window's one shell. A switch rebinds the shell to the target Space's engine, then swaps the page views once the target has a frame.",
+    owns:["The NSWindow (frame, fullscreen)","Members keyed by Space id (Browser, XenonWindow, engine, proxy)","The shell (XNWindowHost.shell) and its XNShellState","Swap state: live slide, crossfade, page cover"],
+    talks:["The shell: bindShellToSpace: → setModel:","Proxies: SharedWindowAdopt","XNSpaceList for the shell (every Space, registry order)"],
+    files:["chromium/xn_window_host.mm","bindShellToSpace: 1087 · showSpace: 1204","slideFromSpace:toSpace:progress:side: 1670","chromium/xn_shared_window.mm:565 SharedWindowAdopt"]},
+  ctrl:     {g:"shell", x:50, y:262, w:410, h:58, t:"Shell: XNBrowserWindowController", s:"one view set per window (shared:YES)",
+    what:"The window's only Xenon view set. Bound to one Space's engine at a time; reads only that engine's store and sends it commands. A switch or swipe landing sets its model and nothing else.",
+    owns:["Chrome root and every chrome subview","One event monitor (interceptEvent:) and one responder-chain link","The window's XNShellState"],
+    talks:["Bound engine: commands out, XNSpaceStore notifications in","Host: insets, page hole, switches","XenonWindow::HandleCommand calls into it"],
+    files:["xn_browser_window_controller.mm","setModel: 704 · interceptEvent: 832","toggleSidebar: 2373"]},
+  sidebar:  {g:"shell", x:50, y:348, w:200, h:58, t:"XNSidebarView", s:"xn_sidebar_view.mm",
+    what:"Tabs, pinned tabs, folders, favorites, Space header and the two-finger swipe between Spaces. Draws the bound store; during a swipe it draws the neighbour Space from that Space's live store.",
+    owns:["Swipe gesture tracking","Tab and favorite drag state","Header toggle button → onToggleSidebar"],
+    talks:["Shell callbacks (onToggleSidebar, onSpaceSwipeProgress)","Store data via its model (tabs, favorites, spaces)"],
+    files:["xn_sidebar_view.mm","setModel: 3636","handleSpaceSwipeScrollEvent: 3950"]},
+  chrome:   {g:"shell", x:260, y:348, w:200, h:58, t:"Toolbar & overlays", s:"toolbar · find · cmd bar",
+    what:"Toolbar strip with the loading bar, downloads and extensions; find bar; command bar; permission bubble; Pathfinder popup; empty state. One set, rebound with the shell.",
+    owns:["XNToolbarBubbleView, XNLoadingBarView","XNFindBarView, XNCommandBar","XNPermissionPromptView, Pathfinder popup"],
+    talks:["Bound store (progress, downloads, extensions, permission prompt)","Chromium services: AutocompleteController, PageInfo, ToolbarActionsModel"],
+    files:["xn_toolbar_bubble_view.mm","xn_command_bar.mm","xn_find_bar_view.mm","chromium/xn_chromium_services.mm"]},
+  shellstate:{g:"shell", x:50, y:434, w:200, h:58, t:"XNShellState", s:"xn_shell_state.h",
+    what:"Per-window state that does not belong to a Space: sidebar docked, peek on/off, peeking, chrome mode, toolbar reveal, the bound Space and the swipe position. Untouched by switches and swipe landings.",
+    owns:["sidebarVisible, peekEnabled, peeking","chromeMode, toolbarRevealed","spaceID, swipeTarget / swipeProgress"],
+    talks:["Xenon Shell State file (docked / peek, saved at once)","XNShellStateDidChangeNotification → the shell"],
+    files:["xn_shell_state.h · .mm","chromium/xn_chromium_window.mm:378 (file path)"]},
+  page:     {g:"chromium", x:260, y:434, w:200, h:58, t:"Page slot", s:"bound Space's WebContents",
+    what:"The shown Space's active page in the host content view, under the shell's chrome, showing through the backdrop hole. Other Spaces' pages stay in the host, hidden and not drawing.",
+    owns:["Rendering and page input"],
+    talks:["XenonBrowserViewLayout positions it from the shell's webContentsInsets"],
+    files:["chromium/xn_browser_view_layout.mm","XNPointerShieldView (hit-test shield)"]},
+  model:    {g:"shell", x:510, y:262, w:250, h:58, t:"XNChromiumBrowserModel", s:"XNSpaceEngine: commands → events",
+    what:"The Space's engine over one Chromium Browser. Applies commands to Chromium and turns every Chromium change (including links, window.open, extensions, crashes, background loads) into an XNSpaceEvent for its store. Holds no UI and no shell state.",
+    owns:["Tab list mapping (one XNTab per WebContents)","Favorites, archive timer, pref observers","Its XNSpaceStore"],
+    talks:["Browser / TabStripModel / profile prefs","XNSpaceStore apply: (the only writer)","XNProfileState (persists tabs)","Host: showSpace:, slideFromSpace:"],
+    files:["chromium/xn_chromium_browser_model.mm","initWithBrowser: 510 · emit:tabs: 610","xn_space_engine.h (command protocol)"]},
+  store:    {g:"shell", x:780, y:262, w:180, h:58, t:"XNSpaceStore", s:"in memory, always live",
+    what:"Everything the views draw for one Space: tabs, active tab, pins, folders, favorites, archive, downloads, extensions, progress, permission prompt. Built only from its engine's events; never edited by the shell.",
+    owns:["One Space's display data"],
+    talks:["apply: XNSpaceEvent from its engine","Posts XNSpaceStore*DidChangeNotification (object = engine)"],
+    files:["xn_space_store.h · .mm"]},
+  xwin:     {g:"chromium", x:510, y:348, w:250, h:58, t:"XenonWindow", s:"BrowserWindow glue",
+    what:"Created when a Browser first lays out. Builds the engine, joins the host, and is where Chromium's commands (IDC_*) and bubble anchors land. Its find bar and permission prompt draw only while the shell shows this Space.",
+    owns:["The engine for one Browser","Content-fullscreen subscription"],
+    talks:["HandleBrowserCommand → HandleCommand → shell","AnchorScreenRect reads the shell's toolbar","ShellShowsThis() / ShellBound()"],
+    files:["chromium/xn_chromium_window.mm:437 XenonWindow()","HandleCommand 609","chromium/xn_chromium_window.h"]},
+  browser:  {g:"chromium", x:510, y:434, w:250, h:58, t:"Chromium Browser · BrowserView", s:"one per Space = one profile",
+    what:"A normal Chromium browser on the Space's profile: TabStripModel, WebContents, commands, extensions, find, permissions. Every Space's Browser is created up front and keeps running while hidden.",
+    owns:["Tabs' WebContents","Profile (cookies, history, extensions)"],
+    talks:["Hooks into Xenon (see Chromium hooks view)","Its proxy NSWindow"],
+    files:["browser_view_layout.cc hook → XenonBrowserViewLayout","browser_command_controller.cc hook"]},
+  proxy:    {g:"chromium", x:780, y:434, w:180, h:58, t:"Proxy NSWindow", s:"hidden, per Browser",
+    what:"Chromium still creates its own NSWindow per Browser. Xenon never shows it and moves its content view into the host; GetNativeWindow() still returns it.",
+    owns:["Chromium's widget and CommandDispatcher"],
+    talks:["Host: content view adopted"],
+    files:["chromium/xn_shared_window.mm"]},
+  memberB:  {g:"shell", x:980, y:262, w:185, h:230, t:"Space B, C, …", s:"same set, all live",
+    what:"Every other Space has its own Browser, proxy, XenonWindow, engine and store, but no views. Their stores stay current while hidden (audio, downloads, loads), so the shell can draw any of them at any time.",
+    owns:["Engine + store per Space"],
+    talks:["Host binds the shell to one of them on a switch","The sidebar draws a neighbour's store during a swipe"],
+    files:["chromium/xn_window_host.mm (members)"]},
+  registry: {g:"data", x:30, y:566, w:180, h:58, t:"XNSpaceRegistry", s:"Local State · xenon.spaces",
+    what:"The browser-wide list of Spaces, 1:1 with profiles: order, name, emoji, profile directory, colours, pattern, seed, glass level, pinned-collapsed. New Space = new profile; deleting a Space deletes its profile.",
+    owns:["Space ↔ profile mapping (1:1)","Space look"],
+    talks:["Host: members and XNSpaceList","Settings: Appearance and Profiles panes"],
+    files:["chromium/xn_space_registry.mm"]},
+  pstate:   {g:"data", x:220, y:566, w:180, h:58, t:"XNProfileState", s:"<profile>/Xenon State",
+    what:"Per-profile JSON (version 4) with its one Space's tabs, pins, folders, favorites and archive (max 50). The only copy of tabs; Chromium session restore is off for normal windows. Older multi-Space files are split once (SplitSharedProfileStates).",
+    owns:["Tabs, pins, folders, favorites, archive"],
+    talks:["Engine writes on change","ImportantFileWriter, debounced, flushed when the profile goes"],
+    files:["chromium/xn_profile_state.mm"]},
+  shellfile:{g:"data", x:410, y:566, w:180, h:58, t:"Xenon Shell State", s:"user data dir · JSON",
+    what:"Version 1 JSON with the docked and peek choices. Each new window starts from it. Created on first start from the old Local State keys, which are then cleared.",
+    owns:["sidebar_visible, peek_enabled"],
+    talks:["XNShellState saves at once on change"],
+    files:["xn_shell_state.mm","chromium/xn_chromium_window.mm:378"]},
+  local:    {g:"data", x:600, y:566, w:180, h:58, t:"Local State prefs", s:"browser-wide",
+    what:"Chromium's app-wide pref file. Xenon keeps appearance, startup choice, the Space registry, shortcuts and Pathfinder rules here. The old sidebar keys are read once by the migration into Xenon Shell State, then cleared.",
+    owns:["xenon.appearance_choice, xenon.startup_choice","xenon.spaces, xenon.shortcuts, xenon.pathfinder"],
+    talks:["XNSpaceRegistry, shortcut and Pathfinder stores","One-time migration → Xenon Shell State"],
+    files:["chromium/xenon_prefs.h"]},
+  pprefs:   {g:"data", x:790, y:566, w:180, h:58, t:"Profile Preferences", s:"per profile",
+    what:"Each profile's own prefs. Xenon keeps the auto-archive interval here; color scheme and the loading bar are Helium/Chromium prefs it reads.",
+    owns:["xenon.archive_after_seconds (default 12 h)","kBrowserColorScheme, helium show_progress_bar"],
+    talks:["Engine's pref registrar","chrome://settings"],
+    files:["chromium/xenon_prefs.h"]},
+  plist:    {g:"data", x:980, y:566, w:190, h:58, t:"Small files", s:"Settings plist · exports",
+    what:"Xenon Settings Window.plist (last pane, position) in the user data dir; user-initiated exports of Pathfinder rules and shortcuts as JSON. NSUserDefaults only in the standalone app.",
+    owns:["Window position, last pane"],
+    talks:["XNSettingsWindow"],
+    files:["xn_settings_window.mm"]}
+};
+
+const E = [
+  ["appkit","host","events, key equivalents","os"],
+  ["appkit","ctrl","nil-targeted menu actions","cmd", [[160,78],[160,262]]],
+  ["shortcuts","ctrl","shortcut priority","cmd", [[420,78],[420,262]]],
+  ["host","ctrl","owns the shell · bindShellToSpace:","cmd", [[330,182],[330,262]]],
+  ["host","model","one member per Space","cmd", [[635,182],[635,262]]],
+  ["host","memberB","members B, C, …","cmd", [[905,182],[905,200],[1072,200],[1072,262]]],
+  ["host","registry","Space list (XNSpaceList)","data", [[290,151],[20,151],[20,595],[30,595]]],
+  ["ctrl","sidebar","owns","cmd"],
+  ["ctrl","chrome","owns","cmd"],
+  ["ctrl","shellstate","owns","cmd", [[50,300],[42,300],[42,463],[50,463]]],
+  ["ctrl","page","page slot","cmd", [[460,300],[468,300],[468,463],[460,463]]],
+  ["ctrl","model","commands","cmd", [[460,280],[510,280]]],
+  ["model","store","XNSpaceEvent → apply:","data"],
+  ["store","ctrl","DidChange → redraw","data", [[870,262],[870,215],[440,215],[440,262]]],
+  ["memberB","sidebar","neighbour's store during a swipe","data", [[1072,492],[1072,512],[150,512],[150,406]]],
+  ["model","browser","TabStripModel, prefs","chromium", [[510,300],[502,300],[502,463],[510,463]]],
+  ["browser","xwin","hooks: commands, layout, find","chromium"],
+  ["xwin","ctrl","HandleCommand (IDC_*)","chromium", [[510,377],[485,377],[485,310],[460,310]]],
+  ["browser","proxy","own NSWindow (hidden)","chromium"],
+  ["browser","page","WebContents view","chromium", [[510,480],[460,480]]],
+  ["shellstate","shellfile","docked / peek, saved at once","data", [[240,492],[240,530],[500,530],[500,566]]],
+  ["local","shellfile","one-time migration","data"],
+  ["model","pstate","tabs, pins, favorites","data", [[760,312],[775,312],[775,540],[310,540],[310,566]]],
+  ["model","pprefs","archive, color scheme","data", [[760,316],[775,316],[775,540],[880,540],[880,566]]],
+  ["settings","shellstate","sidebar / peek defaults","cmd", [[600,78],[600,100],[270,100],[270,200],[28,200],[28,463],[50,463]]],
+  ["settings","model","bound to the shown engine","cmd", [[685,78],[685,262]]],
+  ["chromeset","local","settingsPrivate","chromium", [[1170,51],[1185,51],[1185,552],[690,552],[690,566]]],
+  ["chromeset","pprefs","settingsPrivate","chromium", [[1170,64],[1180,64],[1180,548],[930,548],[930,566]]]
+];
+
+function center(n){ return [n.x+n.w/2, n.y+n.h/2] }
+function edgePoint(n, toward){
+  const [cx,cy]=center(n), [tx,ty]=toward, dx=tx-cx, dy=ty-cy;
+  if (!dx && !dy) return [cx,cy];
+  const sx = dx ? (n.w/2)/Math.abs(dx) : Infinity, sy = dy ? (n.h/2)/Math.abs(dy) : Infinity, s=Math.min(sx,sy);
+  return [cx+dx*s, cy+dy*s];
+}
+function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;") }
+
+function buildDiagram(el, prefix, onPick){
+  const ns="http://www.w3.org/2000/svg";
+  let svg=`<svg viewBox="0 0 1200 650" role="img" aria-label="Xenon component map"><defs>
+    <marker id="${prefix}ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0,0 L10,5 L0,10 z"/></marker></defs>`;
+  svg+=`<rect class="frame" x="36" y="232" width="440" height="294" rx="12"/><text class="frame-label" x="50" y="252">SHELL · ONE PER WINDOW</text>`;
+  svg+=`<rect class="frame" x="496" y="232" width="684" height="294" rx="12"/><text class="frame-label" x="510" y="252">SPACE A · ONE PER SPACE = ONE PROFILE (shell bound here)</text>`;
+  svg+=`<rect class="frame" x="20" y="548" width="1160" height="90" rx="12"/><text class="frame-label" x="34" y="562" dy="-2">ON DISK</text>`;
+  E.forEach((e,i)=>{
+    const a=N[e[0]], b=N[e[1]];
+    let pts;
+    if (e[4]) { const via=e[4]; pts=[via[0], ...via.slice(1,-1), via[via.length-1]]; }
+    else { const p1=edgePoint(a,center(b)), p2=edgePoint(b,center(a)); pts=[p1,p2]; }
+    const d="M"+pts.map(p=>p[0]+","+p[1]).join(" L");
+    const mid=pts[Math.floor((pts.length-1)/2)], mid2=pts[Math.floor((pts.length-1)/2)+1]||mid;
+    const lx=(mid[0]+mid2[0])/2, ly=(mid[1]+mid2[1])/2;
+    svg+=`<g class="edge ${e[3]}" data-i="${i}" data-a="${e[0]}" data-b="${e[1]}"><path d="${d}" marker-end="url(#${prefix}ar)"/><text x="${lx+4}" y="${ly-4}">${esc(e[2])}</text></g>`;
+  });
+  for (const [id,n] of Object.entries(N)) {
+    svg+=`<g class="node ${n.g}" data-id="${id}" tabindex="0" role="button" aria-label="${esc(n.t)}"><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="8"/>`+
+      `<text class="t1" x="${n.x+12}" y="${n.y+24}">${esc(n.t)}</text><text class="t2" x="${n.x+12}" y="${n.y+42}">${esc(n.s)}</text></g>`;
+  }
+  svg+="</svg>";
+  el.innerHTML=svg;
+  el.querySelectorAll(".node").forEach(g=>{
+    const pick=()=>onPick && onPick(g.dataset.id);
+    g.addEventListener("click",pick);
+    g.addEventListener("keydown",ev=>{ if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();pick()} });
+  });
+  // keep edge labels readable: hide labels of long routed edges until highlighted
+  return el.querySelector("svg");
+}
+
+function showDetail(id){
+  const n=N[id], el=document.getElementById("map-detail");
+  const kind={shell:"Xenon UI",chromium:"Chromium / Helium",data:"Persisted data",os:"macOS / AppKit"}[n.g];
+  el.innerHTML=`<div class="kind">${kind}</div><h3>${esc(n.t)}</h3><p style="font-size:13px">${esc(n.what)}</p>
+    <section><h3>Owns</h3><ul>${n.owns.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></section>
+    <section><h3>Talks to</h3><ul>${n.talks.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></section>
+    <section><h3>Source</h3><div>${n.files.map(x=>`<span class="chip">${esc(x)}</span>`).join("")}</div></section>`;
+  const svg=document.querySelector("#map-diagram svg");
+  svg.querySelectorAll(".node").forEach(g=>g.classList.toggle("sel",g.dataset.id===id));
+  svg.querySelectorAll(".edge").forEach(g=>{
+    const on=g.dataset.a===id||g.dataset.b===id;
+    g.classList.toggle("on",on); g.classList.toggle("off",!on);
+  });
+}
+
+buildDiagram(document.getElementById("map-diagram"),"m",showDetail);
+showDetail("host");
+
+/* ---------- Flows ---------- */
+const FLOWS = [
+  { id:"swipe", t:"Two-finger swipe to the next Space",
+    sum:"The shell's sidebar runs the gesture over two live stores; on landing the host rebinds the one shell to the target's engine.",
+    steps:[
+      ["Scroll reaches the shell's one event monitor; over the sidebar it becomes a Space swipe.", ["host","ctrl","sidebar"], "interceptEvent: (BWC:832) → XNSidebarView handleSpaceSwipeScrollEvent: (3950)"],
+      ["The sidebar draws the neighbour from its live store; the background blends; XNShellState records the swipe position.", ["sidebar","memberB","ctrl","shellstate"], "blendSpaceFrom:to:progress: (BWC:1410) · XNShellState setSwipeTarget:progress:"],
+      ["The engine passes the progress to the host, which wakes the target page and blends the two pages live.", ["model","host","page"], "spaceSlideFromIndex:toIndex:progress: (CBM:2412) → slideFromSpace:toSpace:progress:side: (WH:1670) → applyLiveSlide"],
+      ["When the sidebar lands, the engine selects the Space and the host shows it.", ["sidebar","model","host"], "selectSpaceAtIndex: (CBM:2424) → showSpace: (WH:1204)"],
+      ["The host rebinds the shell to the target's engine: sidebar, top bar and overlays now read its store. XNShellState keeps its docked / peek values.", ["host","ctrl","memberB","shellstate"], "bindShellToSpace: (WH:1087) → shell setModel: (BWC:704)"],
+      ["The target's page goes into the page slot once it has a frame; until then the hole stays covered.", ["host","page"], "revealSpace:animated: (WH:1485) · coverPageUntilReady:force: (WH:1786)"]
+    ],
+    note:"There is one view set and one XNShellState per window, so a swipe cannot land on a different sidebar state: nothing is copied or replayed."},
+  { id:"hide", t:"Hide the sidebar with the header button",
+    sum:"One owner: the shell changes its XNShellState, which saves itself. No other Space is involved.",
+    steps:[
+      ["The header toggle in the sidebar calls back into the shell.", ["sidebar","ctrl"], "toggleClicked: → onToggleSidebar → toggleSidebar: (BWC:2373)"],
+      ["The shell animates the sidebar and updates the window's shell state.", ["ctrl","shellstate"], "XNShellState setSidebarVisible:peeking:"],
+      ["The docked / peek choices are written at once to the shell state file.", ["shellstate","shellfile"], "<user data dir>/Xenon Shell State (version 1)"],
+      ["A later switch or swipe only rebinds the store; the sidebar stays hidden.", ["host","ctrl","shellstate"], "bindShellToSpace: leaves XNShellState as it is"]
+    ],
+    note:"Settings > General sets the defaults and applies them to every open window. Local State's old xenon.browser_sidebar_* keys are only read by the one-time migration."},
+  { id:"key", t:"Press ⌘T for a new tab",
+    sum:"Keys enter the host window and become a browser command on the shown Space; the result comes back as an engine event.",
+    steps:[
+      ["The host window receives the key; the shell's event monitor gets first look (Pathfinder keys, shortcuts with Xenon priority).", ["appkit","host","ctrl","shortcuts"], "XNHostWindow sendEvent: · interceptEvent: · XNShortcutPerformKeyEvent"],
+      ["Otherwise the menu key equivalent fires IDC_NEW_TAB on the shown Space's Browser.", ["appkit","browser"], "XNShortcutApplyToMenu set the equivalents"],
+      ["Chromium's command controller hands the command to Xenon, which routes it to the shell.", ["browser","xwin","ctrl"], "xenon::HandleBrowserCommand → XenonWindow::HandleCommand (CW:609)"],
+      ["The shell sends the command to its bound engine, which drives Chromium's tab strip.", ["ctrl","model","browser"], "addNewTabWithURL: → TabStripModel"],
+      ["Chromium reports the new tab; the engine emits an event, the store applies it and the sidebar redraws.", ["model","store","ctrl","sidebar"], "emit:tabs: (CBM:610) → XNSpaceStore apply: → XNSpaceStoreTabsDidChangeNotification"],
+      ["The engine saves the tab list.", ["model","pstate"], "XNProfileState, debounced"]
+    ]},
+  { id:"attach", t:"A Space's browser comes up",
+    sum:"Chromium creates a normal Browser; Xenon grafts its page into the host window and adds an engine and store for the Space.",
+    steps:[
+      ["Chromium builds the BrowserView; the layout hook swaps in Xenon's contents-only layout.", ["browser"], "browser_view_layout.cc → xenon::MaybeCreateBrowserViewLayout"],
+      ["On first layout Xenon finds or creates the host window for this Browser.", ["browser","host"], "AttachXenonWindow (xn_browser_view_layout.mm:145)"],
+      ["The Browser's own NSWindow becomes a hidden proxy; its content view moves into the host.", ["proxy","host","page"], "SharedWindowAdopt (SW:565)"],
+      ["XenonWindow creates the engine over the Browser, with its store.", ["xwin","model","store","browser"], "XenonWindow() (CW:437) → initWithBrowser: (CBM:510)"],
+      ["The host registers the member. The window's first Space also creates the shell and its XNShellState, bound to this engine.", ["host","ctrl","shellstate","memberB"], "bindShellToSpace: (WH:1087)"],
+      ["The engine loads its profile's one Space and emits it into the store.", ["model","pstate","store"], "XNProfileState → XNSpaceEventRefresh"]
+    ]},
+  { id:"settings", t:"Change a Xenon setting",
+    sum:"Window-level settings go to XNShellState; Space and profile settings go through prefs and come back as engine events.",
+    steps:[
+      ["Settings > General: sidebar or peek. XNShellState saves the default and applies it to every open window.", ["settings","shellstate","shellfile","ctrl"], "XNShellState defaultSidebarVisible / defaultPeekEnabled"],
+      ["The Xenon card in chrome://settings writes profile prefs through settingsPrivate.", ["chromeset","pprefs"], "appearance_xenon_page.ts · prefs_util.cc allowlist"],
+      ["The engine's pref registrar sees the change and emits an event; the store and views update.", ["pprefs","model","store","ctrl"], "emit:tabs: → XNSpaceStoreDidChangeNotification"],
+      ["The native window's Space panes edit the shown Space's engine.", ["settings","model"], "XNSettingsWindowController model (weak)"]
+    ]}
+];
+
+const flowSvg = buildDiagram(document.getElementById("flow-diagram"),"f",null);
+const pick=document.getElementById("flow-pick");
+FLOWS.forEach(f=>{ const o=document.createElement("option"); o.value=f.id; o.textContent=f.t; pick.appendChild(o) });
+let flow=FLOWS[0], step=0;
+function renderFlow(){
+  document.getElementById("flow-title").textContent=flow.t;
+  document.getElementById("flow-sum").textContent=flow.sum;
+  const ol=document.getElementById("flow-steps"); ol.innerHTML="";
+  flow.steps.forEach((s,i)=>{
+    const li=document.createElement("li"); if(i===step) li.className="cur";
+    li.innerHTML=`<div><div>${esc(s[0])}</div><div class="ref">${esc(s[2])}</div></div>`;
+    li.addEventListener("click",()=>{ step=i; renderFlow() });
+    ol.appendChild(li);
+  });
+  document.getElementById("flow-note").innerHTML = flow.note ? `<div class="note">${esc(flow.note)}</div>` : "";
+  document.getElementById("flow-pos").textContent=`step ${step+1} of ${flow.steps.length}`;
+  document.getElementById("flow-prev").disabled=step===0;
+  document.getElementById("flow-next").disabled=step===flow.steps.length-1;
+  const active=new Set(flow.steps[step][1]);
+  flowSvg.querySelectorAll(".node").forEach(g=>{
+    g.classList.toggle("hl",active.has(g.dataset.id));
+    g.classList.toggle("dim",!active.has(g.dataset.id));
+  });
+  flowSvg.querySelectorAll(".edge").forEach(g=>{
+    const on=active.has(g.dataset.a)&&active.has(g.dataset.b);
+    g.classList.toggle("on",on); g.classList.toggle("off",!on);
+  });
+}
+pick.addEventListener("change",()=>{ flow=FLOWS.find(f=>f.id===pick.value); step=0; renderFlow() });
+document.getElementById("flow-prev").addEventListener("click",()=>{ if(step>0){step--;renderFlow()} });
+document.getElementById("flow-next").addEventListener("click",()=>{ if(step<flow.steps.length-1){step++;renderFlow()} });
+renderFlow();
+
+/* ---------- Layers ---------- */
+const HOST_STACK = [
+  ["os","XNHostContentView","host window content view","The host's content view. Its hit test stays inside its own subtree.","chromium/xn_window_host.mm"],
+  ["chromium","Hidden Spaces' page views","adopted, hidden, not drawing","Every Space's Chromium content view is adopted into the host. Hidden ones stay there without drawing until a switch wakes them.","SharedWindowAdopt (xn_shared_window.mm:565)"],
+  ["chromium","Page slot","shown Space's page","The bound Space's page (RenderWidgetHostViewCocoa), below the shell's chrome.","showSpace: (WH:1204)"],
+  ["shell","Shell chrome root","one per window, above every page","The window's one Xenon view set. It stays on top; a switch only rebinds it to another store.","bindShellToSpace: (WH:1087)"],
+  ["shell","Live page blend","during a slide only","The incoming page fades in over the outgoing one under the page hole, following the sidebar's progress.","applyLiveSlide (WH:1737)"],
+  ["shell","Page cover","until the new page has drawn","Closes the page hole until the shown page has a frame, giving up after 4 s.","coverPageUntilReady:force: (WH:1786) · kCoverCapSeconds"]
+];
+const ROOT_STACK = [
+  ["chromium","Page slot","under the root","The bound Space's page in the host content view; the shell's root sits above it.","chromium/xn_window_host.mm"],
+  ["shell","_backdropBase","window base, draggable","Opaque base of the window chrome; drags move the window.","xn_browser_window_controller.mm"],
+  ["shell","_spaceBackground + tint + wash","Space colour, gradient or mesh, seeded pattern","The bound Space's look from the registry; blends towards the neighbour during a swipe.","blendSpaceFrom:to:progress: (BWC:1410)"],
+  ["shell","_backdropHole","mask with a hole the size of the page","Mask whose hole equals the page frame (bottom corners rounded); closed while the empty state shows or the page has no frame.","xn_browser_window_controller.mm"],
+  ["shell","_web placeholder","positions the page · empty state","Sets where the page goes; holds the empty state when the Space has no page.","xn_browser_window_controller.mm"],
+  ["shell","Toolbar + _loadingBar","toolbar strip","XNToolbarBubbleView with the loading bar, downloads and extensions.","xn_toolbar_bubble_view.mm"],
+  ["shell","_sidebarShadow, sidebar","sidebar above the toolbar","XNSidebarView and its shadow. Glass is NSGlassEffectView on macOS 26, NSVisualEffectView before.","xn_sidebar_view.mm · xn_views.mm"],
+  ["shell","Hot zones","left peek, top fullscreen reveal","_hotZone and _topHotZone, driven by XNShellState (peekEnabled, chromeMode).","xn_browser_window_controller.mm"],
+  ["shell","On-demand overlays","command bar, find bar, permission, Pathfinder","Added when needed above the sidebar, drawing the bound store.","xn_command_bar.mm · xn_find_bar_view.mm"],
+  ["chromium","XNPointerShieldView","topmost in the content view","Makes the page's hit test say 'not the page' over the sidebar, popup and empty state, so the page doesn't steal those clicks.","xn_browser_window_controller.mm"]
+];
+function buildStack(id, items){
+  const el=document.getElementById(id);
+  items.forEach((it,i)=>{
+    const d=document.createElement("button"); d.type="button"; d.className="plate "+it[0];
+    d.innerHTML=`<b>${esc(it[1])}</b><span>${esc(it[2])}</span>`;
+    d.addEventListener("click",()=>{
+      document.querySelectorAll(".plate").forEach(p=>p.classList.remove("sel")); d.classList.add("sel");
+      document.getElementById("layer-detail").innerHTML=`<div class="kind">${id==="stack-host"?"Host window":"Shell chrome root"} · layer ${i+1} of ${items.length} from the back</div><h3>${esc(it[1])}</h3><p style="font-size:13px">${esc(it[3])}</p><section><h3>Source</h3><div><span class="chip">${esc(it[4])}</span></div></section>`;
+    });
+    el.appendChild(d);
+  });
+}
+buildStack("stack-host",HOST_STACK); buildStack("stack-root",ROOT_STACK);
+document.querySelector("#stack-root .plate:nth-child(4)").click();
+
+/* ---------- Data ---------- */
+const DATA = [
+  ["Xenon State","<profile>/Xenon State · JSON v4","XNProfileState","One Space's tabs, pins, folders, favorites, archive (max 50)","ImportantFileWriter, debounced; flushed when the profile goes"],
+  ["Xenon Shell State","user data dir · JSON v1","XNShellState","Sidebar docked, peek enabled (defaults for new windows)","At once on change"],
+  ["xenon.spaces","Local State · JSON string","XNSpaceRegistry","Space order, name, emoji, profile dir (1:1), colours, pattern, seed, glass","On change, with CommitPendingWrite"],
+  ["xenon.appearance_choice / startup_choice","Local State · int","XenonWindow, engine","Colour scheme (system/light/dark), on startup","Pref service"],
+  ["xenon.shortcuts","Local State · JSON string","XNShortcutStore","Customised key bindings and priority","On change"],
+  ["xenon.pathfinder","Local State · JSON string","XNPathfinderStore","Link routing rules and settings","On change"],
+  ["xenon.archive_after_seconds","Profile Preferences · int","engine, profiles pane","Auto-archive interval, default 12 h, 0 = never","Pref service"],
+  ["xenon.browser_sidebar_visible / _peek (legacy)","Local State · bool","migration only","Old sidebar values","Read once into Xenon Shell State, then cleared"],
+  ["Xenon Settings Window.plist","user data dir · plist","XNSettingsWindow","Last pane, window position","On move or pane change"],
+  ["Exports","Pathfinder Rules.json · Xenon Shortcuts.json","settings panes","User-initiated exports","Save panel"]
+];
+document.querySelector("#data-table tbody").innerHTML = DATA.map(r=>`<tr><td><code class="wrapcode">${esc(r[0])}</code></td><td>${esc(r[1])}</td><td><code class="wrapcode">${esc(r[2])}</code></td><td>${esc(r[3])}</td><td>${esc(r[4])}</td></tr>`).join("");
+
+/* ---------- Hooks ---------- */
+const HOOKS = [
+  ["Commands","ui/browser_command_controller.cc","Runs Xenon's handler before normal dispatch; turns off guest/add/manage-profile commands and the avatar menu","xenon::HandleBrowserCommand · SuppressesProfilePicker"],
+  ["Layout","views/frame/layout/browser_view_layout.cc","Swaps in a contents-only layout; Xenon draws all chrome","xenon::MaybeCreateBrowserViewLayout → XenonBrowserViewLayout"],
+  ["Layout","views/frame/multi_contents_view.cc","Turns off Helium's rounded contents frame","xenon::OwnsContentsFrame"],
+  ["Sessions","sessions/session_service.cc","Does not restore normal windows; Xenon State restores tabs","xenon::OwnsNormalWindowSessions"],
+  ["Bubbles","views/bubble_anchor_util_views.cc","Anchors page-info, permission and similar bubbles to Xenon's lock / strip","xenon::BubbleAnchorView"],
+  ["Bubbles","views/extensions/extensions_toolbar_desktop.cc","Anchors extension popups to Xenon's toolbar","xenon::ExtensionPopupAnchorView"],
+  ["Bubbles","views/location_bar/zoom_bubble_manager_views.cc","Zoom bubble anchor","xenon::BubbleAnchorView(kLocation)"],
+  ["Find","views/frame/browser_view.cc","Native find capsule instead of Chromium's find bar","xenon::MaybeCreateFindBar"],
+  ["Permissions","views/permissions/permission_prompt_factory.cc","Xenon's permission prompt","xenon::MaybeCreatePermissionPrompt"],
+  ["Settings","app/settings_strings.grdp · settings_localized_strings_provider.cc","Strings for the Xenon card","IDS_SETTINGS_XENON*"],
+  ["Settings","extensions/api/settings_private/prefs_util.cc","Allowlists Xenon prefs for chrome://settings","xenon.archive_after_seconds, color scheme"],
+  ["Settings","resources/settings/appearance_page/*","Adds the Xenon card; hides the glass row and tab-groups toggle","appearance_xenon_page.*"],
+  ["Prefs","ui/browser_ui_prefs.cc","Registers Xenon's Local State and profile prefs; Helium onboarding defaults","xprefs::RegisterLocalStatePrefs, RegisterProfilePrefs"],
+  ["App","app_controller_mac.mm","Removes the Profiles menu; Settings opens the native window","xenon::ShowNativeSettings"],
+  ["Profiles","ui/profiles/profile_picker.cc · profile_picker_view.cc","Startup always opens a browser window; the picker never opens","SuppressesProfilePicker"],
+  ["Windows","browser_window/internal/browser_collection.cc","Finds the Browser for the shared host window","xenon::BrowserForSharedWindow"],
+  ["Windows","ui/views/cocoa/native_widget_mac_ns_window_host.* · native_widget_mac.mm","Resolver for views whose window has no widget (the host)","SetNativeViewResolver → ResolveNativeView (WH:409)"],
+  ["Branding","xenon-branding.patch (12 files)","Name, strings, crash reporter branding","—"]
+];
+const htb=document.querySelector("#hook-table tbody");
+function renderHooks(q){
+  q=(q||"").toLowerCase();
+  const rows=HOOKS.filter(h=>!q||h.join(" ").toLowerCase().includes(q));
+  htb.innerHTML = rows.length ? rows.map(h=>`<tr><td><span class="pill chromium">${esc(h[0])}</span></td><td><code class="wrapcode">${esc(h[1])}</code></td><td>${esc(h[2])}</td><td><code class="wrapcode">${esc(h[3])}</code></td></tr>`).join("")
+    : `<tr><td colspan="4" style="color:var(--muted)">No hook matches “${esc(q)}”.</td></tr>`;
+}
+document.getElementById("hook-q").addEventListener("input",e=>renderHooks(e.target.value));
+renderHooks("");
+
+/* ---------- State ownership ---------- */
+const STATE = [
+  ["Sidebar docked, peek on/off","XNShellState (per window)","toggle, ⌃⌘S, menu; Settings > General for every window","shell","Xenon Shell State"],
+  ["Peeking now, chrome mode, toolbar reveal","XNShellState","the shell (hot zones, fullscreen)","shell","not saved"],
+  ["Bound Space, swipe position","XNShellState","host bindShellToSpace:, sidebar swipe","shell","not saved"],
+  ["Sidebar, toolbar, find bar, command bar views","the shell (one set per window)","rebound to a store; never copied","shell","—"],
+  ["Tabs, pins, folders, favorites, archive","XNSpaceStore (one per Space)","engine events only","data","<profile>/Xenon State"],
+  ["Downloads, extensions, progress, permission prompt","XNSpaceStore","engine events only","data","not saved"],
+  ["Space list, colours, order","XNSpaceRegistry (app-wide)","Space commands; 1:1 with profiles","data","Local State xenon.spaces"],
+  ["Shortcuts, Pathfinder rules","app-wide stores","Settings panes","data","Local State"]
+];
+document.querySelector("#state-table tbody").innerHTML = STATE.map(r=>`<tr><td>${esc(r[0])}</td><td><span class="pill ${r[3]}">${r[3]==="shell"?"window":"Space"}</span> ${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[4])}</td></tr>`).join("");
+
+/* ---------- Build ---------- */
+const SERIES = [["ungoogled-chromium",76,"var(--tint-os)"],["helium",276,"var(--tint-chromium)"],["other forks",16,"var(--line)"],["xenon",3,"var(--accent)"]];
+const total=SERIES.reduce((a,s)=>a+s[1],0);
+document.getElementById("series-bar").innerHTML = SERIES.map(s=>`<div style="flex:${s[1]} 1 0;background:${s[2]};${s[0]==='xenon'?'color:var(--panel);min-width:28px':''}" title="${s[0]}: ${s[1]}">${s[1]>20?esc(s[0])+' '+s[1]:s[1]}</div>`).join("");
+document.getElementById("series-kv").innerHTML = `
+  <dt>other forks</dt><dd>inox 6, iridium 3, bromite 3, debian 1, brave 4, upstream-fixes 1, rebel 1 (interleaved)</dd>
+  <dt>xenon</dt><dd><code>xenon-ui.patch</code> (all new files under <code>xenon/</code>) → <code>xenon-chromium-hooks.patch</code> → <code>xenon-branding.patch</code></dd>
+  <dt>total</dt><dd>${total} patches</dd>`;
+const SIZES=[["chromium/xn_selftest.mm",11987],["xn_sidebar_view.mm",5741],["xn_browser_window_controller.mm",3392],["chromium/xn_chromium_browser_model.mm",3292],["chromium/xn_window_host.mm",2056],["xn_toolbar_bubble_view.mm",1758],["xn_views.mm",1628],["xn_shortcuts.mm",1429],["xn_space_pattern.mm",1413],["xn_dialogs.mm",1302]];
+document.querySelector("#size-table tbody").innerHTML = SIZES.map(s=>`<tr><td><code class="wrapcode">${esc(s[0])}</code></td><td style="text-align:right;font-variant-numeric:tabular-nums">${s[1].toLocaleString()}</td></tr>`).join("") +
+  `<tr><td style="color:var(--muted)">All of xenon/ except standalone/</td><td style="text-align:right;font-variant-numeric:tabular-nums">≈ 56,300</td></tr>`;
+
+/* ---------- Routing ---------- */
+const VIEWS=["map","flows","layers","data","chromium","state","build"];
+function route(){
+  const v=VIEWS.includes(location.hash.slice(1))?location.hash.slice(1):"map";
+  VIEWS.forEach(x=>{ document.getElementById("v-"+x).hidden = x!==v });
+  document.querySelectorAll("nav.tabs a").forEach(a=>{ if(a.getAttribute("href")==="#"+v) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current") });
+}
+window.addEventListener("hashchange",route); route();
+</script>

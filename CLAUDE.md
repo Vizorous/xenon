@@ -27,3 +27,10 @@ Design: `docs/xenon-test-suite.md`.
   - Then set `XN_FULLMODE=1`; without it the runner and the driver refuse real input. `testdata/run_fullmode.sh --dry-run` (no input, no launch) is always allowed.
   - Still Testing Display only: windows on it, every input point inside it (the driver refuses any other point and any event while another app is frontmost). Throwaway user-data-dirs, `--use-mock-keychain`, local fixture server only, no real accounts, no other app driven or quit, no files touched outside the project and the throwaway folders.
   - Report: `docs/xenon-verify/fullmode-<date>.md`. If the owner comes back mid-run, stop it (Ctrl+C or kill the runner; the trap and watchdog kill the test browser and restore appearance).
+
+## Builds (M5 Pro, 15 cores, 24 GB)
+
+- Use `-j 6`, e.g. `helium_build -j 6 -k 0`, under `renice -n 10`. This replaces the old `-j 3` from the previous Mac.
+- Only one heavy process (compile or test suite) at a time. No parallel agents building or testing.
+- Before a build, check `memory_pressure` and `sysctl vm.swapusage`. If free memory is under about 20% or swap is nearly full, use `-j 4`. If the Mac slows down or the owner is working, drop lower.
+- Never go above `-j 8`: the Mac crashed from overload on 2026-11-28.

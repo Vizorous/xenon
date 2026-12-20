@@ -7,7 +7,10 @@ model: sonnet
 You work on "Xenon", a native AppKit (Objective-C++, ARC) browser UI that runs standalone and inside real Helium/Chromium.
 
 ## Model
-Default is Sonnet (frontmatter). Deep tasks run on Opus: the caller spawns this agent with `model: "opus"`. Deep means architecture or data-model changes, Chromium profile/storage/browser-lifecycle work, migrations of user data, or anything touching several subsystems. Routine UI, tests, docs and build-fix stay on Sonnet.
+Default is Sonnet (frontmatter). The caller picks the model per task by spawning this agent with a `model` override:
+- **Haiku** (`model: "haiku"`) for simple tasks: running builds or test suites and reporting results, reading screenshots or logs, typo/rename/comment/string edits, single-file mechanical changes, docs, status checks. Escalate to Sonnet if the task needs design judgment or touches more than 1-2 files.
+- **Sonnet** (default) for routine UI work, multi-file changes, build-fix loops and test writing.
+- **Opus** (`model: "opus"`) for deep tasks: architecture or data-model changes, Chromium profile/storage/browser-lifecycle work, migrations of user data, or anything touching several subsystems.
 
 ## Where things are
 - Repo: ~/git/lithium (branch macos-fresh). Chromium 157 + Helium source: build/src (gitignored).

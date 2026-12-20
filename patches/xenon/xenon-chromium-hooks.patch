@@ -1256,3 +1256,19 @@
      // Appends the X-Geo header to the navigation request if needed.
      if (auto throttle =
              GeolocationNavigationThrottle::MaybeCreateThrottleFor(registry)) {
+--- a/chrome/browser/resources/settings/page_visibility.ts
++++ b/chrome/browser/resources/settings/page_visibility.ts
+@@ -44,7 +44,12 @@
+ 
+ function createPageVisibility(): PageVisibility|undefined {
+   if (!loadTimeData.getBoolean('isGuest')) {
+-    return undefined;
++    // Xenon: Spaces own name, icon and colour, so Chromium's profile pages
++    // (People, Manage profile) and On startup are not offered, in the menu or
++    // by route.
++    return loadTimeData.getBoolean('xenonUi') ?
++        {people: false, onStartup: false} :
++        undefined;
+   }
+ 
+   // <if expr="not is_chromeos">

@@ -47,6 +47,8 @@ Present today (dispatch in `chromium/xn_selftest.mm`, `RunScenario`; run list in
 `spaces-migrate`/`spaces-migrate-2`, `shared`, `shared-close`, `shared-fs`, `shared-frames`,
 `shared-pointer`, `shared-slide`.
 
+Opt-in phase `helium-ui` (`run_selftests.sh helium-ui`): walks every Space's BrowserView (two levels, 1 Space, 2 Spaces, after a new tab) and prints `XENON-HELIUMUI <class> visible= drawn= bounds= layer=` per view plus the widget compositor visibility. FAILs when stock Helium chrome (tab strip, toolbar, bookmark bar, side panel, ...) is drawn with non-empty bounds inside the window. Allowed to draw: the contents view, the infobar container (Xenon's layout places it under the page on purpose) and the window scrim (modal dimming).
+
 Standalone tests present (selection): `TestTabDrag*`, `TestPinAnimation`, `TestPinnedHeader`,
 `TestFavorites*`, `TestArchive`, `TestSpaceSwipe*`, `TestSpacesMenu`, `TestDeleteSpace`,
 `TestProfiles*`, `TestPathfinder*`, `TestLinksPane`, `TestShortcuts*`, `TestSettings*`,
