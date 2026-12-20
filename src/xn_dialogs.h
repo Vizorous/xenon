@@ -91,10 +91,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)installInAlert:(NSAlert*)alert;
 @end
 
-// OKLCH colour wheel: angle = hue, radius = chroma (centre grey, rim 0.33),
-// drawn at the active point's lightness with out-of-gamut chroma clamped to
-// sRGB. A lightness slider sits below the wheel. Up to 3 draggable knobs, one
-// active; colours are emitted as sRGB NSColors.
+// OKHSV colour wheel (Bjorn Ottosson's perceptual HSV): angle = OKHSV hue,
+// radius = saturation, drawn at the active point's value; a value slider sits
+// below it (black to the colour at V = 1). Up to 3 draggable knobs, one
+// active, all sharing one value; colours are emitted as sRGB NSColors. (OKLab
+// blending is used only for gradients.)
 typedef NS_ENUM(NSInteger, XNColorScheme) {
   XNColorSchemeMonochromatic = 0,       // 1 colour
   XNColorSchemeComplementary,           // primary, +180
@@ -108,33 +109,34 @@ typedef NS_ENUM(NSInteger, XNColorScheme) {
 // Hue offsets (radians) from the primary for |scheme|; |spread| in degrees is
 // used by Split-Complementary and Analogous.
 // Presets: dictionaries with name, scheme (XNColorScheme), hue (degrees),
-// chroma, lightness and spread (degrees). Gradients use a 2-3 point scheme;
-// colours are Monochromatic. Every point of a preset shares its lightness.
+// saturation, value and spread (degrees); hue offsets are OKHSV hue
+// degrees. Gradients use a 2-3 point scheme; colours are Monochromatic. Every
+// point of a preset shares its value.
 + (NSArray<NSDictionary*>*)gradientPresets;  // 10
 + (NSArray<NSDictionary*>*)colorPresets;     // 40
 // The row shown: 10 vivid colours, the 10 gradients, the other 30 colours.
 + (NSArray<NSDictionary*>*)orderedPresets;     // 50
 + (NSArray<NSColor*>*)colorsForPreset:(NSDictionary*)preset;
-// Applies scheme, primary and lightness; the knobs glide and onChange fires.
+// Applies scheme, primary and value; the knobs glide and onChange fires.
 - (void)applyPreset:(NSDictionary*)preset;
 + (NSArray<NSNumber*>*)hueOffsetsForScheme:(XNColorScheme)scheme spread:(CGFloat)spread;
 // Point 0 is the primary. Setting a scheme rebuilds the other points from the
-// primary's hue/chroma and the shared lightness, and notifies. |points| set
+// primary's hue/saturation and the shared value, and notifies. |points| set
 // from outside derive the scheme (Custom when none fits).
 @property(nonatomic) XNColorScheme scheme;
 @property(nonatomic, readonly) CGFloat schemeSpread;  // Degrees.
 // Preferred view height (wheel + slider) for any width of ~268.
 + (CGFloat)preferredHeight;
-// Colour at a point of the unit wheel (-1...1 each axis, +y up) at |lightness|.
-+ (NSColor*)colorForLightness:(CGFloat)lightness unitPoint:(NSPoint)p;
-// Unit-wheel point (hue, chroma) of a colour; lightness is not part of it.
+// Colour at a point of the unit wheel (-1...1 each axis, +y up) at |value|.
++ (NSColor*)colorForValue:(CGFloat)value unitPoint:(NSPoint)p;
+// Unit-wheel point (hue, saturation) of a colour; value is not part of it.
 + (NSPoint)unitPointForColor:(NSColor*)color;
-// OKLab/OKLCH helpers (hue in radians). The colour is gamut-clamped sRGB.
-+ (NSColor*)colorWithOKLCHLightness:(CGFloat)L chroma:(CGFloat)C hue:(CGFloat)h;
-+ (void)getOKLCHForColor:(NSColor*)color
-               lightness:(CGFloat*)L
-                  chroma:(CGFloat*)C
-                     hue:(CGFloat*)h;
+// OKHSV helpers (hue in degrees, 0...360); colours are sRGB.
++ (NSColor*)colorWithOKHSVValue:(CGFloat)V saturation:(CGFloat)S hue:(CGFloat)hueDegrees;
++ (void)getOKHSVForColor:(NSColor*)color
+                   value:(CGFloat*)V
+              saturation:(CGFloat*)S
+                     hue:(CGFloat*)hueDegrees;
 @property(nonatomic, copy) NSArray<NSColor*>* points;  // 1...3
 @property(nonatomic) NSInteger activeIndex;
 // Called on every change from the user (drag or programmatic hook).
@@ -143,10 +145,10 @@ typedef NS_ENUM(NSInteger, XNColorScheme) {
 - (void)moveActivePuckToUnitPoint:(NSPoint)p;
 // Colour of the cached bitmap at |p| on the unit disc, for tests.
 - (NSColor*)renderedColorAtUnitPoint:(NSPoint)p;
-// Lightness (0...1) of the active point; setting it notifies.
-@property(nonatomic, readonly) CGFloat activeLightness;
-- (void)setActiveLightness:(CGFloat)lightness;
-@property(nonatomic, readonly) NSView* lightnessSlider;
+// Value (0...1) shared by all points; setting it notifies.
+@property(nonatomic, readonly) CGFloat activeValue;
+- (void)setActiveValue:(CGFloat)value;
+@property(nonatomic, readonly) NSView* valueSlider;
 // Centre of puck |index| in the view's coordinates.
 - (NSPoint)centerOfPuckAtIndex:(NSInteger)index;
 @end
@@ -191,6 +193,7 @@ typedef NS_ENUM(NSInteger, XNColorScheme) {
 @property(nonatomic) NSInteger page;
 @property(nonatomic, readonly) NSInteger pageCount;
 @property(nonatomic, readonly) NSInteger itemsPerPage;
+@property(nonatomic, readonly) CGFloat pageWidth;  // Strip offset per page.
 @property(nonatomic, readonly) NSButton* previousButton;
 @property(nonatomic, readonly) NSButton* nextButton;
 - (void)setPage:(NSInteger)page animated:(BOOL)animated;

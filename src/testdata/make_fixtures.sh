@@ -76,6 +76,25 @@ page('xn-pepc.html', '<!doctype html><title>pepc</title><body style="margin:0;ba
      'document.title="rect:"+[r.left,r.top,r.width,r.height].map(Math.round).join(",")}'
      'function cam(){navigator.permissions.query({name:"camera"}).then(s=>{document.title="cam:"+s.state})}'
      '</script></body>')
+# Phase peek: links to the same host and to the other loopback name (127.0.0.1
+# <-> localhost: another site), target=_blank; mousedowns are counted (a click
+# on the dimmed page must never reach it).
+page('xn-peek.html', '<!doctype html><title>peek-a</title><style>a{position:absolute;left:40px;'
+     'display:block;width:260px;height:44px;background:#ddd;font:16px sans-serif;line-height:44px}'
+     '</style><body style="margin:0;height:100vh;background:#fff">'
+     '<a id=same href="xn-peek-b.html" style="top:40px">same</a>'
+     '<a id=cross style="top:100px">cross</a>'
+     '<a id=blank target=_blank style="top:160px">blank</a>'
+     '<a id=cross2 style="top:220px">cross2</a>'
+     '<script>var other=location.hostname=="localhost"?"127.0.0.1":"localhost";'
+     'var o=location.protocol+"//"+other+":"+location.port+"/";'
+     'cross.href=o+"xn-peek-b.html";blank.href=o+"xn-peek-b.html";cross2.href=o+"xn-peek-c.html";'
+     'var downs=0;addEventListener("mousedown",()=>downs++,true);'
+     'function rect(id){const r=document.getElementById(id).getBoundingClientRect();'
+     'document.title="rect:"+[r.left,r.top,r.width,r.height].map(Math.round).join(",")}'
+     'function count(){document.title="downs:"+downs}</script></body>')
+page('xn-peek-b.html', '<!doctype html><title>peek-b</title><body style="margin:0;height:100vh;background:#e8f0ff">b</body>')
+page('xn-peek-c.html', '<!doctype html><title>peek-c</title><body style="margin:0;height:100vh;background:#fff0e8">c</body>')
 page('xn-app.html', '<!doctype html><title>XNPopup</title><body style="background:#fff">app</body>')
 for n in ('quokka', 'narwhal', 'pangolin', 'wombat'):
     page('ac-%s.html' % n, '<!doctype html><title>ac-%s</title><body>%s</body>' % (n, n))

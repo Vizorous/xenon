@@ -15,6 +15,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_find_bar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_link_peek_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_mock_page_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
@@ -489,6 +490,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSLayoutConstraint* _permissionTop;
   NSLayoutConstraint* _permissionLeading;
   XNPermissionScrimView* _permissionScrim;  // element-anchored prompts only
+  XNLinkPeekView* _linkPeek;  // Peek card over the page (one at a time).
   XNCommandBar* _commandBar;
   XNPathfinderPopupView* _pfPopup;
   XNTabSwitcher* _tabSwitcher;
@@ -718,6 +720,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [self hidePermissionPrompt];
   [self hidePathfinderSuggestion];
   [self hideFindBarAnimated:NO];
+  // A peek belongs to its Space's Browser: it comes back when that Space is
+  // bound again (the bridge re-shows it).
+  if (_linkPeek && _linkPeek.owner != (id)model) {
+    [self removeLinkPeek:_linkPeek animated:NO];
+  }
   // A slide to this Space already blended the top bar's contents and the
   // empty state up to it (progress 1): the rebind lands on the same picture,
   // then the blend's stand-ins go (no fade after the slide).
@@ -883,6 +890,14 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 }
 
 - (BOOL)sidebarOwnsPointerAtWindowPoint:(NSPoint)p {
+  // A peek dims the page: outside its page hole the page below never takes
+  // a pointer event (Chromium hit-tests the content view for hovers).
+  if (_linkPeek.superview && !_linkPeek.hidden) {
+    const NSPoint local = [_linkPeek convertPoint:p fromView:nil];
+    if (NSPointInRect(local, _linkPeek.bounds) && !NSPointInRect(local, _linkPeek.pageRect)) {
+      return YES;
+    }
+  }
   // A toolbar popover (puzzle, downloads) is its own window over the page:
   // the page never takes a pointer event at a point it covers.
   if ([self toolbarPopoverCoversWindowPoint:p]) {
@@ -959,6 +974,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [self dismissBubble];
   [self hidePermissionPrompt];
   [self hidePathfinderSuggestion];
+  [self removeLinkPeek:_linkPeek animated:NO];
   [_findBar removeFromSuperview];
   _findBar = nil;
   [self cancelPeekHide];
@@ -2318,6 +2334,10 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 - (void)focusLocation:(id)sender {
   XNTab* tab = _model.store.activeTab;
   NSString* url = (tab && !tab.isNewTabPage) ? tab.url : @"";
+  // Cmd+L acts on the peek's page while one is open (Enter navigates it).
+  if (_linkPeek) {
+    url = _linkPeek.url;
+  }
   [self showCommandBarWithMode:XNCommandBarModeCurrentTab text:url];
 }
 
@@ -3122,6 +3142,91 @@ static NSRect ScreenRectOf(NSView* view) {
           bar.alphaValue = 1;
         }
       }];
+}
+
+#pragma mark Peek
+
+- (XNLinkPeekView*)linkPeek {
+  return _linkPeek;
+}
+
+- (void)showLinkPeek:(XNLinkPeekView*)peek
+     fromWindowPoint:(NSPoint)point
+            animated:(BOOL)animated {
+  if (_linkPeek == peek && peek.superview == _root) {
+    return;
+  }
+  if (_linkPeek && _linkPeek != peek) {
+    [self removeLinkPeek:_linkPeek animated:NO];
+  }
+  if (!_webClip.superview) {
+    return;
+  }
+  _linkPeek = peek;
+  peek.alphaValue = 1;
+  peek.translatesAutoresizingMaskIntoConstraints = NO;
+  // Over the page (and the empty state), under the strip, the sidebar, the
+  // find bar, bubbles and the command bar.
+  [_root addSubview:peek positioned:NSWindowAbove relativeTo:_web];
+  XNActivate(@[
+    [peek.topAnchor constraintEqualToAnchor:_webClip.topAnchor],
+    [peek.bottomAnchor constraintEqualToAnchor:_webClip.bottomAnchor],
+    [peek.leadingAnchor constraintEqualToAnchor:_webClip.leadingAnchor],
+    [peek.trailingAnchor constraintEqualToAnchor:_webClip.trailingAnchor],
+  ]);
+  [_root layoutSubtreeIfNeeded];
+  if (animated) {
+    NSPoint local = NSMakePoint(NAN, NAN);
+    if (!std::isnan(point.x)) {
+      local = [peek convertPoint:point fromView:nil];
+    }
+    [peek animateInFromPoint:local];
+  }
+}
+
+- (void)removeLinkPeek:(XNLinkPeekView*)peek animated:(BOOL)animated {
+  if (!peek) {
+    return;
+  }
+  if (_linkPeek == peek) {
+    _linkPeek = nil;
+  }
+  if (!animated || !peek.window) {
+    [peek removeFromSuperview];
+    return;
+  }
+  __weak XNLinkPeekView* weakPeek = peek;
+  [peek animateOutWithCompletion:^{
+    XNLinkPeekView* strongPeek = weakPeek;
+    // Shown again meanwhile: leave it.
+    if (strongPeek && strongPeek != self->_linkPeek) {
+      [strongPeek removeFromSuperview];
+      strongPeek.alphaValue = 1;
+    }
+  }];
+}
+
+- (void)placeLinkPeekPageView:(NSView*)view {
+  NSView* parent = view.superview;
+  if (!parent) {
+    return;
+  }
+  NSView* shield = _pointerShield;
+  NSArray<NSView*>* views = parent.subviews;
+  if (shield.superview == parent) {
+    const NSUInteger at = [views indexOfObjectIdenticalTo:shield];
+    if (at == 0 || views[at - 1] != view) {
+      [parent addSubview:view positioned:NSWindowBelow relativeTo:shield];
+    }
+  } else if (views.lastObject != view) {
+    [parent addSubview:view positioned:NSWindowAbove relativeTo:nil];
+  }
+  if (_linkPeek.window) {
+    const NSRect r = [parent convertRect:_linkPeek.pageRectInWindow fromView:nil];
+    if (!NSEqualRects(view.frame, r)) {
+      view.frame = r;
+    }
+  }
 }
 
 #pragma mark Permission prompt

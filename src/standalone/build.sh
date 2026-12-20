@@ -40,6 +40,7 @@ SOURCES=(
   "$XENON"/xn_settings_window.mm
   "$XENON"/xn_find_bar_view.mm
   "$XENON"/xn_permission_prompt_view.mm
+  "$XENON"/xn_link_peek_view.mm
   "$XENON"/xn_command_bar.mm
   "$XENON"/xn_tab_switcher.mm
   "$XENON"/xn_browser_window_controller.mm

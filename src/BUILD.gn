@@ -55,6 +55,8 @@ if (is_mac) {
       "xn_dialogs.mm",
       "xn_find_bar_view.h",
       "xn_find_bar_view.mm",
+      "xn_link_peek_view.h",
+      "xn_link_peek_view.mm",
       "xn_mock_page_view.h",
       "xn_mock_page_view.mm",
       "xn_pathfinder.h",

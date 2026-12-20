@@ -862,6 +862,44 @@ for every other built-in bar and prompt. Selftests: `--xenon-selftest=find`,
 `=permissions`, `=pepc` (fixture server, fake macOS permissions), `=prompts`
 (all also run in the default self-test except prompts and pepc).
 
+### Peek
+
+Arc-style Peek, with one change from Arc (owner's choice): only the card's X
+(or Cmd+W) closes it. A click on the dimmed page and Esc do nothing.
+
+- Triggers (`chromium/xn_link_peek.mm`, hooks in `xenon_peek_hooks.h`):
+  a main-frame link click with a user gesture in a pinned or favorite tab to
+  another site (registrable domain; `PeekNavigationThrottle`, cancels and
+  reopens in the peek); shift+click on any link (`NEW_WINDOW` from the page, in
+  `BrowserWebContentsDelegate::OpenURLFromTab` / `AddNewContents`); a pinned or
+  favorite tab opening a new foreground tab (target=_blank, `window.open()` from
+  a click; the opener is kept for `window.open`). `window.open()` with features
+  (popups, sign-in) stays a popup. Same-site links stay in the tab. A trigger
+  while a peek is open navigates it.
+- The page is a `tabs::TabModel` made for the Browser's TabStripModel but not
+  inserted: every tab feature (history, find, permissions, downloads, context
+  menus, zoom, JS dialogs). `xenon::LinkPeek` is its `WebContentsDelegate`:
+  in-page navigation and shift+click stay in the peek; new tabs, keyboard
+  shortcuts, file choosers and media requests go to the Browser's delegate;
+  `window.close()` closes the peek. One peek per Browser; it stays with its
+  Space (hidden while another Space is shown, back on `ShellBound()`).
+- View: `XNLinkPeekView` (pure UI, standalone too): a scrim over the page with
+  a hole for the card, a shadow masked to outside the card, a glass strip
+  (X, back, forward, host + title, copy link, open in new tab) and a page hole.
+  The WebContents NSView sits in the Browser's own content view, above the
+  page and below the pointer shield, at the hole (Chromium judges mouse events
+  by `[contentView hitTest:]`), clipped to the card's rounded bottom corners.
+  The rest of the overlay swallows every pointer event; the pointer shield
+  owns it too, so the page below never gets a hover.
+- Commands while open: Cmd+W / IDC_CLOSE_TAB closes the peek; back, forward,
+  reload, stop, find (the find bar is moved to the peek) and copy URL act on
+  it; Cmd+L shows its URL and Enter navigates it.
+- Open in New Tab: `InsertDetachedTabAt(..., ADD_ACTIVE)` with the same
+  WebContents (no reload); the Xenon model files it like any tab Chromium
+  opened. Close destroys the WebContents.
+- Selftest: `--xenon-selftest=peek` (fixtures `xn-peek*.html`; 127.0.0.1 and
+  localhost are the two sites).
+
 ### Hooks (patches/xenon/xenon-chromium-hooks.patch)
 
 Everything else is new files in xenon-ui.patch. Each hook is guarded by
@@ -880,6 +918,8 @@ Everything else is new files in xenon-ui.patch. Each hook is guarded by
 | `chrome/browser/ui/views/permissions/permission_prompt_factory.cc` (`CreatePermissionPrompt`) + include, `permissions/BUILD.gn` dep `:permission_hooks` | returns `xenon::MaybeCreatePermissionPrompt()` when non-null | native permission popover / quiet chip | low |
 | `chrome/browser/ui/views/location_bar/zoom_bubble_manager_views.cc` (`GetZoomBubbleAnchor`) + include, `location_bar/BUILD.gn` (`impl`) dep | same | the zoom bubble anchors at the (hidden) zoom page action | low |
 | `chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc` (`GetReferenceButtonForPopup`) + include, `extensions/BUILD.gn` (`extensions_toolbar_desktop`) dep | returns `xenon::ExtensionPopupAnchorView()` when non-null | a popup opened by a keyboard shortcut (`_execute_action`) goes through Chromium's hidden toolbar delegate (the shortcut stays registered there); it anchors at the action's Xenon button (the puzzle button if unpinned) | low |
+| `chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc` (`OpenURLFromTab`, `AddNewContents`) + include, `BUILD.gn` dep `:feature_hooks` | `xenon::MaybeOpenURLInPeek()` / `MaybeAddContentsToPeek()` first | Peek: shift+click and a pinned tab's new tabs open in the window's peek | low: top of functions |
+| `chrome/browser/chrome_content_browser_client_navigation_throttles.cc` (`CreateAndAddChromeThrottlesForNavigation`) + include | `xenon::MaybeAddPeekNavigationThrottle()` after the metrics throttle | Peek: a pinned tab's link to another site opens in the peek | low |
 
 `xenon_anchor_hooks.h` (declarations only, in the light `:feature` target) holds the two anchor hooks so these low-level targets depend on
 `:feature_hooks` only.

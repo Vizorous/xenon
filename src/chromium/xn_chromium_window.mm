@@ -30,6 +30,7 @@
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_link_peek.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
@@ -518,6 +519,10 @@ void XenonWindow::ShellBound() {
   if (find_bar_) {
     find_bar_->ShellBound();
   }
+  // This Space's peek comes back over its page.
+  if (LinkPeek* peek = LinkPeek::ForBrowser(browser_)) {
+    peek->ShellBound();
+  }
 }
 
 // static
@@ -611,6 +616,12 @@ bool XenonWindow::HandleCommand(int command_id) {
   if (!controller) {
     return false;
   }
+  // An open peek takes Cmd+W, back / forward / reload, find and copy URL.
+  if (LinkPeek* peek = LinkPeek::ForBrowser(browser_)) {
+    if (peek->HandleCommand(command_id)) {
+      return true;
+    }
+  }
   switch (command_id) {
     case IDC_NEW_TAB:
       // Nothing is created until Enter in the command bar.
@@ -701,6 +712,7 @@ void XenonWindow::OnWidgetDestroying(views::Widget* widget) {
 }
 
 void XenonWindow::Detach() {
+  LinkPeek::DestroyFor(browser_);
   if (model_) {
     [XNWindowHost detachWindow:this];
   }

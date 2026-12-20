@@ -1173,3 +1173,86 @@
    // Key used to bind the content NSView to the widget when it becomes
    // a child widget. NOTE: This is unowned because it is owned by another
    // widget; use a __bridge cast to convert to and from NSView*.
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -123,6 +123,12 @@
+ #include "ui/display/types/display_constants.h"
+ #endif  // BUILDFLAG(IS_MAC)
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_peek_hooks.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_peek_hooks.h"
++#endif
++
+ DEFINE_USER_DATA(BrowserWebContentsDelegate);
+ 
+ namespace {
+@@ -542,6 +548,15 @@
+                                   std::move(navigation_handle_callback));
+   }
+ 
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: a shift+click, or a pinned tab's link to a new tab, opens in the
++  // window's peek (an Arc-style card over the page) instead.
++  if (content::WebContents* peek =
++          xenon::MaybeOpenURLInPeek(&*browser_, source, params)) {
++    return peek;
++  }
++#endif
++
+   // If the source is already split, navigate the other pane instead of
+   // creating a new tab. Return |source| so that WebContentsImpl::OpenURL()
+   // sees new_contents == this and skips the DidOpenRequestedURL notification,
+@@ -666,6 +681,14 @@
+     const blink::mojom::WindowFeatures& window_features,
+     bool user_gesture,
+     bool* was_blocked) {
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: target=_blank / window.open() from a pinned tab, or a
++  // shift+click, opens in the window's peek (opener kept).
++  if (xenon::MaybeAddContentsToPeek(&*browser_, source, new_contents,
++                                    target_url, disposition, user_gesture)) {
++    return nullptr;
++  }
++#endif
+   FullscreenController* fullscreen_controller =
+       exclusive_access_manager_->fullscreen_controller();
+ #if BUILDFLAG(IS_MAC)
+--- a/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
++++ b/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
+@@ -12,6 +12,7 @@
+       "browser_web_contents_delegate.h",
+     ]
+     deps = [
++      "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+       "//base",
+       "//chrome/browser:file_select_helper",
+       "//chrome/browser:repost_form_warning_controller",
+--- a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
++++ b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
+@@ -193,6 +193,12 @@
+ #include "chrome/browser/ui/search/new_tab_page_navigation_throttle.h"
+ #endif
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_peek_hooks.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_peek_hooks.h"
++#endif
++
+ namespace {
+ 
+ // Wrapper for SSLErrorHandler::HandleSSLError() that supplies //chrome-level
+@@ -299,6 +305,11 @@
+     // NavigationThrottleRegistry::AddThrottle().
+     page_load_metrics::MetricsNavigationThrottle::CreateAndAdd(registry);
+ 
++#if BUILDFLAG(ENABLE_XENON_UI)
++    // Xenon: a pinned tab's link to another site opens in the window's peek.
++    xenon::MaybeAddPeekNavigationThrottle(registry);
++#endif
++
+     // Appends the X-Geo header to the navigation request if needed.
+     if (auto throttle =
+             GeolocationNavigationThrottle::MaybeCreateThrottleFor(registry)) {

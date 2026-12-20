@@ -42,6 +42,7 @@ extern NSString* const XNDeleteSpaceWarning;
 @class XNFindBarView;
 @class XNPermissionPrompt;
 @class XNPermissionPromptView;
+@class XNLinkPeekView;
 @class XNPathfinderPopupView;
 @class XNPathfinderSuggestion;
 
@@ -268,6 +269,19 @@ CGFloat XNWindowCornerRadius(NSWindow* window);
 - (void)repositionPermissionPrompt;
 @property(nonatomic, readonly, nullable) XNPermissionPromptView* permissionPromptView;
 @property(nonatomic, readonly, nullable) XNPermissionPrompt* permissionPrompt;
+
+// Peek (xn_link_peek_view.h): the card over the page. One at a time; showing
+// another replaces it. Removing it only takes the view out (its owner, the
+// Chromium bridge, keeps the page). A rebind to another engine removes a
+// peek whose owner is not that engine.
+- (void)showLinkPeek:(XNLinkPeekView*)peek
+     fromWindowPoint:(NSPoint)point
+            animated:(BOOL)animated;
+- (void)removeLinkPeek:(XNLinkPeekView*)peek animated:(BOOL)animated;
+@property(nonatomic, readonly, nullable) XNLinkPeekView* linkPeek;
+// Puts the peek's page view (in the page's own content view) above the
+// page and below the pointer shield, at the card's page hole.
+- (void)placeLinkPeekPageView:(NSView*)view;
 // Opens the popover of a quiet prompt (the chip does this when clicked).
 - (void)openPermissionBubble;
 

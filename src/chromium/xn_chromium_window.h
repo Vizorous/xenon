@@ -72,6 +72,7 @@ class XenonWindow : public views::WidgetObserver {
   // its page comes back (an open find bar).
   void ShellBound();
   void set_find_bar(XenonFindBar* find_bar) { find_bar_ = find_bar; }
+  XenonFindBar* find_bar() const { return find_bar_; }
   views::View* browser_view() const { return browser_view_; }
   // Lives in its Xenon window host's window (a Space member).
   bool shared_member() const { return shared_member_; }

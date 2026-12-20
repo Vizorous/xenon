@@ -7664,55 +7664,91 @@ void TestCustomizeSpaceColor(void) {
       [panel.emojiButton selectEmoji:space.emoji];
     }
 
-    // OKLCH wheel: centre grey, rim chromatic, angle = hue, L from the slider.
-    NSColor* centre = [XNColorDiscView colorForLightness:0.7 unitPoint:NSMakePoint(0, 0)];
-    NSColor* mid = [XNColorDiscView colorForLightness:0.7 unitPoint:NSMakePoint(0.5, 0)];
-    NSColor* dark = [XNColorDiscView colorForLightness:0.2 unitPoint:NSMakePoint(0.5, 0)];
+    // OKHSV wheel: centre grey / white, rim saturated, angle = hue, V from the slider.
+    NSColor* centre = [XNColorDiscView colorForValue:0.7 unitPoint:NSMakePoint(0, 0)];
+    NSColor* mid = [XNColorDiscView colorForValue:0.7 unitPoint:NSMakePoint(0.5, 0)];
+    NSColor* dark = [XNColorDiscView colorForValue:0.2 unitPoint:NSMakePoint(0.5, 0)];
     Check(centre.saturationComponent < 0.01, @"wheel centre is grey");
     Check(mid.saturationComponent > 0.2, @"wheel mid radius is chromatic");
-    Check(dark.brightnessComponent < mid.brightnessComponent, @"lower L is darker");
-    CGFloat h1 = [XNColorDiscView colorForLightness:0.7 unitPoint:NSMakePoint(0.5, 0)].hueComponent;
-    CGFloat h2 = [XNColorDiscView colorForLightness:0.7 unitPoint:NSMakePoint(0, 0.5)].hueComponent;
+    Check(dark.brightnessComponent < mid.brightnessComponent, @"lower brightness is darker");
+    CGFloat h1 = [XNColorDiscView colorForValue:0.7 unitPoint:NSMakePoint(0.5, 0)].hueComponent;
+    CGFloat h2 = [XNColorDiscView colorForValue:0.7 unitPoint:NSMakePoint(0, 0.5)].hueComponent;
     Check(fabs(h1 - h2) > 0.2, @"angle changes hue");
     {
       NSColor* src = RGB(0.9, 0.3, 0.4);
-      CGFloat L, C, h;
-      [XNColorDiscView getOKLCHForColor:src lightness:&L chroma:&C hue:&h];
-      NSColor* back = [XNColorDiscView colorWithOKLCHLightness:L chroma:C hue:h];
-      Check(SameColor(src, back) && L > 0.4 && L < 0.8 && C > 0.1,
-            @"sRGB <-> OKLCH round trips");
-      NSColor* white = [XNColorDiscView colorWithOKLCHLightness:1 chroma:0 hue:0];
-      Check(white.brightnessComponent > 0.999 && white.saturationComponent < 0.001,
-            @"OKLCH L=1 is white");
+      CGFloat V, S, h;
+      [XNColorDiscView getOKHSVForColor:src value:&V saturation:&S hue:&h];
+      NSColor* back = [XNColorDiscView colorWithOKHSVValue:V saturation:S hue:h];
+      // Reference okhsv (Ottosson) of sRGB (0.9, 0.3, 0.4): h 14.613 deg, s 0.7972, v 0.9060.
+      Check(SameColor(src, back) && fabs(h - 14.613) < 0.05 && fabs(S - 0.7972) < 0.002 &&
+                fabs(V - 0.9060) < 0.002,
+            @"sRGB <-> OKHSV round trips and matches the reference values");
+      struct Ref { double r, g, b, h, s, v; } refs[] = {
+          {1, 0, 0, 29.234, 0.9995, 1},
+          {0, 1, 0, 142.495, 1, 1},
+          {0, 0, 1, 264.052, 1, 1},
+      };
+      BOOL refOK = YES;
+      for (const Ref& r : refs) {
+        CGFloat rv, rs, rh;
+        [XNColorDiscView getOKHSVForColor:RGB(r.r, r.g, r.b) value:&rv saturation:&rs hue:&rh];
+        NSColor* rb = [XNColorDiscView colorWithOKHSVValue:rv saturation:rs hue:rh];
+        refOK = refOK && fabs(rh - r.h) < 0.05 && fabs(rs - r.s) < 0.002 && fabs(rv - r.v) < 0.002 &&
+                SameColor(RGB(r.r, r.g, r.b), rb);
+      }
+      Check(refOK, @"okhsv of pure red, green, blue matches the reference (and round trips)");
+      CGFloat wv, ws, wh;
+      [XNColorDiscView getOKHSVForColor:RGB(1, 1, 1) value:&wv saturation:&ws hue:&wh];
+      NSColor* white = [XNColorDiscView colorWithOKHSVValue:1 saturation:0 hue:0];
+      Check(fabs(wv - 1) < 0.001 && ws < 0.001 && white.brightnessComponent > 0.999 &&
+                white.saturationComponent < 0.001,
+            @"okhsv of white is s 0, v 1; V=1, S=0 is white");
+      NSColor* vivid = [XNColorDiscView colorWithOKHSVValue:1 saturation:1 hue:142.495];
+      Check(vivid.greenComponent > 0.99 && vivid.redComponent < 0.02,
+            @"OKHSV hue 142.5 at full S, V is pure green (no gamut fallback)");
     }
-    Check(panel.disc.window && panel.disc.lightnessSlider &&
+    Check(panel.disc.window && panel.disc.valueSlider &&
               [panel.disc renderedColorAtUnitPoint:NSMakePoint(0, 0)].saturationComponent < 0.03 &&
               [panel.disc renderedColorAtUnitPoint:NSMakePoint(0.7, 0)].saturationComponent > 0.1,
           @"cached wheel bitmap: grey centre, chromatic outside");
-    CGFloat lightBefore = panel.disc.activeLightness;
-    [panel.disc setActiveLightness:0.15];
-    Check(fabs(panel.disc.activeLightness - 0.15) < 1e-6 &&
-              [panel.disc renderedColorAtUnitPoint:NSMakePoint(0, 0)].brightnessComponent < 0.3 &&
-              panel.disc.points[0].brightnessComponent < lightBefore,
-          @"lightness slider darkens the wheel and the point");
     {
-      // The knob is free: requested hue/chroma, never moved by lightness.
+      // The value slider is the custom gradient-track / custom-knob
+      // control (not a native NSSlider), with accessibility.
+      NSView* ls = panel.disc.valueSlider;
+      Check(ls.subviews.count == 0 && [ls.accessibilityRole isEqualToString:NSAccessibilitySliderRole] &&
+                [ls.accessibilityLabel isEqualToString:@"Brightness"],
+            @"value slider: custom control with slider role and label");
+      CGFloat before = panel.disc.activeValue;
+      [ls accessibilityPerformIncrement];
+      Check(fabs(panel.disc.activeValue - MIN(1.0, before + 0.05)) < 1e-6,
+            @"value slider: VoiceOver increment moves the shared V");
+      [ls accessibilityPerformDecrement];
+      Check(fabs(panel.disc.activeValue - before) < 1e-6, @"value slider: decrement undoes it");
+    }
+    CGFloat brightBefore = panel.disc.activeValue;
+    [panel.disc setActiveValue:0.15];
+    Check(fabs(panel.disc.activeValue - 0.15) < 1e-6 &&
+              [panel.disc renderedColorAtUnitPoint:NSMakePoint(0, 0)].brightnessComponent < 0.3 &&
+              panel.disc.points[0].brightnessComponent < brightBefore,
+          @"value slider darkens the wheel and the point");
+    {
+      // The knob is free (hue, saturation) and never moved by V.
       [panel.disc moveActivePuckToUnitPoint:NSMakePoint(0.9, 0.1)];
       NSPoint k0 = [panel.disc centerOfPuckAtIndex:0];
       NSPoint dc = NSMakePoint(NSMidX(panel.disc.bounds), 0);
-      [panel.disc setActiveLightness:0.95];
+      [panel.disc setActiveValue:0.95];
       NSPoint k1 = [panel.disc centerOfPuckAtIndex:0];
-      [panel.disc setActiveLightness:0.1];
+      [panel.disc setActiveValue:0.1];
       NSPoint k2 = [panel.disc centerOfPuckAtIndex:0];
       (void)dc;
       Check(fabs(k0.x - k1.x) < 0.01 && fabs(k0.y - k1.y) < 0.01 &&
                 fabs(k0.x - k2.x) < 0.01 && fabs(k0.y - k2.y) < 0.01,
-            @"changing lightness never moves the knob");
+            @"changing V never moves the knob");
       NSPoint cc = [panel.disc centerOfPuckAtIndex:0];
       Check(hypot(k0.x - (NSMidX(panel.disc.bounds)), 0) > 0 && cc.x > NSMidX(panel.disc.bounds) + 90,
-            @"knob sits at the requested outer radius, not snapped to the gamut edge");
+            @"knob sits at the requested outer radius (saturation)");
     }
-    [panel.disc setActiveLightness:lightBefore];
+    [panel.disc setActiveValue:brightBefore];
     NSPoint u = [XNColorDiscView unitPointForColor:mid];
     Check(fabs(u.x - 0.5) < 0.02 && fabs(u.y) < 0.02, @"colour <-> wheel point round trips");
 
@@ -7775,10 +7811,10 @@ void TestCustomizeSpaceColor(void) {
                     [panel.schemeControl toolTipForSegment:i].length;
       }
       Check(iconsOnly, @"scheme segments: template icons, no text, tooltips");
-      [d setActiveLightness:0.62];
+      [d setActiveValue:0.62];
       NSColor* primary = d.points[0];
-      CGFloat pL, pC, pH;
-      [XNColorDiscView getOKLCHForColor:primary lightness:&pL chroma:&pC hue:&pH];
+      CGFloat pB, pS, pH;
+      [XNColorDiscView getOKHSVForColor:primary value:&pB saturation:&pS hue:&pH];
       struct Case { XNColorScheme s; NSInteger n; double off[2]; } cases[] = {
           {XNColorSchemeComplementary, 2, {180, 0}},
           {XNColorSchemeSplitComplementary, 3, {150, 210}},
@@ -7793,64 +7829,64 @@ void TestCustomizeSpaceColor(void) {
                   space.backgroundPoints.count == (NSUInteger)cs.n && SameColor(d.points[0], primary, panel);
         for (NSInteger i = 1; i < cs.n; ++i) {
           CGFloat L, C, h;
-          [XNColorDiscView getOKLCHForColor:d.points[i] lightness:&L chroma:&C hue:&h];
-          double diff = fmod((h - pH) * 180 / M_PI + 720, 360);
+          [XNColorDiscView getOKHSVForColor:d.points[i] value:&L saturation:&C hue:&h];
+          double diff = fmod((h - pH) + 720, 360);
           double want = fmod(cs.off[i - 1] + 360, 360);
-          ok = ok && fabs(diff - want) < 2 && fabs(L - pL) < 0.012;
+          ok = ok && fabs(diff - want) < 2 && fabs(L - pB) < 0.012;
         }
-        Check(ok, [NSString stringWithFormat:@"scheme %ld: hue offsets from the primary, primary and shared L kept", (long)cs.s]);
+        Check(ok, [NSString stringWithFormat:@"scheme %ld: hue offsets from the primary, primary and shared V kept", (long)cs.s]);
       }
-      // Dragging keeps the scheme: primary rotates the set; chroma follows.
+      // Dragging keeps the scheme: primary rotates the set; saturation follows.
       panel.schemeControl.selectedSegment = XNColorSchemeTriadic;
       [panel.schemeControl sendAction:panel.schemeControl.action to:panel.schemeControl.target];
       d.activeIndex = 0;
       [d moveActivePuckToUnitPoint:NSMakePoint(0, 0.4)];
       CGFloat h0, h1, h2, tmp;
-      [XNColorDiscView getOKLCHForColor:d.points[0] lightness:&tmp chroma:&tmp hue:&h0];
-      [XNColorDiscView getOKLCHForColor:d.points[1] lightness:&tmp chroma:&tmp hue:&h1];
-      [XNColorDiscView getOKLCHForColor:d.points[2] lightness:&tmp chroma:&tmp hue:&h2];
-      Check(fabs(fmod((h1 - h0) * 180 / M_PI + 720, 360) - 120) < 2 &&
-                fabs(fmod((h2 - h0) * 180 / M_PI + 720, 360) - 240) < 2 &&
-                fabs(fmod(h0 * 180 / M_PI + 720, 360) - 90) < 2,
+      [XNColorDiscView getOKHSVForColor:d.points[0] value:&tmp saturation:&tmp hue:&h0];
+      [XNColorDiscView getOKHSVForColor:d.points[1] value:&tmp saturation:&tmp hue:&h1];
+      [XNColorDiscView getOKHSVForColor:d.points[2] value:&tmp saturation:&tmp hue:&h2];
+      Check(fabs(fmod((h1 - h0) + 720, 360) - 120) < 2 &&
+                fabs(fmod((h2 - h0) + 720, 360) - 240) < 2 &&
+                fabs(fmod(h0 + 720, 360) - 90) < 2,
             @"dragging the primary rotates the whole triad");
       d.activeIndex = 1;
       [d moveActivePuckToUnitPoint:NSMakePoint(0.4, 0)];
-      [XNColorDiscView getOKLCHForColor:d.points[0] lightness:&tmp chroma:&tmp hue:&h0];
-      Check(fabs(fmod(h0 * 180 / M_PI + 720, 360) - 240) < 2, @"dragging a triad secondary rotates the set");
+      [XNColorDiscView getOKHSVForColor:d.points[0] value:&tmp saturation:&tmp hue:&h0];
+      Check(fabs(fmod(h0 + 720, 360) - 240) < 2, @"dragging a triad secondary rotates the set");
       panel.schemeControl.selectedSegment = XNColorSchemeAnalogous;
       [panel.schemeControl sendAction:panel.schemeControl.action to:panel.schemeControl.target];
       d.activeIndex = 1;
       CGFloat before = d.schemeSpread;
-      double a = (fmod(h0 * 180 / M_PI + 720, 360) + 50) * M_PI / 180;
+      double a = (fmod(h0 + 720, 360) + 50) * M_PI / 180;
       [d moveActivePuckToUnitPoint:NSMakePoint(0.4 * cos(a), 0.4 * sin(a))];
       CGFloat ha, hb;
-      [XNColorDiscView getOKLCHForColor:d.points[1] lightness:&tmp chroma:&tmp hue:&ha];
-      [XNColorDiscView getOKLCHForColor:d.points[2] lightness:&tmp chroma:&tmp hue:&hb];
-      [XNColorDiscView getOKLCHForColor:d.points[0] lightness:&tmp chroma:&tmp hue:&h0];
+      [XNColorDiscView getOKHSVForColor:d.points[1] value:&tmp saturation:&tmp hue:&ha];
+      [XNColorDiscView getOKHSVForColor:d.points[2] value:&tmp saturation:&tmp hue:&hb];
+      [XNColorDiscView getOKHSVForColor:d.points[0] value:&tmp saturation:&tmp hue:&h0];
       Check(fabs(d.schemeSpread - 50) < 2 && before == 30 &&
-                fabs(fmod((ha - h0) * 180 / M_PI + 720, 360) - 50) < 2 &&
-                fabs(fmod((h0 - hb) * 180 / M_PI + 720, 360) - 50) < 2,
+                fabs(fmod((ha - h0) + 720, 360) - 50) < 2 &&
+                fabs(fmod((h0 - hb) + 720, 360) - 50) < 2,
             @"dragging an analogous secondary sets the spread symmetrically");
-      // Shared lightness and still knobs.
+      // Shared value and still knobs.
       NSPoint kp[3];
       for (NSInteger i = 0; i < 3; ++i) kp[i] = [d centerOfPuckAtIndex:i];
-      [d setActiveLightness:0.4];
+      [d setActiveValue:0.4];
       BOOL allL = YES, still = YES;
       for (NSInteger i = 0; i < 3; ++i) {
         CGFloat L, C, h;
-        [XNColorDiscView getOKLCHForColor:d.points[i] lightness:&L chroma:&C hue:&h];
+        [XNColorDiscView getOKHSVForColor:d.points[i] value:&L saturation:&C hue:&h];
         allL = allL && fabs(L - 0.4) < 0.01;
         NSPoint k = [d centerOfPuckAtIndex:i];
         still = still && fabs(k.x - kp[i].x) < 0.01 && fabs(k.y - kp[i].y) < 0.01;
       }
-      Check(allL, @"setting L sets every point's lightness");
-      Check(still, @"changing the shared L moves no knob");
+      Check(allL, @"setting V sets every point's value");
+      Check(still, @"changing the shared V moves no knob");
       [d setPoints:@[ RGB(0.9, 0.3, 0.4), RGB(0.3, 0.5, 0.95), RGB(0.3, 0.8, 0.5) ]];
       Check(d.scheme == XNColorSchemeCustom,
             @"an arbitrary colour set loads as Custom");
       [d setPoints:@[ primary ]];
       Check(d.scheme == XNColorSchemeMonochromatic, @"one colour loads as Monochromatic");
-      [d setActiveLightness:0.62];
+      [d setActiveValue:0.62];
       d.activeIndex = 0;
       [panel.pointButtons[0] performClick:nil];
       Check(panel.disc.activeIndex == 0, @"point chip selects the active puck");
@@ -7872,12 +7908,13 @@ void TestCustomizeSpaceColor(void) {
         BOOL expectGrad = i >= 10 && i < 20;
         orderOK = orderOK && isGrad == expectGrad;
         if (i < 10) {
-          // Vivid: the colour presets' vivid tone (L 0.70, higher chroma).
-          orderOK = orderOK && fabs([g[@"lightness"] doubleValue] - 0.70) < 1e-6;
+          // Vivid: the colour presets' vivid tone of ten hues.
+          static const int vividHues[10] = {0, 1, 2, 4, 5, 7, 8, 9, 10, 11};
+          orderOK = orderOK && [g isEqual:cols[3 * vividHues[i] + 1]];
         }
       }
       Check(orderOK, @"presets: 10 vivid colours first, then the gradients, then the other colours");
-      BOOL fit = YES, sharedL = YES, offsetsOK = YES, inGamut = YES;
+      BOOL fit = YES, sharedB = YES, offsetsOK = YES, hsbExact = YES;
       for (NSDictionary* g in ordered) {
         XNColorScheme sc = (XNColorScheme)[g[@"scheme"] integerValue];
         NSArray<NSNumber*>* off = [XNColorDiscView hueOffsetsForScheme:sc
@@ -7888,23 +7925,35 @@ void TestCustomizeSpaceColor(void) {
                     : (off.count == 1 && sc == XNColorSchemeMonochromatic));
         NSArray<NSColor*>* cs = [XNColorDiscView colorsForPreset:g];
         CGFloat L0, C0, h0;
-        [XNColorDiscView getOKLCHForColor:cs[0] lightness:&L0 chroma:&C0 hue:&h0];
+        [XNColorDiscView getOKHSVForColor:cs[0] value:&L0 saturation:&C0 hue:&h0];
         for (NSUInteger i = 0; i < cs.count; ++i) {
           CGFloat L, C, h;
-          [XNColorDiscView getOKLCHForColor:cs[i] lightness:&L chroma:&C hue:&h];
-          sharedL = sharedL && fabs(L - [g[@"lightness"] doubleValue]) < 0.012;
-          inGamut = inGamut && C > [g[@"chroma"] doubleValue] * 0.93 - 0.004;
+          [XNColorDiscView getOKHSVForColor:cs[i] value:&L saturation:&C hue:&h];
+          sharedB = sharedB && fabs(L - [g[@"value"] doubleValue]) < 0.012;
+          hsbExact = hsbExact && fabs(C - [g[@"saturation"] doubleValue]) < 0.012;
           if (i > 0 && C > 0.03) {
             double want = fmod(off[i].doubleValue * 180 / M_PI + 720, 360);
-            double got = fmod((h - h0) * 180 / M_PI + 720, 360);
+            double got = fmod((h - h0) + 720, 360);
             offsetsOK = offsetsOK && fabs(want - got) < 2.5;
           }
         }
       }
       Check(fit, @"presets: gradients use 2-3 point schemes, colours are Monochromatic");
-      Check(sharedL, @"presets: every point of a preset shares the preset's lightness");
-      Check(offsetsOK, @"presets: hue offsets match the scheme");
-      Check(inGamut, @"presets: colours are inside sRGB (chroma not reduced)");
+      Check(sharedB, @"presets: every point of a preset shares the preset's value");
+      Check(offsetsOK, @"presets: hue offsets (OKHSV hue degrees) match the scheme");
+      Check(hsbExact, @"presets: OKHSV colours are exact (no gamut fallback)");
+      {
+        // Blending still goes through OKLab (XNGradientStops), not sRGB: the
+        // middle of red -> blue is a lighter purple with some green, where an
+        // sRGB lerp would have none.
+        NSArray<NSColor*>* stopColors;
+        NSArray<NSNumber*>* stopLocations;
+        XNGradientStops(RGB(0, 0, 1), RGB(1, 0, 0), RGB(1, 0, 0), 0.3, &stopColors, &stopLocations);
+        NSColor* mid = [stopColors[5] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        Check(stopColors.count == 22 && stopLocations.count == 22 &&
+                  mid.greenComponent > 0.2 && mid.redComponent > 0.4 && mid.blueComponent > 0.5,
+              @"gradients: stops are blended in OKLab, 22 smooth stops");
+      }
       // Applying: a gradient (index 10), then a colour (index 0).
       NSDictionary* g = ordered[10];
       [panel.presetGrid pickItemAtIndex:10];
@@ -7925,15 +7974,15 @@ void TestCustomizeSpaceColor(void) {
             @"clicking a colour preset sets Monochromatic and that colour");
       [d moveActivePuckToUnitPoint:NSMakePoint(0.2, 0.2)];
       Check(panel.presetGrid.selectedIndex == -1, @"editing the colour clears the preset selection");
-      // The carousel: 7 per page, paged by the chevrons.
+      // The carousel: 9 per page, paged by the chevrons.
       XNSwatchCarousel* pc = panel.presetCarousel;
       NSInteger pages = (50 + pc.itemsPerPage - 1) / pc.itemsPerPage;
-      Check(pc.itemsPerPage >= 6 && pc.itemsPerPage <= 8 && pc.pageCount == pages && pc.page == 0 &&
+      Check(pc.itemsPerPage == 9 && pc.pageCount == pages && pc.page == 0 &&
                 !pc.previousButton.enabled && pc.nextButton.enabled &&
                 [pc.previousButton.accessibilityLabel isEqualToString:@"Previous presets"] &&
                 [pc.nextButton.accessibilityLabel isEqualToString:@"Next presets"] &&
                 !((NSButton*)pc.nextButton).isBordered,
-            @"carousel: 6-8 per page, first page, previous disabled, labelled borderless arrows");
+            @"carousel: 9 per page, first page, previous disabled, labelled borderless arrows");
       [pc.nextButton performClick:nil];
       Check(pc.page == 1 && pc.previousButton.enabled, @"next arrow pages forward");
       for (NSInteger i = 0; i < pages + 2; ++i) [pc.nextButton performClick:nil];
@@ -7942,7 +7991,7 @@ void TestCustomizeSpaceColor(void) {
       [pc.previousButton performClick:nil];
       Check(pc.page == pages - 2, @"previous arrow pages back");
       Spin(0.35);
-      Check(fabs(NSMinX(pc.grid.frame) + (pages - 2) * pc.itemsPerPage * (26 + 4.5)) < 1,
+      Check(fabs(NSMinX(pc.grid.frame) + (pages - 2) * pc.pageWidth) < 1,
             @"the strip has slid to the page's offset");
       NSInteger far = 45;  // The last page.
       [pc setPage:0 animated:NO];

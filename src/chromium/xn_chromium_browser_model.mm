@@ -69,6 +69,7 @@
 #include "components/omnibox/browser/autocomplete_classifier.h"
 #include "components/omnibox/browser/autocomplete_match.h"
 #include "components/tabs/public/tab_interface.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_link_peek.h"
 #include "chrome/browser/ui/thumbnails/thumbnail_tab_helper.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/navigation_controller.h"
@@ -1802,6 +1803,13 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if (!url.is_valid() || !_browser) {
     return;
   }
+  // Cmd+L while a peek is open: the peek's page goes there.
+  if (!newTab) {
+    if (xenon::LinkPeek* peek = xenon::LinkPeek::ForBrowser(_browser)) {
+      peek->Navigate(url, transition);
+      return;
+    }
+  }
   NavigateParams params(_browser, url, transition);
   if (newTab || !self.activeTab) {
     [self openTab:&params];
@@ -2990,6 +2998,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 - (void)navigateActiveTabTo:(NSString*)input {
   GURL url = [self urlForInput:input];
   if (!url.is_valid() || !_browser) {
+    return;
+  }
+  if (xenon::LinkPeek* peek = xenon::LinkPeek::ForBrowser(_browser)) {
+    peek->Navigate(url, ui::PAGE_TRANSITION_TYPED);
     return;
   }
   if (!self.activeTab) {

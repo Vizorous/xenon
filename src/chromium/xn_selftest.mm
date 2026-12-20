@@ -89,6 +89,8 @@
 #include "components/find_in_page/find_tab_helper.h"
 #include "chrome/browser/ui/cocoa/xenon/xn_find_bar_view.h"
 #include "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_link_peek_view.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_link_peek.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
@@ -9240,6 +9242,7 @@ void RunText();
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_gaps.inc"  // Xenon phase G
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_compat.inc"  // Helium compat
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_switcher.inc"  // Recent-tab switcher
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_peek.inc"  // Peek
 
 // popover-click: a press inside a toolbar popover (puzzle, downloads) stays
 // in the popover; the page under it never gets it.
@@ -9791,6 +9794,8 @@ void RunScenario() {
     RunPermissionScenarios();
   } else if (g_scenario == "pepc") {
     RunPepcScenarios();
+  } else if (g_scenario == "peek") {
+    RunPeek();
   } else if (g_scenario == "prompts") {
     RunPromptsScenarios();
   } else if (g_scenario == "settings") {
@@ -13084,7 +13089,7 @@ void MaybeStartSelfTest() {
       out == "favorites" || out == "windows" || out == "app" ||
       out == "fullscreen" || out == "ubo" || out == "archive" ||
       out == "loading" || out == "appearance" || out == "bench" ||
-      out == "find" || out == "permissions" || out == "pepc" || out == "prompts" ||
+      out == "find" || out == "permissions" || out == "pepc" || out == "peek" || out == "prompts" ||
       out == "settings" || out == "shortcuts" || out == "tab-switcher" || out == "media" || out == "crosswindow" ||
       out == "customize" || out == "cmdbar-look" || out == "onscreen" || out == "empty" ||
       out == "delspace" || out == "pathfinder" || out == "profiles" || out == "spaces-1" ||
