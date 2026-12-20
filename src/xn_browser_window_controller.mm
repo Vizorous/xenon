@@ -1446,6 +1446,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                      strength:_spaceBackground.glassLevel
                          blur:blur
                      duration:d];
+      [self applyLayoutTintTo:glass animated:d > 0];
     }
   }
 }
@@ -1600,7 +1601,20 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                    strength:_spaceBackground.glassLevel
                        blur:show ? space.panelBlur : 0
                    duration:0];
+    [self applyLayoutTintTo:glass animated:NO];
   }
+}
+
+// The glass also carries the Space's colours laid out like its background
+// (not one averaged colour), aligned with the real background behind it.
+- (void)applyLayoutTintTo:(XNGlassView*)glass animated:(BOOL)animated {
+  glass.layoutTintReference = _spaceBackground;
+  NSArray<NSColor*>* points = _spaceBackground.points;
+  const CGFloat alpha =
+      [XNSpaceBackgroundView layoutTintAlphaForGlassLevel:_spaceBackground.glassLevel];
+  [glass setLayoutTintPoints:_spaceBackground.hasBackground ? points : @[]
+                       alpha:alpha
+                    animated:animated];
 }
 
 - (BOOL)isPrivateWindow {

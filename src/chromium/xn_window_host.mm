@@ -1077,6 +1077,10 @@ void InstallOnce() {
     }
   }
   [self ensureMembers];
+  // The shown Space's colour may have changed.
+  if (auto shown = _members.find(_shown); shown != _members.end() && shown->second.window) {
+    [shown->second.window->model() applyThemeColor];
+  }
   [NSNotificationCenter.defaultCenter postNotificationName:XNSpaceListDidChangeNotification
                                                     object:self];
 }
@@ -1528,6 +1532,7 @@ void InstallOnce() {
     // last activated window).
     Profile* profile = incoming.browser->GetProfile();
     profiles::SetLastUsedProfile(profile->GetBaseName());
+    [newModel applyThemeColor];  // Chromium's theme follows the Space colour.
     // The app's menus (history, bookmarks, Tab menu) and links from other
     // apps follow AppController's last profile, normally set when a browser
     // window becomes main; the window stays main across a switch. (Runtime

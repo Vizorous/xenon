@@ -55,18 +55,18 @@ constexpr CGFloat kColumnWidth = kPaneWidth - 56 - kListWidth - kColumnGap;
 // SF Symbol.
 NSArray<NSString*>* DataPages() {
   return @[
-    XNProfilePagePrivacy, XNProfilePagePasswords, XNProfilePagePayments,
-    XNProfilePageNotifications, XNProfilePageClearBrowsingData
+    XNProfilePagePrivacy, XNProfilePagePasswords, XNProfilePageNotifications,
+    XNProfilePageClearBrowsingData
   ];
 }
 
 NSArray<NSString*>* DataTitles() {
-  return @[ @"Privacy and Security", @"Passwords", @"Credit Cards", @"Notifications",
+  return @[ @"Privacy and Security", @"Passwords", @"Notifications",
             @"Clear Browsing Data" ];
 }
 
 NSArray<NSString*>* DataSymbols() {
-  return @[ @"hand.raised", @"key", @"creditcard", @"bell", @"trash" ];
+  return @[ @"hand.raised", @"key", @"bell", @"trash" ];
 }
 
 NSTextField* Heading(NSString* text) {
@@ -209,6 +209,33 @@ NSString* XNRemoveProfileText() {
   _error = nil;
 }
 
+// The grey texts of this pane, a little lighter than the shared secondary text.
+static NSColor* SoftText() {
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = XNDynamicColor(XNHex(0x8e8e93, 1), XNHex(0xc2c2c8, 1));
+  });
+  return color;
+}
+
+static void SoftenSecondaryText(NSView* v) {
+  if ([v isKindOfClass:NSTextField.class]) {
+    NSTextField* tf = (NSTextField*)v;
+    if ([tf.textColor isEqual:XNTheme.secondaryText]) {
+      tf.textColor = SoftText();
+    }
+  } else if ([v isKindOfClass:NSImageView.class]) {
+    NSImageView* iv = (NSImageView*)v;
+    if ([iv.contentTintColor isEqual:XNTheme.secondaryText]) {
+      iv.contentTintColor = SoftText();
+    }
+  }
+  for (NSView* sub in v.subviews) {
+    SoftenSecondaryText(sub);
+  }
+}
+
 - (NSView*)buildView {
   NSTextField* intro = Note(@"Profiles keep your data separate across Spaces: history, logins, "
                             @"cookies and extensions.");
@@ -229,6 +256,7 @@ NSString* XNRemoveProfileText() {
       Note(@"Settings on the right belong to the selected profile only. The sidebar, appearance, "
            @"Links rules and shortcuts are shared by every profile.");
   NSView* pane = WrapPane(@[ intro, main, scope ], @[ main ]);
+  SoftenSecondaryText(pane);
   [self reloadProfilesSelecting:_selectedID];
   return pane;
 }
@@ -334,7 +362,7 @@ NSString* XNRemoveProfileText() {
   _engines.accessibilityLabel = @"Search engine";
   NSView* engineRow = FormRow(@"Search engine", _engines);
   _searchSettings = XNCreateSecondaryButton(@"Search Settings…", self, @selector(searchSettingsClicked:));
-  NSStackView* searchButtonRow = SettingRow(@[ XNFlexibleSpacer(), _searchSettings ], 0);
+  NSView* searchButtonRow = FormRow(@"Manage search", _searchSettings);
   _suggest = XNCreateToggle(YES, self, @selector(suggestChanged:));
   _suggest.accessibilityLabel = @"Include search engine suggestions";
   NSView* suggestRow = FormRow(@"Include search engine suggestions", _suggest);
@@ -358,7 +386,9 @@ NSString* XNRemoveProfileText() {
   NSStackView* downloadControls = HRow(@[ _downloadPath, _downloadChoose ], 8);
   NSView* downloadRow = FormRow(@"Download location", downloadControls);
 
-  for (NSView* v in @[ engineRow, searchButtonRow, suggestRow, archiveRow, downloadRow ]) {
+  // One glass card per topic.
+  for (NSView* v in @[ GroupCard(@[ engineRow, searchButtonRow, suggestRow ]),
+                       GroupCard(@[ archiveRow, downloadRow ]) ]) {
     [views addObject:v];
     [wide addObject:v];
   }
@@ -376,6 +406,7 @@ NSString* XNRemoveProfileText() {
   NSArray<NSString*>* titles = DataTitles();
   NSArray<NSString*>* symbols = DataSymbols();
   NSImage* chevron = [NSImage imageWithSystemSymbolName:@"chevron.right" accessibilityDescription:nil];
+  NSMutableArray<NSView*>* dataItems = [NSMutableArray array];
   for (NSUInteger i = 0; i < titles.count; ++i) {
     NSButton* b = [NSButton buttonWithTitle:titles[i] target:self action:@selector(dataRowClicked:)];
     b.translatesAutoresizingMaskIntoConstraints = NO;
@@ -399,11 +430,13 @@ NSString* XNRemoveProfileText() {
     NSStackView* row = SettingRow(@[ icon, b ], 8);
     [b.heightAnchor constraintEqualToConstant:24].active = YES;
     [_dataRows addObject:b];
-    [views addObject:row];
-    [wide addObject:row];
+    [dataItems addObject:row];
   }
+  NSView* dataCard = GroupCard(dataItems);
+  [views addObject:dataCard];
+  [wide addObject:dataCard];
 
-  NSStackView* column = VStack(views, 10);
+  NSStackView* column = VStack(views, 8);
   // The rest of the pane's width, next to the list card.
   [column.widthAnchor constraintEqualToConstant:kColumnWidth].active = YES;
   for (NSView* v in wide) {

@@ -227,7 +227,9 @@ static NSColor* Ink(CGFloat a) {
 
 + (NSColor*)accent {
   // The user's System Settings accent, so Xenon matches the rest of macOS.
-  return NSColor.controlAccentColor;
+  // AppKit has been seen to hand back nil here (a crash in a drawRect that put
+  // it in an attributes dictionary), so fall back to the system blue.
+  return NSColor.controlAccentColor ?: NSColor.systemBlueColor;
 }
 + (NSColor*)destructive {
   static NSColor* color;

@@ -4,6 +4,7 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_link_peek.h"
 
 #include <map>
+#include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -12,6 +13,8 @@
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "chrome/common/webui_url_constants.h"
+#include "content/public/common/url_constants.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -747,10 +750,48 @@ bool MaybeAddContentsToPeek(BrowserWindowInterface* browser,
   return LinkPeek::Adopt(browser, std::move(new_contents), target_url) != nullptr;
 }
 
+// Chromium's profile pages are never shown (Spaces are the profiles; their
+// name, icon and colour are Xenon's): the profile picker and the profile
+// customization flow, and the settings People / Manage profile routes when
+// they are loaded directly (the settings page itself no longer offers them).
+class ProfilePagesThrottle : public content::NavigationThrottle {
+ public:
+  explicit ProfilePagesThrottle(content::NavigationThrottleRegistry& registry)
+      : content::NavigationThrottle(registry) {}
+  ~ProfilePagesThrottle() override = default;
+
+  ThrottleCheckResult WillStartRequest() override { return Check(); }
+  ThrottleCheckResult WillRedirectRequest() override { return Check(); }
+
+  const char* GetNameForLogging() override { return "XenonProfilePagesThrottle"; }
+
+ private:
+  ThrottleCheckResult Check() {
+    const GURL& url = navigation_handle()->GetURL();
+    if (!url.SchemeIs(content::kChromeUIScheme)) {
+      return PROCEED;
+    }
+    const std::string_view host = url.host();
+    if (host == chrome::kChromeUIProfilePickerHost ||
+        host == chrome::kChromeUIProfileCustomizationHost) {
+      return CANCEL_AND_IGNORE;
+    }
+    if (host == chrome::kChromeUISettingsHost) {
+      const std::string_view path = url.path();
+      if (path == "/people" || path.starts_with("/people/") ||
+          path == "/manageProfile" || path.starts_with("/manageProfile/")) {
+        return CANCEL_AND_IGNORE;
+      }
+    }
+    return PROCEED;
+  }
+};
+
 void MaybeAddPeekNavigationThrottle(content::NavigationThrottleRegistry& registry) {
   if (!IsEnabled() || !registry.GetNavigationHandle().IsInPrimaryMainFrame()) {
     return;
   }
+  registry.AddThrottle(std::make_unique<ProfilePagesThrottle>(registry));
   registry.AddThrottle(std::make_unique<PeekNavigationThrottle>(registry));
 }
 

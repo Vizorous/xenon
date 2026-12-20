@@ -54,6 +54,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/browser/themes/theme_service.h"
+#include "chrome/browser/ui/singleton_tabs.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/browser_process.h"
@@ -75,6 +76,7 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "skia/ext/skia_utils_mac.h"
+#include "third_party/skia/include/core/SkColor.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
@@ -576,6 +578,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     callbacks.tabs_changed = base::BindRepeating(^{
       [weakSelf tabChanged];
     });
+    callbacks.tab_changed = base::BindRepeating(^(content::WebContents* contents) {
+      [weakSelf tabChangedForContents:contents];
+    });
     callbacks.extensions_changed = base::BindRepeating(^{
       [weakSelf extensionsChanged];
     });
@@ -732,7 +737,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   });
 }
 
-// A change with an unknown cause (bookmarks, security state, services):
+// A change with an unknown cause (bookmarks, services):
 // everything is re-read.
 - (void)tabChanged {
   _fullDirty = YES;
@@ -2559,6 +2564,26 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   [self storedSpacesChanged];
 }
 
+- (void)applyThemeColor {
+  XNStoredSpace* stored = [self storedSpaceFor:_space];
+  Profile* profile = _browser ? _browser->GetProfile() : nullptr;
+  if (!stored || !profile || _privateWindow || stored.backgroundHexes.count == 0) {
+    return;
+  }
+  NSColor* main = XNColorFromHexString(stored.backgroundHexes.firstObject);
+  main = [main colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  ThemeService* theme = ThemeServiceFactory::GetForProfile(profile->GetOriginalProfile());
+  if (!main || !theme) {
+    return;
+  }
+  auto byte = [](CGFloat v) { return static_cast<int>(std::lround(std::clamp(v, 0.0, 1.0) * 255)); };
+  const SkColor want = SkColorSetRGB(byte(main.redComponent), byte(main.greenComponent),
+                                     byte(main.blueComponent));
+  if (theme->GetUserColor() != want) {
+    theme->SetUserColor(want);
+  }
+}
+
 - (void)setGlassLevel:(CGFloat)glassLevel
             panelBlur:(CGFloat)panelBlur
              forSpace:(XNSpace*)space {
@@ -3178,8 +3203,26 @@ gfx::Rect ScreenRectOfView(NSView* view) {
     _hasArchiveOverride = NO;
     [self archiveInactiveTabs];
   } else if (path == ::prefs::kBrowserColorScheme) {
-    XNApplyAppearanceFromHost(
-        AppearanceForScheme(prefs->GetInteger(::prefs::kBrowserColorScheme)));
+    const int scheme = prefs->GetInteger(::prefs::kBrowserColorScheme);
+    XNApplyAppearanceFromHost(AppearanceForScheme(scheme));
+    // Light / dark belongs to the whole browser, not a profile: a change made
+    // in this profile's chrome://settings is the browser-wide choice, so every
+    // other loaded profile follows (they find nothing left to change).
+    if (PrefService* local = [self localState]) {
+      local->SetInteger(xenon::xprefs::kAppearanceChoice,
+                        static_cast<int>(AppearanceForScheme(scheme)));
+    }
+    if (g_browser_process && g_browser_process->profile_manager()) {
+      for (Profile* other : g_browser_process->profile_manager()->GetLoadedProfiles()) {
+        if (other->IsOffTheRecord() || other->IsGuestSession() || other->IsSystemProfile()) {
+          continue;
+        }
+        if (ThemeService* theme = ThemeServiceFactory::GetForProfile(other);
+            theme && static_cast<int>(theme->GetBrowserColorScheme()) != scheme) {
+          theme->SetBrowserColorScheme(static_cast<ThemeService::BrowserColorScheme>(scheme));
+        }
+      }
+    }
   }
   [NSNotificationCenter.defaultCenter
       postNotificationName:XNBrowserModelSettingsDidChangeNotification
@@ -3200,7 +3243,9 @@ gfx::Rect ScreenRectOfView(NSView* view) {
     // settings root); the password manager is its own page.
     chrome::ShowPasswordManager(_browser);
   } else if (subpage.length) {
-    chrome::ShowSettingsSubPage(_browser, base::SysNSStringToUTF8(subpage));
+    // A tab of its own (an open one is reused), never replacing a New Tab Page.
+    ShowSingletonTab(
+        _browser.get(), GURL(std::string(chrome::kChromeUISettingsURL) + base::SysNSStringToUTF8(subpage)));
   } else {
     chrome::ShowSettings(_browser);
   }

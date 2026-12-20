@@ -90,7 +90,8 @@ PHASES=("$@")
   datasafety-kill-1 datasafety-kill-2 datasafety-corrupt datasafety-purge-1 datasafety-purge-2 \
   gaps gaps-corrupt helium-compat)
 # Opt-in only (named on the command line): soak (XN_SOAK_MIN, default 30 min),
-# tabs-crash (real chrome://crash), bench, onscreen, ubo, fullscreen.
+# tabs-crash (real chrome://crash), bench, onscreen, ubo, fullscreen, helium-ui
+# (stock Helium chrome must not be drawn; prints XENON-HELIUMUI lines).
 REPO="${REPO:-$(cd "$SRC/../.." && pwd)}"
 THRESHOLDS="$REPO/testdata/fullmode/thresholds.env"
 case "$APP" in */out/Release/*) PERF_COL=REL;; *) PERF_COL=DEV;; esac
@@ -108,7 +109,7 @@ for ph in "${PHASES[@]}"; do
                --disable-features=DisableLoadExtensionCommandLineSwitch,$FS_FEATURES ;;
     fullscreen) run fullscreen --xenon-selftest-page-base=$BASE --disable-features=$FS_FEATURES ;;
     app) run app --app=${BASE}xn-app.html ;;
-    appearance|loading|prompts|pathfinder|media|peek) run $ph --xenon-selftest-page-base=$BASE ;;
+    appearance|loading|prompts|pathfinder|media|peek|helium-ui) run $ph --xenon-selftest-page-base=$BASE ;;
     # The page embedded permission element (<usermedia type=camera>): fake
     # capture devices, never a real camera; macOS permission faked in-process.
     pepc) run pepc --xenon-selftest-page-base=$BASE --use-fake-device-for-media-stream \

@@ -3244,9 +3244,12 @@ void TestSpaceSwipeBlend(void) {
     [sb testSwipeToRaw:-pitch * p];
     Spin(0.02);
     NSString* tag = [NSString stringWithFormat:@"p=%.2f", p];
-    Check(ColorDistance(base(), TestLerp(oldBase, newBase, p)) < 0.02,
+    // The swipe lerps the stored colours and then adapts them (dark mode darkens
+    // in OKLab, 30%), so the shown colour is adapt(lerp), not lerp(adapt): close
+    // to the latter, equal at both ends.
+    Check(ColorDistance(base(), TestLerp(oldBase, newBase, p)) < 0.08,
           [tag stringByAppendingString:@": background base = lerp(old, new, p)"]);
-    Check(ColorDistance(blob(), TestLerp(oldBlob, newBlob, p)) < 0.02,
+    Check(ColorDistance(blob(), TestLerp(oldBlob, newBlob, p)) < 0.08,
           [tag stringByAppendingString:@": background gradient colour = lerp"]);
     Check(ColorDistance(glass.tintColor, TestLerp(oldTint, newTint, p)) < 0.01 &&
               ColorDistance(tglass.tintColor, TestLerp(oldTint, newTint, p)) < 0.01,
@@ -7449,7 +7452,14 @@ static CGFloat OpaqueCoverFraction(NSView* glass) {
 // a direct subview below all the glass views. Strength mode adds one Clear
 // glass view. Anything else is a stray view.
 static BOOL GlassStructureOk(XNGlassView* g) {
-  NSArray<NSView*>* subs = g.subviews;
+  // The layout tint overlay (above the glass, below the content) is not part of the glass.
+  NSMutableArray<NSView*>* subs = [g.subviews mutableCopy];
+  if (g.layoutTintView) {
+    if ([subs indexOfObject:g.layoutTintView] != [subs indexOfObject:g.effectView] + 1) {
+      return NO;
+    }
+    [subs removeObject:g.layoutTintView];
+  }
   NSUInteger fx = [subs indexOfObject:g.effectView];
   if (fx == NSNotFound || !g.contentView || g.contentView.superview != g) {
     return NO;
@@ -7594,8 +7604,17 @@ static BOOL SurfacesAreGlass(XNBrowserWindowController* c, BOOL tinted) {
     if (tinted) {
       ok &= bgTint && g.tintColor == bgTint && AlphaIn(g.tintColor, NSAppearanceNameAqua) <= 0.2 &&
             AlphaIn(g.tintColor, NSAppearanceNameDarkAqua) <= 0.2;
+      // The colours laid out like the background, aligned with it, visible
+      // at least as at 90 % glass: flat + layout tint >= 0.36.
+      NSView* lay = g.layoutTintView;
+      NSView* overlay = lay.subviews.firstObject;
+      NSRect want = [c.spaceBackgroundView convertRect:c.spaceBackgroundView.bounds toView:nil];
+      NSRect got = overlay ? [overlay convertRect:overlay.bounds toView:nil] : NSZeroRect;
+      ok &= lay && lay.alphaValue > 0.1 && fabs(NSMinX(got) - NSMinX(want)) < 1 &&
+            fabs(NSMaxY(got) - NSMaxY(want)) < 1 && fabs(NSWidth(got) - NSWidth(want)) < 1 &&
+            AlphaIn(g.tintColor, NSAppearanceNameAqua) + lay.alphaValue >= 0.35;
     } else {
-      ok &= g.tintColor == nil;
+      ok &= g.tintColor == nil && (!g.layoutTintView || g.layoutTintView.alphaValue < 0.01);
     }
   }
   return ok;
@@ -7671,9 +7690,13 @@ void TestCustomizeSpaceColor(void) {
       probe.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
       [probe viewDidChangeEffectiveAppearance];
       NSColor* lightBase = LayerColor(probe.colorLayer.backgroundColor);
-      Check(ColorDistance(darkBase, XNDefaultSpaceColorForDark(YES)) < 0.05 &&
+      // Dark mode darkens the background 30% toward black in OKLab (L * 0.7),
+      // keeping hue; light mode shows the periwinkle as it is.
+      CGFloat bl, bc, bh;
+      [XNColorDiscView getOKLCHForColor:darkBase lightness:&bl chroma:&bc hue:&bh];
+      Check(fabs(bl - 0.3545 * 0.7) < 0.015 && fabs(bh * 180 / M_PI - 261.84) < 3 &&
                 ColorDistance(lightBase, XNDefaultSpaceColorForDark(NO)) < 0.05,
-            @"the default-colour background is the dark blue in dark mode and periwinkle in light mode");
+            @"the default-colour background is the dark blue (30% darker) in dark mode and periwinkle in light mode");
     }
     {
       CGFloat dl, dc, dh;
@@ -7920,20 +7943,20 @@ void TestCustomizeSpaceColor(void) {
       Check(panel.disc.activeIndex == 0, @"point chip selects the active puck");
     }
 
-    // Presets: one carousel row: 10 vivid colours, 10 gradients, 30 more colours.
+    // Presets: one carousel row: 10 vivid colours, 12 gradients, 30 more colours.
     {
       XNColorDiscView* d = panel.disc;
       NSArray<NSDictionary*>* grads = [XNColorDiscView gradientPresets];
       NSArray<NSDictionary*>* cols = [XNColorDiscView colorPresets];
       NSArray<NSDictionary*>* ordered = [XNColorDiscView orderedPresets];
-      Check(grads.count == 10 && cols.count == 40 && ordered.count == 50 &&
-                panel.presetGrid.itemCount == 50,
-            @"presets: 10 gradients, 40 colours, one 50-swatch carousel row");
+      Check(grads.count == 12 && cols.count == 40 && ordered.count == 52 &&
+                panel.presetGrid.itemCount == 52,
+            @"presets: 12 gradients, 40 colours, one 52-swatch carousel row");
       BOOL orderOK = YES;
-      for (NSInteger i = 0; i < 50; ++i) {
+      for (NSInteger i = 0; i < 52; ++i) {
         NSDictionary* g = ordered[i];
         BOOL isGrad = [grads containsObject:g];
-        BOOL expectGrad = i >= 10 && i < 20;
+        BOOL expectGrad = i >= 10 && i < 22;
         orderOK = orderOK && isGrad == expectGrad;
         if (i < 10) {
           // Vivid: the colour presets' vivid tone (L 0.70, higher chroma).
@@ -7941,15 +7964,28 @@ void TestCustomizeSpaceColor(void) {
         }
       }
       Check(orderOK, @"presets: 10 vivid colours first, then the gradients, then the other colours");
-      BOOL fit = YES, sharedL = YES, offsetsOK = YES, inGamut = YES;
+      BOOL fit = YES, sharedL = YES, offsetsOK = YES, inGamut = YES, gradsOK = YES;
       for (NSDictionary* g in ordered) {
+        if ([grads containsObject:g]) {
+          // Web gradients: Custom, 3 points, lightness in the middle of the
+          // slider (0.40-0.60), points close to sRGB with a shared lightness.
+          NSArray<NSColor*>* gc = [XNColorDiscView colorsForPreset:g];
+          double gl = [g[@"lightness"] doubleValue];
+          gradsOK = gradsOK && [g[@"scheme"] integerValue] == XNColorSchemeCustom &&
+                    gc.count == 3 && gl >= 0.40 && gl <= 0.60;
+          for (NSColor* c in gc) {
+            CGFloat L, C, h;
+            [XNColorDiscView getOKLCHForColor:c lightness:&L chroma:&C hue:&h];
+            sharedL = sharedL && fabs(L - gl) < 0.012;
+          }
+          continue;
+        }
         XNColorScheme sc = (XNColorScheme)[g[@"scheme"] integerValue];
         NSArray<NSNumber*>* off = [XNColorDiscView hueOffsetsForScheme:sc
                                                                 spread:[g[@"spread"] doubleValue]];
         BOOL grad = [grads containsObject:g];
         fit = fit && sc != XNColorSchemeCustom &&
-              (grad ? (off.count >= 2 && off.count <= 3 && sc != XNColorSchemeMonochromatic)
-                    : (off.count == 1 && sc == XNColorSchemeMonochromatic));
+              (grad ? NO : (off.count == 1 && sc == XNColorSchemeMonochromatic));
         NSArray<NSColor*>* cs = [XNColorDiscView colorsForPreset:g];
         CGFloat L0, C0, h0;
         [XNColorDiscView getOKLCHForColor:cs[0] lightness:&L0 chroma:&C0 hue:&h0];
@@ -7965,7 +8001,8 @@ void TestCustomizeSpaceColor(void) {
           }
         }
       }
-      Check(fit, @"presets: gradients use 2-3 point schemes, colours are Monochromatic");
+      Check(gradsOK, @"presets: 12 web gradients are 3-point Custom sets, lightness mid-slider");
+      Check(fit, @"presets: colours are Monochromatic");
       Check(sharedL, @"presets: every point of a preset shares the preset's lightness");
       Check(offsetsOK, @"presets: hue offsets match the scheme");
       Check(inGamut, @"presets: colours are inside sRGB (chroma not reduced)");
@@ -7987,7 +8024,7 @@ void TestCustomizeSpaceColor(void) {
       NSArray<NSColor*>* want = [XNColorDiscView colorsForPreset:g];
       XNColorScheme gs = (XNColorScheme)[g[@"scheme"] integerValue];
       BOOL same = d.points.count == want.count && d.scheme == gs &&
-                  panel.schemeControl.selectedSegment == (NSInteger)gs;
+                  panel.schemeControl.selectedSegment == -1;  // Custom: no segment.
       for (NSUInteger i = 0; same && i < want.count; ++i) {
         same = SameColor(d.points[i], want[i], panel);
       }
@@ -8001,15 +8038,15 @@ void TestCustomizeSpaceColor(void) {
             @"clicking a colour preset sets Monochromatic and that colour");
       [d moveActivePuckToUnitPoint:NSMakePoint(0.2, 0.2)];
       Check(panel.presetGrid.selectedIndex == -1, @"editing the colour clears the preset selection");
-      // The carousel: 9 per page, paged by the chevrons.
+      // The carousel: 6 per page, paged by the chevrons.
       XNSwatchCarousel* pc = panel.presetCarousel;
-      NSInteger pages = (50 + pc.itemsPerPage - 1) / pc.itemsPerPage;
-      Check(pc.itemsPerPage == 9 && pc.pageCount == pages && pc.page == 0 &&
+      NSInteger pages = (52 + pc.itemsPerPage - 1) / pc.itemsPerPage;
+      Check(pc.itemsPerPage == 6 && pc.pageCount == pages && pc.page == 0 &&
                 !pc.previousButton.enabled && pc.nextButton.enabled &&
                 [pc.previousButton.accessibilityLabel isEqualToString:@"Previous presets"] &&
                 [pc.nextButton.accessibilityLabel isEqualToString:@"Next presets"] &&
                 !((NSButton*)pc.nextButton).isBordered,
-            @"carousel: 9 per page, first page, previous disabled, labelled borderless arrows");
+            @"carousel: 6 per page, first page, previous disabled, labelled borderless arrows");
       [pc.nextButton performClick:nil];
       Check(pc.page == 1 && pc.previousButton.enabled, @"next arrow pages forward");
       for (NSInteger i = 0; i < pages + 2; ++i) [pc.nextButton performClick:nil];
@@ -8020,7 +8057,24 @@ void TestCustomizeSpaceColor(void) {
       Spin(0.35);
       Check(fabs(NSMinX(pc.grid.frame) + (pages - 2) * pc.pageWidth) < 1,
             @"the strip has slid to the page's offset");
-      NSInteger far = 45;  // The last page.
+      {
+        // Room for the hover scale-up and the selection ring: every chip of a
+        // page sits at least 7pt inside the clip, left and right, and the row
+        // leaves 7pt above and below.
+        CGFloat clipW = NSWidth(pc.frame) - 44;
+        BOOL room = YES;
+        for (NSInteger p = 0; p < pc.pageCount; ++p) {
+          NSInteger first = p * pc.itemsPerPage;
+          NSInteger last = MIN(first + pc.itemsPerPage, pc.grid.itemCount) - 1;
+          CGFloat off = p * pc.pageWidth;
+          room = room && NSMinX([pc.grid rectForIndex:first]) - off >= 7 &&
+                 clipW - (NSMaxX([pc.grid rectForIndex:last]) - off) >= 7;
+        }
+        NSRect r0 = [pc.grid rectForIndex:0];
+        room = room && NSMinY(r0) >= 7 && NSHeight(pc.frame) - NSMaxY(r0) >= 7;
+        Check(room, @"carousel: chips keep room for the hover scale and the selection ring");
+      }
+      NSInteger far = 51;  // The last page.
       [pc setPage:0 animated:NO];
       [pc.grid pickItemAtIndex:far];
       Check(pc.page == far / pc.itemsPerPage && pc.grid.selectedIndex == far,
@@ -9226,6 +9280,30 @@ void TestPathfinderSmartCheck() {
   Check([SC siteRuleForURL:@"http://127.0.0.1:8799/doc"] == nil, @"site rules: reset");
 }
 
+// Xenon has no "On startup" setting: no popup with that label in |v|.
+static BOOL HasOnStartupRow(NSView* v) {
+  if ([v isKindOfClass:NSPopUpButton.class] && [v.accessibilityLabel isEqualToString:@"On startup"]) {
+    return YES;
+  }
+  for (NSView* sub in v.subviews) {
+    if (HasOnStartupRow(sub)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+// Settings keeps one window height on every tab: the Profiles pane's (a
+// taller pane scrolls). Named SettingsMaxFit for the existing checks.
+static CGFloat SettingsMaxFit(XNSettingsWindowController* wc) {
+  for (id<XNSettingsPane> p in wc.panes) {
+    if ([p.identifier isEqualToString:@"profiles"]) {
+      return p.fittingHeight;
+    }
+  }
+  return 0;
+}
+
 void TestSettingsWindow() {
   Note(@"scenario: settings window and pathfinder rules editor");
   XNMockEngine* model = [XNMockEngine sampleEngine];
@@ -9286,12 +9364,22 @@ void TestSettingsWindow() {
     Check(wc.currentSection == i && wc.sectionView.superview && [tb.selectedItemIdentifier isEqualToString:wc.panes[(NSUInteger)i].identifier] &&
               [wc.window.title isEqualToString:expectedTitles[(NSUInteger)i]],
           [label stringByAppendingString:@" shows, titles the window, selects its toolbar item"]);
-    Check(fabs(NSHeight(content) - (wc.panes[(NSUInteger)i].fittingHeight + 16)) < 1.5 && fabs(NSMaxY(wc.window.frame) - topBefore) < 1.5 &&
+    Check(fabs(NSHeight(wc.window.contentLayoutRect) - (SettingsMaxFit(wc) + 16)) < 1.5 && fabs(NSMaxY(wc.window.frame) - topBefore) < 1.5 &&
               NSWidth(wc.window.frame) == fixedWidth,
-          [label stringByAppendingFormat:@": window height fits the pane, top edge and width fixed (content %.0f fit %.0f top %.1f width %.0f/%.0f win %@ vf %@)", NSHeight(content), wc.panes[(NSUInteger)i].fittingHeight, NSMaxY(wc.window.frame) - topBefore, NSWidth(wc.window.frame), fixedWidth, NSStringFromRect(wc.window.frame), NSStringFromRect(wc.window.screen.visibleFrame)]);
-    heightsDiffer |= fabs(NSHeight(wc.window.frame) - firstHeight) > 20;
+          [label stringByAppendingFormat:@": window height is the Profiles pane's, top edge and width fixed (max %.0f count %lu content %.0f fit %.0f top %.1f width %.0f/%.0f win %@ vf %@)", SettingsMaxFit(wc), (unsigned long)wc.panes.count, NSHeight(content), wc.panes[(NSUInteger)i].fittingHeight, NSMaxY(wc.window.frame) - topBefore, NSWidth(wc.window.frame), fixedWidth, NSStringFromRect(wc.window.frame), NSStringFromRect(wc.window.screen.visibleFrame)]);
+    heightsDiffer |= fabs(NSHeight(wc.window.frame) - firstHeight) > 1.5;
   }
-  Check(heightsDiffer, @"settings: the window height changes between panes");
+  Check(!heightsDiffer, @"settings: the window height is the same on every tab");
+  // A pane taller than that height scrolls (from its top); a shorter one does not.
+  for (NSInteger i = 0; i < kXNSettingsSectionCount; ++i) {
+    [wc selectSection:(XNSettingsSection)i];
+    [wc.window layoutIfNeeded];
+    NSScrollView* sv = wc.sectionScrollView;
+    const BOOL taller = wc.panes[(NSUInteger)i].fittingHeight > NSHeight(sv.contentView.bounds) + 1;
+    const BOOL scrolls = NSHeight(sv.documentView.frame) > NSHeight(sv.contentView.bounds) + 1;
+    Check(sv && taller == scrolls && fabs(NSMinY(sv.contentView.bounds)) < 1.5,
+          [NSString stringWithFormat:@"settings: pane %ld scrolls only when taller than the window, at its top (doc %.0f view %.0f)", (long)i, NSHeight(sv.documentView.frame), NSHeight(sv.contentView.bounds)]);
+  }
   [wc selectSection:XNSettingsSectionGeneral];
   // Toolbar item click picks the pane.
   NSToolbarItem* linksItem = tb.items[3];
@@ -9338,19 +9426,18 @@ void TestSettingsWindow() {
   [wc selectSection:XNSettingsSectionGeneral];
   [wc selectSection:XNSettingsSectionShortcuts];
   BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-  Check(reduce || (wc.transitionRunning && wc.sectionView.superview.subviews.count == 2), @"settings: pane change cross-fades (two panes while it runs)");
+  Check(reduce || (wc.transitionRunning && wc.paneHostView.subviews.count == 2), @"settings: pane change cross-fades (two panes while it runs)");
   Spin(0.7);
-  Check(!wc.transitionRunning && wc.sectionView.superview.subviews.count == 1 && wc.sectionView.alphaValue == 1, @"settings: cross-fade ends with one opaque pane");
+  Check(!wc.transitionRunning && wc.paneHostView.subviews.count == 1 && wc.sectionScrollView.alphaValue == 1, @"settings: cross-fade ends with one opaque pane");
   // Rapid switches snap the running fade: only the last pane stays.
   [wc selectSection:XNSettingsSectionAppearance];
   [wc selectSection:XNSettingsSectionLinks];
   [wc selectSection:XNSettingsSectionAdvanced];
   Spin(0.7);
-  Check(wc.sectionView.superview.subviews.count == 1 && wc.currentSection == XNSettingsSectionAdvanced && wc.sectionView.alphaValue == 1,
+  Check(wc.paneHostView.subviews.count == 1 && wc.currentSection == XNSettingsSectionAdvanced && wc.sectionScrollView.alphaValue == 1,
         @"settings: rapid pane changes end on the last pane");
   {
-    NSRect content = [wc.window contentRectForFrameRect:wc.window.frame];
-    Check(fabs(NSHeight(content) - (wc.currentPane.fittingHeight + 16)) < 1.5, @"settings: window height follows the last pane after a fade");
+    Check(fabs(NSHeight(wc.window.contentLayoutRect) - (SettingsMaxFit(wc) + 16)) < 1.5, @"settings: window height stays the Profiles pane's after a fade");
   }
   wc.animationsEnabled = NO;
   // Cmd+W closes (and a new show brings it back).
@@ -9706,14 +9793,14 @@ void TestProfilesPane() {
   Check([pane.selectedProfileID isEqualToString:@"mock-profile-work"] && [pane.profileTitleLabel.stringValue containsString:@"Work"],
         @"profiles: the current Space's profile is selected");
   Check(pane.shownSettings && pane.archivePopup.enabled && pane.suggestSwitch.enabled && pane.searchEnginePopup.enabled &&
-            pane.downloadChooseButton.enabled && pane.errorLabel.hidden && pane.dataRows.count == 5,
+            pane.downloadChooseButton.enabled && pane.errorLabel.hidden && pane.dataRows.count == 4,
         @"profiles: the selected profile's settings are shown and editable");
   Check(pane.searchEnginePopup.numberOfItems == 5 && [pane.searchEnginePopup.titleOfSelectedItem isEqualToString:@"DuckDuckGo"] &&
             pane.archivePopup.indexOfSelectedItem == 0 && pane.suggestSwitch.state == NSControlStateValueOn,
         @"profiles: engine, archive and suggestions show the profile's values");
-  NSArray* rowTitles = @[ @"Privacy and Security", @"Passwords", @"Credit Cards", @"Notifications", @"Clear Browsing Data" ];
+  NSArray* rowTitles = @[ @"Privacy and Security", @"Passwords", @"Notifications", @"Clear Browsing Data" ];
   BOOL rowsOk = YES;
-  for (NSUInteger i = 0; i < 5; ++i) rowsOk &= [pane.dataRows[i].title isEqualToString:rowTitles[i]] && pane.dataRows[i].image != nil;
+  for (NSUInteger i = 0; i < 4; ++i) rowsOk &= [pane.dataRows[i].title isEqualToString:rowTitles[i]] && pane.dataRows[i].image != nil;
   Check(rowsOk, @"profiles: Your Data and Settings rows, with arrows");
   Check(pane.removeButton.enabled && pane.addButton.enabled && pane.renameButton.enabled, @"profiles: + - edit enabled");
 
@@ -9759,9 +9846,9 @@ void TestProfilesPane() {
             Shown(model).store.space == model.spaceList.spaces[1],
         @"profiles: Passwords opens chrome://settings/passwords in Personal's Space");
   [model selectSpaceAtIndex:0];
-  NSArray* pages = @[ @"privacy", @"passwords", @"payments", @"content/notifications", @"clearBrowserData" ];
+  NSArray* pages = @[ @"privacy", @"passwords", @"content/notifications", @"clearBrowserData" ];
   BOOL pagesOk = YES;
-  for (NSUInteger i = 0; i < 5; ++i) {
+  for (NSUInteger i = 0; i < 4; ++i) {
     [pane.dataRows[i] performClick:nil];
     pagesOk &= [model.window.lastOpenedSettingsPage isEqualToString:pages[i]];
   }
@@ -10589,6 +10676,33 @@ void TestShortcutsPane() {
             [pane.shownSections.lastObject.title isEqualToString:kXNShortcutChromiumSectionTitle] &&
             ![pane capsuleForCommand:@"chromium.Print"].enabled,
         @"shortcuts pane: grouped list with capsules; Chromium's list is read-only");
+  {
+    // Drawing a key capsule must never raise (a nil in its attributes
+    // dictionary crashed the app inside drawRect: once): every state, both
+    // appearances.
+    NSView* cap = [pane capsuleForCommand:@"tab.new"];
+    BOOL drew = YES;
+    @try {
+      for (NSString* appearance : {NSAppearanceNameAqua, NSAppearanceNameDarkAqua}) {
+        cap.appearance = [NSAppearance appearanceNamed:appearance];
+        for (int state = 0; state < 8; ++state) {
+          [cap setValue:@((state & 1) != 0) forKey:@"recording"];
+          [cap setValue:@((state & 2) != 0) forKey:@"customized"];
+          [cap setValue:@((state & 4) != 0) forKey:@"readOnly"];
+          NSBitmapImageRep* rep = [cap bitmapImageRepForCachingDisplayInRect:cap.bounds];
+          [cap cacheDisplayInRect:cap.bounds toBitmapImageRep:rep];
+        }
+      }
+    } @catch (NSException* e) {
+      drew = NO;
+    }
+    cap.appearance = nil;
+    [cap setValue:@NO forKey:@"recording"];
+    [cap setValue:@NO forKey:@"customized"];
+    [cap setValue:@NO forKey:@"readOnly"];
+    Check(drew, @"shortcuts pane: key capsules draw in every state and appearance without raising");
+    Check(XNTheme.accent != nil, @"theme: the accent colour is never nil");
+  }
   // Space rows follow the Space list.
   NSString* first = model.spaceList.spaces[0].name;
   NSInteger count = (NSInteger)model.spaceList.spaces.count;
@@ -10929,20 +11043,7 @@ void TestSettingsAccessibility() {
   [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
   gp = (XNGeneralPane*)wc.currentPane;
   Check([gp.defaultBrowserLabel.stringValue containsString:@"is your default"] && !gp.makeDefaultButton.enabled, @"general: a default Xenon shows it, button off");
-  Check(gp.startupPopup.numberOfItems == 2 && gp.startupPopup.indexOfSelectedItem == 0 && gp.startupPopup.enabled && gp.startupManagedLabel == nil,
-        @"general: On startup offers new tab / continue, new tab selected");
-  [gp.startupPopup selectItemAtIndex:1];
-  [gp.startupPopup sendAction:gp.startupPopup.action to:gp.startupPopup.target];
-  Check(model.startupBehavior == XNStartupBehaviorContinue, @"general: Continue where you left off writes the model");
-  [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
-  gp = (XNGeneralPane*)wc.currentPane;
-  Check(gp.startupPopup.indexOfSelectedItem == 1, @"general: the stored startup choice shows again");
-  model.window.mockStartupBehaviorManaged = YES;
-  [wc showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
-  gp = (XNGeneralPane*)wc.currentPane;
-  Check(!gp.startupPopup.enabled && !gp.startupManagedLabel.hidden, @"general: a managed startup setting is read-only with a note");
-  model.window.mockStartupBehaviorManaged = NO;
-  model.startupBehavior = XNStartupBehaviorNewTab;
+  Check(!HasOnStartupRow(gp.view), @"general: there is no On startup setting");
 
   // Window restore: position and last pane, across opens and "restarts".
   NSURL* stateURL = [NSURL fileURLWithPath:[gOutDir stringByAppendingPathComponent:@"settings-window-restore.plist"]];
@@ -10966,7 +11067,7 @@ void TestSettingsAccessibility() {
   [wc showForModel:model section:XNSettingsSectionLastUsed relativeToWindow:c.window];
   Check(wc.currentSection == XNSettingsSectionAdvanced && fabs(NSMinX(wc.window.frame) - wantTL.x) < 1 && fabs(NSMaxY(wc.window.frame) - wantTL.y) < 1,
         @"restore: reopening shows the last pane at the same corner");
-  Check(fabs(NSHeight([wc.window contentRectForFrameRect:wc.window.frame]) - (wc.currentPane.fittingHeight + 16)) < 1.5, @"restore: height still follows the pane");
+  Check(fabs(NSHeight(wc.window.contentLayoutRect) - (SettingsMaxFit(wc) + 16)) < 1.5, @"restore: height still the Profiles pane's");
   XNSettingsWindowController* fresh = [[XNSettingsWindowController alloc] init];
   fresh.stateFileURL = stateURL;
   fresh.animationsEnabled = NO;

@@ -120,6 +120,17 @@ typedef NS_ENUM(NSInteger, XNPressStyle) {
                 duration:(NSTimeInterval)duration;
 // YES while an animateTintColor: transition is running.
 @property(nonatomic, readonly) BOOL tintAnimating;
+// The Space's colours laid out as its background shows them (flat, diagonal
+// gradient or blended blobs), drawn over the glass at |alpha|, aligned with
+// |layoutTintReference| (the real background view, window-sized) so the
+// tint continues the colours behind the glass instead of one flat average.
+// No points or alpha 0: nothing shows.
+@property(nonatomic, weak, nullable) NSView* layoutTintReference;
+- (void)setLayoutTintPoints:(nullable NSArray<NSColor*>*)points
+                      alpha:(CGFloat)alpha
+                   animated:(BOOL)animated;
+// The overlay's view (tests), nil until a tint was set.
+@property(nonatomic, readonly, nullable) NSView* layoutTintView;
 @end
 
 // lerp(a, b, t) in sRGB RGBA, resolved under |appearance| (dynamic colours

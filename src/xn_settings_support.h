@@ -53,7 +53,7 @@ inline NSStackView* HRow(NSArray<NSView*>* views, CGFloat spacing) {
 // this tall, in every pane, so switches, pop-ups, buttons and fields line up
 // to one rhythm. Taller content (a wrapped note, a stacked control) keeps its
 // natural height: the row grows, it is never squashed.
-inline constexpr CGFloat kSettingsRowHeight = 36;
+inline constexpr CGFloat kSettingsRowHeight = 30;
 
 inline void ApplyRowHeight(NSView* row) {
   [row.heightAnchor constraintGreaterThanOrEqualToConstant:kSettingsRowHeight].active = YES;
@@ -97,8 +97,8 @@ inline void FillWidth(NSStackView* stack, NSArray<NSView*>* rows) {
 inline NSView* WrapPane(NSArray<NSView*>* views, NSArray<NSView*>* wide) {
   NSView* container = [[NSView alloc] init];
   container.translatesAutoresizingMaskIntoConstraints = NO;
-  NSStackView* stack = VStack(views, 14);
-  stack.edgeInsets = NSEdgeInsetsMake(24, 28, 28, 28);
+  NSStackView* stack = VStack(views, 10);
+  stack.edgeInsets = NSEdgeInsetsMake(18, 28, 22, 28);
   [container addSubview:stack];
   [stack.topAnchor constraintEqualToAnchor:container.topAnchor].active = YES;
   [stack.leadingAnchor constraintEqualToAnchor:container.leadingAnchor].active = YES;
@@ -106,6 +106,29 @@ inline NSView* WrapPane(NSArray<NSView*>* views, NSArray<NSView*>* wide) {
   [stack.bottomAnchor constraintLessThanOrEqualToAnchor:container.bottomAnchor].active = YES;
   FillWidth(stack, wide);
   return container;
+}
+
+// One topic of a pane: |rows| on a glass card, a hairline between them (Arc's
+// partitions). Add the card to the pane's wide views.
+inline NSView* GroupCard(NSArray<NSView*>* rows) {
+  NSMutableArray<NSView*>* items = [NSMutableArray array];
+  for (NSView* row in rows) {
+    if (items.count) {
+      NSBox* line = [[NSBox alloc] init];
+      line.boxType = NSBoxSeparator;
+      line.translatesAutoresizingMaskIntoConstraints = NO;
+      [items addObject:line];
+    }
+    [items addObject:row];
+  }
+  NSStackView* stack = VStack(items, 3);
+  stack.edgeInsets = NSEdgeInsetsMake(4, 14, 4, 14);
+  FillWidth(stack, items);
+  XNGlassView* card = [[XNGlassView alloc] initWithFrame:NSMakeRect(0, 0, 100, 40)];
+  card.translatesAutoresizingMaskIntoConstraints = NO;
+  card.cornerRadius = 12;
+  card.contentView = stack;
+  return card;
 }
 
 }  // namespace xnsettings

@@ -127,6 +127,10 @@ static const NSTimeInterval kXNSpaceCrossfadeDuration = 0.25;
                progress:(CGFloat)progress;
 // The glass tint for |points| at |level| (what -glassTintColor returns for a
 // view showing them), without needing a view.
+// Alpha of the layout tint over the glass (the Space's colours as the
+// background lays them out): what the flat tint lacks to reach the strength
+// seen at 90 % glass, none at Clear. Add to the flat tint of the same level.
++ (CGFloat)layoutTintAlphaForGlassLevel:(CGFloat)level;
 + (nullable NSColor*)glassTintForPoints:(NSArray<NSColor*>*)points
                              glassLevel:(CGFloat)level;
 // Layers, for tests.

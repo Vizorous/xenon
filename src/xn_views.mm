@@ -10,6 +10,7 @@
 #include <cmath>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 
 void XNActivate(NSArray<NSLayoutConstraint*>* constraints) {
   [NSLayoutConstraint activateConstraints:constraints];
@@ -442,6 +443,9 @@ static NSPoint gTestPointer = {NAN, NAN};
   CGFloat _strength;
   CGFloat _blur;
   NSTimer* _tintTimer;
+  NSView* _layoutTintClip;  // Clips the overlay to the glass shape.
+  XNSpaceBackgroundView* _layoutTint;
+  NSMutableArray<NSView*>* _observedViews;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -577,6 +581,7 @@ static NSPoint gTestPointer = {NAN, NAN};
 - (void)setCornerRadius:(CGFloat)cornerRadius {
   _cornerRadius = cornerRadius;
   _blurView.layer.cornerRadius = cornerRadius;
+  _layoutTintClip.layer.cornerRadius = cornerRadius;
   if (@available(macOS 26.0, *)) {
     ((NSGlassEffectView*)_effect).cornerRadius = cornerRadius;
     ((NSGlassEffectView*)_clearEffect).cornerRadius = cornerRadius;
@@ -695,6 +700,120 @@ static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4
 
 - (void)dealloc {
   [_tintTimer invalidate];
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+#pragma mark Layout tint
+
+- (NSView*)layoutTintView {
+  return _layoutTintClip;
+}
+
+- (void)setLayoutTintReference:(NSView*)reference {
+  _layoutTintReference = reference;
+  [self observeGeometry];
+  [self updateLayoutTintGeometry];
+}
+
+- (void)setLayoutTintPoints:(NSArray<NSColor*>*)points
+                      alpha:(CGFloat)alpha
+                   animated:(BOOL)animated {
+  const BOOL show = points.count > 0 && alpha > 0.001;
+  if (!show && !_layoutTintClip) {
+    return;
+  }
+  if (!_layoutTintClip) {
+    _layoutTintClip = [[NSView alloc] initWithFrame:self.bounds];
+    _layoutTintClip.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _layoutTintClip.wantsLayer = YES;
+    _layoutTintClip.layer.masksToBounds = YES;
+    _layoutTintClip.layer.cornerCurve = kCACornerCurveContinuous;
+    _layoutTintClip.layer.cornerRadius = _cornerRadius;
+    _layoutTintClip.alphaValue = 0;
+    _layoutTint = [[XNSpaceBackgroundView alloc] init];
+    [_layoutTintClip addSubview:_layoutTint];
+    // Above the glass, below the content.
+    [self addSubview:_layoutTintClip positioned:NSWindowAbove relativeTo:_effect];
+    [self observeGeometry];
+  }
+  _layoutTintClip.layer.cornerRadius = _cornerRadius;
+  if (points.count) {
+    [_layoutTint setPoints:points patternID:@"none" patternOpacity:0 animated:animated && self.window != nil];
+  }
+  const CGFloat target = show ? std::min<CGFloat>(1, alpha) : 0;
+  if (animated && self.window &&
+      !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+      ctx.duration = 0.25;
+      self->_layoutTintClip.animator.alphaValue = target;
+    }];
+  } else {
+    _layoutTintClip.alphaValue = target;
+  }
+  [self updateLayoutTintGeometry];
+}
+
+// Aligns the overlay with the reference view's window position.
+- (void)updateLayoutTintGeometry {
+  if (!_layoutTintClip) {
+    return;
+  }
+  _layoutTintClip.frame = self.bounds;
+  NSView* ref = _layoutTintReference;
+  if (ref && self.window && ref.window == self.window) {
+    _layoutTint.frame = [_layoutTintClip convertRect:ref.bounds fromView:ref];
+  } else {
+    _layoutTint.frame = self.bounds;
+  }
+}
+
+// The overlay follows the glass when the glass or any ancestor moves or
+// resizes, and when the reference view resizes.
+- (void)observeGeometry {
+  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+  for (NSView* v in _observedViews) {
+    [center removeObserver:self name:NSViewFrameDidChangeNotification object:v];
+    [center removeObserver:self name:NSViewBoundsDidChangeNotification object:v];
+  }
+  _observedViews = [NSMutableArray array];
+  if (!_layoutTintClip && !_layoutTintReference) {
+    return;
+  }
+  NSMutableArray<NSView*>* views = [NSMutableArray array];
+  for (NSView* v = self; v; v = v.superview) {
+    [views addObject:v];
+  }
+  if (_layoutTintReference) {
+    [views addObject:_layoutTintReference];
+  }
+  for (NSView* v in views) {
+    v.postsFrameChangedNotifications = YES;
+    v.postsBoundsChangedNotifications = YES;
+    for (NSNotificationName name : {NSViewFrameDidChangeNotification, NSViewBoundsDidChangeNotification}) {
+      [center addObserver:self selector:@selector(geometryChanged:) name:name object:v];
+    }
+    [_observedViews addObject:v];
+  }
+}
+
+- (void)geometryChanged:(NSNotification*)note {
+  [self updateLayoutTintGeometry];
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  [self observeGeometry];
+  [self updateLayoutTintGeometry];
+}
+
+- (void)viewDidMoveToSuperview {
+  [super viewDidMoveToSuperview];
+  [self observeGeometry];
+}
+
+- (void)viewWillDraw {
+  [super viewWillDraw];
+  [self updateLayoutTintGeometry];
 }
 
 - (void)setContentView:(NSView*)contentView {
@@ -722,6 +841,7 @@ static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4
   _clearEffect.frame = self.bounds;
   _blurView.frame = self.bounds;
   _contentView.frame = _contentView.superview.bounds;
+  [self updateLayoutTintGeometry];
 }
 
 @end

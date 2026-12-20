@@ -852,30 +852,41 @@ OKLCH OKLCHFromColor(NSColor* color) {
   return @[];
 }
 
-// 10 gradients: 2-3 colours that share one OKLCH lightness, hue offsets from
-// one of the schemes, chroma checked to sit inside sRGB for every point.
+// 12 gradients from webgradients.com (start, middle, end colour of each),
+// kept as OKLCH hue and chroma per point, with one shared lightness lowered
+// to the middle of the slider (the web originals are mostly pale) so they
+// work on dark backgrounds too. They are Custom point sets: the primary
+// (middle of the swatch) is the web gradient's middle colour, colour 2 its
+// start, colour 3 its end.
 + (NSArray<NSDictionary*>*)gradientPresets {
-  struct Row { NSString* name; XNColorScheme scheme; double hue, chroma, L, spread; };
+  struct Row { NSString* name; double L; double c[3][2]; };  // c: {chroma, hue deg}.
   static const Row rows[] = {
-    {@"Sunset", XNColorSchemeAnalogous, 45, 0.147, 0.75, 35},
-    {@"Ocean", XNColorSchemeAnalogous, 235, 0.117, 0.72, 30},
-    {@"Aurora", XNColorSchemeAnalogous, 165, 0.127, 0.78, 40},
-    {@"Dusk", XNColorSchemeComplementary, 270, 0.130, 0.68, 0},
-    {@"Coral Reef", XNColorSchemeComplementary, 25, 0.117, 0.72, 0},
-    {@"Teal and Amber", XNColorSchemeComplementary, 200, 0.116, 0.72, 0},
-    {@"Tropical", XNColorSchemeSplitComplementary, 15, 0.140, 0.74, 35},
-    {@"Iris", XNColorSchemeSplitComplementary, 280, 0.130, 0.70, 30},
-    {@"Carnival", XNColorSchemeTriadic, 30, 0.138, 0.72, 0},
-    {@"Primary Pop", XNColorSchemeTriadic, 265, 0.150, 0.68, 0},
+    {@"Sweet Period", 0.53, {{0.153, 271.4}, {0.111, 329.1}, {0.112, 80.5}}},
+    {@"Purple Division", 0.54, {{0.252, 291.7}, {0.147, 302.7}, {0.067, 348.8}}},
+    {@"Sky Glider", 0.55, {{0.075, 190.4}, {0.113, 269.1}, {0.223, 288.3}}},
+    {@"Love Kiss", 0.58, {{0.253, 20.1}, {0.174, 25.1}, {0.098, 37.8}}},
+    {@"Phoenix Start", 0.58, {{0.233, 33.3}, {0.175, 59.4}, {0.174, 95.6}}},
+    {@"Plum Bath", 0.42, {{0.222, 348.0}, {0.208, 318.9}, {0.247, 292.9}}},
+    {@"North Miracle", 0.58, {{0.138, 196.5}, {0.127, 303.6}, {0.321, 327.7}}},
+    {@"Fabled Sunset", 0.42, {{0.112, 285.5}, {0.160, 299.0}, {0.251, 12.6}}},
+    {@"Tempting Azure", 0.58, {{0.149, 154.5}, {0.094, 179.6}, {0.083, 229.9}}},
+    {@"Happy Fisher", 0.58, {{0.102, 200.9}, {0.110, 234.4}, {0.146, 256.9}}},
+    {@"Spiky Naga", 0.42, {{0.082, 280.9}, {0.083, 277.9}, {0.086, 280.7}}},
+    {@"Strong Bliss", 0.58, {{0.131, 8.7}, {0.164, 9.4}, {0.145, 18.0}}},
   };
   static NSArray* presets;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     NSMutableArray* out = [NSMutableArray array];
     for (const Row& r : rows) {
+      // Points in preset order: primary (middle), colour 2 (start), colour 3 (end).
+      NSMutableArray* pts = [NSMutableArray array];
+      for (int k : {1, 0, 2}) {
+        [pts addObject:@[ @(r.c[k][0]), @(r.c[k][1]) ]];
+      }
       [out addObject:@{
-        @"name" : r.name, @"scheme" : @(r.scheme), @"hue" : @(r.hue),
-        @"chroma" : @(r.chroma), @"lightness" : @(r.L), @"spread" : @(r.spread)
+        @"name" : r.name, @"scheme" : @(XNColorSchemeCustom), @"lightness" : @(r.L),
+        @"points" : pts
       }];
     }
     presets = out;
@@ -946,7 +957,7 @@ OKLCH OKLCHFromColor(NSColor* color) {
   return presets;
 }
 
-// One row: 10 vivid single colours, the 10 gradients, then the other 30
+// One row: 10 vivid single colours, the 12 gradients, then the other 30
 // single colours (light and deep tones, two more vivid hues, the neutrals).
 + (NSArray<NSDictionary*>*)orderedPresets {
   static NSArray* ordered;
@@ -973,9 +984,16 @@ OKLCH OKLCHFromColor(NSColor* color) {
 
 // The preset's colours in scheme order (primary first).
 + (NSArray<NSColor*>*)colorsForPreset:(NSDictionary*)preset {
+  NSMutableArray* colors = [NSMutableArray array];
+  if (NSArray<NSArray<NSNumber*>*>* pts = preset[@"points"]) {
+    for (NSArray<NSNumber*>* p in pts) {
+      [colors addObject:ColorFromOKLCH([preset[@"lightness"] doubleValue], p[0].doubleValue,
+                                       p[1].doubleValue * M_PI / 180)];
+    }
+    return colors;
+  }
   XNColorScheme scheme = (XNColorScheme)[preset[@"scheme"] integerValue];
   double hue = [preset[@"hue"] doubleValue] * M_PI / 180;
-  NSMutableArray* colors = [NSMutableArray array];
   for (NSNumber* o in [self hueOffsetsForScheme:scheme spread:[preset[@"spread"] doubleValue]]) {
     [colors addObject:ColorFromOKLCH([preset[@"lightness"] doubleValue],
                                      [preset[@"chroma"] doubleValue], hue + o.doubleValue)];
@@ -991,6 +1009,26 @@ OKLCH OKLCHFromColor(NSColor* color) {
     from.push_back([self unitPointAtIndex:i]);
   }
   _scheme = (XNColorScheme)[preset[@"scheme"] integerValue];
+  if (NSArray<NSArray<NSNumber*>*>* pts = preset[@"points"]) {
+    // Explicit point set (Custom scheme): no regeneration from the primary.
+    _lch.clear();
+    for (NSArray<NSNumber*>* p in pts) {
+      _lch.push_back(OKLCH{[preset[@"lightness"] doubleValue], p[0].doubleValue,
+                           p[1].doubleValue * M_PI / 180});
+    }
+    NSMutableArray* colors = [NSMutableArray array];
+    for (NSUInteger i = 0; i < _lch.size(); ++i) {
+      [colors addObject:[self colorForLCHAtIndex:i]];
+    }
+    _points = colors;
+    _activeIndex = 0;
+    [self syncSlider];
+    [self startKnobGlideFrom:from];
+    if (_onChange) {
+      _onChange();
+    }
+    return;
+  }
   double spread = [preset[@"spread"] doubleValue];
   if (spread > 0) {
     _spread = spread;
@@ -2059,14 +2097,21 @@ constexpr NSInteger kSchemeCount = 5;
   return (NSInteger)_items.count;
 }
 
-// One shape for every swatch: a rounded chip. 9 per page in the carousel's
-// 224pt clip: 18pt chips on a 24.8pt pitch (6.8pt apart).
+// One shape for every swatch: a rounded chip. 6 per page in the carousel's
+// 224pt clip: 28pt chips on a 36pt pitch (8pt apart), starting 8pt in. The
+// next page's first chip then starts exactly at the clip's edge (hidden) and
+// the page's own first and last chips keep 8pt of room for the hover scale-up
+// (+2.5pt) and the selection ring (about 4pt out), so nothing is cut off.
 - (NSSize)itemSize {
-  return NSMakeSize(18, 18);
+  return NSMakeSize(28, 28);
 }
 
 - (CGFloat)gap {
-  return 224.0 / 9 - 18;
+  return 8;
+}
+
++ (CGFloat)edgeInset {
+  return 8;
 }
 
 - (CGFloat)stride {
@@ -2074,12 +2119,12 @@ constexpr NSInteger kSchemeCount = 5;
 }
 
 + (CGFloat)rowHeight {
-  return 18 + 12;  // Room for the hover scale-up and the selection ring.
+  return 28 + 2 * 10;  // 10pt above and below for the hover scale-up and the ring.
 }
 
 - (NSRect)rectForIndex:(NSInteger)i {
   NSSize sz = [self itemSize];
-  return NSMakeRect(4 + i * [self stride], 6, sz.width, sz.height);
+  return NSMakeRect([XNSwatchGridView edgeInset] + i * [self stride], 10, sz.width, sz.height);
 }
 
 - (void)setItems:(NSArray<NSArray<NSColor*>*>*)items {
@@ -2096,7 +2141,7 @@ constexpr NSInteger kSchemeCount = 5;
     [radios addObject:r];
   }
   _radios = radios;
-  [self setFrameSize:NSMakeSize(4 + _items.count * [self stride],
+  [self setFrameSize:NSMakeSize([XNSwatchGridView edgeInset] + _items.count * [self stride],
                                 [XNSwatchGridView rowHeight])];
   self.needsDisplay = YES;
 }
@@ -2184,18 +2229,39 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
     [shape fill];
     return;
   }
-  NSColor* first = cs.count > 1 ? cs[1] : cs[0];
-  NSColor* last = cs.count > 2 ? cs[2] : first;
-  NSArray<NSColor*>* colors;
-  NSArray<NSNumber*>* locations;
-  // Chips show roughly equal bands: a narrow primary plateau, wide feathering.
-  XNGradientStops(cs[0], first, last, 0.4, &colors, &locations);
-  CGFloat loc[64];
-  for (NSUInteger i = 0; i < locations.count && i < 64; ++i) {
-    loc[i] = locations[i].doubleValue;
+  // Every colour owns an equal share of the chip (a third for three, a half
+  // for two), solid at the middle of its share and OKLab-blended between, so
+  // each one stays visible. Order along the diagonal: colour 2, primary,
+  // colour 3.
+  NSMutableArray<NSColor*>* seq = [NSMutableArray array];
+  if (cs.count > 1) [seq addObject:cs[1]];
+  [seq addObject:cs[0]];
+  if (cs.count > 2) [seq addObject:cs[2]];
+  NSMutableArray<NSColor*>* colors = [NSMutableArray array];
+  std::vector<CGFloat> locVec;
+  const CGFloat share = 1.0 / seq.count;
+  const CGFloat half = share * 0.17;  // Solid plateau: a third of the share.
+  for (NSUInteger k = 0; k < seq.count; ++k) {
+    const CGFloat mid = (k + 0.5) * share;
+    // Plateau of colour k (the first and last extend to the chip's corners).
+    [colors addObject:seq[k]];
+    locVec.push_back(k == 0 ? 0 : mid - half);
+    [colors addObject:seq[k]];
+    locVec.push_back(k + 1 == seq.count ? 1 : mid + half);
+    if (k + 1 < seq.count) {
+      // Smooth OKLab blend from this plateau to the next one.
+      NSArray<NSColor*>* blend;
+      NSArray<NSNumber*>* bl;
+      XNGradientStops(seq[k + 1], seq[k], seq[k + 1], 0.5, &blend, &bl);
+      const CGFloat a = mid + half, b = mid + share - half;
+      for (int n = 1; n < 10; ++n) {  // Inside the blend; its ends are the plateaus.
+        [colors addObject:blend[n]];
+        locVec.push_back(a + (b - a) * n / 10.0);
+      }
+    }
   }
   NSGradient* g = [[NSGradient alloc] initWithColors:colors
-                                         atLocations:loc
+                                         atLocations:locVec.data()
                                           colorSpace:NSColorSpace.sRGBColorSpace];
   CGFloat w = NSWidth(r), h = NSHeight(r);
   CGFloat k = 2 * w * h / (w * w + h * h);
@@ -2458,8 +2524,8 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   [self addSubview:_schemeControl];
   y += 28 + 12;
 
-  // Presets: one carousel row, no section labels: 10 vivid colours, the 10
-  // scheme-based gradients, then the other colours.
+  // Presets: one carousel row, no section labels: 10 vivid colours, the 12
+  // web gradients, then the other colours.
   {
     NSArray<NSDictionary*>* presets = [XNColorDiscView orderedPresets];
     _presetGrid = [[XNSwatchGridView alloc] initWithFrame:NSZeroRect];
@@ -2468,14 +2534,14 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
     NSMutableArray* names = [NSMutableArray array];
     for (NSDictionary* g in presets) {
       // Primary first, then the secondaries; the chip draws colour 2, the
-      // primary, colour 3 in equal bands on a 45 degree diagonal.
+      // primary, colour 3 in equal thirds on a 45 degree diagonal.
       [items addObject:[XNColorDiscView colorsForPreset:g]];
       [names addObject:g[@"name"]];
     }
     _presetGrid.items = items;
     _presetGrid.names = names;
     _presetCarousel = [[XNSwatchCarousel alloc] initWithGrid:_presetGrid
-                                                     perPage:9
+                                                     perPage:6
                                                         noun:@"presets"
                                                        width:contentWidth];
     _presetCarousel.frame = NSMakeRect(kPanelPad, y, contentWidth, NSHeight(_presetCarousel.frame));

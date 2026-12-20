@@ -36,9 +36,9 @@ namespace {
 
 // Pattern strength 1.0 maps to this layer opacity: subtle even at full.
 constexpr CGFloat kMaxPatternAlpha = 0.34;
-// The picked colours are used as they are in both appearances (no mix).
+// Dark: picked colour darkened 30% toward black in OKLab. Light: as picked.
 constexpr CGFloat kMixLight = 0;
-constexpr CGFloat kMixDark = 0;
+constexpr CGFloat kMixDark = 0.30;
 
 struct PatternInfo {
   NSString* const* id;
@@ -542,13 +542,14 @@ static void OKLabToLinear(double L, double a, double b, double rgb[3]) {
   rgb[2] = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
 }
 
-static NSColor* AdaptOKLab(NSColor* c, BOOL dark) {
+// darken=NO: only the default-colour swap, no darkening (glass/UI tints).
+static NSColor* AdaptOKLab(NSColor* c, BOOL dark, BOOL darken = YES) {
   if (dark && [XNHexStringForColor(c) isEqualToString:XNHexStringForColor(XNDefaultSpaceColor())]) {
     c = XNDefaultSpaceColorForDark(YES);  // The default colour's dark counterpart.
   }
   CGFloat r, g, b;
   RGBOf(c, &r, &g, &b);
-  const double t = dark ? kMixDark : kMixLight;
+  const double t = !darken ? 0 : dark ? kMixDark : kMixLight;
   if (t <= 0) {
     // No adaptation: the colour as picked (alpha 0.94 as before).
     return [NSColor colorWithSRGBRed:r green:g blue:b alpha:0.94];
@@ -609,7 +610,7 @@ NSColor* XNDefaultSpaceColor(void) {
 }
 
 static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
-  return AdaptOKLab(c, dark);
+  return AdaptOKLab(c, dark, NO);
 }
 
 @implementation XNSpaceBackgroundView {
@@ -753,6 +754,13 @@ static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
 static CGFloat GlassTintAlphaForLevel(CGFloat level) {
   return level <= 0.75 ? 0.04 + 0.12 * (level / 0.75)
                        : 0.16 + 0.34 * ((level - 0.75) / 0.25);
+}
+
++ (CGFloat)layoutTintAlphaForGlassLevel:(CGFloat)level {
+  level = std::min<CGFloat>(1, std::max<CGFloat>(0, level));
+  const CGFloat target = GlassTintAlphaForLevel(0.9);
+  const CGFloat lacking = std::max<CGFloat>(0, target - GlassTintAlphaForLevel(level));
+  return lacking * std::min<CGFloat>(1, level / 0.75);
 }
 
 + (NSColor*)glassTintForPoints:(NSArray<NSColor*>*)points glassLevel:(CGFloat)level {

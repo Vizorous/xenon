@@ -18,7 +18,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Default browser, startup, sidebar and peek (browser-wide; per-profile
+// Default browser, sidebar and peek (browser-wide; per-profile
 // settings are in Profiles).
 @interface XNGeneralPane : XNSettingsPaneBase
 @property(nonatomic, readonly, nullable) NSSwitch* sidebarSwitch;
@@ -28,11 +28,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly, nullable) NSTextField* defaultBrowserLabel;
 // "Make Default" (off while Xenon is the default).
 @property(nonatomic, readonly, nullable) NSButton* makeDefaultButton;
-// "Open a new tab" / "Continue where you left off" (plus a read-only third
-// entry when pages are set in Chromium Settings).
-@property(nonatomic, readonly, nullable) NSPopUpButton* startupPopup;
-// "Set by your administrator" (hidden unless the startup setting is managed).
-@property(nonatomic, readonly, nullable) NSTextField* startupManagedLabel;
 @end
 
 // Colour scheme, and the Spaces list (rename, add).
@@ -79,7 +74,7 @@ NSString* XNRemoveProfileText();
 @property(nonatomic, readonly, nullable) NSButton* downloadChooseButton;
 // Red inline error (hidden when there is none).
 @property(nonatomic, readonly, nullable) NSTextField* errorLabel;
-// "Your Data and Settings": Privacy and Security, Passwords, Credit Cards,
+// "Your Data and Settings": Privacy and Security, Passwords,
 // Notifications, Clear Browsing Data (in that order).
 @property(nonatomic, readonly) NSArray<NSButton*>* dataRows;
 // The settings shown on the right (nil while loading or after an error).

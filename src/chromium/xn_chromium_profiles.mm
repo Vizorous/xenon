@@ -22,6 +22,9 @@
 #include "chrome/browser/autocomplete/chrome_autocomplete_provider_client.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/download/download_prefs.h"
+#include "chrome/browser/ui/singleton_tabs.h"
+#include "chrome/common/webui_url_constants.h"
+#include "url/gurl.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/chrome_pages.h"
@@ -328,25 +331,53 @@ void EnsureGoogleDefaultSearch(Profile* profile) {
 }
 
 // The page opens in the profile's Space's Browser (a member of this
-// window), and the window switches to that Space. A profile with no member
-// here (another window, a private window) uses Chromium's own lookup.
+// window), and the window switches to that Space. A Space whose member is not
+// loaded yet is loaded and shown first (the host waits for it), then the page
+// opens in it. A profile with no Space in this window (another window group, a
+// private window) opens the page in a window of that profile.
 - (void)openSettingsPage:(NSString*)subpage forProfile:(NSString*)profileID {
   XNStoredSpace* space = [XNSpaceRegistry.shared spaceForProfileDir:profileID];
   if (!space || !subpage.length) {
     return;
   }
   XNWindowHost* host = [XNWindowHost hostOfModel:self];
-  if (XNChromiumBrowserModel* target = [host modelForSpace:space.identifier]) {
-    [host showSpace:space.identifier];
+  const NSInteger sid = space.identifier;
+  if (XNChromiumBrowserModel* target = [host modelForSpace:sid]) {
+    [host showSpace:sid];
     [target openSettingsPage:subpage];
+    // The browser window comes in front of the Settings window.
+    [target activateWindow];
+    return;
+  }
+  if (host) {
+    [host showSpace:sid];
+    NSString* page = [subpage copy];
+    const CFTimeInterval start = CACurrentMediaTime();
+    __weak XNWindowHost* weakHost = host;
+    [NSTimer scheduledTimerWithTimeInterval:0.1
+                                    repeats:YES
+                                      block:^(NSTimer* timer) {
+                                        XNWindowHost* h = weakHost;
+                                        XNChromiumBrowserModel* m = [h modelForSpace:sid];
+                                        if (!h || CACurrentMediaTime() - start > 20) {
+                                          [timer invalidate];
+                                        } else if (m && h.shownSpaceID == sid) {
+                                          [timer invalidate];
+                                          [m openSettingsPage:page];
+                                          [m activateWindow];
+                                        }
+                                      }];
     return;
   }
   NSString* page = [subpage copy];
   [self withProfile:profileID
                  do:^(Profile* profile, NSString* error) {
                    if (profile) {
-                     chrome::ShowSettingsSubPageForProfile(profile,
-                                                           base::SysNSStringToUTF8(page));
+                     const std::string name = base::SysNSStringToUTF8(page);
+                     ShowSingletonTab(
+                         profile, GURL(name == "passwords"
+                                           ? std::string("chrome://password-manager")
+                                           : std::string(chrome::kChromeUISettingsURL) + name));
                    }
                  }];
 }

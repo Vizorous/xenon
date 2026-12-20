@@ -112,6 +112,10 @@ void XNApplyStoredSpaceLook(XNStoredSpace* stored, XNSpace* space);
 @property(nonatomic, weak, nullable) id<XNSpaceList> hostList;
 // Shows the empty state (no page); its only tab, if any, stays hidden
 // behind it.
+// Chromium's theme colour of this Space's profile follows the Space's main
+// colour (its first background colour). Called when the Space is shown and
+// when its look changes; a no-op when it already matches.
+- (void)applyThemeColor;
 - (void)showEmptyState;
 // Opens |url| in a new foreground tab of this Space.
 - (content::WebContents*)openURLInSpace:(const GURL&)url;

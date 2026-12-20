@@ -9,6 +9,8 @@
 #import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#include <functional>
+#include <set>
 #include <objc/runtime.h>
 #include <mach/mach.h>
 #include <sys/sysctl.h>
@@ -115,7 +117,10 @@
 #include "services/network/public/mojom/cookie_manager.mojom.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/bookmarks/bookmark_bar_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
+#include "chrome/browser/ui/views/frame/top_container_view.h"
+#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/views/view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
@@ -526,6 +531,7 @@ int ShellStateFileValue(NSString* key);
 NSWindow* OwnNSWindow(BrowserWindowInterface* b);
 NSArray<NSNumber*>* OnScreenAppWindows();
 void CheckOnlyShownVisible(Env& e, NSString* label);
+void RunHeliumUI();
 bool OneShell(XNWindowHost* host);
 void RunSpacesMigrate(bool again);
 std::vector<XenonWindow*> ShownWindows();
@@ -3455,6 +3461,118 @@ void CheckNoOnboarding(NSString* label) {
   }
 }
 
+// Chromium's profile pages are never shown (picker, profile customization,
+// settings People / Manage profile), and Chromium's theme colour follows the
+// shown Space's main colour.
+SkColor SkFromNS(NSColor* c) {
+  c = [c colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  auto b = [](CGFloat v) { return static_cast<int>(std::lround(v * 255)); };
+  return SkColorSetRGB(b(c.redComponent), b(c.greenComponent), b(c.blueComponent));
+}
+
+void CheckProfilePagesAndTheme(Env& e) {
+  for (NSString* url in @[ @"chrome://profile-picker/", @"chrome://profile-customization/",
+                           @"chrome://settings/manageProfile", @"chrome://settings/people" ]) {
+    [e.model navigateActiveTabTo:url];
+    Spin(0.4);
+    content::WebContents* wc = e.strip->GetActiveWebContents();
+    const GURL shown = wc ? wc->GetLastCommittedURL() : GURL();
+    const GURL visible = wc ? wc->GetVisibleURL() : GURL();
+    const bool blocked =
+        shown.path() != "/manageProfile" && shown.path() != "/people" &&
+        shown.host() != "profile-picker" && shown.host() != "profile-customization";
+    Check(blocked, [NSString stringWithFormat:@"profile pages: %@ does not load (at %s / %s)", url,
+                                              shown.spec().c_str(), visible.spec().c_str()]);
+  }
+  XNSpace* space = e.model.store.space;
+  NSArray<NSColor*>* before = space.backgroundPoints;
+  NSColor* red = [NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1];
+  ThemeService* theme = ThemeServiceFactory::GetForProfile(e.b->GetProfile()->GetOriginalProfile());
+  [e.model setBackgroundPoints:@[ red ]
+                     patternID:space.patternID
+                patternOpacity:space.patternOpacity
+                      forSpace:space];
+  WaitFor(^{ return theme->GetUserColor() == SK_ColorRED; }, 5);
+  Check(theme->GetUserColor() == SK_ColorRED, @"theme: the Space's main colour is Chromium's theme colour");
+  [e.model setBackgroundPoints:before
+                     patternID:space.patternID
+                patternOpacity:space.patternOpacity
+                      forSpace:space];
+  const SkColor back = SkFromNS(before.firstObject);
+  WaitFor(^{ return theme->GetUserColor() == back; }, 5);
+  Check(theme->GetUserColor() == back, @"theme: restoring the colour restores the theme colour");
+}
+
+// Settings > Profiles > a "Your Data and Settings" row: the window shows that
+// profile's Space and the page opens as a tab there (not in a stray window).
+// Every row, for both profiles, from another Space and from the shown one,
+// and a second click on the same row (the page is already open).
+void CheckOpenProfileSetting(Env& e, NSString* spaceName) {
+  XNStoredSpace* target = RegisteredSpaceNamed(spaceName);
+  Check(target != nil, @"profile row: target Space exists");
+  if (!target) {
+    return;
+  }
+  XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
+  const size_t windowsBefore = GetAllBrowserWindowInterfaces().size();
+  const std::string dir = base::SysNSStringToUTF8(target.profileDir);
+  auto tabsOfProfile = [&dir]() {
+    int n = 0;
+    for (BrowserWindowInterface* bw : GetAllBrowserWindowInterfaces()) {
+      if (bw->GetProfile()->GetBaseName().AsUTF8Unsafe() == dir) {
+        n += bw->GetTabStripModel()->count();
+      }
+    }
+    return n;
+  };
+  auto shownIs = ^bool {
+    XNSpace* shown = group.shownWindow ? group.shownWindow->model().space : nil;
+    return [shown.name isEqualToString:spaceName] && !group.swapping;
+  };
+  auto activeURL = ^std::string {
+    BrowserWindowInterface* b = group.shownWindow ? group.shownWindow->browser() : nullptr;
+    content::WebContents* wc = b ? b->GetTabStripModel()->GetActiveWebContents() : nullptr;
+    return wc ? std::string(wc->GetVisibleURL().spec()) : std::string();
+  };
+  // The real path: Settings > Profiles, select the profile, click the row.
+  XNSettingsWindowController* ns = [XNSettingsWindowController sharedController];
+  [ns showForModel:e.model section:XNSettingsSectionProfiles relativeToWindow:e.c.window];
+  XNProfilesPane* pp = (XNProfilesPane*)ns.currentPane;
+  Check([pp isKindOfClass:XNProfilesPane.class] && pp.dataRows.count == 4, @"profile row: Profiles pane shows 4 rows");
+  [pp selectProfileWithID:target.profileDir];
+  WaitFor(^{ return !pp.loadingSettings && pp.shownSettings != nil && pp.dataRows.firstObject.enabled; }, 15);
+  Check(pp.dataRows.firstObject.enabled, @"profile row: rows enabled for the selected profile");
+  NSArray<NSString*>* want = @[ @"chrome://settings/privacy", @"chrome://password-manager",
+                                @"chrome://settings/content/notifications",
+                                @"chrome://settings/clearBrowserData" ];
+  for (NSUInteger row = 0; row < 4 && pp.dataRows.count == 4; ++row) {
+    for (int click = 0; click < 2; ++click) {  // The second: the page is already open.
+      const int tabsBefore = tabsOfProfile();
+      const std::string wantURL = base::SysNSStringToUTF8(want[row]);
+      [pp.dataRows[row] performClick:nil];
+      WaitFor(^{ return shownIs() && activeURL().find(wantURL) == 0; }, 15);
+      Spin(0.4);
+      const std::string url = activeURL();
+      NSString* label = [NSString stringWithFormat:@"profile row %@ row %lu click %d", spaceName,
+                                                   (unsigned long)row, click + 1];
+      Check(shownIs() && url.find(wantURL) == 0,
+            [NSString stringWithFormat:@"%@: shows %@ at %s (wanted %s)", label, spaceName,
+                                       url.c_str(), wantURL.c_str()]);
+      Check(tabsOfProfile() == tabsBefore + (click == 0 ? 1 : 0),
+            [NSString stringWithFormat:@"%@: tabs %d -> %d", label, tabsBefore, tabsOfProfile()]);
+    }
+    // Leave the Space as it was: close the tab the row opened.
+    BrowserWindowInterface* b = group.shownWindow ? group.shownWindow->browser() : nullptr;
+    if (b && b->GetTabStripModel()->count() > 1) {
+      b->GetTabStripModel()->CloseWebContentsAt(b->GetTabStripModel()->active_index(),
+                                                TabCloseTypes::CLOSE_NONE);
+      Spin(0.3);
+    }
+  }
+  Check(GetAllBrowserWindowInterfaces().size() == windowsBefore,
+        @"profile row: no extra Chromium window");
+}
+
 // Needs 2+ profiles (call it after a Space made a second one): startup would
 // have shown the picker; none of the entry points opens it; the profile menu,
 // avatar menu, add/manage/guest commands are gone or disabled.
@@ -3539,6 +3657,14 @@ void RunPersist1() {
   [model addSpaceNamed:@"Work" emoji:@"💼"];
   Check(FollowNewSpace(e, @"Work"), @"Work's window (its own profile) is shown");
   CheckNoProfilePicker(e);
+  CheckProfilePagesAndTheme(e);
+  CheckOpenProfileSetting(e, @"Home");
+  FollowShownWindow(e);
+  CheckOpenProfileSetting(e, @"Work");
+  FollowShownWindow(e);
+  [[XNSettingsWindowController sharedController].window orderOut:nil];
+  SwitchToSpace(e, @"Work");
+  FollowShownWindow(e);
   CheckNoOnboarding(@"new Space (Work)");
   model = e.model;
   strip = e.strip;
@@ -3725,7 +3851,7 @@ void RunPersist2() {
             [work.patternID isEqualToString:@"waves"] &&
             fabs(work.patternOpacity - 0.6) < 0.001 && work.backgroundSeed == 13579 &&
             home.backgroundSeed == 0 &&
-            home.backgroundPoints.count == 0 && [home.patternID isEqualToString:@"none"],
+            home.backgroundPoints.count == 1 && [home.patternID isEqualToString:@"none"],
         [NSString stringWithFormat:@"space backgrounds persisted incl. bg_seed (Home %lu, "
                                    @"Work %lu %@ seed %u)",
                                    (unsigned long)home.backgroundPoints.count,
@@ -6962,7 +7088,15 @@ namespace {
 // a direct subview below all the glass views. Strength mode adds one Clear
 // glass view. Anything else is a stray view.
 BOOL GlassStructureOk(XNGlassView* g) {
-  NSArray<NSView*>* subs = g.subviews;
+  // The layout tint overlay (above the glass, below the content) is not part
+  // of the glass structure.
+  NSMutableArray<NSView*>* subs = [g.subviews mutableCopy];
+  if (g.layoutTintView) {
+    if ([subs indexOfObject:g.layoutTintView] != [subs indexOfObject:g.effectView] + 1) {
+      return NO;
+    }
+    [subs removeObject:g.layoutTintView];
+  }
   NSUInteger fx = [subs indexOfObject:g.effectView];
   if (fx == NSNotFound || !g.contentView || g.contentView.superview != g) {
     return NO;
@@ -8203,10 +8337,10 @@ void RunSettingsScenarios() {
     NSUInteger switches = 0;
     for (NSSwitch* sw in @[ links.enabledSwitch, links.smartCheckSwitch ]) {
       ++switches;
-      uniform = uniform && fabs(NSHeight(sw.superview.frame) - 36) < 0.5;
+      uniform = uniform && fabs(NSHeight(sw.superview.frame) - 30) < 0.5;
     }
-    Check(uniform && switches == 2 && links.tableView.rowHeight == 36,
-          [NSString stringWithFormat:@"settings: Links rows are 36 pt (switch row %.1f, rule row %.1f)",
+    Check(uniform && switches == 2 && links.tableView.rowHeight == 30,
+          [NSString stringWithFormat:@"settings: Links switch and rule rows are 30 pt (switch row %.1f, rule row %.1f)",
                                      NSHeight(links.enabledSwitch.superview.frame), links.tableView.rowHeight]);
   }
   {
@@ -8218,26 +8352,15 @@ void RunSettingsScenarios() {
           @"settings: Advanced pane has the Chromium buttons, reset and the data folder");
   }
   {
-    // General: default browser (the real shell_integration check answers) and
-    // On startup (session.restore_on_startup, written to the loaded profiles).
+    // General: default browser (the real shell_integration check answers).
     [nativeSettings showForModel:model section:XNSettingsSectionGeneral relativeToWindow:c.window];
     XNGeneralPane* general = (XNGeneralPane*)nativeSettings.currentPane;
-    Check([general isKindOfClass:XNGeneralPane.class] && general.defaultBrowserLabel && general.makeDefaultButton && general.startupPopup,
-          @"settings: General pane has default browser and On startup rows");
+    Check([general isKindOfClass:XNGeneralPane.class] && general.defaultBrowserLabel && general.makeDefaultButton,
+          @"settings: General pane has the default browser row");
     WaitFor(^{ return ![general.defaultBrowserLabel.stringValue hasPrefix:@"Checking"]; }, 10);
     Check([general.defaultBrowserLabel.stringValue containsString:@"default browser"] &&
               ![general.defaultBrowserLabel.stringValue hasPrefix:@"Checking"],
           @"settings: General pane shows the real default-browser state");
-    const XNStartupBehavior startupBefore = model.startupBehavior;
-    [general.startupPopup selectItemAtIndex:1];
-    [general.startupPopup sendAction:general.startupPopup.action to:general.startupPopup.target];
-    Check(model.startupBehavior == XNStartupBehaviorContinue, @"settings: On startup 'Continue where you left off' sets session.restore_on_startup (Last)");
-    [general.startupPopup selectItemAtIndex:0];
-    [general.startupPopup sendAction:general.startupPopup.action to:general.startupPopup.target];
-    Check(model.startupBehavior == XNStartupBehaviorNewTab, @"settings: On startup 'Open a new tab' sets it back");
-    if (startupBefore == XNStartupBehaviorContinue) {
-      model.startupBehavior = XNStartupBehaviorContinue;
-    }
     // The window's position and pane are stored in the user data dir.
     [nativeSettings selectSection:XNSettingsSectionLinks];
     NSString* folder = model.dataFolderURL.path;
@@ -9873,6 +9996,9 @@ void RunScenario() {
     RunSpacesMigrate(true);
   } else if (g_scenario == "helium-compat") {
     RunCompat();
+  } else if (g_scenario == "helium-ui") {
+    RunHeliumUI();
+
   } else if (g_scenario == "fullscreen") {
     Env e;
     if (MakeEnv(&e)) {
@@ -10057,7 +10183,7 @@ void RunText() {
     @"chrome://settings/", @"chrome://settings/help", @"chrome://settings/privacy",
     @"chrome://settings/privacy/services", @"chrome://settings/privacy/noise",
     @"chrome://settings/appearance", @"chrome://settings/search", @"chrome://settings/onStartup",
-    @"chrome://settings/downloads", @"chrome://settings/system", @"chrome://settings/people",
+    @"chrome://settings/downloads", @"chrome://settings/system",
     @"chrome://flags/", @"chrome://version/", @"chrome://crashes/", @"chrome://extensions/"
   ];
   for (NSString* url in urls) {
@@ -10692,6 +10818,103 @@ bool CompositorVisible(BrowserWindowInterface* b) {
   ui::Compositor* compositor = widget ? widget->GetCompositor() : nullptr;
   return compositor && compositor->IsVisible() && widget->GetLayer() &&
          widget->GetLayer()->visible();
+}
+
+// `--xenon-selftest=helium-ui`: is any stock Helium / Chromium chrome that Xenon
+// replaces (tab strip, toolbar, bookmark bar, side panels, ...) still drawn?
+// Walks every Space's BrowserView (two levels) and prints one XENON-HELIUMUI
+// line per view. Allowed to draw: the contents view (multi_contents_view, the
+// page), the infobar container (XenonBrowserViewLayout lays it out along the
+// page bottom on purpose) and the window scrim (modal-dialog dimming, kept by
+// the layout). Anything else drawn with non-empty bounds inside the window
+// FAILS.
+void HeliumUIWalk(Env& e, NSString* tag) {
+  XNWindowHost* host = [XNWindowHost hostOfModel:e.model];
+  NSMutableArray* members = [NSMutableArray array];
+  for (NSValue* v in host.memberWindows) {
+    [members addObject:v];
+  }
+  int index = 0;
+  for (NSValue* mv in members) {
+    auto* w = static_cast<XenonWindow*>(mv.pointerValue);
+    BrowserView* bv = BrowserView::GetBrowserViewForBrowser(w->browser());
+    if (!bv) {
+      continue;
+    }
+    const bool shown = w == host.shownWindow;
+    const bool comp = CompositorVisible(w->browser());
+    NSLog(@"XENON-HELIUMUI %@ space#%d shown=%d widget-compositor-visible=%d", tag, index, shown, comp);
+    const gfx::Rect window_rect = bv->GetBoundsInScreen();
+    std::set<views::View*> allowed;
+    allowed.insert(bv->multi_contents_view());
+    allowed.insert(bv->infobar_container());
+    std::vector<std::pair<std::string, views::View*>> list;
+    std::function<void(views::View*, int)> walk = [&](views::View* parent, int depth) {
+      for (views::View* child : parent->children()) {
+        list.push_back({std::string(depth == 1 ? "" : "  ") + std::string(child->GetClassName()), child});
+        if (depth < 2 && !allowed.count(child)) {
+          walk(child, depth + 1);
+        }
+      }
+    };
+    walk(bv, 1);
+    auto named = [&](views::View* v) -> std::string {
+      if (v == static_cast<views::View*>(bv->top_container())) return " [top_container]";
+      if (v == static_cast<views::View*>(bv->toolbar())) return " [toolbar]";
+      if (v == static_cast<views::View*>(bv->bookmark_bar())) return " [bookmark_bar]";
+      if (v == bv->infobar_container()) return " [infobar_container]";
+      if (v == bv->multi_contents_view()) return " [contents]";
+      return "";
+    };
+    int bad = 0;
+    for (auto& [name, v] : list) {
+      const gfx::Rect r = v->GetBoundsInScreen();
+      const bool layer = v->layer() ? v->layer()->visible() : false;
+      const bool in_window = r.Intersects(window_rect);
+      bool ok_view = false;
+      for (views::View* a = v; a; a = a->parent()) {
+        ok_view |= allowed.count(a) > 0;
+      }
+      ok_view |= std::string(v->GetClassName()).find("WindowScrim") != std::string::npos;
+      const bool stock_drawn = !ok_view && v->IsDrawn() && !r.IsEmpty() && in_window && comp;
+      bad += stock_drawn ? 1 : 0;
+      NSLog(@"XENON-HELIUMUI %@ space#%d %s%s visible=%d drawn=%d bounds=%s%s layer=%d in-window=%d%s",
+            tag, index, name.c_str(), named(v).c_str(), v->GetVisible(), v->IsDrawn(),
+            r.ToString().c_str(), r.IsEmpty() ? "(empty)" : "", layer, in_window,
+            ok_view ? " allowed" : (stock_drawn ? " STOCK-DRAWN" : ""));
+    }
+    Check(bad == 0, [NSString stringWithFormat:@"helium-ui: %@ space#%d: no stock chrome view drawn "
+                                               @"(%d drawn)", tag, index, bad]);
+    ++index;
+  }
+  Check(index > 0, [NSString stringWithFormat:@"helium-ui: %@: walked %d Space(s)", tag, index]);
+}
+
+void RunHeliumUI() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: stock Helium chrome not drawn");
+  ResetXenon(e);
+  const std::string base = PageBase();
+  Check(!base.empty(), @"helium-ui: page base given");
+  if (!base.empty()) {
+    OpenURLTab(e, [base::SysUTF8ToNSString(base) stringByAppendingString:@"xn-red.html"],
+               "xn-red.html");
+  }
+  Spin(0.5);
+  HeliumUIWalk(e, @"1-space-with-page");
+  XNWindowHost* group = [XNWindowHost hostOfModel:e.model];
+  [e.model addSpaceNamed:@"HU2" emoji:@"2"];
+  WaitFor(^{ return group.memberWindows.count >= 2 && !group.swapping; }, 25);
+  Spin(0.8);
+  FollowShownWindow(e);
+  HeliumUIWalk(e, @"2-spaces");
+  [e.model addNewTabWithURL:@"about:blank"];
+  Spin(0.5);
+  HeliumUIWalk(e, @"2-spaces-new-tab");
+  ResetXenon(e);
 }
 
 void CheckOnlyShownVisible(Env& e, NSString* label) {
@@ -13114,7 +13337,7 @@ void MaybeStartSelfTest() {
       out == "shared" || out == "shared-close" || out == "shared-fs" ||
       out == "shared-frames" || out == "shared-pointer" || out == "shared-slide" ||
       out == "shell-1" || out == "popover-click" ||
-      out == "shell-2" || out == "shell-migrate" || out == "text" || out == "gaps" || out == "gaps-corrupt" || out == "helium-compat" || IsDayScenario(out)) {
+      out == "shell-2" || out == "shell-migrate" || out == "text" || out == "gaps" || out == "gaps-corrupt" || out == "helium-compat" || out == "helium-ui" ||  IsDayScenario(out)) {
     g_scenario = out;
     if (out == "bench") {
       BenchStartTimer();

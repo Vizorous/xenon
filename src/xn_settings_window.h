@@ -175,6 +175,9 @@ extern NSNotificationName const XNSettingsDidResetNotification;
 @property(nonatomic, readonly) XNGlassView* glassView;
 // The visible pane's view (nil before the first show).
 @property(nonatomic, readonly, nullable) NSView* sectionView;
+// The scroll view holding the pane, and the view that holds it (tests).
+@property(nonatomic, readonly, nullable) NSScrollView* sectionScrollView;
+@property(nonatomic, readonly, nullable) NSView* paneHostView;
 @property(nonatomic, readonly, nullable) XNPathfinderSettingsView* pathfinderView;
 @end
 

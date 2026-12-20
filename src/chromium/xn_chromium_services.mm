@@ -298,7 +298,11 @@ void ChromiumServices::SetActiveWebContents(content::WebContents* contents) {
 }
 
 void ChromiumServices::DidChangeVisibleSecurityState() {
-  callbacks_.tabs_changed.Run();
+  if (callbacks_.tab_changed) {
+    callbacks_.tab_changed.Run(web_contents());
+  } else {
+    callbacks_.tabs_changed.Run();
+  }
 }
 
 #pragma mark Security / page info

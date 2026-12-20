@@ -126,6 +126,13 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
 @interface XNSettingsWindowController () <NSToolbarDelegate>
 @end
 
+// A flipped clip view: a pane taller than the window starts at its top.
+@interface XNSettingsClipView : NSClipView
+@end
+@implementation XNSettingsClipView
+- (BOOL)isFlipped { return YES; }
+@end
+
 @implementation XNSettingsWindowController {
   __weak id<XNBrowserModelProtocol> _model;
   XNPathfinderStore* _store;
@@ -135,6 +142,8 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
   NSToolbar* _toolbar;
   NSInteger _current;
   NSView* _currentView;
+  // The scroll view that holds |_currentView| in the host (fades and removal).
+  NSView* _currentContainer;
   id<XNSettingsPane> _currentPane;
   // Bumped when a transition starts or is snapped, so a stale completion
   // handler does nothing.
@@ -184,6 +193,7 @@ static XNSettingsWindowController* gSharedSettingsController;
   window.title = @"General";
   window.releasedWhenClosed = NO;
   window.identifier = @"XenonSettingsWindow";
+  window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
   if ((self = [super initWithWindow:window])) {
     window.owner = self;
     _animationsEnabled = YES;
@@ -215,6 +225,8 @@ static XNSettingsWindowController* gSharedSettingsController;
 - (BOOL)transitionRunning { return _fadeRunning || _resizeTimer != nil; }
 - (XNGlassView*)glassView { return _glass; }
 - (NSView*)sectionView { return _currentView; }
+- (NSView*)paneHostView { return _host; }
+- (NSScrollView*)sectionScrollView { return (NSScrollView*)_currentContainer; }
 - (XNPathfinderSettingsView*)pathfinderView {
   for (id<XNSettingsPane> p in _panes) {
     if ([p isKindOfClass:XNLinksPane.class]) {
@@ -362,18 +374,21 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   NSWindow* window = self.window;
   window.styleMask |= NSWindowStyleMaskFullSizeContentView;
   window.titlebarAppearsTransparent = YES;
-  window.backgroundColor = XNTheme.windowBase;
+  // See-through: the window is not opaque and a behind-window blur shows the
+  // desktop (and its colours) through a dark shade, instead of an opaque base.
+  window.opaque = NO;
+  window.backgroundColor = NSColor.clearColor;
   XNBoxView* root = [[XNBoxView alloc] init];
-  root.fillColor = XNTheme.windowBase;
+  root.fillColor = NSColor.clearColor;
   window.contentView = root;
-  XNBoxView* tint = [[XNBoxView alloc] init];
-  tint.fillColor = XNTheme.windowTint;
-  [root addSubview:tint];
-  XNPinEdges(tint, root, NSEdgeInsetsZero);
-  XNBackdropWashView* wash = [[XNBackdropWashView alloc] init];
-  wash.translatesAutoresizingMaskIntoConstraints = NO;
-  [root addSubview:wash];
-  XNPinEdges(wash, root, NSEdgeInsetsZero);
+  NSVisualEffectView* behind = [[NSVisualEffectView alloc] init];
+  behind.translatesAutoresizingMaskIntoConstraints = NO;
+  behind.material = NSVisualEffectMaterialHUDWindow;
+  behind.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+  behind.state = NSVisualEffectStateActive;
+  [root addSubview:behind];
+  XNPinEdges(behind, root, NSEdgeInsetsZero);
+  // No colour wash (the blue / pink / teal pools): the settings stay neutral dark.
 
   _glass = [[XNGlassView alloc] init];
   _glass.translatesAutoresizingMaskIntoConstraints = NO;
@@ -387,9 +402,9 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   XNBoxView* host = [[XNBoxView alloc] init];
   host.translatesAutoresizingMaskIntoConstraints = NO;
   host.cornerRadius = 16;
-  // Light: mostly opaque white, so the secondary text keeps its contrast over a
-  // dark backdrop (the glass behind is translucent). Dark: a faint shade.
-  host.fillColor = XNDynamicColor(XNRGBA(255, 255, 255, 0.62), XNRGBA(1, 1, 1, 0.06));
+  // Dark and see-through in both appearances (the window is always dark): the
+  // glass and the backdrop behind show through a dark shade.
+  host.fillColor = XNRGBA(0, 0, 0, 0.5);
   host.borderColor = XNTheme.toolbarSeparator;
   host.borderWidth = 0.5;
   host.clipsContent = YES;
@@ -484,6 +499,7 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
     [v removeFromSuperview];
   }
   _currentView = nil;
+  _currentContainer = nil;
   _currentPane = nil;
 }
 
@@ -656,16 +672,16 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   _generation++;
   _fadeRunning = NO;
   for (NSView* v in [_host.subviews copy]) {
-    if (v != _currentView) {
+    if (v != _currentContainer) {
       [v removeFromSuperview];
     }
   }
-  if (_currentView) {
+  if (_currentContainer) {
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
       ctx.duration = 0;
-      _currentView.animator.alphaValue = 1;
+      _currentContainer.animator.alphaValue = 1;
     }];
-    _currentView.alphaValue = 1;
+    _currentContainer.alphaValue = 1;
   }
 }
 
@@ -682,15 +698,16 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
     return;
   }
   [self snapTransition];
-  NSView* old = _currentView;
+  NSView* old = _currentContainer;
   id<XNSettingsPane> oldPane = _currentPane;
   if (oldPane != pane) {
     [oldPane didHide];
   }
   [pane willShow];
-  NSView* view = pane.view;
-  [self installView:view];
-  _currentView = view;
+  NSView* paneView = pane.view;
+  NSView* view = [self installView:paneView];
+  _currentView = paneView;
+  _currentContainer = view;
   _currentPane = pane;
   BOOL fade = animated && old && [self shouldAnimate];
   if (fade) {
@@ -799,22 +816,40 @@ static void CollectKeyViews(NSView* view, NSMutableArray<NSView*>* out) {
   return target;
 }
 
-// Puts a pane's view in the host. The pane fills the host through a
-// below-window-resize-priority bottom pin, so a pane's content constraints
-// never push the window's minimum size around (a pane taller than the window
-// is clipped, not squashed).
-- (void)installView:(NSView*)view {
+// Puts a pane's view in the host, inside a scroll view that fills the host: a
+// pane taller than the window (the window is as tall as the Profiles pane)
+// scrolls; a shorter one sits at the top. The pane's own constraints stay
+// inside the scroll view, so they never push the window's minimum size
+// around. Returns the scroll view.
+- (NSView*)installView:(NSView*)view {
   [view removeFromSuperview];
-  [_host addSubview:view];
+  NSScrollView* scroll = [[NSScrollView alloc] init];
+  scroll.translatesAutoresizingMaskIntoConstraints = NO;
+  scroll.drawsBackground = NO;
+  scroll.borderType = NSNoBorder;
+  scroll.hasVerticalScroller = YES;
+  scroll.hasHorizontalScroller = NO;
+  scroll.autohidesScrollers = YES;
+  scroll.scrollerStyle = NSScrollerStyleOverlay;
+  scroll.verticalScrollElasticity = NSScrollElasticityAutomatic;
+  XNSettingsClipView* clip = [[XNSettingsClipView alloc] init];
+  clip.drawsBackground = NO;
+  scroll.contentView = clip;
+  scroll.documentView = view;
+  scroll.accessibilityElement = NO;
+  [_host addSubview:scroll];
   NSView* host = _host;
+  NSClipView* contentView = scroll.contentView;
   XNActivate(@[
-    [view.topAnchor constraintEqualToAnchor:host.topAnchor],
-    [view.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
-    [view.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
+    [scroll.topAnchor constraintEqualToAnchor:host.topAnchor],
+    [scroll.bottomAnchor constraintEqualToAnchor:host.bottomAnchor],
+    [scroll.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
+    [scroll.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
+    [view.topAnchor constraintEqualToAnchor:contentView.topAnchor],
+    [view.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor],
+    [view.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor],
   ]);
-  NSLayoutConstraint* bottom = [view.bottomAnchor constraintEqualToAnchor:host.bottomAnchor];
-  bottom.priority = NSLayoutPriorityDragThatCannotResizeWindow - 10;
-  bottom.active = YES;
+  return scroll;
 }
 
 // The frame that shows the current pane: top edge and left edge fixed, width
@@ -822,7 +857,14 @@ static void CollectKeyViews(NSView* view, NSMutableArray<NSView*>* out) {
 - (NSRect)frameForCurrentPane {
   // Full-size content: the frame is the card plus its insets plus the title
   // bar and toolbar (measured, not derived from the style mask).
-  CGFloat height = self.currentPane.fittingHeight + 2 * kCardInset + [self chromeHeight];
+  // Same height on every tab: the Profiles pane's. A taller pane scrolls.
+  CGFloat paneHeight = self.currentPane.fittingHeight;
+  for (id<XNSettingsPane> p in _panes) {
+    if ([p.identifier isEqualToString:@"profiles"]) {
+      paneHeight = p.fittingHeight;
+    }
+  }
+  CGFloat height = paneHeight + 2 * kCardInset + [self chromeHeight];
   NSRect cur = self.window.frame;
   NSRect f = NSMakeRect(0, 0, kXNSettingsPaneWidth + 2 * kCardInset, height);
   f.origin.x = cur.origin.x;

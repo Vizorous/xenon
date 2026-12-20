@@ -107,13 +107,14 @@ typedef NS_ENUM(NSInteger, XNColorScheme) {
 @interface XNColorDiscView : NSView
 // Hue offsets (radians) from the primary for |scheme|; |spread| in degrees is
 // used by Split-Complementary and Analogous.
-// Presets: dictionaries with name, scheme (XNColorScheme), hue (degrees),
-// chroma, lightness and spread (degrees). Gradients use a 2-3 point scheme;
-// colours are Monochromatic. Every point of a preset shares its lightness.
-+ (NSArray<NSDictionary*>*)gradientPresets;  // 10
+// Presets: dictionaries with name, scheme (XNColorScheme) and lightness. Colours
+// are Monochromatic (hue in degrees, chroma, spread). Gradients are the 12 web
+// gradients: Custom scheme with "points" (chroma, hue degrees; primary first).
+// Every point of a preset shares its lightness.
++ (NSArray<NSDictionary*>*)gradientPresets;  // 12
 + (NSArray<NSDictionary*>*)colorPresets;     // 40
-// The row shown: 10 vivid colours, the 10 gradients, the other 30 colours.
-+ (NSArray<NSDictionary*>*)orderedPresets;     // 50
+// The row shown: 10 vivid colours, the 12 gradients, the other 30 colours.
++ (NSArray<NSDictionary*>*)orderedPresets;     // 52
 + (NSArray<NSColor*>*)colorsForPreset:(NSDictionary*)preset;
 // Applies scheme, primary and lightness; the knobs glide and onChange fires.
 - (void)applyPreset:(NSDictionary*)preset;
@@ -175,6 +176,7 @@ typedef NS_ENUM(NSInteger, XNColorScheme) {
 @property(nonatomic, copy) NSArray<NSString*>* names;
 @property(nonatomic) NSInteger selectedIndex;  // -1: none.
 @property(nonatomic, readonly) NSInteger itemCount;
+- (NSRect)rectForIndex:(NSInteger)i;  // A swatch's unscaled frame in the strip.
 @property(nonatomic, copy, nullable) void (^onPick)(NSInteger index);
 - (void)pickItemAtIndex:(NSInteger)index;
 @end

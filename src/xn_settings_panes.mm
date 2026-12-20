@@ -33,8 +33,6 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   NSSwitch* _peekSwitch;
   NSTextField* _defaultLabel;
   NSButton* _makeDefault;
-  NSPopUpButton* _startup;
-  NSTextField* _startupManaged;
   // Bumped when the view is rebuilt: a late default-browser answer for an old
   // view is dropped.
   NSUInteger _viewGeneration;
@@ -48,8 +46,6 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 - (NSSwitch*)peekSwitch { return _peekSwitch; }
 - (NSTextField*)defaultBrowserLabel { return _defaultLabel; }
 - (NSButton*)makeDefaultButton { return _makeDefault; }
-- (NSPopUpButton*)startupPopup { return _startup; }
-- (NSTextField*)startupManagedLabel { return _startupManaged; }
 
 - (void)showDefaultBrowserState:(XNDefaultBrowserState)state {
   NSString* app = @"Xenon";
@@ -81,12 +77,6 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   }];
 }
 
-- (void)startupChanged:(NSPopUpButton*)sender {
-  self.model.startupBehavior = sender.selectedItem.tag == XNStartupBehaviorContinue
-                                   ? XNStartupBehaviorContinue
-                                   : XNStartupBehaviorNewTab;
-}
-
 - (NSView*)buildView {
   id<XNBrowserModelProtocol> model = self.model;
   NSMutableArray* views = [NSMutableArray array];
@@ -95,15 +85,13 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   _peekSwitch = nil;
   _defaultLabel = nil;
   _makeDefault = nil;
-  _startup = nil;
-  _startupManaged = nil;
   ++_viewGeneration;
   if (model) {
     _defaultLabel = Body(@"");
     _makeDefault = XNCreateSecondaryButton(@"Make Default", self, @selector(makeDefaultClicked:));
     _makeDefault.accessibilityLabel = @"Make Xenon the default browser";
     _makeDefault.accessibilityHelp = @"Asks macOS to open web links in Xenon";
-    NSView* row = SettingRow(@[ _defaultLabel, XNFlexibleSpacer(), _makeDefault ], 12);
+    NSView* row = GroupCard(@[ SettingRow(@[ _defaultLabel, XNFlexibleSpacer(), _makeDefault ], 12) ]);
     [views addObject:row];
     [wide addObject:row];
     [self showDefaultBrowserState:XNDefaultBrowserStateUnknown];
@@ -116,45 +104,15 @@ constexpr NSInteger kMaxInlineSpaces = 6;
       }
     }];
   }
-  if (model) {
-    _startup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    _startup.translatesAutoresizingMaskIntoConstraints = NO;
-    [_startup addItemsWithTitles:@[ @"Open a new tab", @"Continue where you left off" ]];
-    _startup.itemArray[0].tag = XNStartupBehaviorNewTab;
-    _startup.itemArray[1].tag = XNStartupBehaviorContinue;
-    XNStartupBehavior current = model.startupBehavior;
-    if (current == XNStartupBehaviorOther) {
-      [_startup insertItemWithTitle:@"Open specific pages" atIndex:0];
-      _startup.itemArray[0].tag = XNStartupBehaviorOther;
-      _startup.itemArray[0].enabled = NO;
-    }
-    [_startup selectItemWithTag:current];
-    _startup.target = self;
-    _startup.action = @selector(startupChanged:);
-    _startup.accessibilityLabel = @"On startup";
-    _startup.accessibilityHelp = @"What Xenon opens when it starts";
-    BOOL managed = model.startupBehaviorManaged;
-    _startup.enabled = !managed;
-    NSView* row = FormRow(@"On startup", _startup);
-    [views addObject:row];
-    [wide addObject:row];
-    if (managed) {
-      _startupManaged = Note(@"This setting is managed by your administrator.");
-      [views addObject:_startupManaged];
-    } else if (current == XNStartupBehaviorOther) {
-      [views addObject:Note(@"Specific startup pages are set in Chromium Settings (Advanced).")];
-    }
-  }
   _sidebarSwitch = XNCreateToggle(XNShellState.defaultSidebarVisible, self, @selector(sidebarChanged:));
   _sidebarSwitch.accessibilityLabel = @"Show the sidebar";
   NSView* sidebarRow = FormRow(@"Show the sidebar", _sidebarSwitch);
-  [views addObject:sidebarRow];
-  [wide addObject:sidebarRow];
   _peekSwitch = XNCreateToggle(XNShellState.defaultPeekEnabled, self, @selector(peekChanged:));
   _peekSwitch.accessibilityLabel = @"Peek at the sidebar on hover";
   NSView* peekRow = FormRow(@"Peek at the hidden sidebar when the pointer hits the left edge", _peekSwitch);
-  [views addObject:peekRow];
-  [wide addObject:peekRow];
+  NSView* shellCard = GroupCard(@[ sidebarRow, peekRow ]);
+  [views addObject:shellCard];
+  [wide addObject:shellCard];
   [views addObject:Note(@"These settings apply to every profile and Space. Archive time, search "
                         @"engine and download folder are set per profile, in Profiles.")];
   return WrapPane(views, wide);
@@ -205,8 +163,9 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   NSTextField* look = Note(@"Each space has its own background, pattern, glass level and blur. "
                            @"Use Customize Space in the sidebar to change them.");
 
-  NSMutableArray* views = [NSMutableArray arrayWithArray:@[ schemeRow, look ]];
-  NSMutableArray* wide = [NSMutableArray arrayWithObject:schemeRow];
+  NSView* schemeCard = GroupCard(@[ schemeRow ]);
+  NSMutableArray* views = [NSMutableArray arrayWithArray:@[ schemeCard, look ]];
+  NSMutableArray* wide = [NSMutableArray arrayWithObject:schemeCard];
   NSTextField* spacesTitle = XNLabel(@"Spaces", [XNTheme fontOfSize:15 weight:NSFontWeightSemibold],
                                      XNTheme.primaryText);
   [views addObject:spacesTitle];
@@ -290,13 +249,13 @@ constexpr NSInteger kMaxInlineSpaces = 6;
       [doc.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor],
       [scroll.heightAnchor constraintEqualToConstant:kMaxInlineSpaces * (kSettingsRowHeight + 8)],
     ]);
-    [views addObject:scroll];
-    [wide addObject:scroll];
+    NSView* spacesCard = GroupCard(@[ scroll ]);
+    [views addObject:spacesCard];
+    [wide addObject:spacesCard];
   } else {
-    for (NSView* r in rows) {
-      [views addObject:r];
-      [wide addObject:r];
-    }
+    NSView* spacesCard = GroupCard(rows);
+    [views addObject:spacesCard];
+    [wide addObject:spacesCard];
   }
   _addSpace = XNCreateSecondaryButton(@"Add Space", self, @selector(addSpace:));
   NSTextField* note = Note(@"Rename a space or move it up or down here. Change its emoji, background and glass with "
@@ -478,10 +437,22 @@ static NSTextField* PrivacyHeading(NSString* text) {
   _crash = nil;
   NSMutableArray* views = [NSMutableArray array];
   NSMutableArray* wide = [NSMutableArray array];
+  // Rows of one topic go on one glass card; a heading or note ends the card.
+  NSMutableArray<NSView*>* group = [NSMutableArray array];
+  auto flush = [&]() {
+    if (group.count) {
+      NSView* card = GroupCard(group);
+      [views addObject:card];
+      [wide addObject:card];
+      [group removeAllObjects];
+    }
+  };
   auto add = [&](NSView* v, BOOL isWide) {
-    [views addObject:v];
     if (isWide) {
-      [wide addObject:v];
+      [group addObject:v];
+    } else {
+      flush();
+      [views addObject:v];
     }
   };
   auto toggles = [&](std::initializer_list<PrivacyToggle> list) {
@@ -539,6 +510,7 @@ static NSTextField* PrivacyHeading(NSString* text) {
   add(FormRow(@"When Xenon crashes", _crash), YES);
 
   add(Note(@"These settings apply to every profile and Space."), NO);
+  flush();
   (void)model;
   [self refreshValues];
   return WrapPane(views, wide);
@@ -635,7 +607,7 @@ static NSTextField* SectionHeading(NSString* text) {
   if (model) {
     _chromium = XNCreateSecondaryButton(@"Chromium Settings…", self, @selector(openChromiumSettings:));
     _privacy = XNCreateSecondaryButton(@"Chromium Privacy Settings…", self, @selector(openChromiumPrivacy:));
-    [views addObject:SettingRow(@[ _chromium, _privacy ], 10)];
+    [views addObject:GroupCard(@[ SettingRow(@[ _chromium, _privacy, XNFlexibleSpacer() ], 10) ])];
   }
   [views addObject:Note(@"The full browser settings: search engines, passwords, extensions, "
                         @"privacy and security.")];
@@ -644,12 +616,16 @@ static NSTextField* SectionHeading(NSString* text) {
   if (model) {
     _devTools = XNCreateSecondaryButton(@"Developer Tools", self, @selector(openDeveloperTools:));
     _devTools.enabled = [model isBrowserCommandEnabled:XNBrowserCommandDeveloperTools];
-    [views addObject:_devTools];
   }
   NSButton* clear = XNCreateSecondaryButton(@"Clear Pathfinder Access Cache", self,
                                             @selector(clearAccessCache:));
   clear.toolTip = @"Forgets which profiles could open which links (Links > access check).";
-  [views addObject:clear];
+  NSMutableArray<NSView*>* devRows = [NSMutableArray array];
+  if (_devTools) {
+    [devRows addObject:SettingRow(@[ _devTools, XNFlexibleSpacer() ], 10)];
+  }
+  [devRows addObject:SettingRow(@[ clear, XNFlexibleSpacer() ], 10)];
+  [views addObject:GroupCard(devRows)];
 
   [views addObject:SectionHeading(@"Xenon data")];
   _reset = XNCreateSecondaryButton(@"Reset Xenon state…", self, @selector(resetClicked:));
@@ -657,11 +633,17 @@ static NSTextField* SectionHeading(NSString* text) {
   NSURL* folder = self.dataFolderURL;
   _dataFolder.enabled = folder != nil && ([folder checkResourceIsReachableAndReturnError:nil] ||
                                           self.openFolderHandler != nil);
-  [views addObject:SettingRow(@[ _reset, _dataFolder ], 10)];
+  [views addObject:GroupCard(@[ SettingRow(@[ _reset, _dataFolder, XNFlexibleSpacer() ], 10) ])];
   [views addObject:Note(@"Reset puts Xenon's settings back to their defaults (sidebar, peek, archive "
                         @"time, colour scheme). Spaces, tabs, favorites, profiles and link rules are "
                         @"kept.")];
-  return WrapPane(views, @[]);
+  NSMutableArray* cards = [NSMutableArray array];
+  for (NSView* v in views) {
+    if ([v isKindOfClass:XNGlassView.class]) {
+      [cards addObject:v];
+    }
+  }
+  return WrapPane(views, cards);
 }
 
 - (void)openChromiumSettings:(id)sender {

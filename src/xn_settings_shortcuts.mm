@@ -70,7 +70,8 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 }
 
 - (NSSize)intrinsicContentSize {
-  NSDictionary* a = @{NSFontAttributeName : [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightMedium]};
+  NSDictionary* a = @{NSFontAttributeName : [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightMedium]
+                                                ?: [NSFont systemFontOfSize:12]};
   NSSize s = [self.shownText sizeWithAttributes:a];
   return NSMakeSize(MAX(54, ceil(s.width) + 20), 22);
 }
@@ -110,9 +111,11 @@ XNGlassView* Card(NSView* content, CGFloat width) {
                                                       : NSColor.tertiaryLabelColor;
   NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
   ps.alignment = NSTextAlignmentCenter;
+  // Never nil in the literal: a nil value raises inside drawRect and kills the app.
   NSDictionary* a = @{
-    NSFontAttributeName : [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightMedium],
-    NSForegroundColorAttributeName : text,
+    NSFontAttributeName : [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightMedium]
+        ?: [NSFont systemFontOfSize:12],
+    NSForegroundColorAttributeName : text ?: NSColor.labelColor,
     NSParagraphStyleAttributeName : ps,
   };
   NSString* s = self.shownText;

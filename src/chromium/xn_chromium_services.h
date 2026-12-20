@@ -64,6 +64,8 @@ class ChromiumServices : public ToolbarActionsModel::Observer,
   struct Callbacks {
     // Bookmark or security state of a tab changed.
     base::RepeatingClosure tabs_changed;
+    // One tab's page state changed (security state): only that tab is re-read.
+    base::RepeatingCallback<void(content::WebContents*)> tab_changed;
     base::RepeatingClosure extensions_changed;
     // Coalesced (at most every 200ms).
     base::RepeatingClosure downloads_changed;
