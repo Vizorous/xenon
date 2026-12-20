@@ -710,3 +710,20 @@ date	mode	build	scenario	metric	value	unit	limit
 2026-12-20T03:51	quiet	REL	perf	space_dropped_pct	1.3	%	5
 2026-12-20T03:51	quiet	REL	perf	mem_browser_6_mb	387.4	MB	700
 2026-12-20T03:51	quiet	REL	perf	mem_total_6_mb	4099.7	MB	2400
+2026-12-20T04:58	quiet	REL	perf	startup_window_ms	801.1	ms	1500
+2026-12-20T04:58	quiet	REL	perf	tab_open_commit_median_ms	61.3	ms	500
+2026-12-20T04:58	quiet	REL	perf	tab_open_commit_max_ms	1743.5	ms	
+2026-12-20T04:58	quiet	REL	perf	tab_open_bar_frame_median_ms	12.8	ms	
+2026-12-20T04:58	quiet	REL	perf	tab_open_bar_frame_max_ms	61.4	ms	
+2026-12-20T04:58	quiet	REL	perf	tab_open_bar_rendered_median_ms	17.0	ms	
+2026-12-20T04:58	quiet	REL	perf	tab_open_bar_rendered_max_ms	66.2	ms	
+2026-12-20T04:58	quiet	REL	perf	mem_browser_1_mb	364.4	MB	300
+2026-12-20T04:58	quiet	REL	perf	mem_total_1_mb	471.7	MB	900
+2026-12-20T04:58	quiet	REL	perf	mem_browser_3_mb	479.9	MB	450
+2026-12-20T04:58	quiet	REL	perf	mem_total_3_mb	2459.8	MB	1500
+2026-12-20T04:58	quiet	REL	perf	space_switch_median_ms	356.2	ms	
+2026-12-20T04:58	quiet	REL	perf	space_frame_p95_ms	9.3	ms	17
+2026-12-20T04:58	quiet	REL	perf	space_frame_max_ms	21.4	ms	34
+2026-12-20T04:58	quiet	REL	perf	space_dropped_pct	1.1	%	5
+2026-12-20T04:58	quiet	REL	perf	mem_browser_6_mb	354.3	MB	700
+2026-12-20T04:58	quiet	REL	perf	mem_total_6_mb	4608.8	MB	2400

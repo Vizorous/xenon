@@ -103,6 +103,12 @@ void SharedWindowSetOrderRequestHandler(
 // The proxy whose moved content view holds |view| (nil: none).
 NSWindow* _Nullable SharedWindowProxyOfView(NSView* _Nullable view);
 
+// Marks |view| (outside every moved content view, e.g. in the Xenon chrome)
+// as belonging to |proxy|: SharedWindowProxyOfView() and Chromium's widget
+// lookup (NativeWidgetMacNSWindowHost::GetFromNativeView) answer |proxy| for
+// it and its subviews. nil |proxy| clears it.
+void SharedWindowSetViewOwner(NSView* view, NSWindow* _Nullable proxy);
+
 // Called when a proxy's widget closes, before its content view leaves the
 // host.
 void SharedWindowSetCloseHandler(void (^_Nullable handler)(NSWindow* proxy));

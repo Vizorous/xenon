@@ -5,18 +5,22 @@
 
 #import <QuartzCore/QuartzCore.h>
 
+#include <algorithm>
 #include <cmath>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 namespace {
 constexpr CGFloat kWidthFraction = 0.88;
-constexpr CGFloat kHeightFraction = 0.90;
-constexpr CGFloat kStripHeight = 36;
+constexpr CGFloat kHeightFraction = 0.97;
+constexpr CGFloat kStripHeight = 28;
+// Gap between the card and the page area's top / bottom edge.
+constexpr CGFloat kEdgeGap = 6;
 constexpr CGFloat kCardRadius = 12;
-constexpr CGFloat kScrimAlpha = 0.24;
-constexpr NSTimeInterval kOpenDuration = 0.22;
-constexpr NSTimeInterval kCloseDuration = 0.14;
+constexpr NSTimeInterval kOpenDuration = 0.25;
+constexpr NSTimeInterval kCloseDuration = 0.2;
+// The card's scale at the click point (open start, close end).
+constexpr CGFloat kOriginScale = 0.06;
 
 CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
   return CGPathCreateWithRoundedRect(NSRectToCGRect(r), radius, radius, nullptr);
@@ -24,7 +28,6 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
 }  // namespace
 
 @implementation XNLinkPeekView {
-  CAShapeLayer* _scrim;
   NSView* _shadowView;
   CAShapeLayer* _shadowMask;
   NSView* _stripClip;  // Clips the glass to the card's top (square bottom).
@@ -38,10 +41,13 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
   NSTextField* _hostLabel;
   NSTextField* _titleLabel;
   NSProgressIndicator* _spinner;
+  XNGlassView* _closeGlass;  // Round frosted backs of the side buttons.
+  XNGlassView* _expandGlass;
   NSView* _contentClip;  // Standalone: hosts |contentView| in the hole.
   NSRect _lastPageWindowRect;
   NSUInteger _swallowed;
   BOOL _animating;
+  NSPoint _origin;
 }
 
 + (CGFloat)widthFraction {
@@ -53,6 +59,12 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
 + (CGFloat)stripHeight {
   return kStripHeight;
 }
++ (NSTimeInterval)openDuration {
+  return kOpenDuration;
+}
++ (NSTimeInterval)closeDuration {
+  return kCloseDuration;
+}
 
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
@@ -63,13 +75,8 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
     _title = @"";
     _url = @"";
     _lastPageWindowRect = NSZeroRect;
-
-    // The page behind, dimmed except under the card (the peek page shows
-    // through there, drawn below the Xenon chrome).
-    _scrim = [CAShapeLayer layer];
-    _scrim.fillRule = kCAFillRuleEvenOdd;
-    _scrim.fillColor = [NSColor.blackColor colorWithAlphaComponent:kScrimAlpha].CGColor;
-    [self.layer addSublayer:_scrim];
+    _origin = NSMakePoint(NAN, NAN);
+    _cardInsets = NSEdgeInsetsMake(kEdgeGap, 0, kEdgeGap, 0);
 
     // Soft shadow around the card, masked to outside it so it never darkens
     // the peek page.
@@ -92,6 +99,9 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
     [self addSubview:_stripClip];
     _glass = [[XNGlassView alloc] init];
     _glass.cornerRadius = kCardRadius;
+    // Frosted, not clear: full Regular glass over a full backdrop blur.
+    _glass.strength = 1;
+    _glass.blur = 1;
     [_stripClip addSubview:_glass];
     _stripContent = [[XNFlippedView alloc] init];
     [_stripClip addSubview:_stripContent];
@@ -102,16 +112,16 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
                                                  alpha:0.8
                                                 target:self
                                                 action:action];
-      b.diameter = 28;
+      b.diameter = 22;
       b.toolTip = tip;
       b.accessibilityLabel = tip;
       return b;
     };
-    _close = button(@"xmark", 12, @"Close Peek (⌘W)", @selector(closeClicked:));
+    _close = button(@"xmark", 14, @"Close Peek (⌘W)", @selector(closeClicked:));
     _back = button(@"chevron.left", 12, @"Back", @selector(backClicked:));
     _forward = button(@"chevron.right", 12, @"Forward", @selector(forwardClicked:));
     _copy = button(@"link", 12, @"Copy Link", @selector(copyClicked:));
-    _expand = button(@"arrow.up.left.and.arrow.down.right", 12, @"Open in New Tab",
+    _expand = button(@"arrow.up.left.and.arrow.down.right", 14, @"Open in New Tab",
                      @selector(expandClicked:));
     _back.enabled = NO;
     _forward.enabled = NO;
@@ -138,17 +148,33 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
     _spinner.translatesAutoresizingMaskIntoConstraints = NO;
     XNSetSize(_spinner, 14, 14);
 
-    NSStackView* left = [NSStackView stackViewWithViews:@[ _close, _back, _forward ]];
+    NSStackView* left = [NSStackView stackViewWithViews:@[ _back, _forward ]];
     left.spacing = 2;
     NSStackView* middle = [NSStackView stackViewWithViews:@[ _spinner, _hostLabel, _titleLabel ]];
     middle.spacing = 8;
-    NSStackView* right = [NSStackView stackViewWithViews:@[ _copy, _expand ]];
+    NSStackView* right = [NSStackView stackViewWithViews:@[ _copy ]];
     right.spacing = 2;
     for (NSStackView* s in @[ left, middle, right ]) {
       s.orientation = NSUserInterfaceLayoutOrientationHorizontal;
       s.alignment = NSLayoutAttributeCenterY;
       s.translatesAutoresizingMaskIntoConstraints = NO;
       [_stripContent addSubview:s];
+    }
+    // Close and expand: round frosted buttons stacked just outside the card's
+    // right edge (placed in -layout).
+    auto sideGlass = ^XNGlassView*() {
+      XNGlassView* g = [[XNGlassView alloc] init];
+      g.cornerRadius = 16;
+      g.strength = 1;
+      g.blur = 1;
+      [self addSubview:g];
+      return g;
+    };
+    _closeGlass = sideGlass();
+    _expandGlass = sideGlass();
+    for (XNIconButton* b in @[ _close, _expand ]) {
+      b.diameter = 32;
+      [self addSubview:b];
     }
     NSLayoutConstraint* centred =
         [middle.centerXAnchor constraintEqualToAnchor:_stripContent.centerXAnchor];
@@ -173,11 +199,20 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
 
 #pragma mark Geometry
 
+- (void)setCardInsets:(NSEdgeInsets)insets {
+  if (insets.top == _cardInsets.top && insets.bottom == _cardInsets.bottom) {
+    return;
+  }
+  _cardInsets = insets;
+  self.needsLayout = YES;
+}
+
 - (NSRect)cardRect {
   const NSRect b = self.bounds;
   const CGFloat w = std::round(NSWidth(b) * kWidthFraction);
-  const CGFloat h = std::round(NSHeight(b) * kHeightFraction);
-  return NSMakeRect(std::round(NSMidX(b) - w / 2), std::round(NSMidY(b) - h / 2), w, h);
+  const CGFloat top = std::max<CGFloat>(0, _cardInsets.top);
+  const CGFloat h = std::max<CGFloat>(0, NSHeight(b) - top - std::max<CGFloat>(0, _cardInsets.bottom));
+  return NSMakeRect(std::round(NSMidX(b) - w / 2), top, w, h);
 }
 
 - (NSRect)pageRect {
@@ -225,13 +260,6 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
   const NSRect page = self.pageRect;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  _scrim.frame = self.bounds;
-  CGMutablePathRef scrim = CGPathCreateMutable();
-  CGPathAddRect(scrim, nullptr, NSRectToCGRect(self.bounds));
-  CGPathRef cardPath = CreateRoundedRectPath(card, kCardRadius);
-  CGPathAddPath(scrim, nullptr, cardPath);
-  _scrim.path = scrim;
-  CGPathRelease(scrim);
 
   // The shadow layer is the card's size; its mask keeps only what is
   // outside the card (the layer's own coordinates).
@@ -247,7 +275,6 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
   _shadowMask.path = outside;
   CGPathRelease(outside);
   CGPathRelease(localCard);
-  CGPathRelease(cardPath);
   [CATransaction commit];
 
   // Strip: the card's top, rounded on top only (the glass is drawn taller
@@ -255,6 +282,40 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
   _stripClip.frame = NSMakeRect(NSMinX(card), NSMinY(card), NSWidth(card), kStripHeight);
   _glass.frame = NSMakeRect(0, 0, NSWidth(card), kStripHeight + 2 * kCardRadius);
   _stripContent.frame = NSMakeRect(0, 0, NSWidth(card), kStripHeight);
+  {
+    // The glass draws past masksToBounds: a mask layer clips it for real
+    // (top corners round, bottom square against the page).
+    CAShapeLayer* mask = [CAShapeLayer layer];
+    const CGRect b = CGRectMake(0, 0, NSWidth(card), kStripHeight);
+    CGMutablePathRef path = CGPathCreateMutable();
+    CGPathAddRect(path, nullptr, CGRectMake(0, 0, b.size.width, b.size.height));
+    CGPathRef rounded = CreateRoundedRectPath(
+        NSMakeRect(0, 0, b.size.width, b.size.height + 2 * kCardRadius), kCardRadius);
+    CGPathRelease(path);
+    // A layer-backed view's layer coordinates are its view coordinates
+    // (measured: a flipped view inside a flipped view has geometryFlipped NO
+    // yet its sublayers run y-down, so testing geometryFlipped put the round
+    // corners at the bottom). Mirror only when the view itself runs y-up.
+    if (!_stripClip.isFlipped) {
+      // Layer y runs up here: mirror so the rounded corners are the top ones.
+      CGAffineTransform flip = CGAffineTransformMake(1, 0, 0, -1, 0, b.size.height);
+      CGPathRef mirrored = CGPathCreateCopyByTransformingPath(rounded, &flip);
+      CGPathRelease(rounded);
+      rounded = mirrored;
+    }
+    mask.path = rounded;
+    CGPathRelease(rounded);
+    mask.frame = b;
+    _stripClip.layer.mask = mask;
+  }
+  {
+    // A little below the card's top, 8pt right of its edge.
+    const CGFloat d = 32;
+    const CGFloat x = NSMaxX(card) + 8;
+    const CGFloat y = NSMinY(card) + 14;
+    _close.frame = _closeGlass.frame = NSMakeRect(x, y, d, d);
+    _expand.frame = _expandGlass.frame = NSMakeRect(x, y + d + 6, d, d);
+  }
 
   if (_contentClip) {
     _contentClip.frame = page;
@@ -405,7 +466,8 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
     return nil;
   }
   NSView* hit = [super hitTest:point];
-  if (hit && hit != self && hit != _shadowView && [hit isDescendantOf:_stripClip]) {
+  if (hit && hit != self && hit != _shadowView && ([hit isDescendantOf:_stripClip] || hit == _close || hit == _expand ||
+                [hit isDescendantOf:_close] || [hit isDescendantOf:_expand])) {
     return hit;
   }
   return self;
@@ -444,24 +506,48 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
 
 #pragma mark Animation
 
+- (NSPoint)originPoint {
+  return _origin;
+}
+
+// Every view of the card (strip, page, shadow, side buttons): they scale
+// together about the card.
+- (NSArray<NSView*>*)cardViews {
+  NSMutableArray<NSView*>* views = [NSMutableArray
+      arrayWithObjects:_stripClip, _shadowView, _closeGlass, _expandGlass, _close, _expand, nil];
+  if (_contentClip) {
+    [views addObject:_contentClip];
+  }
+  return views;
+}
+
+// |v|'s layer transform that puts the card shrunk to kOriginScale with its
+// centre on |_origin| (or the card centre). Layer-backed views anchor at
+// their origin, so it is built in each view's own coordinates.
+- (CATransform3D)originTransformFor:(NSView*)v {
+  const NSRect card = self.cardRect;
+  const NSPoint centre = NSMakePoint(NSMidX(card), NSMidY(card));
+  const NSPoint to = std::isnan(_origin.x) ? centre : _origin;
+  const NSPoint c = [v convertPoint:centre fromView:self];
+  const NSPoint p = [v convertPoint:to fromView:self];
+  CATransform3D t = CATransform3DMakeTranslation(-c.x, -c.y, 0);
+  t = CATransform3DConcat(t, CATransform3DMakeScale(kOriginScale, kOriginScale, 1));
+  return CATransform3DConcat(t, CATransform3DMakeTranslation(p.x, p.y, 0));
+}
+
+- (void)resetAnimations {
+  [self.layer removeAnimationForKey:@"xnPeekFade"];
+  for (NSView* v in self.cardViews) {
+    [v.layer removeAnimationForKey:@"xnPeekGrow"];
+  }
+  _animating = NO;
+}
+
 - (void)animateInFromPoint:(NSPoint)point {
   [self layoutSubtreeIfNeeded];
+  [self resetAnimations];
   _animating = YES;
-  const NSRect card = self.cardRect;
-  NSPoint from = std::isnan(point.x) ? NSMakePoint(NSMidX(card), NSMidY(card)) : point;
-  // The card grows from a quarter of the way between the click and its
-  // centre; the scrim fades in.
-  const CGFloat dx = (from.x - NSMidX(card)) * 0.25;
-  const CGFloat dy = (from.y - NSMidY(card)) * 0.25;
-  // Layer-backed views anchor at their origin: scale about the card centre
-  // (in each view's own coordinates).
-  auto startFor = ^CATransform3D(NSView* v) {
-    const NSPoint c = [v convertPoint:NSMakePoint(NSMidX(card), NSMidY(card)) fromView:self];
-    CATransform3D t = CATransform3DMakeTranslation(-c.x, -c.y, 0);
-    t = CATransform3DConcat(t, CATransform3DMakeScale(0.92, 0.92, 1));
-    return CATransform3DConcat(t, CATransform3DMakeTranslation(c.x + dx, c.y + dy, 0));
-  };
-
+  _origin = point;
   [CATransaction begin];
   [CATransaction setCompletionBlock:^{
     self->_animating = NO;
@@ -469,38 +555,56 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
       self->_onAnimationEnd();
     }
   }];
+  CAMediaTimingFunction* easeOut = [CAMediaTimingFunction functionWithControlPoints:0.2:0.9:0.3:1];
   CABasicAnimation* fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
   fade.fromValue = @0;
   fade.toValue = @1;
-  fade.duration = kOpenDuration;
+  fade.duration = kOpenDuration * 0.6;
   fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
   [self.layer addAnimation:fade forKey:@"xnPeekFade"];
-  NSMutableArray<NSView*>* grown = [NSMutableArray arrayWithObjects:_stripClip, _shadowView, nil];
-  if (_contentClip) {
-    [grown addObject:_contentClip];
-  }
-  for (NSView* v in grown) {
+  for (NSView* v in self.cardViews) {
     CABasicAnimation* grow = [CABasicAnimation animationWithKeyPath:@"transform"];
-    grow.fromValue = [NSValue valueWithCATransform3D:startFor(v)];
+    grow.fromValue = [NSValue valueWithCATransform3D:[self originTransformFor:v]];
     grow.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
     grow.duration = kOpenDuration;
-    grow.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.2:0.9:0.3:1];
+    grow.timingFunction = easeOut;
     [v.layer addAnimation:grow forKey:@"xnPeekGrow"];
   }
   [CATransaction commit];
 }
 
 - (void)animateOutWithCompletion:(void (^)(void))completion {
-  _animating = NO;
-  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-    context.duration = kCloseDuration;
-    self.animator.alphaValue = 0;
+  [self layoutSubtreeIfNeeded];
+  [self resetAnimations];
+  [CATransaction begin];
+  [CATransaction setCompletionBlock:^{
+    if (completion) {
+      completion();
+    }
+  }];
+  CAMediaTimingFunction* easeIn = [CAMediaTimingFunction functionWithControlPoints:0.4:0:0.8:0.6];
+  // Held at the end (shrunk, transparent) until the view is removed;
+  // -resetAnimations drops it when shown again.
+  CABasicAnimation* fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  fade.fromValue = @1;
+  fade.toValue = @0;
+  fade.beginTime = CACurrentMediaTime() + kCloseDuration * 0.35;
+  fade.duration = kCloseDuration * 0.65;
+  fade.timingFunction = easeIn;
+  fade.fillMode = kCAFillModeBoth;
+  fade.removedOnCompletion = NO;
+  [self.layer addAnimation:fade forKey:@"xnPeekFade"];
+  for (NSView* v in self.cardViews) {
+    CABasicAnimation* shrink = [CABasicAnimation animationWithKeyPath:@"transform"];
+    shrink.fromValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    shrink.toValue = [NSValue valueWithCATransform3D:[self originTransformFor:v]];
+    shrink.duration = kCloseDuration;
+    shrink.timingFunction = easeIn;
+    shrink.fillMode = kCAFillModeForwards;
+    shrink.removedOnCompletion = NO;
+    [v.layer addAnimation:shrink forKey:@"xnPeekGrow"];
   }
-      completionHandler:^{
-        if (completion) {
-          completion();
-        }
-      }];
+  [CATransaction commit];
 }
 
 @end

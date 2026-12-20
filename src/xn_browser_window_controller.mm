@@ -28,6 +28,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome_view.h"
 
 namespace {
 
@@ -70,6 +71,51 @@ const CGFloat kXNChromeInset = kInset;
 // its layer's geometry too, so maxY is the bottom edge.
 static const CACornerMask kXNBottomCorners =
     kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+
+// The background behind an open peek: scale, opacity, blur, black dim.
+static const CGFloat kXNPeekContraction = 0.98;
+static const CGFloat kXNPeekBackgroundAlpha = 0.6;
+static const CGFloat kXNPeekBlurRadius = 1.5;
+static const CGFloat kXNPeekDimAlpha = 0.15;
+
+// Black over the (contracted) top bar + page shape while a peek is open.
+// Never takes a click.
+@interface XNPeekDimView : XNFlippedView
+- (void)setShape:(NSRect)rect radius:(CGFloat)radius;
+@end
+
+@implementation XNPeekDimView {
+  CAShapeLayer* _shape;
+}
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.wantsLayer = YES;
+    _shape = [CAShapeLayer layer];
+    _shape.fillColor = [NSColor colorWithWhite:0 alpha:kXNPeekDimAlpha].CGColor;
+    [self.layer addSublayer:_shape];
+    self.alphaValue = 0;
+  }
+  return self;
+}
+- (void)setShape:(NSRect)rect radius:(CGFloat)radius {
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  _shape.frame = self.layer.bounds;
+  // Layer coordinates are the (flipped) view coordinates.
+  const CGFloat r = std::min<CGFloat>(radius, std::min(NSWidth(rect), NSHeight(rect)) / 2);
+  CGPathRef path =
+      NSIsEmptyRect(rect) ? nullptr
+                          : CGPathCreateWithRoundedRect(NSRectToCGRect(rect), r, r, nullptr);
+  _shape.path = path;
+  if (path) {
+    CGPathRelease(path);
+  }
+  [CATransaction commit];
+}
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+@end
 
 CGFloat XNWindowCornerRadius(NSWindow* window) {
   SEL sel = NSSelectorFromString(@"_cornerRadius");
@@ -273,6 +319,10 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 // How much of the backdrop still covers the hole (0: the page shows through,
 // 1: closed). A Space slide between a page and an empty state blends it.
 @property(nonatomic) CGFloat holeFill;
+// |holeFill| eased over |duration| seconds (0: at once).
+- (void)setHoleFill:(CGFloat)fill duration:(NSTimeInterval)duration;
+// |holeRect| and |holeRadius|, the hole's shape eased over |duration|.
+- (void)setHoleRect:(NSRect)rect radius:(CGFloat)radius duration:(NSTimeInterval)duration;
 @end
 
 @implementation XNBackdropView {
@@ -305,9 +355,49 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   _fill.opacity = fill;
   [CATransaction commit];
 }
+- (void)setHoleFill:(CGFloat)fill duration:(NSTimeInterval)duration {
+  const float from = _fill.presentationLayer ? _fill.presentationLayer.opacity : _fill.opacity;
+  self.holeFill = fill;
+  if (duration <= 0 || from == _fill.opacity) {
+    return;
+  }
+  CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  a.fromValue = @(from);
+  a.toValue = @(_fill.opacity);
+  a.duration = duration;
+  a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+  [_fill addAnimation:a forKey:@"xnHoleFill"];
+}
 - (void)setHoleRect:(NSRect)rect {
   _holeRect = rect;
   self.needsLayout = YES;
+}
+- (void)setHoleRect:(NSRect)rect radius:(CGFloat)radius duration:(NSTimeInterval)duration {
+  if (NSEqualRects(rect, _holeRect) && radius == _holeRadius) {
+    return;
+  }
+  CAShapeLayer* outsideNow = (CAShapeLayer*)_outside.presentationLayer ?: _outside;
+  CAShapeLayer* fillNow = (CAShapeLayer*)_fill.presentationLayer ?: _fill;
+  CGPathRef fromOutside = CGPathRetain(outsideNow.path);
+  CGPathRef fromFill = CGPathRetain(fillNow.path);
+  const BOOL wasEmpty = NSIsEmptyRect(_holeRect);
+  _holeRect = rect;
+  _holeRadius = radius;
+  [self layout];  // The new paths, at once.
+  if (duration > 0 && !wasEmpty && !NSIsEmptyRect(rect) && fromOutside && fromFill) {
+    CAMediaTimingFunction* ease =
+        [CAMediaTimingFunction functionWithControlPoints:0.2:0.9:0.3:1];
+    for (CAShapeLayer* layer in @[ _outside, _fill ]) {
+      CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"path"];
+      a.fromValue = (__bridge id)(layer == _outside ? fromOutside : fromFill);
+      a.toValue = (__bridge id)layer.path;
+      a.duration = duration;
+      a.timingFunction = ease;
+      [layer addAnimation:a forKey:@"xnHoleShape"];
+    }
+  }
+  CGPathRelease(fromOutside);
+  CGPathRelease(fromFill);
 }
 - (void)setHoleRadius:(CGFloat)radius {
   _holeRadius = radius;
@@ -432,6 +522,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   // The view every Xenon view lives in: the window's contentView standalone,
   // an XNChromeHostView above Chromium's contentView when attached.
   NSView* _root;
+  XNWelcomeView* _welcome;
   NSPopover* _customizePopover;
   id _customizeMonitor;  // Local mouse-down monitor: outside click = Done.
   XNCustomizeSpacePanel* _customizePanel;
@@ -473,6 +564,13 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSTimer* _spareCommandBarTimer;
   BOOL _emptyBlending;
   CGFloat _emptyBlendWeight;  // The empty state's share of the page area.
+  // While a peek is open the top bar and the page behind it contract,
+  // fade, blur and darken (-setLinkPeekBackground:duration:).
+  CGFloat _peekFade;      // Backdrop over the page hole (0.4 open, else 0).
+  BOOL _peekContracted;
+  NSUInteger _peekBackgroundGeneration;
+  NSView* _peekDim;       // Black over the top bar + page shape.
+  __weak NSView* _peekPageView;  // Chromium's content view, when contracted.
   NSLayoutConstraint* _sidebarLeading;
   NSLayoutConstraint* _webLeading;
   NSLayoutConstraint* _floatLeading;
@@ -1024,9 +1122,13 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     _backdropHole.holeFill = _emptyBlendWeight;
   } else {
     _backdropHole.holeRect = (_emptyShown || _pageHoleClosed) ? NSZeroRect : _web.frame;
-    _backdropHole.holeFill = 0;
+    _backdropHole.holeFill = _peekFade;
   }
   _backdropHole.holeRadius = self.contentsCornerRadius;
+  if (_peekContracted && !NSIsEmptyRect(_backdropHole.holeRect)) {
+    _backdropHole.holeRect = [self peekContractedRect:_backdropHole.holeRect];
+    _backdropHole.holeRadius = self.contentsCornerRadius * kXNPeekContraction;
+  }
 }
 
 // Attached mode: keeps the backdrop hole on the web contents and tells the
@@ -1034,6 +1136,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 - (void)rootDidLayout {
   [self repositionPermissionPrompt];
   [self updateBackdropHole];
+  if (_linkPeek.superview) {
+    [self updateLinkPeekGeometry];
+  }
   // Chromium may show its titlebar buttons again (fullscreen, frame updates).
   // Page fullscreen keeps AppKit's own titlebar reveal (as Chromium does).
   [self setStandardWindowButtonsHidden:_shell.chromeMode != XNChromeModeContentFullscreen];
@@ -3177,24 +3282,329 @@ static NSRect ScreenRectOf(NSView* view) {
     return;
   }
   _linkPeek = peek;
+  [peek resetAnimations];
   peek.alphaValue = 1;
   peek.translatesAutoresizingMaskIntoConstraints = NO;
-  // Over the page (and the empty state), under the strip, the sidebar, the
-  // find bar, bubbles and the command bar.
-  [_root addSubview:peek positioned:NSWindowAbove relativeTo:_web];
+  // Over the page and the toolbar (the card rises above the top bar to near
+  // the window's top edge), under the sidebar, the find bar, bubbles and the
+  // command bar. Horizontally it keeps to the page area.
+  if (!_peekDim) {
+    _peekDim = [[XNPeekDimView alloc] initWithFrame:_root.bounds];
+    _peekDim.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  }
+  if (_peekDim.superview != _root) {
+    [_root addSubview:_peekDim positioned:NSWindowAbove relativeTo:_toolbar];
+  }
+  [_root addSubview:peek positioned:NSWindowAbove relativeTo:_peekDim];
   XNActivate(@[
-    [peek.topAnchor constraintEqualToAnchor:_webClip.topAnchor],
-    [peek.bottomAnchor constraintEqualToAnchor:_webClip.bottomAnchor],
+    [peek.topAnchor constraintEqualToAnchor:_root.topAnchor],
+    [peek.bottomAnchor constraintEqualToAnchor:_root.bottomAnchor],
     [peek.leadingAnchor constraintEqualToAnchor:_webClip.leadingAnchor],
     [peek.trailingAnchor constraintEqualToAnchor:_webClip.trailingAnchor],
   ]);
   [_root layoutSubtreeIfNeeded];
+  [self updateLinkPeekGeometry];
+  [peek layoutSubtreeIfNeeded];
   if (animated) {
     NSPoint local = NSMakePoint(NAN, NAN);
     if (!std::isnan(point.x)) {
       local = [peek convertPoint:point fromView:nil];
     }
     [peek animateInFromPoint:local];
+  }
+  [self setLinkPeekBackground:YES duration:animated ? XNLinkPeekView.openDuration : 0];
+}
+
+// The union of the top bar and the page area (root coordinates): the
+// "window" behind a peek.
+- (NSRect)peekBackgroundRect {
+  NSRect r = _web.frame;
+  if (_toolbar.superview && !_toolbar.hidden) {
+    r = NSUnionRect(r, _toolbar.frame);
+  }
+  return r;
+}
+
+// |rect| (root coordinates) contracted about the background's centre.
+- (NSRect)peekContractedRect:(NSRect)rect {
+  const NSRect bg = self.peekBackgroundRect;
+  const CGFloat cx = NSMidX(bg), cy = NSMidY(bg), s = kXNPeekContraction;
+  return NSMakeRect(cx + (NSMinX(rect) - cx) * s, cy + (NSMinY(rect) - cy) * s,
+                    NSWidth(rect) * s, NSHeight(rect) * s);
+}
+
+// The card on the top bar's top and the page's bottom (uncontracted frames:
+// the contraction is a layer transform), and the dim's shape.
+- (void)updateLinkPeekGeometry {
+  XNLinkPeekView* peek = _linkPeek;
+  if (!peek.superview || !_root) {
+    return;
+  }
+  const NSRect bg = [peek convertRect:self.peekBackgroundRect fromView:_root];
+  peek.cardInsets = NSEdgeInsetsMake(std::max<CGFloat>(0, NSMinY(bg)), 0,
+                                     std::max<CGFloat>(0, NSHeight(peek.bounds) - NSMaxY(bg)), 0);
+  [(XNPeekDimView*)_peekDim setShape:[_peekDim convertRect:[self peekContractedRect:self.peekBackgroundRect]
+                                                  fromView:_root]
+                              radius:self.chromeCornerRadius * kXNPeekContraction];
+  if (_peekContracted) {
+    // AppKit may reset a view's layer transform on a geometry change.
+    [self applyPeekTransforms:YES duration:0];
+  }
+}
+
+// The views that contract: the top bar, the page frame and Chromium's page
+// (its content view; layer transforms only, so nothing relayouts).
+- (NSArray<NSView*>*)peekBackgroundViews {
+  NSMutableArray<NSView*>* views = [NSMutableArray array];
+  for (NSView* v in @[ _toolbar ?: (id)NSNull.null, _web ?: (id)NSNull.null ]) {
+    if ([v isKindOfClass:NSView.class]) {
+      [views addObject:v];
+    }
+  }
+  if (NSView* page = _peekPageView) {
+    [views addObject:page];
+  }
+  return views;
+}
+
+// |layer|'s transform that scales it by |s| about |centre|, a point in
+// |reference|'s layer coordinates. The point is converted with Core
+// Animation's own geometry (what is rendered), so every layer gets the same
+// on-screen scale about the same point whatever its anchor, flip or
+// superlayer: the top bar and the page move as one window.
+static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint centre, CGFloat s) {
+  // Solved against Core Animation's own conversions rather than assumed: a
+  // geometry-flipped layer (an unflipped view in a flipped one, like the top
+  // bar) applies its transform mirrored against its own coordinates, which
+  // moved the top bar up while the page moved down. The transform is a scale
+  // then a translation; the translation that keeps |centre| in place is
+  // solved from how a unit move in each axis shows in |reference|.
+  const CATransform3D saved = layer.transform;
+  layer.transform = CATransform3DIdentity;
+  const CGPoint q = [layer convertPoint:centre fromLayer:reference];
+  const CATransform3D scale = CATransform3DMakeScale(s, s, 1);
+  auto at = ^CGPoint(CGFloat tx, CGFloat ty) {
+    layer.transform = CATransform3DConcat(scale, CATransform3DMakeTranslation(tx, ty, 0));
+    return [reference convertPoint:q fromLayer:layer];
+  };
+  const CGPoint p0 = at(0, 0);
+  const CGPoint px = at(1, 0);
+  const CGPoint py = at(0, 1);
+  layer.transform = saved;
+  // [px - p0, py - p0] * (tx, ty) = centre - p0.
+  const CGFloat a = px.x - p0.x, c = px.y - p0.y;
+  const CGFloat b = py.x - p0.x, d = py.y - p0.y;
+  const CGFloat det = a * d - b * c;
+  if (std::fabs(det) < 1e-6) {
+    return CATransform3DIdentity;
+  }
+  const CGFloat ex = centre.x - p0.x, ey = centre.y - p0.y;
+  const CGFloat tx = (d * ex - b * ey) / det;
+  const CGFloat ty = (a * ey - c * ex) / det;
+  return CATransform3DConcat(scale, CATransform3DMakeTranslation(tx, ty, 0));
+}
+
+- (void)applyPeekTransforms:(BOOL)contracted duration:(NSTimeInterval)duration {
+  if (!_root.window || !_root.layer) {
+    return;
+  }
+  // The shared centre, in the host's layer (the parent of both the chrome
+  // and Chromium's content view); standalone, the root's own.
+  CALayer* reference = _root.superview.layer ?: _root.layer;
+  const NSRect bg = self.peekBackgroundRect;
+  const CGPoint centre = [reference convertPoint:CGPointMake(NSMidX(bg), NSMidY(bg))
+                                       fromLayer:_root.layer];
+  CAMediaTimingFunction* ease = [CAMediaTimingFunction functionWithControlPoints:0.2:0.9:0.3:1];
+  const CFTimeInterval start = CACurrentMediaTime();
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  for (NSView* v in self.peekBackgroundViews) {
+    v.wantsLayer = YES;
+    CALayer* layer = v.layer;
+    if (!layer) {
+      continue;
+    }
+    const CATransform3D to = contracted ? XNScaleAbout(layer, reference, centre, kXNPeekContraction)
+                                        : CATransform3DIdentity;
+    const CATransform3D from = layer.presentationLayer ? layer.presentationLayer.transform
+                                                       : layer.transform;
+    layer.transform = to;
+    if (duration > 0 && !CATransform3DEqualToTransform(from, to)) {
+      CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"transform"];
+      a.fromValue = [NSValue valueWithCATransform3D:from];
+      a.toValue = [NSValue valueWithCATransform3D:to];
+      // One start time and curve for every layer (and the backdrop hole).
+      a.beginTime = [layer convertTime:start fromLayer:nil];
+      a.fillMode = kCAFillModeBackwards;
+      a.duration = duration;
+      a.timingFunction = ease;
+      [layer addAnimation:a forKey:@"xnPeekContract"];
+    }
+  }
+  [CATransaction commit];
+}
+
+// AppKit resets a layer-backed view's layer transform whenever its frame
+// changes (measured): put the contraction back.
+- (void)peekBackgroundFrameChanged:(NSNotification*)note {
+  if (_peekContracted) {
+    [self applyPeekTransforms:YES duration:0];
+  }
+}
+
+// A light blur on |v|'s own layer (Core Image filter, radius animated).
+- (void)setPeekBlur:(BOOL)on view:(NSView*)v duration:(NSTimeInterval)duration {
+  CALayer* layer = v.layer;
+  if (!layer) {
+    return;
+  }
+  NSString* const kName = @"xnPeekBlur";
+  NSString* const kPath = @"filters.xnPeekBlur.inputRadius";
+  // CoreImage by name: Xenon links no CoreImage symbols of its own.
+  Class filterClass = NSClassFromString(@"CIFilter");
+  id existing = nil;
+  for (id f in layer.filters ?: @[]) {
+    if (filterClass && [f isKindOfClass:filterClass] &&
+        [[f valueForKey:@"name"] isEqual:kName]) {
+      existing = f;
+    }
+  }
+  const CGFloat radius = on ? kXNPeekBlurRadius : 0;
+  NSNumber* from = [layer.presentationLayer valueForKeyPath:kPath] ?: @(on ? 0 : kXNPeekBlurRadius);
+  if (!existing) {
+    if (!on) {
+      return;
+    }
+    id blur = [filterClass filterWithName:@"CIGaussianBlur"];
+    if (!blur) {
+      return;
+    }
+    v.layerUsesCoreImageFilters = YES;
+    [blur setValue:kName forKey:@"name"];
+    [blur setValue:@0 forKey:@"inputRadius"];
+    NSMutableArray* filters = [NSMutableArray arrayWithArray:layer.filters ?: @[]];
+    [filters addObject:blur];
+    layer.filters = filters;
+    from = @0;
+  }
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [layer setValue:@(radius) forKeyPath:kPath];
+  [CATransaction commit];
+  if (duration > 0) {
+    CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:kPath];
+    a.fromValue = from;
+    a.toValue = @(radius);
+    a.duration = duration;
+    [layer addAnimation:a forKey:@"xnPeekBlur"];
+  }
+}
+
+- (void)removePeekBlurFromView:(NSView*)v {
+  CALayer* layer = v.layer;
+  NSMutableArray* filters = [NSMutableArray array];
+  for (id f in layer.filters ?: @[]) {
+    Class filterClass = NSClassFromString(@"CIFilter");
+    if (!(filterClass && [f isKindOfClass:filterClass] &&
+          [[f valueForKey:@"name"] isEqual:@"xnPeekBlur"])) {
+      [filters addObject:f];
+    }
+  }
+  [layer removeAnimationForKey:@"xnPeekBlur"];
+  layer.filters = filters.count ? filters : nil;
+}
+
+// While a peek is open the background (the top bar and the page behind it,
+// as one smaller window) contracts to 98%, shows at 60% (toolbar alpha; the
+// window backdrop over the page hole at 40%: the page is Chromium's own
+// layer under the chrome), blurs a little and darkens. All of it eases in
+// with the open animation and back out with the close; on close every
+// transform and filter is gone again.
+- (void)setLinkPeekBackground:(BOOL)open duration:(NSTimeInterval)duration {
+  const CGFloat fade = open ? 1 - kXNPeekBackgroundAlpha : 0;
+  const NSUInteger generation = ++_peekBackgroundGeneration;
+  if (open) {
+    _peekPageView = _linkPeek.backgroundPageView;
+  }
+  NSArray<NSView*>* views = self.peekBackgroundViews;
+  _peekFade = fade;
+  _peekContracted = open;
+  if (_backdropHole) {
+    if (!_emptyBlending) {
+      [_backdropHole setHoleFill:fade duration:duration];
+    }
+    if (!_emptyShown && !_pageHoleClosed && !_emptyBlending) {
+      const NSRect hole = open ? [self peekContractedRect:_web.frame] : _web.frame;
+      const CGFloat r = self.contentsCornerRadius * (open ? kXNPeekContraction : 1);
+      [_backdropHole setHoleRect:hole radius:r duration:duration];
+    } else {
+      [self updateBackdropHole];
+    }
+  }
+  // Filters first: switching a layer to Core Image filters may reset its
+  // geometry, so the transforms come after.
+  NSView* blurPage = _peekPageView ?: _web;
+  for (NSView* v in @[ _toolbar ?: (id)NSNull.null, blurPage ?: (id)NSNull.null ]) {
+    if ([v isKindOfClass:NSView.class]) {
+      [self setPeekBlur:open view:v duration:duration];
+    }
+  }
+  [self applyPeekTransforms:open duration:duration];
+  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+  for (NSView* v in views) {
+    [center removeObserver:self name:NSViewFrameDidChangeNotification object:v];
+    if (open) {
+      [center addObserver:self
+                 selector:@selector(peekBackgroundFrameChanged:)
+                     name:NSViewFrameDidChangeNotification
+                   object:v];
+    }
+  }
+  if (open && duration > 0) {
+    // Settle: whatever reset a transform meanwhile, the end state holds.
+    __weak XNBrowserWindowController* weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((duration + 0.02) * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+                     XNBrowserWindowController* me = weakSelf;
+                     if (me && me->_peekBackgroundGeneration == generation && me->_peekContracted) {
+                       [me applyPeekTransforms:YES duration:0];
+                     }
+                   });
+  }
+  if (duration > 0) {
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = duration;
+      self->_toolbar.animator.alphaValue = 1 - fade;
+      self->_peekDim.animator.alphaValue = open ? 1 : 0;
+    }];
+  } else {
+    _toolbar.alphaValue = 1 - fade;
+    _peekDim.alphaValue = open ? 1 : 0;
+  }
+  if (open) {
+    return;
+  }
+  // Closed: nothing of it stays (identity transforms, no filters, no dim).
+  __weak XNBrowserWindowController* weakSelf = self;
+  void (^cleanup)(void) = ^{
+    XNBrowserWindowController* me = weakSelf;
+    if (!me || me->_peekBackgroundGeneration != generation) {
+      return;
+    }
+    for (NSView* v in views) {
+      [v.layer removeAnimationForKey:@"xnPeekContract"];
+      v.layer.transform = CATransform3DIdentity;
+      [me removePeekBlurFromView:v];
+    }
+    [me removePeekBlurFromView:me->_web];
+    [me->_peekDim removeFromSuperview];
+    me->_peekPageView = nil;
+  };
+  if (duration > 0) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((duration + 0.05) * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), cleanup);
+  } else {
+    cleanup();
   }
 }
 
@@ -3204,6 +3614,8 @@ static NSRect ScreenRectOf(NSView* view) {
   }
   if (_linkPeek == peek) {
     _linkPeek = nil;
+    [self setLinkPeekBackground:NO
+                       duration:animated && peek.window ? XNLinkPeekView.closeDuration : 0];
   }
   if (!animated || !peek.window) {
     [peek removeFromSuperview];
@@ -3218,29 +3630,6 @@ static NSRect ScreenRectOf(NSView* view) {
       strongPeek.alphaValue = 1;
     }
   }];
-}
-
-- (void)placeLinkPeekPageView:(NSView*)view {
-  NSView* parent = view.superview;
-  if (!parent) {
-    return;
-  }
-  NSView* shield = _pointerShield;
-  NSArray<NSView*>* views = parent.subviews;
-  if (shield.superview == parent) {
-    const NSUInteger at = [views indexOfObjectIdenticalTo:shield];
-    if (at == 0 || views[at - 1] != view) {
-      [parent addSubview:view positioned:NSWindowBelow relativeTo:shield];
-    }
-  } else if (views.lastObject != view) {
-    [parent addSubview:view positioned:NSWindowAbove relativeTo:nil];
-  }
-  if (_linkPeek.window) {
-    const NSRect r = [parent convertRect:_linkPeek.pageRectInWindow fromView:nil];
-    if (!NSEqualRects(view.frame, r)) {
-      view.frame = r;
-    }
-  }
 }
 
 #pragma mark Permission prompt
@@ -3957,6 +4346,52 @@ static NSRect ScreenRectOf(NSView* view) {
   if (!self.sidebarVisible && !_shell.peeking) {
     [self positionFloatingToggle];
   }
+}
+
+
+// --- First-launch welcome ---------------------------------------------------
+
+- (XNWelcomeView*)welcomeView {
+  return _welcome;
+}
+
+- (void)showWelcomeWithCompletion:(void (^)(void))completion {
+  if (_welcome || !_root) {
+    return;
+  }
+  [self dismissCommandBar];
+  XNWelcomeView* welcome = [[XNWelcomeView alloc] initWithFrame:_root.bounds];
+  welcome.appearanceChoice = XNCurrentAppearanceChoice();
+  NSMutableDictionary* privacy = [NSMutableDictionary dictionary];
+  for (XNBrowserSettingKey key in @[ XNBrowserSettingHeliumServices, XNBrowserSettingFilterLists,
+                                     XNBrowserSettingGlobalPrivacyControl, XNBrowserSettingFingerprintNoise ]) {
+    privacy[key] = @([[self.model browserSettingValue:key] boolValue]);
+  }
+  welcome.privacyValues = privacy;
+  __weak XNBrowserWindowController* weakSelf = self;
+  welcome.onAppearance = ^(XNAppearanceChoice choice) {
+    XNApplyAppearance(choice);
+  };
+  welcome.onPrivacy = ^(NSString* key, BOOL on) {
+    [weakSelf.model setBrowserSetting:key value:@(on)];
+  };
+  welcome.onFinish = ^{
+    XNBrowserWindowController* strongSelf = weakSelf;
+    // Xenon reopens on the last session, with the command bar ready.
+    if (strongSelf.model.startupBehavior == XNStartupBehaviorNewTab) {
+      strongSelf.model.startupBehavior = XNStartupBehaviorContinue;
+    }
+    [strongSelf->_welcome removeFromSuperview];
+    strongSelf->_welcome = nil;
+    if (completion) {
+      completion();
+    }
+  };
+  _welcome = welcome;
+  [_root addSubview:welcome positioned:NSWindowAbove relativeTo:nil];
+  XNPinEdges(welcome, _root, NSEdgeInsetsZero);
+  [_root layoutSubtreeIfNeeded];
+  [welcome beginIntro];
 }
 
 @end

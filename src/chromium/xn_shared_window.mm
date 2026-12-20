@@ -771,6 +771,18 @@ void SharedWindowSetOrderRequestHandler(void (^handler)(NSWindow*, BOOL, BOOL)) 
   g_order_handler = [handler copy];
 }
 
+void SharedWindowSetViewOwner(NSView* view, NSWindow* proxy) {
+  if (!view) {
+    return;
+  }
+  XNWeakWindowBox* box = nil;
+  if (proxy) {
+    box = [[XNWeakWindowBox alloc] init];
+    box->window = proxy;
+  }
+  objc_setAssociatedObject(view, &kContentOwnerKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 void SharedWindowSetCloseHandler(void (^handler)(NSWindow*)) {
   g_close_handler = [handler copy];
 }

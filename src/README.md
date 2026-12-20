@@ -883,14 +883,27 @@ Arc-style Peek, with one change from Arc (owner's choice): only the card's X
   shortcuts, file choosers and media requests go to the Browser's delegate;
   `window.close()` closes the peek. One peek per Browser; it stays with its
   Space (hidden while another Space is shown, back on `ShellBound()`).
-- View: `XNLinkPeekView` (pure UI, standalone too): a scrim over the page with
-  a hole for the card, a shadow masked to outside the card, a glass strip
-  (X, back, forward, host + title, copy link, open in new tab) and a page hole.
-  The WebContents NSView sits in the Browser's own content view, above the
-  page and below the pointer shield, at the hole (Chromium judges mouse events
-  by `[contentView hitTest:]`), clipped to the card's rounded bottom corners.
-  The rest of the overlay swallows every pointer event; the pointer shield
-  owns it too, so the page below never gets a hover.
+- View: `XNLinkPeekView` (pure UI, standalone too): spans the window's height
+  over the page area's width; a card from the top bar's top to the page's
+  bottom with a shadow masked to outside it, a thin frosted strip (square
+  bottom; back, forward, host + title, copy link), larger round frosted close
+  / open-in-new-tab buttons outside the card's right edge, and a page hole.
+  While a peek is open the background (top bar + page) contracts to 98% as
+  one window (layer transforms on the toolbar, `_web` and Chromium's content
+  view; the backdrop hole follows), shows at 60% (toolbar alpha, backdrop
+  hole fill 0.4), blurs a little (CIGaussianBlur 1.5 on those layers) and darkens
+  (`XNPeekDimView`, 15% black); all of it is removed on close. The card grows
+  from the click point (the last mouse down, else its centre) and shrinks
+  back to it on close.
+- The WebContents NSView sits in the card (`contentView`, in a rounded
+  container), above the Xenon chrome: in the Browser's own content view it
+  was under the chrome's backdrop and top bar and showed only through the
+  normal page's hole. `SharedWindowSetViewOwner` marks the container with
+  the Space's proxy so Chromium finds its widget (menus, bubbles), and
+  `[contentView hitTest:]` reaches it. Glass shows in the hole until the page
+  has painted, then the page fades in. The rest of the overlay swallows every
+  pointer event; the pointer shield owns it too, so the page below never gets
+  a hover.
 - Commands while open: Cmd+W / IDC_CLOSE_TAB closes the peek; back, forward,
   reload, stop, find (the find bar is moved to the peek) and copy URL act on
   it; Cmd+L shows its URL and Enter navigates it.

@@ -26,6 +26,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_find_bar_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_icon_picker.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
@@ -7227,6 +7228,94 @@ void KeyPressWithFlags(NSWindow* w, NSString* chars, unsigned short keyCode,
 // top right of the page under the strip, above the sidebar, field focus,
 // typing / Enter / Shift+Enter / arrows / X / Esc callbacks, the "n of m"
 // count states, accessibility labels, hide.
+void TestWelcome(void) {
+  Note(@"scenario: first-launch welcome");
+  const NSInteger savedMotion = XNSidebarView.reduceMotionOverride;
+  XNSidebarView.reduceMotionOverride = 0;  // The opening sequence is the point.
+  XNBrowserWindowController* c = MakeBrowser([XNMockEngine sampleEngine]);
+  NSWindow* w = c.window;
+  Check(c.welcomeView == nil, @"welcome: not shown unless asked");
+
+  __block int finished = 0;
+  [c showWelcomeWithCompletion:^{
+    ++finished;
+  }];
+  XNWelcomeView* v = c.welcomeView;
+  Layout(w);
+  Check(v && v.superview != nil, @"welcome: in the window");
+  Check(NSEqualRects(v.frame, v.superview.bounds), @"welcome: covers the whole window");
+  Check(v.window == w, @"welcome: attached");
+  Check(v.step == 0 && [v.titleText isEqualToString:@"Welcome to Xenon"], @"welcome: step 0 title");
+  Check([v.subtitleText isEqualToString:@"It\u2019s a brand new journey, across the internet."],
+        @"welcome: tagline");
+  Check(v.plasmaLayerCount >= 4, @"welcome: plasma blobs present");
+  Check(v.subviews.lastObject != nil && v.superview.subviews.lastObject == v,
+        @"welcome: above every other Xenon view");
+  Check(NSEqualRects(v.bounds, w.contentView.bounds) || NSWidth(v.bounds) > 400,
+        @"welcome: sized to the window");
+  Spin(0.8);  // Ripples.
+  Snapshot(w, @"welcome-0a-ripple", nil);
+  Spin(0.9);  // Glass pane swelling.
+  Snapshot(w, @"welcome-0b-pane", nil);
+  Spin(0.9);  // X being revealed.
+  Snapshot(w, @"welcome-0c-reveal", nil);
+  Spin(1.8);  // Settled, text in.
+  Snapshot(w, @"welcome-0-intro", nil);
+
+  __block XNAppearanceChoice pickedLook = XNAppearanceChoiceSystem;
+  NSMutableArray<NSString*>* pickedPrivacy = [NSMutableArray array];
+  v.onAppearance = ^(XNAppearanceChoice choice) {
+    pickedLook = choice;
+  };
+  v.onPrivacy = ^(NSString* key, BOOL on) {
+    [pickedPrivacy addObject:[NSString stringWithFormat:@"%@=%d", key, on]];
+  };
+
+  [v advance];
+  Spin(1.6);
+  Check(v.step == 1 && [v.titleText isEqualToString:@"Make it yours"], @"welcome: step 1 (look)");
+  Snapshot(w, @"welcome-1-look", nil);
+  [v advance];
+  Spin(1.6);
+  Check(v.step == 2 && [v.titleText isEqualToString:@"Your privacy"], @"welcome: step 2 (privacy)");
+  Check(v.privacyValues.count == 4, @"welcome: privacy values preselected from the model");
+  [v setPrivacySwitchAtIndex:2 on:YES];
+  Check(pickedPrivacy.count == 1 &&
+            [pickedPrivacy[0] isEqualToString:@"helium.global_privacy_control=1"],
+        [NSString stringWithFormat:@"welcome: privacy switch reports its key (%@)", pickedPrivacy]);
+  Snapshot(w, @"welcome-2-privacy", nil);
+  [v advance];
+  Spin(1.6);
+  Check(v.step == 3 && [v.titleText isEqualToString:@"You're all set"], @"welcome: step 3 (ready)");
+  Snapshot(w, @"welcome-3-ready", nil);
+
+  // Back, and jumping without motion.
+  [v back];
+  Spin(1.0);
+  Check(v.step == 2, @"welcome: back goes one step");
+  [v goToStep:1 animated:NO];
+  Check(v.step == 1 && [v.titleText isEqualToString:@"Make it yours"],
+        @"welcome: goToStep without animation is immediate");
+  [v goToStep:99 animated:NO];
+  Check(v.step == XNWelcomeView.stepCount - 1, @"welcome: step clamps to the last");
+  (void)pickedLook;
+
+  Check(finished == 0, @"welcome: not finished yet");
+  [v finishAnimated:NO];
+  Check(finished == 1 && c.welcomeView == nil && v.superview == nil,
+        @"welcome: finishing removes it and calls the completion once");
+  [v finishAnimated:NO];
+  Check(finished == 1, @"welcome: finishing twice calls the completion once");
+
+  // Showing again is allowed after it left.
+  [c showWelcomeWithCompletion:nil];
+  Check(c.welcomeView != nil, @"welcome: can be shown again");
+  [c showWelcomeWithCompletion:nil];
+  Check(c.welcomeView.superview.subviews.lastObject == c.welcomeView, @"welcome: a second show is a no-op");
+  [c.welcomeView finishAnimated:NO];
+  XNSidebarView.reduceMotionOverride = savedMotion;
+}
+
 void TestFindBar(void) {
   Note(@"scenario: find bar");
   XNBrowserWindowController* c = MakeBrowser([XNMockEngine sampleEngine]);
@@ -11702,6 +11791,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestCoalescedReloads);
   XN_RUN(TestNoNeedlessRedrawOrLayout);
   XN_RUN(TestFindBar);
+  XN_RUN(TestWelcome);
   XN_RUN(TestCustomizeButton);
   XN_RUN(TestCustomizeSpaceColor);
   XN_RUN(TestPermissionPrompt);

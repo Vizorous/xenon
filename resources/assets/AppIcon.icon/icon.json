@@ -18,6 +18,7 @@
   "groups" : [
     {
       "blur-material" : 0.3,
+      "hidden" : false,
       "layers" : [
         {
           "fill" : {

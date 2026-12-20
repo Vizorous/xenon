@@ -7,6 +7,7 @@
 // Flags (for screenshots / UI tests):
 //   --appearance=light|dark   force an appearance
 //   --gallery                 also open the native controls gallery
+//   --welcome                 show the first-launch welcome
 //   --password-bubble         open the "Save password?" bubble
 //   --empty                   start with a single New Tab page
 //   --many-spaces             add ~10 spaces (space switcher dot collapse)
@@ -95,6 +96,9 @@ extern "C" void XNRunUITests(void);
   XNBrowserWindowController* controller = [self openWindowWithModel:model];
   if ([self hasArg:@"--gallery"]) {
     [self showControlsGallery:nil];
+  }
+  if ([self hasArg:@"--welcome"]) {
+    [controller showWelcomeWithCompletion:nil];
   }
   if ([self hasArg:@"--password-bubble"]) {
     [controller showSavePasswordBubble:nil];

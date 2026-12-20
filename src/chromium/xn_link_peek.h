@@ -13,10 +13,10 @@
 // the peek, new tabs / windows / keyboard shortcuts go to the Browser.
 // Closing (the X, Cmd+W, the Browser going away) destroys the WebContents.
 //
-// Its NSView lives in the Browser's own content view above the page (and
-// under the pointer shield), at the card's page hole: Chromium judges every
-// mouse event by [contentView hitTest:], and the Xenon chrome above has a
-// hole there.
+// Its NSView lives in the card (XNLinkPeekView contentView, in a rounded
+// container), above the Xenon chrome: Chromium judges every mouse event by
+// [contentView hitTest:], which reaches it there, and finds its widget by the
+// container's owner mark (xenon::SharedWindowSetViewOwner).
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_LINK_PEEK_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_LINK_PEEK_H_
@@ -134,6 +134,8 @@ class LinkPeek : public content::WebContentsDelegate,
   // content::WebContentsObserver:
   void TitleWasSet(content::NavigationEntry* entry) override;
   void DidFinishNavigation(content::NavigationHandle* handle) override;
+  void DidFirstVisuallyNonEmptyPaint() override;
+  void DidStopLoading() override;
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override;
 
@@ -162,6 +164,9 @@ class LinkPeek : public content::WebContentsDelegate,
   std::unique_ptr<tabs::TabModel> tab_;
   raw_ptr<content::WebContents> contents_;
   XNLinkPeekView* __strong view_ = nil;
+  // Frosted glass under the page until it has painted, then the page fades in.
+  NSView* __strong glass_ = nil;
+  void RevealPage();
   NSView* __strong clip_ = nil;  // Rounded container of the page NSView.
   bool closing_ = false;
   bool find_routed_ = false;

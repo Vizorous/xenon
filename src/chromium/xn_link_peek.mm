@@ -12,6 +12,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/common/webui_url_constants.h"
 #include "content/public/common/url_constants.h"
@@ -23,6 +24,7 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_find_bar.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_shared_window.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_link_peek_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_store.h"
@@ -305,7 +307,58 @@ content::WebContentsDelegate* LinkPeek::BrowserDelegate() const {
   return BrowserWebContentsDelegate::From(browser_);
 }
 
+namespace {
+
+// The last real mouse down (any button) in screen coordinates: where a peek
+// opened by a link click grows from and shrinks back to. A context-menu open
+// keeps the right click on the link.
+struct LastClick {
+  NSPoint screen = NSZeroPoint;
+  NSTimeInterval time = -1;
+};
+
+LastClick& LastMouseDown() {
+  static LastClick click;
+  return click;
+}
+
+void WatchMouseDowns() {
+  static id monitor = nil;
+  if (monitor) {
+    return;
+  }
+  monitor = [NSEvent
+      addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown |
+                                           NSEventMaskOtherMouseDown
+                                   handler:^NSEvent*(NSEvent* event) {
+                                     if (event.window) {
+                                       LastMouseDown().screen = [event.window
+                                           convertPointToScreen:event.locationInWindow];
+                                       LastMouseDown().time = event.timestamp;
+                                     }
+                                     return event;
+                                   }];
+}
+
+// The recent click in |window|'s coordinates; NAN when there is none (a
+// keyboard open, or the click was long ago or outside the window).
+NSPoint RecentClickInWindow(NSWindow* window) {
+  const LastClick& click = LastMouseDown();
+  if (!window || click.time < 0 ||
+      NSProcessInfo.processInfo.systemUptime - click.time > 2.0) {
+    return NSMakePoint(NAN, NAN);
+  }
+  const NSPoint p = [window convertPointFromScreen:click.screen];
+  if (!NSPointInRect(p, window.contentView.superview.bounds)) {
+    return NSMakePoint(NAN, NAN);
+  }
+  return p;
+}
+
+}  // namespace
+
 void LinkPeek::Show(bool animated) {
+  WatchMouseDowns();
   XenonWindow* window = XenonWindowOf(browser_);
   XNBrowserWindowController* controller = window ? window->controller() : nil;
   if (!controller || closing_) {
@@ -339,24 +392,12 @@ void LinkPeek::Show(bool animated) {
         weak->PlacePageView();
       }
     };
-    view_.onAnimationEnd = ^{
-      if (weak && weak->clip_) {
-        [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-          context.duration = 0.08;
-          weak->clip_.animator.alphaValue = 1;
-        }];
-      }
-    };
   }
   view_.owner = window->model();
   UpdateView();
   if (!window->ShellShowsThis()) {
     return;  // Shown when this Space is bound again (ShellBound()).
   }
-  const bool was_shown = controller.linkPeek == view_ && view_.superview;
-  [controller showLinkPeek:view_
-           fromWindowPoint:NSMakePoint(NAN, NAN)
-                  animated:animated && !was_shown];
   if (!clip_) {
     clip_ = [[NSView alloc] initWithFrame:NSZeroRect];
     clip_.wantsLayer = YES;
@@ -365,6 +406,14 @@ void LinkPeek::Show(bool animated) {
     // The card's bottom corners (the strip is above); not flipped.
     clip_.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
     clip_.autoresizesSubviews = YES;
+    // Glass first; the page fades in over it once it has painted.
+    XNGlassView* glass = [[XNGlassView alloc] initWithFrame:NSZeroRect];
+    glass.strength = 1;
+    glass.blur = 1;
+    glass.frame = clip_.bounds;
+    glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [clip_ addSubview:glass];
+    glass_ = glass;
   }
   NSView* page = contents_->GetNativeView().GetNativeNSView();
   if (page.superview != clip_) {
@@ -372,11 +421,21 @@ void LinkPeek::Show(bool animated) {
     page.frame = clip_.bounds;
     page.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [clip_ addSubview:page];
+    if (glass_) {
+      page.alphaValue = 0;
+    }
+    if (!contents_->IsLoading() && !contents_->GetController().IsInitialNavigation()) {
+      RevealPage();
+    }
   }
-  if (animated && !was_shown && view_.animating) {
-    clip_.alphaValue = 0;
-  }
+  // In the card before it animates in: the page grows with it.
   PlacePageView();
+  const bool was_shown = controller.linkPeek == view_ && view_.superview;
+  const bool animate_in = animated && !was_shown;
+  [controller showLinkPeek:view_
+           fromWindowPoint:animate_in ? RecentClickInWindow(controller.window)
+                                      : NSMakePoint(NAN, NAN)
+                  animated:animate_in];
   if (!was_shown) {
     contents_->Focus();
   }
@@ -388,22 +447,24 @@ void LinkPeek::ShellBound() {
   }
 }
 
+// The page lives in the card (its page hole), above the Xenon chrome: the
+// chrome (backdrop, top bar) is drawn above the Browser's own content view,
+// so a page there only showed where the chrome has its page hole (the normal
+// page's rect), never in the card's taller hole. Chromium still finds its
+// widget through the owner mark (SharedWindowSetViewOwner), and its mouse
+// hit test ([window.contentView hitTest:]) reaches it in the chrome.
 void LinkPeek::PlacePageView() {
   XenonWindow* window = XenonWindowOf(browser_);
-  if (!window || !clip_ || closing_ || !window->browser_view()) {
+  if (!window || !clip_ || closing_ || !view_ || !window->browser_view()) {
     return;
   }
   views::Widget* widget = window->browser_view()->GetWidget();
-  NSView* parent = widget ? widget->GetNativeView().GetNativeNSView() : nil;
-  if (!parent) {
-    return;
-  }
-  if (clip_.superview != parent) {
-    [parent addSubview:clip_];
-  }
-  XNBrowserWindowController* controller = window->controller();
-  if (controller.linkPeek == view_) {
-    [controller placeLinkPeekPageView:clip_];
+  NSWindow* proxy = widget ? widget->GetNativeWindow().GetNativeNSWindow() : nil;
+  xenon::SharedWindowSetViewOwner(clip_, proxy);
+  // The page behind (Browser's content view): contracts with the top bar.
+  view_.backgroundPageView = widget ? widget->GetNativeView().GetNativeNSView() : nil;
+  if (view_.contentView != clip_) {
+    view_.contentView = clip_;
   }
 }
 
@@ -413,6 +474,9 @@ void LinkPeek::SchedulePlacePageView() {
 }
 
 void LinkPeek::DetachPageView() {
+  if (view_ && view_.contentView == clip_) {
+    view_.contentView = nil;
+  }
   if (contents_) {
     NSView* page = contents_->GetNativeView().GetNativeNSView();
     if (page.superview == clip_) {
@@ -421,6 +485,7 @@ void LinkPeek::DetachPageView() {
   }
   [clip_ removeFromSuperview];
   clip_ = nil;
+  glass_ = nil;
 }
 
 void LinkPeek::UpdateView() {
@@ -451,20 +516,46 @@ void LinkPeek::Close() {
   }
   closing_ = true;
   RouteFindBar(false);
-  if (XenonWindow* window = XenonWindowOf(browser_)) {
-    [window->controller() removeLinkPeek:view_ animated:YES];
+  XenonWindow* window = XenonWindowOf(browser_);
+  XNBrowserWindowController* controller = window ? window->controller() : nil;
+  // The card shrinks back to the click with the page in it: the page stays
+  // until the animation is over (the destructor detaches it).
+  const bool animated = view_ && view_.window && controller.linkPeek == view_;
+  if (animated) {
+    NSResponder* fr = view_.window.firstResponder;
+    if ([fr isKindOfClass:NSView.class] && [(NSView*)fr isDescendantOf:view_]) {
+      [view_.window makeFirstResponder:nil];
+      if (content::WebContents* active =
+              browser_->GetTabStripModel()->GetActiveWebContents()) {
+        active->Focus();
+      }
+    }
   }
-  DetachPageView();
+  [controller removeLinkPeek:view_ animated:animated];
+  if (!animated) {
+    DetachPageView();
+  }
   auto it = Peeks().find(browser_);
   if (it == Peeks().end() || it->second.get() != this) {
+    if (animated) {
+      DetachPageView();
+    }
     return;
   }
   std::unique_ptr<LinkPeek> self = std::move(it->second);
   Peeks().erase(it);
+  if (animated && contents_) {
+    // Only on screen until the animation is over: the page talks to nobody.
+    Observe(nullptr);
+    if (contents_->GetDelegate() == this) {
+      contents_->SetDelegate(nullptr);
+    }
+  }
   // Not now: we may be inside a callback of the page (CloseContents, a
-  // key event).
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce([](std::unique_ptr<LinkPeek>) {}, std::move(self)));
+  // key event); after the close animation when there is one.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce([](std::unique_ptr<LinkPeek>) {}, std::move(self)),
+      animated ? base::Seconds([XNLinkPeekView closeDuration] + 0.05) : base::TimeDelta());
 }
 
 void LinkPeek::Promote() {
@@ -688,6 +779,30 @@ void LinkPeek::DidFinishNavigation(content::NavigationHandle* handle) {
   UpdateView();
 }
 
+void LinkPeek::DidFirstVisuallyNonEmptyPaint() {
+  RevealPage();
+}
+
+void LinkPeek::DidStopLoading() {
+  RevealPage();
+}
+
+void LinkPeek::RevealPage() {
+  if (!glass_ || !contents_) {
+    return;
+  }
+  NSView* glass = glass_;
+  glass_ = nil;
+  NSView* page = contents_->GetNativeView().GetNativeNSView();
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+    context.duration = 0.18;
+    page.animator.alphaValue = 1;
+  }
+      completionHandler:^{
+        [glass removeFromSuperview];
+      }];
+}
+
 void LinkPeek::PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) {
   UpdateView();
 }
@@ -703,6 +818,12 @@ void LinkPeek::OnTabStripModelChanged(TabStripModel* tab_strip_model,
 }
 
 void LinkPeek::OnTabStripModelDestroyed(TabStripModel* tab_strip_model) {
+  if (closing_) {
+    // Closed and only waiting for its close animation: the Browser goes
+    // first; never touch it again.
+    browser_ = nullptr;
+    return;
+  }
   DestroyFor(browser_);
 }
 

@@ -34,6 +34,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
 #include "chrome/browser/ui/fullscreen_util_mac.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -1123,8 +1124,50 @@ void InstallOnce() {
       return shown && fullscreen_utils::IsInContentFullscreen(shown->browser());
     };
     [_shell updateFullscreenState];
+    if (![self showWelcomeIfFirstLaunch]) {
+      [self openLocationAfterRestore];
+    }
   }
   [self windowForSpace:sid]->ShellBound();
+}
+
+// First launch of this user data dir: the welcome (xn_welcome_view.h) over the
+// first window. Never with `--no-first-run` (tests, automation);
+// `--xenon-welcome` forces it.
+- (BOOL)showWelcomeIfFirstLaunch {
+  PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
+  const bool forced = cl->HasSwitch("xenon-welcome");
+  if (!local || cl->HasSwitch("xenon-selftest") ||
+      (!forced && (cl->HasSwitch("no-first-run") ||
+                   local->GetBoolean(xenon::xprefs::kWelcomeShown)))) {
+    return NO;
+  }
+  // Marked at show time: a quit halfway never nags again.
+  local->SetBoolean(xenon::xprefs::kWelcomeShown, true);
+  [_shell showWelcomeWithCompletion:nil];
+  return YES;
+}
+
+// Every later launch with "continue where I left off": the restored tab is
+// there, loaded, and the command bar is already open on it (Cmd+L). Not for
+// tests and automation.
+- (void)openLocationAfterRestore {
+  base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
+  if (cl->HasSwitch("xenon-selftest") || cl->HasSwitch("no-first-run")) {
+    return;
+  }
+  __weak XNWindowHost* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.8 * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{
+                   XNWindowHost* strongSelf = weakSelf;
+                   XNBrowserWindowController* shell = strongSelf ? strongSelf->_shell : nil;
+                   if (!shell || shell.welcomeView || shell.commandBar ||
+                       shell.model.startupBehavior != XNStartupBehaviorContinue) {
+                     return;
+                   }
+                   [shell focusLocation:nil];
+                 });
 }
 
 - (void)dropShell {
