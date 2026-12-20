@@ -364,6 +364,9 @@ const char kStateUserDataKey[] = "XenonProfileState";
   home.identifier = identifier;
   home.name = @"Home";
   home.emoji = @"🏠";
+  // A fresh profile's first Space starts with the default colour; Spaces read
+  // from a saved state keep whatever they saved (including none).
+  home.backgroundHexes = @[ XNHexStringForColor(XNDefaultSpaceColor()) ];
   return home;
 }
 

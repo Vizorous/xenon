@@ -7642,6 +7642,40 @@ void TestCustomizeSpaceColor(void) {
               [panel.patternButtons[3].accessibilityLabel hasPrefix:@"Pattern: "],
           @"popover has name, disc, 14 patterns, Shuffle, slider, with VoiceOver labels");
     {
+      // The shared default: light periwinkle (0.75 / 0.1076 / 263.1) and the dark
+      // logo-tile blue #213A69 (0.3545 / 0.0876 / 261.84); the picker starts on the variant of the current appearance.
+      CGFloat sl, sc, sh, dl2, dc2, dh2;
+      [XNColorDiscView getOKLCHForColor:XNDefaultSpaceColorForDark(NO) lightness:&sl chroma:&sc hue:&sh];
+      [XNColorDiscView getOKLCHForColor:XNDefaultSpaceColorForDark(YES) lightness:&dl2 chroma:&dc2 hue:&dh2];
+      Check(fabs(sl - 0.75) < 0.005 && fabs(sc - 0.1076) < 0.005 && fabs(sh * 180 / M_PI - 263.1) < 1 &&
+                fabs(dl2 - 0.3545) < 0.005 && fabs(dc2 - 0.0876) < 0.005 &&
+                fabs(dh2 * 180 / M_PI - 261.84) < 1 &&
+                [XNHexStringForColor(XNDefaultSpaceColor())
+                    isEqualToString:XNHexStringForColor(XNDefaultSpaceColorForDark(NO))],
+            @"default Space colour: light OKLCH 0.75 / 0.108 / 263, dark counterpart is #213A69 (0.3545 / 0.0876 / 261.84)");
+      {
+        NSColor* dk = [XNDefaultSpaceColorForDark(YES) colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        Check(lround(dk.redComponent * 255) == 33 && lround(dk.greenComponent * 255) == 58 &&
+                  lround(dk.blueComponent * 255) == 105,
+              @"dark default is exactly sRGB (33, 58, 105)");
+      }
+      BOOL darkNow = XNIsDarkAppearance(NSApp.effectiveAppearance);
+      Check(SameColor(panel.disc.points[0], XNDefaultSpaceColorForDark(darkNow), panel),
+            @"the picker starts on the default colour of the current appearance");
+      // The background remaps the stored default to its dark variant live.
+      XNSpaceBackgroundView* probe = [[XNSpaceBackgroundView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+      [probe setPoints:@[ XNDefaultSpaceColor() ] patternID:@"none" patternOpacity:0 animated:NO];
+      probe.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+      [probe viewDidChangeEffectiveAppearance];
+      NSColor* darkBase = LayerColor(probe.colorLayer.backgroundColor);
+      probe.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+      [probe viewDidChangeEffectiveAppearance];
+      NSColor* lightBase = LayerColor(probe.colorLayer.backgroundColor);
+      Check(ColorDistance(darkBase, XNDefaultSpaceColorForDark(YES)) < 0.05 &&
+                ColorDistance(lightBase, XNDefaultSpaceColorForDark(NO)) < 0.05,
+            @"the default-colour background is the dark blue in dark mode and periwinkle in light mode");
+    }
+    {
       CGFloat dl, dc, dh;
       [XNColorDiscView getOKLCHForColor:panel.disc.points[0] lightness:&dl chroma:&dc hue:&dh];
       Check(fabs(panel.disc.activeLightness - 0.75) < 1e-6 && fabs(dl - 0.75) < 0.01 &&

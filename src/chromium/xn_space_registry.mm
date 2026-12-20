@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license.
 
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 
 #include <algorithm>
 #include <optional>
@@ -239,6 +240,7 @@ void NameProfile(const base::FilePath& path, NSString* name) {
       [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
   space.name = trimmed.length ? trimmed : @"Space";
   space.emoji = emoji.length ? emoji : @"✨";
+  space.backgroundHexes = @[ XNHexStringForColor(XNDefaultSpaceColor()) ];  // The default colour.
   space.profileDir = base::SysUTF8ToNSString(g_browser_process->profile_manager()
                                                  ->GenerateNextProfileDirectoryPath()
                                                  .BaseName()

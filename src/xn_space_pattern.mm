@@ -543,6 +543,9 @@ static void OKLabToLinear(double L, double a, double b, double rgb[3]) {
 }
 
 static NSColor* AdaptOKLab(NSColor* c, BOOL dark) {
+  if (dark && [XNHexStringForColor(c) isEqualToString:XNHexStringForColor(XNDefaultSpaceColor())]) {
+    c = XNDefaultSpaceColorForDark(YES);  // The default colour's dark counterpart.
+  }
   CGFloat r, g, b;
   RGBOf(c, &r, &g, &b);
   const double t = dark ? kMixDark : kMixLight;
@@ -577,6 +580,32 @@ static NSColor* AdaptOKLab(NSColor* c, BOOL dark) {
     out[i] = v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055;
   }
   return [NSColor colorWithSRGBRed:out[0] green:out[1] blue:out[2] alpha:0.94];
+}
+
+NSColor* XNDefaultSpaceColorForDark(BOOL dark) {
+  static NSColor* colors[2];
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    for (int d = 0; d < 2; ++d) {
+      // Light: periwinkle, OKLCH 0.75 / 0.1076 / 263.1. Dark: the owner's logo
+      // tile blue, sRGB (33, 58, 105) = #213A69 = OKLCH 0.3545 / 0.0876 / 261.84.
+      const double h = (d ? 261.84 : 263.1) * M_PI / 180, C = d ? 0.0876 : 0.1076,
+                   L = d ? 0.3545 : 0.75;
+      double rgb[3];
+      OKLabToLinear(L, C * cos(h), C * sin(h), rgb);
+      double out[3];
+      for (int i = 0; i < 3; ++i) {
+        double v = std::min(1.0, std::max(0.0, rgb[i]));  // In gamut at both lightnesses.
+        out[i] = v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055;
+      }
+      colors[d] = [NSColor colorWithSRGBRed:out[0] green:out[1] blue:out[2] alpha:1];
+    }
+  });
+  return colors[dark ? 1 : 0];
+}
+
+NSColor* XNDefaultSpaceColor(void) {
+  return XNDefaultSpaceColorForDark(NO);
 }
 
 static NSColor* AdaptedColor(NSColor* c, BOOL dark) {

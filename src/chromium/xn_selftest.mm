@@ -3542,6 +3542,11 @@ void RunPersist1() {
   CheckNoOnboarding(@"new Space (Work)");
   model = e.model;
   strip = e.strip;
+  Check(model.store.space.backgroundPoints.count == 1 &&
+            [XNHexStringForColor(model.store.space.backgroundPoints[0])
+                isEqualToString:XNHexStringForColor(XNDefaultSpaceColor())] &&
+            home.backgroundPoints.count == 1,
+        @"new Spaces and the fresh profile's first Space start with the default periwinkle colour");
   SessionStartupPref::SetStartupPref(e.b->GetProfile(),
                                      SessionStartupPref(SessionStartupPref::LAST));
   [model setBackgroundPoints:@[ XNColorFromHexString(@"#E85D75"),
@@ -7035,6 +7040,13 @@ void RunCustomize() {
                                           NSWindowOcclusionStateVisible)]);
   };
   system("mkdir -p /tmp/xenon-live");
+  // The Space starts with the default periwinkle colour now; this check is
+  // about a Space with no background, so clear it explicitly first.
+  [e.model setBackgroundPoints:@[]
+                     patternID:XNPatternNone
+                patternOpacity:0
+                      forSpace:e.model.store.space];
+  Spin(0.3);
   Check(c.sidebarVisible && !c.spaceBackgroundView.hasBackground && surfaces(false),
         @"no background: sidebar and strip are untinted glass over the backdrop wash");
   Spin(0.5);
@@ -10996,7 +11008,12 @@ BrowserWindowInterface* AddSharedSpace(Env& e, XNWindowHost* host, NSString* nam
   // engine: nothing stands in for the new one.
   Check(host.shownSpaceID == space.identifier ||
             (host.shell.model == before && before.store.space.identifier == before.spaceID),
-        [NSString stringWithFormat:@"shared: New Space %@: the shell waits on its own engine", name]);
+        [NSString stringWithFormat:@"shared: New Space %@: the shell waits on its own engine "
+                                   @"(shown %ld, new %ld, shell on previous model %d, previous "
+                                   @"store space %ld / spaceID %ld)",
+                                   name, (long)host.shownSpaceID, (long)space.identifier,
+                                   (int)(host.shell.model == before),
+                                   (long)before.store.space.identifier, (long)before.spaceID]);
   bool switched = WaitFor(^{
     return space && host.shownSpaceID == space.identifier && !host.swapping;
   }, 25);
