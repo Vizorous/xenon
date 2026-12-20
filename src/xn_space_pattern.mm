@@ -36,8 +36,9 @@ namespace {
 
 // Pattern strength 1.0 maps to this layer opacity: subtle even at full.
 constexpr CGFloat kMaxPatternAlpha = 0.34;
-constexpr CGFloat kMixLight = 0.30;  // Toward white in light appearance.
-constexpr CGFloat kMixDark = 0.30;   // Toward black in dark appearance.
+// The picked colours are used as they are in both appearances (no mix).
+constexpr CGFloat kMixLight = 0;
+constexpr CGFloat kMixDark = 0;
 
 struct PatternInfo {
   NSString* const* id;
@@ -545,6 +546,10 @@ static NSColor* AdaptOKLab(NSColor* c, BOOL dark) {
   CGFloat r, g, b;
   RGBOf(c, &r, &g, &b);
   const double t = dark ? kMixDark : kMixLight;
+  if (t <= 0) {
+    // No adaptation: the colour as picked (alpha 0.94 as before).
+    return [NSColor colorWithSRGBRed:r green:g blue:b alpha:0.94];
+  }
   double lab[3];
   SRGBToOKLab(r, g, b, lab);
   const double L = lab[0] + ((dark ? 0.0 : 1.0) - lab[0]) * t;
