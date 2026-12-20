@@ -1188,7 +1188,13 @@ OKLCH OKLCHFromColor(NSColor* color) {
       [weakSelf setActiveLightness:v];
     };
     [self addSubview:_slider];
-    self.points = @[ [NSColor colorWithSRGBRed:0.35 green:0.55 blue:1 alpha:1] ];
+    // The default colour (a new Space's first pick): a light periwinkle blue,
+    // the hue and chroma of sRGB (76, 108, 172) (OKLCH hue 263.1 degrees,
+    // chroma 0.1076) at L 0.75 (inside sRGB, about sRGB 138, 173, 242),
+    // Monochromatic; so the shared Lightness slider starts at 0.75 too.
+    self.points = @[ [XNColorDiscView colorWithOKLCHLightness:0.75
+                                                       chroma:0.1076
+                                                          hue:263.1 * M_PI / 180] ];
   }
   return self;
 }

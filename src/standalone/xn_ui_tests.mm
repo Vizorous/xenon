@@ -7641,6 +7641,14 @@ void TestCustomizeSpaceColor(void) {
               panel.intensitySlider.accessibilityLabel.length &&
               [panel.patternButtons[3].accessibilityLabel hasPrefix:@"Pattern: "],
           @"popover has name, disc, 14 patterns, Shuffle, slider, with VoiceOver labels");
+    {
+      CGFloat dl, dc, dh;
+      [XNColorDiscView getOKLCHForColor:panel.disc.points[0] lightness:&dl chroma:&dc hue:&dh];
+      Check(fabs(panel.disc.activeLightness - 0.75) < 1e-6 && fabs(dl - 0.75) < 0.01 &&
+                fabs(dc - 0.1076) < 0.01 && fabs(dh * 180 / M_PI - 263.1) < 1.5 &&
+                panel.disc.scheme == XNColorSchemeMonochromatic,
+            @"default colour: OKLCH L 0.75, chroma 0.108, hue 263, Monochromatic; shared L slider at 0.75");
+    }
     Check(panel.disc.points.count == 1 && panel.points.count == 0,
           @"one default puck; no background until a colour is touched");
     Check(fabs(panel.glassSlider.doubleValue - 0.75) < 1e-6 &&
