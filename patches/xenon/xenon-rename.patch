@@ -26,3 +26,14 @@ Helium's own patch files stay untouched.
      }
  
      // Leaked, but the only caller initializes a static with this result, so it
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -12088,7 +12088,7 @@
+ 
+       <if expr="is_macosx">
+         <message name="IDS_KEYCHAIN_STARTUP_ERROR" desc="Startup error shown when the browser cannot access its macOS Keychain encryption key.">
+-          Helium couldn't access the macOS Keychain. To protect your data, the browser will close. If prompted by macOS, allow access to Helium's encryption key. Quit any other copies of Helium, then reopen it.
++          Xenon couldn't access the macOS Keychain. To protect your data, the browser will close. If prompted by macOS, allow access to Xenon's encryption key. Quit any other copies of Xenon, then reopen it.
+         </message>
+         <!-- Confirm to quit panel -->
+         <message name="IDS_CONFIRM_TO_QUIT_DESCRIPTION" desc="Instructions for how the user should confirm quitting.">
