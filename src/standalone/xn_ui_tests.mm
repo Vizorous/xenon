@@ -6721,8 +6721,12 @@ void TestSettingsApplyLive(void) {
   Check(c.sidebarVisible, @"sidebar docked by default");
 
   XNShellState.defaultSidebarVisible = NO;
-  Spin(0.5);
-  Layout(w);
+  // The hide slides over 0.25s; in a long run the animation can lag behind a
+  // fixed wait, so poll (up to 3s) until the sidebar has left.
+  for (int i = 0; i < 30 && c.sidebar.frame.origin.x >= -100; ++i) {
+    Spin(0.1);
+    Layout(w);
+  }
   Check(!c.sidebarVisible && c.sidebar.frame.origin.x < -100,
         @"setting 'Show sidebar' off hides the sidebar live");
   XNShellState.defaultSidebarVisible = YES;
@@ -11849,15 +11853,27 @@ extern "C" void XNRunUITests(void) {
   [XNSettingsWindowController sharedController].stateFileURL =
       [NSURL fileURLWithPath:[out stringByAppendingPathComponent:@"settings-window-state.plist"]];
   [NSFileManager.defaultManager removeItemAtPath:[out stringByAppendingPathComponent:@"settings-window-state.plist"] error:nil];
-  NSString* only = nil;
+  // --only=<substring>[,<substring>...]: scenarios whose name contains any.
+  NSArray<NSString*>* only = nil;
   for (NSString* arg in NSProcessInfo.processInfo.arguments) {
-    if ([arg hasPrefix:@"--only="]) only = [arg substringFromIndex:7];
+    if ([arg hasPrefix:@"--only="]) only = [[arg substringFromIndex:7] componentsSeparatedByString:@","];
   }
+  auto wanted = [&](NSString* name) {
+    if (!only) return true;
+    for (NSString* o in only) {
+      if (o.length && [name containsString:o]) return true;
+    }
+    return false;
+  };
   // New windows start from the last saved shell state (process-wide): every
-  // scenario starts from a fresh install's docked sidebar with peek on.
+  // scenario starts from a fresh install's docked sidebar with peek on and the
+  // instant (Reduce Motion) layout: the TestGaps* scenarios end with the
+  // override at 0, which let the next scenarios animate (a sidebar hide was
+  // still sliding when TestSettingsApplyLive checked it).
 #define XN_RUN(name)                                                      \
-  if (!only || [@#name containsString:only]) {                            \
+  if (wanted(@#name)) {                                                    \
     XNShellState.defaultSidebarVisible = XNShellState.defaultPeekEnabled = YES; \
+    XNSidebarView.reduceMotionOverride = 1;                                     \
     name();                                                               \
   }
   XN_RUN(TestLaunch);
