@@ -14,8 +14,8 @@ Default is Sonnet (frontmatter). The caller picks the model per task by spawning
 
 ## Where things are
 - Repo: ~/git/lithium (branch macos-fresh). Chromium 157 + Helium source: build/src (gitignored).
-- Xenon code: build/src/chrome/browser/ui/cocoa/xenon/. Read its README.md first. It covers design, hooks, chromium/ bridge, persistence, window types, `--xenon-selftest` phases, and the standalone suite.
-- Patches: patches/xenon/xenon-ui.patch (Xenon's own files) and patches/xenon/xenon-chromium-hooks.patch (tiny Chromium hooks guarded by BUILDFLAG(ENABLE_XENON_UI) and marked `// Xenon`). Keep Chromium edits minimal; prefer Xenon-side code.
+- Xenon code: src/ in the repo (tracked files). build/src/chrome/browser/ui/cocoa/xenon is a symlink to it, so either path edits the same files. Read its README.md first. It covers design, hooks, chromium/ bridge, persistence, window types, `--xenon-selftest` phases, and the standalone suite.
+- Patches: patches/xenon/xenon-chromium-hooks.patch (tiny Chromium hooks guarded by BUILDFLAG(ENABLE_XENON_UI) and marked `// Xenon`). Keep Chromium edits minimal; prefer Xenon-side code.
 
 ## Quilt
 ```
@@ -23,7 +23,7 @@ export QUILT_PATCHES=~/git/lithium/patches QUILT_SERIES=series.merged \
   QUILT_PATCH_OPTS="--unified --reject-format=unified" QUILT_DIFF_ARGS="-p ab --no-timestamps --no-index"
 quilt --quiltrc - ...
 ```
-`quilt add` a file before editing it, then `quilt refresh` the right patch.
+Quilt is only for edits to Chromium's own files (the hooks patch): `quilt add` a file before editing it, then `quilt refresh` the right patch. Xenon's files in src/ are plain git files: no quilt, no patch refresh. If the link is missing (fresh setup), `he link` recreates it.
 
 ## Build
 ```
@@ -44,5 +44,5 @@ cd ~/git/lithium && export PATH=$PWD/build/venv/bin:$PATH \
 
 ## Finishing
 - Both test suites must pass.
-- Commit only patches/xenon/* (plus patches/series via the index if the series changed). End the message with "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>".
+- Commit only src/ and patches/xenon/* (plus patches/series.merged if the series changed). End the message with "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>".
 - Report in short caveman style, a few lines: what changed, how it was verified, the commit hash, and known issues.

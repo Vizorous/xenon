@@ -915,7 +915,7 @@ Arc-style Peek, with one change from Arc (owner's choice): only the card's X
 
 ### Hooks (patches/xenon/xenon-chromium-hooks.patch)
 
-Everything else is new files in xenon-ui.patch. Each hook is guarded by
+Everything else is Xenon's own files, kept in the repo's src/ and linked into the tree at chrome/browser/ui/cocoa/xenon. Each hook is guarded by
 `BUILDFLAG(ENABLE_XENON_UI)` and marked `// Xenon`.
 
 | Where | What | Why | Rebase risk |

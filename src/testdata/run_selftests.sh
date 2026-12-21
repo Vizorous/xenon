@@ -9,6 +9,8 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="${SRC:-$(cd "$HERE/../../../../../.." && pwd)}"   # build/src
+# Run from the repo's src/ (not through build/src): use the repo's build/src.
+[ -d "$SRC/chrome" ] || SRC="$(cd "$HERE/../../build/src" && pwd)"
 APP="${APP:-$SRC/out/Default/Xenon.app}"   # APP=.../out/Release/Xenon.app for a release build
 FIX="${FIX:-/tmp/xenon-fixtures}"
 PORT=8799

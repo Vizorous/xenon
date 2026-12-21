@@ -8,6 +8,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 XENON="$(dirname "$HERE")"
 SRC_ROOT="$(cd "$XENON/../../../../.." && pwd)"   # build/src
+# Run from the repo's src/ (not through build/src): use the repo's build/src.
+[ -d "$SRC_ROOT/chrome" ] || SRC_ROOT="$(cd "$XENON/../build/src" && pwd)"
 OUT="${OUT_DIR:-$HERE/out}"
 APP="$OUT/Xenon.app"
 

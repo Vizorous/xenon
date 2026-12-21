@@ -23,7 +23,7 @@
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$REPO/build/src"
-XEN="$SRC/chrome/browser/ui/cocoa/xenon"   # make_fixtures.sh, xn_slow_server.py (xenon-ui.patch)
+XEN="$SRC/chrome/browser/ui/cocoa/xenon"   # make_fixtures.sh, xn_slow_server.py (repo src/, linked into the tree)
 FM="$REPO/testdata/fullmode"
 DRIVER="$REPO/build/fullmode/xn_driver"
 THRESHOLDS="$FM/thresholds.env"

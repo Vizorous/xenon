@@ -12,6 +12,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 STANDALONE="$(dirname "$HERE")"
 XENON="$(dirname "$STANDALONE")"
 SRC_ROOT="$(cd "$XENON/../../../../.." && pwd)"   # build/src
+# Run from the repo's src/ (not through build/src): use the repo's build/src.
+[ -d "$SRC_ROOT/chrome" ] || SRC_ROOT="$(cd "$XENON/../build/src" && pwd)"
 OUT="${OUT_DIR:-$HERE/out}"
 APP="$OUT/XenonGallery.app"
 mkdir -p "$OUT/obj" "$APP/Contents/MacOS"
