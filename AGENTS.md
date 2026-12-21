@@ -4,7 +4,7 @@
 
 - Xenon's own repo. Helium is the `helium/` submodule (imputnet/helium-macos, with helium-chromium inside) and stays untouched in git: never commit inside `helium/`.
 - `src/`: Xenon's source, linked into the Chromium tree at `helium/build/src/chrome/browser/ui/cocoa/xenon` (`he link`). Plain git files, no patch refresh.
-- `patches/xenon/`: Chromium patches applied after Helium's (order in `patches/xenon/series`). `patches/helium/`: patches to Helium's own scripts. `resources/assets/`: icons copied over Helium's. `resources/helium-chromium/xenon-rebrand.patch`: the helium-chromium rebrand.
+- `patches/xenon/`: Chromium patches applied after Helium's (order in `patches/xenon/series`). `patches/helium/`: patches to Helium's own scripts. `resources/assets/`: icons copied over Helium's. `devutils/xenon_names.py`: the Xenon name pass (Helium -> Xenon in grd/grdp/xtb strings, "Helium services" kept), run after Helium's name substitution and translations by `he namesub|translate|sub` and `prepare_sources`; wired in `dev.sh`, reversible by `he nameunsub|unsub`. helium-chromium itself is never edited.
 - `source dev.sh` loads Helium's dev.sh and adds `he prepare` / `he link` / `he pull` (update Helium, re-apply Xenon). Build tree: `helium/build/src`.
 
 ## UI testing (Xenon / Helium)

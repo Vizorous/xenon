@@ -45,14 +45,3 @@ helium://). Applied after Helium's patches.
      }
    }
  
---- a/chrome/app/settings_strings.grdp
-+++ b/chrome/app/settings_strings.grdp
-@@ -1689,7 +1689,7 @@
-       </message>
-     </if>
- 
--    <!-- Helium Services Privacy Settings (helium://settings/privacy/services) -->
-+    <!-- Helium Services Privacy Settings (xenon://settings/privacy/services) -->
-     <message name="IDS_SETTINGS_HELIUM_SERVICES" desc="Name of the page which controls connectivity to Helium services">
-       Xenon services
-     </message>

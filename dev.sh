@@ -13,9 +13,13 @@
 #                          (listed in helium/patches/series by `he prepare`).
 #   patches/helium/        patches to Helium's own scripts (packaging).
 #   resources/assets/      Xenon's icons, copied over Helium's.
-#   resources/helium-chromium/xenon-rebrand.patch
-#                          the rebrand of helium-chromium (product name,
-#                          bundle id, name substitution, translations).
+#   devutils/xenon_names.py
+#                          the name pass: after Helium's name substitution and
+#                          translations it turns Helium (the browser) into Xenon
+#                          in grd/grdp/xtb strings, keeping "Helium services".
+#                          Wired into `he namesub|nameunsub|translate|sub|unsub`
+#                          and `prepare_sources` below. helium-chromium stays
+#                          untouched.
 #   helium-chromium.rev    optional helium-chromium commit to build with.
 #
 # Every Helium command (`he`) still works; the ones below are replaced or
@@ -97,8 +101,11 @@ ___xenon_prepare() {
         [ -e "$p" ] || continue
         ___xenon_apply "$_xenon_helium" "$p" || return
     done
-    ___xenon_apply "$_xenon_helium/helium-chromium" \
-        "$_xenon_root/resources/helium-chromium/xenon-rebrand.patch" || return
+    if [ -n "$(git -C "$_xenon_helium/helium-chromium" status --porcelain)" ]; then
+        echo "xenon: helium-chromium has local changes (an old Xenon rebrand?); it must be pristine:" >&2
+        echo "  git -C $_xenon_helium/helium-chromium checkout -- ." >&2
+        return 1
+    fi
 
     # Icons.
     rsync -a "$_xenon_root/resources/assets/" "$_xenon_helium/resources/assets/"
@@ -122,8 +129,6 @@ ___xenon_prepare() {
 # Helium's patches must not be merged (`he unmerge`).
 ___xenon_unprepare() {
     local p
-    ___xenon_unapply "$_xenon_helium/helium-chromium" \
-        "$_xenon_root/resources/helium-chromium/xenon-rebrand.patch"
     for p in "$_xenon_root"/patches/helium/*.patch; do
         [ -e "$p" ] || continue
         ___xenon_unapply "$_xenon_helium" "$p"
@@ -180,6 +185,98 @@ ___helium_pull() {
     echo "  Commit it: git -C $_xenon_root add helium && git -C $_xenon_root commit"
 }
 
+# ---------------------------------------------------------------------------
+# Xenon name pass (devutils/xenon_names.py)
+#
+# Helium's name substitution (Chrome/Chromium -> Helium) and translations run
+# first; the Xenon pass then turns the browser's name into Xenon ("Helium
+# services" stay). Helium's functions are wrapped, not edited: the originals
+# are kept as ___xenon_orig<name>.
+# ---------------------------------------------------------------------------
+
+# Keeps Helium's definition of a function as ___xenon_orig<name> (once).
+___xenon_wrap() {
+    local name="$1" saved="___xenon_orig$1"
+    typeset -f "$saved" >/dev/null 2>&1 && return 0   # dev.sh sourced twice
+    if [ -n "${ZSH_VERSION:-}" ]; then
+        functions -c "$name" "$saved"
+    else
+        eval "$(declare -f "$name" | sed "1s/^$name /$saved /")"
+    fi
+}
+
+# ___xenon_names sub|xtb|unsub: run the pass on $_src_dir. The backup, the
+# fingerprint map and the report sit next to Helium's namesubs.tar.
+___xenon_names() {
+    local dir cache state report
+    dir="$(dirname "$_namesubs_cache")"
+    cache="$dir/xenon-namesubs.tar" state="$dir/xenon-namesubs.json" report="$dir/xenon-names-report.txt"
+    case "$1" in
+        sub)
+            python3 "$_xenon_root/devutils/xenon_names.py" --sub -t "$_src_dir" \
+                --backup-path "$cache" --state "$state" --report "$report" || return
+            echo "xenon: name pass done; report: $report" ;;
+        xtb)   # after `he translate`: move the new translations over too
+            [ -f "$state" ] || return 0
+            python3 "$_xenon_root/devutils/xenon_names.py" --sub --xtb-only -t "$_src_dir" \
+                --backup-path "$cache" --state "$state" --report "$report" ;;
+        unsub)
+            [ -f "$cache" ] || return 0
+            python3 "$_xenon_root/devutils/xenon_names.py" --unsub -t "$_src_dir" \
+                --backup-path "$cache" --state "$state" ;;
+    esac
+}
+
+___xenon_wrap ___helium_name_substitution
+___helium_name_substitution() {
+    case "${1:-}" in
+        nameunsub)
+            ___xenon_names unsub || return
+            ___xenon_orig___helium_name_substitution "$@" ;;
+        namesub)
+            # Helium refuses (and says why) when its backup exists; then so do we.
+            if [ -f "$_namesubs_cache" ]; then
+                ___xenon_orig___helium_name_substitution "$@"
+                return
+            fi
+            ___xenon_orig___helium_name_substitution "$@" || return
+            ___xenon_names sub ;;
+        *) ___xenon_orig___helium_name_substitution "$@" ;;
+    esac
+}
+
+___xenon_wrap ___helium_apply_translations
+___helium_apply_translations() {
+    ___xenon_orig___helium_apply_translations "$@" || return
+    ___xenon_names xtb
+}
+
+# Helium's release prepare (patches, domain and name substitution, translations,
+# version, resources), then the Xenon name pass.
+___xenon_wrap prepare_sources
+prepare_sources() {
+    ___xenon_origprepare_sources "$@" || return
+    python3 "$_xenon_root/devutils/xenon_names.py" --sub -t "$_src_dir" \
+        --report "$(dirname "$_namesubs_cache")/xenon-names-report.txt"
+}
+
+# Helium's release build (helium/build.sh), with the Xenon pieces: Xenon's
+# patches and icons first, then prepare_sources (name pass included). It wipes
+# out/ and unpacks Chromium over $_src_dir: use a separate checkout, or set
+# XENON_RELEASE_WIPE=1.
+___xenon_release() {
+    local arch="${1:-arm64}"
+    if [ -d "$_src_dir/out" ] && [ -z "${XENON_RELEASE_WIPE:-}" ]; then
+        echo "xenon: $_src_dir/out exists; release prep wipes it. Set XENON_RELEASE_WIPE=1 to go on." >&2
+        return 1
+    fi
+    ___xenon_prepare || return
+    prepare_sources true || return
+    configure_build "$arch" release || return
+    helium_build chrome/installer/mac || return
+    "$_root_dir/sign_and_package_app.sh"
+}
+
 ___helium_run() {
     "$_out_dir/Xenon.app/Contents/MacOS/Xenon" \
     --user-data-dir="$HOME/Library/Application Support/com.vizorous.xenon.dev" \
@@ -205,13 +302,15 @@ he() {
         link) ___helium_link_xenon ;;
         prepare) ___xenon_prepare ;;
         unprepare) ___xenon_unprepare ;;
+        release) shift; (___xenon_release "$@") ;;
         pull|update-helium) shift; (___helium_pull "$@") ;;
         "")
             (__helium_menu)
             echo "\nxenon:" >&2
             echo "\tlink - links src/ into the Chromium tree" >&2
-            echo "\tprepare - puts Xenon's patches, icons and rebrand on helium/" >&2
+            echo "\tprepare - puts Xenon's patches and icons on helium/" >&2
             echo "\tunprepare - takes them off again" >&2
+            echo "\trelease [arm64|x86_64] - Helium's release build with Xenon's patches, icons and name pass" >&2
             echo "\tpull | update-helium [rev] - updates Helium (default origin/main) and re-applies Xenon" >&2
             ;;
         *) (__helium_menu "$@") ;;

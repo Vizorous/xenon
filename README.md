@@ -10,7 +10,8 @@ built on [Helium](https://github.com/imputnet/helium-macos) and Chromium.
 | `src/` | Xenon's UI source (Objective-C++). Linked into the Chromium tree at `chrome/browser/ui/cocoa/xenon`. |
 | `patches/xenon/` | Small Chromium patches: hooks, branding, renames. Applied after Helium's patches, in `patches/xenon/series` order. |
 | `patches/helium/` | Patches to Helium's packaging scripts. |
-| `resources/` | Xenon icons and the helium-chromium rebrand patch. |
+| `resources/` | Xenon icons. |
+| `devutils/` | `xenon_names.py`: the name pass (Helium -> Xenon in strings, run after Helium's name substitution and translations), signing script. |
 | `helium/` | Helium, as a git submodule. Kept unmodified in git; `dev.sh` puts Xenon on top of it. |
 | `testdata/`, `tools/`, `docs/` | Test runners, prototypes, design notes. |
 
@@ -24,6 +25,10 @@ he setup     # download Chromium, apply Helium + Xenon patches, link src/
 he build
 he run
 ```
+
+## Release build
+
+Helium's strings say Helium. `he namesub` / `he sub` and `he translate` run Helium's steps and then `devutils/xenon_names.py`, which renames the browser to Xenon and keeps "Helium services" (undo: `he nameunsub` / `he unsub`). A full release prep from scratch is `he release` (Helium's `build.sh` steps with Xenon's patches, icons and name pass). helium-chromium is never modified.
 
 ## Updating Helium
 
