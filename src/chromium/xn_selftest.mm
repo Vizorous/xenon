@@ -3697,6 +3697,39 @@ void RunPersist1() {
   e.state.favorites.lastObject.folderID = folder.identifier;
   [e.state changed];
   XNSpace* work = SpaceNamed(model, @"Work");
+  // Pinned-area folders (nested): W2 in "Specs" inside "Docs"; Docs open,
+  // Specs closed. Folders and membership live in Xenon State.
+  {
+    XNFolder* docs = [model createFolderNamed:@"Docs" parent:nil];
+    XNFolder* specs = [model createFolderNamed:@"Specs" parent:docs];
+    XNFolder* misc = [model createFolderNamed:@"Misc" parent:nil];
+    Check(docs && specs && misc && [work folderWithID:docs.identifier] == docs &&
+              [specs.parentID isEqualToString:docs.identifier],
+          @"folders: created through the Chromium model");
+    [model moveTabs:@[ TabTitled(work, @"W2") ] toFolder:specs beforeTab:nil];
+    [model setFolder:specs collapsed:YES];
+    Spin(0.3);
+    XNFolder* docs2 = [work folderWithID:docs.identifier];
+    Check(docs2 == docs && [[work pinnedTabsInFolder:specs].firstObject.title isEqualToString:@"W2"] &&
+              specs.collapsed && !docs.collapsed && [SpaceSummary(work) isEqualToString:@"W2*,W1"],
+          @"folders: W2 in Specs (closed) in Docs; the folder objects keep their identity");
+    // The space menu and the tab menu on the real model.
+    NSMutableArray* titles = [NSMutableArray array];
+    for (NSMenuItem* item in [e.c.sidebar spaceMenu].itemArray) {
+      [titles addObject:item.isSeparatorItem ? @"-" : item.title];
+    }
+    Check([titles isEqualToArray:@[ @"Edit Space…", @"-", @"New Folder", @"-", @"Manage Spaces…", @"-",
+                                    @"Delete Space" ]],
+          [NSString stringWithFormat:@"folders: space menu items (%@)", [titles componentsJoinedByString:@" | "]]);
+    NSMenu* tabMenu = [e.c.sidebar contextMenuForTab:TabTitled(work, @"W1")];
+    Check([tabMenu itemWithTitle:@"Add to Folder"].submenu.numberOfItems == 5 &&
+              [tabMenu itemWithTitle:@"New Folder with Tab"] != nil,
+          @"folders: tab menu has Add to Folder (3 folders, separator, New Folder) and New Folder with Tab");
+    // Deleting a folder keeps its tabs: Misc is empty, goes without a trace.
+    [model deleteFolder:misc];
+    Spin(0.2);
+    Check(![work folderWithID:misc.identifier] && work.folders.count == 2, @"folders: an empty folder deletes");
+  }
   [model selectTab:TabTitled(work, @"W1")];
   WaitFor(^{ return ActiveTitle(strip) == "W1"; }, 5);
   Spin(0.5);
@@ -3735,7 +3768,7 @@ void RunPersist1() {
   // Work's own profile's file: its favorites only (H1 is in Home's).
   Check([json[@"version"] intValue] == 4 &&
             [JSONTitles(json, @"favorites") isEqualToArray:@[ @"F1", @"F2" ]] &&
-            [json[@"folders"] count] == 1 && [json[@"spaces"] count] == 1,
+            [json[@"folders"] count] == 3 && [json[@"spaces"] count] == 1,
         [NSString stringWithFormat:@"Xenon State v4 written (one space) (tabs %@)",
                                    JSONTitles(json, @"tabs")]);
   // Favorites per profile: every Space is a profile now (spaces-* phases).
@@ -3856,6 +3889,27 @@ void RunPersist2() {
             [e.state.favorites.lastObject.folderID isEqualToString:@"folder-reading"] &&
             !e.state.favorites.firstObject.folderID,
         @"folder and the favorite's folder id back");
+  {
+    // The pinned-area folder tree: names, nesting, membership, open state.
+    XNFolder* docs = nil;
+    XNFolder* specs = nil;
+    for (XNFolder* f in work.folders) {
+      if ([f.name isEqualToString:@"Docs"]) docs = f;
+      if ([f.name isEqualToString:@"Specs"]) specs = f;
+    }
+    XNTab* w2 = TabTitled(work, @"W2");
+    Check(work.folders.count == 2 && docs && specs && !docs.parentID && !docs.collapsed &&
+              [specs.parentID isEqualToString:docs.identifier] && specs.collapsed &&
+              w2.pinned && [w2.folderID isEqualToString:specs.identifier] &&
+              [[work pinnedTabsInFolder:specs] containsObject:w2],
+          [NSString stringWithFormat:@"folders back: Docs (open) > Specs (closed) > W2 (%lu folders)",
+                                     (unsigned long)work.folders.count]);
+    // The row list: Docs, then Specs (closed: no W2 row).
+    NSArray* items = [work pinnedRowItems];
+    Check(items.count == 2 && items[0] == docs && items[1] == specs,
+          @"folders back: the pinned rows are Docs and the closed Specs");
+    Check(![[SpaceNamed(model, @"Home") folders] count], @"folders are per profile: Home has none");
+  }
   // Every saved row and tile is unloaded; no item shows twice.
   bool allUnloaded = true;
   NSMutableSet* ids = [NSMutableSet set];

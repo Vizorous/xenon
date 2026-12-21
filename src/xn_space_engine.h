@@ -18,6 +18,7 @@
 
 @class XNDownloadItem;
 @class XNExtensionAction;
+@class XNFolder;
 @class XNSpace;
 @class XNTab;
 @protocol XNBrowserModelProtocol;
@@ -40,6 +41,31 @@ NS_ASSUME_NONNULL_BEGIN
 // start of the unpinned section.
 - (void)togglePinAtIndex:(NSInteger)index;
 - (void)togglePinOnActiveTab;
+
+#pragma mark Folders (the pinned section; nested)
+// A folder named |name| (blank: "New Folder") inside |parent| (nil = top
+// level of the pinned section), after its siblings. Returns it.
+- (nullable XNFolder*)createFolderNamed:(NSString*)name
+                                 parent:(nullable XNFolder*)parent;
+// Blank names are ignored.
+- (void)renameFolder:(XNFolder*)folder to:(NSString*)name;
+// Shows (NO) or hides (YES) the folder's contents; persisted.
+- (void)setFolder:(XNFolder*)folder collapsed:(BOOL)collapsed;
+// Removes the folder only: its tabs and nested folders move up into its
+// parent (nothing is closed).
+- (void)deleteFolder:(XNFolder*)folder;
+// Moves |folder| into |parent| (nil = top level) before its sibling |before|
+// (nil = after the last one). NO, nothing changed, when that would put a
+// folder inside itself or one of its own folders.
+- (BOOL)moveFolder:(XNFolder*)folder
+          toParent:(nullable XNFolder*)parent
+      beforeFolder:(nullable XNFolder*)before;
+// Pins |tabs| (favorites and tabs not of this Space are skipped) and puts
+// them, in the given order, into |folder| (nil = loose pinned tabs) before
+// the pinned tab |before| (nil = the end of the folder).
+- (void)moveTabs:(NSArray<XNTab*>*)tabs
+        toFolder:(nullable XNFolder*)folder
+       beforeTab:(nullable XNTab*)before;
 // Whether |tab| (a space tab, not the New Tab page) can become a favorite
 // (fewer than kXNMaxFavorites).
 - (BOOL)canAddTabToFavorites:(XNTab*)tab;

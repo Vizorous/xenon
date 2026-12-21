@@ -16,6 +16,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @protocol XNBrowserModelProtocol;
+@class XNFolder;
 @class XNTab;
 
 // Per-row tile counts of |n| favorites in a box |width| wide.
@@ -83,11 +84,39 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 @property(nonatomic, copy, nullable) void (^onTogglePlayPause)(void);
 @property(nonatomic, copy, nullable) void (^onSelect)(void);
 @property(nonatomic, copy, nullable) void (^onClose)(void);
+// A click with Cmd or Shift held (selection changes; the tab is not opened).
+@property(nonatomic, copy, nullable) void (^onModifiedClick)(NSEvent* event);
+// Nesting inside folders (0 = not in a folder): indents the favicon and title.
+@property(nonatomic) NSInteger depth;
+// Part of a multi-tab selection: accent fill and outline.
+@property(nonatomic) BOOL multiSelected;
 // The "shadow" left in a dragged tab's slot: ~30% opacity, no glass.
 @property(nonatomic) BOOL ghost;
 // Accessibility: the row is ONE VoiceOver element: label = tab title, role =
 // row, value = "selected, pinned, playing audio, muted" (what applies),
 // press = select, custom actions = Close Tab (+ Mute / Pause when shown).
+@end
+
+// One folder row of the pinned section (Arc model): a disclosure chevron, a
+// folder icon and the name, indented by its depth. Click toggles open /
+// closed; the name edits in place. One VoiceOver element: outline row (its
+// level, expanded / collapsed state, press = toggle, custom actions Rename /
+// New Subfolder / Delete).
+@interface XNSidebarFolderRow : XNSidebarItemView
+@property(nonatomic, readonly, nullable) XNFolder* folder;
+@property(nonatomic, readonly) NSInteger depth;
+@property(nonatomic, readonly) BOOL expanded;
+@property(nonatomic, readonly) NSString* title;
+// The in-place name field while renaming, else nil.
+@property(nonatomic, readonly, nullable) NSTextField* renameField;
+@property(nonatomic) BOOL ghost;
+// A dragged tab / folder would land inside this folder.
+@property(nonatomic) BOOL dropHighlighted;
+@property(nonatomic, copy, nullable) void (^onToggle)(void);
+@property(nonatomic, copy, nullable) void (^onRename)(NSString* name);
+@property(nonatomic, readonly) NSView* chevron;
+- (void)beginRename;
+- (void)endRenameCommitting:(BOOL)commit;
 @end
 
 @class XNGlassView;
@@ -158,8 +187,11 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 // window edits the current space).
 @property(nonatomic, readonly) NSView* customizeButton;
 @property(nonatomic, copy, nullable) void (^onCustomizeSpace)(void);
-// The space menu's "Delete Space…".
+// The space menu's "Delete Space" (the window confirms first).
 @property(nonatomic, copy, nullable) void (^onDeleteSpace)(void);
+// The space menu's "Manage Spaces…" (the window opens Settings on the pane
+// that lists the Spaces).
+@property(nonatomic, copy, nullable) void (^onManageSpaces)(void);
 // The app / settings menu, retargeted at the window controller. Not shown
 // in the footer any more (settings live in the toolbar); used by tests.
 - (NSMenu*)settingsMenu;
@@ -264,9 +296,50 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 // Right-click menus (tests): a favorite tile / a tab row of the current space.
 - (NSMenu*)contextMenuForFavorite:(XNTab*)favorite;
 - (NSMenu*)contextMenuForTabAtIndex:(NSInteger)index;
-// The Spaces context menu (switcher / header): spaces, Move Space Left / Right,
-// New Space, Delete Space; nil in a private window.
+// The space context menu (right-click on the space header or on empty
+// sidebar background): Edit Space…, New Folder, Manage Spaces…, Delete Space.
+// Nil in a private window.
 - (nullable NSMenu*)spaceMenu;
+
+#pragma mark Folders (pinned section)
+// The visible row / its menu (tests).
+- (nullable XNSidebarFolderRow*)visibleRowForFolder:(XNFolder*)folder;
+- (NSMenu*)contextMenuForFolder:(XNFolder*)folder;
+// The menu for a right-click on |tab|: acts on the selection when |tab| is
+// part of it, else on |tab| alone.
+- (NSMenu*)contextMenuForTab:(XNTab*)tab;
+// A new folder (in |parent|, nil = top level of the pinned section) holding
+// |tabs| (pinned by that), opened, with its name in edit. Returns it.
+- (nullable XNFolder*)createFolderWithTabs:(NSArray<XNTab*>*)tabs
+                                    parent:(nullable XNFolder*)parent;
+// The folder whose name is being edited, if any.
+@property(nonatomic, readonly, nullable) XNFolder* renamingFolder;
+// Asks before removing a folder that has contents; |confirm| (tests) answers
+// instead of the sheet.
+@property(nonatomic, copy, nullable) BOOL (^folderDeleteConfirmation)(XNFolder* folder);
+- (void)deleteFolder:(XNFolder*)folder;
+@property(nonatomic, readonly, nullable) XNFolder* keyboardFocusedFolder;
+- (BOOL)showsKeyboardFocusRingForFolder:(XNFolder*)folder;
+// Tests: puts the keyboard focus ring on |folder|'s row.
+- (void)focusKeyboardOnFolder:(XNFolder*)folder;
+
+#pragma mark Tab selection (multi-select)
+// Plain click: one tab (also the anchor). Shift: anchor to the clicked row.
+// Cmd: toggles one row (it becomes the anchor). Cmd+Shift: adds the
+// anchor-to-row range. Rows are the visible ones, in order (collapsed
+// folder contents are skipped). Esc / a plain click clear it. With no
+// selection the active tab counts as the selected one and the anchor.
+@property(nonatomic, readonly) NSArray<XNTab*>* selectedTabs;
+@property(nonatomic, readonly, nullable) XNTab* selectionAnchor;
+- (void)clickTab:(XNTab*)tab modifiers:(NSEventModifierFlags)modifiers;
+- (void)clearTabSelection;
+// Cmd+W / "Close Tab" with several tabs selected closes them all (YES); NO
+// when fewer than two are selected.
+- (BOOL)closeSelectedTabs;
+// Tests: a folder row drag in progress.
+@property(nonatomic, readonly) BOOL folderDragActive;
+// The folder a tab / folder drag would drop into, or nil (a gap between rows).
+@property(nonatomic, readonly, nullable) XNFolder* tabDragTargetFolder;
 // The window offers every event here first; YES = consumed (drags, mouse-up
 // and Esc while a tab or favorite drag runs).
 - (BOOL)handleTabDragEvent:(NSEvent*)event;

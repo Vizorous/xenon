@@ -323,24 +323,15 @@ void TestGapsSpaces(void) {
   [model moveSpace:s2 toIndex:2];  // s0, s1, s2.
   Layout(w);
 
-  // Space context menu: Move Space Left / Right.
+  // The space menu no longer lists Spaces / Move / New (the footer strip and
+  // Settings do): reordering is the model's, and the menu stays short.
   [model selectSpaceAtIndex:1];
   Layout(w);
   NSMenu* menu = [c.sidebar spaceMenu];
-  NSMenuItem* left = MenuItemTitled(menu, @"Move Space Left");
-  NSMenuItem* right = MenuItemTitled(menu, @"Move Space Right");
-  Check(left && right && left.enabled && right.enabled, @"spaces: the Space menu has Move Space Left / Right");
-  [NSApp sendAction:left.action to:left.target from:left];
-  Layout(w);
-  Check(model.spaceList.spaces[0] == s1 && model.spaceList.spaces[1] == s0 && Shown(model).store.space == s1,
-        @"spaces: Move Space Left moves the current Space");
-  menu = [c.sidebar spaceMenu];
-  Check(!MenuItemTitled(menu, @"Move Space Left").enabled && MenuItemTitled(menu, @"Move Space Right").enabled,
-        @"spaces: Move Space Left is disabled for the first Space");
-  right = MenuItemTitled(menu, @"Move Space Right");
-  [NSApp sendAction:right.action to:right.target from:right];
-  Layout(w);
-  Check(model.spaceList.spaces[1] == s1 && model.spaceList.spaces[0] == s0, @"spaces: Move Space Right moves it back");
+  Check(!MenuItemTitled(menu, @"Move Space Left") && !MenuItemTitled(menu, @"Move Space Right") &&
+            !MenuItemTitled(menu, @"New Space…") && !MenuItemTitled(menu, s0.name),
+        @"spaces: the Space menu has no space list / Move / New Space items");
+  Check([model canMoveSpace:s1 by:-1] && [model canMoveSpace:s1 by:1], @"spaces: reordering stays in the model");
 
   // Drag in the switcher (synthesized events, in-process): first item to the end.
   Class itemClass = NSClassFromString(@"XNSpaceItemView");

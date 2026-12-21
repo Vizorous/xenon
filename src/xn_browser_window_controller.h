@@ -158,6 +158,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window);
 @property(nonatomic, readonly) BOOL customizeOutsideDismissArmed;
 - (void)handleCustomizeOutsideMouseDown:(NSEvent*)event;
 - (void)customizeCurrentSpace;
+// The space menu's "Manage Spaces…": opens Settings on the Spaces pane (tests).
+- (void)showSpacesSettings:(nullable id)sender;
 // Delete Space…: the confirmation sheet (nil when none), and the confirmed
 // deletion (slides to the neighbour space first). Tests.
 @property(nonatomic, readonly, nullable) NSAlert* deleteSpaceAlert;

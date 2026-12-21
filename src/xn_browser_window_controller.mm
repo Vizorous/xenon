@@ -1254,6 +1254,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _sidebar.onDeleteSpace = ^{
     [weakSelf deleteSpace:nil];
   };
+  _sidebar.onManageSpaces = ^{
+    [weakSelf showSpacesSettings:nil];
+  };
   _sidebar.onSpaceSwipeProgress = ^(NSInteger from, NSInteger to, CGFloat progress) {
     [weakSelf blendSpaceFrom:from to:to progress:progress];
   };
@@ -2430,6 +2433,10 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
     [self dismissBubble];
     return;
   }
+  // Several tabs selected in the sidebar: Cmd+W closes them all.
+  if ([_sidebar closeSelectedTabs]) {
+    return;
+  }
   // The sidebar has keyboard focus on another tab: Cmd+W closes that one.
   XNTab* keyboardTab = _sidebar.keyboardFocusedTab;
   if (keyboardTab && keyboardTab != _model.store.activeTab && [_sidebar closeKeyboardFocusedTab]) {
@@ -2641,7 +2648,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 }
 
 NSString* const XNDeleteSpaceWarning =
-    @"Its tabs, pinned tabs, archived tabs and favorites will be removed, and "
+    @"Its tabs (pinned ones too) will be closed and removed, with its archived tabs and favorites, and "
     @"its cookies, logins, history, passwords, extensions and other site data "
     @"will be erased. This cannot be undone.";
 // Delete Space…: confirms (Delete is the destructive button), then slides to
@@ -2660,7 +2667,9 @@ NSString* const XNDeleteSpaceWarning =
   alert.alertStyle = NSAlertStyleWarning;
   NSButton* del = [alert addButtonWithTitle:@"Delete"];
   del.hasDestructiveAction = YES;
-  [alert addButtonWithTitle:@"Cancel"];
+  del.keyEquivalent = @"";  // Cancel is the default button.
+  NSButton* cancel = [alert addButtonWithTitle:@"Cancel"];
+  cancel.keyEquivalent = @"\r";
   _deleteSpaceAlert = alert;
   __weak XNBrowserWindowController* weakSelf = self;
   [alert beginSheetModalForWindow:self.window
@@ -2671,6 +2680,10 @@ NSString* const XNDeleteSpaceWarning =
                     [me performDeleteSpace:space];
                   }
                 }];
+  // Set once the sheet has laid out (AppKit gives the first button Return
+  // before): Cancel is the default, Delete needs a click.
+  del.keyEquivalent = @"";
+  cancel.keyEquivalent = @"\r";
 }
 
 // The confirmed deletion (also the test entry point).
@@ -3805,6 +3818,14 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 - (void)showSettings:(id)sender {
   [[XNSettingsWindowController sharedController] showForModel:_model
                                                       section:XNSettingsSectionLastUsed
+                                             relativeToWindow:self.window];
+}
+
+// The space menu's "Manage Spaces…": Settings on the pane that lists the
+// Spaces (Appearance).
+- (void)showSpacesSettings:(id)sender {
+  [[XNSettingsWindowController sharedController] showForModel:_model
+                                                      section:XNSettingsSectionSpaces
                                              relativeToWindow:self.window];
 }
 

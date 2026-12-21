@@ -973,6 +973,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   NSArray<XNStoredItem*>* section = [self itemsPinned:pinned excluding:item];
   [_state.tabs removeObjectIdenticalTo:item];
   item.pinned = pinned;
+  if (!pinned || ![_state folderWithID:item.folderID]) item.folderID = nil;
   item.owner = self;
   k = std::min(std::max(k, (NSInteger)0), (NSInteger)section.count);
   NSUInteger at;
@@ -1342,6 +1343,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       item.active = contents && contents == active;
     }
     tab.pinned = item.pinned;
+    tab.folderID = item.pinned && [_state folderWithID:item.folderID] ? item.folderID : nil;
     itemTabs[item.identifier] = tab;
     [(item.pinned ? rows : unpinned) addObject:tab];
   }
@@ -1365,6 +1367,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   auto shownIt = active ? _tabs.find(active) : _tabs.end();
   XNTab* activeTab = shownIt == _tabs.end() ? nil : shownIt->second;
   [rows addObjectsFromArray:unpinned];
+  [self syncFoldersFromState];
   [_space.tabs setArray:rows];
   [_space.favorites setArray:favorites];
   _space.selectedFavorite = activeTab.isFavorite ? activeTab : nil;
@@ -1420,6 +1423,14 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   for (XNTab* tab in _space.tabs) {
     sig.push_back((uintptr_t)(__bridge void*)tab);
     sig.push_back((uintptr_t)tab.pinned);
+    sig.push_back([tab.folderID hash]);
+  }
+  sig.push_back(0xf0);
+  for (XNFolder* folder in _space.folders) {
+    sig.push_back((uintptr_t)(__bridge void*)folder);
+    sig.push_back([folder.name hash]);
+    sig.push_back([folder.parentID hash]);
+    sig.push_back((uintptr_t)folder.collapsed);
   }
   sig.push_back(0xfa);
   for (XNTab* favorite in _space.favorites) {
@@ -1626,6 +1637,65 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 - (void)notify {
   [self emit:XNSpaceEventStructure tabs:@[]];
+}
+
+#pragma mark Folders
+
+// |_space.folders| from the profile's pinned-area folders, reusing the
+// XNFolder objects (views diff rows by identity).
+- (void)syncFoldersFromState {
+  NSMutableDictionary<NSString*, XNFolder*>* existing = [NSMutableDictionary dictionary];
+  for (XNFolder* f in _space.folders) existing[f.identifier] = f;
+  NSMutableArray<XNFolder*>* folders = [NSMutableArray array];
+  for (XNStoredFolder* stored in _state.folders) {
+    if (stored.inFavorites) continue;
+    XNFolder* f = existing[stored.identifier] ?: [[XNFolder alloc] init];
+    f.identifier = stored.identifier;
+    f.name = stored.name;
+    f.parentID = stored.parentID;
+    f.collapsed = stored.collapsed;
+    [folders addObject:f];
+  }
+  if (![folders isEqualToArray:_space.folders]) [_space.folders setArray:folders];
+}
+
+// The model changed |_space.folders| / a tab's folder: write them to the
+// profile state (shared by its windows) and let every window rebuild.
+- (void)foldersChanged {
+  NSMutableDictionary<NSString*, XNStoredFolder*>* existing = [NSMutableDictionary dictionary];
+  for (XNStoredFolder* f in _state.folders) existing[f.identifier] = f;
+  NSMutableArray<XNStoredFolder*>* folders = [NSMutableArray array];
+  for (XNStoredFolder* f in _state.folders) {
+    if (f.inFavorites) [folders addObject:f];
+  }
+  for (XNFolder* f in _space.folders) {
+    XNStoredFolder* stored = existing[f.identifier] ?: [[XNStoredFolder alloc] init];
+    stored.identifier = f.identifier;
+    stored.name = f.name;
+    stored.parentID = f.parentID;
+    stored.collapsed = f.collapsed;
+    stored.inFavorites = NO;
+    [folders addObject:stored];
+  }
+  [_state.folders setArray:folders];
+  for (XNStoredItem* item in _state.tabs) {
+    if (item.folderID.length && ![_state folderWithID:item.folderID]) item.folderID = nil;
+  }
+  [_state changed];
+}
+
+- (void)setFolderID:(NSString*)folderID forTab:(XNTab*)tab {
+  XNStoredItem* item = [self itemForTab:tab];
+  item.folderID = folderID;
+  tab.folderID = folderID;
+}
+
+// Contents of the folder (any window's items) move up into its parent.
+- (void)deleteFolder:(XNFolder*)folder {
+  for (XNStoredItem* item in _state.tabs) {
+    if ([item.folderID isEqualToString:folder.identifier]) item.folderID = folder.parentID;
+  }
+  [super deleteFolder:folder];
 }
 
 - (void)rebuildAndNotify {

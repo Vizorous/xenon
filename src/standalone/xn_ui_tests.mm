@@ -1724,10 +1724,12 @@ void TestPinnedHeader(void) {
         @"header click expands again");
 
   NSMenu* menu = [(id)header menuForEvent:MouseEvent(w, NSEventTypeRightMouseDown, CenterInWindow(header))];
-  Check(menu && menu.itemArray.count == model.spaceList.spaces.count + 6 &&  // + Move Left / Right, 2 separators, New, Delete
-            [menu.itemArray.lastObject.title isEqualToString:@"Delete Space…"] &&
+  NSMutableArray<NSString*>* menuTitles = [NSMutableArray array];
+  for (NSMenuItem* item in menu.itemArray) [menuTitles addObject:item.isSeparatorItem ? @"-" : item.title];
+  Check(menu && [menuTitles isEqualToArray:@[ @"Edit Space…", @"-", @"New Folder", @"-", @"Manage Spaces…", @"-",
+                                              @"Delete Space" ]] &&
             menu.itemArray.lastObject.enabled,
-        @"right-click menu lists the spaces + Move Space Left / Right + New Space + Delete Space");
+        @"right-click menu: Edit Space / New Folder / Manage Spaces / Delete Space");
   Dispose(c);
 }
 
@@ -4514,7 +4516,9 @@ void TestDeleteSpace(void) {
   Spin(0.3);
   NSAlert* alert = c.deleteSpaceAlert;
   Check(alert != nil && [alert.messageText containsString:@"Personal"] &&
-            [alert.informativeText containsString:@"tabs, pinned tabs, archived tabs and favorites"] &&
+            [alert.informativeText containsString:@"tabs (pinned ones too) will be closed"] &&
+            [alert.buttons[1].keyEquivalent isEqualToString:@"\r"] &&
+            ![alert.buttons[0].keyEquivalent isEqualToString:@"\r"] &&
             [alert.informativeText containsString:@"cookies"] &&
             [alert.informativeText containsString:@"erased"] &&
             alert.buttons.count == 2 && alert.buttons[0].hasDestructiveAction &&
@@ -11811,6 +11815,7 @@ void TestMediaControls(void) {
 
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_day.inc"  // Xenon phase T
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_gaps.inc"  // Xenon phase G
+#include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_folders.inc"  // Xenon folders
 
 }  // namespace
 
@@ -11915,6 +11920,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestMediaControls);
   XN_RUN(TestIconPicker);
   XN_RUN(TestGapsAccessibility); XN_RUN(TestGapsKeyboard); XN_RUN(TestGapsSpaces); XN_RUN(TestGapsCloseBelow);  // Xenon phase G
+  XN_RUN(TestFoldersModel); XN_RUN(TestFoldersView); XN_RUN(TestFoldersMenus); XN_RUN(TestTabMultiSelect); XN_RUN(TestFoldersDrag);  // Xenon folders
   XN_RUN(TestTabDragAutoScrollAndPeek);
   XN_RUN(TestTabDragAcrossWindows);
   XN_RUN(TestTabListTable);

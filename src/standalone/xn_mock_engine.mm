@@ -343,6 +343,14 @@ NSString* Trimmed(NSString* s) {
   [self emit:XNSpaceEventStructure tabs:@[]];
 }
 
+- (void)foldersChanged {
+  [self notify];
+}
+
+- (void)setFolderID:(NSString*)folderID forTab:(XNTab*)tab {
+  tab.folderID = folderID;
+}
+
 // The Space's look changed: its store and the window's list.
 - (void)lookChanged {
   [self notify];
@@ -643,6 +651,7 @@ NSString* Trimmed(NSString* s) {
   XNTab* active = [self rowActiveTab];
   [_space.tabs removeObjectIdenticalTo:tab];
   tab.pinned = pinned;
+  if (!pinned || ![_space folderWithID:tab.folderID]) tab.folderID = nil;
   NSInteger pinnedCount = _space.pinnedCount;
   index = pinned ? MIN(MAX(index, 0), pinnedCount)
                  : MIN(MAX(index, pinnedCount), (NSInteger)_space.tabs.count);

@@ -300,11 +300,15 @@ NSColor* XNFaviconColorForURL(NSString* url) {
 
 #pragma mark - XNSpace
 
+@implementation XNFolder
+@end
+
 @implementation XNSpace
 
 - (instancetype)init {
   if ((self = [super init])) {
     _tabs = [NSMutableArray array];
+    _folders = [NSMutableArray array];
     _favorites = [NSMutableArray array];
     _activeIndex = -1;
     _emoji = @"✨";
@@ -326,6 +330,102 @@ NSColor* XNFaviconColorForURL(NSString* url) {
     ++n;
   }
   return n;
+}
+
+@end
+
+@implementation XNSpace (Folders)
+
+- (XNFolder*)folderWithID:(NSString*)identifier {
+  if (!identifier.length) return nil;
+  for (XNFolder* f in self.folders) {
+    if ([f.identifier isEqualToString:identifier]) return f;
+  }
+  return nil;
+}
+
+- (XNFolder*)parentOfFolder:(XNFolder*)folder {
+  XNFolder* parent = [self folderWithID:folder.parentID];
+  return parent == folder ? nil : parent;
+}
+
+- (NSArray<XNFolder*>*)childFoldersOf:(XNFolder*)parent {
+  NSMutableArray* out = [NSMutableArray array];
+  for (XNFolder* f in self.folders) {
+    if ([self parentOfFolder:f] == parent) [out addObject:f];
+  }
+  return out;
+}
+
+- (NSArray<XNTab*>*)pinnedTabsInFolder:(XNFolder*)folder {
+  NSMutableArray* out = [NSMutableArray array];
+  for (XNTab* tab in self.tabs) {
+    if (!tab.pinned) break;
+    if ([self folderWithID:tab.folderID] == folder) [out addObject:tab];
+  }
+  return out;
+}
+
+- (NSInteger)depthOfFolder:(XNFolder*)folder {
+  NSInteger depth = 0;
+  XNFolder* f = [self parentOfFolder:folder];
+  while (f && depth < 64) {
+    ++depth;
+    f = [self parentOfFolder:f];
+  }
+  return depth;
+}
+
+- (NSInteger)depthOfTab:(XNTab*)tab {
+  XNFolder* f = tab.pinned ? [self folderWithID:tab.folderID] : nil;
+  return f ? [self depthOfFolder:f] + 1 : 0;
+}
+
+- (BOOL)folder:(XNFolder*)folder isWithin:(XNFolder*)ancestor {
+  int guard = 0;
+  for (XNFolder* f = folder; f && guard < 64; f = [self parentOfFolder:f], ++guard) {
+    if (f == ancestor) return YES;
+  }
+  return NO;
+}
+
+- (NSArray<XNTab*>*)allTabsInFolder:(XNFolder*)folder {
+  NSMutableArray* out = [NSMutableArray array];
+  for (XNTab* tab in self.tabs) {
+    XNFolder* f = tab.pinned ? [self folderWithID:tab.folderID] : nil;
+    if (f && [self folder:f isWithin:folder]) [out addObject:tab];
+  }
+  return out;
+}
+
+- (NSUInteger)folderCountInFolder:(XNFolder*)folder {
+  NSUInteger n = 0;
+  for (XNFolder* f in self.folders) {
+    if (f != folder && [self folder:f isWithin:folder]) ++n;
+  }
+  return n;
+}
+
+- (void)xn_appendItemsOf:(XNFolder*)folder into:(NSMutableArray*)out {
+  for (XNFolder* child in [self childFoldersOf:folder]) {
+    [out addObject:child];
+    if (!child.collapsed) [self xn_appendItemsOf:child into:out];
+  }
+  if (folder) {
+    for (XNTab* tab in [self pinnedTabsInFolder:folder]) [out addObject:tab];
+  }
+}
+
+- (NSArray*)pinnedRowItems {
+  NSMutableArray* out = [NSMutableArray array];
+  [self xn_appendItemsOf:nil into:out];
+  for (XNTab* tab in [self pinnedTabsInFolder:nil]) [out addObject:tab];
+  return out;
+}
+
+- (NSInteger)depthOfRowItem:(id)item {
+  if ([item isKindOfClass:XNFolder.class]) return [self depthOfFolder:item];
+  return [self depthOfTab:item];
 }
 
 @end
@@ -534,6 +634,101 @@ NSString* const XNProfilePageSearchEngines = @"searchEngines";
 - (void)togglePinOnActiveTab {
   XNTab* tab = self.activeTab;
   if (tab && !tab.isFavorite) [self togglePinAtIndex:[_space.tabs indexOfObjectIdenticalTo:tab]];
+}
+
+#pragma mark Folders
+
+- (XNFolder*)createFolderNamed:(NSString*)name parent:(XNFolder*)parent {
+  if (parent && [_space folderWithID:parent.identifier] != parent) parent = nil;
+  NSString* trimmed = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  XNFolder* folder = [[XNFolder alloc] init];
+  folder.identifier = NSUUID.UUID.UUIDString.lowercaseString;
+  folder.name = trimmed.length ? trimmed : @"New Folder";
+  folder.parentID = parent.identifier;
+  [_space.folders addObject:folder];
+  [self foldersChanged];
+  return folder;
+}
+
+- (void)renameFolder:(XNFolder*)folder to:(NSString*)name {
+  NSString* trimmed = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (![_space.folders containsObject:folder] || !trimmed.length ||
+      [folder.name isEqualToString:trimmed]) {
+    return;
+  }
+  folder.name = trimmed;
+  [self foldersChanged];
+}
+
+- (void)setFolder:(XNFolder*)folder collapsed:(BOOL)collapsed {
+  if (![_space.folders containsObject:folder] || folder.collapsed == collapsed) return;
+  folder.collapsed = collapsed;
+  [self foldersChanged];
+}
+
+- (void)deleteFolder:(XNFolder*)folder {
+  if (![_space.folders containsObject:folder]) return;
+  NSString* up = [_space parentOfFolder:folder].identifier;
+  for (XNFolder* child in [_space childFoldersOf:folder]) child.parentID = up;
+  for (XNTab* tab in [_space pinnedTabsInFolder:folder]) [self setFolderID:up forTab:tab];
+  [_space.folders removeObjectIdenticalTo:folder];
+  [self foldersChanged];
+}
+
+- (BOOL)moveFolder:(XNFolder*)folder toParent:(XNFolder*)parent beforeFolder:(XNFolder*)before {
+  if (![_space.folders containsObject:folder]) return NO;
+  if (parent && ([_space folderWithID:parent.identifier] != parent || [_space folder:parent isWithin:folder])) {
+    return NO;
+  }
+  if (before == folder || (before && [_space parentOfFolder:before] != parent)) before = nil;
+  [_space.folders removeObjectIdenticalTo:folder];
+  folder.parentID = parent.identifier;
+  NSUInteger at = before ? [_space.folders indexOfObjectIdenticalTo:before] : NSNotFound;
+  if (at == NSNotFound) {
+    [_space.folders addObject:folder];
+  } else {
+    [_space.folders insertObject:folder atIndex:at];
+  }
+  [self foldersChanged];
+  return YES;
+}
+
+- (void)moveTabs:(NSArray<XNTab*>*)tabs toFolder:(XNFolder*)folder beforeTab:(XNTab*)before {
+  if (folder && [_space folderWithID:folder.identifier] != folder) folder = nil;
+  NSMutableArray<XNTab*>* moving = [NSMutableArray array];
+  for (XNTab* tab in tabs) {
+    if (!tab.isFavorite && [_space.tabs containsObject:tab] && ![moving containsObject:tab]) {
+      [moving addObject:tab];
+    }
+  }
+  if (before && ([moving containsObject:before] || !before.pinned ||
+                 [_space folderWithID:before.folderID] != folder)) {
+    before = nil;
+  }
+  for (XNTab* tab in moving) {
+    [self setFolderID:folder.identifier forTab:tab];
+    NSInteger pinned = _space.pinnedCount - (tab.pinned ? 1 : 0);
+    NSInteger k = pinned;
+    if (before) {
+      NSInteger at = (NSInteger)[_space.tabs indexOfObjectIdenticalTo:before];
+      NSInteger own = (NSInteger)[_space.tabs indexOfObjectIdenticalTo:tab];
+      k = at - (own >= 0 && own < at ? 1 : 0);
+    } else if (folder) {
+      // After the folder's last tab (the end of the pinned section when it
+      // is empty), so the folder keeps its order.
+      NSArray<XNTab*>* inside = [_space pinnedTabsInFolder:folder];
+      XNTab* last = nil;
+      for (XNTab* t in inside) if (t != tab) last = t;
+      if (last) {
+        NSInteger at = (NSInteger)[_space.tabs indexOfObjectIdenticalTo:last];
+        NSInteger own = (NSInteger)[_space.tabs indexOfObjectIdenticalTo:tab];
+        k = at + 1 - (own >= 0 && own < at ? 1 : 0);
+      }
+    }
+    [self placeLocalTab:tab pinned:YES atIndex:k];
+  }
+  if (!moving.count) return;
+  [self foldersChanged];
 }
 
 - (BOOL)canAddTabToFavorites:(XNTab*)tab {

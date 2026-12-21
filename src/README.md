@@ -184,6 +184,48 @@ Run `pkill -f standalone/out/Xenon.app` before running the standalone suite (nev
   overlaps the page. Never use `-standardWindowButton:` to hide the titlebar
   buttons: once the sidebar hosts its own, AppKit returns those.
 
+### Folders, the space menu and multi-tab selection
+
+- **Folders (Arc model).** `XNFolder` (id, name, parentID, collapsed) lives in
+  `XNSpace.folders`; a pinned tab points at its folder with `XNTab.folderID`.
+  Folders nest to any depth (indentation is capped at 5 levels) and only exist
+  in the pinned section. Row order: each top-level folder (open ones followed
+  by their subfolders, then their tabs), then the loose pinned tabs
+  (`-[XNSpace pinnedRowItems]`). Commands (`XNTabCommands`): `createFolderNamed:parent:`,
+  `renameFolder:to:`, `setFolder:collapsed:`, `deleteFolder:`,
+  `moveFolder:toParent:beforeFolder:` (refuses a folder into itself or its own
+  folders), `moveTabs:toFolder:beforeTab:` (pins; favorites are skipped).
+  Unpinning a tab clears its folder.
+  Storage is the existing `XNStoredFolder` / `XNStoredItem.folderID` in
+  `<profile>/Xenon State` (so collapsed state, nesting, membership and order
+  persist; folders are per profile and shared by its windows; Chromium model:
+  `-foldersChanged` writes the state and every window rebuilds).
+- **Delete Folder** removes only the folder: its tabs and subfolders move up
+  into its parent (nothing is closed). It asks first when the folder has
+  contents.
+- **UI.** `XNSidebarFolderRow` (chevron, folder icon, name; click toggles;
+  in-place rename; outline-row accessibility with level and expanded state).
+  Menus: space menu (right-click on the header or on empty sidebar
+  background): Edit Space... / New Folder / Manage Spaces... / Delete Space
+  (one confirmation, Cancel is the default button). The old space list,
+  Move Space Left / Right and New Space entries are gone from it: the footer
+  space strip switches, drags to reorder and has "+", and Settings >
+  Appearance lists, reorders and adds Spaces. Tab menu: Add to Folder >,
+  New Folder with Tab / N Tabs, Remove from Folder. Folder menu: Rename, New
+  Subfolder, Delete Folder.
+- **Drag and drop.** The tab drag machinery also drops into folders: over a
+  folder row's middle = into it (row highlights); between rows = the folder
+  level the pointer's x picks. Folder rows drag too (into a folder, a gap, the
+  top level); cycles are refused (no line, the drop flies back). Dropping an
+  unpinned tab into a folder pins it. A selected tab drags the whole selection.
+- **Multi-select.** Plain click selects one (anchor); Shift = anchor-to-row
+  range; Cmd toggles a row (new anchor); Cmd+Shift adds the range; Esc or a
+  plain click clears. Rows are the visible ones in order (closed folders'
+  tabs are skipped). The context menu and Cmd+W act on the selection.
+- Tests: standalone `TestFoldersModel`, `TestFoldersView`, `TestFoldersMenus`,
+  `TestTabMultiSelect`, `TestFoldersDrag` (`xn_ui_tests_folders.inc`); Helium
+  `--xenon-selftest=persist-1` / `persist-2` (folder tree round trip, menus).
+
 ## Toolbar strip
 
 A Liquid Glass strip (same `XNGlassView` as the sidebar) attached to the top
@@ -915,7 +957,7 @@ Arc-style Peek, with one change from Arc (owner's choice): only the card's X
 
 ### Hooks (patches/xenon/xenon-chromium-hooks.patch)
 
-Everything else is Xenon's own files, kept in the repo's src/ and linked into the tree at chrome/browser/ui/cocoa/xenon. Each hook is guarded by
+Everything else is new files in xenon-ui.patch. Each hook is guarded by
 `BUILDFLAG(ENABLE_XENON_UI)` and marked `// Xenon`.
 
 | Where | What | Why | Rebase risk |

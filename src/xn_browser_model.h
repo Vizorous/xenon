@@ -129,6 +129,17 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
   XNMediaPlaybackStatePausedByUser,
 };
 
+// A folder in a Space's pinned section (nested: |parentID|). Tabs point at it
+// with XNTab.folderID. The model keeps one object per folder id, so views can
+// diff by identity.
+@interface XNFolder : NSObject
+@property(nonatomic, copy) NSString* identifier;  // uuid.
+@property(nonatomic, copy) NSString* name;
+@property(nonatomic, copy, nullable) NSString* parentID;  // Nil = top level.
+// Whether the folder shows its contents (YES = closed). Persisted.
+@property(nonatomic) BOOL collapsed;
+@end
+
 @interface XNTab : NSObject
 + (instancetype)tabWithTitle:(NSString*)title
                          url:(NSString*)url
@@ -154,6 +165,9 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 // Pinned tabs live in the sidebar's pinned section. The model keeps them
 // sorted to the front of their space's |tabs| array.
 @property(nonatomic) BOOL pinned;
+// The folder a pinned tab sits in (XNFolder.identifier); nil = loose pinned
+// tab or not pinned. Unpinning clears it.
+@property(nonatomic, copy, nullable) NSString* folderID;
 // Last time the tab became or stopped being the active tab (or its creation
 // time). Drives auto-archiving of inactive unpinned tabs.
 @property(nonatomic, strong) NSDate* lastActiveDate;
@@ -216,6 +230,8 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 @property(nonatomic, strong, nullable) XNTab* selectedFavorite;
 // Number of leading tabs that are pinned.
 @property(nonatomic, readonly) NSInteger pinnedCount;
+// The pinned section's folders (all depths), in sibling order.
+@property(nonatomic, readonly) NSMutableArray<XNFolder*>* folders;
 @property(nonatomic) NSInteger activeIndex;  // -1 when empty.
 // Whether the pinned section under the space header is collapsed.
 @property(nonatomic) BOOL pinnedCollapsed;
@@ -223,6 +239,32 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 // history, passwords, extensions); one per space. Chromium: the profile
 // directory's name; the mock: a stand-in id. Nil in private windows.
 @property(nonatomic, copy, nullable) NSString* profileIdentifier;
+@end
+
+// Folder tree helpers over |folders| and the tabs' |folderID|. A folder whose
+// parent is missing counts as top level; a tab whose folder is missing as a
+// loose pinned tab.
+@interface XNSpace (Folders)
+- (nullable XNFolder*)folderWithID:(nullable NSString*)identifier;
+- (nullable XNFolder*)parentOfFolder:(XNFolder*)folder;
+- (NSArray<XNFolder*>*)childFoldersOf:(nullable XNFolder*)parent;
+// Pinned tabs directly in |folder| (nil = loose pinned tabs), in tab order.
+- (NSArray<XNTab*>*)pinnedTabsInFolder:(nullable XNFolder*)folder;
+// 0 for a top-level folder.
+- (NSInteger)depthOfFolder:(XNFolder*)folder;
+// Depth of a pinned tab's row: 0 loose, else folder depth + 1.
+- (NSInteger)depthOfTab:(XNTab*)tab;
+// YES when |folder| is |ancestor| or inside it.
+- (BOOL)folder:(XNFolder*)folder isWithin:(XNFolder*)ancestor;
+// Tabs inside |folder|, nested folders included.
+- (NSArray<XNTab*>*)allTabsInFolder:(XNFolder*)folder;
+- (NSUInteger)folderCountInFolder:(XNFolder*)folder;  // Nested, recursive.
+// The pinned section as rows, top to bottom: each folder (top level first),
+// then its contents when it is open (child folders, then tabs); loose pinned
+// tabs last. Elements are XNFolder or XNTab.
+- (NSArray*)pinnedRowItems;
+// Same, the visible folder / tab rows' depth for |item|.
+- (NSInteger)depthOfRowItem:(id)item;
 @end
 
 // Starter palette (the Customize sheet's swatches). Index 0 (and any
@@ -487,6 +529,10 @@ NSColor* XNFaviconColorForURL(NSString* url);
 @property(nonatomic, readonly) NSArray<XNExtensionAction*>* extensionActions;
 @property(nonatomic, readonly) NSArray<XNDownloadItem*>* downloads;
 - (void)placeLocalTab:(XNTab*)tab pinned:(BOOL)pinned atIndex:(NSInteger)index;
+// Folder persistence: |_space.folders| changed (the provider saves it and
+// announces the change), and a pinned tab's folder membership.
+- (void)foldersChanged;
+- (void)setFolderID:(nullable NSString*)folderID forTab:(XNTab*)tab;
 - (NSMutableArray*)favoriteRecords;
 - (nullable id)convertTabToFavorite:(XNTab*)tab;
 - (void)favoritesChanged;

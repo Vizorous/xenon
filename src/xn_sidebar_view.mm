@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -70,6 +71,9 @@ constexpr CGFloat kEmojiGap = 16;
 constexpr CGFloat kEmojiMinGap = 4;
 constexpr CGFloat kUnselectedEmojiAlpha = 0.45;
 // Title trailing inset with / without the close button showing.
+// Each folder level indents rows this far (capped at kMaxIndentDepth levels).
+constexpr CGFloat kFolderIndent = 14;
+constexpr NSInteger kMaxIndentDepth = 5;
 constexpr CGFloat kTitleInsetWithClose = 28;
 constexpr CGFloat kTitleInsetNoClose = 10;
 // Space swipe.
@@ -552,6 +556,7 @@ static BOOL XNHasFocusRing(NSView* host) {
   NSLayoutConstraint* _mediaTrailing;
   NSLayoutConstraint* _titleTrailing;
   NSLayoutConstraint* _heightConstraint;
+  NSLayoutConstraint* _faviconLeading;
   BOOL _spinning;
 }
 
@@ -615,9 +620,10 @@ static BOOL XNHasFocusRing(NSView* host) {
 
     _heightConstraint = [self.heightAnchor constraintEqualToConstant:kTabRowHeight];
     _heightConstraint.active = YES;
+    _faviconLeading = [_favicon.leadingAnchor constraintEqualToAnchor:self.leadingAnchor
+                                                             constant:10];
     XNActivate(@[
-      [_favicon.leadingAnchor constraintEqualToAnchor:self.leadingAnchor
-                                             constant:10],
+      _faviconLeading,
       [_favicon.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
       [_spinner.centerXAnchor constraintEqualToAnchor:_favicon.centerXAnchor],
       [_spinner.centerYAnchor constraintEqualToAnchor:_favicon.centerYAnchor],
@@ -644,6 +650,12 @@ static BOOL XNHasFocusRing(NSView* host) {
     };
     self.onClick = ^(NSEvent* event) {
       XNSidebarTabRow* row = weakSelf;
+      const NSEventModifierFlags mods =
+          event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift);
+      if (mods && row.onModifiedClick) {
+        row.onModifiedClick(event);
+        return;
+      }
       if (row.onSelect) {
         row.onSelect();
       }
@@ -652,6 +664,20 @@ static BOOL XNHasFocusRing(NSView* host) {
     _postedValue = [self accessibilityValue];  // Construction announces nothing.
   }
   return self;
+}
+
+- (void)setDepth:(NSInteger)depth {
+  depth = MAX(0, depth);
+  if (_depth == depth) return;
+  _depth = depth;
+  XNSetConstantIfChanged(_faviconLeading, 10 + MIN(depth, kMaxIndentDepth) * kFolderIndent);
+}
+
+- (void)setMultiSelected:(BOOL)multiSelected {
+  if (_multiSelected == multiSelected) return;
+  _multiSelected = multiSelected;
+  [self refreshState];
+  [self postAccessibilityValueChangeIfNeeded];
 }
 
 // Table rows get their frame from the table, not from Auto Layout.
@@ -665,6 +691,8 @@ static BOOL XNHasFocusRing(NSView* host) {
   [super prepareForReuse];
   _ghost = NO;
   _active = NO;
+  _multiSelected = NO;
+  self.depth = 0;
   self.alphaValue = 1;
   [self setSelectedImmediately:NO];
   XNSetHiddenIfChanged(_close, YES);
@@ -709,7 +737,16 @@ static BOOL XNHasFocusRing(NSView* host) {
 }
 
 - (BOOL)isAccessibilitySelected {
-  return _active;
+  return _active || _multiSelected;
+}
+
+// Outline level (rows inside folders are nested).
+- (NSInteger)accessibilityDisclosureLevel {
+  return _depth;
+}
+
+- (NSAccessibilitySubrole)accessibilitySubrole {
+  return NSAccessibilityOutlineRowSubrole;
 }
 
 
@@ -844,6 +881,8 @@ static BOOL XNHasFocusRing(NSView* host) {
     return;
   }
   self.selected = _active;
+  self.borderColor = _multiSelected ? [XNTheme.accent colorWithAlphaComponent:0.7] : nil;
+  self.borderWidth = _multiSelected ? 1.5 : 0;
   if (_active) {
     // Real glass on macOS 26+, flat fill + shadow below that.
     BOOL glass = XNSelectableBoxView.usesGlassSelection;
@@ -852,7 +891,8 @@ static BOOL XNHasFocusRing(NSView* host) {
     _title.font = [XNTheme fontOfSize:13 weight:NSFontWeightMedium];
     _title.textColor = XNTheme.primaryText;
   } else {
-    self.fillColor = hovered ? XNTheme.tabHoverFill : nil;
+    self.fillColor = _multiSelected ? [XNTheme.accent colorWithAlphaComponent:0.22]
+                                    : (hovered ? XNTheme.tabHoverFill : nil);
     self.shadowColor = nil;
     _title.font = [XNTheme fontOfSize:13 weight:NSFontWeightRegular];
     _title.textColor = [XNTheme textWithAlpha:0.85];
@@ -1710,7 +1750,7 @@ static BOOL XNHasFocusRing(NSView* host) {
   SetTextIfChanged(_nameLabel, space.name);
   _nameLabel.textColor = [XNTheme textWithAlpha:0.58];
   [_chevronView setExpanded:!space.pinnedCollapsed animated:NO];
-  self.canExpand = space.pinnedCount > 0;
+  self.canExpand = space.pinnedCount > 0 || space.folders.count > 0;
   [self updateHoverSwapAnimated:NO];
 }
 
@@ -2136,11 +2176,275 @@ NSString* const kNewTabRowID = @"xn.new";
 @implementation XNNewTabCell
 @end
 
+#pragma mark - Folder row
+
+@interface XNSidebarFolderRow () <NSTextFieldDelegate>
+@property(nonatomic, copy, nullable) void (^onRenameEnd)(void);
+@property(nonatomic, readwrite) NSInteger depth;
+- (void)configureWithFolder:(XNFolder*)folder depth:(NSInteger)depth;
+- (void)refreshFromFolderAnimated:(BOOL)animated;
+@end
+
+@implementation XNSidebarFolderRow {
+  XNFolder* _folder;
+  XNChevronView* _chevronView;
+  NSImageView* _icon;
+  XNFadingLabel* _title;
+  NSTextField* _field;
+  BOOL _ending;
+  BOOL _ghost;
+  BOOL _dropHighlighted;
+  NSInteger _depth;
+}
+
+@synthesize folder = _folder;
+@synthesize depth = _depth;
+@synthesize ghost = _ghost;
+@synthesize dropHighlighted = _dropHighlighted;
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.cornerRadius = 10;
+    self.hoverFillColor = XNTheme.tabHoverFill;
+    _chevronView = [[XNChevronView alloc] init];
+    [self addSubview:_chevronView];
+    _icon = [[NSImageView alloc] init];
+    _icon.imageScaling = NSImageScaleProportionallyDown;
+    NSImageSymbolConfiguration* config =
+        [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightRegular];
+    _icon.image = [[NSImage imageWithSystemSymbolName:@"folder" accessibilityDescription:nil]
+        imageWithSymbolConfiguration:config];
+    _icon.contentTintColor = [XNTheme textWithAlpha:0.7];
+    [self addSubview:_icon];
+    _title = [[XNFadingLabel alloc] initWithText:@""
+                                            font:[XNTheme fontOfSize:13 weight:NSFontWeightMedium]
+                                           color:[XNTheme textWithAlpha:0.85]];
+    [self addSubview:_title];
+    __weak XNSidebarFolderRow* weakSelf = self;
+    self.onClick = ^(NSEvent* event) {
+      XNSidebarFolderRow* row = weakSelf;
+      if (row.onToggle) row.onToggle();
+    };
+  }
+  return self;
+}
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (void)prepareForReuse {
+  [super prepareForReuse];
+  [self endRenameCommitting:NO];
+  _ghost = NO;
+  _dropHighlighted = NO;
+  self.alphaValue = 1;
+  [self refreshAppearance];
+}
+
+- (NSString*)title {
+  return _folder.name ?: @"";
+}
+
+- (BOOL)expanded {
+  return _folder && !_folder.collapsed;
+}
+
+- (NSView*)chevron {
+  return _chevronView;
+}
+
+- (NSTextField*)renameField {
+  return _field;
+}
+
+- (BOOL)canBeginDrag {
+  return !_ghost && !_field;
+}
+
+- (void)configureWithFolder:(XNFolder*)folder depth:(NSInteger)depth {
+  [self prepareForReuse];
+  self.keyFocused = NO;
+  _folder = folder;
+  _depth = depth;
+  [self refreshFromFolderAnimated:NO];
+}
+
+- (void)refreshFromFolderAnimated:(BOOL)animated {
+  _title.stringValue = _folder.name ?: @"";
+  [_chevronView setExpanded:self.expanded animated:animated && self.window != nil];
+  [self refreshAppearance];
+  self.needsLayout = YES;
+  self.accessibilityLabel = _folder.name;
+}
+
+- (void)setDepth:(NSInteger)depth {
+  if (_depth == depth) return;
+  _depth = depth;
+  self.needsLayout = YES;
+}
+
+- (void)setGhost:(BOOL)ghost {
+  if (_ghost == ghost) return;
+  _ghost = ghost;
+  self.alphaValue = ghost ? kDragGhostAlpha : 1;
+  [self refreshAppearance];
+}
+
+- (void)setDropHighlighted:(BOOL)highlighted {
+  if (_dropHighlighted == highlighted) return;
+  _dropHighlighted = highlighted;
+  [self refreshAppearance];
+}
+
+- (void)refreshAppearance {
+  if (_ghost) {
+    self.fillColor = [XNTheme textWithAlpha:0.12];
+  } else if (_dropHighlighted) {
+    self.fillColor = [XNTheme.accent colorWithAlphaComponent:0.2];
+  } else {
+    self.fillColor = nil;
+  }
+  self.borderColor = _dropHighlighted ? [XNTheme.accent colorWithAlphaComponent:0.7] : nil;
+  self.borderWidth = _dropHighlighted ? 1.5 : 0;
+  NSString* symbol = self.expanded ? @"folder.fill" : @"folder";
+  NSImageSymbolConfiguration* config =
+      [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightRegular];
+  _icon.image = [[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil]
+      imageWithSymbolConfiguration:config];
+}
+
+- (void)layout {
+  [super layout];
+  const CGFloat x = 6 + MIN(_depth, kMaxIndentDepth) * kFolderIndent;
+  const CGFloat h = NSHeight(self.bounds);
+  _chevronView.frame = NSMakeRect(x, (h - 16) / 2, 16, 16);
+  _icon.frame = NSMakeRect(x + 18, (h - 18) / 2, 18, 18);
+  const CGFloat titleX = x + 18 + 18 + 6;
+  _title.frame = NSMakeRect(titleX, 0, MAX(0, NSWidth(self.bounds) - titleX - 10), h);
+  if (_field) _field.frame = NSMakeRect(titleX - 4, (h - 22) / 2, MAX(40, NSWidth(self.bounds) - titleX - 6), 22);
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  if (!self.window) [self endRenameCommitting:NO];
+}
+
+#pragma mark Rename
+
+- (void)beginRename {
+  if (_field || !_folder) return;
+  _field = [[NSTextField alloc] init];
+  _field.stringValue = _folder.name ?: @"";
+  _field.font = [XNTheme fontOfSize:13 weight:NSFontWeightMedium];
+  _field.delegate = self;
+  _field.bezeled = YES;
+  _field.bezelStyle = NSTextFieldRoundedBezel;
+  _field.focusRingType = NSFocusRingTypeNone;
+  _field.accessibilityLabel = @"Folder Name";
+  _title.hidden = YES;
+  [self addSubview:_field];
+  [self layoutSubtreeIfNeeded];
+  [self.window makeFirstResponder:_field];
+  // (not -selectText:, which ends editing first)
+  NSText* editor = _field.currentEditor;
+  editor.selectedRange = NSMakeRange(0, _field.stringValue.length);
+}
+
+- (void)endRenameCommitting:(BOOL)commit {
+  if (!_field || _ending) return;
+  _ending = YES;
+  NSTextField* field = _field;
+  NSString* value = field.stringValue;
+  _field = nil;
+  field.delegate = nil;
+  const BOOL hadFocus = self.window.firstResponder == field.currentEditor ||
+                        self.window.firstResponder == field;
+  [field removeFromSuperview];
+  _title.hidden = NO;
+  if (hadFocus) [self.window makeFirstResponder:nil];
+  _ending = NO;
+  if (commit && _onRename) _onRename(value);
+  if (_onRenameEnd) _onRenameEnd();
+}
+
+- (void)controlTextDidEndEditing:(NSNotification*)note {
+  if (_ending || !_field) return;
+  // Return commits (the movement is a text move), a click elsewhere commits.
+  [self endRenameCommitting:YES];
+}
+
+- (BOOL)control:(NSControl*)control textView:(NSTextView*)textView doCommandBySelector:(SEL)selector {
+  if (selector == @selector(cancelOperation:)) {
+    [self endRenameCommitting:NO];
+    return YES;
+  }
+  if (selector == @selector(insertNewline:)) {
+    [self endRenameCommitting:YES];
+    return YES;
+  }
+  return NO;
+}
+
+#pragma mark Accessibility
+
+- (NSAccessibilityRole)accessibilityRole {
+  return NSAccessibilityRowRole;
+}
+
+- (NSAccessibilitySubrole)accessibilitySubrole {
+  return NSAccessibilityOutlineRowSubrole;
+}
+
+- (NSString*)accessibilityLabel {
+  return _folder.name ?: @"";
+}
+
+- (NSInteger)accessibilityDisclosureLevel {
+  return _depth;
+}
+
+- (BOOL)isAccessibilityExpanded {
+  return self.expanded;
+}
+
+- (void)setAccessibilityExpanded:(BOOL)expanded {
+  if (expanded != self.expanded && _onToggle) _onToggle();
+}
+
+- (id)accessibilityValue {
+  return self.expanded ? @"expanded" : @"collapsed";
+}
+
+- (BOOL)accessibilityPerformPress {
+  if (!_onToggle) return NO;
+  _onToggle();
+  return YES;
+}
+
+- (BOOL)accessibilityPerformShowMenu {
+  return NO;
+}
+
+- (void)setKeyFocused:(BOOL)keyFocused {
+  XNSetFocusRing(self, keyFocused, 10);
+}
+
+- (BOOL)keyFocused {
+  return XNHasFocusRing(self);
+}
+
+@end
+
 @interface XNSidebarView ()
 - (BOOL)xn_pinAnimationAllowed;
 - (void)xn_setUpTabRow:(XNSidebarTabRow*)row;
 - (void)xn_applyDragStateToRow:(XNSidebarTabRow*)row;
 - (void)xn_applyKeyFocusToRow:(XNSidebarTabRow*)row;
+- (void)xn_setUpFolderRow:(XNSidebarFolderRow*)row;
+- (void)xn_applyDragStateToFolderRow:(XNSidebarFolderRow*)row;
+- (void)xn_applyKeyFocusToFolderRow:(XNSidebarFolderRow*)row;
+- (BOOL)xn_isTabMultiSelected:(XNTab*)tab;
 - (XNBoxView*)makeNewTabRow;
 @end
 
@@ -2152,6 +2456,15 @@ NSString* const kNewTabRowID = @"xn.new";
 @property(nonatomic, readonly) XNTabTable* table;
 @property(nonatomic, readonly) NSInteger separatorRow;
 - (nullable XNTab*)tabAtRow:(NSInteger)row;
+- (nullable XNFolder*)folderAtRow:(NSInteger)row;
+// Tab or folder (nil for the separator / "+ New Tab" rows).
+- (nullable id)itemAtRow:(NSInteger)row;
+- (NSInteger)depthAtRow:(NSInteger)row;
+- (NSInteger)rowForFolder:(XNFolder*)folder;
+- (nullable XNSidebarFolderRow*)visibleRowForFolder:(XNFolder*)folder;
+- (NSArray<XNSidebarFolderRow*>*)visibleFolderRows;
+// The tabs of the table's rows, top to bottom (collapsed contents absent).
+- (NSArray<XNTab*>*)orderedTabs;
 @property(nonatomic, readonly) NSUInteger rowViewsCreated;
 @property(nonatomic, readonly) NSUInteger viewForRowCalls;
 @property(nonatomic, readonly) NSUInteger reloadCount;
@@ -2209,6 +2522,7 @@ CATransform3D PinCentredScale(NSRect bounds, CGFloat scale) {
   __weak XNSidebarView* _sidebar;
   BOOL _interactive;
   NSArray* _items;
+  NSArray<NSNumber*>* _depths;
   XNTab* _activeTab;
   BOOL _populated;
   NSUInteger _offscreenAppendCount;
@@ -2363,11 +2677,55 @@ CATransform3D PinCentredScale(NSRect bounds, CGFloat scale) {
   return self;
 }
 
-- (XNTab*)tabAtRow:(NSInteger)row {
+- (id)itemAtRow:(NSInteger)row {
   if (row < 0 || row >= (NSInteger)_items.count || row == _separatorRow || row == _separatorRow + 1) {
     return nil;
   }
   return _items[row];
+}
+
+- (XNTab*)tabAtRow:(NSInteger)row {
+  id item = [self itemAtRow:row];
+  return [item isKindOfClass:XNTab.class] ? item : nil;
+}
+
+- (XNFolder*)folderAtRow:(NSInteger)row {
+  id item = [self itemAtRow:row];
+  return [item isKindOfClass:XNFolder.class] ? item : nil;
+}
+
+- (NSInteger)depthAtRow:(NSInteger)row {
+  return row >= 0 && row < (NSInteger)_depths.count ? _depths[row].integerValue : 0;
+}
+
+- (NSInteger)rowForFolder:(XNFolder*)folder {
+  NSUInteger row = [_items indexOfObjectIdenticalTo:folder];
+  return row == NSNotFound ? -1 : (NSInteger)row;
+}
+
+- (XNSidebarFolderRow*)visibleRowForFolder:(XNFolder*)folder {
+  NSInteger r = [self rowForFolder:folder];
+  if (r < 0) return nil;
+  NSView* v = [_table viewAtColumn:0 row:r makeIfNecessary:NO];
+  return [v isKindOfClass:XNSidebarFolderRow.class] ? (XNSidebarFolderRow*)v : nil;
+}
+
+- (NSArray<XNSidebarFolderRow*>*)visibleFolderRows {
+  NSMutableArray* rows = [NSMutableArray array];
+  NSRange vis = [_table rowsInRect:_table.visibleRect];
+  for (NSUInteger r = vis.location; r < NSMaxRange(vis) && r < _items.count; ++r) {
+    NSView* v = [_table viewAtColumn:0 row:r makeIfNecessary:NO];
+    if ([v isKindOfClass:XNSidebarFolderRow.class]) [rows addObject:v];
+  }
+  return rows;
+}
+
+- (NSArray<XNTab*>*)orderedTabs {
+  NSMutableArray* tabs = [NSMutableArray array];
+  for (NSInteger r = 0; r < (NSInteger)_items.count; ++r) {
+    if (XNTab* t = [self tabAtRow:r]) [tabs addObject:t];
+  }
+  return tabs;
 }
 
 - (NSRect)cellRectForRow:(NSInteger)row {
@@ -2430,30 +2788,37 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
                    ? tabs[space.activeIndex] : nil;
   const NSInteger oldSep = _separatorRow;
   const NSInteger pinned = space.pinnedCount;
-  const NSInteger newSep = space.pinnedCollapsed ? (_activeTab.pinned ? 1 : 0) : pinned;
+  // The pinned rows: folders and their open contents, then loose pinned
+  // tabs; a collapsed section keeps only the active pinned tab.
+  NSArray* pinnedItems = space.pinnedCollapsed ? (_activeTab.pinned ? @[ _activeTab ] : @[])
+                                               : [space pinnedRowItems];
+  const NSInteger newSep = (NSInteger)pinnedItems.count;
   const BOOL newSepFirst = newSep == 0;
   NSArray* old = _items;
 
-  // A selection or title change normally keeps every row. Avoid creating
-  // diff maps, rebuilding the list or moving any views in that case.
-  auto tabForRow = [&](NSInteger row) -> XNTab* {
-    if (row < newSep) return space.pinnedCollapsed ? _activeTab : tabs[row];
+  auto itemForRow = [&](NSInteger row) -> id {
+    if (row < newSep) return pinnedItems[row];
     return tabs[row - newSep - 2 + pinned];
   };
   const NSInteger count = (NSInteger)tabs.count - pinned + newSep + 2;
+  NSMutableArray<NSNumber*>* depths = [NSMutableArray arrayWithCapacity:count];
+  for (NSInteger i = 0; i < count; ++i) {
+    [depths addObject:@(i < newSep && !space.pinnedCollapsed ? [space depthOfRowItem:pinnedItems[i]] : 0)];
+  }
+  _depths = depths;
   BOOL same = oldSep == newSep && count == (NSInteger)old.count;
   for (NSInteger i = 0; same && i < count; ++i) {
-    if (i != newSep && i != newSep + 1) same = old[i] == tabForRow(i);
+    if (i != newSep && i != newSep + 1) same = old[i] == itemForRow(i);
   }
   if (same) {
     [self refreshVisibleRows];
     return;
   }
   NSMutableArray* items = [NSMutableArray arrayWithCapacity:count];
-  for (NSInteger i = 0; i < newSep; ++i) [items addObject:tabForRow(i)];
+  for (NSInteger i = 0; i < newSep; ++i) [items addObject:itemForRow(i)];
   [items addObject:kSeparatorRowID];
   [items addObject:kNewTabRowID];
-  for (NSInteger i = newSep + 2; i < count; ++i) [items addObject:tabForRow(i)];
+  for (NSInteger i = newSep + 2; i < count; ++i) [items addObject:itemForRow(i)];
   if (!_populated) {
     _populated = YES;
     _items = items;
@@ -2602,12 +2967,24 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   // Content / selection changes only touch the views that exist.
   NSRange vis = [_table rowsInRect:_table.visibleRect];
   for (NSUInteger r = vis.location; r < NSMaxRange(vis) && r < _items.count; ++r) {
+    if (XNFolder* folder = [self folderAtRow:r]) {
+      NSView* fv = [_table viewAtColumn:0 row:r makeIfNecessary:NO];
+      if ([fv isKindOfClass:XNSidebarFolderRow.class] &&
+          ((XNSidebarFolderRow*)fv).folder == folder) {
+        XNSidebarFolderRow* frow = (XNSidebarFolderRow*)fv;
+        frow.depth = [self depthAtRow:r];
+        [frow refreshFromFolderAnimated:YES];
+        if (_interactive) [_sidebar xn_applyDragStateToFolderRow:frow];
+      }
+      continue;
+    }
     XNTab* tab = [self tabAtRow:r];
     if (!tab) continue;
     NSView* v = [_table viewAtColumn:0 row:r makeIfNecessary:NO];
     if (![v isKindOfClass:XNSidebarTabRow.class]) continue;
     XNSidebarTabRow* row = (XNSidebarTabRow*)v;
     if (row.tab != tab) continue;
+    row.depth = [self depthAtRow:r];
     [row updateFromTab];
     row.active = tab == _activeTab;
     if (_interactive) [_sidebar xn_applyDragStateToRow:row];
@@ -2689,6 +3066,21 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
                    row:(NSInteger)row {
   _viewForRowCalls++;
   if (row < 0 || row >= (NSInteger)_items.count) return nil;
+  if (XNFolder* folder = [self folderAtRow:row]) {
+    XNSidebarFolderRow* fv = [tableView makeViewWithIdentifier:@"xn.folder" owner:nil];
+    if (![fv isKindOfClass:XNSidebarFolderRow.class]) {
+      fv = [[XNSidebarFolderRow alloc] initWithFrame:NSZeroRect];
+      fv.identifier = @"xn.folder";
+      if (_interactive) [_sidebar xn_setUpFolderRow:fv];
+      _rowViewsCreated++;
+    }
+    [fv configureWithFolder:folder depth:[self depthAtRow:row]];
+    if (_interactive) {
+      [_sidebar xn_applyDragStateToFolderRow:fv];
+      [_sidebar xn_applyKeyFocusToFolderRow:fv];
+    }
+    return fv;
+  }
   if (XNTab* tab = [self tabAtRow:row]) {
     BOOL active = tab == _activeTab;
     XNSidebarTabRow* v = [tableView makeViewWithIdentifier:@"xn.tab" owner:nil];
@@ -2701,6 +3093,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
     } else {
       [v configureWithTab:tab active:active];
     }
+    v.depth = [self depthAtRow:row];
     if (_interactive) {
       [_sidebar xn_applyDragStateToRow:v];
       [_sidebar xn_applyKeyFocusToRow:v];
@@ -2855,7 +3248,12 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   XNFavoritesEmptyView* _favoritesEmpty;  // Placeholder when there are none.
   XNTabList* _list;
   XNTabList* _neighbourList;
-  XNTab* _kbFocus;  // Keyboard focus ring target (valid while |_kbActive|).
+  id _kbFocus;  // XNTab or XNFolder: the focus ring target (valid while |_kbActive|).
+  // Multi-tab selection (explicit only; empty = the active tab alone).
+  NSMutableArray<XNTab*>* _selection;
+  XNTab* _selAnchor;
+  XNFolder* _renamingFolder;
+  BOOL (^_folderDeleteConfirmation)(XNFolder* folder);
   BOOL _kbActive;
   BOOL _kbRequested;
   BOOL _animateNextListUpdate;
@@ -2923,6 +3321,15 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   int _edgeSide;
   CGFloat _edgeProgress, _glowLA, _glowRA;
   BOOL _dropValid, _dropPinned, _indShown;
+  // Folder context of a pinned drop: the folder the dragged tab / folder
+  // lands in (nil = top level), whether the pointer is over a folder row
+  // (drop into it) and, for a folder drag, the sibling it goes before.
+  XNFolder* _dropContainer;
+  BOOL _dropInto;
+  XNFolder* _dropBeforeFolder;
+  XNFolder* _dragFolder;
+  XNSidebarFolderRow* _dragFolderGhost;
+  XNSidebarFolderRow* _dropHighlightRow;
   CGFloat _indY, _indTargetY, _indX, _indW;
   // Tab drag over the favorites: drop = add to favorites at |_tabDragFavoriteIndex|.
   BOOL _dropFavorite;
@@ -3118,7 +3525,7 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
 
 - (void)togglePinnedCollapsed {
   XNSpace* space = _model.store.space;
-  if (space.pinnedCount == 0) {
+  if (space.pinnedCount == 0 && space.folders.count == 0) {
     return;
   }
   // The pinned rows slide / fade away (or back) as table rows; the active
@@ -3272,8 +3679,12 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
     return idx == NSNotFound ? -1 : (NSInteger)idx;
   };
   row.onSelect = ^{
-    NSInteger idx = indexOfTab();
-    if (idx >= 0) [weakSelf.model selectTabAtIndex:idx];
+    XNTab* t = weakRow.tab;
+    if (t) [weakSelf clickTab:t modifiers:0];
+  };
+  row.onModifiedClick = ^(NSEvent* event) {
+    XNTab* t = weakRow.tab;
+    if (t) [weakSelf clickTab:t modifiers:event.modifierFlags];
   };
   row.onClose = ^{
     NSInteger idx = indexOfTab();
@@ -3295,12 +3706,95 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
     }
   };
   row.menuProvider = ^NSMenu* {
-    NSInteger idx = indexOfTab();
-    return idx >= 0 ? [weakSelf contextMenuForTabAtIndex:idx] : nil;
+    XNTab* t = weakRow.tab;
+    if (!t) return nil;
+    // Right-clicking a row outside the selection selects just that row.
+    if (![weakSelf xn_isTabMultiSelected:t]) [weakSelf xn_resetSelectionTo:t];
+    return [weakSelf contextMenuForTab:t];
   };
   row.onDragBegin = ^(NSEvent* event, NSPoint start) {
     [weakSelf xn_beginTabDrag:weakRow event:event start:start];
   };
+}
+
+- (void)xn_setUpFolderRow:(XNSidebarFolderRow*)row {
+  __weak XNSidebarView* weakSelf = self;
+  __weak XNSidebarFolderRow* weakRow = row;
+  row.onToggle = ^{
+    XNFolder* f = weakRow.folder;
+    if (f) [weakSelf xn_toggleFolder:f];
+  };
+  row.onRename = ^(NSString* name) {
+    XNSidebarView* me = weakSelf;
+    XNFolder* f = me->_renamingFolder ?: weakRow.folder;
+    if (f) {
+      [me.model renameFolder:f to:name];
+      [me xn_flushModelChanges];
+    }
+  };
+  row.onRenameEnd = ^{
+    XNSidebarView* me = weakSelf;
+    if (me) me->_renamingFolder = nil;
+  };
+  row.menuProvider = ^NSMenu* {
+    XNFolder* f = weakRow.folder;
+    return f ? [weakSelf contextMenuForFolder:f] : nil;
+  };
+  row.onDragBegin = ^(NSEvent* event, NSPoint start) {
+    [weakSelf xn_beginFolderDrag:weakRow event:event start:start];
+  };
+}
+
+- (void)xn_toggleFolder:(XNFolder*)folder {
+  _animateNextListUpdate = YES;
+  [_model setFolder:folder collapsed:!folder.collapsed];
+  [self xn_flushModelChanges];
+  if (_animateNextListUpdate) {
+    _animateNextListUpdate = NO;
+    [_list updateWithSpace:_model.store.space
+           selectedFavorite:_model.store.selectedFavorite
+                   animated:YES];
+  }
+  [self xn_pruneSelection];
+}
+
+- (void)xn_applyDragStateToFolderRow:(XNSidebarFolderRow*)row {
+  const BOOL mine = _dragFolder && row.folder == _dragFolder;
+  if ((_dragging || _landing) && mine) {
+    row.ghost = YES;
+    _dragFolderGhost = row;
+  } else if (row.ghost) {
+    row.ghost = NO;
+  }
+  row.dropHighlighted = _dragging && _dropInto && row.folder && row.folder == _dropContainer;
+}
+
+- (void)xn_applyKeyFocusToFolderRow:(XNSidebarFolderRow*)row {
+  row.keyFocused = _kbActive && row.folder && row.folder == _kbFocus;
+}
+
+- (XNSidebarFolderRow*)visibleRowForFolder:(XNFolder*)folder {
+  return [_list visibleRowForFolder:folder];
+}
+
+- (XNFolder*)renamingFolder {
+  return _renamingFolder;
+}
+
+- (BOOL (^)(XNFolder*))folderDeleteConfirmation {
+  return _folderDeleteConfirmation;
+}
+
+- (void)setFolderDeleteConfirmation:(BOOL (^)(XNFolder*))block {
+  _folderDeleteConfirmation = [block copy];
+}
+
+- (BOOL)folderDragActive {
+  return _dragFolder != nil && (_dragging || _landing);
+}
+
+- (XNFolder*)tabDragTargetFolder {
+  return _dragging && _dropPinned ? _dropContainer : nil;
 }
 
 - (void)buildFooter {
@@ -3470,6 +3964,7 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   BOOL animate = _animateNextListUpdate;
   _animateNextListUpdate = NO;
   [_list updateWithSpace:space selectedFavorite:selectedFavorite animated:animate];
+  [self xn_pruneSelection];
 
   [(XNSpaceHeaderView*)_spaceHeader configureForSpace:space];
   [self xn_syncKeyFocus];
@@ -4183,6 +4678,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
 // Rows of the dragged tab are its ghost while dragging (and while a cancelled
 // copy flies back); after a drop the row waits invisible for the copy to land.
 - (void)xn_applyDragStateToRow:(XNSidebarTabRow*)row {
+  row.multiSelected = [self xn_isTabMultiSelected:row.tab];
   if ((_dragging || _landing) && row.tab == _dragTab) {
     if (_dragging || !_landDrop) {
       row.ghost = YES;
@@ -4237,6 +4733,11 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
 
 // The floating copy: a selected-style Liquid Glass row (favicon + title).
 - (void)xn_buildFloatForTab:(XNTab*)tab size:(NSSize)size {
+  [self xn_buildFloatForTab:tab folder:nil size:size];
+}
+
+// |folder| (a folder drag): a folder icon and its name instead of a favicon.
+- (void)xn_buildFloatForTab:(XNTab*)tab folder:(XNFolder*)folder size:(NSSize)size {
   [_dragFloat removeFromSuperview];
   NSRect bounds = NSMakeRect(0, 0, size.width, size.height);
   _dragFloat = [[NSView alloc] initWithFrame:bounds];
@@ -4265,11 +4766,19 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   XNFlippedView* content = [[XNFlippedView alloc] initWithFrame:bounds];
   XNBoxView* favicon = [[XNBoxView alloc]
       initWithFrame:NSMakeRect(10, round((size.height - 16) / 2), 16, 16)];
-  ShowFavicon(favicon, tab);
-  favicon.cornerRadius = 4;
-  [content addSubview:favicon];
+  if (folder) {
+    NSImageView* icon = [[NSImageView alloc]
+        initWithFrame:NSMakeRect(9, round((size.height - 18) / 2), 18, 18)];
+    icon.image = [NSImage imageWithSystemSymbolName:@"folder.fill" accessibilityDescription:nil];
+    icon.contentTintColor = [XNTheme textWithAlpha:0.7];
+    [content addSubview:icon];
+  } else {
+    ShowFavicon(favicon, tab);
+    favicon.cornerRadius = 4;
+    [content addSubview:favicon];
+  }
   XNFadingLabel* title = [[XNFadingLabel alloc]
-      initWithText:tab.title
+      initWithText:folder ? folder.name : tab.title
               font:[XNTheme fontOfSize:13 weight:NSFontWeightMedium]
              color:XNTheme.primaryText];
   title.translatesAutoresizingMaskIntoConstraints = YES;
@@ -4325,6 +4834,48 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   _indShown = NO;
   _dropValid = NO;
   _tabDragTargetBeforeTab = nil;
+  _dragLiftStart = _dragLast = CACurrentMediaTime();
+  _dragPointer = event.locationInWindow;
+  [self xn_startDragTimer];
+  [self xn_updateDrag];
+  [self xn_layoutDragDecorations];
+}
+
+// A folder row dragged: same floating copy, ghost and drop gaps as a tab
+// (xn_updateDropTarget), landing in another folder, a gap or the top level.
+- (void)xn_beginFolderDrag:(XNSidebarFolderRow*)row
+                     event:(NSEvent*)event
+                     start:(NSPoint)start {
+  if (_landing) {
+    [self xn_endLanding];
+  }
+  if (_dragging || !row || !row.window || row.hidden || !row.folder || _gestureActive ||
+      _animTimer) {
+    return;
+  }
+  [self xn_ensureDragOverlay];
+  [_content layoutSubtreeIfNeeded];
+  _dragTab = nil;
+  _dragFolder = row.folder;
+  _dragModel = _model;
+  _dragFolderGhost = row;
+  _dragging = YES;
+  _landDrop = NO;
+  _dragRowFrame = [_dragOverlay convertRect:row.bounds fromView:row];
+  NSPoint s = [_dragOverlay convertPoint:start fromView:nil];
+  _dragGrab = NSMakePoint(s.x - NSMinX(_dragRowFrame), s.y - NSMinY(_dragRowFrame));
+  [self xn_buildFloatForTab:nil folder:row.folder size:_dragRowFrame.size];
+  _dragFloat.frame = _dragRowFrame;
+  [self xn_applyLift:0];
+  row.ghost = YES;
+  _edgeSide = 0;
+  _edgeProgress = _glowLA = _glowRA = 0;
+  _indShown = NO;
+  _dropValid = NO;
+  _tabDragTargetBeforeTab = nil;
+  _dropContainer = nil;
+  _dropInto = NO;
+  _dropBeforeFolder = nil;
   _dragLiftStart = _dragLast = CACurrentMediaTime();
   _dragPointer = event.locationInWindow;
   [self xn_startDragTimer];
@@ -4529,6 +5080,9 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   if (_dropValid && _indShown && sourceModel) {
     NSInteger index = [self xn_dropIndexInSpace:_model.store.space excluding:nil];
     moved = [sourceModel moveTab:_dragTab toModel:_model index:index pinned:_dropPinned];
+    if (moved && _dropPinned) {
+      [_model moveTabs:@[ moved ] toFolder:_dropContainer beforeTab:_tabDragTargetBeforeTab];
+    }
   }
   if (!moved) {
     [self xn_externalDragExit];
@@ -4678,6 +5232,16 @@ struct XNDropGap {
   BOOL pinned;
   __unsafe_unretained XNTab* before;  // nil = end of the section.
   __unsafe_unretained XNTab* prev;    // Row above the gap in its section.
+  // Pinned section only: the folder the drop lands in (nil = top level), the
+  // sibling folder a dragged folder goes before, a drop onto a folder row,
+  // a drop that is refused (a folder into itself) or changes nothing, and the
+  // nesting level of the insertion line.
+  __unsafe_unretained XNFolder* container;
+  __unsafe_unretained XNFolder* beforeFolder;
+  BOOL into;
+  BOOL invalid;
+  BOOL noop;
+  NSInteger indent;
 };
 
 // Where a tab drop adds a favorite (overlay coordinates, y down): the
@@ -4724,6 +5288,95 @@ struct XNDropGap {
 }
 
 - (void)xn_updateDropTarget {
+  _dropContainer = nil;
+  _dropInto = NO;
+  _dropBeforeFolder = nil;
+  [self xn_updateDropTargetInner];
+  for (XNSidebarFolderRow* row in [_list visibleFolderRows]) {
+    row.dropHighlighted = _dragging && _indShown && _dropInto && row.folder == _dropContainer;
+  }
+}
+
+// The pinned-section gap nearest |py| (|hit| = the row under the pointer),
+// aware of folders: a gap belongs to the folder level the pointer's x picks
+// (rows nest one level deeper per kFolderIndent); the middle of a folder row
+// drops into it.
+- (XNDropGap)xn_pinnedGapAtY:(CGFloat)py hit:(NSInteger)hit sep:(NSInteger)sep {
+  XNSpace* space = _model.store.space;
+  NSTableView* table = _list.table;
+  const BOOL flat = space.pinnedCollapsed;
+  XNDropGap g = {};
+  g.pinned = YES;
+  if (sep == 0) {
+    g.y = MAX(2, NSMinY([_list cellRectForRow:sep]) - kSectionGap / 2);
+    return g;
+  }
+  const NSInteger row = std::clamp(hit, (NSInteger)0, sep - 1);
+  NSRect rect = [table rectOfRow:row];
+  CGFloat frac = NSHeight(rect) > 0 ? (py - NSMinY(rect)) / NSHeight(rect) : 0.5;
+  frac = MAX(0, MIN(1, frac));
+  id item = [_list itemAtRow:row];
+  if (!flat && [item isKindOfClass:XNFolder.class]) {
+    XNFolder* f = item;
+    const BOOL ok = !_dragFolder || (f != _dragFolder && ![space folder:f isWithin:_dragFolder]);
+    if (ok && frac >= 0.25 && frac <= 0.75) {
+      g.into = YES;
+      g.container = f;
+      g.y = py;
+      g.indent = [space depthOfFolder:f] + 1;
+      return g;
+    }
+  }
+  const NSInteger gap = row + (frac > 0.5 ? 1 : 0);
+  id lower = gap < sep ? [_list itemAtRow:gap] : nil;
+  id upper = gap > 0 ? [_list itemAtRow:gap - 1] : nil;
+  auto containerOf = [&](id it) -> XNFolder* {
+    if (flat || !it) return nil;
+    if ([it isKindOfClass:XNFolder.class]) return [space parentOfFolder:it];
+    XNTab* t = it;
+    return t.pinned ? [space folderWithID:t.folderID] : nil;
+  };
+  XNFolder* lc = containerOf(lower);
+  XNFolder* dc = nil;  // The deepest folder level the gap can belong to.
+  if (!flat && upper) {
+    if ([upper isKindOfClass:XNFolder.class]) {
+      XNFolder* uf = upper;
+      dc = uf.collapsed ? [space parentOfFolder:uf] : uf;
+    } else {
+      dc = containerOf(upper);
+    }
+  }
+  XNFolder* chosen = lc;
+  if (dc && dc != lc) {
+    const CGFloat px = [table convertPoint:_dragPointer fromView:nil].x;
+    const CGFloat level = (px - kPadSide - 22) / kFolderIndent;
+    int guard = 0;
+    for (XNFolder* f = dc; f && f != lc && guard < 64; f = [space parentOfFolder:f], ++guard) {
+      if ([space depthOfFolder:f] + 1 <= level + 0.5) {
+        chosen = f;
+        break;
+      }
+    }
+  }
+  g.container = chosen;
+  if (lower && containerOf(lower) == chosen) {
+    if ([lower isKindOfClass:XNTab.class]) g.before = lower;
+    else g.beforeFolder = lower;
+  }
+  g.prev = [upper isKindOfClass:XNTab.class] ? upper : nil;
+  g.y = gap < sep ? NSMinY([table rectOfRow:gap]) : NSMaxY([table rectOfRow:sep - 1]);
+  g.indent = flat ? 0 : (chosen ? [space depthOfFolder:chosen] + 1 : 0);
+  if (_dragFolder) {
+    g.invalid = chosen && [space folder:chosen isWithin:_dragFolder];
+    g.noop = containerOf(_dragFolder) == chosen && (lower == _dragFolder || upper == _dragFolder);
+  } else if (_dragTab) {
+    g.noop = _dragTab.pinned && containerOf(_dragTab) == chosen &&
+             (lower == _dragTab || upper == _dragTab);
+  }
+  return g;
+}
+
+- (void)xn_updateDropTargetInner {
   _dropFavorite = NO;
   if (!_dropValid || _animTimer) {
     _indShown = NO;
@@ -4752,10 +5405,11 @@ struct XNDropGap {
   // In each section only the edges of the row under the pointer (or the
   // closest end row) can win. Preserve the upper gap on exact ties.
   auto nearest = [&](NSInteger first, NSInteger end, BOOL pinned) -> XNDropGap {
+    if (pinned) return [self xn_pinnedGapAtY:py hit:hit sep:sep];
     if (first == end) {
       CGFloat y = pinned ? MAX(2, NSMinY([_list cellRectForRow:sep]) - kSectionGap / 2)
                          : NSMaxY([table rectOfRow:sep + 1]);
-      return {y, pinned, nil, nil};
+      return {y, pinned, nil, nil, nil, nil, NO, NO, NO, 0};
     }
     NSInteger row = std::clamp(hit, first, end - 1);
     NSRect rect = [table rectOfRow:row];
@@ -4763,19 +5417,32 @@ struct XNDropGap {
     NSInteger gap = row + below;
     return {below ? NSMaxY(rect) : NSMinY(rect), pinned,
             gap < end ? [_list tabAtRow:gap] : nil,
-            gap > first ? [_list tabAtRow:gap - 1] : nil};
+            gap > first ? [_list tabAtRow:gap - 1] : nil,
+            nil, nil, NO, NO, NO, 0};
   };
   XNDropGap top = nearest(0, sep, YES);
   XNDropGap bottom = nearest(sep + 2, count, NO);
   const auto& best = fabs(top.y - py) <= fabs(bottom.y - py) ? top : bottom;
   _dropPinned = best.pinned;
   _tabDragTargetBeforeTab = best.before;
-  _indNoop = _dragTab && (best.before == _dragTab || best.prev == _dragTab);
+  _dropContainer = best.container;
+  _dropInto = best.into;
+  _dropBeforeFolder = best.beforeFolder;
+  if (best.pinned) {
+    _indNoop = best.noop || best.into;  // Into a folder: the row highlights, no line.
+  } else {
+    _indNoop = _dragTab && (best.before == _dragTab || best.prev == _dragTab);
+  }
+  if (best.invalid) {
+    _indShown = NO;
+    return;
+  }
   NSRect clipInOverlay = [_dragOverlay convertRect:_list.container.bounds
                                           fromView:_list.container];
-  NSPoint at = [_dragOverlay convertPoint:NSMakePoint(kPadSide, best.y) fromView:table];
+  const CGFloat inset = MIN(best.indent, kMaxIndentDepth + 1) * kFolderIndent;
+  NSPoint at = [_dragOverlay convertPoint:NSMakePoint(kPadSide + inset, best.y) fromView:table];
   _indX = at.x;
-  _indW = NSWidth(table.bounds) - 2 * kPadSide;
+  _indW = NSWidth(table.bounds) - 2 * kPadSide - inset;
   _indTargetY = MAX(NSMinY(clipInOverlay) + 1, MIN(NSMaxY(clipInOverlay) - 1, at.y));
   if (!_indShown) {
     _indY = _indTargetY;
@@ -4969,13 +5636,27 @@ struct XNDropGap {
         favoriteLanding = [_dragOverlay convertRect:tile.bounds fromView:tile];
       }
     }
+  } else if (commit && _dragFolder) {
+    // A folder lands in another folder / a gap; a cycle was refused already.
+    [_model moveFolder:_dragFolder toParent:_dropContainer beforeFolder:_dropBeforeFolder];
+    [self xn_flushModelChanges];
+    [self layoutSubtreeIfNeeded];
   } else if (commit) {
-    NSInteger index = [self xn_dropIndexInSpace:_model.store.space excluding:tab];
-    // Reloads; the tab's row (reused, or new in another space) waits hidden.
-    [_dragModel moveTab:tab
-                toSpace:_model.spaceList.currentSpaceIndex
-                  index:index
-                 pinned:_dropPinned];
+    NSArray<XNTab*>* group = [self xn_dragGroupForTab:tab];
+    if ([group containsObject:_tabDragTargetBeforeTab]) _tabDragTargetBeforeTab = nil;
+    if (_dropPinned && _dragModel == _model) {
+      // Pinned (into a folder or a loose pinned slot); pins unpinned tabs.
+      [_model moveTabs:group toFolder:_dropContainer beforeTab:_tabDragTargetBeforeTab];
+    } else {
+      for (XNTab* t in group) {
+        NSInteger index = [self xn_dropIndexInSpace:_model.store.space excluding:t];
+        // Reloads; the tab's row (reused, or new in another space) waits hidden.
+        [_dragModel moveTab:t
+                    toSpace:_model.spaceList.currentSpaceIndex
+                      index:index
+                     pinned:_dropPinned];
+      }
+    }
     [self xn_flushModelChanges];
     [self layoutSubtreeIfNeeded];
     XNSidebarTabRow* row = [_list visibleRowForTab:tab];
@@ -5005,6 +5686,17 @@ struct XNDropGap {
   [self xn_layoutDragDecorations];
 }
 
+// The tabs a drag of |tab| moves: the multi-tab selection when |tab| is in it
+// (visual order), else |tab| alone.
+- (NSArray<XNTab*>*)xn_dragGroupForTab:(XNTab*)tab {
+  if (!tab) return @[];
+  NSArray<XNTab*>* selection = [self selectedTabs];
+  if (selection.count > 1 && [selection containsObject:tab] && _dragModel == _model) {
+    return selection;
+  }
+  return @[ tab ];
+}
+
 - (void)xn_endLanding {
   if (XNSidebarView* remote = _remote) {
     _remote = nil;
@@ -5018,11 +5710,22 @@ struct XNDropGap {
   _dragging = NO;
   _landing = NO;
   _dragTab = nil;
+  _dragFolder = nil;
+  _dropContainer = nil;
+  _dropInto = NO;
+  _dropBeforeFolder = nil;
   _tabDragTargetBeforeTab = nil;
   _dropFavorite = NO;
   _indShown = NO;
   _edgeSide = 0;
   _glowLA = _glowRA = 0;
+  for (XNSidebarFolderRow* r in [_list visibleFolderRows]) {
+    r.ghost = NO;
+    r.dropHighlighted = NO;
+    r.alphaValue = 1;
+  }
+  _dragFolderGhost.ghost = NO;
+  _dragFolderGhost = nil;
   [_dragFloat removeFromSuperview];
   _dragFloat = nil;
   _dragLift = nil;
@@ -5183,60 +5886,383 @@ struct XNDropGap {
 }
 
 - (NSMenu*)contextMenuForTabAtIndex:(NSInteger)index {
+  NSArray<XNTab*>* tabs = _model.store.space.tabs;
+  if (index < 0 || index >= (NSInteger)tabs.count) return [[NSMenu alloc] initWithTitle:@"Tab"];
+  return [self contextMenuForTab:tabs[index]];
+}
+
+// Adds a block-backed item.
+- (NSMenuItem*)xn_addItem:(NSString*)title to:(NSMenu*)menu block:(void (^)(void))block {
+  NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
+                                                action:@selector(xn_runBlock:)
+                                         keyEquivalent:@""];
+  item.target = self;
+  item.representedObject = [block copy];
+  [menu addItem:item];
+  return item;
+}
+
+- (void)xn_closeTabs:(NSArray<XNTab*>*)tabs {
+  // Highest index first; a tab's index is looked up each time.
+  NSArray<XNTab*>* sorted = [tabs sortedArrayUsingComparator:^NSComparisonResult(XNTab* a, XNTab* b) {
+    NSUInteger ia = [_model.store.space.tabs indexOfObjectIdenticalTo:a];
+    NSUInteger ib = [_model.store.space.tabs indexOfObjectIdenticalTo:b];
+    return ia < ib ? NSOrderedDescending : (ia > ib ? NSOrderedAscending : NSOrderedSame);
+  }];
+  for (XNTab* t in sorted) {
+    NSUInteger i = [_model.store.space.tabs indexOfObjectIdenticalTo:t];
+    if (i != NSNotFound) [_model closeTabAtIndex:(NSInteger)i];
+  }
+  [_selection removeAllObjects];
+  [self xn_flushModelChanges];
+}
+
+// "Add to Folder" entries: every folder under |parent|, depth first, indented.
+- (void)xn_addFolderItemsOf:(XNFolder*)parent to:(NSMenu*)sub targets:(NSArray<XNTab*>*)targets {
+  XNSpace* space = _model.store.space;
+  __weak XNSidebarView* weakSelf = self;
+  for (XNFolder* f in [space childFoldersOf:parent]) {
+    __weak XNFolder* weakFolder = f;
+    NSMenuItem* item = [self xn_addItem:f.name to:sub block:^{
+      XNSidebarView* me = weakSelf;
+      XNFolder* folder = weakFolder;
+      if (me && folder) {
+        [me.model moveTabs:targets toFolder:folder beforeTab:nil];
+        [me xn_flushModelChanges];
+      }
+    }];
+    item.indentationLevel = MIN([space depthOfFolder:f], 4);
+    BOOL all = YES;
+    for (XNTab* t in targets) all &= t.pinned && [space folderWithID:t.folderID] == f;
+    item.state = all ? NSControlStateValueOn : NSControlStateValueOff;
+    [self xn_addFolderItemsOf:f to:sub targets:targets];
+  }
+}
+
+- (NSMenu*)contextMenuForTab:(XNTab*)clicked {
   NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Tab"];
-  __weak id<XNBrowserModelProtocol> model = _model;
-  void (^add)(NSString*, void (^)(void)) = ^(NSString* title, void (^block)(void)) {
-    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
-                                                  action:@selector(xn_runBlock:)
-                                           keyEquivalent:@""];
-    item.target = self;
-    item.representedObject = [block copy];
-    [menu addItem:item];
-  };
-  add(@"New Tab Below", ^{
-    [model addNewTabWithURL:nil];
-    [model moveTabAtIndex:model.store.space.tabs.count - 1
-                  toIndex:MIN(index + 1,
-                              (NSInteger)model.store.space.tabs.count - 1)];
-  });
-  XNTab* tab = _model.store.space.tabs[index];
-  add(tab.pinned ? @"Unpin Tab" : @"Pin Tab", ^{
-    [model togglePinAtIndex:index];
-  });
-  add(@"Duplicate", ^{
-    [model duplicateTabAtIndex:index];
-  });
-  __weak XNTab* weakTab = tab;
   menu.autoenablesItems = NO;
-  if (!_model.privateWindow) {  // Private windows have no favorites.
-    add(@"Add to Favorites", ^{
-      XNTab* t = weakTab;
-      if (t) [model addTabToFavorites:t atIndex:-1];
-    });
-    menu.itemArray.lastObject.enabled = [_model canAddTabToFavorites:tab];
+  __weak id<XNBrowserModelProtocol> model = _model;
+  __weak XNSidebarView* weakSelf = self;
+  XNSpace* space = _model.store.space;
+  NSArray<XNTab*>* selection = [self selectedTabs];
+  NSArray<XNTab*>* targets = selection.count > 1 && [selection containsObject:clicked]
+                                 ? selection
+                                 : @[ clicked ];
+  const NSUInteger n = targets.count;
+  NSString* noun = n > 1 ? [NSString stringWithFormat:@"%lu Tabs", (unsigned long)n] : @"Tab";
+  NSInteger index = (NSInteger)[space.tabs indexOfObjectIdenticalTo:clicked];
+  if (n == 1) {
+    [self xn_addItem:@"New Tab Below" to:menu block:^{
+      [model addNewTabWithURL:nil];
+      [model moveTabAtIndex:model.store.space.tabs.count - 1
+                    toIndex:MIN(index + 1, (NSInteger)model.store.space.tabs.count - 1)];
+    }];
+  }
+  // Pin / Unpin: all pinned -> unpin; else pin (those not yet pinned).
+  BOOL allPinned = YES;
+  for (XNTab* t in targets) allPinned &= t.pinned;
+  NSArray<XNTab*>* pinTargets = targets;
+  [self xn_addItem:allPinned ? (n > 1 ? @"Unpin Tabs" : @"Unpin Tab") : (n > 1 ? @"Pin Tabs" : @"Pin Tab")
+                to:menu
+             block:^{
+    for (XNTab* t in pinTargets) {
+      NSUInteger i = [model.store.space.tabs indexOfObjectIdenticalTo:t];
+      if (i != NSNotFound && t.pinned == allPinned) [model togglePinAtIndex:(NSInteger)i];
+    }
+  }];
+  if (n == 1) {
+    [self xn_addItem:@"Duplicate" to:menu block:^{
+      [model duplicateTabAtIndex:index];
+    }];
+    __weak XNTab* weakTab = clicked;
+    if (!_model.privateWindow) {  // Private windows have no favorites.
+      NSMenuItem* fav = [self xn_addItem:@"Add to Favorites" to:menu block:^{
+        XNTab* t = weakTab;
+        if (t) [model addTabToFavorites:t atIndex:-1];
+      }];
+      fav.enabled = [_model canAddTabToFavorites:clicked];
+    }
   }
   [menu addItem:NSMenuItem.separatorItem];
-  add(@"Move Up", ^{
-    [model moveTabAtIndex:index toIndex:index - 1];
-  });
-  add(@"Move Down", ^{
-    [model moveTabAtIndex:index toIndex:index + 1];
-  });
+  // Folders: an existing one (indented like the tree), or a new one that
+  // takes the tabs.
+  NSMenuItem* addTo = [[NSMenuItem alloc] initWithTitle:@"Add to Folder"
+                                                 action:nil
+                                          keyEquivalent:@""];
+  NSMenu* sub = [[NSMenu alloc] initWithTitle:@"Add to Folder"];
+  sub.autoenablesItems = NO;
+  [self xn_addFolderItemsOf:nil to:sub targets:targets];
+  if (sub.numberOfItems) [sub addItem:NSMenuItem.separatorItem];
+  [self xn_addItem:@"New Folder" to:sub block:^{
+    [weakSelf createFolderWithTabs:targets parent:nil];
+  }];
+  addTo.submenu = sub;
+  [menu addItem:addTo];
+  [self xn_addItem:n > 1 ? [NSString stringWithFormat:@"New Folder with %lu Tabs", (unsigned long)n]
+                         : @"New Folder with Tab"
+                to:menu
+             block:^{
+    [weakSelf createFolderWithTabs:targets parent:nil];
+  }];
+  BOOL anyInFolder = NO;
+  for (XNTab* t in targets) anyInFolder |= t.pinned && [space folderWithID:t.folderID] != nil;
+  if (anyInFolder) {
+    [self xn_addItem:@"Remove from Folder" to:menu block:^{
+      [model moveTabs:targets toFolder:nil beforeTab:nil];
+      [weakSelf xn_flushModelChanges];
+    }];
+  }
+  if (n == 1) {
+    [menu addItem:NSMenuItem.separatorItem];
+    [self xn_addItem:@"Move Up" to:menu block:^{
+      [model moveTabAtIndex:index toIndex:index - 1];
+    }];
+    [self xn_addItem:@"Move Down" to:menu block:^{
+      [model moveTabAtIndex:index toIndex:index + 1];
+    }];
+  }
   [menu addItem:NSMenuItem.separatorItem];
-  add(@"Close Tab", ^{
-    [model closeTabAtIndex:index];
-  });
-  add(@"Close Other Tabs", ^{
-    [model closeOtherTabsExceptIndex:index];
-  });
-  // Below = later in the list: only unpinned tabs go (pinned rows are above
-  // the unpinned ones, favorites are not in the list).
-  __weak XNSidebarView* weakSelf = self;
-  add(@"Close Tabs Below", ^{
-    [weakSelf xn_closeTabsBelowIndex:index];
-  });
-  menu.itemArray.lastObject.enabled = [self xn_hasClosableTabsBelowIndex:index];
+  [self xn_addItem:n > 1 ? [NSString stringWithFormat:@"Close %@", noun] : @"Close Tab"
+                to:menu
+             block:^{
+    if (n > 1) {
+      [weakSelf xn_closeTabs:targets];
+    } else {
+      [model closeTabAtIndex:index];
+    }
+  }];
+  if (n == 1) {
+    [self xn_addItem:@"Close Other Tabs" to:menu block:^{
+      [model closeOtherTabsExceptIndex:index];
+    }];
+    // Below = later in the list: only unpinned tabs go (pinned rows are above
+    // the unpinned ones, favorites are not in the list).
+    NSMenuItem* below = [self xn_addItem:@"Close Tabs Below" to:menu block:^{
+      [weakSelf xn_closeTabsBelowIndex:index];
+    }];
+    below.enabled = [self xn_hasClosableTabsBelowIndex:index];
+  }
   return menu;
+}
+
+#pragma mark Folders
+
+- (NSMenu*)contextMenuForFolder:(XNFolder*)folder {
+  NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Folder"];
+  menu.autoenablesItems = NO;
+  __weak XNSidebarView* weakSelf = self;
+  __weak XNFolder* weakFolder = folder;
+  [self xn_addItem:@"Rename" to:menu block:^{
+    XNFolder* f = weakFolder;
+    if (f) [weakSelf xn_beginRenameFolder:f];
+  }];
+  [self xn_addItem:@"New Subfolder" to:menu block:^{
+    XNFolder* f = weakFolder;
+    if (f) [weakSelf createFolderWithTabs:@[] parent:f];
+  }];
+  [menu addItem:NSMenuItem.separatorItem];
+  [self xn_addItem:@"Delete Folder" to:menu block:^{
+    XNFolder* f = weakFolder;
+    if (f) [weakSelf deleteFolder:f];
+  }];
+  return menu;
+}
+
+// Starts editing |folder|'s name in its row (scrolls it into view).
+- (void)xn_beginRenameFolder:(XNFolder*)folder {
+  if (_renamingFolder && _renamingFolder != folder) {
+    [[_list visibleRowForFolder:_renamingFolder] endRenameCommitting:YES];
+  }
+  [self xn_flushModelChanges];
+  [self layoutSubtreeIfNeeded];
+  NSInteger r = [_list rowForFolder:folder];
+  if (r < 0) return;
+  [_list.table scrollRowToVisible:r];
+  [self layoutSubtreeIfNeeded];
+  NSView* v = [_list.table viewAtColumn:0 row:r makeIfNecessary:YES];
+  if (![v isKindOfClass:XNSidebarFolderRow.class]) return;
+  _renamingFolder = folder;
+  [(XNSidebarFolderRow*)v beginRename];
+}
+
+- (XNFolder*)createFolderWithTabs:(NSArray<XNTab*>*)tabs parent:(XNFolder*)parent {
+  XNSpace* space = _model.store.space;
+  if (space.pinnedCollapsed) {
+    [_model setPinnedCollapsed:NO forSpace:space];
+    [(XNSpaceHeaderView*)_spaceHeader setChevronExpanded:YES];
+  }
+  for (XNFolder* a = parent; a; a = [space parentOfFolder:a]) {
+    if (a.collapsed) [_model setFolder:a collapsed:NO];
+  }
+  XNFolder* folder = [_model createFolderNamed:@"New Folder" parent:parent];
+  if (!folder) return nil;
+  if (tabs.count) [_model moveTabs:tabs toFolder:folder beforeTab:nil];
+  [_selection removeAllObjects];
+  [self xn_flushModelChanges];
+  [self xn_applySelectionToRows];
+  [self xn_beginRenameFolder:folder];
+  return folder;
+}
+
+// Removes the folder, not what is in it: its tabs and subfolders move up
+// into its parent (the pinned list at the top level). Asks first when it
+// holds anything.
+- (void)deleteFolder:(XNFolder*)folder {
+  XNSpace* space = _model.store.space;
+  if (![space.folders containsObject:folder]) return;
+  const NSUInteger tabs = [space allTabsInFolder:folder].count;
+  const NSUInteger subs = [space folderCountInFolder:folder];
+  __weak XNSidebarView* weakSelf = self;
+  void (^doDelete)(void) = ^{
+    XNSidebarView* me = weakSelf;
+    if (!me || ![me.model.store.space.folders containsObject:folder]) return;
+    if (me->_renamingFolder == folder) {
+      [[me->_list visibleRowForFolder:folder] endRenameCommitting:NO];
+    }
+    [me.model deleteFolder:folder];
+    [me xn_flushModelChanges];
+    [me xn_pruneSelection];
+  };
+  if (!tabs && !subs) {
+    doDelete();
+    return;
+  }
+  if (_folderDeleteConfirmation) {
+    if (_folderDeleteConfirmation(folder)) doDelete();
+    return;
+  }
+  XNFolder* parent = [space parentOfFolder:folder];
+  NSAlert* alert = [[NSAlert alloc] init];
+  alert.messageText = [NSString stringWithFormat:@"Delete the folder “%@”?", folder.name];
+  NSMutableArray* parts = [NSMutableArray array];
+  if (tabs) [parts addObject:[NSString stringWithFormat:@"%lu tab%@", (unsigned long)tabs, tabs == 1 ? @"" : @"s"]];
+  if (subs) [parts addObject:[NSString stringWithFormat:@"%lu folder%@", (unsigned long)subs, subs == 1 ? @"" : @"s"]];
+  alert.informativeText = [NSString
+      stringWithFormat:@"Its %@ move up into %@. Nothing is closed.",
+                       [parts componentsJoinedByString:@" and "],
+                       parent ? [NSString stringWithFormat:@"“%@”", parent.name] : @"the pinned tabs"];
+  alert.alertStyle = NSAlertStyleWarning;
+  NSButton* del = [alert addButtonWithTitle:@"Delete Folder"];
+  del.hasDestructiveAction = YES;
+  del.keyEquivalent = @"";
+  NSButton* cancel = [alert addButtonWithTitle:@"Cancel"];
+  cancel.keyEquivalent = @"\r";
+  if (!self.window) return;
+  [alert beginSheetModalForWindow:self.window
+                completionHandler:^(NSModalResponse response) {
+                  if (response == NSAlertFirstButtonReturn) doDelete();
+                }];
+  del.keyEquivalent = @"";
+  cancel.keyEquivalent = @"\r";
+}
+
+#pragma mark Selection
+
+- (NSArray<XNTab*>*)xn_effectiveSelection {
+  if (_selection.count) {
+    NSArray<XNTab*>* visual = [_list orderedTabs];
+    return [_selection sortedArrayUsingComparator:^NSComparisonResult(XNTab* a, XNTab* b) {
+      NSUInteger ia = [visual indexOfObjectIdenticalTo:a], ib = [visual indexOfObjectIdenticalTo:b];
+      return ia < ib ? NSOrderedAscending : (ia > ib ? NSOrderedDescending : NSOrderedSame);
+    }];
+  }
+  XNTab* active = _model.store.selectedFavorite ? nil : _model.store.activeTab;
+  return active && [[_list orderedTabs] containsObject:active] ? @[ active ] : @[];
+}
+
+- (NSArray<XNTab*>*)selectedTabs {
+  return [self xn_effectiveSelection];
+}
+
+- (XNTab*)selectionAnchor {
+  NSArray<XNTab*>* visual = [_list orderedTabs];
+  if (_selAnchor && [visual containsObject:_selAnchor]) return _selAnchor;
+  XNTab* active = _model.store.selectedFavorite ? nil : _model.store.activeTab;
+  return active && [visual containsObject:active] ? active : nil;
+}
+
+- (BOOL)xn_isTabMultiSelected:(XNTab*)tab {
+  return _selection.count > 1 && [_selection containsObject:tab];
+}
+
+- (void)xn_resetSelectionTo:(XNTab*)tab {
+  [_selection removeAllObjects];
+  _selAnchor = tab;
+  [self xn_applySelectionToRows];
+}
+
+- (void)xn_applySelectionToRows {
+  for (XNSidebarTabRow* row in [_list visibleTabRows]) {
+    row.multiSelected = [self xn_isTabMultiSelected:row.tab];
+  }
+}
+
+// Drops tabs that are no longer rows (closed, moved, folder collapsed).
+- (void)xn_pruneSelection {
+  if (!_selection.count) return;
+  NSArray<XNTab*>* visual = [_list orderedTabs];
+  NSMutableArray* keep = [NSMutableArray array];
+  for (XNTab* t in _selection) {
+    if ([visual containsObject:t]) [keep addObject:t];
+  }
+  if (keep.count != _selection.count) [_selection setArray:keep];
+  if (_selection.count < 2) [_selection removeAllObjects];
+  [self xn_applySelectionToRows];
+}
+
+- (void)clearTabSelection {
+  [_selection removeAllObjects];
+  [self xn_applySelectionToRows];
+}
+
+- (void)clickTab:(XNTab*)tab modifiers:(NSEventModifierFlags)flags {
+  const BOOL cmd = (flags & NSEventModifierFlagCommand) != 0;
+  const BOOL shift = (flags & NSEventModifierFlagShift) != 0;
+  NSArray<XNTab*>* visual = [_list orderedTabs];
+  const NSUInteger ti = [visual indexOfObjectIdenticalTo:tab];
+  if (ti == NSNotFound) return;
+  if (!_selection) _selection = [NSMutableArray array];
+  if (!cmd && !shift) {
+    [self xn_resetSelectionTo:tab];
+    NSUInteger idx = [_model.store.space.tabs indexOfObjectIdenticalTo:tab];
+    if (idx != NSNotFound) [_model selectTabAtIndex:(NSInteger)idx];
+    return;
+  }
+  NSMutableArray<XNTab*>* base = [[self xn_effectiveSelection] mutableCopy];
+  XNTab* anchor = [self selectionAnchor] ?: tab;
+  if (shift) {
+    const NSUInteger ai = [visual indexOfObjectIdenticalTo:anchor];
+    const NSUInteger lo = MIN(ai, ti), hi = MAX(ai, ti);
+    NSMutableArray<XNTab*>* range = [NSMutableArray array];
+    for (NSUInteger i = lo; i <= hi; ++i) [range addObject:visual[i]];
+    if (cmd) {
+      for (XNTab* t in range) {
+        if (![base containsObject:t]) [base addObject:t];
+      }
+    } else {
+      base = range;
+    }
+    _selAnchor = anchor;
+  } else {
+    if ([base containsObject:tab]) {
+      [base removeObjectIdenticalTo:tab];
+    } else {
+      [base addObject:tab];
+    }
+    _selAnchor = tab;
+  }
+  [_selection setArray:base];
+  [self xn_applySelectionToRows];
+}
+
+- (BOOL)closeSelectedTabs {
+  if (_selection.count < 2) return NO;
+  NSArray<XNTab*>* tabs = [self xn_effectiveSelection];
+  if (tabs.count < 2) return NO;
+  [self xn_closeTabs:tabs];
+  [self xn_applySelectionToRows];
+  return YES;
 }
 
 - (BOOL)spaceSwitcherCollapsed {
@@ -5284,52 +6310,56 @@ struct XNDropGap {
   }
 }
 
+// Right-click on the space header or on empty sidebar background (rows with
+// their own menus keep them). The space list, Move Left / Right and New Space
+// are not here: the footer's space strip switches, drags to reorder and has
+// the "+" button, and Settings > Appearance lists, reorders and adds Spaces.
 - (NSMenu*)spaceMenu {
   if (_model.privateWindow) {
-    return nil;  // No other spaces, no new space.
+    return nil;
   }
-  NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Spaces"];
-  NSArray<XNSpace*>* spaces = _model.spaceList.spaces;
-  for (NSUInteger i = 0; i < spaces.count; ++i) {
-    NSMenuItem* item = [[NSMenuItem alloc]
-        initWithTitle:spaces[i].name
-               action:@selector(spaceMenuItemChosen:)
-                            keyEquivalent:@""];
-    XNSetMenuItemIcon(item, spaces[i].emoji, spaces[i].name);
-    item.target = self;
-    item.tag = i;
-    item.state = (NSInteger)i == _model.spaceList.currentSpaceIndex
-                     ? NSControlStateValueOn
-                     : NSControlStateValueOff;
-    [menu addItem:item];
-  }
+  NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Space"];
+  menu.autoenablesItems = NO;
+  NSMenuItem* edit = [[NSMenuItem alloc] initWithTitle:@"Edit Space…"
+                                                action:@selector(customizeSpace:)
+                                         keyEquivalent:@""];
+  edit.target = self;
+  [menu addItem:edit];
   [menu addItem:NSMenuItem.separatorItem];
-  NSMenuItem* moveLeft = [[NSMenuItem alloc] initWithTitle:@"Move Space Left"
-                                                    action:@selector(moveSpaceLeft:)
-                                             keyEquivalent:@""];
-  moveLeft.target = self;
-  moveLeft.enabled = [_model canMoveSpace:_model.store.space by:-1];
-  [menu addItem:moveLeft];
-  NSMenuItem* moveRight = [[NSMenuItem alloc] initWithTitle:@"Move Space Right"
-                                                     action:@selector(moveSpaceRight:)
-                                              keyEquivalent:@""];
-  moveRight.target = self;
-  moveRight.enabled = [_model canMoveSpace:_model.store.space by:1];
-  [menu addItem:moveRight];
+  NSMenuItem* folder = [[NSMenuItem alloc] initWithTitle:@"New Folder"
+                                                  action:@selector(newFolder:)
+                                           keyEquivalent:@""];
+  folder.target = self;
+  [menu addItem:folder];
   [menu addItem:NSMenuItem.separatorItem];
-  NSMenuItem* add = [[NSMenuItem alloc] initWithTitle:@"New Space…"
-                                               action:@selector(newSpace:)
-                                        keyEquivalent:@""];
-  add.target = self;
-  [menu addItem:add];
-  NSMenuItem* del = [[NSMenuItem alloc] initWithTitle:@"Delete Space…"
+  NSMenuItem* manage = [[NSMenuItem alloc] initWithTitle:@"Manage Spaces…"
+                                                  action:@selector(manageSpaces:)
+                                           keyEquivalent:@""];
+  manage.target = self;
+  [menu addItem:manage];
+  [menu addItem:NSMenuItem.separatorItem];
+  NSMenuItem* del = [[NSMenuItem alloc] initWithTitle:@"Delete Space"
                                                action:@selector(deleteSpace:)
                                         keyEquivalent:@""];
   del.target = self;
   del.enabled = [_model canDeleteSpace:_model.store.space];
   [menu addItem:del];
-  menu.autoenablesItems = NO;
   return menu;
+}
+
+// Empty sidebar background: the space menu.
+- (NSMenu*)menuForEvent:(NSEvent*)event {
+  return [self spaceMenu];
+}
+
+- (void)newFolder:(id)sender {
+  [self createFolderWithTabs:@[] parent:nil];
+}
+
+- (void)manageSpaces:(id)sender {
+  if (_onManageSpaces) {
+    _onManageSpaces();
+  }
 }
 
 - (BOOL)xn_hasClosableTabsBelowIndex:(NSInteger)index {
@@ -5399,7 +6429,20 @@ struct XNDropGap {
 }
 
 - (XNTab*)keyboardFocusedTab {
-  return _kbActive ? _kbFocus : nil;
+  return _kbActive && [_kbFocus isKindOfClass:XNTab.class] ? _kbFocus : nil;
+}
+
+- (XNFolder*)keyboardFocusedFolder {
+  return _kbActive && [_kbFocus isKindOfClass:XNFolder.class] ? _kbFocus : nil;
+}
+
+- (void)focusKeyboardOnFolder:(XNFolder*)folder {
+  [self focusKeyboard];
+  [self xn_moveKeyFocusTo:folder];
+}
+
+- (BOOL)showsKeyboardFocusRingForFolder:(XNFolder*)folder {
+  return [_list visibleRowForFolder:folder].keyFocused;
 }
 
 - (BOOL)showsKeyboardFocusRingForTab:(XNTab*)tab {
@@ -5409,18 +6452,21 @@ struct XNDropGap {
   return [_list visibleRowForTab:tab].keyFocused;
 }
 
-// Focusable tabs in order: favorites, then the visible rows (pinned, then
-// unpinned; a collapsed pinned section is not in the list).
-- (NSArray<XNTab*>*)xn_keyboardTabs {
+// Focusable items in order: favorites, then the visible rows (folders and
+// pinned tabs, then unpinned; a collapsed pinned section is not in the list).
+// XNTab or XNFolder.
+- (NSArray*)xn_keyboardTabs {
   NSMutableArray* tabs = [NSMutableArray arrayWithArray:_model.store.favorites];
   for (NSInteger row = 0; row < _list.table.numberOfRows; ++row) {
-    if (XNTab* tab = [_list tabAtRow:row]) [tabs addObject:tab];
+    if (id item = [_list itemAtRow:row]) [tabs addObject:item];
   }
   return tabs;
 }
 
-// 0 favorites, 1 pinned, 2 tabs.
-- (NSInteger)xn_sectionOfTab:(XNTab*)tab {
+// 0 favorites, 1 pinned (folders too), 2 tabs.
+- (NSInteger)xn_sectionOfTab:(id)item {
+  if ([item isKindOfClass:XNFolder.class]) return 1;
+  XNTab* tab = item;
   return tab.isFavorite ? 0 : (tab.pinned ? 1 : 2);
 }
 
@@ -5442,7 +6488,7 @@ struct XNDropGap {
   _kbActive = focused;
   if (focused) {
     XNTab* start = _model.store.selectedFavorite ?: _model.store.activeTab;
-    NSArray<XNTab*>* tabs = [self xn_keyboardTabs];
+    NSArray* tabs = [self xn_keyboardTabs];
     _kbFocus = [tabs containsObject:start] ? start : tabs.firstObject;
   }
   [self xn_syncKeyFocus];
@@ -5456,7 +6502,7 @@ struct XNDropGap {
 // the focus when its tab went away.
 - (void)xn_syncKeyFocus {
   if (_kbActive) {
-    NSArray<XNTab*>* tabs = [self xn_keyboardTabs];
+    NSArray* tabs = [self xn_keyboardTabs];
     if (![tabs containsObject:_kbFocus]) {
       XNTab* active = _model.store.selectedFavorite ?: _model.store.activeTab;
       _kbFocus = [tabs containsObject:active] ? active : tabs.firstObject;
@@ -5468,14 +6514,23 @@ struct XNDropGap {
   for (XNSidebarTabRow* row in [_list visibleTabRows]) {
     [self xn_applyKeyFocusToRow:row];
   }
+  for (XNSidebarFolderRow* row in [_list visibleFolderRows]) {
+    [self xn_applyKeyFocusToFolderRow:row];
+  }
 }
 
-- (void)xn_moveKeyFocusTo:(XNTab*)tab {
-  if (!tab) {
+- (void)xn_moveKeyFocusTo:(id)item {
+  if (!item) {
     return;
   }
-  _kbFocus = tab;
-  NSInteger row = tab.isFavorite ? -1 : [_list rowForTab:tab];
+  _kbFocus = item;
+  NSInteger row = 0;
+  if ([item isKindOfClass:XNFolder.class]) {
+    row = [_list rowForFolder:item];
+  } else {
+    XNTab* tab = item;
+    row = tab.isFavorite ? -1 : [_list rowForTab:tab];
+  }
   if (row >= 0) {
     [_list.table scrollRowToVisible:row];
   }
@@ -5483,6 +6538,10 @@ struct XNDropGap {
 }
 
 - (void)xn_activateKeyFocus {
+  if ([_kbFocus isKindOfClass:XNFolder.class]) {
+    [self xn_toggleFolder:_kbFocus];
+    return;
+  }
   XNTab* tab = _kbFocus;
   if (!tab) {
     return;
@@ -5498,7 +6557,7 @@ struct XNDropGap {
 }
 
 - (BOOL)closeKeyboardFocusedTab {
-  XNTab* tab = _kbActive ? _kbFocus : nil;
+  XNTab* tab = _kbActive && [_kbFocus isKindOfClass:XNTab.class] ? _kbFocus : nil;
   if (!tab || tab.isFavorite) {
     return NO;
   }
@@ -5507,9 +6566,9 @@ struct XNDropGap {
     return NO;
   }
   // The ring moves to the next row (else the previous one) first.
-  NSArray<XNTab*>* tabs = [self xn_keyboardTabs];
+  NSArray* tabs = [self xn_keyboardTabs];
   NSUInteger at = [tabs indexOfObjectIdenticalTo:tab];
-  XNTab* next = at + 1 < tabs.count ? tabs[at + 1] : (at > 0 ? tabs[at - 1] : nil);
+  id next = at + 1 < tabs.count ? tabs[at + 1] : (at > 0 ? tabs[at - 1] : nil);
   [_model closeTabAtIndex:(NSInteger)index];
   if (self.flushModelChanges) {
     self.flushModelChanges();
@@ -5527,9 +6586,37 @@ struct XNDropGap {
                                     (NSEventModifierFlagCommand | NSEventModifierFlagControl |
                                      NSEventModifierFlagOption | NSEventModifierFlagShift);
   const BOOL shift = mods == NSEventModifierFlagShift;
-  NSArray<XNTab*>* tabs = [self xn_keyboardTabs];
+  NSArray* tabs = [self xn_keyboardTabs];
   NSUInteger at = _kbFocus ? [tabs indexOfObjectIdenticalTo:_kbFocus] : NSNotFound;
   switch (event.keyCode) {
+    case 124:    // Right: open the focused folder.
+    case 123: {  // Left: close it (else jump to the folder that holds the row).
+      if (mods) return NO;
+      XNSpace* space = _model.store.space;
+      if ([_kbFocus isKindOfClass:XNFolder.class]) {
+        XNFolder* f = _kbFocus;
+        if (event.keyCode == 124 && f.collapsed) {
+          [self xn_toggleFolder:f];
+          return YES;
+        }
+        if (event.keyCode == 123 && !f.collapsed) {
+          [self xn_toggleFolder:f];
+          return YES;
+        }
+        if (event.keyCode == 123) {
+          if (XNFolder* up = [space parentOfFolder:f]) [self xn_moveKeyFocusTo:up];
+        }
+        return YES;
+      }
+      if (event.keyCode == 123 && [_kbFocus isKindOfClass:XNTab.class]) {
+        XNTab* t = _kbFocus;
+        if (XNFolder* up = t.pinned ? [space folderWithID:t.folderID] : nil) {
+          [self xn_moveKeyFocusTo:up];
+          return YES;
+        }
+      }
+      return NO;
+    }
     case 126:  // Up.
     case 125: {  // Down.
       if (mods) return NO;
@@ -5548,10 +6635,18 @@ struct XNDropGap {
     case 51:
     case 117:  // Delete / forward delete.
       if (mods) return NO;
-      [self closeKeyboardFocusedTab];
+      if ([_kbFocus isKindOfClass:XNFolder.class]) {
+        [self deleteFolder:_kbFocus];
+      } else if (![self closeSelectedTabs]) {
+        [self closeKeyboardFocusedTab];
+      }
       return YES;
-    case 53:  // Esc: give the focus back.
+    case 53:  // Esc: clear a multi-tab selection, else give the focus back.
       if (mods) return NO;
+      if (_selection.count) {
+        [self clearTabSelection];
+        return YES;
+      }
       [self.window makeFirstResponder:nil];
       return YES;
     case 48: {  // Tab / Shift-Tab: next / previous section.
@@ -5559,7 +6654,7 @@ struct XNDropGap {
       NSInteger section = at == NSNotFound ? -1 : [self xn_sectionOfTab:tabs[at]];
       NSInteger step = shift ? -1 : 1;
       for (NSInteger s = section + step; s >= 0 && s <= 2; s += step) {
-        for (XNTab* t in tabs) {
+        for (id t in tabs) {
           if ([self xn_sectionOfTab:t] == s) {
             // Backwards: the section's first row, like forwards.
             [self xn_moveKeyFocusTo:t];
