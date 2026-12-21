@@ -31,6 +31,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 @implementation XNGeneralPane {
   NSSwitch* _sidebarSwitch;
   NSSwitch* _peekSwitch;
+  NSSwitch* _invertMouseSwitch;
   NSTextField* _defaultLabel;
   NSButton* _makeDefault;
   // Bumped when the view is rebuilt: a late default-browser answer for an old
@@ -44,6 +45,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 
 - (NSSwitch*)sidebarSwitch { return _sidebarSwitch; }
 - (NSSwitch*)peekSwitch { return _peekSwitch; }
+- (NSSwitch*)invertMouseSwitch { return _invertMouseSwitch; }
 - (NSTextField*)defaultBrowserLabel { return _defaultLabel; }
 - (NSButton*)makeDefaultButton { return _makeDefault; }
 
@@ -83,6 +85,7 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   NSMutableArray* wide = [NSMutableArray array];
   _sidebarSwitch = nil;
   _peekSwitch = nil;
+  _invertMouseSwitch = nil;
   _defaultLabel = nil;
   _makeDefault = nil;
   ++_viewGeneration;
@@ -110,7 +113,12 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   _peekSwitch = XNCreateToggle(XNShellState.defaultPeekEnabled, self, @selector(peekChanged:));
   _peekSwitch.accessibilityLabel = @"Peek at the sidebar on hover";
   NSView* peekRow = FormRow(@"Peek at the hidden sidebar when the pointer hits the left edge", _peekSwitch);
-  NSView* shellCard = GroupCard(@[ sidebarRow, peekRow ]);
+  _invertMouseSwitch =
+      XNCreateToggle(XNShellState.invertMouseSpaceSwitch, self, @selector(invertMouseChanged:));
+  _invertMouseSwitch.accessibilityLabel = @"Invert mouse Space switching";
+  NSView* invertRow =
+      FormRow(@"Invert Space switching with a mouse (tilt wheel or Shift+scroll)", _invertMouseSwitch);
+  NSView* shellCard = GroupCard(@[ sidebarRow, peekRow, invertRow ]);
   [views addObject:shellCard];
   [wide addObject:shellCard];
   [views addObject:Note(@"These settings apply to every profile and Space. Archive time, search "
@@ -125,6 +133,10 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 
 - (void)peekChanged:(NSSwitch*)sender {
   XNShellState.defaultPeekEnabled = sender.state == NSControlStateValueOn;
+}
+
+- (void)invertMouseChanged:(NSSwitch*)sender {
+  XNShellState.invertMouseSpaceSwitch = sender.state == NSControlStateValueOn;
 }
 
 @end

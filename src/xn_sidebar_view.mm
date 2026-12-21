@@ -13,6 +13,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_icon.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
@@ -4268,7 +4269,11 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
     return YES;  // Same burst (or busy): swallow.
   }
   _mouseLockUntil = now + kMouseDebounce;
-  NSInteger target = _model.spaceList.currentSpaceIndex + (dx > 0 ? -1 : 1);
+  BOOL forward = dx < 0;
+  if (XNShellState.invertMouseSpaceSwitch) {
+    forward = !forward;  // Settings > General.
+  }
+  NSInteger target = _model.spaceList.currentSpaceIndex + (forward ? 1 : -1);
   if (target >= 0 && target < (NSInteger)_model.spaceList.spaces.count) {
     [self animateToSpaceAtIndex:target];
   }

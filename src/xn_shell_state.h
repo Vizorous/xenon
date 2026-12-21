@@ -40,6 +40,10 @@ extern NSNotificationName const XNShellStateDidChangeNotification;
 // open window.
 @property(class, nonatomic) BOOL defaultSidebarVisible;
 @property(class, nonatomic) BOOL defaultPeekEnabled;
+// A horizontal mouse scroll (tilt wheel, Shift+wheel) over the sidebar
+// switches Spaces the other way. Read on every scroll; trackpad swipes keep
+// following the fingers.
+@property(class, nonatomic) BOOL invertMouseSpaceSwitch;
 
 // Docked. Fullscreen never docks, whatever this says.
 @property(nonatomic, readonly) BOOL sidebarVisible;

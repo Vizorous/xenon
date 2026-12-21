@@ -4822,6 +4822,18 @@ void TestSpaceSwipe(void) {
   Check(model.spaceList.currentSpaceIndex == 0 && sb.spaceSwipeOffset == 0,
         @"mouse scroll at the first space does nothing");
   Spin(0.3);
+  // Settings > General "Invert Space switching with a mouse": the same
+  // scroll that did nothing at the first space now moves forward.
+  XNShellState.invertMouseSpaceSwitch = YES;
+  [w sendEvent:MouseScroll(w, p, 3, 0, 500)];
+  Spin(0.8);
+  Check(model.spaceList.currentSpaceIndex == 1, @"inverted mouse scroll switches the other way");
+  Spin(0.3);
+  [w sendEvent:MouseScroll(w, p, -3, 0, 600)];
+  Spin(0.8);
+  Check(model.spaceList.currentSpaceIndex == 0, @"inverted mouse scroll switches back");
+  XNShellState.invertMouseSpaceSwitch = NO;
+  Spin(0.3);
 
   // 8. Emoji click animates, then switches.
   NSMutableArray<NSView*>* items = [NSMutableArray array];

@@ -23,6 +23,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface XNGeneralPane : XNSettingsPaneBase
 @property(nonatomic, readonly, nullable) NSSwitch* sidebarSwitch;
 @property(nonatomic, readonly, nullable) NSSwitch* peekSwitch;
+@property(nonatomic, readonly, nullable) NSSwitch* invertMouseSwitch;
 // "Xenon is your default browser" / "...is not..." (the check may still be
 // running: "Checking...").
 @property(nonatomic, readonly, nullable) NSTextField* defaultBrowserLabel;
