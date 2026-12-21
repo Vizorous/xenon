@@ -108,8 +108,9 @@ ___xenon_prepare() {
     # file unmerge rebuilds series from, so it gets the lines too.
     ln -sfn ../../patches/xenon "$_xenon_helium/patches/xenon"
     local series line
-    for series in "$_xenon_helium/patches/series" "$_xenon_helium/patches/series.orig"; do
+    for series in "$_xenon_helium/patches/series" "$_xenon_helium/patches/series.orig" "$_xenon_helium/patches/series.merged"; do
         [ -f "$series" ] || continue
+        [ -z "$(tail -c1 "$series")" ] || echo >> "$series"   # end with a newline
         while IFS= read -r line; do
             [ -n "$line" ] || continue
             grep -qxF "$line" "$series" || echo "$line" >> "$series"
@@ -204,14 +205,14 @@ he() {
         link) ___helium_link_xenon ;;
         prepare) ___xenon_prepare ;;
         unprepare) ___xenon_unprepare ;;
-        pull) shift; (___helium_pull "$@") ;;
+        pull|update-helium) shift; (___helium_pull "$@") ;;
         "")
             (__helium_menu)
             echo "\nxenon:" >&2
             echo "\tlink - links src/ into the Chromium tree" >&2
             echo "\tprepare - puts Xenon's patches, icons and rebrand on helium/" >&2
             echo "\tunprepare - takes them off again" >&2
-            echo "\tpull [rev] - updates Helium (default origin/main) and re-applies Xenon" >&2
+            echo "\tpull | update-helium [rev] - updates Helium (default origin/main) and re-applies Xenon" >&2
             ;;
         *) (__helium_menu "$@") ;;
     esac

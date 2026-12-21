@@ -2,3 +2,5 @@ xenon/xenon-chromium-hooks.patch
 xenon/xenon-bluetooth-deadlock.patch
 xenon/xenon-branding.patch
 xenon/xenon-rename.patch
+xenon/xenon-rebrand-core.patch
+xenon/xenon-scheme.patch
