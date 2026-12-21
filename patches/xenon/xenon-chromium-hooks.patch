@@ -1272,16 +1272,3 @@
    }
  
    // <if expr="not is_chromeos">
---- a/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
-+++ b/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
-@@ -68,7 +68,9 @@
- // The largest fraction of the screen that Document Picture-in-Picture windows
- // can take up by request of the website. The user can still manually resize to
- // `kMaxWindowSizeRatio`.
--constexpr double kMaxSiteRequestedWindowSizeRatio = 0.25;
-+// Xenon: 6% of the screen instead of Chromium's 25%, so a site-sized window
-+// (Meet's call overlay) opens small, like a video PiP; aspect ratio is kept.
-+constexpr double kMaxSiteRequestedWindowSizeRatio = 0.06;
- 
- // Returns true if a document picture-in-picture window should be focused upon
- // opening it.
