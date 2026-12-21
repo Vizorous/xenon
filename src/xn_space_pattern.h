@@ -50,14 +50,14 @@ extern NSString* const XNPatternStars;
 // Colour / hex helpers (sRGB "#RRGGBB").
 NSString* XNHexStringForColor(NSColor* color);
 NSColor* _Nullable XNColorFromHexString(NSString* hex);
-// The default Space colour: a light periwinkle blue, OKLCH L 0.75, chroma
-// 0.1076, hue 263.1 degrees (inside sRGB, about #8AADF2). New Spaces and the
-// first Space of a fresh profile store it. In dark appearance the background
-// shows its dark counterpart instead (the logo tile blue #213A69, OKLCH 0.3545 /
-// 0.0876 / 261.84): a stored point equal to the default is remapped when rendering, so
-// switching appearance updates the background live.
+// The default Space colour: the logo tile blue #213A69, OKLCH L 0.3545, chroma
+// 0.0876, hue 261.84 degrees. New Spaces and the first Space of a fresh
+// profile store it; the picker shows it as is. Backgrounds adapt it to the
+// appearance (dark: as picked; light: lightened, see kMixLight).
 NSColor* XNDefaultSpaceColor(void);
-NSColor* XNDefaultSpaceColorForDark(BOOL dark);  // |dark| NO: the same as above.
+// Spaces saved with the old default (periwinkle #8AADF2) load as the new
+// default; any other hex is returned unchanged.
+NSString* XNMigratedSpaceHex(NSString* hex);
 
 // Fills its bounds with the space background and keeps it in sync with the
 // appearance. Wide-open: put it behind the chrome.

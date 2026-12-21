@@ -799,7 +799,7 @@ XNStoredSpace* SpaceFromDict(const base::DictValue& d) {
     for (const base::Value& pv : *points) {
       NSString* hex = NS(pv.GetIfString());
       if (hex.length && hexes.count < 3) {
-        [hexes addObject:hex];
+        [hexes addObject:XNMigratedSpaceHex(hex)];
       }
     }
   } else if (int legacy = d.FindInt("color").value_or(0); legacy > 0) {

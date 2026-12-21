@@ -348,7 +348,7 @@ void XNApplyStoredSpaceLook(XNStoredSpace* stored, XNSpace* space) {
   space.emoji = stored.emoji;
   NSMutableArray* points = [NSMutableArray array];
   for (NSString* hex in stored.backgroundHexes) {
-    if (NSColor* c = XNColorFromHexString(hex)) {
+    if (NSColor* c = XNColorFromHexString(XNMigratedSpaceHex(hex))) {
       [points addObject:c];
     }
   }

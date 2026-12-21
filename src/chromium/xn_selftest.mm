@@ -3672,7 +3672,7 @@ void RunPersist1() {
             [XNHexStringForColor(model.store.space.backgroundPoints[0])
                 isEqualToString:XNHexStringForColor(XNDefaultSpaceColor())] &&
             home.backgroundPoints.count == 1,
-        @"new Spaces and the fresh profile's first Space start with the default periwinkle colour");
+        @"new Spaces and the fresh profile's first Space start with the default colour (#213A69)");
   SessionStartupPref::SetStartupPref(e.b->GetProfile(),
                                      SessionStartupPref(SessionStartupPref::LAST));
   [model setBackgroundPoints:@[ XNColorFromHexString(@"#E85D75"),

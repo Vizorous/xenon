@@ -1226,11 +1226,10 @@ OKLCH OKLCHFromColor(NSColor* color) {
       [weakSelf setActiveLightness:v];
     };
     [self addSubview:_slider];
-    // The default colour (a new Space's first pick): a light periwinkle blue,
-    // the hue and chroma of sRGB (76, 108, 172) (OKLCH hue 263.1 degrees,
-    // chroma 0.1076) at L 0.75 (inside sRGB, about sRGB 138, 173, 242),
-    // Monochromatic; so the shared Lightness slider starts at 0.75 too.
-    self.points = @[ XNDefaultSpaceColorForDark(XNIsDarkAppearance(NSApp.effectiveAppearance)) ];
+    // The default colour (a new Space's first pick): the logo tile blue
+    // #213A69 (OKLCH 0.3545 / 0.0876 / 261.84), Monochromatic; the shared
+    // Lightness slider starts at its L.
+    self.points = @[ XNDefaultSpaceColor() ];
   }
   return self;
 }

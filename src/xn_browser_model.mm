@@ -164,7 +164,7 @@ void XNApplySpaceLookDictionary(XNSpace* space, NSDictionary<NSString*, id>* d) 
   id list = d[@"bg_points"];
   if ([list isKindOfClass:NSArray.class]) {
     for (id hex in list) {
-      NSColor* c = [hex isKindOfClass:NSString.class] ? XNColorFromHexString(hex) : nil;
+      NSColor* c = [hex isKindOfClass:NSString.class] ? XNColorFromHexString(XNMigratedSpaceHex(hex)) : nil;
       if (c) {
         [points addObject:c];
       }

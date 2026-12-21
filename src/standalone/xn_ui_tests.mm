@@ -6564,7 +6564,7 @@ void TestToolbarSettingsAndMenu(void) {
   NSArray* expected = @[
     @"New Tab", @"New Window", @"New Incognito Window", @"-", @"History",
     @"Downloads", @"Bookmarks", @"-", @"Zoom", @"-", @"Print…", @"Find…",
-    @"Save Page As…", @"More Tools", @"-", @"New Space…", @"Recently Archived",
+    @"Save Page As…", @"Share", @"More Tools", @"-", @"New Space…", @"Recently Archived",
     @"Hide Sidebar", @"-", @"Help", @"-", @"Quit"
   ];
   Check([titles isEqualToArray:expected],
@@ -7814,6 +7814,61 @@ static BOOL BackdropBehindGlass(XNBrowserWindowController* c, BOOL hasBackground
          NSContainsRect(sh, sb) && other.hidden && ![c.sidebar isDescendantOf:shown];
 }
 
+// Hue (radians, any wrap) vs |degrees|: the shortest angular distance in degrees.
+static CGFloat HueDiff(CGFloat radians, CGFloat degrees) {
+  CGFloat d = fmod(radians * 180 / M_PI - degrees, 360);
+  if (d > 180) d -= 360;
+  if (d < -180) d += 360;
+  return fabs(d);
+}
+
+// The default Space colour is #213A69 in both appearances: the picker shows it
+// as is and saves it unchanged.
+void TestCustomizeDefaultColorDark(void) {
+  Note(@"scenario: customize picker on the default Space colour, light and dark");
+  NSAppearance* saved = NSApp.appearance;
+  for (BOOL dark : {YES, NO}) {
+    NSApp.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    XNMockEngine* model = [XNMockEngine sampleEngine];
+    XNBrowserWindowController* c = MakeBrowser(model);
+    Layout(c.window);
+    [model setBackgroundPoints:@[ XNDefaultSpaceColor() ]
+                     patternID:@"none"
+                patternOpacity:0.75
+                      forSpace:model.store.space];
+    Spin(0.3);
+    [(NSButton*)c.sidebar.customizeButton performClick:nil];
+    Spin(0.3);
+    XNCustomizeSpacePanel* panel = c.customizePanel;
+    NSString* mode = dark ? @"dark" : @"light";
+    Check(panel != nil && panel.disc.points.count == 1, [mode stringByAppendingString:@": picker opens on the default Space"]);
+    if (panel && panel.disc.points.count == 1) {
+      Check([XNHexStringForColor(panel.disc.points[0]) isEqualToString:@"#213A69"],
+            [NSString stringWithFormat:@"%@: the picker on the default Space shows #213A69 (%@)", mode,
+                                       XNHexStringForColor(panel.disc.points[0])]);
+      NSArray<NSColor*>* out = panel.points;
+      Check(out.count == 1 &&
+                [XNHexStringForColor(out[0]) isEqualToString:@"#213A69"],
+            [NSString stringWithFormat:@"%@: untouched, the picker saves #213A69 (%@)", mode,
+                                       out.count ? XNHexStringForColor(out[0]) : @"none"]);
+    }
+    SnapshotViewCrop(c.window, [NSString stringWithFormat:@"default-space-%@", dark ? @"dark" : @"light"],
+                     c.window.contentView);
+    Dispose(c);
+  }
+  NSApp.appearance = saved;
+  // Spaces saved with the old periwinkle default load as the new default.
+  {
+    XNMockEngine* model = [XNMockEngine sampleEngine];
+    XNSpace* space = model.store.space;
+    XNApplySpaceLookDictionary(space, @{@"bg_points" : @[ @"#8AADF2", @"#E85D75" ]});
+    Check(space.backgroundPoints.count == 2 &&
+              [XNHexStringForColor(space.backgroundPoints[0]) isEqualToString:@"#213A69"] &&
+              [XNHexStringForColor(space.backgroundPoints[1]) isEqualToString:@"#E85D75"],
+          @"migration: a saved old periwinkle default loads as #213A69, other colours stay");
+  }
+}
+
 void TestCustomizeSpaceColor(void) {
   Note(@"scenario: customize space + space background");
   XNMockEngine* model = [XNMockEngine sampleEngine];
@@ -7842,27 +7897,16 @@ void TestCustomizeSpaceColor(void) {
               [panel.patternButtons[3].accessibilityLabel hasPrefix:@"Pattern: "],
           @"popover has name, disc, 14 patterns, Shuffle, slider, with VoiceOver labels");
     {
-      // The shared default: light periwinkle (0.75 / 0.1076 / 263.1) and the dark
-      // logo-tile blue #213A69 (0.3545 / 0.0876 / 261.84); the picker starts on the variant of the current appearance.
-      CGFloat sl, sc, sh, dl2, dc2, dh2;
-      [XNColorDiscView getOKLCHForColor:XNDefaultSpaceColorForDark(NO) lightness:&sl chroma:&sc hue:&sh];
-      [XNColorDiscView getOKLCHForColor:XNDefaultSpaceColorForDark(YES) lightness:&dl2 chroma:&dc2 hue:&dh2];
-      Check(fabs(sl - 0.75) < 0.005 && fabs(sc - 0.1076) < 0.005 && fabs(sh * 180 / M_PI - 263.1) < 1 &&
-                fabs(dl2 - 0.3545) < 0.005 && fabs(dc2 - 0.0876) < 0.005 &&
-                fabs(dh2 * 180 / M_PI - 261.84) < 1 &&
-                [XNHexStringForColor(XNDefaultSpaceColor())
-                    isEqualToString:XNHexStringForColor(XNDefaultSpaceColorForDark(NO))],
-            @"default Space colour: light OKLCH 0.75 / 0.108 / 263, dark counterpart is #213A69 (0.3545 / 0.0876 / 261.84)");
-      {
-        NSColor* dk = [XNDefaultSpaceColorForDark(YES) colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-        Check(lround(dk.redComponent * 255) == 33 && lround(dk.greenComponent * 255) == 58 &&
-                  lround(dk.blueComponent * 255) == 105,
-              @"dark default is exactly sRGB (33, 58, 105)");
-      }
-      BOOL darkNow = XNIsDarkAppearance(NSApp.effectiveAppearance);
-      Check(SameColor(panel.disc.points[0], XNDefaultSpaceColorForDark(darkNow), panel),
-            @"the picker starts on the default colour of the current appearance");
-      // The background remaps the stored default to its dark variant live.
+      // The shared default: the logo tile blue #213A69 (OKLCH 0.3545 / 0.0876 /
+      // 261.84), in both appearances, as stored and as picked.
+      CGFloat dl2, dc2, dh2;
+      [XNColorDiscView getOKLCHForColor:XNDefaultSpaceColor() lightness:&dl2 chroma:&dc2 hue:&dh2];
+      Check(fabs(dl2 - 0.3545) < 0.005 && fabs(dc2 - 0.0876) < 0.005 && HueDiff(dh2, 261.84) < 1 &&
+                [XNHexStringForColor(XNDefaultSpaceColor()) isEqualToString:@"#213A69"],
+            @"default Space colour: #213A69, OKLCH 0.3545 / 0.0876 / 261.84");
+      Check(SameColor(panel.disc.points[0], XNDefaultSpaceColor(), panel),
+            @"the picker starts on the default colour");
+      // Backgrounds adapt it: dark as picked, light lightened 30% toward white in OKLab.
       XNSpaceBackgroundView* probe = [[XNSpaceBackgroundView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
       [probe setPoints:@[ XNDefaultSpaceColor() ] patternID:@"none" patternOpacity:0 animated:NO];
       probe.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
@@ -7871,21 +7915,21 @@ void TestCustomizeSpaceColor(void) {
       probe.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
       [probe viewDidChangeEffectiveAppearance];
       NSColor* lightBase = LayerColor(probe.colorLayer.backgroundColor);
-      // Dark mode darkens the background 30% toward black in OKLab (L * 0.7),
-      // keeping hue; light mode shows the periwinkle as it is.
-      CGFloat bl, bc, bh;
+      CGFloat bl, bc, bh, ll, lc, lh;
       [XNColorDiscView getOKLCHForColor:darkBase lightness:&bl chroma:&bc hue:&bh];
-      Check(fabs(bl - 0.3545 * 0.7) < 0.015 && fabs(bh * 180 / M_PI - 261.84) < 3 &&
-                ColorDistance(lightBase, XNDefaultSpaceColorForDark(NO)) < 0.05,
-            @"the default-colour background is the dark blue (30% darker) in dark mode and periwinkle in light mode");
+      [XNColorDiscView getOKLCHForColor:lightBase lightness:&ll chroma:&lc hue:&lh];
+      Check(fabs(bl - 0.3545) < 0.01 && fabs(bc - 0.0876) < 0.01 && HueDiff(bh, 261.84) < 2,
+            [NSString stringWithFormat:@"dark mode: the default-colour background is the stored colour (L %.3f)", bl]);
+      Check(fabs(ll - (0.3545 + (1 - 0.3545) * 0.3)) < 0.02 && ll > bl + 0.1 && HueDiff(lh, 261.84) < 3,
+            [NSString stringWithFormat:@"light mode: the default-colour background is lighter than the stored colour (L %.3f vs %.3f)", ll, bl]);
     }
     {
       CGFloat dl, dc, dh;
       [XNColorDiscView getOKLCHForColor:panel.disc.points[0] lightness:&dl chroma:&dc hue:&dh];
-      Check(fabs(panel.disc.activeLightness - 0.75) < 1e-6 && fabs(dl - 0.75) < 0.01 &&
-                fabs(dc - 0.1076) < 0.01 && fabs(dh * 180 / M_PI - 263.1) < 1.5 &&
+      Check(fabs(panel.disc.activeLightness - 0.3545) < 1e-3 && fabs(dl - 0.3545) < 0.01 &&
+                fabs(dc - 0.0876) < 0.01 && HueDiff(dh, 261.84) < 1.5 &&
                 panel.disc.scheme == XNColorSchemeMonochromatic,
-            @"default colour: OKLCH L 0.75, chroma 0.108, hue 263, Monochromatic; shared L slider at 0.75");
+            @"default colour: OKLCH L 0.3545, chroma 0.0876, hue 261.84, Monochromatic; shared L slider at its L");
     }
     Check(panel.disc.points.count == 1 && panel.points.count == 0,
           @"one default puck; no background until a colour is touched");
@@ -7921,7 +7965,7 @@ void TestCustomizeSpaceColor(void) {
     CGFloat h2 = [XNColorDiscView colorForLightness:0.7 unitPoint:NSMakePoint(0, 0.5)].hueComponent;
     Check(fabs(h1 - h2) > 0.2, @"angle changes hue");
     {
-      NSColor* src = RGB(0.9, 0.3, 0.4);
+      NSColor* src = RGB(0.9, 0.31, 0.4);  // Off an 8-bit rounding boundary (0.3 * 255 = 76.5).
       CGFloat L, C, h;
       [XNColorDiscView getOKLCHForColor:src lightness:&L chroma:&C hue:&h];
       NSColor* back = [XNColorDiscView colorWithOKLCHLightness:L chroma:C hue:h];
@@ -11884,6 +11928,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestWelcome);
   XN_RUN(TestCustomizeButton);
   XN_RUN(TestCustomizeSpaceColor);
+  XN_RUN(TestCustomizeDefaultColorDark);
   XN_RUN(TestPermissionPrompt);
   XN_RUN(TestGlassBatch);
   XN_RUN(TestGlassIgnoresBehindWindow);
