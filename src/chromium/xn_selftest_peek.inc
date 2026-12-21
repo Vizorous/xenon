@@ -131,8 +131,9 @@ void RunPeek() {
     const NSRect card = view.cardRect;
     const CGFloat fw = NSWidth(card) / NSWidth(view.bounds);
     const CGFloat fh = NSHeight(card) / NSHeight(view.bounds);
-    Check(fw > 0.84 && fw < 0.93 && fh > 0.84 && fh < 0.93,
-          [NSString stringWithFormat:@"peek: the card covers ~88%% x 90%% of the page (%.2f x %.2f)",
+    // Near full height (the card spans the top bar and the page).
+    Check(fw > 0.84 && fw < 0.93 && fh > 0.93 && fh <= 1.0,
+          [NSString stringWithFormat:@"peek: the card covers ~88%% wide, near full height (%.2f x %.2f)",
                                      fw, fh]);
     Check([view.hostLabel.stringValue isEqualToString:@"localhost"],
           [NSString stringWithFormat:@"peek: the strip shows the host ('%@')",
@@ -308,6 +309,38 @@ void RunPeek() {
     Check(title(loose) == "peek-b" && !peekOf() &&
               loose->GetLastCommittedURL().host() == "localhost",
           @"peek: a cross-site link in an unpinned tab navigates the tab");
+  }
+
+  // 14. A peek is its tab's: another tab shows normally (no card, no dim,
+  // no contraction), its own tab brings it back.
+  const int page_index = strip->GetIndexOfWebContents(page);
+  const int loose_index = strip->GetIndexOfWebContents(loose);
+  if (loose != page && page_index != TabStripModel::kNoTab &&
+      loose_index != TabStripModel::kNoTab) {
+    strip->ActivateTabAt(page_index);
+    WaitFor(^{ return strip->GetActiveWebContents() == page; }, 5);
+    RunJS(page, @"document.getElementById('cross').click()", true);
+    WaitFor(^{ return peekTitle() == "peek-b" && c.linkPeek != nil; }, 10);
+    LinkPeek* own = peekOf();
+    XNLinkPeekView* card = c.linkPeek;
+    Check(own && card && card.superview, @"peek: opened on its tab");
+    strip->ActivateTabAt(strip->GetIndexOfWebContents(loose));
+    WaitFor(^{ return strip->GetActiveWebContents() == loose && !c.linkPeek; }, 5);
+    Check(strip->GetActiveWebContents() == loose && !c.linkPeek && !card.superview &&
+              !peekOf() && LinkPeek::LiveCount() == 1,
+          [NSString stringWithFormat:@"peek: another tab shows without the peek (card %d, "
+                                     @"live %d)",
+                                     card.superview != nil, LinkPeek::LiveCount()]);
+    strip->ActivateTabAt(strip->GetIndexOfWebContents(page));
+    WaitFor(^{ return c.linkPeek == card && card.superview != nil; }, 5);
+    Check(peekOf() == own && c.linkPeek == card && card.superview &&
+              peekTitle() == "peek-b",
+          @"peek: back on its tab the peek is shown again");
+    base::WeakPtr<content::WebContents> own_weak =
+        own ? own->contents()->GetWeakPtr() : nullptr;
+    chrome::ExecuteCommand(b, IDC_CLOSE_TAB);
+    WaitFor(^{ return !own_weak; }, 5);
+    Check(!own_weak && !c.linkPeek, @"peek: Cmd+W on its tab closes it");
   }
   ResetXenon(e);
 }

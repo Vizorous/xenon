@@ -151,9 +151,20 @@ class PeekNavigationThrottle : public content::NavigationThrottle {
 }  // namespace
 
 // static
-LinkPeek* LinkPeek::ForBrowser(const BrowserWindowInterface* browser) {
+LinkPeek* LinkPeek::Existing(const BrowserWindowInterface* browser) {
   auto it = Peeks().find(browser);
   return it == Peeks().end() || it->second->closing_ ? nullptr : it->second.get();
+}
+
+// static
+LinkPeek* LinkPeek::ForBrowser(const BrowserWindowInterface* browser) {
+  LinkPeek* peek = Existing(browser);
+  return peek && peek->OnOpenerTab() ? peek : nullptr;
+}
+
+bool LinkPeek::OnOpenerTab() const {
+  return browser_ && opener_ &&
+         browser_->GetTabStripModel()->GetActiveWebContents() == opener_.get();
 }
 
 // static
@@ -205,6 +216,9 @@ LinkPeek* LinkPeek::OpenURL(BrowserWindowInterface* browser,
   if (!XenonWindowOf(browser)) {
     return nullptr;
   }
+  if (LinkPeek* hidden = Existing(browser); hidden && !hidden->OnOpenerTab()) {
+    hidden->Close();  // Another tab's peek: this tab gets its own.
+  }
   if (LinkPeek* open = ForBrowser(browser)) {
     content::NavigationController::LoadURLParams load(params);
     open->contents_->GetController().LoadURLWithParams(load);
@@ -228,6 +242,9 @@ LinkPeek* LinkPeek::Adopt(BrowserWindowInterface* browser,
                           const GURL& target_url) {
   if (!XenonWindowOf(browser)) {
     return nullptr;
+  }
+  if (LinkPeek* hidden = Existing(browser); hidden && !hidden->OnOpenerTab()) {
+    hidden->Close();  // Another tab's peek: this tab gets its own.
   }
   if (LinkPeek* open = ForBrowser(browser)) {
     if (target_url.is_valid() && !target_url.IsAboutBlank()) {
@@ -259,6 +276,9 @@ LinkPeek::LinkPeek(BrowserWindowInterface* browser,
                    std::unique_ptr<content::WebContents> contents)
     : browser_(browser), contents_(contents.get()) {
   ++g_live_count;
+  if (content::WebContents* active = browser->GetTabStripModel()->GetActiveWebContents()) {
+    opener_ = active->GetWeakPtr();
+  }
   // A tab made for this window's strip but kept out of it: every tab
   // feature, no row, no session entry.
   tab_ = std::make_unique<tabs::TabModel>(std::move(contents),
@@ -398,6 +418,9 @@ void LinkPeek::Show(bool animated) {
   if (!window->ShellShowsThis()) {
     return;  // Shown when this Space is bound again (ShellBound()).
   }
+  if (!OnOpenerTab()) {
+    return;  // Shown when its tab is active again (OnTabStripModelChanged).
+  }
   if (!clip_) {
     clip_ = [[NSView alloc] initWithFrame:NSZeroRect];
     clip_.wantsLayer = YES;
@@ -445,6 +468,28 @@ void LinkPeek::ShellBound() {
   if (!closing_) {
     Show(false);
   }
+}
+
+void LinkPeek::Hide() {
+  if (closing_ || !view_) {
+    return;
+  }
+  RouteFindBar(false);
+  NSWindow* window = view_.window;
+  NSResponder* fr = window.firstResponder;
+  if ([fr isKindOfClass:NSView.class] && [(NSView*)fr isDescendantOf:view_]) {
+    [window makeFirstResponder:nil];
+  }
+  // The card goes with its dim, contraction and blur (the controller clears
+  // the background effects when its peek is removed).
+  XenonWindow* xenon_window = XenonWindowOf(browser_);
+  if (XNBrowserWindowController* controller =
+          xenon_window ? xenon_window->controller() : nil) {
+    [controller removeLinkPeek:view_ animated:NO];
+  } else {
+    [view_ removeFromSuperview];
+  }
+  DetachPageView();
 }
 
 // The page lives in the card (its page hole), above the Xenon chrome: the
@@ -812,6 +857,22 @@ void LinkPeek::PrimaryMainFrameRenderProcessGone(base::TerminationStatus status)
 void LinkPeek::OnTabStripModelChanged(TabStripModel* tab_strip_model,
                                       const TabStripModelChange& change,
                                       const TabStripSelectionChange& selection) {
+  if (closing_) {
+    return;
+  }
+  // Its tab closed (or left the window): the peek goes with it.
+  if (!opener_ || !IsTabOf(browser_, opener_.get())) {
+    Close();
+    return;
+  }
+  // A peek is its tab's: another tab shows normally, its own brings it back.
+  if (selection.active_tab_changed()) {
+    if (!OnOpenerTab()) {
+      Hide();
+      return;
+    }
+    Show(false);
+  }
   // A newly shown tab's page view is added on top of the content view:
   // put the peek's back above it.
   SchedulePlacePageView();

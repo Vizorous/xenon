@@ -4,6 +4,9 @@
 // Peek (Arc-style): a link opened in a large card over the current page
 // instead of a tab (xn_link_peek_view.h draws it). One per Browser (a Xenon
 // window shows one Space's Browser at a time; a peek stays with its Space).
+// It belongs to the tab it was opened from: on any other tab the card and its
+// background effects (dim, contraction, blur) are gone and that tab shows
+// normally; the peek comes back when its tab is active again.
 //
 // The page is a real tab that is not in the tab strip yet: a tabs::TabModel
 // made for this Browser's TabStripModel (so every tab feature: history, find,
@@ -50,7 +53,8 @@ class LinkPeek : public content::WebContentsDelegate,
   LinkPeek& operator=(const LinkPeek&) = delete;
   ~LinkPeek() override;
 
-  // The open peek of |browser|, or nullptr.
+  // The open peek of |browser| while its opener tab is the active one, or
+  // nullptr.
   static LinkPeek* ForBrowser(const BrowserWindowInterface* browser);
   // The peek whose page is |contents|, or nullptr.
   static LinkPeek* ForContents(const content::WebContents* contents);
@@ -151,6 +155,12 @@ class LinkPeek : public content::WebContentsDelegate,
            std::unique_ptr<content::WebContents> contents);
 
   static void Register(std::unique_ptr<LinkPeek> peek);
+  // |browser|'s live peek whichever tab is active (a hidden one too).
+  static LinkPeek* Existing(const BrowserWindowInterface* browser);
+  // The tab it was opened from is the active tab.
+  bool OnOpenerTab() const;
+  // Another tab became active: off screen until its tab is back.
+  void Hide();
   void Show(bool animated);
   void UpdateView();
   void PlacePageView();
@@ -163,6 +173,8 @@ class LinkPeek : public content::WebContentsDelegate,
   raw_ptr<BrowserWindowInterface> browser_;
   std::unique_ptr<tabs::TabModel> tab_;
   raw_ptr<content::WebContents> contents_;
+  // The tab it was opened from (the active tab when it was made).
+  base::WeakPtr<content::WebContents> opener_;
   XNLinkPeekView* __strong view_ = nil;
   // Frosted glass under the page until it has painted, then the page fades in.
   NSView* __strong glass_ = nil;
