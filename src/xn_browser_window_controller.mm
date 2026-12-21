@@ -514,6 +514,20 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 }
 @end
 
+// The colours of a Space as the chrome shows them, captured by value (the
+// Space may be deleted while a transition runs).
+@interface XNSpaceVisuals : NSObject
+@property(nonatomic, copy) NSArray<NSColor*>* points;
+@property(nonatomic, copy) NSString* pattern;
+@property(nonatomic) CGFloat opacity;
+@property(nonatomic) uint32_t seed;
+@property(nonatomic) CGFloat level;
+@property(nonatomic) CGFloat blur;
+@property(nonatomic, strong, nullable) NSColor* loadingColor;
+@end
+@implementation XNSpaceVisuals
+@end
+
 @interface XNBrowserWindowController () <NSWindowDelegate>
 - (void)menuBarRevealChanged:(CGFloat)fraction;
 @end
@@ -619,7 +633,14 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNPeekHotZoneView* _topHotZone;
   XNBoxView* _tint;
   XNSpaceBackgroundView* _spaceBackground;
-  NSUInteger _washHideToken;
+  // One driver for every Space-switch colour transition (click / model
+  // switch): background, glass tint, layout tint, wash, loading bar blend by
+  // the same eased progress, like a swipe.
+  NSTimer* _spaceDriver;
+  CFTimeInterval _spaceDriverStart;
+  XNSpaceVisuals* _driveFrom;
+  XNSpaceVisuals* _driveTo;
+  XNSpaceVisuals* _shownVisuals;  // What the chrome last landed on (or drives to).
   XNSpaceBackgroundView* _blendOverlay;  // Swipe blend: the neighbour's background.
   NSString* _spaceBackgroundSpace;  // Space the background was last shown for.
   XNBackdropWashView* _wash;
@@ -1493,53 +1514,46 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _commandBar.spaceColor = color;
 }
 
-// Shows the current space's background behind the sidebar and the chrome;
-// cross-fades when the space changes.
+// Shows the current space's background behind the sidebar and the chrome.
+// A Space change (click / model) runs one driver that blends every colour
+// together; a swipe / slide has blended them live already.
 - (void)applySpaceBackground {
   XNSpace* space = _model.store.space;
   BOOL show = space && !self.privateWindow;
   NSString* spaceKey = [NSString stringWithFormat:@"%p", space];
   BOOL spaceChanged = ![spaceKey isEqualToString:_spaceBackgroundSpace];
   _spaceBackgroundSpace = spaceKey;
+  XNSpaceVisuals* to = [self visualsOfSpace:space];
+  XNSpaceVisuals* from = _spaceDriver ? _driveFrom : _shownVisuals;
+  if (_spaceDriver) {
+    // A running transition gives way: back on its start, then on from there.
+    [self stopSpaceDriverLandingOn:from];
+  }
   // A swipe / slide already blended the colours up to the new space (progress
   // 1): land on the real values without a second animation.
   BOOL blended = _shell.swipeProgress > 0;
   if (blended) {
     [self endSpaceBlend];
   }
+  const BOOL drive = spaceChanged && !blended && from && !self.privateWindow &&
+                     self.window.visible &&
+                     !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  if (drive) {
+    _shownVisuals = to;
+    [self startSpaceDriverFrom:from to:to];
+    return;
+  }
   [self updateLoadingBarColor];
   [_spaceBackground setPoints:show ? space.backgroundPoints : @[]
                     patternID:show ? space.patternID : @"none"
                patternOpacity:show ? space.patternOpacity : 0
                          seed:show ? space.backgroundSeed : 0
-                     animated:spaceChanged && !blended];
+                     animated:NO];
   _spaceBackground.glassLevel = show ? space.glassLevel : 0.75;
+  _shownVisuals = to;
   if (!self.privateWindow) {
-    // Direct switches (no slide: a model change, or no window yet) still blend
-    // over the cross-fade duration; a slide blends live from its progress.
-    const NSTimeInterval d = (spaceChanged && !blended && self.window.visible)
-                                 ? kXNSpaceCrossfadeDuration
-                                 : 0;
-    // The wash under a background that fades in stays until the fade is over
-    // (so plain -> patterned blends, not cuts); it shows at once when the
-    // background goes away (the background fades out over it).
-    const NSUInteger washToken = ++_washHideToken;
-    if (_spaceBackground.hasBackground && d > 0 && !_wash.hidden &&
-        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-      __weak XNBrowserWindowController* weakSelf = self;
-      [NSTimer scheduledTimerWithTimeInterval:d + 0.05
-                                      repeats:NO
-                                        block:^(NSTimer*) {
-                                          XNBrowserWindowController* me = weakSelf;
-                                          if (me && me->_washHideToken == washToken) {
-                                            me->_tint.hidden = me->_spaceBackground.hasBackground;
-                                            me->_wash.hidden = me->_spaceBackground.hasBackground;
-                                          }
-                                        }];
-    } else {
-      _tint.hidden = _spaceBackground.hasBackground;
-      _wash.hidden = _spaceBackground.hasBackground;
-    }
+    _tint.hidden = _spaceBackground.hasBackground;
+    _wash.hidden = _spaceBackground.hasBackground;
     // Arc: the background tints the whole chrome. The sidebar and the strip
     // stay Liquid Glass over it (blurring and refracting its colours and
     // pattern), lightly tinted with its average colour. No background: the
@@ -1550,32 +1564,36 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
       [glass animateTintColor:_spaceBackground.glassTintColor
                      strength:_spaceBackground.glassLevel
                          blur:blur
-                     duration:d];
-      [self applyLayoutTintTo:glass animated:d > 0];
+                     duration:0];
+      [self applyLayoutTintTo:glass animated:NO];
     }
   }
 }
 
-#pragma mark Space swipe blend
+#pragma mark Space colour transition
 
-// The visuals of space |index| as the chrome shows them.
-- (void)visualsOfSpaceAtIndex:(NSInteger)index
-                       points:(NSArray<NSColor*>**)points
-                      pattern:(NSString**)pattern
-                      opacity:(CGFloat*)opacity
-                         seed:(uint32_t*)seed
-                        level:(CGFloat*)level
-                         blur:(CGFloat*)blur {
-  XNSpace* space = (index >= 0 && index < (NSInteger)_model.spaceList.spaces.count)
-                       ? _model.spaceList.spaces[index]
-                       : nil;
+- (BOOL)spaceColorTransitionActive {
+  return _spaceDriver != nil;
+}
+
+// The visuals of |space| (nil: none) as the chrome shows them.
+- (XNSpaceVisuals*)visualsOfSpace:(XNSpace*)space {
   BOOL show = space && !self.privateWindow;
-  *points = show ? space.backgroundPoints : @[];
-  *pattern = show ? space.patternID : @"none";
-  *opacity = show ? space.patternOpacity : 0;
-  *seed = show ? space.backgroundSeed : 0;
-  *level = show ? space.glassLevel : 0.75;
-  *blur = show ? space.panelBlur : 0;
+  XNSpaceVisuals* v = [[XNSpaceVisuals alloc] init];
+  v.points = show ? [space.backgroundPoints copy] : @[];
+  v.pattern = show ? space.patternID : @"none";
+  v.opacity = show ? space.patternOpacity : 0;
+  v.seed = show ? space.backgroundSeed : 0;
+  v.level = show ? space.glassLevel : 0.75;
+  v.blur = show ? space.panelBlur : 0;
+  v.loadingColor = show ? XNCleanBackgroundPoints(space.backgroundPoints).firstObject : nil;
+  return v;
+}
+
+- (XNSpaceVisuals*)visualsOfSpaceAtIndex:(NSInteger)index {
+  return [self visualsOfSpace:(index >= 0 && index < (NSInteger)_model.spaceList.spaces.count)
+                                  ? _model.spaceList.spaces[index]
+                                  : nil];
 }
 
 - (void)endSpaceBlend {
@@ -1584,73 +1602,98 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _spaceBackground.patternFade = 1;
   _blendOverlay.hidden = YES;
   _blendOverlay.alphaValue = 1;
+  _wash.alphaValue = 1;
+  _tint.alphaValue = 1;
+  for (XNGlassView* glass in [self chromeGlassViews]) {
+    [glass endLayoutTintBlend];
+  }
 }
 
-// Drives the chrome colours from the swipe progress: glass tint, strength and
-// blur of the sidebar and the strip, and the background (in-place lerp when
-// both spaces share a layer structure, else a cross-fade of two backgrounds
-// by |progress|). progress 0 puts the current space's exact values back.
-- (void)blendSpaceFrom:(NSInteger)from to:(NSInteger)to progress:(CGFloat)progress {
-  if (self.privateWindow || from == to || from < 0 || to < 0 || progress <= 0 ||
-      from >= (NSInteger)_model.spaceList.spaces.count || to >= (NSInteger)_model.spaceList.spaces.count) {
-    if (_shell.swipeProgress > 0) {
-      [self endSpaceBlend];
-      // Back on the current space exactly (cancel / rubber-band / settle).
-      [self restoreCurrentSpaceVisuals];
-    }
-    [self endContentsBlend];
+- (void)startSpaceDriverFrom:(XNSpaceVisuals*)from to:(XNSpaceVisuals*)to {
+  _driveFrom = from;
+  _driveTo = to;
+  _spaceDriverStart = CACurrentMediaTime();
+  [self blendSpaceColorsFrom:from to:to progress:0];
+  __weak XNBrowserWindowController* weakSelf = self;
+  _spaceDriver = [NSTimer timerWithTimeInterval:1.0 / 60
+                                        repeats:YES
+                                          block:^(NSTimer* timer) {
+                                            XNBrowserWindowController* me = weakSelf;
+                                            if (!me || me->_spaceDriver != timer) {
+                                              [timer invalidate];
+                                              return;
+                                            }
+                                            [me tickSpaceDriver];
+                                          }];
+  [NSRunLoop.mainRunLoop addTimer:_spaceDriver forMode:NSRunLoopCommonModes];
+}
+
+- (void)tickSpaceDriver {
+  const CGFloat t = (CACurrentMediaTime() - _spaceDriverStart) / kXNSpaceCrossfadeDuration;
+  if (t >= 1) {
+    [self stopSpaceDriverLandingOn:[self visualsOfSpace:_model.store.space]];
     return;
   }
-  progress = MIN(1, progress);
-  [_shell setSwipeTarget:to progress:progress];
-  [self blendContentsTo:to progress:progress];
-  {
-    NSColor* a = [self loadingBarColorOfSpaceAtIndex:from];
-    NSColor* b = [self loadingBarColorOfSpaceAtIndex:to];
-    NSAppearance* ap = self.window.effectiveAppearance ?: NSApp.effectiveAppearance;
-    _loadingBar.barColor = (a && b) ? XNLerpColor(a, b, progress, ap) : (progress < 0.5 ? a : b);
-  }
-  ++_washHideToken;
-  NSArray<NSColor*>*ptsA, *ptsB;
-  NSString *patA, *patB;
-  CGFloat opA, opB, lvA, lvB, blA, blB;
-  uint32_t sdA, sdB;
-  [self visualsOfSpaceAtIndex:from
-                       points:&ptsA
-                      pattern:&patA
-                      opacity:&opA
-                         seed:&sdA
-                        level:&lvA
-                         blur:&blA];
-  [self visualsOfSpaceAtIndex:to
-                       points:&ptsB
-                      pattern:&patB
-                      opacity:&opB
-                         seed:&sdB
-                        level:&lvB
-                         blur:&blB];
-  // Glass: tint (shaped by each space's level), strength, blur.
+  const CGFloat eased = t * t * (3 - 2 * t);
+  [self blendSpaceColorsFrom:_driveFrom to:_driveTo progress:eased];
+}
+
+// Ends the driver and puts |visuals| on the chrome exactly, no animation.
+- (void)stopSpaceDriverLandingOn:(XNSpaceVisuals*)visuals {
+  [_spaceDriver invalidate];
+  _spaceDriver = nil;
+  _driveFrom = nil;
+  _driveTo = nil;
+  [self endSpaceBlend];
+  [self landVisuals:visuals];
+}
+
+// Drives the chrome colours from |progress| (0...1) between two Spaces: glass
+// tint, strength and blur of the sidebar and the strip, the layout tint over
+// them, the background (in-place lerp when both share a layer structure, else
+// a cross-fade of two backgrounds), the wash under it and the loading bar.
+// Swipe and click switches both come through here.
+- (void)blendSpaceColorsFrom:(XNSpaceVisuals*)a to:(XNSpaceVisuals*)b progress:(CGFloat)progress {
+  progress = MIN(1, MAX(0, progress));
   NSAppearance* appearance = self.window.effectiveAppearance ?: NSApp.effectiveAppearance;
-  NSColor* tintA = [XNSpaceBackgroundView glassTintForPoints:ptsA glassLevel:lvA];
-  NSColor* tintB = [XNSpaceBackgroundView glassTintForPoints:ptsB glassLevel:lvB];
+  _loadingBar.barColor = (a.loadingColor && b.loadingColor)
+      ? XNLerpColor(a.loadingColor, b.loadingColor, progress, appearance)
+      : (progress < 0.5 ? a.loadingColor : b.loadingColor);
+  [self updateCaretColors];
+  // Glass: tint (shaped by each space's level), strength, blur.
+  NSColor* tintA = [XNSpaceBackgroundView glassTintForPoints:a.points glassLevel:a.level];
+  NSColor* tintB = [XNSpaceBackgroundView glassTintForPoints:b.points glassLevel:b.level];
   NSColor* tint = XNLerpColor(tintA, tintB, progress, appearance);
-  CGFloat strength = lvA + (lvB - lvA) * progress;
-  CGFloat blur = blA + (blB - blA) * progress;
+  CGFloat strength = a.level + (b.level - a.level) * progress;
+  CGFloat blur = a.blur + (b.blur - a.blur) * progress;
+  // The layout tint (the Space's colours as laid out over the glass) blends
+  // with it, so it does not snap in when the switch lands.
+  const CGFloat layoutA = [XNSpaceBackgroundView layoutTintAlphaForGlassLevel:a.level];
+  const CGFloat layoutB = [XNSpaceBackgroundView layoutTintAlphaForGlassLevel:b.level];
   for (XNGlassView* glass in [self chromeGlassViews]) {
     [glass animateTintColor:tint strength:strength blur:blur duration:0];
+    glass.layoutTintReference = _spaceBackground;
+    [glass blendLayoutTintFromPoints:a.points
+                               alpha:layoutA
+                            toPoints:b.points
+                               alpha:layoutB
+                            progress:progress];
   }
+  // The wash under the background fades by how much background covers it.
+  const BOOL fromHas = a.points.count > 0, toHas = b.points.count > 0;
+  const CGFloat cover = (fromHas ? 1 : 0) + ((toHas ? 1 : 0) - (fromHas ? 1 : 0)) * progress;
+  _wash.alphaValue = 1 - cover;
+  _tint.alphaValue = 1 - cover;
+  _wash.hidden = _tint.hidden = (1 - cover) < 0.002;
   // Background.
-  const BOOL fromHas = ptsA.count > 0, toHas = ptsB.count > 0;
-  _tint.hidden = fromHas && toHas;
-  _wash.hidden = fromHas && toHas;
-  if ([_spaceBackground blendFromPoints:ptsA
-                              patternID:patA
-                                opacity:opA
-                                   seed:sdA
-                               toPoints:ptsB
-                              patternID:patB
-                                opacity:opB
-                                   seed:sdB
+  if ([_spaceBackground blendFromPoints:a.points
+                              patternID:a.pattern
+                                opacity:a.opacity
+                                   seed:a.seed
+                               toPoints:b.points
+                              patternID:b.pattern
+                                opacity:b.opacity
+                                   seed:b.seed
                                progress:progress]) {
     _blendOverlay.hidden = YES;
     _spaceBackground.alphaValue = 1;
@@ -1666,8 +1709,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                                 relativeTo:_spaceBackground];
     XNPinEdges(_blendOverlay, _spaceBackground.superview, NSEdgeInsetsZero);
   }
-  [_blendOverlay setPoints:ptsB patternID:patB patternOpacity:opB seed:sdB animated:NO];
-  _blendOverlay.glassLevel = lvB;
+  _blendOverlay.hidden = NO;
+  [_blendOverlay setPoints:b.points patternID:b.pattern patternOpacity:b.opacity seed:b.seed animated:NO];
+  _blendOverlay.glassLevel = b.level;
   _blendOverlay.alphaValue = toHas ? progress : 1;
   _spaceBackground.alphaValue = toHas ? 1 : 1 - progress;
   // The overlay (almost opaque) covers the current background's pattern: fade
@@ -1675,36 +1719,66 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _spaceBackground.patternFade = toHas ? 1 - progress : 1;
 }
 
+#pragma mark Space swipe blend
+
+// Drives the chrome colours from the swipe progress (and slides the shell
+// target and the contents). progress 0 puts the current space's exact values
+// back.
+- (void)blendSpaceFrom:(NSInteger)from to:(NSInteger)to progress:(CGFloat)progress {
+  if (self.privateWindow || from == to || from < 0 || to < 0 || progress <= 0 ||
+      from >= (NSInteger)_model.spaceList.spaces.count || to >= (NSInteger)_model.spaceList.spaces.count) {
+    if (_shell.swipeProgress > 0) {
+      [self endSpaceBlend];
+      // Back on the current space exactly (cancel / rubber-band / settle).
+      [self restoreCurrentSpaceVisuals];
+    }
+    [self endContentsBlend];
+    return;
+  }
+  progress = MIN(1, progress);
+  if (_spaceDriver) {
+    // A transition still running lands first; the swipe goes on from there.
+    [self stopSpaceDriverLandingOn:[self visualsOfSpace:_model.store.space]];
+  }
+  [_shell setSwipeTarget:to progress:progress];
+  [self blendContentsTo:to progress:progress];
+  [self blendSpaceColorsFrom:[self visualsOfSpaceAtIndex:from]
+                          to:[self visualsOfSpaceAtIndex:to]
+                    progress:progress];
+}
+
 // The current space's own values, no animation.
 - (void)restoreCurrentSpaceVisuals {
-  [self updateLoadingBarColor];
-  XNSpace* space = _model.store.space;
-  BOOL show = space && !self.privateWindow;
-  NSArray<NSColor*>* pts = show ? space.backgroundPoints : @[];
+  [self landVisuals:[self visualsOfSpace:_model.store.space]];
+}
+
+// |v| on the chrome exactly, no animation.
+- (void)landVisuals:(XNSpaceVisuals*)v {
+  _loadingBar.barColor = v.loadingColor;
+  [self updateCaretColors];
   // The blend wrote the layer colours in place; progress 0 puts them back
   // exactly (the setPoints below skips an unchanged key).
-  const uint32_t seed = show ? space.backgroundSeed : 0;
-  [_spaceBackground blendFromPoints:pts
-                          patternID:show ? space.patternID : @"none"
-                            opacity:show ? space.patternOpacity : 0
-                               seed:seed
-                           toPoints:pts
-                          patternID:show ? space.patternID : @"none"
-                            opacity:show ? space.patternOpacity : 0
-                               seed:seed
+  [_spaceBackground blendFromPoints:v.points
+                          patternID:v.pattern
+                            opacity:v.opacity
+                               seed:v.seed
+                           toPoints:v.points
+                          patternID:v.pattern
+                            opacity:v.opacity
+                               seed:v.seed
                            progress:0];
-  [_spaceBackground setPoints:pts
-                    patternID:show ? space.patternID : @"none"
-               patternOpacity:show ? space.patternOpacity : 0
-                         seed:seed
+  [_spaceBackground setPoints:v.points
+                    patternID:v.pattern
+               patternOpacity:v.opacity
+                         seed:v.seed
                      animated:NO];
-  _spaceBackground.glassLevel = show ? space.glassLevel : 0.75;
+  _spaceBackground.glassLevel = v.level;
   _tint.hidden = _spaceBackground.hasBackground;
   _wash.hidden = _spaceBackground.hasBackground;
   for (XNGlassView* glass in [self chromeGlassViews]) {
     [glass animateTintColor:_spaceBackground.glassTintColor
                    strength:_spaceBackground.glassLevel
-                       blur:show ? space.panelBlur : 0
+                       blur:v.blur
                    duration:0];
     [self applyLayoutTintTo:glass animated:NO];
   }
@@ -3475,7 +3549,11 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
     if (!on) {
       return;
     }
-    id blur = [filterClass filterWithName:@"CIGaussianBlur"];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+    id blur = [filterClass performSelector:NSSelectorFromString(@"filterWithName:")
+                                withObject:@"CIGaussianBlur"];
+#pragma clang diagnostic pop
     if (!blur) {
       return;
     }

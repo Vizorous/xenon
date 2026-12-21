@@ -445,6 +445,9 @@ static NSPoint gTestPointer = {NAN, NAN};
   NSTimer* _tintTimer;
   NSView* _layoutTintClip;  // Clips the overlay to the glass shape.
   XNSpaceBackgroundView* _layoutTint;
+  // Blend only: the target Space's layout, faded in over |_layoutTint|.
+  XNSpaceBackgroundView* _layoutTintBlend;
+  BOOL _layoutTintBlending;
   NSMutableArray<NSView*>* _observedViews;
 }
 
@@ -718,10 +721,30 @@ static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4
 - (void)setLayoutTintPoints:(NSArray<NSColor*>*)points
                       alpha:(CGFloat)alpha
                    animated:(BOOL)animated {
+  [self endLayoutTintBlend];
   const BOOL show = points.count > 0 && alpha > 0.001;
   if (!show && !_layoutTintClip) {
     return;
   }
+  [self ensureLayoutTintClip];
+  _layoutTintClip.layer.cornerRadius = _cornerRadius;
+  if (points.count) {
+    [_layoutTint setPoints:points patternID:@"none" patternOpacity:0 animated:animated && self.window != nil];
+  }
+  const CGFloat target = show ? std::min<CGFloat>(1, alpha) : 0;
+  if (animated && self.window &&
+      !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+      ctx.duration = kXNSpaceCrossfadeDuration;
+      self->_layoutTintClip.animator.alphaValue = target;
+    }];
+  } else {
+    _layoutTintClip.alphaValue = target;
+  }
+  [self updateLayoutTintGeometry];
+}
+
+- (void)ensureLayoutTintClip {
   if (!_layoutTintClip) {
     _layoutTintClip = [[NSView alloc] initWithFrame:self.bounds];
     _layoutTintClip.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -736,21 +759,80 @@ static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4
     [self addSubview:_layoutTintClip positioned:NSWindowAbove relativeTo:_effect];
     [self observeGeometry];
   }
-  _layoutTintClip.layer.cornerRadius = _cornerRadius;
-  if (points.count) {
-    [_layoutTint setPoints:points patternID:@"none" patternOpacity:0 animated:animated && self.window != nil];
+}
+
+static CGFloat ClampedTintAlpha(NSArray<NSColor*>* points, CGFloat alpha) {
+  return points.count ? std::min<CGFloat>(1, std::max<CGFloat>(0, alpha)) : 0;
+}
+
+- (void)blendLayoutTintFromPoints:(NSArray<NSColor*>*)fromPoints
+                            alpha:(CGFloat)fromAlpha
+                         toPoints:(NSArray<NSColor*>*)toPoints
+                            alpha:(CGFloat)toAlpha
+                         progress:(CGFloat)progress {
+  const CGFloat a = ClampedTintAlpha(fromPoints, fromAlpha);
+  const CGFloat b = ClampedTintAlpha(toPoints, toAlpha);
+  if (a <= 0.001 && b <= 0.001 && !_layoutTintClip) {
+    return;
   }
-  const CGFloat target = show ? std::min<CGFloat>(1, alpha) : 0;
-  if (animated && self.window &&
-      !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
-      ctx.duration = 0.25;
-      self->_layoutTintClip.animator.alphaValue = target;
-    }];
-  } else {
-    _layoutTintClip.alphaValue = target;
+  [self ensureLayoutTintClip];
+  progress = std::min<CGFloat>(1, std::max<CGFloat>(0, progress));
+  // A fade from -setLayoutTintPoints: still running gives way to the blend.
+  [_layoutTintClip.layer removeAllAnimations];
+  _layoutTintBlending = YES;
+  // Both have colours with one layout: the colours interpolate in place.
+  if (fromPoints.count && toPoints.count &&
+      [_layoutTint blendFromPoints:fromPoints
+                         patternID:@"none"
+                           opacity:0
+                          toPoints:toPoints
+                         patternID:@"none"
+                           opacity:0
+                          progress:progress]) {
+    _layoutTintBlend.hidden = YES;
+    _layoutTint.alphaValue = 1;
+    _layoutTintClip.alphaValue = a + (b - a) * progress;
+    return;
   }
-  [self updateLayoutTintGeometry];
+  // Different layouts (or one side has none): |from| fades out while |to|
+  // fades in, each at its own strength.
+  if (fromPoints.count) {
+    [_layoutTint setPoints:fromPoints patternID:@"none" patternOpacity:0 animated:NO];
+  }
+  if (!_layoutTintBlend) {
+    _layoutTintBlend = [[XNSpaceBackgroundView alloc] init];
+    [_layoutTintClip addSubview:_layoutTintBlend positioned:NSWindowAbove relativeTo:_layoutTint];
+    [self updateLayoutTintGeometry];
+  }
+  if (toPoints.count) {
+    [_layoutTintBlend setPoints:toPoints patternID:@"none" patternOpacity:0 animated:NO];
+  }
+  _layoutTintBlend.hidden = toPoints.count == 0;
+  _layoutTintClip.alphaValue = 1;
+  _layoutTint.alphaValue = a * (1 - progress);
+  _layoutTintBlend.alphaValue = b * progress;
+}
+
+- (void)endLayoutTintBlend {
+  if (!_layoutTintBlending) {
+    return;
+  }
+  _layoutTintBlending = NO;
+  // An in-place blend rewrote the layer colours: progress 0 puts the
+  // overlay's own points back (its setPoints skips an unchanged key).
+  NSArray<NSColor*>* own = _layoutTint.points;
+  if (own.count) {
+    [_layoutTint blendFromPoints:own
+                       patternID:@"none"
+                         opacity:0
+                        toPoints:own
+                       patternID:@"none"
+                         opacity:0
+                        progress:0];
+  }
+  _layoutTint.alphaValue = 1;
+  _layoutTintBlend.hidden = YES;
+  _layoutTintBlend.alphaValue = 1;
 }
 
 // Aligns the overlay with the reference view's window position.
@@ -764,6 +846,9 @@ static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4
     _layoutTint.frame = [_layoutTintClip convertRect:ref.bounds fromView:ref];
   } else {
     _layoutTint.frame = self.bounds;
+  }
+  if (_layoutTintBlend) {
+    _layoutTintBlend.frame = _layoutTint.frame;
   }
 }
 

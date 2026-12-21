@@ -2969,8 +2969,18 @@ void TestSpaceColorInterpolation(void) {
   CAGradientLayer* newBlob = (CAGradientLayer*)bg.colorLayer.sublayers[0];
   NSColor* newBlobColor = LayerColor((__bridge CGColorRef)((NSArray*)LayerValue(newBlob, @"colors"))[0]);
   NSColor* newTint = c.sidebar.glassView.tintColor;
+  auto sideLayoutBase = ^NSColor*() {
+    NSView* clip = c.sidebar.glassView.layoutTintView;
+    if (!clip || clip.subviews.count == 0 || ![clip.subviews[0] isKindOfClass:XNSpaceBackgroundView.class]) {
+      return (NSColor*)nil;
+    }
+    return LayerColor((__bridge CGColorRef)LayerValue(((XNSpaceBackgroundView*)clip.subviews[0]).colorLayer,
+                                                      @"backgroundColor"));
+  };
+  NSColor* newLayout = sideLayoutBase();
   [model selectSpaceAtIndex:(NSInteger)[model.spaceList.spaces indexOfObject:first]];
   Spin(0.5);
+  NSColor* oldLayout = sideLayoutBase();
   NSColor* oldBase = LayerColor((__bridge CGColorRef)LayerValue(bg.colorLayer, @"backgroundColor"));
   NSColor* oldBlobColor =
       LayerColor((__bridge CGColorRef)((NSArray*)LayerValue(bg.colorLayer.sublayers[0], @"colors"))[0]);
@@ -2995,12 +3005,23 @@ void TestSpaceColorInterpolation(void) {
               ColorDistance(midBlob, newBlobColor) > 0.02,
           @"mid-switch: gradient blob colour is between old and new");
     Check(ColorDistance(midTint, oldTint) > 0.002 && ColorDistance(midTint, newTint) > 0.002 &&
-              ColorDistance(midTint, oldTint) < 100 &&
-              c.sidebar.glassView.tintAnimating,
-          @"mid-switch: glass tint is between old and new, still animating");
+              ColorDistance(midTint, oldTint) < 100 && c.spaceColorTransitionActive,
+          @"mid-switch: glass tint is between old and new, transition still running");
     Check(bg.layer.animationKeys.count == 0 ||
               ![bg.layer animationForKey:kXNSpaceCrossfadeKey],
           @"same structure: interpolated, not cross-faded");
+    // One driver: background, glass tint and layout tint are at the same progress.
+    NSColor* midLayout = sideLayoutBase();
+    if (midLayout && oldLayout && newLayout && ColorDistance(oldLayout, newLayout) > 0.05) {
+      const CGFloat pBg = ColorDistance(midBase, oldBase) / ColorDistance(newBase, oldBase);
+      const CGFloat pTint = ColorDistance(midTint, oldTint) / ColorDistance(newTint, oldTint);
+      const CGFloat pLay = ColorDistance(midLayout, oldLayout) / ColorDistance(newLayout, oldLayout);
+      Check(fabs(pBg - pTint) < 0.2 && fabs(pBg - pLay) < 0.2 && pBg > 0.02 && pBg < 0.98,
+            [NSString stringWithFormat:@"mid click-switch: background, glass tint and layout tint share one progress (%.2f %.2f %.2f)",
+                                       pBg, pTint, pLay]);
+    } else {
+      Check(NO, @"fixture: layout tint colours of the two Spaces differ");
+    }
   }
   Spin(0.4);
   NSColor* endBase = LayerColor((__bridge CGColorRef)LayerValue(bg.colorLayer, @"backgroundColor"));
@@ -3021,6 +3042,34 @@ static NSColor* TestLerp(NSColor* a, NSColor* b, CGFloat t) {
                              green:ra.greenComponent + (rb.greenComponent - ra.greenComponent) * t
                               blue:ra.blueComponent + (rb.blueComponent - ra.blueComponent) * t
                              alpha:ra.alphaComponent + (rb.alphaComponent - ra.alphaComponent) * t];
+}
+
+void TestSpaceSwitchWashFade(void) {
+  Note(@"scenario: click Space switch fades the wash by progress (no cut), then lands");
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  [model addSpaceNamed:@"Second" emoji:@"🌊"];
+  XNSpace* second = Shown(model).store.space;
+  XNSpace* first = model.spaceList.spaces[model.spaceList.spaces.count - 2];
+  [model setBackgroundPoints:@[] patternID:@"none" patternOpacity:0 forSpace:first];
+  [model setBackgroundPoints:@[ TC(0.1, 0.1, 0.9), TC(0.1, 0.5, 0.9) ] patternID:@"none" patternOpacity:0 forSpace:second];
+  [model selectSpaceAtIndex:(NSInteger)[model.spaceList.spaces indexOfObject:first]];
+  Spin(0.6);
+  Layout(w);
+  NSView* wash = c.backdropWashView;
+  Check(!wash.hidden && wash.alphaValue > 0.99, @"plain Space: wash shown");
+  if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    [model selectSpaceAtIndex:(NSInteger)[model.spaceList.spaces indexOfObject:second]];
+    Spin(0.12);
+    Check(c.spaceColorTransitionActive && !wash.hidden && wash.alphaValue > 0.03 && wash.alphaValue < 0.97,
+          [NSString stringWithFormat:@"mid click-switch: wash is partly faded, not cut (alpha %.2f)", wash.alphaValue]);
+  }
+  Spin(0.5);
+  Check(!c.spaceColorTransitionActive && wash.hidden && wash.alphaValue > 0.99 &&
+            c.spaceBackgroundView.alphaValue > 0.99 && (!c.blendOverlayView || c.blendOverlayView.hidden),
+        @"after the switch: wash hidden, no blend overlay, transition over");
+  Dispose(c);
 }
 
 void TestLoadingBarSpaceColor(void) {
@@ -3049,9 +3098,22 @@ void TestLoadingBarSpaceColor(void) {
   Spin(0.4);
   Check(ColorDistance(bar.barColor, green) < 0.02, @"colour edit: bar colour follows");
   // Swipe blend.
-  [model setBackgroundPoints:@[ blue ] patternID:@"none" patternOpacity:0 forSpace:second];
+  [model setBackgroundPoints:@[ blue, TC(0.1, 0.5, 0.9) ] patternID:@"none" patternOpacity:0 forSpace:second];
+  Spin(0.6);
+  // The layout tint overlay (Space colours over the sidebar glass): its base colour.
+  auto layoutBase = ^NSColor*(XNGlassView* g) {
+    NSView* clip = g.layoutTintView;
+    if (!clip || clip.subviews.count == 0 || ![clip.subviews[0] isKindOfClass:XNSpaceBackgroundView.class]) {
+      return nil;
+    }
+    return LayerColor((__bridge CGColorRef)LayerValue(((XNSpaceBackgroundView*)clip.subviews[0]).colorLayer,
+                                                      @"backgroundColor"));
+  };
+  XNGlassView* sideGlass = c.sidebar.glassView;
+  NSColor* blueLayout = layoutBase(sideGlass);
   [model selectSpaceAtIndex:(NSInteger)[model.spaceList.spaces indexOfObject:first]];
   Spin(0.6);
+  NSColor* redLayout = layoutBase(sideGlass);
   XNSidebarView* sb = c.sidebar;
   [sb testSwipeToRaw:-100000];
   CGFloat pitch = fabs(sb.spaceSwipeOffset);
@@ -3059,9 +3121,26 @@ void TestLoadingBarSpaceColor(void) {
   Spin(0.05);
   NSColor* mid = XNLerpColor(red, blue, 0.5, w.effectiveAppearance);
   Check(ColorDistance(bar.barColor, mid) < 0.05, @"mid-swipe: bar colour is the blend");
+  // Layout tint blends live too (does not wait for the landing to appear).
+  if (redLayout && blueLayout && ColorDistance(redLayout, blueLayout) > 0.1) {
+    NSColor* midLayout = layoutBase(sideGlass);
+    Check(sideGlass.layoutTintView.alphaValue > 0.01 && ColorDistance(midLayout, redLayout) > 0.03 &&
+              ColorDistance(midLayout, blueLayout) > 0.03,
+          @"mid-swipe: sidebar glass layout tint is visible, between old and new colours");
+  } else {
+    Check(NO, @"fixture: sidebar glass layout tint has two distinct Spaces' colours");
+  }
   [sb testSwipeToRaw:0];
   [sb testReleaseSwipe];
   Spin(0.9);
+  {
+    NSColor* landed = layoutBase(sideGlass);
+    BOOL isRed = ColorDistance(bar.barColor, red) < 0.02;
+    NSColor* want = isRed ? redLayout : blueLayout;
+    Check(landed && ColorDistance(landed, want) < 0.02 &&
+              sideGlass.layoutTintView.alphaValue > 0.01,
+          @"after landing: layout tint matches the Space, blend overlay not showing");
+  }
   Check(ColorDistance(bar.barColor, red) < 0.02 || ColorDistance(bar.barColor, blue) < 0.02,
         @"after release: snaps to a Space's own colour");
   // No colours: the default accent (renderedColor differs from the red / blue).
@@ -3883,8 +3962,9 @@ void TestPatternBlend(void) {
     const BOOL structureChange = cs.from.pts.count && cs.to.pts.count &&
                                  cs.from.pts.count != cs.to.pts.count;
     if (!reduceMotion && structureChange) {
-      // Another colour structure: the renders cross-fade (a transition).
-      Check([c.spaceBackgroundView.layer animationForKey:kXNSpaceCrossfadeKey] != nil,
+      // Another colour structure: the renders cross-fade (the one driver runs
+      // the overlay by progress).
+      Check(c.spaceColorTransitionActive && c.blendOverlayView && !c.blendOverlayView.hidden,
             [label stringByAppendingString:@" switch: renders cross-fade"]);
     } else if (!reduceMotion) {
       BOOL aMoves = [pa isEqualToString:pb] ? fabs(midNew - ob) > 0.01 && fabs(midNew - oa) > 0.01
@@ -8339,11 +8419,8 @@ void TestCustomizeSpaceColor(void) {
   [model selectSpaceAtIndex:0];
   Spin(0.03);
   CATransition* fade = (CATransition*)[bg.layer animationForKey:kXNSpaceCrossfadeKey];
-  Check(reduceMotion ? fade == nil
-                     : ([fade isKindOfClass:CATransition.class] &&
-                        [fade.type isEqualToString:kCATransitionFade] &&
-                        fabs(fade.duration - 0.25) < 0.001),
-        @"space switch: background cross-fades 0.25s (none under Reduce Motion)");
+  Check(fade == nil && c.spaceColorTransitionActive == !reduceMotion,
+        @"space switch: one driver blends the colours (no CA cross-fade; none under Reduce Motion)");
   Spin(0.3);
   Check(bg.points.count == 2 && SameColor(bg.points[0], RGB(0.9, 0.3, 0.4)) &&
             [bg.patternID isEqualToString:@"none"],
@@ -11767,6 +11844,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSidebarTopmostDuringSwipe);
   XN_RUN(TestPeekSurvivesSwipe);
   XN_RUN(TestLoadingBarSpaceColor);
+  XN_RUN(TestSpaceSwitchWashFade);
   XN_RUN(TestFavoritesFillRows);
   XN_RUN(TestTrafficLightHover);
   XN_RUN(TestSidebarGlassActive);

@@ -129,6 +129,17 @@ typedef NS_ENUM(NSInteger, XNPressStyle) {
 - (void)setLayoutTintPoints:(nullable NSArray<NSColor*>*)points
                       alpha:(CGFloat)alpha
                    animated:(BOOL)animated;
+// Live blend of the layout tint between two Spaces (swipe / slide), by
+// |progress| 0..1, like the flat tint and the background: same structure
+// interpolates the colours in place, else |to| fades in over |from|.
+- (void)blendLayoutTintFromPoints:(nullable NSArray<NSColor*>*)fromPoints
+                            alpha:(CGFloat)fromAlpha
+                         toPoints:(nullable NSArray<NSColor*>*)toPoints
+                            alpha:(CGFloat)toAlpha
+                         progress:(CGFloat)progress;
+// Ends a blend: the overlay shows its own points again (call before
+// -setLayoutTintPoints:alpha:animated: lands on the real values).
+- (void)endLayoutTintBlend;
 // The overlay's view (tests), nil until a tint was set.
 @property(nonatomic, readonly, nullable) NSView* layoutTintView;
 @end

@@ -1120,6 +1120,11 @@ static BOOL XNHasFocusRing(NSView* host) {
 - (instancetype)initWithSpace:(XNSpace*)space {
   if ((self = [super initWithFrame:NSZeroRect])) {
     self.toolTip = space.name;
+    // VoiceOver and UI tests find the button by the Space's name (the emoji
+    // alone says nothing).
+    self.accessibilityElement = YES;
+    self.accessibilityRole = NSAccessibilityButtonRole;
+    self.accessibilityLabel = space.name;
     self.pressEffect = YES;
     _emoji = XNLabel(@"", [NSFont systemFontOfSize:kEmojiPointSize],
                      XNTheme.primaryText);

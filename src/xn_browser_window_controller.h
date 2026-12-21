@@ -129,6 +129,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window);
 // The current space's background view (behind the sidebar and the page
 // hole; hidden while the space has none). Tests.
 @property(nonatomic, readonly) XNSpaceBackgroundView* spaceBackgroundView;
+// YES while a click / model Space switch blends the colours (one driver).
+@property(nonatomic, readonly) BOOL spaceColorTransitionActive;
 // Tests: the neighbour background shown during a swipe blend (nil until one).
 @property(nonatomic, readonly, nullable) XNSpaceBackgroundView* blendOverlayView;
 // Soft colour pools on the backdrop behind the glass, shown only without a
