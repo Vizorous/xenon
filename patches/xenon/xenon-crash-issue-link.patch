@@ -1,0 +1,20 @@
+Crash page: "file a bug" opens a new issue on Xenon's GitHub
+(Vizorous/xenon) instead of Helium's. Xenon has no issue template,
+so the template parameter is dropped.
+
+--- a/components/crash/core/browser/resources/crashes.ts
++++ b/components/crash/core/browser/resources/crashes.ts
+@@ -218,12 +218,11 @@
+         'about it.',
+   ];
+   const params: {[key: string]: string} = {
+-    template: 'bug-report.yml',
+     version,
+     os,
+     additional: commentLines.join('\n'),
+   };
+-  let href = 'https://github.com/imputnet/helium/issues/new';
++  let href = 'https://github.com/Vizorous/xenon/issues/new';
+   for (const param in params) {
+     href = appendParam(href, param, params[param]!);
+   }
