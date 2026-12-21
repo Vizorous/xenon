@@ -1,0 +1,7 @@
+.DS_Store
+# Build outputs and caches inside src/.
+src/**/out/
+__pycache__/
+# Local setup logs and prototypes.
+setup-logs/
+welcome-lab/

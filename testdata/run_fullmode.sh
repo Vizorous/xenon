@@ -5,7 +5,7 @@
 # "Testing Display". Run it ONLY after the owner said in chat that they are
 # away for this run; the assistant then sets XN_FULLMODE=1. Never from a
 # schedule or another suite. Everything else (quiet mode) is in
-# build/src/chrome/browser/ui/cocoa/xenon/testdata/run_selftests.sh and the
+# src/testdata/run_selftests.sh and the
 # standalone --uitest suite.
 #
 # Usage:
@@ -22,7 +22,7 @@
 # logged; report in docs/xenon-verify/fullmode-<date>.md.
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-SRC="$REPO/build/src"
+SRC="$REPO/helium/build/src"
 XEN="$SRC/chrome/browser/ui/cocoa/xenon"   # make_fixtures.sh, xn_slow_server.py (repo src/, linked into the tree)
 FM="$REPO/testdata/fullmode"
 DRIVER="$REPO/build/fullmode/xn_driver"

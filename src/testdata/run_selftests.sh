@@ -8,9 +8,9 @@
 # Results: $FIX/logs/<phase>.log, summary on stdout.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-SRC="${SRC:-$(cd "$HERE/../../../../../.." && pwd)}"   # build/src
-# Run from the repo's src/ (not through build/src): use the repo's build/src.
-[ -d "$SRC/chrome" ] || SRC="$(cd "$HERE/../../build/src" && pwd)"
+SRC="${SRC:-$(cd "$HERE/../../../../../.." && pwd)}"   # helium/build/src
+# Run from the repo's src/ (not through the link in the tree): use helium/build/src.
+[ -d "$SRC/chrome" ] || SRC="$(cd "$HERE/../../helium/build/src" && pwd)"
 APP="${APP:-$SRC/out/Default/Xenon.app}"   # APP=.../out/Release/Xenon.app for a release build
 FIX="${FIX:-/tmp/xenon-fixtures}"
 PORT=8799
@@ -94,7 +94,7 @@ PHASES=("$@")
 # Opt-in only (named on the command line): soak (XN_SOAK_MIN, default 30 min),
 # tabs-crash (real chrome://crash), bench, onscreen, ubo, fullscreen, helium-ui
 # (stock Helium chrome must not be drawn; prints XENON-HELIUMUI lines).
-REPO="${REPO:-$(cd "$SRC/../.." && pwd)}"
+REPO="${REPO:-$(cd "$SRC/../../.." && pwd)}"   # the xenon repo
 THRESHOLDS="$REPO/testdata/fullmode/thresholds.env"
 case "$APP" in */out/Release/*) PERF_COL=REL;; *) PERF_COL=DEV;; esac
 PERF_ARGS=(--xenon-selftest-page-base=$BASE --xenon-perf-thresholds="$THRESHOLDS" --xenon-perf-column=$PERF_COL)

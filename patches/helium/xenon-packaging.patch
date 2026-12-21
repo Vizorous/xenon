@@ -1,0 +1,111 @@
+Xenon: product name in Helium's packaging scripts (Helium.app -> Xenon.app,
+net.imput.helium -> com.vizorous.xenon). Applied to the helium submodule by
+dev.sh; Helium's git history stays untouched.
+
+diff --git a/.github/scripts/github_prepare_artifacts.sh b/.github/scripts/github_prepare_artifacts.sh
+index 6b36180..29224e2 100755
+--- a/.github/scripts/github_prepare_artifacts.sh
++++ b/.github/scripts/github_prepare_artifacts.sh
+@@ -17,7 +17,7 @@ if [ -f "$_root_dir/build_finished_$_target_cpu.log" ]; then
+ 
+   cd "$_src_dir"
+ 
+-  xattr -cs out/Default/Helium.app
++  xattr -cs out/Default/Xenon.app
+ 
+   # Prepar the certificate for app signing
+   echo $MACOS_CERTIFICATE | base64 --decode > "$TMPDIR/certificate.p12"
+diff --git a/devutils/generate_dmg_dsstore.sh b/devutils/generate_dmg_dsstore.sh
+index 4051843..0cb8f6d 100755
+--- a/devutils/generate_dmg_dsstore.sh
++++ b/devutils/generate_dmg_dsstore.sh
+@@ -9,8 +9,8 @@ _tmp="$(mktemp -d)"
+ trap 'hdiutil detach "$_tmp/mnt" -quiet 2>/dev/null' EXIT
+ 
+ # Stub bundle is enough, the .DS_Store only records file names
+-mkdir -p "$_tmp/Helium.app/Contents/Resources" "$_tmp/mnt"
+-cp "$_resources/assets/app.icns" "$_tmp/Helium.app/Contents/Resources/"
++mkdir -p "$_tmp/Xenon.app/Contents/Resources" "$_tmp/mnt"
++cp "$_resources/assets/app.icns" "$_tmp/Xenon.app/Contents/Resources/"
+ ln -s "$_resources/dmg.json" "$_resources/dmg_background.png" "$_tmp/"
+ 
+ npx -y appdmg@0.6.6 "$_tmp/dmg.json" "$_tmp/layout.dmg"
+diff --git a/devutils/generate_sparkle_deltas.py b/devutils/generate_sparkle_deltas.py
+index 240e0ca..38313c9 100644
+--- a/devutils/generate_sparkle_deltas.py
++++ b/devutils/generate_sparkle_deltas.py
+@@ -79,7 +79,7 @@ def generate_delta_for(version, urls, args):
+       print(f.name)
+       with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
+         with mount(f.name, d1), mount(args[i], d2):
+-          do_diff(d1 + '/Helium.app', d2 + '/Helium.app', f'{args[2]}/{version}-{arch}.delta')
++          do_diff(d1 + '/Xenon.app', d2 + '/Xenon.app', f'{args[2]}/{version}-{arch}.delta')
+ 
+ 
+ if __name__ == '__main__':
+diff --git a/resources/dmg.json b/resources/dmg.json
+index f727359..8309b5e 100644
+--- a/resources/dmg.json
++++ b/resources/dmg.json
+@@ -1,11 +1,11 @@
+ {
+-    "title": "Helium",
+-    "icon": "Helium.app/Contents/Resources/app.icns",
++    "title": "Xenon",
++    "icon": "Xenon.app/Contents/Resources/app.icns",
+     "background": "dmg_background.png",
+ 
+     "icon-size": 90,
+     "contents": [
+-        { "x": 175, "y": 130, "type": "file", "path": "Helium.app" },
++        { "x": 175, "y": 130, "type": "file", "path": "Xenon.app" },
+         { "x": 175, "y": 370, "type": "link", "path": "/Applications" }
+     ],
+ 
+diff --git a/sign_and_package_app.sh b/sign_and_package_app.sh
+index 02ce550..064c9eb 100755
+--- a/sign_and_package_app.sh
++++ b/sign_and_package_app.sh
+@@ -1,13 +1,13 @@
+ #!/bin/bash -eux
+ 
+ _root_dir="$(dirname "$(greadlink -f "$0")")"
+-_app="out/Default/Helium.app"
+-_packaging="out/Default/Helium Packaging"
++_app="out/Default/Xenon.app"
++_packaging="out/Default/Xenon Packaging"
+ 
+ if [ -n "${MACOS_CERTIFICATE_NAME:-}" ]; then
+   if [ -n "${PROD_MACOS_SPECIAL_ENTITLEMENTS_PROFILE_PATH:-}" ]; then
+     # Chromium embeds this profile from its packaging inputs during signing.
+-    cp "$PROD_MACOS_SPECIAL_ENTITLEMENTS_PROFILE_PATH" "$_packaging/Helium.provisionprofile"
++    cp "$PROD_MACOS_SPECIAL_ENTITLEMENTS_PROFILE_PATH" "$_packaging/Xenon.provisionprofile"
+   fi
+ 
+   CREDENTIAL_ARGS=(store-credentials notarytool-profile)
+@@ -30,7 +30,7 @@ if [ -n "${MACOS_CERTIFICATE_NAME:-}" ]; then
+     --disable-packaging --notarize \
+     "${NOTARY_ARGS[@]}"
+ 
+-  _app="out/Default/signed/stable/Helium.app"
++  _app="out/Default/signed/stable/Xenon.app"
+ else
+   echo "warn: MACOS_CERTIFICATE_NAME is missing; skipping notarization" >&2
+   codesign --force --deep --sign - "$_app"
+@@ -47,7 +47,7 @@ fi
+ chrome/installer/mac/pkg-dmg \
+   --sourcefile --source "$_app" \
+   --target "$OUT_DMG_PATH" \
+-  --volname Helium --format ULMO \
++  --volname Xenon --format ULMO \
+   --icon "$_app/Contents/Resources/app.icns" \
+   --symlink /Applications:/Applications \
+   --mkdir .background \
+@@ -58,6 +58,6 @@ chrome/installer/mac/pkg-dmg \
+ if [ -n "${MACOS_CERTIFICATE_NAME:-}" ]; then
+   codesign \
+     --sign "$MACOS_CERTIFICATE_NAME" \
+-    --identifier net.imput.helium --force \
++    --identifier com.vizorous.xenon --force \
+     "$OUT_DMG_PATH"
+ fi

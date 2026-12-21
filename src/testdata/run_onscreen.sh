@@ -8,8 +8,8 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="${SRC:-$(cd "$HERE/../../../../../.." && pwd)}"
-# Run from the repo's src/ (not through build/src): use the repo's build/src.
-[ -d "$SRC/chrome" ] || SRC="$(cd "$HERE/../../build/src" && pwd)"
+# Run from the repo's src/ (not through the link in the tree): use helium/build/src.
+[ -d "$SRC/chrome" ] || SRC="$(cd "$HERE/../../helium/build/src" && pwd)"
 APP="$SRC/out/Default/Xenon.app"
 PROF=/tmp/xenon-onscreen-profile
 rm -rf "$PROF"

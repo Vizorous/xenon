@@ -1,0 +1,39 @@
+Xenon: rename the strings Helium's macOS patches add (keychain item,
+app data folder, keychain error text). Applied after Helium's patches, so
+Helium's own patch files stay untouched.
+
+--- a/components/os_crypt/common/keychain_password_mac.mm
++++ b/components/os_crypt/common/keychain_password_mac.mm
+@@ -31,8 +31,8 @@
+ // These two strings ARE indeed user facing.  But they are used to access
+ // the encryption keyword.  So as to not lose encrypted data when system
+ // locale changes we DO NOT LOCALIZE.
+-const char kDefaultServiceName[] = "Helium Storage Key";
+-const char kDefaultAccountName[] = "Helium";
++const char kDefaultServiceName[] = "Xenon Storage Key";
++const char kDefaultAccountName[] = "Xenon";
+ 
+ // These values are persisted to logs. Entries should not be renumbered and
+ // numeric values should never be reused.
+--- a/chrome/common/chrome_paths_mac.mm
++++ b/chrome/common/chrome_paths_mac.mm
+@@ -32,7 +32,7 @@
+     product_dir_name = [product_dir_name_ns fileSystemRepresentation];
+ 
+     if (!product_dir_name) {
+-      product_dir_name = "net.imput.helium";
++      product_dir_name = "com.vizorous.xenon";
+     }
+ 
+     // Leaked, but the only caller initializes a static with this result, so it
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -12088,7 +12088,7 @@
+ 
+       <if expr="is_macosx">
+         <message name="IDS_KEYCHAIN_STARTUP_ERROR" desc="Startup error shown when the browser cannot access its macOS Keychain encryption key.">
+-          Helium couldn't access the macOS Keychain. To protect your data, the browser will close. If prompted by macOS, allow access to Helium's encryption key. Quit any other copies of Helium, then reopen it.
++          Xenon couldn't access the macOS Keychain. To protect your data, the browser will close. If prompted by macOS, allow access to Xenon's encryption key. Quit any other copies of Xenon, then reopen it.
+         </message>
+         <!-- Confirm to quit panel -->
+         <message name="IDS_CONFIRM_TO_QUIT_DESCRIPTION" desc="Instructions for how the user should confirm quitting.">

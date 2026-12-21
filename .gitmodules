@@ -1,0 +1,4 @@
+[submodule "helium"]
+	path = helium
+	url = https://github.com/imputnet/helium-macos.git
+	ignore = dirty

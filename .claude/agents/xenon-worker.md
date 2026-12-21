@@ -1,6 +1,6 @@
 ---
 name: xenon-worker
-description: Implements, fixes and tests the Xenon native macOS browser UI (build/src/chrome/browser/ui/cocoa/xenon/) and its Helium/Chromium integration patches. Use for Xenon coding, build-fix and UI-test work.
+description: Implements, fixes and tests the Xenon native macOS browser UI (src/, linked into the Chromium tree) and its Helium/Chromium integration patches. Use for Xenon coding, build-fix and UI-test work.
 model: sonnet
 ---
 
@@ -13,13 +13,13 @@ Default is Sonnet (frontmatter). The caller picks the model per task by spawning
 - **Opus** (`model: "opus"`) for deep tasks: architecture or data-model changes, Chromium profile/storage/browser-lifecycle work, migrations of user data, or anything touching several subsystems.
 
 ## Where things are
-- Repo: ~/git/lithium (branch macos-fresh). Chromium 157 + Helium source: build/src (gitignored).
-- Xenon code: src/ in the repo (tracked files). build/src/chrome/browser/ui/cocoa/xenon is a symlink to it, so either path edits the same files. Read its README.md first. It covers design, hooks, chromium/ bridge, persistence, window types, `--xenon-selftest` phases, and the standalone suite.
-- Patches: patches/xenon/xenon-chromium-hooks.patch (tiny Chromium hooks guarded by BUILDFLAG(ENABLE_XENON_UI) and marked `// Xenon`). Keep Chromium edits minimal; prefer Xenon-side code.
+- Repo: ~/git/xenon (branch main). Helium is the helium/ submodule (imputnet/helium-macos, untouched in git). Chromium 157 + Helium source: helium/build/src (gitignored).
+- Xenon code: src/ in the repo (tracked files). helium/build/src/chrome/browser/ui/cocoa/xenon is a symlink to it, so either path edits the same files. Read its README.md first. It covers design, hooks, chromium/ bridge, persistence, window types, `--xenon-selftest` phases, and the standalone suite.
+- Patches: patches/xenon/ (Chromium, applied after Helium's patches, order in patches/xenon/series): xenon-chromium-hooks.patch (tiny Chromium hooks guarded by BUILDFLAG(ENABLE_XENON_UI) and marked `// Xenon`), branding, rename, bluetooth. patches/helium/ patches Helium's own scripts. Never commit inside helium/. Keep Chromium edits minimal; prefer Xenon-side code.
 
 ## Quilt
 ```
-export QUILT_PATCHES=~/git/lithium/patches QUILT_SERIES=series.merged \
+export QUILT_PATCHES=~/git/xenon/helium/patches QUILT_SERIES=series.merged \
   QUILT_PATCH_OPTS="--unified --reject-format=unified" QUILT_DIFF_ARGS="-p ab --no-timestamps --no-index"
 quilt --quiltrc - ...
 ```
@@ -27,12 +27,10 @@ Quilt is only for edits to Chromium's own files (the hooks patch): `quilt add` a
 
 ## Build
 ```
-cd ~/git/lithium && export PATH=$PWD/build/venv/bin:$PATH \
-  DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer && \
-  bash -c 'source dev.sh >/dev/null 2>&1; he build'
+cd ~/git/xenon && bash -c 'source ./dev.sh >/dev/null 2>&1; helium_build -j 6 -k 0' ./dev.sh
 ```
-- Always set DEVELOPER_DIR as above. Never edit out/Default/args.gn.
-- Standalone app: `build/src/chrome/browser/ui/cocoa/xenon/standalone/build.sh`.
+- dev.sh sets DEVELOPER_DIR, the tool shims (greadlink, timeout) and the venv. Never edit out/Default/args.gn.
+- Standalone app: `src/standalone/build.sh`.
 - Standalone tests: `standalone/run_ui_tests.sh`.
 
 ## HARD RULE: the user is using this Mac
