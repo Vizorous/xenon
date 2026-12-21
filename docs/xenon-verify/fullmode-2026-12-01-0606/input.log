@@ -1,0 +1,540 @@
+2026-12-01T05:52:33-0500	real	launch	day --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-day --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:52:34.532-05:00	real	activate	pid 65241	pid=65241
+2026-12-01T05:52:36.330-05:00	real	key	cmd+l	pid=65241
+2026-12-01T05:52:36.543-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=65241
+2026-12-01T05:52:41.241-05:00	real	key	return	pid=65241
+2026-12-01T05:52:41.723-05:00	real	key	cmd+q	pid=65241
+2026-12-01T05:52:41-0500	real	launch	restore --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-restore --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:52:42.887-05:00	real	activate	pid 65344	pid=65344
+2026-12-01T05:52:44.662-05:00	real	key	cmd+l	pid=65344
+2026-12-01T05:52:44.873-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=65344
+2026-12-01T05:52:49.555-05:00	real	key	return	pid=65344
+2026-12-01T05:52:49.879-05:00	real	key	cmd+t	pid=65344
+2026-12-01T05:52:50.099-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=65344
+2026-12-01T05:52:54.879-05:00	real	key	return	pid=65344
+2026-12-01T05:52:55.207-05:00	real	key	cmd+t	pid=65344
+2026-12-01T05:52:55.418-05:00	real	type	http://127.0.0.1:8797/fm-find.html	pid=65344
+2026-12-01T05:53:00.206-05:00	real	key	return	pid=65344
+2026-12-01T05:53:02.552-05:00	real	key	cmd+q	pid=65344
+2026-12-01T05:53:02-0500	real	launch	restore --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-restore --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=65344
+2026-12-01T05:53:03.733-05:00	real	activate	pid 65463	pid=65463
+2026-12-01T05:53:05.858-05:00	real	key	cmd+q	pid=65463
+2026-12-01T05:53:06-0500	real	launch	search --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-search --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:53:07.026-05:00	real	activate	pid 65542	pid=65542
+2026-12-01T05:53:08.825-05:00	real	key	cmd+t	pid=65542
+2026-12-01T05:53:09.044-05:00	real	type	xenon fullmode pangolin	pid=65542
+2026-12-01T05:53:12.289-05:00	real	key	return	pid=65542
+2026-12-01T05:53:12.628-05:00	real	key	cmd+q	pid=65542
+2026-12-01T05:53:12-0500	real	launch	tabs --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-tabs --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:53:13.810-05:00	real	activate	pid 65627	pid=65627
+2026-12-01T05:53:16.067-05:00	real	key	cmd+t	pid=65627
+2026-12-01T05:53:17.226-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=1	pid=65627
+2026-12-01T05:53:22.926-05:00	real	key	return	pid=65627
+2026-12-01T05:53:23.781-05:00	real	key	cmd+t	pid=65627
+2026-12-01T05:53:24.973-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=2	pid=65627
+2026-12-01T05:53:30.703-05:00	real	key	return	pid=65627
+2026-12-01T05:53:31.556-05:00	real	key	cmd+t	pid=65627
+2026-12-01T05:53:32.733-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=3	pid=65627
+2026-12-01T05:53:38.488-05:00	real	key	return	pid=65627
+2026-12-01T05:53:39.338-05:00	real	key	cmd+t	pid=65627
+2026-12-01T05:53:40.500-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=4	pid=65627
+2026-12-01T05:53:46.245-05:00	real	key	return	pid=65627
+2026-12-01T05:53:47.095-05:00	real	key	cmd+t	pid=65627
+2026-12-01T05:53:48.261-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=5	pid=65627
+2026-12-01T05:53:53.997-05:00	real	key	return	pid=65627
+2026-12-01T05:53:54-0500	real	launch	pin --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-pin --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:53:55.635-05:00	real	activate	pid 65882	pid=65882
+2026-12-01T05:53:57.389-05:00	real	key	cmd+l	pid=65882
+2026-12-01T05:53:57.603-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=65882
+2026-12-01T05:54:02.344-05:00	real	key	return	pid=65882
+2026-12-01T05:54:02.770-05:00	real	click	1649,268 right	pid=65882
+2026-12-01T05:54:03.530-05:00	real	click	1720,303 left	pid=65882
+2026-12-01T05:54:05.894-05:00	real	key	cmd+q	pid=65882
+2026-12-01T05:54:06-0500	real	launch	spaces --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-spaces --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:54:07.079-05:00	real	activate	pid 65986	pid=65986
+2026-12-01T05:54:08.839-05:00	real	key	ctrl+cmd+n	pid=65986
+2026-12-01T05:54:09.247-05:00	real	type	Second	pid=65986
+2026-12-01T05:54:10.186-05:00	real	key	return	pid=65986
+2026-12-01T05:54:11.540-05:00	real	key	ctrl+cmd+left	pid=65986
+2026-12-01T05:54:12.782-05:00	real	key	ctrl+2	pid=65986
+2026-12-01T05:54:13.848-05:00	real	swipe-right	2517,530 dx=600 dy=0	pid=65986
+2026-12-01T05:54:15.873-05:00	real	swipe-left	2517,530 dx=-600 dy=0	pid=65986
+2026-12-01T05:54:17.497-05:00	real	key	cmd+q	pid=65986
+2026-12-01T05:54:17-0500	real	launch	download --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-download --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:54:18.695-05:00	real	activate	pid 66091	pid=66091
+2026-12-01T05:54:20.464-05:00	real	key	cmd+l	pid=66091
+2026-12-01T05:54:20.681-05:00	real	type	http://127.0.0.1:8797/fm-download.html	pid=66091
+2026-12-01T05:54:26.082-05:00	real	key	return	pid=66091
+2026-12-01T05:54:26.518-05:00	real	click	2517,200 left	pid=66091
+2026-12-01T05:54:27.213-05:00	real	key	cmd+q	pid=66091
+2026-12-01T05:54:27-0500	real	launch	permission --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-permission --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:54:28.446-05:00	real	activate	pid 66197	pid=66197
+2026-12-01T05:54:30.195-05:00	real	key	cmd+l	pid=66197
+2026-12-01T05:54:30.412-05:00	real	type	http://127.0.0.1:8797/fm-perm.html	pid=66197
+2026-12-01T05:54:35.207-05:00	real	key	return	pid=66197
+2026-12-01T05:54:35.552-05:00	real	click	2517,200 left	pid=66197
+2026-12-01T05:54:36.045-05:00	real	click	2036,201 left	pid=66197
+2026-12-01T05:54:36.681-05:00	real	key	cmd+q	pid=66197
+2026-12-01T05:54:36-0500	real	launch	find --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-find --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:54:37.855-05:00	real	activate	pid 66312	pid=66312
+2026-12-01T05:54:39.610-05:00	real	key	cmd+l	pid=66312
+2026-12-01T05:54:39.821-05:00	real	type	http://127.0.0.1:8797/fm-find.html	pid=66312
+2026-12-01T05:54:44.599-05:00	real	key	return	pid=66312
+2026-12-01T05:54:44.919-05:00	real	key	cmd+f	pid=66312
+2026-12-01T05:54:45.205-05:00	real	type	pangolin	pid=66312
+2026-12-01T05:54:46.973-05:00	real	key	return	pid=66312
+2026-12-01T05:54:47.189-05:00	real	key	escape	pid=66312
+2026-12-01T05:54:48.031-05:00	real	key	cmd+q	pid=66312
+2026-12-01T05:54:48-0500	real	launch	rebind --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-rebind --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:54:49.203-05:00	real	activate	pid 66416	pid=66416
+2026-12-01T05:54:50.966-05:00	real	key	cmd+l	pid=66416
+2026-12-01T05:54:51.181-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=66416
+2026-12-01T05:54:55.834-05:00	real	key	return	pid=66416
+2026-12-01T05:54:56.159-05:00	real	key	cmd+,	pid=66416
+2026-12-01T05:54:56.575-05:00	real	REFUSED	window under 2486,421 owned by UserNotificationCenter pid 10947	pid=66416
+2026-12-01T05:54:56-0500	real	launch	video --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-video --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:54:57.745-05:00	real	activate	pid 66511	pid=66511
+2026-12-01T05:54:59.515-05:00	real	key	cmd+l	pid=66511
+2026-12-01T05:54:59.732-05:00	real	type	http://127.0.0.1:8797/fm-video.html	pid=66511
+2026-12-01T05:55:04.634-05:00	real	key	return	pid=66511
+2026-12-01T05:55:04.999-05:00	real	click	2517,530 double	pid=66511
+2026-12-01T05:55:07.541-05:00	real	key	escape	pid=66511
+2026-12-01T05:55:10.938-05:00	real	key	cmd+q	pid=66511
+2026-12-01T05:55:11-0500	real	launch	relaunch --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-relaunch --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:55:12.113-05:00	real	activate	pid 66645	pid=66645
+2026-12-01T05:55:13.871-05:00	real	key	cmd+l	pid=66645
+2026-12-01T05:55:14.088-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=66645
+2026-12-01T05:55:18.746-05:00	real	key	return	pid=66645
+2026-12-01T05:55:19.075-05:00	real	key	ctrl+cmd+n	pid=66645
+2026-12-01T05:55:19.463-05:00	real	type	Kept	pid=66645
+2026-12-01T05:55:20.187-05:00	real	key	return	pid=66645
+2026-12-01T05:55:22.410-05:00	real	key	cmd+q	pid=66645
+2026-12-01T05:55:22-0500	real	launch	relaunch --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-relaunch --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=66645
+2026-12-01T05:55:23.572-05:00	real	activate	pid 66731	pid=66731
+2026-12-01T05:55:25.442-05:00	real	key	cmd+q	pid=66731
+2026-12-01T05:55:25-0500	real	launch	crash --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-crash --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:55:26.646-05:00	real	activate	pid 66798	pid=66798
+2026-12-01T05:55:28.412-05:00	real	key	cmd+l	pid=66798
+2026-12-01T05:55:28.623-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=66798
+2026-12-01T05:55:33.396-05:00	real	key	return	pid=66798
+2026-12-01T05:55:36-0500	real	kill-9	test browser	pid=66798
+2026-12-01T05:55:37-0500	real	launch	crash --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-crash --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=66798
+2026-12-01T05:55:38.672-05:00	real	activate	pid 66876	pid=66876
+2026-12-01T05:55:40.388-05:00	real	key	cmd+q	pid=66876
+2026-12-01T05:55:40-0500	real	launch	entry --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-entry --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:55:41.565-05:00	real	activate	pid 66939	pid=66939
+2026-12-01T05:55:43.322-05:00	real	key	cmd+,	pid=66939
+2026-12-01T05:55:43.628-05:00	real	key	cmd+w	pid=66939
+2026-12-01T05:55:43.944-05:00	real	click	3249,86 left	pid=66939
+2026-12-01T05:55:44.847-05:00	real	key	cmd+w	pid=66939
+2026-12-01T05:55:45.053-05:00	real	key	cmd+q	pid=66939
+2026-12-01T05:55:45-0500	real	launch	profiles --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-profiles --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:55:46.651-05:00	real	activate	pid 67018	pid=67018
+2026-12-01T05:55:48.401-05:00	real	key	cmd+,	pid=67018
+2026-12-01T05:55:48.739-05:00	real	REFUSED	window under 2370,421 owned by UserNotificationCenter pid 10947	pid=67018
+2026-12-01T05:55:48-0500	real	launch	links --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-links --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:55:49.922-05:00	real	activate	pid 67084	pid=67084
+2026-12-01T05:55:51.688-05:00	real	key	ctrl+cmd+n	pid=67084
+2026-12-01T05:55:52.100-05:00	real	type	Work	pid=67084
+2026-12-01T05:55:52.810-05:00	real	key	return	pid=67084
+2026-12-01T05:55:54.040-05:00	real	key	ctrl+1	pid=67084
+2026-12-01T05:55:54.258-05:00	real	key	cmd+,	pid=67084
+2026-12-01T05:55:54.620-05:00	real	REFUSED	window under 2426,421 owned by UserNotificationCenter pid 10947	pid=67084
+2026-12-01T05:55:54-0500	real	launch	media --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-media --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940 --autoplay-policy=no-user-gesture-required	pid=0
+2026-12-01T05:55:55.752-05:00	real	activate	pid 67164	pid=67164
+2026-12-01T05:55:57.517-05:00	real	key	cmd+l	pid=67164
+2026-12-01T05:55:57.731-05:00	real	type	http://127.0.0.1:8797/xn-audio.html	pid=67164
+2026-12-01T05:56:02.654-05:00	real	key	return	pid=67164
+2026-12-01T05:56:03.632-05:00	real	click	1727,268 left	pid=67164
+2026-12-01T05:56:04-0500	real	launch	pinanim --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-pinanim --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:56:05.915-05:00	real	activate	pid 67293	pid=67293
+2026-12-01T05:56:07.671-05:00	real	key	cmd+l	pid=67293
+2026-12-01T05:56:07.890-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=67293
+2026-12-01T05:56:12.541-05:00	real	key	return	pid=67293
+2026-12-01T05:56:12.869-05:00	real	key	cmd+t	pid=67293
+2026-12-01T05:56:13.084-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=67293
+2026-12-01T05:56:17.856-05:00	real	key	return	pid=67293
+2026-12-01T05:56:18.274-05:00	real	click	1649,306 right	pid=67293
+2026-12-01T05:56:19.430-05:00	real	click	1720,341 left	pid=67293
+2026-12-01T05:56:21.291-05:00	real	key	cmd+q	pid=67293
+2026-12-01T05:56:21-0500	real	launch	fade --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-fade --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:56:22.469-05:00	real	activate	pid 67425	pid=67425
+2026-12-01T05:56:24.231-05:00	real	key	ctrl+cmd+n	pid=67425
+2026-12-01T05:56:24.643-05:00	real	type	Plain	pid=67425
+2026-12-01T05:56:25.462-05:00	real	key	return	pid=67425
+2026-12-01T05:56:26.804-05:00	real	click	1547,968 left	pid=67425
+2026-12-01T05:56:27.746-05:00	real	click	1618,733 left	pid=67425
+2026-12-01T05:56:28.130-05:00	real	key	escape	pid=67425
+2026-12-01T05:56:28.865-05:00	real	key	ctrl+1	pid=67425
+2026-12-01T05:56:30.202-05:00	real	click	1547,968 left	pid=67425
+2026-12-01T05:56:30.824-05:00	real	click	1826,733 left	pid=67425
+2026-12-01T05:56:31.297-05:00	real	key	escape	pid=67425
+2026-12-01T05:56:33.041-05:00	real	key	ctrl+2	pid=67425
+2026-12-01T05:56:34-0500	real	launch	glass --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-glass --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:56:35.428-05:00	real	activate	pid 67540	pid=67540
+2026-12-01T05:56:37.184-05:00	real	key	cmd+l	pid=67540
+2026-12-01T05:56:37.395-05:00	real	type	http://127.0.0.1:8797/fm-behind.html	pid=67540
+2026-12-01T05:56:42.488-05:00	real	key	return	pid=67540
+2026-12-01T05:56:42.817-05:00	real	key	cmd+n	pid=67540
+2026-12-01T05:56:43.034-05:00	real	key	cmd+l	pid=67540
+2026-12-01T05:56:43.254-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=67540
+2026-12-01T05:56:48.056-05:00	real	key	return	pid=67540
+2026-12-01T05:56:50.914-05:00	real	key	cmd+q	pid=67540
+2026-12-01T05:56:51-0500	real	launch	appearance --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-appearance --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:56:52.079-05:00	real	activate	pid 67683	pid=67683
+2026-12-01T05:56:53.836-05:00	real	key	cmd+,	pid=67683
+2026-12-01T05:56:54.186-05:00	real	REFUSED	window under 2304,421 owned by UserNotificationCenter pid 10947	pid=67683
+2026-12-01T05:56:54-0500	real	launch	text --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-text --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:56:55.345-05:00	real	activate	pid 67749	pid=67749
+2026-12-01T05:56:57.194-05:00	real	key	cmd+q	pid=67749
+2026-12-01T05:56:57-0500	real	launch	cold1 --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-cold1 --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:56:58.394-05:00	real	activate	pid 67816	pid=67816
+2026-12-01T05:57:00.194-05:00	real	key	cmd+l	pid=67816
+2026-12-01T05:57:00.412-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=67816
+2026-12-01T05:57:05.077-05:00	real	key	return	pid=67816
+2026-12-01T05:57:05.400-05:00	real	key	cmd+q	pid=67816
+2026-12-01T05:57:05-0500	real	launch	cold2 --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-cold2 --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=67816
+2026-12-01T05:57:06.534-05:00	real	activate	pid 67890	pid=67890
+2026-12-01T05:57:08.281-05:00	real	key	cmd+l	pid=67890
+2026-12-01T05:57:08.486-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=67890
+2026-12-01T05:57:13.163-05:00	real	key	return	pid=67890
+2026-12-01T05:57:13.486-05:00	real	key	cmd+q	pid=67890
+2026-12-01T05:57:13-0500	real	launch	cold3 --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-cold3 --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=67890
+2026-12-01T05:57:14.634-05:00	real	activate	pid 67957	pid=67957
+2026-12-01T05:57:16.390-05:00	real	key	cmd+l	pid=67957
+2026-12-01T05:57:16.601-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=67957
+2026-12-01T05:57:21.295-05:00	real	key	return	pid=67957
+2026-12-01T05:57:21.618-05:00	real	key	cmd+q	pid=67957
+2026-12-01T05:57:21-0500	real	launch	cold1 --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-cold1 --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=67957
+2026-12-01T05:57:22.767-05:00	real	activate	pid 68028	pid=68028
+2026-12-01T05:57:24.527-05:00	real	key	cmd+q	pid=68028
+2026-12-01T05:57:24-0500	real	launch	cold1 --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-cold1 --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=68028
+2026-12-01T05:57:25.636-05:00	real	activate	pid 68070	pid=68070
+2026-12-01T05:57:27.437-05:00	real	key	cmd+q	pid=68070
+2026-12-01T05:57:27-0500	real	launch	cold1 --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-cold1 --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=68070
+2026-12-01T05:57:28.583-05:00	real	activate	pid 68112	pid=68112
+2026-12-01T05:57:30.340-05:00	real	key	cmd+q	pid=68112
+2026-12-01T05:57:30-0500	real	launch	memory --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-memory --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:57:31.683-05:00	real	activate	pid 68182	pid=68182
+2026-12-01T05:57:33.444-05:00	real	key	cmd+l	pid=68182
+2026-12-01T05:57:33.656-05:00	real	type	http://127.0.0.1:8797/fm-find.html	pid=68182
+2026-12-01T05:57:38.439-05:00	real	key	return	pid=68182
+2026-12-01T05:57:44.738-05:00	real	key	ctrl+cmd+n	pid=68182
+2026-12-01T05:57:45.162-05:00	real	type	S2	pid=68182
+2026-12-01T05:57:45.557-05:00	real	key	return	pid=68182
+2026-12-01T05:57:46.784-05:00	real	key	cmd+l	pid=68182
+2026-12-01T05:57:47.002-05:00	real	type	http://127.0.0.1:8797/fm-find.html?s=1	pid=68182
+2026-12-01T05:57:52.430-05:00	real	key	return	pid=68182
+2026-12-01T05:57:52.644-05:00	real	key	ctrl+cmd+n	pid=68182
+2026-12-01T05:57:53.018-05:00	real	type	S3	pid=68182
+2026-12-01T05:57:53.410-05:00	real	key	return	pid=68182
+2026-12-01T05:57:54.651-05:00	real	key	cmd+l	pid=68182
+2026-12-01T05:57:54.870-05:00	real	type	http://127.0.0.1:8797/fm-find.html?s=2	pid=68182
+2026-12-01T05:58:00.321-05:00	real	key	return	pid=68182
+2026-12-01T05:58:06.752-05:00	real	key	ctrl+cmd+n	pid=68182
+2026-12-01T05:58:07.139-05:00	real	type	S4	pid=68182
+2026-12-01T05:58:07.525-05:00	real	key	return	pid=68182
+2026-12-01T05:58:08.760-05:00	real	key	cmd+l	pid=68182
+2026-12-01T05:58:08.985-05:00	real	type	http://127.0.0.1:8797/fm-find.html?s=3	pid=68182
+2026-12-01T05:58:14.430-05:00	real	key	return	pid=68182
+2026-12-01T05:58:14.640-05:00	real	key	ctrl+cmd+n	pid=68182
+2026-12-01T05:58:15.020-05:00	real	type	S5	pid=68182
+2026-12-01T05:58:15.400-05:00	real	key	return	pid=68182
+2026-12-01T05:58:16.626-05:00	real	key	cmd+l	pid=68182
+2026-12-01T05:58:16.843-05:00	real	type	http://127.0.0.1:8797/fm-find.html?s=4	pid=68182
+2026-12-01T05:58:22.268-05:00	real	key	return	pid=68182
+2026-12-01T05:58:22.487-05:00	real	key	ctrl+cmd+n	pid=68182
+2026-12-01T05:58:22.868-05:00	real	type	S6	pid=68182
+2026-12-01T05:58:23.246-05:00	real	key	return	pid=68182
+2026-12-01T05:58:24.471-05:00	real	key	cmd+l	pid=68182
+2026-12-01T05:58:24.687-05:00	real	type	http://127.0.0.1:8797/fm-find.html?s=5	pid=68182
+2026-12-01T05:58:30.120-05:00	real	key	return	pid=68182
+2026-12-01T05:58:36.933-05:00	real	key	cmd+q	pid=68182
+2026-12-01T05:58:37-0500	real	launch	frames --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-frames --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940 --xenon-perf-log=/tmp/xenon-fullmode.OiXv8h/run/perf-frames.log	pid=0
+2026-12-01T05:58:38.378-05:00	real	activate	pid 69085	pid=69085
+2026-12-01T05:58:40.137-05:00	real	key	ctrl+cmd+n	pid=69085
+2026-12-01T05:58:40.542-05:00	real	type	F	pid=69085
+2026-12-01T05:58:40.717-05:00	real	key	return	pid=69085
+2026-12-01T05:58:42.472-05:00	real	key	ctrl+cmd+left	pid=69085
+2026-12-01T05:58:43.494-05:00	real	key	ctrl+cmd+right	pid=69085
+2026-12-01T05:58:44.527-05:00	real	key	ctrl+cmd+left	pid=69085
+2026-12-01T05:58:45.561-05:00	real	key	ctrl+cmd+right	pid=69085
+2026-12-01T05:58:46.595-05:00	real	key	ctrl+cmd+left	pid=69085
+2026-12-01T05:58:47.627-05:00	real	key	ctrl+cmd+right	pid=69085
+2026-12-01T05:58:48.652-05:00	real	key	ctrl+cmd+left	pid=69085
+2026-12-01T05:58:49.686-05:00	real	key	ctrl+cmd+right	pid=69085
+2026-12-01T05:58:50.720-05:00	real	key	ctrl+cmd+left	pid=69085
+2026-12-01T05:58:51.756-05:00	real	key	ctrl+cmd+right	pid=69085
+2026-12-01T05:58:52.791-05:00	real	key	cmd+q	pid=69085
+2026-12-01T05:58:53-0500	real	launch	soak --user-data-dir=/tmp/xenon-fullmode.OiXv8h/prof-soak --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=1517,60 --window-size=1760,940	pid=0
+2026-12-01T05:58:54.153-05:00	real	activate	pid 69214	pid=69214
+2026-12-01T05:58:55.914-05:00	real	key	ctrl+cmd+n	pid=69214
+2026-12-01T05:58:56.321-05:00	real	type	Soak	pid=69214
+2026-12-01T05:58:57.038-05:00	real	key	return	pid=69214
+2026-12-01T05:58:58.311-05:00	real	key	cmd+t	pid=69214
+2026-12-01T05:58:58.524-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=0	pid=69214
+2026-12-01T05:59:04.397-05:00	real	key	return	pid=69214
+2026-12-01T05:59:05.627-05:00	real	key	cmd+l	pid=69214
+2026-12-01T05:59:05.849-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T05:59:10.618-05:00	real	key	return	pid=69214
+2026-12-01T05:59:11.858-05:00	real	key	cmd+w	pid=69214
+2026-12-01T05:59:12.074-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T05:59:12.812-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T05:59:13.575-05:00	real	key	cmd+t	pid=69214
+2026-12-01T05:59:13.788-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=1	pid=69214
+2026-12-01T05:59:19.685-05:00	real	key	return	pid=69214
+2026-12-01T05:59:20.918-05:00	real	key	cmd+l	pid=69214
+2026-12-01T05:59:21.144-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T05:59:25.947-05:00	real	key	return	pid=69214
+2026-12-01T05:59:27.188-05:00	real	key	cmd+w	pid=69214
+2026-12-01T05:59:27.405-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T05:59:28.142-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T05:59:28.884-05:00	real	key	cmd+t	pid=69214
+2026-12-01T05:59:29.105-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=1	pid=69214
+2026-12-01T05:59:35.018-05:00	real	key	return	pid=69214
+2026-12-01T05:59:36.258-05:00	real	key	cmd+l	pid=69214
+2026-12-01T05:59:36.480-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T05:59:41.275-05:00	real	key	return	pid=69214
+2026-12-01T05:59:42.509-05:00	real	key	cmd+w	pid=69214
+2026-12-01T05:59:42.724-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T05:59:43.462-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T05:59:44.208-05:00	real	key	cmd+t	pid=69214
+2026-12-01T05:59:44.424-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=1	pid=69214
+2026-12-01T05:59:50.335-05:00	real	key	return	pid=69214
+2026-12-01T05:59:51.575-05:00	real	key	cmd+l	pid=69214
+2026-12-01T05:59:51.802-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T05:59:56.574-05:00	real	key	return	pid=69214
+2026-12-01T05:59:57.809-05:00	real	key	cmd+w	pid=69214
+2026-12-01T05:59:58.032-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T05:59:58.768-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T05:59:59.542-05:00	real	key	cmd+t	pid=69214
+2026-12-01T05:59:59.751-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=2	pid=69214
+2026-12-01T06:00:05.662-05:00	real	key	return	pid=69214
+2026-12-01T06:00:06.892-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:00:07.111-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:00:11.913-05:00	real	key	return	pid=69214
+2026-12-01T06:00:13.144-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:00:13.363-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:00:14.104-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:00:14.850-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:00:15.069-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=2	pid=69214
+2026-12-01T06:00:20.976-05:00	real	key	return	pid=69214
+2026-12-01T06:00:22.209-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:00:22.435-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:00:27.227-05:00	real	key	return	pid=69214
+2026-12-01T06:00:28.465-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:00:28.701-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:00:29.444-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:00:30.178-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:00:30.396-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=2	pid=69214
+2026-12-01T06:00:36.297-05:00	real	key	return	pid=69214
+2026-12-01T06:00:37.525-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:00:37.742-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:00:42.523-05:00	real	key	return	pid=69214
+2026-12-01T06:00:43.760-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:00:43.983-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:00:44.725-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:00:45.468-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:00:45.683-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=2	pid=69214
+2026-12-01T06:00:51.602-05:00	real	key	return	pid=69214
+2026-12-01T06:00:52.842-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:00:53.066-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:00:57.858-05:00	real	key	return	pid=69214
+2026-12-01T06:00:59.092-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:00:59.313-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:01:00.047-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:01:00.816-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:01:01.025-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=3	pid=69214
+2026-12-01T06:01:06.929-05:00	real	key	return	pid=69214
+2026-12-01T06:01:08.165-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:01:08.392-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:01:13.192-05:00	real	key	return	pid=69214
+2026-12-01T06:01:14.434-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:01:14.649-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:01:15.389-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:01:16.136-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:01:16.355-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=3	pid=69214
+2026-12-01T06:01:22.243-05:00	real	key	return	pid=69214
+2026-12-01T06:01:23.479-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:01:23.703-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:01:28.509-05:00	real	key	return	pid=69214
+2026-12-01T06:01:29.746-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:01:29.961-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:01:30.700-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:01:31.447-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:01:31.665-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=3	pid=69214
+2026-12-01T06:01:37.566-05:00	real	key	return	pid=69214
+2026-12-01T06:01:38.804-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:01:39.030-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:01:43.810-05:00	real	key	return	pid=69214
+2026-12-01T06:01:45.049-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:01:45.275-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:01:46.014-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:01:46.756-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:01:46.969-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=3	pid=69214
+2026-12-01T06:01:52.877-05:00	real	key	return	pid=69214
+2026-12-01T06:01:54.112-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:01:54.329-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:01:59.122-05:00	real	key	return	pid=69214
+2026-12-01T06:02:00.359-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:02:00.581-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:02:01.319-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:02:02.083-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:02:02.294-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=4	pid=69214
+2026-12-01T06:02:08.183-05:00	real	key	return	pid=69214
+2026-12-01T06:02:09.418-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:02:09.639-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:02:14.412-05:00	real	key	return	pid=69214
+2026-12-01T06:02:15.649-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:02:15.873-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:02:16.611-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:02:17.340-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:02:17.558-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=4	pid=69214
+2026-12-01T06:02:23.456-05:00	real	key	return	pid=69214
+2026-12-01T06:02:24.690-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:02:24.908-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:02:29.686-05:00	real	key	return	pid=69214
+2026-12-01T06:02:30.924-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:02:31.154-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:02:31.889-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:02:32.629-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:02:32.841-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=4	pid=69214
+2026-12-01T06:02:38.751-05:00	real	key	return	pid=69214
+2026-12-01T06:02:39.985-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:02:40.208-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:02:45.000-05:00	real	key	return	pid=69214
+2026-12-01T06:02:46.241-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:02:46.460-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:02:47.200-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:02:47.939-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:02:48.153-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=4	pid=69214
+2026-12-01T06:02:54.042-05:00	real	key	return	pid=69214
+2026-12-01T06:02:55.276-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:02:55.503-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:03:00.301-05:00	real	key	return	pid=69214
+2026-12-01T06:03:01.537-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:03:01.759-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:03:02.500-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:03:03.266-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:03:03.478-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=5	pid=69214
+2026-12-01T06:03:09.357-05:00	real	key	return	pid=69214
+2026-12-01T06:03:10.601-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:03:10.825-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:03:15.630-05:00	real	key	return	pid=69214
+2026-12-01T06:03:16.865-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:03:17.093-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:03:17.829-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:03:18.559-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:03:18.768-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=5	pid=69214
+2026-12-01T06:03:24.693-05:00	real	key	return	pid=69214
+2026-12-01T06:03:25.927-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:03:26.144-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:03:30.944-05:00	real	key	return	pid=69214
+2026-12-01T06:03:32.187-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:03:32.410-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:03:33.146-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:03:33.891-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:03:34.110-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=5	pid=69214
+2026-12-01T06:03:39.998-05:00	real	key	return	pid=69214
+2026-12-01T06:03:41.238-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:03:41.460-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:03:46.245-05:00	real	key	return	pid=69214
+2026-12-01T06:03:47.489-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:03:47.709-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:03:48.437-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:03:49.181-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:03:49.396-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=5	pid=69214
+2026-12-01T06:03:55.295-05:00	real	key	return	pid=69214
+2026-12-01T06:03:56.525-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:03:56.745-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:04:01.522-05:00	real	key	return	pid=69214
+2026-12-01T06:04:02.761-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:04:02.978-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:04:03.715-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:04:04.489-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:04:04.702-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=6	pid=69214
+2026-12-01T06:04:10.616-05:00	real	key	return	pid=69214
+2026-12-01T06:04:11.855-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:04:12.078-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:04:16.841-05:00	real	key	return	pid=69214
+2026-12-01T06:04:18.074-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:04:18.297-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:04:19.026-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:04:19.765-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:04:19.974-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=6	pid=69214
+2026-12-01T06:04:25.874-05:00	real	key	return	pid=69214
+2026-12-01T06:04:27.109-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:04:27.335-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:04:32.118-05:00	real	key	return	pid=69214
+2026-12-01T06:04:33.359-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:04:33.586-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:04:34.326-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:04:35.070-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:04:35.291-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=6	pid=69214
+2026-12-01T06:04:41.166-05:00	real	key	return	pid=69214
+2026-12-01T06:04:42.411-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:04:42.638-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:04:47.430-05:00	real	key	return	pid=69214
+2026-12-01T06:04:48.669-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:04:48.893-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:04:49.629-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:04:50.368-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:04:50.593-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=6	pid=69214
+2026-12-01T06:04:56.512-05:00	real	key	return	pid=69214
+2026-12-01T06:04:57.748-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:04:57.968-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:05:02.753-05:00	real	key	return	pid=69214
+2026-12-01T06:05:03.986-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:05:04.202-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:05:04.941-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:05:05.703-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:05:05.918-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=7	pid=69214
+2026-12-01T06:05:11.811-05:00	real	key	return	pid=69214
+2026-12-01T06:05:13.045-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:05:13.258-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:05:18.077-05:00	real	key	return	pid=69214
+2026-12-01T06:05:19.311-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:05:19.540-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:05:20.279-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:05:21.022-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:05:21.238-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=7	pid=69214
+2026-12-01T06:05:27.125-05:00	real	key	return	pid=69214
+2026-12-01T06:05:28.363-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:05:28.586-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:05:33.376-05:00	real	key	return	pid=69214
+2026-12-01T06:05:34.600-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:05:34.824-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:05:35.559-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:05:36.300-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:05:36.521-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=7	pid=69214
+2026-12-01T06:05:42.393-05:00	real	key	return	pid=69214
+2026-12-01T06:05:43.615-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:05:43.823-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:05:48.605-05:00	real	key	return	pid=69214
+2026-12-01T06:05:49.842-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:05:50.071-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:05:50.810-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:05:51.545-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:05:51.763-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=7	pid=69214
+2026-12-01T06:05:57.657-05:00	real	key	return	pid=69214
+2026-12-01T06:05:58.889-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:05:59.106-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:06:03.915-05:00	real	key	return	pid=69214
+2026-12-01T06:06:05.156-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:06:05.376-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:06:06.119-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:06:06.905-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:06:07.130-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=8	pid=69214
+2026-12-01T06:06:13.074-05:00	real	key	return	pid=69214
+2026-12-01T06:06:14.311-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:06:14.530-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:06:19.300-05:00	real	key	return	pid=69214
+2026-12-01T06:06:20.539-05:00	real	key	cmd+w	pid=69214
+2026-12-01T06:06:20.767-05:00	real	key	ctrl+cmd+right	pid=69214
+2026-12-01T06:06:21.506-05:00	real	key	ctrl+cmd+left	pid=69214
+2026-12-01T06:06:22.243-05:00	real	key	cmd+t	pid=69214
+2026-12-01T06:06:22.472-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=8	pid=69214
+2026-12-01T06:06:28.384-05:00	real	key	return	pid=69214
+2026-12-01T06:06:29.620-05:00	real	key	cmd+l	pid=69214
+2026-12-01T06:06:29.833-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=69214
+2026-12-01T06:06:32.796-05:00	real	REFUSED	frontmost pid 1046 is not the test browser	pid=69214

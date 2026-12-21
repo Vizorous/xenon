@@ -44,7 +44,7 @@ import ScreenCaptureKit
 struct Options {
   var dryRun = false
   var log: String? = nil
-  var displayName = "Testing Display"
+  var displayName = ProcessInfo.processInfo.environment["XN_TEST_SCREEN"] ?? "Testing Display"
   var pid: pid_t = 0
   var seed: UInt64 = 0x5eed
   var args: [String] = []
@@ -239,12 +239,14 @@ var cursor: CGPoint = {
   CGEvent(source: nil)?.location ?? .zero
 }()
 
-func postMouse(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton, clicks: Int64 = 1) {
+func postMouse(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton, clicks: Int64 = 1,
+               flags: CGEventFlags = []) {
   if opt.dryRun { return }
   guard let e = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState),
                         mouseType: type, mouseCursorPosition: p, mouseButton: button)
   else { die(9, "cannot create mouse event") }
   e.setIntegerValueField(.mouseEventClickState, value: clicks)
+  if !flags.isEmpty { e.flags = flags }
   e.post(tap: .cghidEventTap)
 }
 
@@ -288,12 +290,15 @@ func click(_ p: CGPoint, d: DisplayInfo, kind: String) {
   movePath(to: p, d: d)
   pause(ms: jitter(60, 140))
   let right = kind == "right"
+  // "shift" / "cmd" / "opt": a left click with that modifier held (shift-click opens a Peek).
+  let mods: CGEventFlags = kind == "shift" ? .maskShift : kind == "cmd" ? .maskCommand
+                         : kind == "opt" ? .maskAlternate : []
   let b: CGMouseButton = right ? .right : .left
   let n = kind == "double" ? 2 : 1
   for c in 1...n {
-    postMouse(right ? .rightMouseDown : .leftMouseDown, p, b, clicks: Int64(c))
+    postMouse(right ? .rightMouseDown : .leftMouseDown, p, b, clicks: Int64(c), flags: mods)
     pause(ms: jitter(55, 110))
-    postMouse(right ? .rightMouseUp : .leftMouseUp, p, b, clicks: Int64(c))
+    postMouse(right ? .rightMouseUp : .leftMouseUp, p, b, clicks: Int64(c), flags: mods)
     if c < n { pause(ms: jitter(70, 120)) }
   }
 }

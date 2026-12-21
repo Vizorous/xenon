@@ -179,7 +179,7 @@ if [ ! -x "$DRIVER" ] || [ "$FM/xn_driver.swift" -nt "$DRIVER" ]; then
 else
   check ok "driver up to date ($DRIVER)"
 fi
-"$DRIVER" selfcheck > "$RUN/logs/selfcheck.log" 2>&1 && check ok "driver selfcheck (bounds, refusals, key table)" \
+"$DRIVER" --display "$DISPLAY_NAME" selfcheck >"$RUN/logs/selfcheck.log" 2>&1 && check ok "driver selfcheck (bounds, refusals, key table)" \
   || check FAIL "driver selfcheck: $(grep -v '^ok' "$RUN/logs/selfcheck.log" | head -3 | tr '\n' ' ')"
 
 # Testing Display.
@@ -285,6 +285,25 @@ padding:40px">Open fm-route</a></body>
 EOF
 echo '<!doctype html><title>fm-route</title><h1>routed</h1>' > "$W/fm-route.html"
 echo '<!doctype html><title>fm-behind</title><body style="margin:0;background:#ff0000">' > "$W/fm-behind.html"
+cat > "$W/fm-popups.html" <<'EOF'
+<!doctype html><title>fm-popups</title><body style="margin:0;font:28px sans-serif">
+<a href="fm-route.html?b=1" target="_blank" style="display:block;height:150px;background:#dec;padding:40px;box-sizing:border-box">target=_blank</a>
+<a href="#" onclick="window.open('fm-route.html?w=1');return false" style="display:block;height:150px;background:#cde;padding:40px;box-sizing:border-box">window.open</a>
+<a href="#" onclick="window.open('fm-route.html?p=1','p','popup,width=500,height=400');return false" style="display:block;height:150px;background:#edc;padding:40px;box-sizing:border-box">popup window</a>
+</body>
+EOF
+echo '<!doctype html><title>fm-redirect</title><meta http-equiv="refresh" content="0;url=fm-route.html?r=1">' > "$W/fm-redirect.html"
+cat > "$W/fm-login.html" <<'EOF'
+<!doctype html><title>fm-login</title><body style="margin:0;font:24px sans-serif;padding:40px">
+<form action="fm-route.html" method="get"><input name="u" autocomplete="username" autofocus style="font:24px sans-serif">
+<input name="p" type="password" autocomplete="current-password" style="font:24px sans-serif"><button>Sign in</button></form></body>
+EOF
+cat > "$W/fm-upload.html" <<'EOF'
+<!doctype html><title>fm-upload</title><body style="margin:0">
+<input id=f type=file style="display:none" onchange="document.title='picked-'+this.files.length">
+<button style="display:block;width:100%;height:200px;font:28px sans-serif" onclick="f.click()">Choose file</button></body>
+EOF
+echo '<!doctype html><title>fm-hover</title><body style="margin:0;background:#fe9;height:100vh">hover</body>' > "$W/fm-hover.html"
 check ok "full-mode pages written (fm-*.html)"
 
 python3 "$XEN/chromium/xn_slow_server.py" $PORT "$W" > "$RUN/logs/server.log" 2>&1 &
@@ -367,8 +386,9 @@ while IFS='|' read -r name area desc; do
     *) st=FAIL ;;
   esac
   why=$(grep -E '^\[.*\] (FAIL|SKIP):' "$RUN/logs/$name.log" | tail -1 | sed 's/^\[[^]]*\] //')
+  [ -z "$why" ] && why=$(sed -n 's/^\(FAIL\|SKIP\) //p' "$RUN/scen-$name.result" 2>/dev/null | tail -1)
   [ "$st" = TIMEOUT ] && why="no result within $limit s"
-  [ -z "$why" ] && [ "$st" = FAIL ] && why=$(tail -2 "$RUN/logs/$name.log" | tr '\n' ' ')
+  [ -z "$why" ] && [ "$st" = FAIL ] && why=$(grep -v '^xn_driver: display' "$RUN/logs/$name.log" | tail -2 | tr '\n' ' ')
   if [ -z "$DRY" ]; then
     if [ "$st" = FAIL ] || [ "$st" = TIMEOUT ]; then
       screencapture -x -R"$DISP_X,$DISP_Y,$DISP_W,$DISP_H" "$RUN/shots/$name-failure.png"

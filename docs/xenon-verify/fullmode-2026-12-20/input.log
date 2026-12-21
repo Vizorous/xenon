@@ -1,0 +1,1702 @@
+2026-12-20T23:22:31-0500	real	launch	warm-up build/src/out/Default/Xenon.app (no input)	pid=0
+2026-12-20T23:22:40-0500	real	launch	day --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-day --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:22:42.069-05:00	real	activate	pid 11137	pid=11137
+2026-12-20T23:22:43.877-05:00	real	key	cmd+l	pid=11137
+2026-12-20T23:22:44.123-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=11137
+2026-12-20T23:22:48.783-05:00	real	key	return	pid=11137
+2026-12-20T23:22:49.309-05:00	real	key	cmd+q	pid=11137
+2026-12-20T23:22:49-0500	real	launch	restore --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-restore --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:22:51.472-05:00	real	activate	pid 11224	pid=11224
+2026-12-20T23:22:53.267-05:00	real	key	cmd+l	pid=11224
+2026-12-20T23:22:53.532-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=11224
+2026-12-20T23:22:58.289-05:00	real	key	return	pid=11224
+2026-12-20T23:22:58.656-05:00	real	key	cmd+t	pid=11224
+2026-12-20T23:22:58.919-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=11224
+2026-12-20T23:23:03.837-05:00	real	key	return	pid=11224
+2026-12-20T23:23:26-0500	real	launch	search --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-search --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:23:28.512-05:00	real	activate	pid 12539	pid=12539
+2026-12-20T23:23:30.294-05:00	real	key	cmd+t	pid=12539
+2026-12-20T23:23:30.570-05:00	real	type	xenon fullmode pangolin	pid=12539
+2026-12-20T23:23:33.886-05:00	real	key	return	pid=12539
+2026-12-20T23:23:34.233-05:00	real	key	cmd+q	pid=12539
+2026-12-20T23:23:34-0500	real	launch	tabs --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-tabs --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:23:36.520-05:00	real	activate	pid 12627	pid=12627
+2026-12-20T23:23:38.839-05:00	real	key	cmd+t	pid=12627
+2026-12-20T23:23:39.950-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=1	pid=12627
+2026-12-20T23:23:46.061-05:00	real	key	return	pid=12627
+2026-12-20T23:23:47.025-05:00	real	key	cmd+t	pid=12627
+2026-12-20T23:23:48.118-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=2	pid=12627
+2026-12-20T23:23:53.939-05:00	real	key	return	pid=12627
+2026-12-20T23:23:54.860-05:00	real	key	cmd+t	pid=12627
+2026-12-20T23:23:55.957-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=3	pid=12627
+2026-12-20T23:24:01.939-05:00	real	key	return	pid=12627
+2026-12-20T23:24:02.888-05:00	real	key	cmd+t	pid=12627
+2026-12-20T23:24:04.075-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=4	pid=12627
+2026-12-20T23:24:10.143-05:00	real	key	return	pid=12627
+2026-12-20T23:24:11.083-05:00	real	key	cmd+t	pid=12627
+2026-12-20T23:24:12.276-05:00	real	type	http://127.0.0.1:8797/fm-find.html?tab=5	pid=12627
+2026-12-20T23:24:18.160-05:00	real	key	return	pid=12627
+2026-12-20T23:24:18.703-05:00	real	key	cmd+q	pid=12627
+2026-12-20T23:24:19-0500	real	launch	pin --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-pin --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:24:21.093-05:00	real	activate	pid 12839	pid=12839
+2026-12-20T23:24:22.861-05:00	real	key	cmd+l	pid=12839
+2026-12-20T23:24:23.140-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=12839
+2026-12-20T23:24:28.349-05:00	real	key	return	pid=12839
+2026-12-20T23:24:29-0500	real	launch	spaces --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-spaces --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:24:31.488-05:00	real	activate	pid 12924	pid=12924
+2026-12-20T23:24:33.256-05:00	real	key	ctrl+cmd+n	pid=12924
+2026-12-20T23:24:33.929-05:00	real	type	Second	pid=12924
+2026-12-20T23:24:34.995-05:00	real	key	return	pid=12924
+2026-12-20T23:24:36.449-05:00	real	key	ctrl+cmd+left	pid=12924
+2026-12-20T23:24:37.716-05:00	real	key	ctrl+2	pid=12924
+2026-12-20T23:24:38.842-05:00	real	REFUSED	window under 838,456 owned by screencapture pid 12829	pid=12924
+2026-12-20T23:24:39-0500	real	launch	download --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-download --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:24:41.449-05:00	real	activate	pid 13017	pid=13017
+2026-12-20T23:24:43.231-05:00	real	key	cmd+l	pid=13017
+2026-12-20T23:24:43.510-05:00	real	type	http://127.0.0.1:8797/fm-download.html	pid=13017
+2026-12-20T23:24:49.345-05:00	real	key	return	pid=13017
+2026-12-20T23:24:49.987-05:00	real	REFUSED	window under 838,200 owned by screencapture pid 13007	pid=13017
+2026-12-20T23:24:50-0500	real	launch	permission --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-permission --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:24:52.504-05:00	real	activate	pid 13109	pid=13109
+2026-12-20T23:24:54.295-05:00	real	key	cmd+l	pid=13109
+2026-12-20T23:24:54.608-05:00	real	type	http://127.0.0.1:8797/fm-perm.html	pid=13109
+2026-12-20T23:24:59.715-05:00	real	key	return	pid=13109
+2026-12-20T23:25:00.130-05:00	real	REFUSED	window under 838,200 owned by screencapture pid 13097	pid=13109
+2026-12-20T23:25:00-0500	real	launch	find --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-find --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:25:02.641-05:00	real	activate	pid 13195	pid=13195
+2026-12-20T23:25:04.457-05:00	real	key	cmd+l	pid=13195
+2026-12-20T23:25:04.709-05:00	real	type	http://127.0.0.1:8797/fm-find.html	pid=13195
+2026-12-20T23:25:09.900-05:00	real	key	return	pid=13195
+2026-12-20T23:25:10.317-05:00	real	key	cmd+f	pid=13195
+2026-12-20T23:25:10.809-05:00	real	type	pangolin	pid=13195
+2026-12-20T23:25:12-0500	real	launch	rebind --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-rebind --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:25:14.969-05:00	real	activate	pid 13287	pid=13287
+2026-12-20T23:25:16.758-05:00	real	key	cmd+l	pid=13287
+2026-12-20T23:25:17.023-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=13287
+2026-12-20T23:25:21.982-05:00	real	key	return	pid=13287
+2026-12-20T23:25:22.321-05:00	real	key	cmd+,	pid=13287
+2026-12-20T23:25:23.536-05:00	real	REFUSED	window under 780,211 owned by screencapture pid 13276	pid=13287
+2026-12-20T23:25:24-0500	real	launch	video --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-video --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:25:26.152-05:00	real	activate	pid 13375	pid=13375
+2026-12-20T23:25:27.922-05:00	real	key	cmd+l	pid=13375
+2026-12-20T23:25:28.198-05:00	real	type	http://127.0.0.1:8797/fm-video.html	pid=13375
+2026-12-20T23:25:33.502-05:00	real	key	return	pid=13375
+2026-12-20T23:25:54-0500	real	launch	relaunch --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-relaunch --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:25:57.026-05:00	real	activate	pid 14706	pid=14706
+2026-12-20T23:25:58.814-05:00	real	key	cmd+l	pid=14706
+2026-12-20T23:25:59.087-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=14706
+2026-12-20T23:26:04.145-05:00	real	key	return	pid=14706
+2026-12-20T23:26:04.522-05:00	real	key	ctrl+cmd+n	pid=14706
+2026-12-20T23:26:05.116-05:00	real	type	Kept	pid=14706
+2026-12-20T23:26:05.877-05:00	real	key	return	pid=14706
+2026-12-20T23:26:08.124-05:00	real	key	cmd+q	pid=14706
+2026-12-20T23:26:08-0500	real	launch	relaunch --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-relaunch --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=14706
+2026-12-20T23:26:10.881-05:00	real	activate	pid 14780	pid=14780
+2026-12-20T23:26:12.780-05:00	real	key	cmd+q	pid=14780
+2026-12-20T23:26:13-0500	real	launch	crash --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-crash --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:26:15.334-05:00	real	activate	pid 14855	pid=14855
+2026-12-20T23:26:17.108-05:00	real	key	cmd+l	pid=14855
+2026-12-20T23:26:17.344-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=14855
+2026-12-20T23:26:22.274-05:00	real	key	return	pid=14855
+2026-12-20T23:26:25-0500	real	kill-9	test browser	pid=14855
+2026-12-20T23:26:26-0500	real	launch	crash --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-crash --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=14855
+2026-12-20T23:26:28.559-05:00	real	activate	pid 14913	pid=14913
+2026-12-20T23:26:30.376-05:00	real	key	cmd+q	pid=14913
+2026-12-20T23:26:30-0500	real	launch	entry --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-entry --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:26:32.770-05:00	real	activate	pid 14979	pid=14979
+2026-12-20T23:26:34.551-05:00	real	key	cmd+,	pid=14979
+2026-12-20T23:26:35.064-05:00	real	key	cmd+w	pid=14979
+2026-12-20T23:26:35.598-05:00	real	REFUSED	window under 1329,86 owned by screencapture pid 14969	pid=14979
+2026-12-20T23:26:36-0500	real	launch	profiles --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-profiles --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:26:38.039-05:00	real	activate	pid 15052	pid=15052
+2026-12-20T23:26:39.827-05:00	real	key	cmd+,	pid=15052
+2026-12-20T23:26:40.865-05:00	real	REFUSED	window under 664,211 owned by screencapture pid 14969	pid=15052
+2026-12-20T23:26:41-0500	real	launch	links --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-links --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:26:44.119-05:00	real	activate	pid 15120	pid=15120
+2026-12-20T23:26:45.888-05:00	real	key	ctrl+cmd+n	pid=15120
+2026-12-20T23:26:46.617-05:00	real	type	Work	pid=15120
+2026-12-20T23:26:47.455-05:00	real	key	return	pid=15120
+2026-12-20T23:26:48.727-05:00	real	key	ctrl+1	pid=15120
+2026-12-20T23:26:49.035-05:00	real	key	cmd+,	pid=15120
+2026-12-20T23:26:50.448-05:00	real	REFUSED	window under 720,211 owned by screencapture pid 14969	pid=15120
+2026-12-20T23:26:51-0500	real	launch	media --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-media --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793 --autoplay-policy=no-user-gesture-required	pid=0
+2026-12-20T23:26:53.662-05:00	real	activate	pid 15206	pid=15206
+2026-12-20T23:26:55.458-05:00	real	key	cmd+l	pid=15206
+2026-12-20T23:26:55.740-05:00	real	type	http://127.0.0.1:8797/xn-audio.html	pid=15206
+2026-12-20T23:27:01.133-05:00	real	key	return	pid=15206
+2026-12-20T23:27:18-0500	real	launch	pinanim --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-pinanim --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:27:20.913-05:00	real	activate	pid 15509	pid=15509
+2026-12-20T23:27:22.679-05:00	real	key	cmd+l	pid=15509
+2026-12-20T23:27:22.955-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=15509
+2026-12-20T23:27:28.016-05:00	real	key	return	pid=15509
+2026-12-20T23:27:28.423-05:00	real	key	cmd+t	pid=15509
+2026-12-20T23:27:28.693-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=15509
+2026-12-20T23:27:33.805-05:00	real	key	return	pid=15509
+2026-12-20T23:27:55-0500	real	launch	fade --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-fade --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:27:57.624-05:00	real	activate	pid 16823	pid=16823
+2026-12-20T23:27:59.394-05:00	real	key	ctrl+cmd+n	pid=16823
+2026-12-20T23:27:59.900-05:00	real	type	Plain	pid=16823
+2026-12-20T23:28:00.733-05:00	real	key	return	pid=16823
+2026-12-20T23:28:02.159-05:00	real	REFUSED	window under 110,821 owned by screencapture pid 16805	pid=16823
+2026-12-20T23:28:02-0500	real	launch	glass --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-glass --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:28:04.625-05:00	real	activate	pid 16903	pid=16903
+2026-12-20T23:28:06.418-05:00	real	key	cmd+l	pid=16903
+2026-12-20T23:28:06.686-05:00	real	type	http://127.0.0.1:8797/fm-behind.html	pid=16903
+2026-12-20T23:28:12.170-05:00	real	key	return	pid=16903
+2026-12-20T23:28:12.559-05:00	real	key	cmd+n	pid=16903
+2026-12-20T23:28:12.828-05:00	real	key	cmd+l	pid=16903
+2026-12-20T23:28:13.132-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=16903
+2026-12-20T23:28:18.384-05:00	real	key	return	pid=16903
+2026-12-20T23:28:21.236-05:00	real	key	cmd+q	pid=16903
+2026-12-20T23:28:21-0500	real	launch	appearance --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-appearance --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:28:23.681-05:00	real	activate	pid 17024	pid=17024
+2026-12-20T23:28:25.454-05:00	real	key	cmd+,	pid=17024
+2026-12-20T23:28:26.205-05:00	real	REFUSED	window under 598,211 owned by screencapture pid 17014	pid=17024
+2026-12-20T23:28:26-0500	real	launch	text --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-text --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:28:28.864-05:00	real	activate	pid 17093	pid=17093
+2026-12-20T23:28:30.756-05:00	real	key	cmd+q	pid=17093
+2026-12-20T23:28:31-0500	real	launch	drag --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-drag --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:28:33.351-05:00	real	activate	pid 17164	pid=17164
+2026-12-20T23:28:35.144-05:00	real	key	cmd+l	pid=17164
+2026-12-20T23:28:35.443-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=17164
+2026-12-20T23:28:40.765-05:00	real	key	return	pid=17164
+2026-12-20T23:28:41.205-05:00	real	key	cmd+t	pid=17164
+2026-12-20T23:28:41.538-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=17164
+2026-12-20T23:28:46.604-05:00	real	key	return	pid=17164
+2026-12-20T23:29:08-0500	real	launch	rowmenu --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-rowmenu --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:29:10.342-05:00	real	activate	pid 18471	pid=18471
+2026-12-20T23:29:12.119-05:00	real	key	cmd+l	pid=18471
+2026-12-20T23:29:12.385-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=18471
+2026-12-20T23:29:17.167-05:00	real	key	return	pid=18471
+2026-12-20T23:29:17.550-05:00	real	key	cmd+t	pid=18471
+2026-12-20T23:29:17.828-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=18471
+2026-12-20T23:29:22.706-05:00	real	key	return	pid=18471
+2026-12-20T23:29:44-0500	real	launch	reopen --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-reopen --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:29:46.467-05:00	real	activate	pid 19780	pid=19780
+2026-12-20T23:29:48.246-05:00	real	key	cmd+l	pid=19780
+2026-12-20T23:29:48.512-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=19780
+2026-12-20T23:29:53.394-05:00	real	key	return	pid=19780
+2026-12-20T23:29:53.741-05:00	real	key	cmd+t	pid=19780
+2026-12-20T23:29:53.977-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=19780
+2026-12-20T23:29:58.843-05:00	real	key	return	pid=19780
+2026-12-20T23:30:20-0500	real	launch	tabkeys --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-tabkeys --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:30:22.839-05:00	real	activate	pid 21091	pid=21091
+2026-12-20T23:30:24.629-05:00	real	key	cmd+l	pid=21091
+2026-12-20T23:30:24.911-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=21091
+2026-12-20T23:30:29.758-05:00	real	key	return	pid=21091
+2026-12-20T23:30:30.132-05:00	real	key	cmd+t	pid=21091
+2026-12-20T23:30:30.415-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=21091
+2026-12-20T23:30:35.266-05:00	real	key	return	pid=21091
+2026-12-20T23:30:57-0500	real	launch	tabsearch --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-tabsearch --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:30:59.338-05:00	real	activate	pid 22398	pid=22398
+2026-12-20T23:31:01.103-05:00	real	key	cmd+l	pid=22398
+2026-12-20T23:31:01.380-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=22398
+2026-12-20T23:31:06.250-05:00	real	key	return	pid=22398
+2026-12-20T23:31:06.620-05:00	real	key	cmd+t	pid=22398
+2026-12-20T23:31:06.881-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=22398
+2026-12-20T23:31:11.772-05:00	real	key	return	pid=22398
+2026-12-20T23:31:33-0500	real	launch	empty --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-empty --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:31:35.950-05:00	real	activate	pid 23706	pid=23706
+2026-12-20T23:31:37.716-05:00	real	key	cmd+l	pid=23706
+2026-12-20T23:31:37.977-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=23706
+2026-12-20T23:31:42.734-05:00	real	key	return	pid=23706
+2026-12-20T23:31:43.052-05:00	real	key	cmd+w	pid=23706
+2026-12-20T23:31:50.196-05:00	real	key	cmd+t	pid=23706
+2026-12-20T23:31:50.450-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=23706
+2026-12-20T23:31:55.407-05:00	real	key	return	pid=23706
+2026-12-20T23:32:17-0500	real	launch	hover --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-hover --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:32:19.405-05:00	real	activate	pid 25063	pid=25063
+2026-12-20T23:32:21.184-05:00	real	key	cmd+l	pid=25063
+2026-12-20T23:32:21.448-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=25063
+2026-12-20T23:32:26.546-05:00	real	key	return	pid=25063
+2026-12-20T23:32:26.958-05:00	real	key	cmd+t	pid=25063
+2026-12-20T23:32:27.251-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=25063
+2026-12-20T23:32:32.343-05:00	real	key	return	pid=25063
+2026-12-20T23:32:54-0500	real	launch	crashtab --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-crashtab --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:32:56.641-05:00	real	activate	pid 26379	pid=26379
+2026-12-20T23:32:58.426-05:00	real	key	cmd+l	pid=26379
+2026-12-20T23:32:58.667-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=26379
+2026-12-20T23:33:03.433-05:00	real	key	return	pid=26379
+2026-12-20T23:33:03.783-05:00	real	key	cmd+t	pid=26379
+2026-12-20T23:33:04.043-05:00	real	type	chrome://crash	pid=26379
+2026-12-20T23:33:06.171-05:00	real	key	return	pid=26379
+2026-12-20T23:33:09.565-05:00	real	key	cmd+l	pid=26379
+2026-12-20T23:33:09.808-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=26379
+2026-12-20T23:33:14.697-05:00	real	key	return	pid=26379
+2026-12-20T23:33:23-0500	real	launch	unpin --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-unpin --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:33:25.387-05:00	real	activate	pid 26770	pid=26770
+2026-12-20T23:33:27.163-05:00	real	key	cmd+l	pid=26770
+2026-12-20T23:33:27.449-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=26770
+2026-12-20T23:33:32.476-05:00	real	key	return	pid=26770
+2026-12-20T23:33:32.834-05:00	real	key	cmd+t	pid=26770
+2026-12-20T23:33:33.129-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=26770
+2026-12-20T23:33:38.182-05:00	real	key	return	pid=26770
+2026-12-20T23:34:00-0500	real	launch	pinkeep --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-pinkeep --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:34:02.645-05:00	real	activate	pid 28099	pid=28099
+2026-12-20T23:34:04.417-05:00	real	key	cmd+l	pid=28099
+2026-12-20T23:34:04.666-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=28099
+2026-12-20T23:34:09.471-05:00	real	key	return	pid=28099
+2026-12-20T23:34:09.805-05:00	real	key	cmd+t	pid=28099
+2026-12-20T23:34:10.072-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=28099
+2026-12-20T23:34:14.935-05:00	real	key	return	pid=28099
+2026-12-20T23:34:37-0500	real	launch	favs --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-favs --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:34:39.419-05:00	real	activate	pid 29414	pid=29414
+2026-12-20T23:34:41.186-05:00	real	key	cmd+l	pid=29414
+2026-12-20T23:34:41.433-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=29414
+2026-12-20T23:34:46.202-05:00	real	key	return	pid=29414
+2026-12-20T23:34:46.546-05:00	real	key	cmd+t	pid=29414
+2026-12-20T23:34:46.796-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=29414
+2026-12-20T23:34:51.670-05:00	real	key	return	pid=29414
+2026-12-20T23:35:14-0500	real	launch	favrestore --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-favrestore --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:35:16.408-05:00	real	activate	pid 30724	pid=30724
+2026-12-20T23:35:18.185-05:00	real	key	cmd+l	pid=30724
+2026-12-20T23:35:18.416-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=30724
+2026-12-20T23:35:23.194-05:00	real	key	return	pid=30724
+2026-12-20T23:35:23.570-05:00	real	key	cmd+t	pid=30724
+2026-12-20T23:35:23.839-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=30724
+2026-12-20T23:35:28.795-05:00	real	key	return	pid=30724
+2026-12-20T23:35:51-0500	real	launch	history --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-history --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:35:53.495-05:00	real	activate	pid 32034	pid=32034
+2026-12-20T23:35:55.266-05:00	real	key	cmd+l	pid=32034
+2026-12-20T23:35:55.496-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=32034
+2026-12-20T23:36:00.228-05:00	real	key	return	pid=32034
+2026-12-20T23:36:00.588-05:00	real	key	cmd+l	pid=32034
+2026-12-20T23:36:00.856-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=32034
+2026-12-20T23:36:05.739-05:00	real	key	return	pid=32034
+2026-12-20T23:36:28-0500	real	launch	stop --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-stop --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:36:30.448-05:00	real	activate	pid 33338	pid=33338
+2026-12-20T23:36:32.229-05:00	real	key	cmd+l	pid=33338
+2026-12-20T23:36:32.481-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=33338
+2026-12-20T23:36:37.313-05:00	real	key	return	pid=33338
+2026-12-20T23:36:37.663-05:00	real	key	cmd+l	pid=33338
+2026-12-20T23:36:37.902-05:00	real	type	http://127.0.0.1:8797/slow.html?q=stop	pid=33338
+2026-12-20T23:36:43.509-05:00	real	key	return	pid=33338
+2026-12-20T23:36:44.483-05:00	real	key	cmd+.	pid=33338
+2026-12-20T23:36:45.847-05:00	real	key	cmd+l	pid=33338
+2026-12-20T23:36:46.068-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=33338
+2026-12-20T23:36:50.918-05:00	real	key	return	pid=33338
+2026-12-20T23:36:51.279-05:00	real	key	cmd+q	pid=33338
+2026-12-20T23:36:51-0500	real	launch	offline --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-offline --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:36:53.586-05:00	real	activate	pid 33455	pid=33455
+2026-12-20T23:36:55.360-05:00	real	key	cmd+l	pid=33455
+2026-12-20T23:36:55.649-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=33455
+2026-12-20T23:37:00.727-05:00	real	key	return	pid=33455
+2026-12-20T23:37:01.105-05:00	real	key	cmd+l	pid=33455
+2026-12-20T23:37:01.391-05:00	real	type	http://no-such-host.invalid/	pid=33455
+2026-12-20T23:37:05.617-05:00	real	key	return	pid=33455
+2026-12-20T23:37:39-0500	real	launch	redirect --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-redirect --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:37:41.740-05:00	real	activate	pid 35394	pid=35394
+2026-12-20T23:37:43.525-05:00	real	key	cmd+l	pid=35394
+2026-12-20T23:37:43.803-05:00	real	type	http://127.0.0.1:8797/fm-redirect.html	pid=35394
+2026-12-20T23:37:49.524-05:00	real	key	return	pid=35394
+2026-12-20T23:37:50.251-05:00	real	key	cmd+q	pid=35394
+2026-12-20T23:37:50-0500	real	launch	popups --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-popups --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:37:52.751-05:00	real	activate	pid 35496	pid=35496
+2026-12-20T23:37:54.556-05:00	real	key	cmd+l	pid=35496
+2026-12-20T23:37:54.835-05:00	real	type	http://127.0.0.1:8797/fm-popups.html	pid=35496
+2026-12-20T23:38:00.343-05:00	real	key	return	pid=35496
+2026-12-20T23:38:00.784-05:00	real	REFUSED	window under 838,160 owned by screencapture pid 35486	pid=35496
+2026-12-20T23:38:02-0500	real	launch	tls --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-tls --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:38:04.461-05:00	real	activate	pid 35588	pid=35588
+2026-12-20T23:38:06.232-05:00	real	key	cmd+l	pid=35588
+2026-12-20T23:38:06.518-05:00	real	type	https://127.0.0.1:8796/	pid=35588
+2026-12-20T23:38:09.990-05:00	real	key	return	pid=35588
+2026-12-20T23:38:44-0500	real	launch	cmdbar --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-cmdbar --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:38:46.256-05:00	real	activate	pid 37492	pid=37492
+2026-12-20T23:38:48.050-05:00	real	key	cmd+l	pid=37492
+2026-12-20T23:38:48.315-05:00	real	type	http://127.0.0.1:8797/ac-quokka.html	pid=37492
+2026-12-20T23:38:53.736-05:00	real	key	return	pid=37492
+2026-12-20T23:38:54.165-05:00	real	key	cmd+t	pid=37492
+2026-12-20T23:38:54.475-05:00	real	type	http://127.0.0.1:8797/ac-narwhal.html	pid=37492
+2026-12-20T23:39:00.041-05:00	real	key	return	pid=37492
+2026-12-20T23:39:00.436-05:00	real	key	cmd+t	pid=37492
+2026-12-20T23:39:01.477-05:00	real	type	quokka	pid=37492
+2026-12-20T23:39:03.949-05:00	real	key	escape	pid=37492
+2026-12-20T23:39:04.711-05:00	real	key	cmd+l	pid=37492
+2026-12-20T23:39:05.667-05:00	real	key	escape	pid=37492
+2026-12-20T23:39:05.893-05:00	real	key	cmd+t	pid=37492
+2026-12-20T23:39:06.139-05:00	real	type	quokka	pid=37492
+2026-12-20T23:39:08.113-05:00	real	key	return	pid=37492
+2026-12-20T23:39:08.481-05:00	real	key	cmd+q	pid=37492
+2026-12-20T23:39:08-0500	real	launch	welcome --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-welcome --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793 --xenon-welcome	pid=0
+2026-12-20T23:39:10.865-05:00	real	activate	pid 37629	pid=37629
+2026-12-20T23:39:15.545-05:00	real	key	return	pid=37629
+2026-12-20T23:39:17.748-05:00	real	key	return	pid=37629
+2026-12-20T23:39:19.871-05:00	real	key	left	pid=37629
+2026-12-20T23:39:21.712-05:00	real	key	return	pid=37629
+2026-12-20T23:39:23.196-05:00	real	key	return	pid=37629
+2026-12-20T23:39:25.256-05:00	real	key	return	pid=37629
+2026-12-20T23:39:27.507-05:00	real	key	cmd+l	pid=37629
+2026-12-20T23:39:27.768-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=37629
+2026-12-20T23:39:32.797-05:00	real	key	return	pid=37629
+2026-12-20T23:39:33.174-05:00	real	key	cmd+q	pid=37629
+2026-12-20T23:39:33-0500	real	launch	welcome2 --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-welcome2 --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793 --xenon-welcome	pid=37629
+2026-12-20T23:39:35.412-05:00	real	activate	pid 37720	pid=37720
+2026-12-20T23:39:39.717-05:00	real	key	escape	pid=37720
+2026-12-20T23:39:41.491-05:00	real	key	cmd+l	pid=37720
+2026-12-20T23:39:41.760-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=37720
+2026-12-20T23:39:46.989-05:00	real	key	return	pid=37720
+2026-12-20T23:39:47.365-05:00	real	key	cmd+q	pid=37720
+2026-12-20T23:39:47-0500	real	launch	peek --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-peek --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:39:49.606-05:00	real	activate	pid 37808	pid=37808
+2026-12-20T23:39:51.394-05:00	real	key	cmd+l	pid=37808
+2026-12-20T23:39:51.647-05:00	real	type	http://127.0.0.1:8797/fm-links.html	pid=37808
+2026-12-20T23:39:56.679-05:00	real	key	return	pid=37808
+2026-12-20T23:39:57.088-05:00	real	REFUSED	window under 838,200 owned by screencapture pid 37798	pid=37808
+2026-12-20T23:39:57-0500	real	launch	peekanim --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-peekanim --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:39:59.640-05:00	real	activate	pid 37892	pid=37892
+2026-12-20T23:40:01.410-05:00	real	key	cmd+l	pid=37892
+2026-12-20T23:40:01.697-05:00	real	type	http://127.0.0.1:8797/fm-links.html	pid=37892
+2026-12-20T23:40:06.969-05:00	real	key	return	pid=37892
+2026-12-20T23:40:07.976-05:00	real	REFUSED	window under 838,200 owned by screencapture pid 37882	pid=37892
+2026-12-20T23:40:08-0500	real	launch	peekcmd --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-peekcmd --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:40:10.642-05:00	real	activate	pid 37977	pid=37977
+2026-12-20T23:40:12.413-05:00	real	key	cmd+l	pid=37977
+2026-12-20T23:40:12.697-05:00	real	type	http://127.0.0.1:8797/fm-links.html	pid=37977
+2026-12-20T23:40:17.984-05:00	real	key	return	pid=37977
+2026-12-20T23:40:18.405-05:00	real	REFUSED	window under 838,200 owned by screencapture pid 37966	pid=37977
+2026-12-20T23:40:18-0500	real	launch	spacemenu --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-spacemenu --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:40:20.965-05:00	real	activate	pid 38065	pid=38065
+2026-12-20T23:40:22.736-05:00	real	key	ctrl+cmd+n	pid=38065
+2026-12-20T23:40:23.365-05:00	real	type	Second	pid=38065
+2026-12-20T23:40:24.381-05:00	real	key	return	pid=38065
+2026-12-20T23:40:25.651-05:00	real	key	ctrl+cmd+n	pid=38065
+2026-12-20T23:40:26.282-05:00	real	type	Third	pid=38065
+2026-12-20T23:40:27.254-05:00	real	key	return	pid=38065
+2026-12-20T23:40:29-0500	real	launch	spacedel --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-spacedel --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:40:31.362-05:00	real	activate	pid 38153	pid=38153
+2026-12-20T23:40:33.144-05:00	real	key	ctrl+cmd+n	pid=38153
+2026-12-20T23:40:33.738-05:00	real	type	Second	pid=38153
+2026-12-20T23:40:34.758-05:00	real	key	return	pid=38153
+2026-12-20T23:40:36.052-05:00	real	key	ctrl+cmd+n	pid=38153
+2026-12-20T23:40:36.758-05:00	real	type	Third	pid=38153
+2026-12-20T23:40:37.742-05:00	real	key	return	pid=38153
+2026-12-20T23:40:39-0500	real	launch	spacerename --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-spacerename --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:40:41.522-05:00	real	activate	pid 38244	pid=38244
+2026-12-20T23:40:43.306-05:00	real	key	ctrl+cmd+n	pid=38244
+2026-12-20T23:40:43.929-05:00	real	type	Second	pid=38244
+2026-12-20T23:40:44.935-05:00	real	key	return	pid=38244
+2026-12-20T23:40:46.214-05:00	real	key	cmd+,	pid=38244
+2026-12-20T23:40:47.203-05:00	real	REFUSED	window under 598,211 owned by screencapture pid 38142	pid=38244
+2026-12-20T23:40:48-0500	real	launch	customize --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-customize --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:40:50.314-05:00	real	activate	pid 38324	pid=38324
+2026-12-20T23:40:52.086-05:00	real	key	ctrl+cmd+n	pid=38324
+2026-12-20T23:40:52.723-05:00	real	type	Paint	pid=38324
+2026-12-20T23:40:53.613-05:00	real	key	return	pid=38324
+2026-12-20T23:40:55.184-05:00	real	REFUSED	window under 110,821 owned by screencapture pid 38233	pid=38324
+2026-12-20T23:40:55-0500	real	launch	spacedrag --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-spacedrag --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:40:57.815-05:00	real	activate	pid 38405	pid=38405
+2026-12-20T23:40:59.633-05:00	real	key	ctrl+cmd+n	pid=38405
+2026-12-20T23:41:00.321-05:00	real	type	Second	pid=38405
+2026-12-20T23:41:01.314-05:00	real	key	return	pid=38405
+2026-12-20T23:41:02.600-05:00	real	key	ctrl+1	pid=38405
+2026-12-20T23:41:03.836-05:00	real	key	cmd+l	pid=38405
+2026-12-20T23:41:04.121-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=38405
+2026-12-20T23:41:09.184-05:00	real	key	return	pid=38405
+2026-12-20T23:41:09.558-05:00	real	key	cmd+t	pid=38405
+2026-12-20T23:41:09.832-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=38405
+2026-12-20T23:41:14.801-05:00	real	key	return	pid=38405
+2026-12-20T23:41:37-0500	real	launch	spacetabs --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-spacetabs --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:41:40.455-05:00	real	activate	pid 39735	pid=39735
+2026-12-20T23:41:42.517-05:00	real	key	cmd+l	pid=39735
+2026-12-20T23:41:42.959-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=39735
+2026-12-20T23:41:48.267-05:00	real	key	return	pid=39735
+2026-12-20T23:41:48.700-05:00	real	key	ctrl+cmd+n	pid=39735
+2026-12-20T23:41:49.520-05:00	real	type	Other	pid=39735
+2026-12-20T23:41:50.530-05:00	real	key	return	pid=39735
+2026-12-20T23:41:51.888-05:00	real	key	cmd+l	pid=39735
+2026-12-20T23:41:52.278-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=39735
+2026-12-20T23:41:57.710-05:00	real	key	return	pid=39735
+2026-12-20T23:42:21-0500	real	launch	sidebar --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-sidebar --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:42:23.967-05:00	real	activate	pid 41072	pid=41072
+2026-12-20T23:42:25.750-05:00	real	key	cmd+l	pid=41072
+2026-12-20T23:42:26.019-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=41072
+2026-12-20T23:42:31.157-05:00	real	key	return	pid=41072
+2026-12-20T23:42:31.869-05:00	real	key	ctrl+cmd+s	pid=41072
+2026-12-20T23:42:34.266-05:00	real	move	82,460	pid=41072
+2026-12-20T23:42:36.421-05:00	real	move	838,456	pid=41072
+2026-12-20T23:42:39.136-05:00	real	key	ctrl+cmd+s	pid=41072
+2026-12-20T23:42:40.672-05:00	real	key	cmd+q	pid=41072
+2026-12-20T23:42:40-0500	real	launch	zoom --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-zoom --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:42:42.899-05:00	real	activate	pid 41185	pid=41185
+2026-12-20T23:42:44.686-05:00	real	key	cmd+l	pid=41185
+2026-12-20T23:42:44.968-05:00	real	type	http://127.0.0.1:8797/fm-find.html	pid=41185
+2026-12-20T23:42:49.826-05:00	real	key	return	pid=41185
+2026-12-20T23:42:50.369-05:00	real	key	cmd+=	pid=41185
+2026-12-20T23:42:51.433-05:00	real	key	cmd+=	pid=41185
+2026-12-20T23:42:52.720-05:00	real	key	cmd+-	pid=41185
+2026-12-20T23:42:53.472-05:00	real	key	cmd+-	pid=41185
+2026-12-20T23:42:54.191-05:00	real	key	cmd+-	pid=41185
+2026-12-20T23:42:55.221-05:00	real	key	cmd+0	pid=41185
+2026-12-20T23:42:56.353-05:00	real	key	cmd+q	pid=41185
+2026-12-20T23:42:56-0500	real	launch	source --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-source --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:42:58.639-05:00	real	activate	pid 41316	pid=41316
+2026-12-20T23:43:00.427-05:00	real	key	cmd+l	pid=41316
+2026-12-20T23:43:00.693-05:00	real	type	http://127.0.0.1:8797/fm-find.html	pid=41316
+2026-12-20T23:43:05.603-05:00	real	key	return	pid=41316
+2026-12-20T23:43:05.953-05:00	real	key	cmd+opt+u	pid=41316
+2026-12-20T23:43:06.376-05:00	real	key	cmd+w	pid=41316
+2026-12-20T23:43:07.625-05:00	real	key	cmd+opt+i	pid=41316
+2026-12-20T23:43:09.218-05:00	real	key	cmd+opt+i	pid=41316
+2026-12-20T23:43:10.443-05:00	real	key	cmd+q	pid=41316
+2026-12-20T23:43:10-0500	real	launch	pagemenu --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-pagemenu --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:43:12.699-05:00	real	activate	pid 41434	pid=41434
+2026-12-20T23:43:14.515-05:00	real	key	cmd+l	pid=41434
+2026-12-20T23:43:14.804-05:00	real	type	http://127.0.0.1:8797/fm-find.html	pid=41434
+2026-12-20T23:43:19.785-05:00	real	key	return	pid=41434
+2026-12-20T23:43:20.198-05:00	real	REFUSED	window under 838,456 owned by screencapture pid 41424	pid=41434
+2026-12-20T23:43:20-0500	real	launch	print --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-print --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:43:22.783-05:00	real	activate	pid 41519	pid=41519
+2026-12-20T23:43:24.603-05:00	real	key	cmd+l	pid=41519
+2026-12-20T23:43:24.944-05:00	real	type	http://127.0.0.1:8797/fm-find.html	pid=41519
+2026-12-20T23:43:30.043-05:00	real	key	return	pid=41519
+2026-12-20T23:43:30.435-05:00	real	key	cmd+p	pid=41519
+2026-12-20T23:43:39.986-05:00	real	key	escape	pid=41519
+2026-12-20T23:43:41.735-05:00	real	key	cmd+s	pid=41519
+2026-12-20T23:43:44.109-05:00	real	key	escape	pid=41519
+2026-12-20T23:43:45.396-05:00	real	key	cmd+q	pid=41519
+2026-12-20T23:43:45-0500	real	launch	copy --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-copy --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:43:47.889-05:00	real	activate	pid 41690	pid=41690
+2026-12-20T23:43:49.665-05:00	real	key	cmd+l	pid=41690
+2026-12-20T23:43:49.945-05:00	real	type	http://127.0.0.1:8797/fm-find.html	pid=41690
+2026-12-20T23:43:55.067-05:00	real	key	return	pid=41690
+2026-12-20T23:43:55.543-05:00	real	REFUSED	window under 838,456 owned by screencapture pid 41624	pid=41690
+2026-12-20T23:43:56-0500	real	launch	dlpop --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-dlpop --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:43:58.147-05:00	real	activate	pid 41783	pid=41783
+2026-12-20T23:43:59.914-05:00	real	key	cmd+l	pid=41783
+2026-12-20T23:44:00.248-05:00	real	type	http://127.0.0.1:8797/fm-download.html	pid=41783
+2026-12-20T23:44:06.106-05:00	real	key	return	pid=41783
+2026-12-20T23:44:06.559-05:00	real	REFUSED	window under 838,200 owned by screencapture pid 41772	pid=41783
+2026-12-20T23:44:07-0500	real	launch	permdeny --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-permdeny --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:44:09.044-05:00	real	activate	pid 41863	pid=41863
+2026-12-20T23:44:10.832-05:00	real	key	cmd+l	pid=41863
+2026-12-20T23:44:11.112-05:00	real	type	http://127.0.0.1:8797/fm-perm.html	pid=41863
+2026-12-20T23:44:16.163-05:00	real	key	return	pid=41863
+2026-12-20T23:44:16.589-05:00	real	REFUSED	window under 838,200 owned by screencapture pid 41852	pid=41863
+2026-12-20T23:44:17-0500	real	launch	password --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-password --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:44:19.071-05:00	real	activate	pid 41948	pid=41948
+2026-12-20T23:44:20.856-05:00	real	key	cmd+l	pid=41948
+2026-12-20T23:44:21.131-05:00	real	type	http://127.0.0.1:8797/fm-login.html	pid=41948
+2026-12-20T23:44:26.387-05:00	real	key	return	pid=41948
+2026-12-20T23:44:27.262-05:00	real	type	tester	pid=41948
+2026-12-20T23:44:28.276-05:00	real	key	tab	pid=41948
+2026-12-20T23:44:28.502-05:00	real	type	fixture-pw	pid=41948
+2026-12-20T23:44:29.987-05:00	real	key	return	pid=41948
+2026-12-20T23:44:38.287-05:00	real	key	escape	pid=41948
+2026-12-20T23:44:38.505-05:00	real	key	cmd+q	pid=41948
+2026-12-20T23:44:38-0500	real	launch	upload --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-upload --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:44:40.819-05:00	real	activate	pid 42099	pid=42099
+2026-12-20T23:44:42.611-05:00	real	key	cmd+l	pid=42099
+2026-12-20T23:44:42.903-05:00	real	type	http://127.0.0.1:8797/fm-upload.html	pid=42099
+2026-12-20T23:44:48.433-05:00	real	key	return	pid=42099
+2026-12-20T23:44:48.862-05:00	real	REFUSED	window under 838,200 owned by screencapture pid 42057	pid=42099
+2026-12-20T23:44:49-0500	real	launch	ext --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-ext --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:44:51.544-05:00	real	activate	pid 42182	pid=42182
+2026-12-20T23:44:53.314-05:00	real	key	cmd+l	pid=42182
+2026-12-20T23:44:53.611-05:00	real	type	http://127.0.0.1:8797/fm-find.html	pid=42182
+2026-12-20T23:44:58.938-05:00	real	key	return	pid=42182
+2026-12-20T23:44:59.585-05:00	real	REFUSED	window under 1263,86 owned by screencapture pid 42169	pid=42182
+2026-12-20T23:45:00-0500	real	launch	multi --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-multi --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:45:02.037-05:00	real	activate	pid 42271	pid=42271
+2026-12-20T23:45:03.832-05:00	real	key	cmd+l	pid=42271
+2026-12-20T23:45:04.117-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=42271
+2026-12-20T23:45:09.125-05:00	real	key	return	pid=42271
+2026-12-20T23:45:09.520-05:00	real	key	cmd+n	pid=42271
+2026-12-20T23:45:12.123-05:00	real	key	cmd+w	pid=42271
+2026-12-20T23:45:13.899-05:00	real	key	cmd+q	pid=42271
+2026-12-20T23:45:14-0500	real	launch	private --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-private --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:45:16.224-05:00	real	activate	pid 42378	pid=42378
+2026-12-20T23:45:18.004-05:00	real	key	cmd+shift+n	pid=42378
+2026-12-20T23:45:21.002-05:00	real	key	cmd+l	pid=42378
+2026-12-20T23:45:21.251-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=42378
+2026-12-20T23:45:26.135-05:00	real	key	return	pid=42378
+2026-12-20T23:45:26.494-05:00	real	key	cmd+w	pid=42378
+2026-12-20T23:45:27.730-05:00	real	key	cmd+w	pid=42378
+2026-12-20T23:45:37-0500	real	launch	winfs --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-winfs --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:45:39.973-05:00	real	activate	pid 42642	pid=42642
+2026-12-20T23:45:41.756-05:00	real	key	cmd+l	pid=42642
+2026-12-20T23:45:42.046-05:00	real	type	http://127.0.0.1:8797/fm-find.html	pid=42642
+2026-12-20T23:45:47.189-05:00	real	key	return	pid=42642
+2026-12-20T23:45:47.565-05:00	real	key	ctrl+cmd+f	pid=42642
+2026-12-20T23:45:51.532-05:00	real	key	ctrl+cmd+f	pid=42642
+2026-12-20T23:45:57.446-05:00	real	key	cmd+q	pid=42642
+2026-12-20T23:45:57-0500	real	launch	panes --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-panes --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:45:59.694-05:00	real	activate	pid 42772	pid=42772
+2026-12-20T23:46:01.475-05:00	real	key	cmd+,	pid=42772
+2026-12-20T23:46:02.912-05:00	real	REFUSED	window under 598,211 owned by screencapture pid 42762	pid=42772
+2026-12-20T23:46:03-0500	real	launch	linktest --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-linktest --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:46:05.355-05:00	real	activate	pid 42848	pid=42848
+2026-12-20T23:46:07.144-05:00	real	key	cmd+,	pid=42848
+2026-12-20T23:46:08.064-05:00	real	REFUSED	window under 720,211 owned by screencapture pid 42762	pid=42848
+2026-12-20T23:46:09-0500	real	launch	shortsearch --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-shortsearch --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:46:11.141-05:00	real	activate	pid 42917	pid=42917
+2026-12-20T23:46:12.964-05:00	real	key	cmd+,	pid=42917
+2026-12-20T23:46:13.943-05:00	real	REFUSED	window under 780,211 owned by screencapture pid 42762	pid=42917
+2026-12-20T23:46:15-0500	real	launch	appearp --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-appearp --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:46:17.518-05:00	real	activate	pid 42988	pid=42988
+2026-12-20T23:46:19.357-05:00	real	key	cmd+,	pid=42988
+2026-12-20T23:46:20.496-05:00	real	REFUSED	window under 598,211 owned by screencapture pid 42837	pid=42988
+2026-12-20T23:46:21-0500	real	launch	spacecolors --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-spacecolors --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:46:23.979-05:00	real	activate	pid 43057	pid=43057
+2026-12-20T23:46:25.797-05:00	real	key	ctrl+cmd+n	pid=43057
+2026-12-20T23:46:26.503-05:00	real	type	Two	pid=43057
+2026-12-20T23:46:27.146-05:00	real	key	return	pid=43057
+2026-12-20T23:46:28.442-05:00	real	key	ctrl+cmd+n	pid=43057
+2026-12-20T23:46:29.428-05:00	real	type	Three	pid=43057
+2026-12-20T23:46:30.359-05:00	real	key	return	pid=43057
+2026-12-20T23:46:31.645-05:00	real	key	cmd+,	pid=43057
+2026-12-20T23:46:32.719-05:00	real	REFUSED	window under 598,211 owned by screencapture pid 42978	pid=43057
+2026-12-20T23:46:34-0500	real	launch	corrupt --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-corrupt --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:46:36.159-05:00	real	activate	pid 43154	pid=43154
+2026-12-20T23:46:37.961-05:00	real	key	cmd+l	pid=43154
+2026-12-20T23:46:38.241-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=43154
+2026-12-20T23:46:43.151-05:00	real	key	return	pid=43154
+2026-12-20T23:46:45.534-05:00	real	key	cmd+q	pid=43154
+2026-12-20T23:46:45-0500	real	corrupt-state	/tmp/xenon-fullmode.1HfDqt/prof-corrupt/Default/Xenon State	pid=43154
+2026-12-20T23:46:45-0500	real	launch	corrupt --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-corrupt --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=43154
+2026-12-20T23:46:47.635-05:00	real	activate	pid 43215	pid=43215
+2026-12-20T23:46:49.408-05:00	real	key	cmd+l	pid=43215
+2026-12-20T23:46:49.648-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=43215
+2026-12-20T23:46:54.632-05:00	real	key	return	pid=43215
+2026-12-20T23:46:55.208-05:00	real	key	cmd+q	pid=43215
+2026-12-20T23:46:55-0500	real	launch	killsave --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-killsave --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:46:57.560-05:00	real	activate	pid 43302	pid=43302
+2026-12-20T23:46:59.346-05:00	real	key	cmd+l	pid=43302
+2026-12-20T23:46:59.604-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=43302
+2026-12-20T23:47:04.650-05:00	real	key	return	pid=43302
+2026-12-20T23:47:05.028-05:00	real	key	cmd+t	pid=43302
+2026-12-20T23:47:05.330-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=43302
+2026-12-20T23:47:10.444-05:00	real	key	return	pid=43302
+2026-12-20T23:47:33-0500	real	launch	a11y --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-a11y --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:47:35.635-05:00	real	activate	pid 44628	pid=44628
+2026-12-20T23:47:37.420-05:00	real	key	cmd+l	pid=44628
+2026-12-20T23:47:37.678-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=44628
+2026-12-20T23:47:42.466-05:00	real	key	return	pid=44628
+2026-12-20T23:47:46.645-05:00	real	key	cmd+f	pid=44628
+2026-12-20T23:47:47.220-05:00	real	key	escape	pid=44628
+2026-12-20T23:47:47.429-05:00	real	key	cmd+q	pid=44628
+2026-12-20T23:47:47-0500	real	launch	media2 --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-media2 --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793 --autoplay-policy=no-user-gesture-required	pid=0
+2026-12-20T23:47:49.901-05:00	real	activate	pid 44755	pid=44755
+2026-12-20T23:47:51.673-05:00	real	key	cmd+l	pid=44755
+2026-12-20T23:47:51.952-05:00	real	type	http://127.0.0.1:8797/xn-audio.html	pid=44755
+2026-12-20T23:47:57.079-05:00	real	key	return	pid=44755
+2026-12-20T23:48:13-0500	real	launch	cold1 --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-cold1 --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:48:15.891-05:00	real	activate	pid 45063	pid=45063
+2026-12-20T23:48:17.691-05:00	real	key	cmd+l	pid=45063
+2026-12-20T23:48:17.951-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=45063
+2026-12-20T23:48:22.983-05:00	real	key	return	pid=45063
+2026-12-20T23:48:23.391-05:00	real	key	cmd+q	pid=45063
+2026-12-20T23:48:23-0500	real	launch	cold2 --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-cold2 --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=45063
+2026-12-20T23:48:25.765-05:00	real	activate	pid 45125	pid=45125
+2026-12-20T23:48:27.532-05:00	real	key	cmd+l	pid=45125
+2026-12-20T23:48:27.819-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=45125
+2026-12-20T23:48:32.623-05:00	real	key	return	pid=45125
+2026-12-20T23:48:33.002-05:00	real	key	cmd+q	pid=45125
+2026-12-20T23:48:33-0500	real	launch	cold3 --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-cold3 --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=45125
+2026-12-20T23:48:35.352-05:00	real	activate	pid 45188	pid=45188
+2026-12-20T23:48:37.121-05:00	real	key	cmd+l	pid=45188
+2026-12-20T23:48:37.366-05:00	real	type	http://127.0.0.1:8797/xn-red.html	pid=45188
+2026-12-20T23:48:42.123-05:00	real	key	return	pid=45188
+2026-12-20T23:48:42.480-05:00	real	key	cmd+q	pid=45188
+2026-12-20T23:48:42-0500	real	launch	cold1 --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-cold1 --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=45188
+2026-12-20T23:48:44.572-05:00	real	activate	pid 45248	pid=45248
+2026-12-20T23:48:46.346-05:00	real	key	cmd+q	pid=45248
+2026-12-20T23:48:46-0500	real	launch	cold1 --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-cold1 --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=45248
+2026-12-20T23:48:48.502-05:00	real	activate	pid 45290	pid=45290
+2026-12-20T23:48:50.270-05:00	real	key	cmd+q	pid=45290
+2026-12-20T23:48:50-0500	real	launch	cold1 --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-cold1 --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=45290
+2026-12-20T23:48:52.396-05:00	real	activate	pid 45330	pid=45330
+2026-12-20T23:48:54.167-05:00	real	key	cmd+q	pid=45330
+2026-12-20T23:48:54-0500	real	launch	memory --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-memory --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:48:56.658-05:00	real	activate	pid 45409	pid=45409
+2026-12-20T23:48:58.442-05:00	real	key	cmd+l	pid=45409
+2026-12-20T23:48:58.695-05:00	real	type	http://127.0.0.1:8797/fm-find.html	pid=45409
+2026-12-20T23:49:03.791-05:00	real	key	return	pid=45409
+2026-12-20T23:49:10.135-05:00	real	key	ctrl+cmd+n	pid=45409
+2026-12-20T23:49:10.736-05:00	real	type	S2	pid=45409
+2026-12-20T23:49:11.134-05:00	real	key	return	pid=45409
+2026-12-20T23:49:12.393-05:00	real	key	cmd+l	pid=45409
+2026-12-20T23:49:12.677-05:00	real	type	http://127.0.0.1:8797/fm-find.html?s=1	pid=45409
+2026-12-20T23:49:18.276-05:00	real	key	return	pid=45409
+2026-12-20T23:49:18.513-05:00	real	key	ctrl+cmd+n	pid=45409
+2026-12-20T23:49:19.036-05:00	real	type	S3	pid=45409
+2026-12-20T23:49:19.448-05:00	real	key	return	pid=45409
+2026-12-20T23:49:20.680-05:00	real	key	cmd+l	pid=45409
+2026-12-20T23:49:20.925-05:00	real	type	http://127.0.0.1:8797/fm-find.html?s=2	pid=45409
+2026-12-20T23:49:26.517-05:00	real	key	return	pid=45409
+2026-12-20T23:49:33.336-05:00	real	key	ctrl+cmd+n	pid=45409
+2026-12-20T23:49:33.869-05:00	real	type	S4	pid=45409
+2026-12-20T23:49:34.269-05:00	real	key	return	pid=45409
+2026-12-20T23:49:35.520-05:00	real	key	cmd+l	pid=45409
+2026-12-20T23:49:35.756-05:00	real	type	http://127.0.0.1:8797/fm-find.html?s=3	pid=45409
+2026-12-20T23:49:41.260-05:00	real	key	return	pid=45409
+2026-12-20T23:49:41.486-05:00	real	key	ctrl+cmd+n	pid=45409
+2026-12-20T23:49:42.023-05:00	real	type	S5	pid=45409
+2026-12-20T23:49:42.441-05:00	real	key	return	pid=45409
+2026-12-20T23:49:43.686-05:00	real	key	cmd+l	pid=45409
+2026-12-20T23:49:43.923-05:00	real	type	http://127.0.0.1:8797/fm-find.html?s=4	pid=45409
+2026-12-20T23:49:49.433-05:00	real	key	return	pid=45409
+2026-12-20T23:49:49.659-05:00	real	key	ctrl+cmd+n	pid=45409
+2026-12-20T23:49:50.177-05:00	real	type	S6	pid=45409
+2026-12-20T23:49:50.596-05:00	real	key	return	pid=45409
+2026-12-20T23:49:51.822-05:00	real	key	cmd+l	pid=45409
+2026-12-20T23:49:52.072-05:00	real	type	http://127.0.0.1:8797/fm-find.html?s=5	pid=45409
+2026-12-20T23:49:57.633-05:00	real	key	return	pid=45409
+2026-12-20T23:50:05.340-05:00	real	key	cmd+q	pid=45409
+2026-12-20T23:50:06-0500	real	launch	frames --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-frames --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793 --xenon-perf-log=/tmp/xenon-fullmode.1HfDqt/run/perf-frames.log	pid=0
+2026-12-20T23:50:08.111-05:00	real	activate	pid 46381	pid=46381
+2026-12-20T23:50:09.896-05:00	real	key	ctrl+cmd+n	pid=46381
+2026-12-20T23:50:10.625-05:00	real	type	F	pid=46381
+2026-12-20T23:50:10.812-05:00	real	key	return	pid=46381
+2026-12-20T23:50:12.627-05:00	real	key	ctrl+cmd+left	pid=46381
+2026-12-20T23:50:13.691-05:00	real	key	ctrl+cmd+right	pid=46381
+2026-12-20T23:50:14.732-05:00	real	key	ctrl+cmd+left	pid=46381
+2026-12-20T23:50:15.766-05:00	real	key	ctrl+cmd+right	pid=46381
+2026-12-20T23:50:16.790-05:00	real	key	ctrl+cmd+left	pid=46381
+2026-12-20T23:50:17.814-05:00	real	key	ctrl+cmd+right	pid=46381
+2026-12-20T23:50:18.860-05:00	real	key	ctrl+cmd+left	pid=46381
+2026-12-20T23:50:19.897-05:00	real	key	ctrl+cmd+right	pid=46381
+2026-12-20T23:50:20.930-05:00	real	key	ctrl+cmd+left	pid=46381
+2026-12-20T23:50:21.948-05:00	real	key	ctrl+cmd+right	pid=46381
+2026-12-20T23:50:22.971-05:00	real	key	cmd+q	pid=46381
+2026-12-20T23:50:23-0500	real	launch	soak --user-data-dir=/tmp/xenon-fullmode.1HfDqt/prof-soak --use-mock-keychain --no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --remote-debugging-port=9333 --host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 --window-position=80,60 --window-size=1277,793	pid=0
+2026-12-20T23:50:25.558-05:00	real	activate	pid 46500	pid=46500
+2026-12-20T23:50:27.341-05:00	real	key	ctrl+cmd+n	pid=46500
+2026-12-20T23:50:27.850-05:00	real	type	Soak	pid=46500
+2026-12-20T23:50:28.624-05:00	real	key	return	pid=46500
+2026-12-20T23:50:29.976-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:50:30.226-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=0	pid=46500
+2026-12-20T23:50:36.254-05:00	real	key	return	pid=46500
+2026-12-20T23:50:37.476-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:50:37.729-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:50:42.555-05:00	real	key	return	pid=46500
+2026-12-20T23:50:43.788-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:50:44.047-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:50:44.781-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:50:45.564-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:50:45.808-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=1	pid=46500
+2026-12-20T23:50:51.755-05:00	real	key	return	pid=46500
+2026-12-20T23:50:52.999-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:50:53.250-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:50:58.103-05:00	real	key	return	pid=46500
+2026-12-20T23:50:59.334-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:50:59.579-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:51:00.337-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:51:01.071-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:51:01.313-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=1	pid=46500
+2026-12-20T23:51:07.317-05:00	real	key	return	pid=46500
+2026-12-20T23:51:08.536-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:51:08.783-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:51:13.683-05:00	real	key	return	pid=46500
+2026-12-20T23:51:14.927-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:51:15.160-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:51:15.901-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:51:16.644-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:51:16.896-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=1	pid=46500
+2026-12-20T23:51:22.853-05:00	real	key	return	pid=46500
+2026-12-20T23:51:24.082-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:51:24.317-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:51:29.226-05:00	real	key	return	pid=46500
+2026-12-20T23:51:30.467-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:51:30.706-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:51:31.444-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:51:32.205-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:51:32.442-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=2	pid=46500
+2026-12-20T23:51:38.447-05:00	real	key	return	pid=46500
+2026-12-20T23:51:39.688-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:51:39.937-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:51:44.818-05:00	real	key	return	pid=46500
+2026-12-20T23:51:46.049-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:51:46.289-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:51:47.059-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:51:47.794-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:51:48.044-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=2	pid=46500
+2026-12-20T23:51:54.061-05:00	real	key	return	pid=46500
+2026-12-20T23:51:55.293-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:51:55.546-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:52:00.404-05:00	real	key	return	pid=46500
+2026-12-20T23:52:01.649-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:52:01.903-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:52:02.651-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:52:03.386-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:52:03.625-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=2	pid=46500
+2026-12-20T23:52:09.690-05:00	real	key	return	pid=46500
+2026-12-20T23:52:10.925-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:52:11.166-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:52:16.041-05:00	real	key	return	pid=46500
+2026-12-20T23:52:17.276-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:52:17.521-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:52:18.266-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:52:19.026-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:52:19.274-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=2	pid=46500
+2026-12-20T23:52:25.271-05:00	real	key	return	pid=46500
+2026-12-20T23:52:26.505-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:52:26.745-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:52:31.633-05:00	real	key	return	pid=46500
+2026-12-20T23:52:32.870-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:52:33.133-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:52:33.865-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:52:34.639-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:52:34.870-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=3	pid=46500
+2026-12-20T23:52:40.886-05:00	real	key	return	pid=46500
+2026-12-20T23:52:42.134-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:52:42.370-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:52:47.265-05:00	real	key	return	pid=46500
+2026-12-20T23:52:48.502-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:52:48.749-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:52:49.488-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:52:50.216-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:52:50.451-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=3	pid=46500
+2026-12-20T23:52:56.428-05:00	real	key	return	pid=46500
+2026-12-20T23:52:57.666-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:52:57.907-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:53:02.774-05:00	real	key	return	pid=46500
+2026-12-20T23:53:04.012-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:53:04.286-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:53:05.046-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:53:05.804-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:53:06.057-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=3	pid=46500
+2026-12-20T23:53:12.077-05:00	real	key	return	pid=46500
+2026-12-20T23:53:13.307-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:53:13.550-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:53:18.438-05:00	real	key	return	pid=46500
+2026-12-20T23:53:19.682-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:53:19.924-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:53:20.657-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:53:21.404-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:53:21.645-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=3	pid=46500
+2026-12-20T23:53:27.718-05:00	real	key	return	pid=46500
+2026-12-20T23:53:28.959-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:53:29.199-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:53:34.049-05:00	real	key	return	pid=46500
+2026-12-20T23:53:35.282-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:53:35.524-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:53:36.249-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:53:37.033-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:53:37.279-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=4	pid=46500
+2026-12-20T23:53:43.241-05:00	real	key	return	pid=46500
+2026-12-20T23:53:44.482-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:53:44.733-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:53:49.646-05:00	real	key	return	pid=46500
+2026-12-20T23:53:50.885-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:53:51.134-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:53:51.877-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:53:52.617-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:53:52.859-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=4	pid=46500
+2026-12-20T23:53:58.879-05:00	real	key	return	pid=46500
+2026-12-20T23:54:00.105-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:54:00.347-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:54:05.205-05:00	real	key	return	pid=46500
+2026-12-20T23:54:06.455-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:54:06.704-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:54:07.453-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:54:08.184-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:54:08.419-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=4	pid=46500
+2026-12-20T23:54:14.405-05:00	real	key	return	pid=46500
+2026-12-20T23:54:15.643-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:54:15.888-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:54:20.768-05:00	real	key	return	pid=46500
+2026-12-20T23:54:22.006-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:54:22.251-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:54:23.000-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:54:23.730-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:54:23.979-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=4	pid=46500
+2026-12-20T23:54:30.034-05:00	real	key	return	pid=46500
+2026-12-20T23:54:31.267-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:54:31.509-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:54:36.452-05:00	real	key	return	pid=46500
+2026-12-20T23:54:37.685-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:54:37.943-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:54:38.684-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:54:39.441-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:54:39.675-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=5	pid=46500
+2026-12-20T23:54:45.614-05:00	real	key	return	pid=46500
+2026-12-20T23:54:46.863-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:54:47.119-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:54:51.971-05:00	real	key	return	pid=46500
+2026-12-20T23:54:53.204-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:54:53.451-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:54:54.204-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:54:54.938-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:54:55.169-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=5	pid=46500
+2026-12-20T23:55:01.133-05:00	real	key	return	pid=46500
+2026-12-20T23:55:02.380-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:55:02.636-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:55:07.552-05:00	real	key	return	pid=46500
+2026-12-20T23:55:08.793-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:55:09.035-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:55:09.771-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:55:10.522-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:55:10.768-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=5	pid=46500
+2026-12-20T23:55:16.759-05:00	real	key	return	pid=46500
+2026-12-20T23:55:18.000-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:55:18.243-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:55:23.126-05:00	real	key	return	pid=46500
+2026-12-20T23:55:24.376-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:55:24.630-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:55:25.363-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:55:26.117-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:55:26.364-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=5	pid=46500
+2026-12-20T23:55:32.388-05:00	real	key	return	pid=46500
+2026-12-20T23:55:33.617-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:55:33.868-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:55:38.760-05:00	real	key	return	pid=46500
+2026-12-20T23:55:39.998-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:55:40.244-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:55:40.994-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:55:41.756-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:55:42.011-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=6	pid=46500
+2026-12-20T23:55:48.060-05:00	real	key	return	pid=46500
+2026-12-20T23:55:49.286-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:55:49.522-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:55:54.384-05:00	real	key	return	pid=46500
+2026-12-20T23:55:55.628-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:55:55.875-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:55:56.606-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:55:57.337-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:55:57.593-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=6	pid=46500
+2026-12-20T23:56:03.601-05:00	real	key	return	pid=46500
+2026-12-20T23:56:04.821-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:56:05.060-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:56:09.976-05:00	real	key	return	pid=46500
+2026-12-20T23:56:11.217-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:56:11.460-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:56:12.200-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:56:12.932-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:56:13.185-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=6	pid=46500
+2026-12-20T23:56:19.196-05:00	real	key	return	pid=46500
+2026-12-20T23:56:20.437-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:56:20.685-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:56:25.571-05:00	real	key	return	pid=46500
+2026-12-20T23:56:26.807-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:56:27.063-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:56:27.827-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:56:28.586-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:56:28.826-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=6	pid=46500
+2026-12-20T23:56:34.842-05:00	real	key	return	pid=46500
+2026-12-20T23:56:36.070-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:56:36.314-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:56:41.200-05:00	real	key	return	pid=46500
+2026-12-20T23:56:42.436-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:56:42.681-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:56:43.422-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:56:44.171-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:56:44.415-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=7	pid=46500
+2026-12-20T23:56:50.409-05:00	real	key	return	pid=46500
+2026-12-20T23:56:51.637-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:56:51.881-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:56:56.680-05:00	real	key	return	pid=46500
+2026-12-20T23:56:57.914-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:56:58.143-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:56:58.881-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:56:59.610-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:56:59.868-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=7	pid=46500
+2026-12-20T23:57:05.858-05:00	real	key	return	pid=46500
+2026-12-20T23:57:07.100-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:57:07.354-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:57:12.295-05:00	real	key	return	pid=46500
+2026-12-20T23:57:13.541-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:57:13.792-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:57:14.523-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:57:15.259-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:57:15.510-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=7	pid=46500
+2026-12-20T23:57:21.530-05:00	real	key	return	pid=46500
+2026-12-20T23:57:22.755-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:57:22.993-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:57:27.867-05:00	real	key	return	pid=46500
+2026-12-20T23:57:29.109-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:57:29.352-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:57:30.110-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:57:30.876-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:57:31.116-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=8	pid=46500
+2026-12-20T23:57:37.141-05:00	real	key	return	pid=46500
+2026-12-20T23:57:38.377-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:57:38.623-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:57:43.459-05:00	real	key	return	pid=46500
+2026-12-20T23:57:44.695-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:57:44.946-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:57:45.691-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:57:46.422-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:57:46.660-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=8	pid=46500
+2026-12-20T23:57:52.750-05:00	real	key	return	pid=46500
+2026-12-20T23:57:53.979-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:57:54.222-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:57:59.076-05:00	real	key	return	pid=46500
+2026-12-20T23:58:00.318-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:58:00.567-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:58:01.308-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:58:02.041-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:58:02.283-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=8	pid=46500
+2026-12-20T23:58:08.283-05:00	real	key	return	pid=46500
+2026-12-20T23:58:09.537-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:58:09.784-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:58:14.659-05:00	real	key	return	pid=46500
+2026-12-20T23:58:15.910-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:58:16.154-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:58:16.884-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:58:17.613-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:58:17.862-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=8	pid=46500
+2026-12-20T23:58:23.871-05:00	real	key	return	pid=46500
+2026-12-20T23:58:25.120-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:58:25.363-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:58:30.247-05:00	real	key	return	pid=46500
+2026-12-20T23:58:31.477-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:58:31.729-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:58:32.476-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:58:33.244-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:58:33.488-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=9	pid=46500
+2026-12-20T23:58:39.491-05:00	real	key	return	pid=46500
+2026-12-20T23:58:40.726-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:58:40.962-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:58:45.817-05:00	real	key	return	pid=46500
+2026-12-20T23:58:47.045-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:58:47.292-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:58:48.043-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:58:48.774-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:58:49.028-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=9	pid=46500
+2026-12-20T23:58:55.102-05:00	real	key	return	pid=46500
+2026-12-20T23:58:56.341-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:58:56.588-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:59:01.488-05:00	real	key	return	pid=46500
+2026-12-20T23:59:02.727-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:59:02.987-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:59:03.722-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:59:04.454-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:59:04.698-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=9	pid=46500
+2026-12-20T23:59:10.754-05:00	real	key	return	pid=46500
+2026-12-20T23:59:11.977-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:59:12.205-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:59:17.051-05:00	real	key	return	pid=46500
+2026-12-20T23:59:18.279-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:59:18.537-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:59:19.270-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:59:20.030-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:59:20.292-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=9	pid=46500
+2026-12-20T23:59:26.245-05:00	real	key	return	pid=46500
+2026-12-20T23:59:27.493-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:59:27.734-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:59:32.679-05:00	real	key	return	pid=46500
+2026-12-20T23:59:33.907-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:59:34.168-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:59:34.904-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:59:35.669-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:59:35.912-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=10	pid=46500
+2026-12-20T23:59:42.070-05:00	real	key	return	pid=46500
+2026-12-20T23:59:43.301-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:59:43.546-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-20T23:59:48.437-05:00	real	key	return	pid=46500
+2026-12-20T23:59:49.688-05:00	real	key	cmd+w	pid=46500
+2026-12-20T23:59:49.909-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-20T23:59:50.650-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-20T23:59:51.382-05:00	real	key	cmd+t	pid=46500
+2026-12-20T23:59:51.626-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=10	pid=46500
+2026-12-20T23:59:57.833-05:00	real	key	return	pid=46500
+2026-12-20T23:59:59.048-05:00	real	key	cmd+l	pid=46500
+2026-12-20T23:59:59.284-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:00:04.219-05:00	real	key	return	pid=46500
+2026-12-21T00:00:05.454-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:00:05.704-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:00:06.443-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:00:07.169-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:00:07.416-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=10	pid=46500
+2026-12-21T00:00:13.620-05:00	real	key	return	pid=46500
+2026-12-21T00:00:14.835-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:00:15.083-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:00:19.958-05:00	real	key	return	pid=46500
+2026-12-21T00:00:21.192-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:00:21.442-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:00:22.175-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:00:22.932-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:00:23.167-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=10	pid=46500
+2026-12-21T00:00:29.317-05:00	real	key	return	pid=46500
+2026-12-21T00:00:30.560-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:00:30.826-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:00:35.729-05:00	real	key	return	pid=46500
+2026-12-21T00:00:36.977-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:00:37.216-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:00:37.962-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:00:38.734-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:00:38.979-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=11	pid=46500
+2026-12-21T00:00:45.163-05:00	real	key	return	pid=46500
+2026-12-21T00:00:46.401-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:00:46.656-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:00:51.562-05:00	real	key	return	pid=46500
+2026-12-21T00:00:52.795-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:00:53.046-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:00:53.775-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:00:54.527-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:00:54.763-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=11	pid=46500
+2026-12-21T00:01:00.932-05:00	real	key	return	pid=46500
+2026-12-21T00:01:02.159-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:01:02.404-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:01:07.282-05:00	real	key	return	pid=46500
+2026-12-21T00:01:08.527-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:01:08.783-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:01:09.521-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:01:10.268-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:01:10.520-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=11	pid=46500
+2026-12-21T00:01:16.737-05:00	real	key	return	pid=46500
+2026-12-21T00:01:17.980-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:01:18.219-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:01:23.095-05:00	real	key	return	pid=46500
+2026-12-21T00:01:24.328-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:01:24.573-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:01:25.315-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:01:26.049-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:01:26.308-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=11	pid=46500
+2026-12-21T00:01:32.527-05:00	real	key	return	pid=46500
+2026-12-21T00:01:33.779-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:01:34.011-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:01:38.915-05:00	real	key	return	pid=46500
+2026-12-21T00:01:40.146-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:01:40.390-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:01:41.119-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:01:41.877-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:01:42.122-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=12	pid=46500
+2026-12-21T00:01:48.315-05:00	real	key	return	pid=46500
+2026-12-21T00:01:49.544-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:01:49.788-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:01:54.715-05:00	real	key	return	pid=46500
+2026-12-21T00:01:55.950-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:01:56.188-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:01:56.932-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:01:57.683-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:01:57.917-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=12	pid=46500
+2026-12-21T00:02:04.103-05:00	real	key	return	pid=46500
+2026-12-21T00:02:05.328-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:02:05.588-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:02:10.478-05:00	real	key	return	pid=46500
+2026-12-21T00:02:11.732-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:02:11.999-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:02:12.736-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:02:13.463-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:02:13.705-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=12	pid=46500
+2026-12-21T00:02:19.903-05:00	real	key	return	pid=46500
+2026-12-21T00:02:21.135-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:02:21.384-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:02:26.262-05:00	real	key	return	pid=46500
+2026-12-21T00:02:27.495-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:02:27.741-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:02:28.487-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:02:29.241-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:02:29.496-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=13	pid=46500
+2026-12-21T00:02:35.683-05:00	real	key	return	pid=46500
+2026-12-21T00:02:36.902-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:02:37.145-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:02:42.066-05:00	real	key	return	pid=46500
+2026-12-21T00:02:43.302-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:02:43.565-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:02:44.311-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:02:45.055-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:02:45.296-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=13	pid=46500
+2026-12-21T00:02:51.457-05:00	real	key	return	pid=46500
+2026-12-21T00:02:52.702-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:02:52.955-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:02:57.849-05:00	real	key	return	pid=46500
+2026-12-21T00:02:59.083-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:02:59.332-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:03:00.066-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:03:00.802-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:03:01.079-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=13	pid=46500
+2026-12-21T00:03:07.307-05:00	real	key	return	pid=46500
+2026-12-21T00:03:08.536-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:03:08.774-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:03:13.674-05:00	real	key	return	pid=46500
+2026-12-21T00:03:14.906-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:03:15.169-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:03:15.902-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:03:16.632-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:03:16.870-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=13	pid=46500
+2026-12-21T00:03:23.034-05:00	real	key	return	pid=46500
+2026-12-21T00:03:24.278-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:03:24.514-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:03:29.365-05:00	real	key	return	pid=46500
+2026-12-21T00:03:30.600-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:03:30.841-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:03:31.602-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:03:32.381-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:03:32.627-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=14	pid=46500
+2026-12-21T00:03:38.816-05:00	real	key	return	pid=46500
+2026-12-21T00:03:40.057-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:03:40.300-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:03:45.136-05:00	real	key	return	pid=46500
+2026-12-21T00:03:46.371-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:03:46.614-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:03:47.346-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:03:48.077-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:03:48.334-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=14	pid=46500
+2026-12-21T00:03:54.540-05:00	real	key	return	pid=46500
+2026-12-21T00:03:55.764-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:03:56.004-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:04:00.872-05:00	real	key	return	pid=46500
+2026-12-21T00:04:02.118-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:04:02.365-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:04:03.101-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:04:03.835-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:04:04.077-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=14	pid=46500
+2026-12-21T00:04:10.268-05:00	real	key	return	pid=46500
+2026-12-21T00:04:11.501-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:04:11.736-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:04:16.640-05:00	real	key	return	pid=46500
+2026-12-21T00:04:17.877-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:04:18.131-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:04:18.872-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:04:19.614-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:04:19.860-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=14	pid=46500
+2026-12-21T00:04:26.015-05:00	real	key	return	pid=46500
+2026-12-21T00:04:27.253-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:04:27.503-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:04:32.368-05:00	real	key	return	pid=46500
+2026-12-21T00:04:33.619-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:04:33.881-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:04:34.614-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:04:35.376-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:04:35.624-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=15	pid=46500
+2026-12-21T00:04:41.836-05:00	real	key	return	pid=46500
+2026-12-21T00:04:43.055-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:04:43.290-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:04:48.131-05:00	real	key	return	pid=46500
+2026-12-21T00:04:49.368-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:04:49.607-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:04:50.364-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:04:51.094-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:04:51.333-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=15	pid=46500
+2026-12-21T00:04:57.567-05:00	real	key	return	pid=46500
+2026-12-21T00:04:58.801-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:04:59.048-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:05:03.960-05:00	real	key	return	pid=46500
+2026-12-21T00:05:05.193-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:05:05.443-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:05:06.178-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:05:06.923-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:05:07.175-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=15	pid=46500
+2026-12-21T00:05:13.314-05:00	real	key	return	pid=46500
+2026-12-21T00:05:14.533-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:05:14.775-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:05:19.644-05:00	real	key	return	pid=46500
+2026-12-21T00:05:20.881-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:05:21.135-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:05:21.873-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:05:22.615-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:05:22.865-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=15	pid=46500
+2026-12-21T00:05:29.027-05:00	real	key	return	pid=46500
+2026-12-21T00:05:30.254-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:05:30.501-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:05:35.444-05:00	real	key	return	pid=46500
+2026-12-21T00:05:36.673-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:05:36.927-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:05:37.669-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:05:38.440-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:05:38.685-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=16	pid=46500
+2026-12-21T00:05:44.851-05:00	real	key	return	pid=46500
+2026-12-21T00:05:46.068-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:05:46.316-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:05:51.179-05:00	real	key	return	pid=46500
+2026-12-21T00:05:52.414-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:05:52.673-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:05:53.411-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:05:54.180-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:05:54.449-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=16	pid=46500
+2026-12-21T00:06:00.619-05:00	real	key	return	pid=46500
+2026-12-21T00:06:01.856-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:06:02.101-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:06:06.963-05:00	real	key	return	pid=46500
+2026-12-21T00:06:08.209-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:06:08.464-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:06:09.197-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:06:09.936-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:06:10.166-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=16	pid=46500
+2026-12-21T00:06:16.388-05:00	real	key	return	pid=46500
+2026-12-21T00:06:17.624-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:06:17.868-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:06:22.740-05:00	real	key	return	pid=46500
+2026-12-21T00:06:23.989-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:06:24.231-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:06:24.977-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:06:25.741-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:06:25.974-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=16	pid=46500
+2026-12-21T00:06:32.169-05:00	real	key	return	pid=46500
+2026-12-21T00:06:33.402-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:06:33.646-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:06:38.576-05:00	real	key	return	pid=46500
+2026-12-21T00:06:39.814-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:06:40.081-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:06:40.816-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:06:41.585-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:06:41.819-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=17	pid=46500
+2026-12-21T00:06:47.952-05:00	real	key	return	pid=46500
+2026-12-21T00:06:49.186-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:06:49.420-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:06:54.292-05:00	real	key	return	pid=46500
+2026-12-21T00:06:55.516-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:06:55.748-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:06:56.500-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:06:57.241-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:06:57.492-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=17	pid=46500
+2026-12-21T00:07:03.585-05:00	real	key	return	pid=46500
+2026-12-21T00:07:04.824-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:07:05.060-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:07:09.972-05:00	real	key	return	pid=46500
+2026-12-21T00:07:11.205-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:07:11.455-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:07:12.184-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:07:12.929-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:07:13.181-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=17	pid=46500
+2026-12-21T00:07:19.414-05:00	real	key	return	pid=46500
+2026-12-21T00:07:20.641-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:07:20.877-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:07:25.726-05:00	real	key	return	pid=46500
+2026-12-21T00:07:26.974-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:07:27.235-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:07:27.985-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:07:28.719-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:07:28.954-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=17	pid=46500
+2026-12-21T00:07:35.111-05:00	real	key	return	pid=46500
+2026-12-21T00:07:36.351-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:07:36.601-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:07:41.464-05:00	real	key	return	pid=46500
+2026-12-21T00:07:42.707-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:07:42.960-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:07:43.692-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:07:44.465-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:07:44.693-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=18	pid=46500
+2026-12-21T00:07:50.804-05:00	real	key	return	pid=46500
+2026-12-21T00:07:52.039-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:07:52.285-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:07:57.193-05:00	real	key	return	pid=46500
+2026-12-21T00:07:58.434-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:07:58.684-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:07:59.424-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:08:00.155-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:08:00.402-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=18	pid=46500
+2026-12-21T00:08:06.579-05:00	real	key	return	pid=46500
+2026-12-21T00:08:07.803-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:08:08.047-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:08:12.872-05:00	real	key	return	pid=46500
+2026-12-21T00:08:14.105-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:08:14.356-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:08:15.101-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:08:15.862-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:08:16.115-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=18	pid=46500
+2026-12-21T00:08:22.332-05:00	real	key	return	pid=46500
+2026-12-21T00:08:23.556-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:08:23.806-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:08:28.713-05:00	real	key	return	pid=46500
+2026-12-21T00:08:29.943-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:08:30.178-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:08:30.943-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:08:31.714-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:08:31.956-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=19	pid=46500
+2026-12-21T00:08:38.179-05:00	real	key	return	pid=46500
+2026-12-21T00:08:39.405-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:08:39.666-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:08:44.514-05:00	real	key	return	pid=46500
+2026-12-21T00:08:45.750-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:08:45.989-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:08:46.753-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:08:47.488-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:08:47.724-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=19	pid=46500
+2026-12-21T00:08:53.907-05:00	real	key	return	pid=46500
+2026-12-21T00:08:55.132-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:08:55.373-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:09:00.275-05:00	real	key	return	pid=46500
+2026-12-21T00:09:01.508-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:09:01.772-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:09:02.512-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:09:03.242-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:09:03.489-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=19	pid=46500
+2026-12-21T00:09:09.681-05:00	real	key	return	pid=46500
+2026-12-21T00:09:10.894-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:09:11.151-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:09:16.022-05:00	real	key	return	pid=46500
+2026-12-21T00:09:17.256-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:09:17.509-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:09:18.264-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:09:18.991-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:09:19.242-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=19	pid=46500
+2026-12-21T00:09:25.505-05:00	real	key	return	pid=46500
+2026-12-21T00:09:26.739-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:09:26.984-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:09:31.842-05:00	real	key	return	pid=46500
+2026-12-21T00:09:33.080-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:09:33.346-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:09:34.080-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:09:34.849-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:09:35.090-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=20	pid=46500
+2026-12-21T00:09:41.280-05:00	real	key	return	pid=46500
+2026-12-21T00:09:42.506-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:09:42.750-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:09:47.617-05:00	real	key	return	pid=46500
+2026-12-21T00:09:48.847-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:09:49.088-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:09:49.823-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:09:50.557-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:09:50.798-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=20	pid=46500
+2026-12-21T00:09:56.940-05:00	real	key	return	pid=46500
+2026-12-21T00:09:58.172-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:09:58.421-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:10:03.276-05:00	real	key	return	pid=46500
+2026-12-21T00:10:04.509-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:10:04.755-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:10:05.498-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:10:06.233-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:10:06.486-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=20	pid=46500
+2026-12-21T00:10:12.681-05:00	real	key	return	pid=46500
+2026-12-21T00:10:13.917-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:10:14.160-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:10:19.105-05:00	real	key	return	pid=46500
+2026-12-21T00:10:20.342-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:10:20.577-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:10:21.313-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:10:22.042-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:10:22.282-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=20	pid=46500
+2026-12-21T00:10:28.468-05:00	real	key	return	pid=46500
+2026-12-21T00:10:29.689-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:10:29.931-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:10:34.822-05:00	real	key	return	pid=46500
+2026-12-21T00:10:36.058-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:10:36.304-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:10:37.038-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:10:37.829-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:10:38.089-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=21	pid=46500
+2026-12-21T00:10:44.264-05:00	real	key	return	pid=46500
+2026-12-21T00:10:45.503-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:10:45.751-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:10:50.643-05:00	real	key	return	pid=46500
+2026-12-21T00:10:51.876-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:10:52.138-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:10:52.866-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:10:53.602-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:10:53.851-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=21	pid=46500
+2026-12-21T00:11:00.054-05:00	real	key	return	pid=46500
+2026-12-21T00:11:01.294-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:11:01.538-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:11:06.429-05:00	real	key	return	pid=46500
+2026-12-21T00:11:07.674-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:11:07.911-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:11:08.651-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:11:09.384-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:11:09.634-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=21	pid=46500
+2026-12-21T00:11:15.771-05:00	real	key	return	pid=46500
+2026-12-21T00:11:17.001-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:11:17.254-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:11:22.149-05:00	real	key	return	pid=46500
+2026-12-21T00:11:23.392-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:11:23.642-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:11:24.376-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:11:25.109-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:11:25.372-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=21	pid=46500
+2026-12-21T00:11:31.565-05:00	real	key	return	pid=46500
+2026-12-21T00:11:32.783-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:11:33.024-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:11:37.833-05:00	real	key	return	pid=46500
+2026-12-21T00:11:39.073-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:11:39.321-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:11:40.054-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:11:40.817-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:11:41.051-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=22	pid=46500
+2026-12-21T00:11:47.161-05:00	real	key	return	pid=46500
+2026-12-21T00:11:48.384-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:11:48.642-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:11:53.521-05:00	real	key	return	pid=46500
+2026-12-21T00:11:54.756-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:11:55.018-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:11:55.753-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:11:56.482-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:11:56.730-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=22	pid=46500
+2026-12-21T00:12:02.964-05:00	real	key	return	pid=46500
+2026-12-21T00:12:04.186-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:12:04.441-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:12:09.325-05:00	real	key	return	pid=46500
+2026-12-21T00:12:10.557-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:12:10.821-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:12:11.555-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:12:12.284-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:12:12.526-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=22	pid=46500
+2026-12-21T00:12:18.687-05:00	real	key	return	pid=46500
+2026-12-21T00:12:19.915-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:12:20.164-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:12:25.022-05:00	real	key	return	pid=46500
+2026-12-21T00:12:26.276-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:12:26.533-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:12:27.266-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:12:27.999-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:12:28.240-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=22	pid=46500
+2026-12-21T00:12:34.394-05:00	real	key	return	pid=46500
+2026-12-21T00:12:35.616-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:12:35.862-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:12:40.816-05:00	real	key	return	pid=46500
+2026-12-21T00:12:42.053-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:12:42.308-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:12:43.040-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:12:43.811-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:12:44.047-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=23	pid=46500
+2026-12-21T00:12:50.188-05:00	real	key	return	pid=46500
+2026-12-21T00:12:51.437-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:12:51.680-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:12:56.537-05:00	real	key	return	pid=46500
+2026-12-21T00:12:57.779-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:12:58.017-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:12:58.765-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:12:59.512-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:12:59.755-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=23	pid=46500
+2026-12-21T00:13:05.942-05:00	real	key	return	pid=46500
+2026-12-21T00:13:07.169-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:13:07.404-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:13:12.267-05:00	real	key	return	pid=46500
+2026-12-21T00:13:13.500-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:13:13.762-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:13:14.503-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:13:15.233-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:13:15.474-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=23	pid=46500
+2026-12-21T00:13:21.628-05:00	real	key	return	pid=46500
+2026-12-21T00:13:22.842-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:13:23.087-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:13:27.971-05:00	real	key	return	pid=46500
+2026-12-21T00:13:29.200-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:13:29.450-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:13:30.199-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:13:30.955-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:13:31.197-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=24	pid=46500
+2026-12-21T00:13:37.305-05:00	real	key	return	pid=46500
+2026-12-21T00:13:38.527-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:13:38.774-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:13:43.669-05:00	real	key	return	pid=46500
+2026-12-21T00:13:44.919-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:13:45.174-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:13:45.910-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:13:46.658-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:13:46.893-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=24	pid=46500
+2026-12-21T00:13:53.026-05:00	real	key	return	pid=46500
+2026-12-21T00:13:54.250-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:13:54.490-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:13:59.403-05:00	real	key	return	pid=46500
+2026-12-21T00:14:00.637-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:14:00.895-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:14:01.646-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:14:02.382-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:14:02.629-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=24	pid=46500
+2026-12-21T00:14:08.803-05:00	real	key	return	pid=46500
+2026-12-21T00:14:10.046-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:14:10.294-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:14:15.132-05:00	real	key	return	pid=46500
+2026-12-21T00:14:16.373-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:14:16.628-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:14:17.365-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:14:18.115-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:14:18.355-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=24	pid=46500
+2026-12-21T00:14:24.520-05:00	real	key	return	pid=46500
+2026-12-21T00:14:25.758-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:14:25.999-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:14:30.915-05:00	real	key	return	pid=46500
+2026-12-21T00:14:32.152-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:14:32.420-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:14:33.150-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:14:33.914-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:14:34.146-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=25	pid=46500
+2026-12-21T00:14:40.342-05:00	real	key	return	pid=46500
+2026-12-21T00:14:41.568-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:14:41.820-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:14:46.682-05:00	real	key	return	pid=46500
+2026-12-21T00:14:47.912-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:14:48.166-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:14:48.902-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:14:49.635-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:14:49.871-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=25	pid=46500
+2026-12-21T00:14:56.065-05:00	real	key	return	pid=46500
+2026-12-21T00:14:57.295-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:14:57.549-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:15:02.437-05:00	real	key	return	pid=46500
+2026-12-21T00:15:03.666-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:15:03.920-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:15:04.653-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:15:05.386-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:15:05.632-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=25	pid=46500
+2026-12-21T00:15:11.823-05:00	real	key	return	pid=46500
+2026-12-21T00:15:13.058-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:15:13.308-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:15:18.199-05:00	real	key	return	pid=46500
+2026-12-21T00:15:19.434-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:15:19.694-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:15:20.457-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:15:21.196-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:15:21.438-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=25	pid=46500
+2026-12-21T00:15:27.612-05:00	real	key	return	pid=46500
+2026-12-21T00:15:28.849-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:15:29.098-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:15:33.957-05:00	real	key	return	pid=46500
+2026-12-21T00:15:35.190-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:15:35.442-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:15:36.183-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:15:36.946-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:15:37.179-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=26	pid=46500
+2026-12-21T00:15:43.332-05:00	real	key	return	pid=46500
+2026-12-21T00:15:44.568-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:15:44.811-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:15:49.703-05:00	real	key	return	pid=46500
+2026-12-21T00:15:50.940-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:15:51.195-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:15:51.941-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:15:52.667-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:15:52.911-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=26	pid=46500
+2026-12-21T00:15:59.108-05:00	real	key	return	pid=46500
+2026-12-21T00:16:00.349-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:16:00.603-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:16:05.486-05:00	real	key	return	pid=46500
+2026-12-21T00:16:06.720-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:16:06.961-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:16:07.715-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:16:08.453-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:16:08.698-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=26	pid=46500
+2026-12-21T00:16:14.897-05:00	real	key	return	pid=46500
+2026-12-21T00:16:16.117-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:16:16.365-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:16:21.257-05:00	real	key	return	pid=46500
+2026-12-21T00:16:22.504-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:16:22.744-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:16:23.478-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:16:24.226-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:16:24.474-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=26	pid=46500
+2026-12-21T00:16:30.632-05:00	real	key	return	pid=46500
+2026-12-21T00:16:31.854-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:16:32.099-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:16:36.957-05:00	real	key	return	pid=46500
+2026-12-21T00:16:38.196-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:16:38.440-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:16:39.174-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:16:39.940-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:16:40.179-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=27	pid=46500
+2026-12-21T00:16:46.386-05:00	real	key	return	pid=46500
+2026-12-21T00:16:47.616-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:16:47.866-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:16:52.745-05:00	real	key	return	pid=46500
+2026-12-21T00:16:53.989-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:16:54.240-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:16:54.971-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:16:55.709-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:16:55.949-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=27	pid=46500
+2026-12-21T00:17:02.173-05:00	real	key	return	pid=46500
+2026-12-21T00:17:03.396-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:17:03.639-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:17:08.523-05:00	real	key	return	pid=46500
+2026-12-21T00:17:09.770-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:17:10.016-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:17:10.746-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:17:11.478-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:17:11.719-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=27	pid=46500
+2026-12-21T00:17:17.900-05:00	real	key	return	pid=46500
+2026-12-21T00:17:19.128-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:17:19.364-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:17:24.289-05:00	real	key	return	pid=46500
+2026-12-21T00:17:25.526-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:17:25.773-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:17:26.507-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:17:27.240-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:17:27.501-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=27	pid=46500
+2026-12-21T00:17:33.675-05:00	real	key	return	pid=46500
+2026-12-21T00:17:34.901-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:17:35.141-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:17:39.998-05:00	real	key	return	pid=46500
+2026-12-21T00:17:41.234-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:17:41.459-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:17:42.206-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:17:42.966-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:17:43.208-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=28	pid=46500
+2026-12-21T00:17:49.387-05:00	real	key	return	pid=46500
+2026-12-21T00:17:50.608-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:17:50.856-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:17:55.779-05:00	real	key	return	pid=46500
+2026-12-21T00:17:57.007-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:17:57.256-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:17:58.005-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:17:58.738-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:17:58.979-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=28	pid=46500
+2026-12-21T00:18:05.175-05:00	real	key	return	pid=46500
+2026-12-21T00:18:06.404-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:18:06.652-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:18:11.473-05:00	real	key	return	pid=46500
+2026-12-21T00:18:12.718-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:18:12.973-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:18:13.706-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:18:14.447-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:18:14.699-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=28	pid=46500
+2026-12-21T00:18:20.897-05:00	real	key	return	pid=46500
+2026-12-21T00:18:22.138-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:18:22.395-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:18:27.239-05:00	real	key	return	pid=46500
+2026-12-21T00:18:28.479-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:18:28.718-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:18:29.475-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:18:30.248-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:18:30.482-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=29	pid=46500
+2026-12-21T00:18:36.677-05:00	real	key	return	pid=46500
+2026-12-21T00:18:37.909-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:18:38.159-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:18:43.093-05:00	real	key	return	pid=46500
+2026-12-21T00:18:44.331-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:18:44.570-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:18:45.323-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:18:46.055-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:18:46.294-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=29	pid=46500
+2026-12-21T00:18:52.463-05:00	real	key	return	pid=46500
+2026-12-21T00:18:53.697-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:18:53.932-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:18:58.778-05:00	real	key	return	pid=46500
+2026-12-21T00:19:00.011-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:19:00.264-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:19:01.004-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:19:01.747-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:19:02.004-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=29	pid=46500
+2026-12-21T00:19:08.232-05:00	real	key	return	pid=46500
+2026-12-21T00:19:09.470-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:19:09.706-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:19:14.586-05:00	real	key	return	pid=46500
+2026-12-21T00:19:15.819-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:19:16.065-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:19:16.807-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:19:17.543-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:19:17.790-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=29	pid=46500
+2026-12-21T00:19:23.967-05:00	real	key	return	pid=46500
+2026-12-21T00:19:25.190-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:19:25.436-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:19:30.297-05:00	real	key	return	pid=46500
+2026-12-21T00:19:31.537-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:19:31.789-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:19:32.523-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:19:33.279-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:19:33.523-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=30	pid=46500
+2026-12-21T00:19:39.678-05:00	real	key	return	pid=46500
+2026-12-21T00:19:40.904-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:19:41.160-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:19:46.106-05:00	real	key	return	pid=46500
+2026-12-21T00:19:47.345-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:19:47.589-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:19:48.334-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:19:49.072-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:19:49.308-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=30	pid=46500
+2026-12-21T00:19:55.471-05:00	real	key	return	pid=46500
+2026-12-21T00:19:56.702-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:19:56.938-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:20:01.789-05:00	real	key	return	pid=46500
+2026-12-21T00:20:03.031-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:20:03.263-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:20:04.027-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:20:04.747-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:20:04.982-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=30	pid=46500
+2026-12-21T00:20:11.149-05:00	real	key	return	pid=46500
+2026-12-21T00:20:12.380-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:20:12.627-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:20:17.502-05:00	real	key	return	pid=46500
+2026-12-21T00:20:18.738-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:20:19.005-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:20:19.739-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:20:20.469-05:00	real	key	cmd+t	pid=46500
+2026-12-21T00:20:20.715-05:00	real	type	http://127.0.0.1:8797/fm-find.html?soak=30	pid=46500
+2026-12-21T00:20:26.899-05:00	real	key	return	pid=46500
+2026-12-21T00:20:28.122-05:00	real	key	cmd+l	pid=46500
+2026-12-21T00:20:28.364-05:00	real	type	http://127.0.0.1:8797/xn-blue.html	pid=46500
+2026-12-21T00:20:33.227-05:00	real	key	return	pid=46500
+2026-12-21T00:20:34.471-05:00	real	key	cmd+w	pid=46500
+2026-12-21T00:20:34.707-05:00	real	key	ctrl+cmd+right	pid=46500
+2026-12-21T00:20:35.450-05:00	real	key	ctrl+cmd+left	pid=46500
+2026-12-21T00:20:36.399-05:00	real	key	cmd+q	pid=46500

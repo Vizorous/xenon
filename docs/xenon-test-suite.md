@@ -159,6 +159,28 @@ Settings plan: `set-entry-points`, `set-profiles`, `set-links-rule`, `feat-media
 `text-no-helium`. Performance: `perf-startup`, `perf-memory`, `perf-space-frames`,
 `soak`. `testdata/run_fullmode.sh --list` prints them with one line each.
 
+Coverage expansion (2026-12-20, all selectors UNVERIFIED until a real run; `note_ax` only notes a
+miss, `expect_ax` fails):
+
+| Area | Scenarios |
+|---|---|
+| Tabs | `tab-drag-reorder`, `tab-context-menu`, `tab-close-reopen`, `tab-keys-switch` (incl. the Ctrl+Tab recent switcher), `tab-search`, `tab-empty-state`, `tab-hover-tooltip`, `tab-crashed` (`chrome://crash`), `tab-pinned-unpin`, `tab-pinned-kept`, `media-other-space` |
+| Favorites | `fav-add-remove` (row menu, tile menu), `fav-restore` (Cmd+Q and kill -9) |
+| Navigation | `nav-history`, `nav-stop-loading`, `nav-error-offline`, `nav-redirect`, `nav-popups` (`target=_blank`, `window.open`, popup), `nav-https-warning` (own self-signed TLS server on 8796), `nav-command-bar` |
+| Welcome | `welcome-flow` (`--xenon-welcome`, keys, Back, Esc skip) |
+| Peek | `peek-shift-click` (shift+click is a driver click kind), `peek-animation`, `peek-commands` |
+| Spaces | `spaces-click-menu`, `spaces-reorder-delete`, `spaces-rename-settings`, `spaces-customize` (icon picker, colour point, pattern), `spaces-drag-tab`, `spaces-own-tabs`, `sidebar-collapse-peek` |
+| Page | `page-zoom`, `page-view-source-devtools`, `page-context-menu`, `page-print-save`, `page-selection-copy`, `page-downloads-popover`, `page-permission-deny`, `page-password-prompt`, `page-file-upload`, `page-extensions` |
+| Window | `win-multi`, `win-private`, `win-fullscreen` |
+| Settings | `set-panes-walk`, `set-links-test-url`, `set-shortcuts-search`, `set-appearance-persist`, `vis-space-colors` |
+| Data, a11y | `data-corrupt-state`, `data-kill-during-save`, `a11y-main-labels` |
+
+Not covered by full mode (reason): archive after N hours (time based; the Archive item sits in the
+menu bar, which the driver's AX lookups skip), favorite folders (no UI in the sidebar yet; `folders`
+in `Xenon State` is empty), Dock icon and menu, Cmd+H and minimize (the Dock is not on the Testing
+Display), picture-in-picture, camera / microphone / location prompts (system TCC dialogs), links
+from other apps, cookie isolation between profiles (needs a second signed-in profile), VoiceOver.
+
 Each scenario: launch a fresh throwaway profile on the display, activate it, real
 input, assertions on state (CDP, `Xenon State`, AX) and screenshots, quit with Cmd+Q
 (kill only on hang). Results: PASS, FAIL, SKIP (missing hook), TIMEOUT, ABORTED (run
@@ -190,49 +212,49 @@ scenario in part 1, F+ = full-mode scenario to add later, M = manual or not auto
 
 | Area / bullet | Quiet | Full |
 |---|---|---|
-| Tabs: open, close, switch, reorder by drag | Q `full`, `TestTabDrag`, `TestNewTabTypeClose` | F `day-tabs`, F+ drag reorder |
-| Tabs: reopen closed, duplicate, close others / to the right | Q+ `tabs-extra` | F+ |
-| Tabs: pin / unpin incl. animation | Q `favorites`, `TestPinAnimation` | F `day-pin`, `feat-pin-animation`, `day-shortcut-rebind` |
-| Tabs: favorites add / remove / reorder, folders | Q `favorites`, `TestFavorites*` | F+ |
+| Tabs: open, close, switch, reorder by drag | Q `full`, `TestTabDrag`, `TestNewTabTypeClose` | F `day-tabs`, `tab-drag-reorder` |
+| Tabs: reopen closed, duplicate, close others / to the right | Q+ `tabs-extra` | F `tab-close-reopen`, `tab-context-menu` |
+| Tabs: pin / unpin incl. animation | Q `favorites`, `TestPinAnimation` | F `day-pin`, `feat-pin-animation`, `day-shortcut-rebind`, `tab-pinned-unpin`, `tab-pinned-kept` |
+| Tabs: favorites add / remove / reorder, folders | Q `favorites`, `TestFavorites*` | F `fav-add-remove`, `fav-restore` (no folders in the UI) |
 | Tabs: archive after N hours, Recently Archived | Q `archive`, `TestArchive` | M (time based) |
-| Tabs: tab search, hover and tooltips, loading states | Q `windows` (Cmd+Shift+A), `loading`, Q+ `tabs-extra` | F+ |
-| Tabs: crashed tab | Q+ `tabs-extra` | F+ |
+| Tabs: tab search, hover and tooltips, loading states | Q `windows` (Cmd+Shift+A), `loading`, Q+ `tabs-extra` | F `tab-search`, `tab-hover-tooltip`, `nav-stop-loading` |
+| Tabs: crashed tab | Q+ `tabs-extra` | F `tab-crashed` |
 | Tabs: media icons (audio, video, both) | Q `media`, `TestMediaControls` | F `feat-media` |
-| Spaces: create, rename, reorder, delete | Q `spaces-1/2`, `delspace`, `TestSpacesMenu`, `TestDeleteSpace` | F `day-spaces` (create), F+ rename / reorder / delete |
-| Spaces: switch by click, swipe, shortcut, menu | Q `shared-slide`, `TestSpaceSwipe*`, `windows` | F `day-spaces` (keys, number, swipe), F+ click and menu |
+| Spaces: create, rename, reorder, delete | Q `spaces-1/2`, `delspace`, `TestSpacesMenu`, `TestDeleteSpace` | F `day-spaces` (create), `spaces-rename-settings`, `spaces-reorder-delete` |
+| Spaces: switch by click, swipe, shortcut, menu | Q `shared-slide`, `TestSpaceSwipe*`, `windows` | F `day-spaces` (keys, number, swipe), `spaces-click-menu`, `spaces-drag-tab` |
 | Spaces: background fade patterned <-> plain | Q `TestPatternBlend`, `TestSidebarBackgroundFade` | F `feat-background-fade` |
-| Spaces: sidebar visibility same in every Space | Q `shared`, `TestSidebarBrowserWide` | F+ |
-| Spaces: cookie isolation | Q+ `cookies` | F+ |
+| Spaces: sidebar visibility same in every Space | Q `shared`, `TestSidebarBrowserWide` | F `spaces-own-tabs`, `sidebar-collapse-peek` |
+| Spaces: cookie isolation | Q+ `cookies` | M (needs a second profile) |
 | Profiles: add, rename, remove | Q `profiles`, `TestProfiles*` | F `set-profiles` (add, remove) |
 | Pathfinder routing between profiles | Q `pathfinder`, `TestPathfinder*` | F `set-links-rule` |
 | Navigation: omnibox typing, suggestions, search, URL entry | Q `full` (autocomplete base), `TestCommandBar` | F `day-search`, `day-tabs` |
-| Navigation: back / forward / reload / stop | Q `full` (back / forward / reload), Q+ `nav` (stop) | F+ |
-| Navigation: NTP, error pages, offline, HTTPS warnings, redirects | Q+ `nav` | F+ |
-| Navigation: `target=_blank`, `window.open`, links from other apps | Q `windows` (popup), Q+ `nav` | F+ (other apps: M, never drives another app) |
+| Navigation: back / forward / reload / stop | Q `full` (back / forward / reload), Q+ `nav` (stop) | F `nav-history`, `nav-stop-loading` |
+| Navigation: NTP, error pages, offline, HTTPS warnings, redirects | Q+ `nav` | F `nav-error-offline`, `nav-redirect`, `nav-https-warning`, `welcome-flow` |
+| Navigation: `target=_blank`, `window.open`, links from other apps | Q `windows` (popup), Q+ `nav` | F `nav-popups`, `peek-shift-click` (other apps: M, never drives another app) |
 | Page: find in page | Q `find`, `TestFindBar` | F `day-find` |
-| Page: zoom, print preview, save, view source, DevTools | Q `prompts` (zoom, print), `windows` (DevTools), Q+ `pagefeat` | F+ |
-| Page: selection, copy / paste, drag and drop of links and files, context menus | Q+ `pagefeat` | F+ (clipboard saved and restored) |
-| Page: downloads start / pause / resume / open / show in Finder | Q `full` (start), Q+ `downloads` | F `day-download` (start) |
-| Page: permission prompts (camera, mic, location, notifications) | Q `permissions`, `TestPermissionPrompt` | F `day-permission` (notifications); camera / mic / location M (system TCC dialogs) |
-| Page: password and autofill prompts | Q `prompts` | F+ (mock keychain only) |
+| Page: zoom, print preview, save, view source, DevTools | Q `prompts` (zoom, print), `windows` (DevTools), Q+ `pagefeat` | F `page-zoom`, `page-view-source-devtools`, `page-print-save` |
+| Page: selection, copy / paste, drag and drop of links and files, context menus | Q+ `pagefeat` | F `page-selection-copy`, `page-context-menu` (clipboard saved and restored) |
+| Page: downloads start / pause / resume / open / show in Finder | Q `full` (start), Q+ `downloads` | F `day-download` (start), `page-downloads-popover` |
+| Page: permission prompts (camera, mic, location, notifications) | Q `permissions`, `TestPermissionPrompt` | F `day-permission` (notifications); `page-permission-deny`; camera / mic / location M (system TCC dialogs) |
+| Page: password and autofill prompts | Q `prompts` | F `page-password-prompt` (mock keychain only) |
 | Page: fullscreen video, picture-in-picture | Q `fullscreen` (XN_FULLSCREEN=1), `windows` (PiP) | F `day-fullscreen-video` |
-| Page: file upload dialogs | M | F+ (panel driven inside Testing Display only) |
-| Extensions: install, enable, disable, remove, popup, toolbar, per-profile | Q `full`, `windows` (popup, commands), Q+ `extensions` | F+ |
-| Window: move, resize, minimize, multiple windows | Q `full` (Cmd+N), `crosswindow`, `TestWindow` | F `feat-glass-behind` (two windows), F+ |
-| Window: native fullscreen and exit, split screen, Mission Control | Q `fullscreen`, `shared-fs` (XN_FULLSCREEN=1) | F+ (full mode only: switches macOS Spaces) |
+| Page: file upload dialogs | M | F `page-file-upload` (Escape cancels the panel) |
+| Extensions: install, enable, disable, remove, popup, toolbar, per-profile | Q `full`, `windows` (popup, commands), Q+ `extensions` | F `page-extensions` (popup only) |
+| Window: move, resize, minimize, multiple windows | Q `full` (Cmd+N), `crosswindow`, `TestWindow` | F `feat-glass-behind` (two windows), `win-multi`, `win-private` |
+| Window: native fullscreen and exit, split screen, Mission Control | Q `fullscreen`, `shared-fs` (XN_FULLSCREEN=1) | F `win-fullscreen` (full mode only: switches macOS Spaces) |
 | Window: Cmd+H and Cmd+Q, quit and relaunch with session restore | Q `persist-1/2` | F `day-restore`, `day-quit-relaunch` |
 | Window: crash recovery (kill -9) | Q+ `datasafety` | F `day-crash-recovery` |
 | Window: Dock icon and menu, default browser handoff | M (Dock is not on the Testing Display) | M |
 | Settings: each pane from every entry point | Q `settings`, `TestMainMenuSettings`, `TestGearMenu` | F `set-entry-points` |
-| Settings: every control persists after restart, per-profile vs global | Q `settings`, `TestSettingsApplyLive`, Q+ restart pair | F+ |
+| Settings: every control persists after restart, per-profile vs global | Q `settings`, `TestSettingsApplyLive`, Q+ restart pair | F `set-panes-walk`, `set-appearance-persist` |
 | Settings: shortcut recording, conflicts, search by name / combo / both, Reset All | Q `shortcuts`, `TestShortcuts*` | F `day-shortcut-rebind` |
 | Settings: Pathfinder rules end to end | Q `pathfinder`, `TestPathfinderCoordinator` | F `set-links-rule` |
 | Visual: light and dark, accent colours | Q `appearance`, `onscreen`, `TestAppearanceSwitch` | F `vis-light-dark` |
-| Visual: Reduce Motion / Transparency, Increase Contrast, display scale | Q+ `visual-a11y` | F+ (system settings restored by the watchdog) |
+| Visual: Reduce Motion / Transparency, Increase Contrast, display scale | Q+ `visual-a11y` | F+ `vis-space-colors` for colours; Reduce Motion etc. (system settings restored by the watchdog) |
 | Visual: glass independent of what is behind (I8) | Q `TestGlassIgnoresBehindWindow` | F `feat-glass-behind` |
-| Visual: seeded backgrounds stable across restart and resize (I9) | Q `TestProceduralBackgrounds`, Q+ `bg-seed-1/2` | F+ |
+| Visual: seeded backgrounds stable across restart and resize (I9) | Q `TestProceduralBackgrounds`, Q+ `bg-seed-1/2` | F `spaces-customize` (restart) |
 | Visual: golden images per control state | Q `TestVisualVerify`, Q+ `golden` | M (goldens approved by the owner) |
-| Accessibility: labels, keyboard navigation, VoiceOver order | Q `TestSettingsAccessibility`, Q+ `a11y` | F (every AX lookup needs labels); VoiceOver M |
+| Accessibility: labels, keyboard navigation, VoiceOver order | Q `TestSettingsAccessibility`, Q+ `a11y` | F `a11y-main-labels` (every AX lookup needs labels); VoiceOver M |
 | Text: "Helium" never visible (I3) | Q `text` | F `text-no-helium` |
 | Perf: startup | Q `bench` (`xn_bench.sh`), Q+ `perf` | F `perf-startup`, `day-launch`, `day-restore` |
 | Perf: Space switch frame times | Q `shared-frames`, Q+ `perf` | F `perf-space-frames` (SKIP until `--xenon-perf-log`) |
@@ -240,7 +262,7 @@ scenario in part 1, F+ = full-mode scenario to add later, M = manual or not auto
 | Perf: memory 1 / 3 / 6 Spaces | Q+ `perf` | F `perf-memory` |
 | Stability: 30 min soak | Q+ `soak` | F `soak` |
 | Data safety: migration of old `Xenon State` | Q `spaces-migrate/-2` | M |
-| Data safety: kill during save, corrupt state, profile deletion leaves no files | Q+ `datasafety` | F `day-crash-recovery` (kill), rest Q+ |
+| Data safety: kill during save, corrupt state, profile deletion leaves no files | Q+ `datasafety` | F `day-crash-recovery`, `data-kill-during-save`, `data-corrupt-state` |
 
 ## 5. Thresholds
 
