@@ -13,8 +13,8 @@ Default is Sonnet (frontmatter). The caller picks the model per task by spawning
 - **Opus** (`model: "opus"`) for deep tasks: architecture or data-model changes, Chromium profile/storage/browser-lifecycle work, migrations of user data, or anything touching several subsystems.
 
 ## Where things are
-- Repo: ~/git/xenon (branch main). Helium is the helium/ submodule (imputnet/helium-macos, untouched in git). Chromium 157 + Helium source: helium/build/src (gitignored).
-- Xenon code: src/ in the repo (tracked files). helium/build/src/chrome/browser/ui/cocoa/xenon is a symlink to it, so either path edits the same files. Read its README.md first. It covers design, hooks, chromium/ bridge, persistence, window types, `--xenon-selftest` phases, and the standalone suite.
+- Repo: ~/git/xenon (branch main). Helium is the helium/ submodule (imputnet/helium-macos, untouched in git). Chromium 157 + Helium source: build/src (gitignored).
+- Xenon code: src/ in the repo (tracked files). build/src/chrome/browser/ui/cocoa/xenon is a symlink to it, so either path edits the same files. Read its README.md first. It covers design, hooks, chromium/ bridge, persistence, window types, `--xenon-selftest` phases, and the standalone suite.
 - Patches: patches/xenon/ (Chromium, applied after Helium's patches, order in patches/xenon/series): xenon-chromium-hooks.patch (tiny Chromium hooks guarded by BUILDFLAG(ENABLE_XENON_UI) and marked `// Xenon`), branding, rename, bluetooth. patches/helium/ patches Helium's own scripts. Never commit inside helium/. Keep Chromium edits minimal; prefer Xenon-side code.
 
 ## Quilt

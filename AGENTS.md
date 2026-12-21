@@ -3,9 +3,9 @@
 ## Repo layout
 
 - Xenon's own repo. Helium is the `helium/` submodule (imputnet/helium-macos, with helium-chromium inside) and stays untouched in git: never commit inside `helium/`.
-- `src/`: Xenon's source, linked into the Chromium tree at `helium/build/src/chrome/browser/ui/cocoa/xenon` (`he link`). Plain git files, no patch refresh.
+- `src/`: Xenon's source, linked into the Chromium tree at `build/src/chrome/browser/ui/cocoa/xenon` (`he link`). Plain git files, no patch refresh.
 - `patches/xenon/`: Chromium patches applied after Helium's (order in `patches/xenon/series`). `patches/helium/`: patches to Helium's own scripts. `resources/assets/`: icons copied over Helium's. `devutils/xenon_names.py`: the Xenon name pass (Helium -> Xenon in grd/grdp/xtb strings, "Helium services" kept), run after Helium's name substitution and translations by `he namesub|translate|sub` and `prepare_sources`; wired in `dev.sh`, reversible by `he nameunsub|unsub`. helium-chromium itself is never edited.
-- `source dev.sh` loads Helium's dev.sh and adds `he prepare` / `he link` / `he pull` (update Helium, re-apply Xenon). Build tree: `helium/build/src`.
+- `source dev.sh` loads Helium's dev.sh and adds `he prepare` / `he link` / `he pull` (update Helium, re-apply Xenon). Build tree: `build/src`.
 
 ## UI testing (Xenon / Helium)
 
@@ -15,7 +15,7 @@ Always run UI tests inside the virtual display named "Testing Display".
 - Never place test windows on the built-in or any external display, including default placement.
 - Find the display via `system_profiler SPDisplaysDataType` or `NSScreen` frame, then pass `--window-position` inside its bounds.
 - Verify no window landed on another display. If one did, stop and report.
-  Standalone suite: run `testdata/screen_watchdog` (build: `xcrun swiftc -O testdata/screen_watchdog.swift -o helium/build/tools/screen_watchdog`) alongside, with the process pattern and "Testing Display"; it kills any test process showing a window elsewhere.
+  Standalone suite: run `testdata/screen_watchdog` (build: `xcrun swiftc -O testdata/screen_watchdog.swift -o build/tools/screen_watchdog`) alongside, with the process pattern and "Testing Display"; it kills any test process showing a window elsewhere.
 - If "Testing Display" is missing, create it with BetterDisplay at Full HD (1920x1080), then run tests on it. Never fall back to a real display.
   ```bash
   /Applications/BetterDisplay.app/Contents/MacOS/BetterDisplay create -type=VirtualScreen -virtualScreenName="Testing Display" -aspectWidth=16 -aspectHeight=9 -resolutionList=1920x1080 -useResolutionList=on

@@ -34,7 +34,7 @@ _xenon_root="$(cd "$(dirname "$_xenon_self")" && pwd)"
 _xenon_helium="$_xenon_root/helium"
 
 # Tool shims (greadlink, timeout) and Helium's Python venv, when present.
-for _xenon_bin in "$_xenon_helium/build/tools/bin" "$_xenon_helium/build/venv/bin"; do
+for _xenon_bin in "$_xenon_root/build/tools/bin" "$_xenon_root/build/venv/bin"; do
     case ":$PATH:" in
         *":$_xenon_bin:"*) ;;
         *) [ -d "$_xenon_bin" ] && PATH="$_xenon_bin:$PATH" ;;
@@ -54,6 +54,17 @@ _xenon_pwd="$PWD"
 cd "$_xenon_helium" && source ./dev.sh
 cd "$_xenon_pwd"
 unset _xenon_pwd _xenon_bin
+
+# The Chromium tree lives in build/ at the top of this repo, not inside the
+# helium/ submodule (Helium's env.sh would put it at helium/build).
+_download_cache="$_xenon_root/build/download_cache"
+_src_dir="$_xenon_root/build/src"
+_out_dir="$_src_dir/out/Default"
+_subs_cache="$_xenon_root/build/subs.tar.gz"
+_namesubs_cache="$_xenon_root/build/namesubs.tar"
+_depot_tools_dir="$_src_dir/third_party/depot_tools"
+_siso_path="$_src_dir/third_party/siso/cipd/siso"
+_gn_path="$_src_dir/buildtools/mac/gn"
 
 # Applies a patch to a git checkout unless it is already applied.
 ___xenon_apply() {
@@ -149,7 +160,7 @@ ___helium_link_xenon() {
         echo "xenon: $link is a real directory; move it away first" >&2
         return 1
     fi
-    ln -sfn ../../../../../../../src "$link"
+    ln -sfn ../../../../../../src "$link"
 }
 
 ___helium_setup() {

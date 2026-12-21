@@ -8,3 +8,5 @@ welcome-lab/
 # Full-mode run folders (recordings, screenshots): local only. The .md reports are committed.
 docs/xenon-verify/fullmode-*/
 docs/xenon-verify/cmdbar-material-*/
+# The Chromium tree (he setup).
+/build/

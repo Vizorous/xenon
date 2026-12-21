@@ -11,9 +11,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 STANDALONE="$(dirname "$HERE")"
 XENON="$(dirname "$STANDALONE")"
-SRC_ROOT="$(cd "$XENON/../../../../.." && pwd)"   # helium/build/src
-# Run from the repo's src/ (not through the link in the tree): use helium/build/src.
-[ -d "$SRC_ROOT/chrome" ] || SRC_ROOT="$(cd "$XENON/../helium/build/src" && pwd)"
+SRC_ROOT="$(cd "$XENON/../../../../.." && pwd)"   # build/src
+# Run from the repo's src/ (not through the link in the tree): use build/src.
+[ -d "$SRC_ROOT/chrome" ] || SRC_ROOT="$(cd "$XENON/../build/src" && pwd)"
 OUT="${OUT_DIR:-$HERE/out}"
 APP="$OUT/XenonGallery.app"
 mkdir -p "$OUT/obj" "$APP/Contents/MacOS"
