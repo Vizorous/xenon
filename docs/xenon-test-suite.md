@@ -167,7 +167,6 @@ miss, `expect_ax` fails):
 | Tabs | `tab-drag-reorder`, `tab-context-menu`, `tab-close-reopen`, `tab-keys-switch` (incl. the Ctrl+Tab recent switcher), `tab-search`, `tab-empty-state`, `tab-hover-tooltip`, `tab-crashed` (`chrome://crash`), `tab-pinned-unpin`, `tab-pinned-kept`, `media-other-space` |
 | Favorites | `fav-add-remove` (row menu, tile menu), `fav-restore` (Cmd+Q and kill -9) |
 | Navigation | `nav-history`, `nav-stop-loading`, `nav-error-offline`, `nav-redirect`, `nav-popups` (`target=_blank`, `window.open`, popup), `nav-https-warning` (own self-signed TLS server on 8796), `nav-command-bar` |
-| Welcome | `welcome-flow` (`--xenon-welcome`, keys, Back, Esc skip) |
 | Peek | `peek-shift-click` (shift+click is a driver click kind), `peek-animation`, `peek-commands` |
 | Spaces | `spaces-click-menu`, `spaces-reorder-delete`, `spaces-rename-settings`, `spaces-customize` (icon picker, colour point, pattern), `spaces-drag-tab`, `spaces-own-tabs`, `sidebar-collapse-peek` |
 | Page | `page-zoom`, `page-view-source-devtools`, `page-context-menu`, `page-print-save`, `page-selection-copy`, `page-downloads-popover`, `page-permission-deny`, `page-password-prompt`, `page-file-upload`, `page-extensions` |
@@ -229,7 +228,7 @@ scenario in part 1, F+ = full-mode scenario to add later, M = manual or not auto
 | Pathfinder routing between profiles | Q `pathfinder`, `TestPathfinder*` | F `set-links-rule` |
 | Navigation: omnibox typing, suggestions, search, URL entry | Q `full` (autocomplete base), `TestCommandBar` | F `day-search`, `day-tabs` |
 | Navigation: back / forward / reload / stop | Q `full` (back / forward / reload), Q+ `nav` (stop) | F `nav-history`, `nav-stop-loading` |
-| Navigation: NTP, error pages, offline, HTTPS warnings, redirects | Q+ `nav` | F `nav-error-offline`, `nav-redirect`, `nav-https-warning`, `welcome-flow` |
+| Navigation: NTP, error pages, offline, HTTPS warnings, redirects | Q+ `nav` | F `nav-error-offline`, `nav-redirect`, `nav-https-warning` |
 | Navigation: `target=_blank`, `window.open`, links from other apps | Q `windows` (popup), Q+ `nav` | F `nav-popups`, `peek-shift-click` (other apps: M, never drives another app) |
 | Page: find in page | Q `find`, `TestFindBar` | F `day-find` |
 | Page: zoom, print preview, save, view source, DevTools | Q `prompts` (zoom, print), `windows` (DevTools), Q+ `pagefeat` | F `page-zoom`, `page-view-source-devtools`, `page-print-save` |

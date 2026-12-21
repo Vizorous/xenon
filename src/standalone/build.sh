@@ -39,7 +39,6 @@ SOURCES=(
   "$XENON"/xn_settings_shortcuts.mm
   "$XENON"/xn_settings_window.mm
   "$XENON"/xn_find_bar_view.mm
-  "$XENON"/xn_welcome_view.mm
   "$XENON"/xn_permission_prompt_view.mm
   "$XENON"/xn_link_peek_view.mm
   "$XENON"/xn_command_bar.mm

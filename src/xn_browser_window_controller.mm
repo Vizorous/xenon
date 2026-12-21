@@ -28,7 +28,6 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
-#import "chrome/browser/ui/cocoa/xenon/xn_welcome_view.h"
 
 namespace {
 
@@ -536,7 +535,6 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   // The view every Xenon view lives in: the window's contentView standalone,
   // an XNChromeHostView above Chromium's contentView when attached.
   NSView* _root;
-  XNWelcomeView* _welcome;
   NSPopover* _customizePopover;
   id _customizeMonitor;  // Local mouse-down monitor: outside click = Done.
   XNCustomizeSpacePanel* _customizePanel;
@@ -4426,50 +4424,5 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   }
 }
 
-
-// --- First-launch welcome ---------------------------------------------------
-
-- (XNWelcomeView*)welcomeView {
-  return _welcome;
-}
-
-- (void)showWelcomeWithCompletion:(void (^)(void))completion {
-  if (_welcome || !_root) {
-    return;
-  }
-  [self dismissCommandBar];
-  XNWelcomeView* welcome = [[XNWelcomeView alloc] initWithFrame:_root.bounds];
-  welcome.appearanceChoice = XNCurrentAppearanceChoice();
-  NSMutableDictionary* privacy = [NSMutableDictionary dictionary];
-  for (XNBrowserSettingKey key in @[ XNBrowserSettingHeliumServices, XNBrowserSettingFilterLists,
-                                     XNBrowserSettingGlobalPrivacyControl, XNBrowserSettingFingerprintNoise ]) {
-    privacy[key] = @([[self.model browserSettingValue:key] boolValue]);
-  }
-  welcome.privacyValues = privacy;
-  __weak XNBrowserWindowController* weakSelf = self;
-  welcome.onAppearance = ^(XNAppearanceChoice choice) {
-    XNApplyAppearance(choice);
-  };
-  welcome.onPrivacy = ^(NSString* key, BOOL on) {
-    [weakSelf.model setBrowserSetting:key value:@(on)];
-  };
-  welcome.onFinish = ^{
-    XNBrowserWindowController* strongSelf = weakSelf;
-    // Xenon reopens on the last session, with the command bar ready.
-    if (strongSelf.model.startupBehavior == XNStartupBehaviorNewTab) {
-      strongSelf.model.startupBehavior = XNStartupBehaviorContinue;
-    }
-    [strongSelf->_welcome removeFromSuperview];
-    strongSelf->_welcome = nil;
-    if (completion) {
-      completion();
-    }
-  };
-  _welcome = welcome;
-  [_root addSubview:welcome positioned:NSWindowAbove relativeTo:nil];
-  XNPinEdges(welcome, _root, NSEdgeInsetsZero);
-  [_root layoutSubtreeIfNeeded];
-  [welcome beginIntro];
-}
 
 @end

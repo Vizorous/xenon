@@ -924,23 +924,7 @@ sc_nav_command_bar() { # Cmd+L shows the URL, suggestions from history, Cmd+T ne
   quit_app
 }
 
-# ---- welcome and peek
-
-sc_welcome_flow() { # --xenon-welcome: Begin, Continue x2, Start browsing; Back, Skip
-  launch welcome --xenon-welcome
-  sleep 2.5; shot step-0 >/dev/null
-  drv key return; sleep 1.5; shot step-1 >/dev/null
-  drv key return; sleep 1.5; shot step-2 >/dev/null
-  drv key left; sleep 1.2; shot back-to-1 >/dev/null
-  drv key return; sleep 1.2; drv key return; sleep 1.5; shot step-3 >/dev/null
-  drv key return; sleep 2                       # Start browsing
-  goto_url "${BASE}xn-red.html"; wait_url xn-red.html >/dev/null   # the overlay is gone: the bar works
-  quit_app
-  launch welcome2 --xenon-welcome
-  sleep 2.5; drv key escape; sleep 1.5           # Esc skips
-  goto_url "${BASE}xn-blue.html"; wait_url xn-blue.html >/dev/null
-  quit_app
-}
+# ---- peek
 
 sc_peek_shift_click() { # shift+click a link: Peek card; Open in New Tab, Copy Link, Back, X closes
   launch peek
@@ -1504,7 +1488,6 @@ nav-redirect|nav|meta-refresh redirect lands on the target
 nav-popups|nav|target=_blank tab, window.open tab, popup window
 nav-https-warning|nav|self-signed https: privacy error, proceed
 nav-command-bar|nav|Cmd+T suggestions, Cmd+L current-tab mode, Escape, Enter
-welcome-flow|welcome|--xenon-welcome: Begin, Continue, Back, Start browsing, Esc skip
 peek-shift-click|peek|shift+click: Peek card, Copy Link, Open in New Tab, X closes
 peek-animation|peek|card grows from the click point (frames), Cmd+W closes the peek
 peek-commands|peek|Cmd+R, Cmd+F, Cmd+W inside a Peek

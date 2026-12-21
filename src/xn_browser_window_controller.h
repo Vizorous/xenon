@@ -40,7 +40,6 @@ extern NSString* const XNDeleteSpaceWarning;
 @class XNToolbarBubbleView;
 @class XNLoadingBarView;
 @class XNFindBarView;
-@class XNWelcomeView;
 @class XNPermissionPrompt;
 @class XNPermissionPromptView;
 @class XNLinkPeekView;
@@ -117,11 +116,6 @@ CGFloat XNWindowCornerRadius(NSWindow* window);
 // The open floating command bar (Cmd+T / Cmd+L), or nil.
 @property(nonatomic, readonly, nullable) XNCommandBar* commandBar;
 - (void)dismissCommandBar;
-// First-launch welcome overlay (xn_welcome_view.h) over the whole window.
-// The look and startup picks are applied at once; |completion| runs after
-// it faded out and left the window. No-op while one is open.
-- (void)showWelcomeWithCompletion:(nullable void (^)(void))completion;
-@property(nonatomic, readonly, nullable) XNWelcomeView* welcomeView;
 // Window corner radius, and the concentric radius of the sidebar / web
 // contents (window radius - kXNChromeInset, min 4).
 @property(nonatomic, readonly) CGFloat windowCornerRadius;
