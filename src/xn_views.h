@@ -293,8 +293,8 @@ CFTimeInterval XNPressDuration(XNPressStyle style);
 
 // Shorthand for activating constraints.
 void XNActivate(NSArray<NSLayoutConstraint*>* constraints);
-// Pins |view| to all edges of |container| with |insets|.
-void XNPinEdges(NSView* view, NSView* container, NSEdgeInsets insets);
+// Pins all edges and returns the bottom constraint for adjustable overhangs.
+NSLayoutConstraint* XNPinEdges(NSView* view, NSView* container, NSEdgeInsets insets);
 // Fixed-size constraint helpers.
 void XNSetSize(NSView* view, CGFloat width, CGFloat height);
 // Setters that touch AppKit only when the value differs. A model change
@@ -307,6 +307,12 @@ void XNSetConstantIfChanged(NSLayoutConstraint* constraint, CGFloat constant);
 // bar's "Search or enter address" placeholder colour (text at 38%), dynamic for
 // light / dark.
 NSColor* XNSecondaryTextColor(void);
+
+// OKLab shared by gradients, the colour disc and Space appearance. Inputs
+// and outputs are encoded sRGB. Gamut fitting preserves hue and lightness.
+void XNSRGBToOKLab(double r, double g, double b, double* lab);
+void XNOKLabToSRGB(double L, double a, double b, double* rgb);
+double XNGamutLimit(double L, double a, double b, double upper);
 
 // Smooth 3-colour diagonal stops: |first| -> |primary| over [0, plateauStart],
 // the primary alone over the middle, |primary| -> |last| over the last

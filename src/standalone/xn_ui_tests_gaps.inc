@@ -378,18 +378,18 @@ void TestGapsSpaces(void) {
     XNAppearancePane* pane = [[XNAppearancePane alloc] init];
     pane.model = model;
     (void)pane.view;
-    Check(pane.spaceMoveUpButtons.count == 3 && pane.spaceMoveDownButtons.count == 3 &&
-              !pane.spaceMoveUpButtons[0].enabled && pane.spaceMoveDownButtons[0].enabled &&
-              !pane.spaceMoveDownButtons[2].enabled,
+    Check(pane.spaceRows.count == 3 &&
+              !pane.spaceRows[0].up.enabled && pane.spaceRows[0].down.enabled &&
+              !pane.spaceRows[2].down.enabled,
           @"settings: each Space row has Move up / down (disabled at the ends)");
     XNSpace* first = model.spaceList.spaces[0];
     XNSpace* second = model.spaceList.spaces[1];
-    [pane.spaceMoveDownButtons[0] performClick:nil];
+    [pane.spaceRows[0].down performClick:nil];
     Check(model.spaceList.spaces[0] == second && model.spaceList.spaces[1] == first, @"settings: Move down reorders the Spaces");
     XNAppearancePane* pane2 = [[XNAppearancePane alloc] init];
     pane2.model = model;
     (void)pane2.view;
-    [pane2.spaceMoveUpButtons[1] performClick:nil];
+    [pane2.spaceRows[1].up performClick:nil];
     Check(model.spaceList.spaces[0] == first && model.spaceList.spaces[1] == second, @"settings: Move up reorders the Spaces");
   }
 

@@ -146,10 +146,20 @@ void CompatBeforeUnload(Env& e) {
           @"compat: Cancel keeps the tab");
     Check(e.model.store.space.tabs.count == (NSUInteger)e.strip->count(),
           @"compat: sidebar still lists the tab");
+    NSUInteger archived = e.model.store.archivedTabs.count;
+    [e.model archiveTab:e.model.store.activeTab];
+    NSAlert* archive = CompatFindLeaveAlert(8);
+    Check(archive && CompatClickAlert(archive, @"Cancel"), @"compat: archive can be cancelled");
+    Spin(0.5);
+    Check(e.strip->count() == count && e.strip->GetActiveWebContents() == page &&
+              e.model.store.archivedTabs.count == archived,
+          @"compat: cancelled archive keeps the page open and the archive unchanged");
     chrome::ExecuteCommand(e.b, IDC_CLOSE_TAB);
     NSAlert* again = CompatFindLeaveAlert(8);
     if (again) CompatClickAlert(again, @"Leave");
     Check(WaitFor(^{ return e.strip->count() == count - 1; }, 8), @"compat: Leave closes the tab");
+    Check(e.model.store.archivedTabs.count == archived,
+          @"compat: an ordinary close after a cancelled archive creates no archive record");
   }
   g_expect_leave_alert = false;
   Spin(0.5);

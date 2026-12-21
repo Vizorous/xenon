@@ -47,8 +47,6 @@
 
 namespace {
 
-constexpr size_t kMaxRows = 6;
-
 class Observer : public AutocompleteController::Observer {
  public:
   explicit Observer(XNChromiumAutocompleteSession* owner) : owner_(owner) {}
@@ -280,7 +278,7 @@ bool IsTabSwitch(const AutocompleteMatch& m) {
   std::vector<AutocompleteMatch> shown;
   std::vector<GURL> urls;
   NSMutableArray<XNSuggestion*>* rows = [NSMutableArray array];
-  for (size_t i = 0; i < result.size() && rows.count < kMaxRows; ++i) {
+  for (size_t i = 0; i < result.size() && rows.count < (NSUInteger)kXNCommandBarRowCount; ++i) {
     const AutocompleteMatch& m = result.match_at(i);
     if (!m.destination_url.is_valid()) continue;
     if (m.type == omnibox::AutocompleteMatchType::kNullResultMessage) continue;
@@ -292,7 +290,7 @@ bool IsTabSwitch(const AutocompleteMatch& m) {
   }
   if (_input.text().empty()) {
     for (const auto& [url, title] : _recent) {
-      if (rows.count >= kMaxRows) break;
+      if (rows.count >= (NSUInteger)kXNCommandBarRowCount) break;
       if (std::find(urls.begin(), urls.end(), url) != urls.end()) continue;
       XNSuggestion* s = [[XNSuggestion alloc] init];
       s.kind = XNSuggestionKindHistory;

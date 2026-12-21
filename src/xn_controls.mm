@@ -7,6 +7,16 @@
 
 namespace {
 
+NSStackView* Stack(NSArray<NSView*>* views, CGFloat spacing,
+                   NSUserInterfaceLayoutOrientation orientation, NSLayoutAttribute alignment) {
+  NSStackView* stack = [NSStackView stackViewWithViews:views];
+  stack.orientation = orientation;
+  stack.alignment = alignment;
+  stack.spacing = spacing;
+  stack.translatesAutoresizingMaskIntoConstraints = NO;
+  return stack;
+}
+
 NSButton* GlassButton(NSString* title, id target, SEL action, BOOL primary) {
   NSButton* button = [NSButton buttonWithTitle:title
                                         target:target
@@ -31,6 +41,14 @@ NSButton* GlassButton(NSString* title, id target, SEL action, BOOL primary) {
 }
 
 }  // namespace
+
+NSStackView* XNHStack(NSArray<NSView*>* views, CGFloat spacing) {
+  return Stack(views, spacing, NSUserInterfaceLayoutOrientationHorizontal, NSLayoutAttributeCenterY);
+}
+
+NSStackView* XNVStack(NSArray<NSView*>* views, CGFloat spacing) {
+  return Stack(views, spacing, NSUserInterfaceLayoutOrientationVertical, NSLayoutAttributeLeading);
+}
 
 NSButton* XNCreatePrimaryButton(NSString* title, id target, SEL action) {
   return GlassButton(title, target, action, YES);

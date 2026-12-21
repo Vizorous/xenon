@@ -31,18 +31,22 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly, nullable) NSButton* makeDefaultButton;
 @end
 
+@interface XNSpaceSettingsRow : NSObject
+@property(nonatomic, strong) NSTextField* icon;
+@property(nonatomic, strong) NSTextField* name;
+@property(nonatomic, strong) NSPopUpButton* style;
+@property(nonatomic, strong) NSSlider* intensity;
+@property(nonatomic, strong) NSButton* up;
+@property(nonatomic, strong) NSButton* down;
+@end
+
 // Colour scheme, and the Spaces list (rename, add).
 @interface XNAppearancePane : XNSettingsPaneBase
 @property(nonatomic, readonly, nullable) NSPopUpButton* schemePopup;
-@property(nonatomic, readonly) NSArray<NSTextField*>* spaceNameFields;
-// Per Space (same order as the model): pattern style popup and intensity.
-// No Shuffle here (a new random pattern is Customize Space's job).
-@property(nonatomic, readonly) NSArray<NSPopUpButton*>* spaceStylePopups;
-@property(nonatomic, readonly) NSArray<NSSlider*>* spaceIntensitySliders;
+@property(nonatomic, readonly) NSArray<XNSpaceSettingsRow*>* spaceRows;
 @property(nonatomic, readonly, nullable) NSButton* addSpaceButton;
-// Reorder (one per Space row, in order): move the Space up / down the list.
-@property(nonatomic, readonly) NSArray<NSButton*>* spaceMoveUpButtons;
-@property(nonatomic, readonly) NSArray<NSButton*>* spaceMoveDownButtons;
+// NO if the membership or order changed and the card must be rebuilt.
+- (BOOL)refreshSpaces;
 @end
 
 // Profiles (xn_settings_profiles.mm): the list of profiles ("Your

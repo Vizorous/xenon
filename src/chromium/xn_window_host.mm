@@ -553,55 +553,37 @@ void InstallOnce() {
   return [Hosts() copy];
 }
 
-+ (XNWindowHost*)hostOfWindow:(xenon::XenonWindow*)window sid:(NSInteger*)sid {
++ (XNWindowHost*)hostMatching:(bool (NS_NOESCAPE ^)(const Member&))matches
+                          sid:(NSInteger*)sid {
   for (XNWindowHost* host in Hosts()) {
     for (const auto& [space, member] : host->_members) {
-      if (member.window == window) {
-        if (sid) {
-          *sid = space;
-        }
+      if (matches(member)) {
+        if (sid) *sid = space;
         return host;
       }
     }
   }
   return nil;
+}
+
++ (XNWindowHost*)hostOfWindow:(xenon::XenonWindow*)window sid:(NSInteger*)sid {
+  return [self hostMatching:^bool(const Member& m) { return m.window == window; } sid:sid];
 }
 
 + (XNWindowHost*)hostOfModel:(XNChromiumBrowserModel*)model {
-  if (!model) {
-    return nil;
-  }
-  for (XNWindowHost* host in Hosts()) {
-    for (const auto& [sid, member] : host->_members) {
-      if (member.window && member.window->model() == model) {
-        return host;
-      }
-    }
-  }
-  return nil;
+  if (!model) return nil;
+  return [self hostMatching:^bool(const Member& m) {
+    return m.window && m.window->model() == model;
+  } sid:nullptr];
 }
 
 + (XNWindowHost*)hostOfBrowser:(BrowserWindowInterface*)browser {
-  for (XNWindowHost* host in Hosts()) {
-    for (const auto& [sid, member] : host->_members) {
-      if (member.browser == browser) {
-        return host;
-      }
-    }
-  }
-  return nil;
+  return [self hostMatching:^bool(const Member& m) { return m.browser == browser; } sid:nullptr];
 }
 
 + (XNWindowHost*)hostOfProxy:(NSWindow*)proxy sid:(NSInteger*)sid {
-  for (XNWindowHost* host in Hosts()) {
-    for (const auto& [space, member] : host->_members) {
-      if (member.proxy && member.proxy == proxy) {
-        *sid = space;
-        return host;
-      }
-    }
-  }
-  return nil;
+  if (!proxy) return nil;
+  return [self hostMatching:^bool(const Member& m) { return m.proxy == proxy; } sid:sid];
 }
 
 + (BrowserWindowInterface*)shownBrowserFor:(BrowserWindowInterface*)browser {

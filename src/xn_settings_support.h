@@ -8,12 +8,45 @@
 #define CHROME_BROWSER_UI_COCOA_XENON_XN_SETTINGS_SUPPORT_H_
 
 #import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
 namespace xnsettings {
+
+// Each pane owns selection, drag policy and row content.
+inline NSScrollView* TableScroll(NSTableView* table, NSString* columnID, NSString* label,
+                                 id<NSTableViewDataSource, NSTableViewDelegate> owner) {
+  NSTableColumn* column = [[NSTableColumn alloc] initWithIdentifier:columnID];
+  column.resizingMask = NSTableColumnAutoresizingMask;
+  [table addTableColumn:column];
+  table.headerView = nil;
+  table.backgroundColor = NSColor.clearColor;
+  table.accessibilityLabel = label;
+  table.dataSource = owner;
+  table.delegate = owner;
+  NSScrollView* scroll = [[NSScrollView alloc] initWithFrame:table.frame];
+  scroll.translatesAutoresizingMaskIntoConstraints = NO;
+  scroll.documentView = table;
+  scroll.hasVerticalScroller = YES;
+  scroll.drawsBackground = NO;
+  scroll.borderType = NSNoBorder;
+  return scroll;
+}
+
+// A proposed file name means export. Import always chooses an existing file.
+inline void PickJSON(NSWindow* host, NSString* name, void (^useURL)(NSURL*)) {
+  NSSavePanel* panel = name ? NSSavePanel.savePanel : NSOpenPanel.openPanel;
+  if (name) panel.nameFieldStringValue = name;
+  panel.allowedContentTypes = @[ UTTypeJSON ];
+  auto done = ^(NSModalResponse response) {
+    if (response == NSModalResponseOK && panel.URL) useURL(panel.URL);
+  };
+  if (host) [panel beginSheetModalForWindow:host completionHandler:done];
+  else done([panel runModal]);
+}
 
 // Fixed content width of every pane (the window never changes width).
 inline constexpr CGFloat kPaneWidth = 720;
@@ -39,15 +72,6 @@ inline NSTextField* Title(NSString* text) {
   return XNLabel(text, [XNTheme fontOfSize:22 weight:NSFontWeightSemibold], XNTheme.primaryText);
 }
 
-inline NSStackView* HRow(NSArray<NSView*>* views, CGFloat spacing) {
-  NSStackView* s = [NSStackView stackViewWithViews:views];
-  s.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-  s.alignment = NSLayoutAttributeCenterY;
-  s.spacing = spacing;
-  s.translatesAutoresizingMaskIntoConstraints = NO;
-  return s;
-}
-
 // "label ............ control".
 // Every settings row (a label and its control, a list row, a button row) is
 // this tall, in every pane, so switches, pop-ups, buttons and fields line up
@@ -63,24 +87,15 @@ inline void ApplyRowHeight(NSView* row) {
   exact.active = YES;
 }
 
-// HRow at the uniform row height.
+// Horizontal stack at the uniform row height.
 inline NSStackView* SettingRow(NSArray<NSView*>* views, CGFloat spacing) {
-  NSStackView* s = HRow(views, spacing);
+  NSStackView* s = XNHStack(views, spacing);
   ApplyRowHeight(s);
   return s;
 }
 
 inline NSStackView* FormRow(NSString* title, NSView* control) {
   return SettingRow(@[ Body(title), XNFlexibleSpacer(), control ], 12);
-}
-
-inline NSStackView* VStack(NSArray<NSView*>* views, CGFloat spacing) {
-  NSStackView* s = [NSStackView stackViewWithViews:views];
-  s.orientation = NSUserInterfaceLayoutOrientationVertical;
-  s.alignment = NSLayoutAttributeLeading;
-  s.spacing = spacing;
-  s.translatesAutoresizingMaskIntoConstraints = NO;
-  return s;
 }
 
 // Stretches |rows| to the width of |stack| (minus its insets).
@@ -97,7 +112,7 @@ inline void FillWidth(NSStackView* stack, NSArray<NSView*>* rows) {
 inline NSView* WrapPane(NSArray<NSView*>* views, NSArray<NSView*>* wide) {
   NSView* container = [[NSView alloc] init];
   container.translatesAutoresizingMaskIntoConstraints = NO;
-  NSStackView* stack = VStack(views, 10);
+  NSStackView* stack = XNVStack(views, 10);
   stack.edgeInsets = NSEdgeInsetsMake(18, 28, 22, 28);
   [container addSubview:stack];
   [stack.topAnchor constraintEqualToAnchor:container.topAnchor].active = YES;
@@ -121,7 +136,7 @@ inline NSView* GroupCard(NSArray<NSView*>* rows) {
     }
     [items addObject:row];
   }
-  NSStackView* stack = VStack(items, 3);
+  NSStackView* stack = XNVStack(items, 3);
   stack.edgeInsets = NSEdgeInsetsMake(4, 14, 4, 14);
   FillWidth(stack, items);
   XNGlassView* card = [[XNGlassView alloc] initWithFrame:NSMakeRect(0, 0, 100, 40)];

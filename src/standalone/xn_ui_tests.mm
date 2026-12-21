@@ -11,6 +11,7 @@
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
+#import "chrome/browser/ui/cocoa/xenon/testdata/xn_test_capture.h"
 
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -503,16 +504,9 @@ void Dispose(XNBrowserWindowController* c) {
   [c.window orderOut:nil];
 }
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-#pragma clang diagnostic ignored "-Wunguarded-availability"
 CGImageRef CaptureWindow(NSWindow* w) {
-  // Only this process's own window; works without screen-recording consent.
-  return CGWindowListCreateImage(CGRectNull, kCGWindowListOptionIncludingWindow,
-                                 (CGWindowID)w.windowNumber,
-                                 kCGWindowImageBoundsIgnoreFraming);
+  return w ? XNTestImage(@[ w ]) : nullptr;
 }
-#pragma clang diagnostic pop
 
 BOOL WritePNG(CGImageRef image, NSString* path) {
   NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
@@ -1497,11 +1491,85 @@ void TestFadingAndSwitcher(void) {
   Dispose(c2);
 }
 
+void TestSpaceSlideIdentity() {
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* controller = MakeBrowser(model);
+  Layout(controller.window);
+  XNSpace* destination = model.spaceList.spaces[1];
+  [controller.sidebar animateToSpaceAtIndex:1];
+  [model moveSpace:destination toIndex:2];
+  Spin(0.6);
+  Check(controller.model.store.space == destination, @"slide follows a reordered destination");
+  XNSpace* removed = model.spaceList.spaces[0];
+  __block BOOL landed = NO;
+  [controller.sidebar animateToSpaceAtIndex:0 completion:^{ landed = YES; }];
+  [model deleteSpace:removed];
+  Spin(0.6);
+  Check(!landed && controller.model.store.space == destination && !controller.sidebar.spaceSwipeActive,
+        @"deleted slide target cancels the switch and its completion");
+  Dispose(controller);
+}
+
+void TestSpaceControlIdentity() {
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNSpace* first = model.spaceList.spaces[0];
+  XNSpace* second = model.spaceList.spaces[1];
+  NSString* untouched = second.name;
+  XNAppearancePane* pane = [[XNAppearancePane alloc] init];
+  pane.model = model;
+  (void)pane.view;
+  NSTextField* field = pane.spaceRows.firstObject.name;
+  [model moveSpace:first toIndex:1];
+  field.stringValue = @"Reordered";
+  [field sendAction:field.action to:field.target];
+  Check(model.spaceList.spaces[1] == first && [first.name isEqualToString:@"Reordered"] &&
+            [second.name isEqualToString:untouched], @"late rename follows the original Space");
+  [model deleteSpace:first];
+  field.stringValue = @"Deleted";
+  [field sendAction:field.action to:field.target];
+  Check([second.name isEqualToString:untouched], @"deleted Space drops a late edit");
+}
+
+void TestTabCommandPolicy() {
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNSpace* space = model.store.space;
+  NSArray* before = [space.tabs copy];
+  for (NSInteger index : {NSInteger(-1), NSInteger(before.count), NSInteger(NSNotFound)}) {
+    [model selectTabAtIndex:index];
+    [model closeTabAtIndex:index];
+    [model duplicateTabAtIndex:index];
+    [model closeOtherTabsExceptIndex:index];
+  }
+  Check([before isEqualToArray:space.tabs] && model.store.activeTab == before.firstObject,
+        @"commands: stale row indices leave tabs and selection intact");
+  XNTab* keep = space.tabs[1];
+  [model closeTabAtIndex:1];
+  Check(keep.unloaded, @"commands: an inactive pin unloads");
+  [model closeOtherTabsExceptIndex:1];
+  Check(space.tabs.count == 2 && !keep.unloaded && model.store.activeTab == keep,
+        @"commands: Close Others reloads the survivor and preserves pins");
+  for (NSUInteger i = 0; i < 52; ++i) {
+    NSString* url = [NSString stringWithFormat:@"https://example.org/%lu", (unsigned long)i];
+    XNTab* tab = [model addNewTabWithURL:url];
+    [model archiveTab:tab];
+  }
+  NSArray<XNTab*>* archive = model.store.archivedTabs;
+  Check(archive.count == 50 && [archive.firstObject.url hasSuffix:@"/51"] &&
+            [archive.lastObject.url hasSuffix:@"/2"], @"commands: only the newest 50 archived pages remain");
+  [model restoreArchivedTabAtIndex:0];
+  Check([model.store.activeTab.url hasSuffix:@"/51"] && model.store.archivedTabs.count == 49,
+        @"commands: restore consumes one record and selects its page");
+}
+
 void TestArchive(void) {
   Note(@"scenario: archive");
   NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
   id saved = [d objectForKey:@"XNArchiveInterval"];
   XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNTab* pinnedTab = model.store.space.tabs.firstObject;
+  [model archiveTab:pinnedTab];
+  Check(pinnedTab.pinned && !model.store.archivedTabs.count && [model.store.space.tabs containsObject:pinnedTab],
+        @"manual archive keeps pinned tabs");
   model.archiveInterval = 10;
   NSDate* old = [NSDate dateWithTimeIntervalSinceNow:-1000];
   for (XNSpace* s in model.spaceList.spaces) {
@@ -2881,7 +2949,7 @@ void TestPeekKeepOpenZone(void) {
   // Outside click dismisses the popover (Done semantics, edits kept).
   [c customizeCurrentSpace];
   Check(c.customizePanel != nil && c.customizeOutsideDismissArmed,
-        @"popover open with the outside-click monitor armed");
+        @"popover open with outside-click dismissal armed");
   NSWindow* pw = c.customizePanel.window;
   // A press inside the popover window, its emoji picker or the colour well
   // never dismisses.
@@ -2905,14 +2973,14 @@ void TestPeekKeepOpenZone(void) {
   Check(c.customizePanel != nil, @"press on the Customize button not handled here");
   // A press elsewhere in the window dismisses; pointer far away: peek closes.
   XNBoxView.testPointerLocationInWindow = NSMakePoint(right + 300, y);
-  [c handleCustomizeOutsideMouseDown:MouseEvent(w, NSEventTypeLeftMouseDown,
+  [c interceptEvent:MouseEvent(w, NSEventTypeLeftMouseDown,
                                                NSMakePoint(right + 300, y))];
   Check(c.customizePanel == nil && !c.customizeOutsideDismissArmed,
-        @"outside click closes the popover and disarms the monitor");
+        @"outside click closes the popover and disarms dismissal");
   Spin(0.4);
   Check(!c.sidebarPeeking, @"outside click, pointer outside zone: peek closes");
   // With no popover, a window press is a no-op.
-  [c handleCustomizeOutsideMouseDown:MouseEvent(w, NSEventTypeLeftMouseDown,
+  [c interceptEvent:MouseEvent(w, NSEventTypeLeftMouseDown,
                                                NSMakePoint(300, 300))];
   Check(c.customizePanel == nil, @"press with no popover is a no-op");
   XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
@@ -3795,16 +3863,15 @@ void TestProceduralBackgrounds(void) {
     pane.model = model;
     (void)pane.view;
     const NSUInteger idx = [model.spaceList.spaces indexOfObject:space];
-    Check(pane.spaceStylePopups.count == model.spaceList.spaces.count &&
-              pane.spaceIntensitySliders.count == model.spaceList.spaces.count &&
-              [pane.spaceStylePopups[idx].titleOfSelectedItem isEqualToString:@"Waves"] &&
+    Check(pane.spaceRows.count == model.spaceList.spaces.count &&
+              [pane.spaceRows[idx].style.titleOfSelectedItem isEqualToString:@"Waves"] &&
               ![pane respondsToSelector:NSSelectorFromString(@"spaceShuffleButtons")],
           @"Settings Appearance: style popup / intensity per Space, no random-pattern Shuffle");
-    NSPopUpButton* popup = pane.spaceStylePopups[idx];
+    NSPopUpButton* popup = pane.spaceRows[idx].style;
     [popup selectItemAtIndex:(NSInteger)[[XNSpacePattern allPatternIDs] indexOfObject:XNPatternBlobs]];
     [popup sendAction:popup.action to:popup.target];
     Check([space.patternID isEqualToString:XNPatternBlobs], @"Settings style popup sets the style");
-    NSSlider* slider = pane.spaceIntensitySliders[idx];
+    NSSlider* slider = pane.spaceRows[idx].intensity;
     slider.doubleValue = 0.3;
     [slider sendAction:slider.action to:slider.target];
     Check(fabs(space.patternOpacity - 0.3) < 0.01, @"Settings intensity sets the strength");
@@ -4338,7 +4405,7 @@ void TestCustomizeDismiss(void) {
   panel.glassSlider.doubleValue = 0.3;
   [panel.glassSlider performClick:nil];
   NSRect sr = [c.sidebar convertRect:c.sidebar.bounds toView:nil];
-  [c handleCustomizeOutsideMouseDown:MouseEvent(w, NSEventTypeLeftMouseDown,
+  [c interceptEvent:MouseEvent(w, NSEventTypeLeftMouseDown,
                                                NSMakePoint(NSMaxX(sr) + 200, NSMidY(sr)))];
   Check(c.customizePanel == nil && [space.name isEqualToString:@"Outside"] &&
             [space.emoji isEqualToString:@"🧪"] && fabs(space.glassLevel - 0.3) < 0.01,
@@ -6720,17 +6787,20 @@ void TestSettingsApplyLive(void) {
   Check(c.sidebarVisible, @"sidebar docked by default");
 
   XNShellState.defaultSidebarVisible = NO;
-  // The hide slides over 0.25s; in a long run the animation can lag behind a
-  // fixed wait, so poll (up to 3s) until the sidebar has left.
-  for (int i = 0; i < 30 && c.sidebar.frame.origin.x >= -100; ++i) {
-    Spin(0.1);
-    Layout(w);
-  }
+  // Both directions animate. Wait for the frame to land before checking it.
+  auto waitForSidebar = ^(BOOL docked) {
+    for (int i = 0; i < 30; ++i) {
+      Spin(0.1);
+      Layout(w);
+      CGFloat x = c.sidebar.frame.origin.x;
+      if (docked ? x >= 0 : x < -100) break;
+    }
+  };
+  waitForSidebar(NO);
   Check(!c.sidebarVisible && c.sidebar.frame.origin.x < -100,
         @"setting 'Show sidebar' off hides the sidebar live");
   XNShellState.defaultSidebarVisible = YES;
-  Spin(0.5);
-  Layout(w);
+  waitForSidebar(YES);
   Check(c.sidebarVisible && c.sidebar.frame.origin.x >= 0, @"... and on docks it again");
 
   // A window opened while the setting is off starts hidden.
@@ -7419,6 +7489,12 @@ void TestFindBar(void) {
   Check(!c.findBarVisible && !bar.fieldFocused, @"find bar: hidden, field unfocused");
   [c showFindBarAnimated:NO];
   Check(c.findBarVisible && c.findBarView == bar, @"find bar: shown again (same view)");
+  [c hideFindBarAnimated:YES];
+  Check(!c.findBarVisible, @"find bar: close takes effect when fade starts");
+  [c showFindBarAnimated:NO];
+  Spin(0.25);
+  Check(c.findBarVisible && !bar.hidden && bar.alphaValue == 1,
+        @"find bar: a previous fade cannot hide the reopened bar");
 
   // Moves left of the active match when that overlaps it.
   NSRect before = [bar convertRect:bar.bounds toView:nil];
@@ -8924,22 +9000,13 @@ void TestGlassIgnoresBehindWindow(void) {
     size_t iw = 0, ih = 0;
     NSColor* colours[2] = {NSColor.redColor, NSColor.blueColor};
     const NSRect sf = w.frame;
-    const CGRect cg = CGRectMake(NSMinX(sf), NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(sf),
-                                 NSWidth(sf), NSHeight(sf));
     for (int i = 0; i < 2; ++i) {
       colour.backgroundColor = colours[i];
       [colour display];
       Layout(w);
       Spin(0.8);
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-#pragma clang diagnostic ignored "-Wunguarded-availability"
-      // The browser window over everything below it (the colour window right
-      // under it), cropped to the browser window.
-      CGImageRef image = CGWindowListCreateImage(
-          cg, kCGWindowListOptionOnScreenBelowWindow | kCGWindowListOptionIncludingWindow,
-          (CGWindowID)w.windowNumber, kCGWindowImageDefault);
-#pragma clang diagnostic pop
+      // Only the browser and the synthetic backing window, cropped to the browser.
+      CGImageRef image = XNTestImage(@[ w, colour ], true);
       if (!image) {
         Check(NO, [NSString stringWithFormat:@"isolation %@: capture", label]);
         return;
@@ -10132,9 +10199,17 @@ void TestPathfinderPopup() {
   Check(NSMaxY(pr) <= NSMinY(om) + 0.5 && NSMinY(om) - NSMaxY(pr) < 20, @"popup: sits just below the omnibox");
   Check(fabs(NSMidX(pr) - NSMidX(om)) < 2 || NSMinX(pr) <= 9 || NSMaxX(pr) >= NSWidth(w.contentView.bounds) - 9, @"popup: centred under the omnibox (or clamped to the window)");
   NSColor* tint = [pop.glass.tintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-  NSColor* want = [NSColor.systemGreenColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-  Check(tint && fabs(tint.greenComponent - want.greenComponent) < 0.02 && tint.alphaComponent > 0.1 && tint.alphaComponent < 0.4, @"popup: subtle tint of the target profile colour");
-  Check(pop.layer.shadowOpacity > 0 && pop.glass.cornerRadius >= 20, @"popup: rounded with a soft shadow");
+  // Pathfinder darkens the target colour so its white label remains readable.
+  NSColor* want = [[NSColor.systemGreenColor blendedColorWithFraction:0.6 ofColor:NSColor.blackColor]
+      colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  Check(tint && want && fabs(tint.redComponent - want.redComponent) < 0.02 &&
+            fabs(tint.greenComponent - want.greenComponent) < 0.02 &&
+            fabs(tint.blueComponent - want.blueComponent) < 0.02 &&
+            fabs(tint.alphaComponent - 0.85) < 0.01,
+        @"popup: darkened target profile colour under the white label");
+  Check(pop.layer.shadowOpacity > 0 && pop.glass.cornerRadius >= 20,
+        [NSString stringWithFormat:@"popup: rounded with a soft shadow (radius %.1f, opacity %.2f)",
+                                   pop.glass.cornerRadius, pop.layer.shadowOpacity]);
   Check(pop.alphaValue == 1 && ![pop.layer animationForKey:@"xn.pathfinder.in"], @"Reduce Motion: appears at once");
   [pop.switchButton performClick:nil];
   Check(switched == 1 && !c.pathfinderPopup && !pop.superview, @"popup: Switch calls back and closes");
@@ -10160,9 +10235,9 @@ void TestPathfinderPopup() {
   pop = [c showPathfinderSuggestion:s];
   Layout(w);
   NSPoint inside = CenterInWindow(pop);
-  [c handlePathfinderOutsideMouseDown:MouseEvent(w, NSEventTypeLeftMouseDown, inside)];
+  [c interceptEvent:MouseEvent(w, NSEventTypeLeftMouseDown, inside)];
   Check(c.pathfinderPopup, @"popup: a click on it does not dismiss");
-  [c handlePathfinderOutsideMouseDown:MouseEvent(w, NSEventTypeLeftMouseDown, NSMakePoint(NSMinX(pr) + 4, 40))];
+  [c interceptEvent:MouseEvent(w, NSEventTypeLeftMouseDown, NSMakePoint(NSMinX(pr) + 4, 40))];
   Check(!c.pathfinderPopup, @"popup: outside click dismisses");
   // Navigation away.
   pop = [c showPathfinderSuggestion:s];
@@ -11796,6 +11871,9 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSpacesMenu);
   XN_RUN(TestHoverAfterScroll);
   XN_RUN(TestFadingAndSwitcher);
+  XN_RUN(TestSpaceControlIdentity);
+  XN_RUN(TestSpaceSlideIdentity);
+  XN_RUN(TestTabCommandPolicy);
   XN_RUN(TestArchive);
   XN_RUN(TestPinnedHeader);
   XN_RUN(TestFavoritesHighlight);

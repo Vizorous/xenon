@@ -31,6 +31,11 @@ extern NSString* const XNPatternZigzag;
 extern NSString* const XNPatternPlus;
 extern NSString* const XNPatternStars;
 
+// Returns nil for a stale selection. Preserve legacy tiles until the user
+// chooses a different non-empty pattern.
+NSString* _Nullable XNSelectPattern(NSInteger index, NSString* current,
+                                   uint32_t* seed, CGFloat* opacity);
+
 @interface XNSpacePattern : NSObject
 // All ids, "none" first.
 + (NSArray<NSString*>*)allPatternIDs;

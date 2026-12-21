@@ -233,18 +233,22 @@ void NameProfile(const base::FilePath& path, NSString* name) {
   }
 }
 
-- (XNStoredSpace*)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji {
+- (XNStoredSpace*)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji withProfile:(BOOL)profile {
   XNStoredSpace* space = [[XNStoredSpace alloc] init];
   space.identifier = ++_nextID;
   NSString* trimmed =
       [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
   space.name = trimmed.length ? trimmed : @"Space";
-  space.emoji = emoji.length ? emoji : @"✨";
+  space.emoji = emoji.length ? emoji : (profile ? @"👤" : @"✨");
   space.backgroundHexes = @[ XNHexStringForColor(XNDefaultSpaceColor()) ];  // The default colour.
   space.profileDir = base::SysUTF8ToNSString(g_browser_process->profile_manager()
                                                  ->GenerateNextProfileDirectoryPath()
                                                  .BaseName()
                                                  .AsUTF8Unsafe());
+  if (profile) {
+    _profileInfo[space.profileDir] = emoji.length ? @{@"name": space.name, @"emoji": emoji}
+                                                  : @{@"name": space.name};
+  }
   [_spaces addObject:space];
   [self changed];
   return space;

@@ -16,18 +16,17 @@ void XNActivate(NSArray<NSLayoutConstraint*>* constraints) {
   [NSLayoutConstraint activateConstraints:constraints];
 }
 
-void XNPinEdges(NSView* view, NSView* container, NSEdgeInsets insets) {
+NSLayoutConstraint* XNPinEdges(NSView* view, NSView* container, NSEdgeInsets insets) {
   view.translatesAutoresizingMaskIntoConstraints = NO;
+  NSLayoutConstraint* bottom =
+      [view.bottomAnchor constraintEqualToAnchor:container.bottomAnchor constant:-insets.bottom];
   XNActivate(@[
-    [view.leadingAnchor constraintEqualToAnchor:container.leadingAnchor
-                                       constant:insets.left],
-    [view.trailingAnchor constraintEqualToAnchor:container.trailingAnchor
-                                        constant:-insets.right],
-    [view.topAnchor constraintEqualToAnchor:container.topAnchor
-                                   constant:insets.top],
-    [view.bottomAnchor constraintEqualToAnchor:container.bottomAnchor
-                                      constant:-insets.bottom],
+    [view.leadingAnchor constraintEqualToAnchor:container.leadingAnchor constant:insets.left],
+    [view.trailingAnchor constraintEqualToAnchor:container.trailingAnchor constant:-insets.right],
+    [view.topAnchor constraintEqualToAnchor:container.topAnchor constant:insets.top],
+    bottom,
   ]);
+  return bottom;
 }
 
 static CATransform3D XNCentredScale(NSView* view, CGFloat scale) {
@@ -934,32 +933,65 @@ static CGFloat ClampedTintAlpha(NSArray<NSColor*>* points, CGFloat alpha) {
 #pragma mark - XNSelectableBoxView
 
 // OKLab (Bjorn Ottosson) mixing for smooth gradients.
-static void XNToOKLab(NSColor* c, double lab[4]) {
-  NSColor* x = [c colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: c;
+void XNSRGBToOKLab(double red, double green, double blue, double* lab) {
   auto dec = [](double v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); };
-  double r = dec(x.redComponent), g = dec(x.greenComponent), b = dec(x.blueComponent);
+  double r = dec(red), g = dec(green), b = dec(blue);
   double l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   double m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
   double s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
   lab[0] = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
   lab[1] = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
   lab[2] = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+}
+
+static void XNToOKLab(NSColor* c, double lab[4]) {
+  NSColor* x = [c colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: c;
+  XNSRGBToOKLab(x.redComponent, x.greenComponent, x.blueComponent, lab);
   lab[3] = x.alphaComponent;
 }
 
-static NSColor* XNFromOKLab(const double lab[4]) {
-  double l_ = lab[0] + 0.3963377774 * lab[1] + 0.2158037573 * lab[2];
-  double m_ = lab[0] - 0.1055613458 * lab[1] - 0.0638541728 * lab[2];
-  double s_ = lab[0] - 0.0894841775 * lab[1] - 1.2914855480 * lab[2];
+static void OKLabToLinear(double L, double a, double b, double rgb[3]) {
+  double l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  double m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  double s_ = L - 0.0894841775 * a - 1.2914855480 * b;
   double l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
-  double rgb[3] = {4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-                   -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-                   -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s};
-  double out[3];
+  rgb[0] = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+  rgb[1] = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+  rgb[2] = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+}
+
+double XNGamutLimit(double L, double a, double b, double upper) {
+  if (L <= 0 || L >= 1) return 0;
+  auto fits = [&](double scale) {
+    double rgb[3];
+    OKLabToLinear(L, a * scale, b * scale, rgb);
+    constexpr double eps = 1e-5;
+    for (double v : rgb) {
+      if (v < -eps || v > 1 + eps) return false;
+    }
+    return true;
+  };
+  if (fits(upper)) return upper;
+  double lo = 0;
+  for (int i = 0; i < 20; ++i) {
+    double mid = (lo + upper) / 2;
+    (fits(mid) ? lo : upper) = mid;
+  }
+  return lo;
+}
+
+void XNOKLabToSRGB(double L, double a, double b, double* out) {
+  double rgb[3];
+  OKLabToLinear(L, a, b, rgb);
   for (int i = 0; i < 3; ++i) {
     double v = std::min(1.0, std::max(0.0, rgb[i]));
     out[i] = v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055;
   }
+}
+
+static NSColor* XNFromOKLab(const double lab[4]) {
+  double out[3];
+  XNOKLabToSRGB(lab[0], lab[1], lab[2], out);
   return [NSColor colorWithSRGBRed:out[0] green:out[1] blue:out[2] alpha:lab[3]];
 }
 
@@ -1665,11 +1697,6 @@ constexpr double kMinShownProgress = 0.05;
   CAGradientLayer* _glow;
   CALayer* _core;
   __weak id _key;
-  BOOL _active;
-  BOOL _finishing;
-  double _displayed;
-  double _target;
-  CGFloat _fade;
   NSTimer* _timer;
   CFTimeInterval _lastTick;
 }
@@ -1679,7 +1706,7 @@ constexpr double kMinShownProgress = 0.05;
     self.wantsLayer = YES;
     self.layer.masksToBounds = YES;
     self.hidden = YES;
-    _fade = 1;
+    _fadeAlpha = 1;
     _base = [CALayer layer];
     _tailGlow = [CAGradientLayer layer];
     _tail = [CAGradientLayer layer];
@@ -1780,24 +1807,8 @@ constexpr double kMinShownProgress = 0.05;
   }];
 }
 
-- (BOOL)active {
-  return _active;
-}
-- (double)displayedProgress {
-  return _displayed;
-}
-- (double)targetProgress {
-  return _target;
-}
-- (CGFloat)fadeAlpha {
-  return _fade;
-}
-- (BOOL)isFinishing {
-  return _finishing;
-}
-
 - (CGFloat)headX {
-  return std::round(_displayed * NSWidth(self.bounds) * 2) / 2;
+  return std::round(_displayedProgress * NSWidth(self.bounds) * 2) / 2;
 }
 
 - (NSRect)lineRect {
@@ -1837,7 +1848,7 @@ constexpr double kMinShownProgress = 0.05;
   _glow.frame = rect(hx - kGlowDiameter / 2, midY - kGlowDiameter / 2,
                      kGlowDiameter, kGlowDiameter);
   _core.frame = rect(hx - 1.5, midY - 1.5, 3, 3);
-  self.alphaValue = _fade;
+  self.alphaValue = _fadeAlpha;
   self.hidden = !_active || _suppressed;
   [CATransaction commit];
 }
@@ -1845,8 +1856,8 @@ constexpr double kMinShownProgress = 0.05;
 - (void)deactivate {
   _active = NO;
   _finishing = NO;
-  _displayed = _target = 0;
-  _fade = 1;
+  _displayedProgress = _targetProgress = 0;
+  _fadeAlpha = 1;
   [_timer invalidate];
   _timer = nil;
   [self applyState];
@@ -1885,8 +1896,8 @@ constexpr double kMinShownProgress = 0.05;
     }
     _active = YES;
     _finishing = NO;
-    _fade = 1;
-    _displayed = _target = MAX(progress, kMinShownProgress);
+    _fadeAlpha = 1;
+    _displayedProgress = _targetProgress = MAX(progress, kMinShownProgress);
     [self applyState];
     [self startTimerIfNeeded];
     return;
@@ -1895,16 +1906,16 @@ constexpr double kMinShownProgress = 0.05;
     if (!_active || _finishing) {  // A new load: start over.
       _active = YES;
       _finishing = NO;
-      _fade = 1;
-      _displayed = 0;
-      _target = 0;
+      _fadeAlpha = 1;
+      _displayedProgress = 0;
+      _targetProgress = 0;
     }
-    _target = MAX(_target, MAX(progress, kMinShownProgress));
+    _targetProgress = MAX(_targetProgress, MAX(progress, kMinShownProgress));
     [self applyState];
     [self startTimerIfNeeded];
   } else if (_active && !_finishing) {
     _finishing = YES;
-    _target = 1;
+    _targetProgress = 1;
     [self startTimerIfNeeded];
   }
 }
@@ -1913,28 +1924,28 @@ constexpr double kMinShownProgress = 0.05;
   if (!_active || dt <= 0) {
     return;
   }
-  const BOOL wasAtEnd = _displayed >= 1;
-  const double delta = _target - _displayed;
+  const BOOL wasAtEnd = _displayedProgress >= 1;
+  const double delta = _targetProgress - _displayedProgress;
   if (delta > 0) {
     // Exponential glide with a minimum speed so it always arrives.
     const double glide = delta * (1 - std::exp(-5 * dt));
     const double minimum = MIN(delta, (_finishing ? 1.8 : 0.06) * dt);
-    _displayed += MAX(glide, minimum);
+    _displayedProgress += MAX(glide, minimum);
   }
-  if (_finishing && !wasAtEnd && _displayed >= 0.9995) {
-    _displayed = 1;  // Arrived: the fade starts on the next step.
+  if (_finishing && !wasAtEnd && _displayedProgress >= 0.9995) {
+    _displayedProgress = 1;  // Arrived: the fade starts on the next step.
     [self applyState];
     return;
   }
   if (_finishing && wasAtEnd) {
-    _fade -= dt / kXNLoadingBarFadeDuration;
-    if (_fade <= 0) {
+    _fadeAlpha -= dt / kXNLoadingBarFadeDuration;
+    if (_fadeAlpha <= 0) {
       [self deactivate];
       return;
     }
   }
   [self applyState];
-  if (!_finishing && std::abs(_target - _displayed) < 1e-4) {
+  if (!_finishing && std::abs(_targetProgress - _displayedProgress) < 1e-4) {
     [_timer invalidate];  // Settled until the next update.
     _timer = nil;
   }
@@ -2024,8 +2035,6 @@ constexpr double kMinShownProgress = 0.05;
 #pragma mark - XNEdgeFadeTextField
 
 @implementation XNEdgeFadeTextField {
-  BOOL _fadeLeading;
-  BOOL _fadeTrailing;
   CAGradientLayer* _fadeMask;
   __weak NSTextView* _observedEditor;
   BOOL _updateQueued;
@@ -2047,13 +2056,6 @@ constexpr double kMinShownProgress = 0.05;
   self.lineBreakMode = NSLineBreakByClipping;
   self.cell.wraps = NO;
   self.cell.scrollable = YES;
-}
-
-- (BOOL)fadesLeadingEdge {
-  return _fadeLeading;
-}
-- (BOOL)fadesTrailingEdge {
-  return _fadeTrailing;
 }
 
 - (NSColor*)caretColor {
@@ -2254,12 +2256,12 @@ constexpr double kMinShownProgress = 0.05;
     trailing = self.attributedStringValue.size.width > NSWidth(title) + 0.5;
   }
   const CGFloat f = width > 0 ? MIN(_fadeLength, width / 3) / width : 0;
-  if (leading == _fadeLeading && trailing == _fadeTrailing &&
+  if (leading == _fadesLeadingEdge && trailing == _fadesTrailingEdge &&
       (!_fadeMask || CGRectEqualToRect(_fadeMask.frame, self.layer.bounds))) {
     return;
   }
-  _fadeLeading = leading;
-  _fadeTrailing = trailing;
+  _fadesLeadingEdge = leading;
+  _fadesTrailingEdge = trailing;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   if (!leading && !trailing) {

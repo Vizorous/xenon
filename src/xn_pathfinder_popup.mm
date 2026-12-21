@@ -19,16 +19,6 @@ const NSTimeInterval kXNPathfinderToastAutoDismiss = 6;
 static NSInteger gReduceOverride = -1;
 
 @implementation XNPathfinderPopupView {
-  XNPathfinderSuggestion* _suggestion;
-  XNGlassView* _glass;
-  NSTextField* _title;
-  XNBoxView* _avatar;
-  NSButton* _switch;
-  NSButton* _notNow;
-  NSButton* _undo;
-  NSButton* _checkOthers;
-  NSButton* _options;
-  NSMenu* _menu;
   NSTimer* _timer;
   BOOL _finished;
 }
@@ -47,11 +37,6 @@ static NSInteger gReduceOverride = -1;
     _suggestion = s;
     self.translatesAutoresizingMaskIntoConstraints = NO;
     self.wantsLayer = YES;
-    self.layer.masksToBounds = NO;
-    self.layer.shadowColor = NSColor.blackColor.CGColor;
-    self.layer.shadowOpacity = 0.22;
-    self.layer.shadowRadius = 14;
-    self.layer.shadowOffset = CGSizeMake(0, -4);
     self.accessibilityRole = NSAccessibilityGroupRole;
     self.accessibilityLabel = @"Pathfinder suggestion";
     // Always light text on a dark Space-coloured glass, whatever the page.
@@ -63,20 +48,21 @@ static NSInteger gReduceOverride = -1;
   return self;
 }
 
+// AppKit may replace the backing layer when the popup joins a window.
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  CALayer* layer = self.layer;
+  layer.masksToBounds = NO;
+  layer.shadowColor = NSColor.blackColor.CGColor;
+  layer.shadowOpacity = 0.22;
+  layer.shadowRadius = 14;
+  layer.shadowOffset = CGSizeMake(0, -4);
+}
+
 // A labelled group, so VoiceOver (and UI automation) finds the suggestion; its
 // buttons stay its children.
 - (BOOL)isAccessibilityElement { return YES; }
 
-- (XNPathfinderSuggestion*)suggestion { return _suggestion; }
-- (XNGlassView*)glass { return _glass; }
-- (NSTextField*)titleLabel { return _title; }
-- (XNBoxView*)avatar { return _avatar; }
-- (NSButton*)switchButton { return _switch; }
-- (NSButton*)notNowButton { return _notNow; }
-- (NSButton*)undoButton { return _undo; }
-- (NSButton*)checkOthersButton { return _checkOthers; }
-- (NSButton*)optionsButton { return _options; }
-- (NSMenu*)optionsMenu { return _menu; }
 - (BOOL)isHovered { return [self pointerInside]; }
 
 - (void)build {
@@ -117,41 +103,41 @@ static NSInteger gReduceOverride = -1;
     case XNPathfinderSuggestionKindSmart: text = [NSString stringWithFormat:@"%@ can open this. Switch?", t.name]; break;
     default: text = [NSString stringWithFormat:@"Open in %@?", t.name];
   }
-  _title = XNLabel(text, [XNTheme fontOfSize:13 weight:NSFontWeightMedium], XNTheme.primaryText);
-  _title.lineBreakMode = NSLineBreakByTruncatingTail;
+  _titleLabel = XNLabel(text, [XNTheme fontOfSize:13 weight:NSFontWeightMedium], XNTheme.primaryText);
+  _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 
-  NSMutableArray<NSView*>* items = [NSMutableArray arrayWithObjects:_avatar, _title, XNFlexibleSpacer(), nil];
+  NSMutableArray<NSView*>* items = [NSMutableArray arrayWithObjects:_avatar, _titleLabel, XNFlexibleSpacer(), nil];
   if (_suggestion.kind == XNPathfinderSuggestionKindAuto) {
-    _undo = XNCreateSecondaryButton(@"Undo", self, @selector(undoClicked:));
-    _undo.accessibilityLabel = @"Undo";
-    [items addObject:_undo];
+    _undoButton = XNCreateSecondaryButton(@"Undo", self, @selector(undoClicked:));
+    _undoButton.accessibilityLabel = @"Undo";
+    [items addObject:_undoButton];
   } else {
     if (_suggestion.offersCheckOthers) {
-      _checkOthers = XNCreateSecondaryButton(@"Check other profiles", self, @selector(checkOthersClicked:));
-      [items addObject:_checkOthers];
+      _checkOthersButton = XNCreateSecondaryButton(@"Check other profiles", self, @selector(checkOthersClicked:));
+      [items addObject:_checkOthersButton];
     }
-    _notNow = XNCreateSecondaryButton(@"Not now", self, @selector(notNowClicked:));
-    _notNow.accessibilityLabel = @"Not now";
-    _switch = XNCreatePrimaryButton(@"Switch", self, @selector(switchClicked:));
-    _switch.keyEquivalent = @"";
+    _notNowButton = XNCreateSecondaryButton(@"Not now", self, @selector(notNowClicked:));
+    _notNowButton.accessibilityLabel = @"Not now";
+    _switchButton = XNCreatePrimaryButton(@"Switch", self, @selector(switchClicked:));
+    _switchButton.keyEquivalent = @"";
     // Liquid Glass tinted with the Space's colour, not a solid accent fill.
     if (@available(macOS 26.0, *)) {
-      _switch.tintProminence = NSTintProminenceSecondary;
-      _switch.bezelColor = t.color;
+      _switchButton.tintProminence = NSTintProminenceSecondary;
+      _switchButton.bezelColor = t.color;
     }
-    _switch.accessibilityLabel = [NSString stringWithFormat:@"Switch to %@", t.name];
-    [items addObjectsFromArray:@[ _notNow, _switch ]];
+    _switchButton.accessibilityLabel = [NSString stringWithFormat:@"Switch to %@", t.name];
+    [items addObjectsFromArray:@[ _notNowButton, _switchButton ]];
   }
   [self buildMenu];
-  if (_menu.numberOfItems > 0) {
-    _options = [NSButton buttonWithImage:[XNTheme symbol:@"ellipsis" pointSize:13 weight:NSFontWeightSemibold]
+  if (_optionsMenu.numberOfItems > 0) {
+    _optionsButton = [NSButton buttonWithImage:[XNTheme symbol:@"ellipsis" pointSize:13 weight:NSFontWeightSemibold]
                                   target:self
                                   action:@selector(optionsClicked:)];
-    _options.bordered = NO;
-    _options.translatesAutoresizingMaskIntoConstraints = NO;
-    _options.toolTip = @"More options";
-    _options.accessibilityLabel = @"More options";
-    [items addObject:_options];
+    _optionsButton.bordered = NO;
+    _optionsButton.translatesAutoresizingMaskIntoConstraints = NO;
+    _optionsButton.toolTip = @"More options";
+    _optionsButton.accessibilityLabel = @"More options";
+    [items addObject:_optionsButton];
   }
   NSStackView* row = [NSStackView stackViewWithViews:items];
   row.orientation = NSUserInterfaceLayoutOrientationHorizontal;
@@ -170,26 +156,26 @@ static NSInteger gReduceOverride = -1;
 }
 
 - (void)buildMenu {
-  _menu = [[NSMenu alloc] initWithTitle:@"Pathfinder"];
-  _menu.autoenablesItems = NO;
+  _optionsMenu = [[NSMenu alloc] initWithTitle:@"Pathfinder"];
+  _optionsMenu.autoenablesItems = NO;
   XNPathfinderSuggestion* s = _suggestion;
   NSString* host = s.host.length ? s.host : @"this site";
   if (s.onAlways) {
-    NSMenuItem* i = [_menu addItemWithTitle:[NSString stringWithFormat:@"Always open %@ in %@", host, s.target.name]
+    NSMenuItem* i = [_optionsMenu addItemWithTitle:[NSString stringWithFormat:@"Always open %@ in %@", host, s.target.name]
                                      action:@selector(alwaysClicked:)
                               keyEquivalent:@""];
     i.target = self;
   }
   if (s.onNever) {
-    NSMenuItem* i = [_menu addItemWithTitle:[NSString stringWithFormat:@"Don't ask again for %@", host]
+    NSMenuItem* i = [_optionsMenu addItemWithTitle:[NSString stringWithFormat:@"Don't ask again for %@", host]
                                      action:@selector(neverClicked:)
                               keyEquivalent:@""];
     i.target = self;
   }
   if (s.otherTargets.count) {
-    [_menu addItem:NSMenuItem.separatorItem];
+    [_optionsMenu addItem:NSMenuItem.separatorItem];
     for (XNPathfinderProfile* p in s.otherTargets) {
-      NSMenuItem* i = [_menu addItemWithTitle:[NSString stringWithFormat:@"Open in %@", p.name]
+      NSMenuItem* i = [_optionsMenu addItemWithTitle:[NSString stringWithFormat:@"Open in %@", p.name]
                                        action:@selector(otherProfileClicked:)
                                 keyEquivalent:@""];
       i.target = self;
@@ -297,7 +283,7 @@ static NSInteger gReduceOverride = -1;
 
 - (void)optionsClicked:(NSButton*)sender {
   [_timer invalidate];  // A menu is up: hold the popup.
-  [_menu popUpMenuPositioningItem:nil
+  [_optionsMenu popUpMenuPositioningItem:nil
                        atLocation:NSMakePoint(0, NSHeight(sender.bounds) + 4)
                            inView:sender];
   if (!_finished) {
@@ -307,8 +293,8 @@ static NSInteger gReduceOverride = -1;
 
 - (void)keyDown:(NSEvent*)event {
   if (event.keyCode == 36 || event.keyCode == 76) {  // Return / Enter.
-    if (_switch) [self performSwitch];
-    else if (_undo) [_undo performClick:nil];
+    if (_switchButton) [self performSwitch];
+    else if (_undoButton) [_undoButton performClick:nil];
     return;
   }
   if (event.keyCode == 53) {  // Esc.

@@ -49,7 +49,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) BOOL asyncProfileLoading;
 @end
 
-@interface XNMockEngine : NSObject <XNBrowserModelProtocol>
+@interface XNMockEngine : XNTabEngine <XNBrowserModelProtocol>
 // The Work Space of a window with Work, Personal and Research (the sample
 // data of the Figma file).
 + (instancetype)sampleEngine;

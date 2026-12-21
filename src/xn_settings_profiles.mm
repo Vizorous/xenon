@@ -110,7 +110,7 @@ NSString* XNRemoveProfileText() {
     _nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [_nameLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                          forOrientation:NSLayoutConstraintOrientationHorizontal];
-    NSStackView* row = HRow(@[ _emojiLabel, _nameLabel ], 10);
+    NSStackView* row = XNHStack(@[ _emojiLabel, _nameLabel ], 10);
     [self addSubview:row];
     XNActivate(@[
       [row.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:10],
@@ -130,28 +130,10 @@ NSString* XNRemoveProfileText() {
 
 @implementation XNProfilesPane {
   NSArray<XNProfileInfo*>* _profiles;
-  NSString* _selectedID;
-  XNProfileSettings* _settings;
-  BOOL _loading;
   // Bumped on every load / selection: late completions for an older
   // selection are dropped.
   NSInteger _loadGeneration;
-  NSTableView* _table;
-  NSButton* _add;
-  NSButton* _remove;
-  NSButton* _rename;
-  NSTextField* _title;
-  NSPopUpButton* _engines;
-  NSButton* _searchSettings;
-  NSSwitch* _suggest;
-  NSPopUpButton* _archive;
-  NSTextField* _downloadPath;
-  NSButton* _downloadChoose;
-  NSTextField* _error;
   NSMutableArray<NSButton*>* _dataRows;
-  NSAlert* _alert;
-  NSTextField* _sheetName;
-  NSTextField* _sheetEmoji;
 }
 
 @synthesize chooseFolderHandler = _chooseFolderHandler;
@@ -162,26 +144,8 @@ NSString* XNRemoveProfileText() {
 
 #pragma mark Accessors
 
-- (NSTableView*)profileTable { return _table; }
 - (NSArray<XNProfileInfo*>*)shownProfiles { return _profiles ?: @[]; }
-- (NSString*)selectedProfileID { return _selectedID; }
-- (NSButton*)addButton { return _add; }
-- (NSButton*)removeButton { return _remove; }
-- (NSButton*)renameButton { return _rename; }
-- (NSTextField*)profileTitleLabel { return _title; }
-- (NSPopUpButton*)searchEnginePopup { return _engines; }
-- (NSButton*)searchSettingsButton { return _searchSettings; }
-- (NSSwitch*)suggestSwitch { return _suggest; }
-- (NSPopUpButton*)archivePopup { return _archive; }
-- (NSTextField*)downloadPathLabel { return _downloadPath; }
-- (NSButton*)downloadChooseButton { return _downloadChoose; }
-- (NSTextField*)errorLabel { return _error; }
 - (NSArray<NSButton*>*)dataRows { return _dataRows ?: @[]; }
-- (XNProfileSettings*)shownSettings { return _settings; }
-- (BOOL)isLoadingSettings { return _loading; }
-- (NSAlert*)activeAlert { return _alert; }
-- (NSTextField*)sheetNameField { return _sheetName; }
-- (NSTextField*)sheetEmojiField { return _sheetEmoji; }
 
 - (BOOL)modelHasProfiles {
   return self.model && !self.model.privateWindow;
@@ -189,7 +153,7 @@ NSString* XNRemoveProfileText() {
 
 - (XNProfileInfo*)selectedProfile {
   for (XNProfileInfo* p in _profiles) {
-    if ([p.identifier isEqualToString:_selectedID]) {
+    if ([p.identifier isEqualToString:_selectedProfileID]) {
       return p;
     }
   }
@@ -199,14 +163,15 @@ NSString* XNRemoveProfileText() {
 #pragma mark Building
 
 - (void)invalidate {
+  ++_loadGeneration;
   [super invalidate];
-  _table = nil;
+  _profileTable = nil;
   _dataRows = nil;
-  _engines = nil;
-  _archive = nil;
-  _suggest = nil;
-  _downloadPath = nil;
-  _error = nil;
+  _searchEnginePopup = nil;
+  _archivePopup = nil;
+  _suggestSwitch = nil;
+  _downloadPathLabel = nil;
+  _errorLabel = nil;
 }
 
 // The grey texts of this pane, a little lighter than the shared secondary text.
@@ -243,11 +208,11 @@ static void SoftenSecondaryText(NSView* v) {
     return WrapPane(@[ intro, Note(@"Profiles cannot be managed from a private window.") ], @[]);
   }
   _loadGeneration++;
-  _settings = nil;
-  _loading = NO;
+  _shownSettings = nil;
+  _loadingSettings = NO;
   NSView* list = [self buildListCard];
   NSView* column = [self buildSettingsColumn];
-  NSStackView* main = HRow(@[ list, column ], kColumnGap);
+  NSStackView* main = XNHStack(@[ list, column ], kColumnGap);
   main.alignment = NSLayoutAttributeTop;
   // The list takes the full height of the row (the settings column sets it),
   // instead of a fixed-height card floating next to a taller column.
@@ -257,38 +222,24 @@ static void SoftenSecondaryText(NSView* v) {
            @"Links rules and shortcuts are shared by every profile.");
   NSView* pane = WrapPane(@[ intro, main, scope ], @[ main ]);
   SoftenSecondaryText(pane);
-  [self reloadProfilesSelecting:_selectedID];
+  [self reloadProfilesSelecting:_selectedProfileID];
   return pane;
 }
 
 - (NSView*)buildListCard {
-  _table = [[NSTableView alloc] init];
-  NSTableColumn* col = [[NSTableColumn alloc] initWithIdentifier:@"profile"];
-  col.resizingMask = NSTableColumnAutoresizingMask;
-  [_table addTableColumn:col];
-  _table.headerView = nil;
-  _table.rowHeight = kRowHeight;
-  _table.intercellSpacing = NSMakeSize(0, 2);
-  _table.backgroundColor = NSColor.clearColor;
-  _table.style = NSTableViewStyleInset;
-  _table.allowsEmptySelection = NO;
-  _table.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
-  _table.dataSource = self;
-  _table.delegate = self;
-  _table.accessibilityLabel = @"Your Profiles";
-
-  NSScrollView* scroll = [[NSScrollView alloc] init];
-  scroll.translatesAutoresizingMaskIntoConstraints = NO;
-  scroll.documentView = _table;
-  scroll.drawsBackground = NO;
-  scroll.hasVerticalScroller = YES;
+  _profileTable = [[NSTableView alloc] init];
+  _profileTable.rowHeight = kRowHeight;
+  _profileTable.intercellSpacing = NSMakeSize(0, 2);
+  _profileTable.style = NSTableViewStyleInset;
+  _profileTable.allowsEmptySelection = NO;
+  _profileTable.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
+  NSScrollView* scroll = TableScroll(_profileTable, @"profile", @"Your Profiles", self);
   scroll.autohidesScrollers = YES;
-  scroll.borderType = NSNoBorder;
 
-  _add = [self footerButton:@"plus" label:@"Add Profile" action:@selector(addClicked:)];
-  _remove = [self footerButton:@"minus" label:@"Remove Profile" action:@selector(removeClicked:)];
-  _rename = [self footerButton:@"pencil" label:@"Rename Profile" action:@selector(renameClicked:)];
-  NSStackView* footer = HRow(@[ _add, _remove, XNFlexibleSpacer(), _rename ], 4);
+  _addButton = [self footerButton:@"plus" label:@"Add Profile" action:@selector(addClicked:)];
+  _removeButton = [self footerButton:@"minus" label:@"Remove Profile" action:@selector(removeClicked:)];
+  _renameButton = [self footerButton:@"pencil" label:@"Rename Profile" action:@selector(renameClicked:)];
+  NSStackView* footer = XNHStack(@[ _addButton, _removeButton, XNFlexibleSpacer(), _renameButton ], 4);
   footer.edgeInsets = NSEdgeInsetsMake(0, 6, 0, 6);
 
   NSTextField* title = Heading(@"Your Profiles");
@@ -345,45 +296,45 @@ static void SoftenSecondaryText(NSView* v) {
   NSMutableArray<NSView*>* views = [NSMutableArray array];
   NSMutableArray<NSView*>* wide = [NSMutableArray array];
 
-  _title = XNLabel(@"", [XNTheme fontOfSize:15 weight:NSFontWeightSemibold], XNTheme.primaryText);
-  _title.lineBreakMode = NSLineBreakByTruncatingTail;
-  [_title setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+  _profileTitleLabel = XNLabel(@"", [XNTheme fontOfSize:15 weight:NSFontWeightSemibold], XNTheme.primaryText);
+  _profileTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+  [_profileTitleLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                    forOrientation:NSLayoutConstraintOrientationHorizontal];
   NSTextField* badge = XNLabel(@"Per profile", SmallFont(), XNTheme.secondaryText);
   badge.toolTip = @"These settings are saved in the selected profile only.";
-  NSStackView* header = HRow(@[ _title, XNFlexibleSpacer(), badge ], 8);
+  NSStackView* header = XNHStack(@[ _profileTitleLabel, XNFlexibleSpacer(), badge ], 8);
   [views addObject:header];
   [wide addObject:header];
 
   // Search.
-  _engines = XNCreateCombobox(@[], -1);
-  _engines.target = self;
-  _engines.action = @selector(engineChanged:);
-  _engines.accessibilityLabel = @"Search engine";
-  NSView* engineRow = FormRow(@"Search engine", _engines);
-  _searchSettings = XNCreateSecondaryButton(@"Search Settings…", self, @selector(searchSettingsClicked:));
-  NSView* searchButtonRow = FormRow(@"Manage search", _searchSettings);
-  _suggest = XNCreateToggle(YES, self, @selector(suggestChanged:));
-  _suggest.accessibilityLabel = @"Include search engine suggestions";
-  NSView* suggestRow = FormRow(@"Include search engine suggestions", _suggest);
+  _searchEnginePopup = XNCreateCombobox(@[], -1);
+  _searchEnginePopup.target = self;
+  _searchEnginePopup.action = @selector(engineChanged:);
+  _searchEnginePopup.accessibilityLabel = @"Search engine";
+  NSView* engineRow = FormRow(@"Search engine", _searchEnginePopup);
+  _searchSettingsButton = XNCreateSecondaryButton(@"Search Settings…", self, @selector(searchSettingsClicked:));
+  NSView* searchButtonRow = FormRow(@"Manage search", _searchSettingsButton);
+  _suggestSwitch = XNCreateToggle(YES, self, @selector(suggestChanged:));
+  _suggestSwitch.accessibilityLabel = @"Include search engine suggestions";
+  NSView* suggestRow = FormRow(@"Include search engine suggestions", _suggestSwitch);
 
   // Archive.
-  _archive = XNCreateCombobox(ArchiveTitles(), -1);
-  _archive.target = self;
-  _archive.action = @selector(archiveChanged:);
-  _archive.accessibilityLabel = @"Archive tabs after";
-  NSView* archiveRow = FormRow(@"Archive tabs after", _archive);
+  _archivePopup = XNCreateCombobox(ArchiveTitles(), -1);
+  _archivePopup.target = self;
+  _archivePopup.action = @selector(archiveChanged:);
+  _archivePopup.accessibilityLabel = @"Archive tabs after";
+  NSView* archiveRow = FormRow(@"Archive tabs after", _archivePopup);
 
   // Downloads.
-  _downloadPath = XNLabel(@"", SmallFont(), XNTheme.secondaryText);
-  _downloadPath.lineBreakMode = NSLineBreakByTruncatingMiddle;
-  _downloadPath.accessibilityLabel = @"Download location";
-  [_downloadPath setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+  _downloadPathLabel = XNLabel(@"", SmallFont(), XNTheme.secondaryText);
+  _downloadPathLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+  _downloadPathLabel.accessibilityLabel = @"Download location";
+  [_downloadPathLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
                                           forOrientation:NSLayoutConstraintOrientationHorizontal];
-  [_downloadPath.widthAnchor constraintLessThanOrEqualToConstant:220].active = YES;
-  _downloadChoose = XNCreateSecondaryButton(@"Choose…", self, @selector(chooseDownloadFolder:));
-  _downloadChoose.accessibilityLabel = @"Choose download location";
-  NSStackView* downloadControls = HRow(@[ _downloadPath, _downloadChoose ], 8);
+  [_downloadPathLabel.widthAnchor constraintLessThanOrEqualToConstant:220].active = YES;
+  _downloadChooseButton = XNCreateSecondaryButton(@"Choose…", self, @selector(chooseDownloadFolder:));
+  _downloadChooseButton.accessibilityLabel = @"Choose download location";
+  NSStackView* downloadControls = XNHStack(@[ _downloadPathLabel, _downloadChooseButton ], 8);
   NSView* downloadRow = FormRow(@"Download location", downloadControls);
 
   // One glass card per topic.
@@ -393,12 +344,12 @@ static void SoftenSecondaryText(NSView* v) {
     [wide addObject:v];
   }
 
-  _error = XNLabel(@"", SmallFont(), NSColor.systemRedColor);
-  _error.lineBreakMode = NSLineBreakByWordWrapping;
-  _error.maximumNumberOfLines = 0;
-  _error.preferredMaxLayoutWidth = kColumnWidth;
-  _error.hidden = YES;
-  [views addObject:_error];
+  _errorLabel = XNLabel(@"", SmallFont(), NSColor.systemRedColor);
+  _errorLabel.lineBreakMode = NSLineBreakByWordWrapping;
+  _errorLabel.maximumNumberOfLines = 0;
+  _errorLabel.preferredMaxLayoutWidth = kColumnWidth;
+  _errorLabel.hidden = YES;
+  [views addObject:_errorLabel];
 
   // Your Data and Settings.
   [views addObject:Heading(@"Your Data and Settings")];
@@ -436,7 +387,7 @@ static void SoftenSecondaryText(NSView* v) {
   [views addObject:dataCard];
   [wide addObject:dataCard];
 
-  NSStackView* column = VStack(views, 8);
+  NSStackView* column = XNVStack(views, 8);
   // The rest of the pane's width, next to the list card.
   [column.widthAnchor constraintEqualToConstant:kColumnWidth].active = YES;
   for (NSView* v in wide) {
@@ -455,7 +406,7 @@ static void SoftenSecondaryText(NSView* v) {
 - (void)reloadProfilesSelecting:(NSString*)wanted {
   id<XNBrowserModelProtocol> model = self.model;
   _profiles = [self modelHasProfiles] ? model.profiles : @[];
-  [_table reloadData];
+  [_profileTable reloadData];
   NSInteger row = -1;
   for (NSUInteger i = 0; i < _profiles.count; ++i) {
     if ([_profiles[i].identifier isEqualToString:wanted]) {
@@ -475,13 +426,13 @@ static void SoftenSecondaryText(NSView* v) {
     row = 0;
   }
   NSString* newID = row >= 0 ? _profiles[(NSUInteger)row].identifier : nil;
-  BOOL changed = !(newID == _selectedID || [newID isEqualToString:_selectedID]);
-  _selectedID = newID;
-  if (row >= 0 && _table) {
-    [_table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:NO];
+  BOOL changed = !(newID == _selectedProfileID || [newID isEqualToString:_selectedProfileID]);
+  _selectedProfileID = newID;
+  if (row >= 0 && _profileTable) {
+    [_profileTable selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:NO];
   }
   [self updateButtons];
-  if (changed || !_settings) {
+  if (changed || !_shownSettings) {
     [self loadSelectedSettings];
   } else {
     [self updateTitle];
@@ -489,13 +440,13 @@ static void SoftenSecondaryText(NSView* v) {
 }
 
 - (void)selectProfileWithID:(NSString*)profileID {
-  if ([profileID isEqualToString:_selectedID]) {
+  if ([profileID isEqualToString:_selectedProfileID]) {
     return;
   }
   for (NSUInteger i = 0; i < _profiles.count; ++i) {
     if ([_profiles[i].identifier isEqualToString:profileID]) {
-      _selectedID = [profileID copy];
-      [_table selectRowIndexes:[NSIndexSet indexSetWithIndex:i] byExtendingSelection:NO];
+      _selectedProfileID = [profileID copy];
+      [_profileTable selectRowIndexes:[NSIndexSet indexSetWithIndex:i] byExtendingSelection:NO];
       [self updateButtons];
       [self loadSelectedSettings];
       return;
@@ -506,10 +457,10 @@ static void SoftenSecondaryText(NSView* v) {
 - (void)updateButtons {
   id<XNBrowserModelProtocol> model = self.model;
   BOOL has = [self modelHasProfiles];
-  _add.enabled = has;
-  _remove.enabled = has && _selectedID && [model canRemoveProfile:_selectedID];
-  _remove.toolTip = _profiles.count <= 1 ? @"The last profile cannot be removed" : @"Remove Profile";
-  _rename.enabled = has && _selectedID;
+  _addButton.enabled = has;
+  _removeButton.enabled = has && _selectedProfileID && [model canRemoveProfile:_selectedProfileID];
+  _removeButton.toolTip = _profiles.count <= 1 ? @"The last profile cannot be removed" : @"Remove Profile";
+  _renameButton.enabled = has && _selectedProfileID;
 }
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView*)tableView {
@@ -535,13 +486,13 @@ static void SoftenSecondaryText(NSView* v) {
 }
 
 - (void)tableViewSelectionDidChange:(NSNotification*)notification {
-  NSInteger row = _table.selectedRow;
+  NSInteger row = _profileTable.selectedRow;
   if (row < 0 || row >= (NSInteger)_profiles.count) {
     return;
   }
   NSString* pid = _profiles[(NSUInteger)row].identifier;
-  if (![pid isEqualToString:_selectedID]) {
-    _selectedID = pid;
+  if (![pid isEqualToString:_selectedProfileID]) {
+    _selectedProfileID = pid;
     [self updateButtons];
     [self loadSelectedSettings];
   }
@@ -552,98 +503,98 @@ static void SoftenSecondaryText(NSView* v) {
 - (void)updateTitle {
   XNProfileInfo* p = [self selectedProfile];
   if (!p) {
-    _title.stringValue = @"";
+    _profileTitleLabel.stringValue = @"";
   } else if (XNIconIsSymbol(p.emoji)) {
     NSMutableAttributedString* t = [XNIconAttributedString(
-        p.emoji, _title.font ?: [NSFont systemFontOfSize:13],
-        _title.textColor ?: NSColor.labelColor) mutableCopy];
+        p.emoji, _profileTitleLabel.font ?: [NSFont systemFontOfSize:13],
+        _profileTitleLabel.textColor ?: NSColor.labelColor) mutableCopy];
     [t appendAttributedString:
            [[NSAttributedString alloc]
                initWithString:[@"  " stringByAppendingString:p.name]
-                   attributes:@{NSFontAttributeName : _title.font ?: [NSFont systemFontOfSize:13],
+                   attributes:@{NSFontAttributeName : _profileTitleLabel.font ?: [NSFont systemFontOfSize:13],
                                 NSForegroundColorAttributeName :
-                                    _title.textColor ?: NSColor.labelColor}]];
-    _title.attributedStringValue = t;
+                                    _profileTitleLabel.textColor ?: NSColor.labelColor}]];
+    _profileTitleLabel.attributedStringValue = t;
   } else {
-    _title.stringValue = [NSString stringWithFormat:@"%@  %@", p.emoji ?: @"👤", p.name];
+    _profileTitleLabel.stringValue = [NSString stringWithFormat:@"%@  %@", p.emoji ?: @"👤", p.name];
   }
 }
 
 - (void)setSettingsEnabled:(BOOL)on {
-  _engines.enabled = on && !_settings.searchEngineManaged && _settings.searchEngines.count > 0;
-  _searchSettings.enabled = on;
-  _suggest.enabled = on;
-  _archive.enabled = on;
-  _downloadChoose.enabled = on;
+  _searchEnginePopup.enabled = on && !_shownSettings.searchEngineManaged && _shownSettings.searchEngines.count > 0;
+  _searchSettingsButton.enabled = on;
+  _suggestSwitch.enabled = on;
+  _archivePopup.enabled = on;
+  _downloadChooseButton.enabled = on;
   for (NSButton* b in _dataRows) {
-    b.enabled = _selectedID != nil;
+    b.enabled = _selectedProfileID != nil;
   }
 }
 
 - (void)showError:(NSString*)error {
-  _error.stringValue = error ?: @"";
-  _error.hidden = error.length == 0;
+  _errorLabel.stringValue = error ?: @"";
+  _errorLabel.hidden = error.length == 0;
 }
 
 - (void)loadSelectedSettings {
   [self updateTitle];
-  NSString* pid = _selectedID;
+  NSString* pid = _selectedProfileID;
   NSInteger generation = ++_loadGeneration;
-  _settings = nil;
+  _shownSettings = nil;
   [self showError:nil];
   if (!pid || ![self modelHasProfiles]) {
     [self setSettingsEnabled:NO];
     return;
   }
-  _loading = YES;
+  _loadingSettings = YES;
   [self setSettingsEnabled:NO];
   __weak XNProfilesPane* weakSelf = self;
   [self.model loadSettingsForProfile:pid
                           completion:^(XNProfileSettings* settings, NSString* error) {
                             XNProfilesPane* me = weakSelf;
-                            if (!me || generation != me->_loadGeneration) {
+                            if (!me || generation != me->_loadGeneration || ![pid isEqualToString:me->_selectedProfileID]) {
                               return;  // Another profile was selected meanwhile.
                             }
-                            me->_loading = NO;
+                            me->_loadingSettings = NO;
                             [me applySettings:settings error:error];
                           }];
 }
 
 - (void)applySettings:(XNProfileSettings*)settings error:(NSString*)error {
   if (!settings) {
-    _settings = nil;
+    _shownSettings = nil;
     [self setSettingsEnabled:NO];
     [self showError:error ?: @"This profile's settings could not be read."];
     return;
   }
-  _settings = settings;
+  _shownSettings = settings;
   [self showError:nil];
-  [_engines removeAllItems];
+  [_searchEnginePopup removeAllItems];
   NSInteger engineIndex = -1;
   for (NSUInteger i = 0; i < settings.searchEngines.count; ++i) {
     XNSearchEngineInfo* e = settings.searchEngines[i];
-    [_engines addItemWithTitle:e.name.length ? e.name : e.identifier];
-    _engines.lastItem.representedObject = e.identifier;
+    [_searchEnginePopup addItemWithTitle:e.name.length ? e.name : e.identifier];
+    _searchEnginePopup.lastItem.representedObject = e.identifier;
     if ([e.identifier isEqualToString:settings.defaultSearchEngineID]) {
       engineIndex = (NSInteger)i;
     }
   }
-  [_engines selectItemAtIndex:engineIndex];
-  _engines.toolTip = settings.searchEngineManaged
+  [_searchEnginePopup selectItemAtIndex:engineIndex];
+  _searchEnginePopup.toolTip = settings.searchEngineManaged
                          ? @"Set by your administrator or an extension"
                          : nil;
-  _suggest.state = settings.searchSuggestEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-  [_archive selectItemAtIndex:ArchiveIndexForInterval(settings.archiveInterval)];
+  _suggestSwitch.state = settings.searchSuggestEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+  [_archivePopup selectItemAtIndex:ArchiveIndexForInterval(settings.archiveInterval)];
   NSString* dir = settings.downloadDirectory ?: @"";
-  _downloadPath.stringValue = dir.length ? [dir stringByAbbreviatingWithTildeInPath] : @"Not set";
-  _downloadPath.toolTip = dir;
+  _downloadPathLabel.stringValue = dir.length ? [dir stringByAbbreviatingWithTildeInPath] : @"Not set";
+  _downloadPathLabel.toolTip = dir;
   [self setSettingsEnabled:YES];
 }
 
 // Writes one setting to the selected profile and shows what it holds now
 // (an error puts the controls back to the last known values).
 - (void)writeSetting:(XNProfileSettingKey)key value:(id)value {
-  NSString* pid = _selectedID;
+  NSString* pid = _selectedProfileID;
   id<XNBrowserModelProtocol> model = self.model;
   if (!pid || !model) {
     return;
@@ -655,13 +606,13 @@ static void SoftenSecondaryText(NSView* v) {
                 forProfile:pid
                 completion:^(XNProfileSettings* settings, NSString* error) {
                   XNProfilesPane* me = weakSelf;
-                  if (!me || generation != me->_loadGeneration) {
+                  if (!me || generation != me->_loadGeneration || ![pid isEqualToString:me->_selectedProfileID]) {
                     return;
                   }
                   if (settings) {
                     [me applySettings:settings error:nil];
                   } else {
-                    XNProfileSettings* last = me->_settings;
+                    XNProfileSettings* last = me->_shownSettings;
                     if (last) {
                       [me applySettings:last error:nil];
                     }
@@ -704,7 +655,7 @@ static void SoftenSecondaryText(NSView* v) {
   panel.allowsMultipleSelection = NO;
   panel.prompt = @"Choose";
   panel.message = @"Choose where this profile saves downloads.";
-  if (NSString* dir = _settings.downloadDirectory) {
+  if (NSString* dir = _shownSettings.downloadDirectory) {
     panel.directoryURL = [NSURL fileURLWithPath:dir isDirectory:YES];
   }
   __weak XNProfilesPane* weakSelf = self;
@@ -733,8 +684,8 @@ static void SoftenSecondaryText(NSView* v) {
 
 - (void)openPage:(NSString*)page {
   id<XNBrowserModelProtocol> model = self.model;
-  if (_selectedID) {
-    [model openSettingsPage:page forProfile:_selectedID];
+  if (_selectedProfileID) {
+    [model openSettingsPage:page forProfile:_selectedProfileID];
   }
 }
 
@@ -745,18 +696,18 @@ static void SoftenSecondaryText(NSView* v) {
   if (!window) {
     return;
   }
-  _alert = alert;
+  _activeAlert = alert;
   __weak XNProfilesPane* weakSelf = self;
   [alert beginSheetModalForWindow:window
                 completionHandler:^(NSModalResponse response) {
                   XNProfilesPane* me = weakSelf;
                   if (me) {
-                    me->_alert = nil;
+                    me->_activeAlert = nil;
                   }
                   then(response);
                   if (me) {
-                    me->_sheetName = nil;
-                    me->_sheetEmoji = nil;
+                    me->_sheetNameField = nil;
+                    me->_sheetEmojiField = nil;
                   }
                 }];
 }
@@ -766,8 +717,8 @@ static void SoftenSecondaryText(NSView* v) {
   alert.messageText = @"Add a Profile";
   alert.informativeText = @"A profile keeps its own history, logins, cookies and extensions. "
                           @"Its Space is created with it.";
-  _sheetName = SheetField(@"", @"Name", 220);
-  _sheetEmoji = SheetField(@"", @"Icon (optional)", 168);
+  _sheetNameField = SheetField(@"", @"Name", 220);
+  _sheetEmojiField = SheetField(@"", @"Icon (optional)", 168);
   // The field holds the value (typed or picked); the button opens the full
   // emoji / SF Symbol picker and writes into it.
   XNEmojiPickerButton* picker =
@@ -776,20 +727,20 @@ static void SoftenSecondaryText(NSView* v) {
   [picker.widthAnchor constraintEqualToConstant:44].active = YES;
   [picker.heightAnchor constraintEqualToConstant:24].active = YES;
   picker.emoji = @"🙂";
-  NSTextField* pickedField = _sheetEmoji;
+  NSTextField* pickedField = _sheetEmojiField;
   picker.onChange = ^(NSString* icon) {
     pickedField.stringValue = icon;
   };
-  NSStackView* fields = VStack(@[ _sheetName, HRow(@[ _sheetEmoji, picker ], 8) ], 8);
+  NSStackView* fields = XNVStack(@[ _sheetNameField, XNHStack(@[ _sheetEmojiField, picker ], 8) ], 8);
   fields.alignment = NSLayoutAttributeLeading;
   fields.translatesAutoresizingMaskIntoConstraints = YES;
   fields.frame = NSMakeRect(0, 0, 240, 56);
   alert.accessoryView = fields;
   [alert addButtonWithTitle:@"Add Profile"];
   [alert addButtonWithTitle:@"Cancel"];
-  alert.window.initialFirstResponder = _sheetName;
-  NSTextField* name = _sheetName;
-  NSTextField* emoji = _sheetEmoji;
+  alert.window.initialFirstResponder = _sheetNameField;
+  NSTextField* name = _sheetNameField;
+  NSTextField* emoji = _sheetEmojiField;
   __weak XNProfilesPane* weakSelf = self;
   [self beginAlert:alert
               then:^(NSModalResponse response) {
@@ -837,7 +788,7 @@ static void SoftenSecondaryText(NSView* v) {
 
 - (void)removeSelectedProfile {
   id<XNBrowserModelProtocol> model = self.model;
-  NSString* pid = _selectedID;
+  NSString* pid = _selectedProfileID;
   if (!pid || ![model canRemoveProfile:pid]) {
     return;  // Never the last profile.
   }
@@ -868,7 +819,7 @@ static void SoftenSecondaryText(NSView* v) {
     }
     self.model = next;
   }
-  _selectedID = nil;
+  _selectedProfileID = nil;
   [self reloadProfilesSelecting:neighbour];
 }
 
@@ -880,12 +831,12 @@ static void SoftenSecondaryText(NSView* v) {
   NSAlert* alert = [[NSAlert alloc] init];
   alert.messageText = [NSString stringWithFormat:@"Rename “%@”", p.name];
   alert.informativeText = @"Only the name changes. The profile's data and Spaces stay as they are.";
-  _sheetName = SheetField(p.name, @"Name", 240);
-  alert.accessoryView = _sheetName;
+  _sheetNameField = SheetField(p.name, @"Name", 240);
+  alert.accessoryView = _sheetNameField;
   [alert addButtonWithTitle:@"Rename"];
   [alert addButtonWithTitle:@"Cancel"];
-  alert.window.initialFirstResponder = _sheetName;
-  NSTextField* name = _sheetName;
+  alert.window.initialFirstResponder = _sheetNameField;
+  NSTextField* name = _sheetNameField;
   NSString* pid = p.identifier;
   __weak XNProfilesPane* weakSelf = self;
   [self beginAlert:alert
@@ -901,11 +852,11 @@ static void SoftenSecondaryText(NSView* v) {
   id<XNBrowserModelProtocol> model = self.model;
   NSString* trimmed =
       [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-  if (!_selectedID || !trimmed.length) {
+  if (!_selectedProfileID || !trimmed.length) {
     return;
   }
-  [model renameProfile:_selectedID to:trimmed];
-  [self reloadProfilesSelecting:_selectedID];
+  [model renameProfile:_selectedProfileID to:trimmed];
+  [self reloadProfilesSelecting:_selectedProfileID];
 }
 
 @end

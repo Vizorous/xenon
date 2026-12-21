@@ -38,16 +38,12 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
   XNIconButton* _copy;
   XNIconButton* _back;
   XNIconButton* _forward;
-  NSTextField* _hostLabel;
   NSTextField* _titleLabel;
   NSProgressIndicator* _spinner;
   XNGlassView* _closeGlass;  // Round frosted backs of the side buttons.
   XNGlassView* _expandGlass;
   NSView* _contentClip;  // Standalone: hosts |contentView| in the hole.
   NSRect _lastPageWindowRect;
-  NSUInteger _swallowed;
-  BOOL _animating;
-  NSPoint _origin;
 }
 
 + (CGFloat)widthFraction {
@@ -75,7 +71,7 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
     _title = @"";
     _url = @"";
     _lastPageWindowRect = NSZeroRect;
-    _origin = NSMakePoint(NAN, NAN);
+    _originPoint = NSMakePoint(NAN, NAN);
     _cardInsets = NSEdgeInsetsMake(kEdgeGap, 0, kEdgeGap, 0);
 
     // Soft shadow around the card, masked to outside it so it never darkens
@@ -243,15 +239,6 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
 }
 - (NSButton*)forwardButton {
   return _forward;
-}
-- (NSTextField*)hostLabel {
-  return _hostLabel;
-}
-- (NSUInteger)swallowedEventCount {
-  return _swallowed;
-}
-- (BOOL)animating {
-  return _animating;
 }
 
 - (void)layout {
@@ -478,13 +465,13 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
 }
 
 - (void)mouseDown:(NSEvent*)event {
-  ++_swallowed;
+  ++_swallowedEventCount;
 }
 - (void)rightMouseDown:(NSEvent*)event {
-  ++_swallowed;
+  ++_swallowedEventCount;
 }
 - (void)otherMouseDown:(NSEvent*)event {
-  ++_swallowed;
+  ++_swallowedEventCount;
 }
 - (void)mouseUp:(NSEvent*)event {
 }
@@ -495,7 +482,7 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
 - (void)mouseDragged:(NSEvent*)event {
 }
 - (void)scrollWheel:(NSEvent*)event {
-  ++_swallowed;
+  ++_swallowedEventCount;
 }
 - (void)cursorUpdate:(NSEvent*)event {
   [NSCursor.arrowCursor set];
@@ -505,10 +492,6 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
 }
 
 #pragma mark Animation
-
-- (NSPoint)originPoint {
-  return _origin;
-}
 
 // Every view of the card (strip, page, shadow, side buttons): they scale
 // together about the card.
@@ -522,12 +505,12 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
 }
 
 // |v|'s layer transform that puts the card shrunk to kOriginScale with its
-// centre on |_origin| (or the card centre). Layer-backed views anchor at
+// centre on |_originPoint| (or the card centre). Layer-backed views anchor at
 // their origin, so it is built in each view's own coordinates.
 - (CATransform3D)originTransformFor:(NSView*)v {
   const NSRect card = self.cardRect;
   const NSPoint centre = NSMakePoint(NSMidX(card), NSMidY(card));
-  const NSPoint to = std::isnan(_origin.x) ? centre : _origin;
+  const NSPoint to = std::isnan(_originPoint.x) ? centre : _originPoint;
   const NSPoint c = [v convertPoint:centre fromView:self];
   const NSPoint p = [v convertPoint:to fromView:self];
   CATransform3D t = CATransform3DMakeTranslation(-c.x, -c.y, 0);
@@ -547,7 +530,7 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
   [self layoutSubtreeIfNeeded];
   [self resetAnimations];
   _animating = YES;
-  _origin = point;
+  _originPoint = point;
   [CATransaction begin];
   [CATransaction setCompletionBlock:^{
     self->_animating = NO;

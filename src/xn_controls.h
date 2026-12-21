@@ -66,6 +66,9 @@ NSProgressIndicator* XNCreateProgressBar(double fraction);  // 0...1
 NSProgressIndicator* XNCreateThrobber(void);
 NSBox* XNCreateSeparator(void);
 
+NSStackView* XNHStack(NSArray<NSView*>* views, CGFloat spacing);
+NSStackView* XNVStack(NSArray<NSView*>* views, CGFloat spacing);
+
 @class XNTextFieldView;
 
 @protocol XNTextFieldViewDelegate <NSObject>

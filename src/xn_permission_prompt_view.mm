@@ -144,15 +144,7 @@ NSStackView* Stack(NSArray<NSView*>* views,
 }  // namespace
 
 @implementation XNPermissionPromptView {
-  XNPermissionPrompt* _prompt;
-  NSTextField* _title;
   NSMutableArray<NSTextField*>* _lineLabels;
-  NSButton* _allow;
-  NSButton* _once;
-  NSButton* _block;
-  NSButton* _close;
-  NSArray<NSButton*>* _choiceButtons;
-  NSProgressIndicator* _spinner;
 }
 
 - (instancetype)initWithPrompt:(XNPermissionPrompt*)prompt {
@@ -279,14 +271,14 @@ NSStackView* Stack(NSArray<NSView*>* views,
 
   if ((self = [super initWithArrangedViews:views width:kPromptWidth])) {
     _prompt = prompt;
-    _title = title;
+    _titleLabel = title;
     _lineLabels = labels;
-    _allow = allow;
-    _once = once;
-    _block = block;
-    _close = close;
+    _allowButton = allow;
+    _allowOnceButton = once;
+    _blockButton = block;
+    _closeButton = close;
     _choiceButtons = choiceButtons;
-    _spinner = spinner;
+    _progressIndicator = spinner;
     self.stack.edgeInsets =
         NSEdgeInsetsMake(kPromptInset, kPromptInset, kPromptInset, kPromptInset);
     self.stack.spacing = 18;
@@ -329,30 +321,6 @@ NSStackView* Stack(NSArray<NSView*>* views,
   return self;
 }
 
-- (XNPermissionPrompt*)prompt {
-  return _prompt;
-}
-- (NSButton*)allowButton {
-  return _allow;
-}
-- (NSButton*)allowOnceButton {
-  return _once;
-}
-- (NSButton*)blockButton {
-  return _block;
-}
-- (NSArray<NSButton*>*)choiceButtons {
-  return _choiceButtons;
-}
-- (NSProgressIndicator*)progressIndicator {
-  return _spinner;
-}
-- (NSButton*)closeButton {
-  return _close;
-}
-- (NSTextField*)titleLabel {
-  return _title;
-}
 - (NSArray<NSTextField*>*)lineLabels {
   return _lineLabels;
 }

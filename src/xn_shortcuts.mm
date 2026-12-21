@@ -292,10 +292,7 @@ NSSet<NSString*>* WebsiteCombos() {
 
 #pragma mark - XNKeyCombo
 
-@implementation XNKeyCombo {
-  NSEventModifierFlags _modifiers;
-  NSString* _key;
-}
+@implementation XNKeyCombo
 
 + (instancetype)comboWithModifiers:(NSEventModifierFlags)modifiers key:(NSString*)key {
   NSEventModifierFlags m = modifiers & kModMask;
@@ -357,14 +354,6 @@ NSSet<NSString*>* WebsiteCombos() {
     mods |= kShift;
   }
   return [self comboWithModifiers:mods key:key];
-}
-
-- (NSEventModifierFlags)modifiers {
-  return _modifiers;
-}
-
-- (NSString*)key {
-  return _key;
 }
 
 - (id)copyWithZone:(NSZone*)zone {
@@ -471,6 +460,7 @@ NSString* XNShortcutCategoryTitle(XNShortcutCategory category) {
 @property(nonatomic, readwrite) NSInteger tag;
 @property(nonatomic, readwrite) BOOL editable;
 @property(nonatomic, readwrite) NSInteger spaceNumber;
+@property(nonatomic) NSInteger browserCommand;  // Zero for responder-only actions.
 @end
 
 @implementation XNShortcutCommand
@@ -482,21 +472,21 @@ NSString* XNShortcutCategoryTitle(XNShortcutCategory category) {
 namespace {
 
 XNShortcutCommand* Cmd(NSString* identifier, NSString* name, XNShortcutCategory category,
-                       NSString* combo, SEL action, NSInteger tag = 0) {
+                       NSString* combo, SEL action, NSInteger browserCommand = 0) {
   XNShortcutCommand* c = [[XNShortcutCommand alloc] init];
   c.identifier = identifier;
   c.name = name;
   c.category = category;
   c.defaultCombo = combo ? [XNKeyCombo comboFromString:combo] : nil;
   c.action = action;
-  c.tag = tag;
+  c.browserCommand = browserCommand;
   c.editable = YES;
   return c;
 }
 
-XNShortcutCommand* ReadOnly(NSString* name, NSString* combo) {
+XNShortcutCommand* ReadOnly(NSString* name, NSString* combo, NSInteger browserCommand = 0) {
   XNShortcutCommand* c = Cmd([@"chromium." stringByAppendingString:name], name,
-                             XNShortcutCategoryWindow, combo, nullptr);
+                             XNShortcutCategoryWindow, combo, nullptr, browserCommand);
   c.editable = NO;
   return c;
 }
@@ -512,7 +502,7 @@ XNShortcutCommand* ReadOnly(NSString* name, NSString* combo) {
             sidebar = XNShortcutCategorySidebar, nav = XNShortcutCategoryNavigation,
             page = XNShortcutCategoryPage, window = XNShortcutCategoryWindow,
             pf = XNShortcutCategoryPathfinder;
-    [a addObject:Cmd(@"tab.new", @"New Tab", tabs, @"⌘T", @selector(newTab:))];
+    [a addObject:Cmd(@"tab.new", @"New Tab", tabs, @"⌘T", @selector(newTab:), XNBrowserCommandNewTab)];
     [a addObject:Cmd(@"tab.search", @"Search Tabs", tabs, @"⇧⌘A", @selector(searchTabs:))];
     // ⌃⇥ is the recent-tab switcher (Arc); sidebar order keeps Chromium's
     // ⌥⌘→ / ⇧⌘] and can get a key here.
@@ -532,7 +522,8 @@ XNShortcutCommand* ReadOnly(NSString* name, NSString* combo) {
       XNShortcutCommand* go = Cmd([NSString stringWithFormat:@"space.go.%ld", (long)n],
                                   [NSString stringWithFormat:@"Go to Space %ld", (long)n], spaces,
                                   [NSString stringWithFormat:@"⌃%ld", (long)n],
-                                  @selector(selectSpaceByNumber:), n);
+                                  @selector(selectSpaceByNumber:));
+      go.tag = n;
       go.spaceNumber = n;
       [a addObject:go];
     }
@@ -550,8 +541,8 @@ XNShortcutCommand* ReadOnly(NSString* name, NSString* combo) {
     [a addObject:Cmd(@"page.bookmark", @"Bookmark This Tab", page, @"⌘D", @selector(bookmarkPage:))];
     [a addObject:Cmd(@"page.savePassword", @"Save Password", page, nil,
                      @selector(showSavePasswordBubble:))];
-    [a addObject:Cmd(@"window.new", @"New Window", window, @"⌘N", @selector(newWindow:))];
-    [a addObject:Cmd(@"window.settings", @"Settings", window, @"⌘,", @selector(showSettings:))];
+    [a addObject:Cmd(@"window.new", @"New Window", window, @"⌘N", @selector(newWindow:), XNBrowserCommandNewWindow)];
+    [a addObject:Cmd(@"window.settings", @"Settings", window, @"⌘,", @selector(showSettings:), XNBrowserCommandSettings)];
     [a addObject:Cmd(@"pathfinder.switch", @"Switch to Suggested Profile", pf, nil,
                      @selector(pathfinderSwitchProfile:))];
     [a addObject:Cmd(@"pathfinder.dismiss", @"Dismiss Link Suggestion", pf, nil,
@@ -577,19 +568,19 @@ XNShortcutCommand* ReadOnly(NSString* name, NSString* combo) {
     [a addObject:ReadOnly(@"Previous Tab (alternative)", @"⌥⌘←")];
     [a addObject:ReadOnly(@"Next Tab (brackets)", @"⇧⌘]")];
     [a addObject:ReadOnly(@"Previous Tab (brackets)", @"⇧⌘[")];
-    [a addObject:ReadOnly(@"New Private Window", @"⇧⌘N")];
+    [a addObject:ReadOnly(@"New Private Window", @"⇧⌘N", XNBrowserCommandNewIncognitoWindow)];
     [a addObject:ReadOnly(@"New Split Tab", @"⌥⌘N")];
     [a addObject:ReadOnly(@"Open File", @"⌘O")];
-    [a addObject:ReadOnly(@"Print", @"⌘P")];
-    [a addObject:ReadOnly(@"Save Page As", @"⌘S")];
-    [a addObject:ReadOnly(@"Find", @"⌘F")];
+    [a addObject:ReadOnly(@"Print", @"⌘P", XNBrowserCommandPrint)];
+    [a addObject:ReadOnly(@"Save Page As", @"⌘S", XNBrowserCommandSavePage)];
+    [a addObject:ReadOnly(@"Find", @"⌘F", XNBrowserCommandFind)];
     [a addObject:ReadOnly(@"Find Next", @"⌘G")];
     [a addObject:ReadOnly(@"Find Previous", @"⇧⌘G")];
     [a addObject:ReadOnly(@"Search the Web", @"⌥⌘F")];
     [a addObject:ReadOnly(@"Copy URL", @"⇧⌘C")];
-    [a addObject:ReadOnly(@"History", @"⌘Y")];
-    [a addObject:ReadOnly(@"Downloads", @"⇧⌘J")];
-    [a addObject:ReadOnly(@"Bookmark Manager", @"⌥⌘B")];
+    [a addObject:ReadOnly(@"History", @"⌘Y", XNBrowserCommandShowHistory)];
+    [a addObject:ReadOnly(@"Downloads", @"⇧⌘J", XNBrowserCommandShowDownloads)];
+    [a addObject:ReadOnly(@"Bookmark Manager", @"⌥⌘B", XNBrowserCommandShowBookmarks)];
     [a addObject:ReadOnly(@"Bookmark All Tabs", @"⇧⌘D")];
     [a addObject:ReadOnly(@"Home", @"⇧⌘H")];
     [a addObject:ReadOnly(@"Stop Loading", @"⌘.")];
@@ -599,15 +590,26 @@ XNShortcutCommand* ReadOnly(NSString* name, NSString* combo) {
     [a addObject:ReadOnly(@"Zoom Out", @"⌘-")];
     [a addObject:ReadOnly(@"Actual Size", @"⌘0")];
     [a addObject:ReadOnly(@"Enter Full Screen", @"⌃⌘F")];
-    [a addObject:ReadOnly(@"Developer Tools", @"⌥⌘I")];
+    [a addObject:ReadOnly(@"Developer Tools", @"⌥⌘I", XNBrowserCommandDeveloperTools)];
     [a addObject:ReadOnly(@"JavaScript Console", @"⌥⌘J")];
     [a addObject:ReadOnly(@"Inspect Elements", @"⌥⌘C")];
     [a addObject:ReadOnly(@"View Source", @"⌥⌘U")];
-    [a addObject:ReadOnly(@"Clear Browsing Data", @"⇧⌘⌫")];
+    [a addObject:ReadOnly(@"Clear Browsing Data", @"⇧⌘⌫", XNBrowserCommandClearBrowsingData)];
     [a addObject:ReadOnly(@"Help", @"⇧⌘/")];
     return [a copy];
   }();
   return commands;
+}
+
++ (XNShortcutCommand*)commandForBrowserCommand:(XNBrowserCommand)command {
+  static NSDictionary* commands = ^{
+    NSMutableDictionary* map = [NSMutableDictionary dictionary];
+    for (XNShortcutCommand* c in [self.commands arrayByAddingObjectsFromArray:self.readOnlyCommands]) {
+      if (c.browserCommand) map[@(c.browserCommand)] = c;
+    }
+    return [map copy];
+  }();
+  return commands[@(command)];
 }
 
 + (XNShortcutCommand*)commandWithIdentifier:(NSString*)identifier {
@@ -1235,7 +1237,7 @@ void XNShortcutApplyToMenu(NSMenu* menu) {
     gCachedCount = cache.count;
     return;
   }
-  Walk(menu, store, [NSMapTable weakToStrongObjectsMapTable]);
+  Walk(menu, store, nil);
 }
 
 void XNShortcutApplyToMainMenu(void) {

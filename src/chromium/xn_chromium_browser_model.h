@@ -50,7 +50,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command);
 // Copies a stored Space's look (registry or private state) onto |space|.
 void XNApplyStoredSpaceLook(XNStoredSpace* stored, XNSpace* space);
 
-@interface XNChromiumBrowserModel : NSObject <XNBrowserModelProtocol, XNSpaceList>
+@interface XNChromiumBrowserModel : XNTabEngine <XNBrowserModelProtocol, XNSpaceList>
 // |browserView| hosts the anchor view of Chromium bubbles (page info,
 // extension popups).
 - (instancetype)initWithBrowser:(BrowserWindowInterface*)browser
@@ -61,13 +61,9 @@ void XNApplyStoredSpaceLook(XNStoredSpace* stored, XNSpace* space);
 
 // The engine's live state: what its events report to |store|. Commands and
 // the window host read it; views read the store.
-@property(nonatomic, readonly) XNSpace* space;
 @property(nonatomic, readonly) NSArray<XNTab*>* favorites;
-@property(nonatomic, readonly, nullable) XNTab* activeTab;
 @property(nonatomic, readonly, nullable) XNTab* selectedFavorite;
 @property(nonatomic, readonly) NSArray<XNTab*>* archivedTabs;
-@property(nonatomic, readonly) NSArray<XNExtensionAction*>* extensionActions;
-@property(nonatomic, readonly) NSArray<XNDownloadItem*>* downloads;
 
 // Command bar autocomplete (xn_chromium_autocomplete.h).
 @property(nonatomic, readonly, nullable) content::WebContents* activeContents;
@@ -80,9 +76,6 @@ void XNApplyStoredSpaceLook(XNStoredSpace* stored, XNSpace* space);
                      newTab:(BOOL)newTab;
 // Brings this browser window forward (switch to a tab of another window).
 - (void)activateWindow;
-// Archives |tab| (loaded or not) now, as the inactivity timer would
-// (self-test).
-- (void)archiveTab:(XNTab*)tab;
 // Self-test: while set, -executeBrowserCommand: records the Chromium command
 // ids instead of running them.
 - (void)setLogsBrowserCommandsOnly:(BOOL)logOnly;
@@ -96,6 +89,8 @@ void XNApplyStoredSpaceLook(XNStoredSpace* stored, XNSpace* space);
 - (nullable NSString*)testIncrementalMatchesFullRebuild;
 @property(nonatomic, readonly) NSUInteger fullRebuildCount;
 @property(nonatomic, readonly) NSUInteger incrementalUpdateCount;
+// Coalesced page updates that skipped structure and strip synchronization.
+@property(nonatomic, readonly) NSUInteger pageUpdateCount;
 @property(nonatomic, readonly) NSUInteger tabsRefreshedCount;
 // Stops observing the tab strip; every command becomes a no-op. Called when
 // the browser window goes away.

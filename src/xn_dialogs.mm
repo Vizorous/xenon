@@ -344,9 +344,7 @@ void ApplyEditorTint(NSTextView* editor, NSColor* tint) {
 }
 @end
 
-@implementation XNGlassTextField {
-  BOOL _focused;
-}
+@implementation XNGlassTextField
 @synthesize tintColor = _tintColor;
 
 - (void)setTintColor:(NSColor*)tint {
@@ -373,10 +371,6 @@ void ApplyEditorTint(NSTextView* editor, NSColor* tint) {
     ApplyFieldChrome(self, NO);
   }
   return self;
-}
-
-- (BOOL)focused {
-  return _focused;
 }
 
 // An action sent to a target that does not implement it (Return in a field
@@ -418,7 +412,6 @@ void ApplyEditorTint(NSTextView* editor, NSColor* tint) {
 
 @implementation XNEmojiPickerButton {
   NSString* _emoji;
-  NSPopover* _popover;
   XNIconPickerView* _pickerView;
 }
 @synthesize tintColor = _tintColor;
@@ -441,7 +434,7 @@ void ApplyEditorTint(NSTextView* editor, NSColor* tint) {
 
 - (void)setTintColor:(NSColor*)tint {
   _tintColor = tint;
-  ApplyFieldChrome(self, _popover.shown, tint);
+  ApplyFieldChrome(self, _pickerPopover.shown, tint);
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -492,12 +485,8 @@ void ApplyEditorTint(NSTextView* editor, NSColor* tint) {
 
 - (void)viewDidChangeEffectiveAppearance {
   [super viewDidChangeEffectiveAppearance];
-  ApplyFieldChrome(self, _popover.shown, _tintColor);
+  ApplyFieldChrome(self, _pickerPopover.shown, _tintColor);
   [self updateTitle];
-}
-
-- (NSPopover*)pickerPopover {
-  return _popover;
 }
 
 - (XNIconPickerView*)pickerView {
@@ -512,8 +501,8 @@ void ApplyEditorTint(NSTextView* editor, NSColor* tint) {
 }
 
 - (void)showPicker {
-  if (_popover.shown) {
-    [_popover close];
+  if (_pickerPopover.shown) {
+    [_pickerPopover close];
     return;
   }
   if (!self.window) {
@@ -525,21 +514,21 @@ void ApplyEditorTint(NSTextView* editor, NSColor* tint) {
   picker.query = @"";
   NSViewController* vc = [[NSViewController alloc] init];
   vc.view = picker;
-  _popover = [[NSPopover alloc] init];
-  _popover.behavior = NSPopoverBehaviorTransient;
-  _popover.contentViewController = vc;
-  _popover.contentSize = picker.frame.size;
-  _popover.appearance = self.effectiveAppearance;
-  [_popover showRelativeToRect:self.bounds
+  _pickerPopover = [[NSPopover alloc] init];
+  _pickerPopover.behavior = NSPopoverBehaviorTransient;
+  _pickerPopover.contentViewController = vc;
+  _pickerPopover.contentSize = picker.frame.size;
+  _pickerPopover.appearance = self.effectiveAppearance;
+  [_pickerPopover showRelativeToRect:self.bounds
                         ofView:self
                  preferredEdge:NSRectEdgeMaxY];
-  XNApplyCommandBarMaterialToPopover(_popover);
+  XNApplyCommandBarMaterialToPopover(_pickerPopover);
   ApplyFieldChrome(self, YES, _tintColor);
 }
 
 - (void)selectEmoji:(NSString*)emoji {
   self.emoji = emoji;
-  [_popover close];
+  [_pickerPopover close];
   ApplyFieldChrome(self, NO, _tintColor);
   if (_onChange) {
     _onChange(_emoji);
@@ -616,59 +605,8 @@ struct OKLCH {
   double L, C, h;  // L 0...1, C >= 0, h radians.
 };
 
-inline double SRGBDecode(double v) {
-  return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
-}
-
-inline double SRGBEncode(double v) {
-  v = std::min(1.0, std::max(0.0, v));
-  return v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055;
-}
-
-// Linear sRGB (may be out of gamut) for an OKLab colour.
-void LinearSRGBFromOKLab(double L, double a, double b, double rgb[3]) {
-  double l_ = L + 0.3963377774 * a + 0.2158037573 * b;
-  double m_ = L - 0.1055613458 * a - 0.0638541728 * b;
-  double s_ = L - 0.0894841775 * a - 1.2914855480 * b;
-  double l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
-  rgb[0] = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
-  rgb[1] = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
-  rgb[2] = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
-}
-
-OKLCH OKLCHFromSRGB(double r, double g, double b) {
-  double lr = SRGBDecode(r), lg = SRGBDecode(g), lb = SRGBDecode(b);
-  double l = cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
-  double m = cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
-  double s = cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
-  double L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
-  double A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
-  double B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
-  return {L, hypot(A, B), atan2(B, A)};
-}
-
-bool InGamut(double L, double C, double h) {
-  double rgb[3];
-  LinearSRGBFromOKLab(L, C * cos(h), C * sin(h), rgb);
-  const double eps = 1e-5;
-  return rgb[0] >= -eps && rgb[0] <= 1 + eps && rgb[1] >= -eps && rgb[1] <= 1 + eps &&
-         rgb[2] >= -eps && rgb[2] <= 1 + eps;
-}
-
-// Largest chroma (<= kDiscMaxChroma) in the sRGB gamut at |L|, |h|.
 double MaxChromaInGamut(double L, double h) {
-  if (L <= 0 || L >= 1) {
-    return 0;
-  }
-  if (InGamut(L, kDiscMaxChroma, h)) {
-    return kDiscMaxChroma;
-  }
-  double lo = 0, hi = kDiscMaxChroma;
-  for (int i = 0; i < 20; ++i) {
-    double mid = (lo + hi) / 2;
-    (InGamut(L, mid, h) ? lo : hi) = mid;
-  }
-  return lo;
+  return XNGamutLimit(L, cos(h), sin(h), kDiscMaxChroma);
 }
 
 // Encoded sRGB (0...1) of an OKLCH colour with chroma clamped to the gamut.
@@ -678,11 +616,7 @@ void SRGBFromOKLCH(double L, double C, double h, double out[3], double maxC = -1
     maxC = MaxChromaInGamut(L, h);
   }
   C = std::min(C, maxC);
-  double rgb[3];
-  LinearSRGBFromOKLab(L, C * cos(h), C * sin(h), rgb);
-  for (int i = 0; i < 3; ++i) {
-    out[i] = SRGBEncode(rgb[i]);
-  }
+  XNOKLabToSRGB(L, C * cos(h), C * sin(h), out);
 }
 
 NSColor* ColorFromOKLCH(double L, double C, double h) {
@@ -695,7 +629,9 @@ OKLCH OKLCHFromColor(NSColor* color) {
   NSColor* c = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
   CGFloat r = 1, g = 1, b = 1, a = 1;
   [c getRed:&r green:&g blue:&b alpha:&a];
-  return OKLCHFromSRGB(r, g, b);
+  double lab[3];
+  XNSRGBToOKLab(r, g, b, lab);
+  return {lab[0], hypot(lab[1], lab[2]), atan2(lab[2], lab[1])};
 }
 
 }  // namespace
@@ -2308,9 +2244,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
 
 // One row of swatches, a page at a time, with chevron buttons at the sides.
 @implementation XNSwatchCarousel {
-  XNSwatchGridView* _grid;
   NSView* _clip;
-  NSInteger _perPage;
   NSInteger _page;
   XNIconButton* _prev;
   XNIconButton* _next;
@@ -2325,7 +2259,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   CGFloat h = [XNSwatchGridView rowHeight];
   if ((self = [super initWithFrame:NSMakeRect(0, 0, width, h)])) {
     _grid = grid;
-    _perPage = perPage;
+    _itemsPerPage = perPage;
     _prev = [XNIconButton buttonWithSymbol:@"chevron.left"
                                  pointSize:11
                                      alpha:0.75
@@ -2360,9 +2294,6 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   return self;
 }
 
-- (XNSwatchGridView*)grid {
-  return _grid;
-}
 - (NSButton*)previousButton {
   return _prev;
 }
@@ -2373,19 +2304,16 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   return _page;
 }
 - (NSInteger)pageCount {
-  return MAX(1, (_grid.itemCount + _perPage - 1) / _perPage);
-}
-- (NSInteger)itemsPerPage {
-  return _perPage;
+  return MAX(1, (_grid.itemCount + _itemsPerPage - 1) / _itemsPerPage);
 }
 - (CGFloat)pageWidth {
-  return _perPage * [_grid stride];
+  return _itemsPerPage * [_grid stride];
 }
 
 - (void)setPage:(NSInteger)page animated:(BOOL)animated {
   page = MAX(0, MIN(page, self.pageCount - 1));
   _page = page;
-  NSPoint origin = NSMakePoint(-page * _perPage * [_grid stride], 0);
+  NSPoint origin = NSMakePoint(-page * _itemsPerPage * [_grid stride], 0);
   if (animated && !ReduceMotion() && self.window) {
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
       ctx.duration = kSchemeGlide;
@@ -2407,7 +2335,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
 // The page holding the selected swatch (when there is one).
 - (void)showSelectedPage {
   if (_grid.selectedIndex >= 0) {
-    [self setPage:_grid.selectedIndex / _perPage animated:YES];
+    [self setPage:_grid.selectedIndex / _itemsPerPage animated:YES];
   }
 }
 
@@ -2446,19 +2374,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
 @end
 
 @implementation XNCustomizeSpacePanel {
-  NSTextField* _nameField;
-  XNEmojiPickerButton* _emojiButton;
-  XNColorDiscView* _disc;
   NSMutableArray<NSButton*>* _pointButtons;
-  XNSchemeSelector* _schemeControl;
-  XNSwatchGridView* _presetGrid;
-  XNSwatchCarousel* _presetCarousel;
-  NSArray<NSButton*>* _patternButtons;
-  uint32_t _seed;
-  NSSlider* _slider;
-  NSSlider* _glassSlider;
-  NSSlider* _blurSlider;
-  NSString* _patternID;
   BOOL _colorTouched;
 }
 
@@ -2593,12 +2509,12 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
       XNSecondaryTextColor());
   intensityLabel.frame = NSMakeRect(kPanelPad, y + 2, 64, 16);
   [self addSubview:intensityLabel];
-  _slider = XNCreateSlider(space.patternOpacity);
-  _slider.frame = NSMakeRect(kPanelPad + 70, y, contentWidth - 70, 20);
-  _slider.target = self;
-  _slider.action = @selector(intensityChanged:);
-  _slider.accessibilityLabel = @"Pattern intensity";
-  [self addSubview:_slider];
+  _intensitySlider = XNCreateSlider(space.patternOpacity);
+  _intensitySlider.frame = NSMakeRect(kPanelPad + 70, y, contentWidth - 70, 20);
+  _intensitySlider.target = self;
+  _intensitySlider.action = @selector(intensityChanged:);
+  _intensitySlider.accessibilityLabel = @"Pattern intensity";
+  [self addSubview:_intensitySlider];
   y += 20 + 10;
 
   NSTextField* glassLabel = XNLabel(
@@ -2638,23 +2554,11 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   return YES;
 }
 
-- (NSTextField*)nameField { return _nameField; }
-- (XNEmojiPickerButton*)emojiButton { return _emojiButton; }
-- (XNColorDiscView*)disc { return _disc; }
 - (NSArray<NSButton*>*)pointButtons { return _pointButtons; }
-- (XNSchemeSelector*)schemeControl { return _schemeControl; }
-- (XNSwatchGridView*)presetGrid { return _presetGrid; }
-- (XNSwatchCarousel*)presetCarousel { return _presetCarousel; }
-- (NSArray<NSButton*>*)patternButtons { return _patternButtons; }
 - (NSColor*)spaceTint { return _colorTouched ? _disc.points.firstObject : nil; }
-- (NSSlider*)intensitySlider { return _slider; }
-- (NSSlider*)glassSlider { return _glassSlider; }
 - (CGFloat)glassLevel { return _glassSlider.doubleValue; }
-- (NSSlider*)blurSlider { return _blurSlider; }
 - (CGFloat)panelBlur { return _blurSlider.doubleValue; }
-- (NSString*)patternID { return _patternID; }
-- (uint32_t)seed { return _seed; }
-- (CGFloat)patternOpacity { return _slider.doubleValue; }
+- (CGFloat)patternOpacity { return _intensitySlider.doubleValue; }
 
 - (NSArray<NSColor*>*)points {
   return _colorTouched ? _disc.points : @[];
@@ -2671,7 +2575,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   ((XNGlassTextField*)_nameField).tintColor = tint;
   _schemeControl.tintColor = tint;
   _emojiButton.tintColor = tint;
-  for (NSSlider* sl in @[ _slider, _glassSlider, _blurSlider ]) {
+  for (NSSlider* sl in @[ _intensitySlider, _glassSlider, _blurSlider ]) {
     XNSetSliderTint(sl, tint);
   }
 }
@@ -2714,7 +2618,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
         (on ? XNTheme.accent : NSColor.separatorColor).CGColor;
     b.accessibilityValue = on ? @"selected" : @"";
   }
-  _slider.enabled = ![_patternID isEqualToString:@"none"];
+  _intensitySlider.enabled = ![_patternID isEqualToString:@"none"];
 }
 
 // Index of the preset whose colours equal the current ones, else -1.
@@ -2746,7 +2650,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
 
 - (void)notify {
   if (_onBackgroundChanged) {
-    _onBackgroundChanged(self.points, _patternID, _slider.doubleValue, _seed);
+    _onBackgroundChanged(self.points, _patternID, _intensitySlider.doubleValue, _seed);
   }
 }
 
@@ -2768,20 +2672,11 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
 }
 
 - (void)selectPatternAtIndex:(NSInteger)index {
-  NSArray<NSString*>* ids = [XNSpacePattern allPatternIDs];
-  if (index < 0 || index >= (NSInteger)ids.count) {
-    return;
-  }
-  // A Space still on its old tiled look (seed 0) gets a seed with a new
-  // style: from here on it is generated.
-  if (_seed == 0 && ![ids[index] isEqualToString:_patternID] &&
-      ![ids[index] isEqualToString:@"none"]) {
-    _seed = [XNSpaceGenerator newSeed];
-  }
-  _patternID = ids[index];
-  if (![_patternID isEqualToString:@"none"] && _slider.doubleValue < 0.05) {
-    _slider.doubleValue = XNSliderDefaultValue;
-  }
+  CGFloat opacity = _intensitySlider.doubleValue;
+  NSString* pattern = XNSelectPattern(index, _patternID, &_seed, &opacity);
+  if (!pattern) return;
+  _patternID = pattern;
+  _intensitySlider.doubleValue = opacity;
   [self refreshControls];
   [self notify];
 }

@@ -12,9 +12,6 @@
 namespace {
 
 NSString* const kArchiveIntervalDefaultsKey = @"XNArchiveInterval";
-constexpr NSTimeInterval kArchiveCheckSeconds = 30;
-constexpr NSUInteger kMaxArchivedTabs = 50;
-constexpr NSUInteger kMaxHistory = 200;
 // Fake page load time so the loading UI (throbber, stop button) is visible.
 constexpr NSTimeInterval kFakeLoadSeconds = 0.7;
 
@@ -45,10 +42,10 @@ NSString* TitleForURL(NSString* url) {
 }
 
 XNTab* Tab(NSString* url) {
-  if (!url) {
-    return [XNTab tabWithTitle:@"New Tab" url:XNNewTabURL faviconColor:XNHex(0x8e8e93, 1)];
-  }
-  return [XNTab tabWithTitle:TitleForURL(url) url:url faviconColor:XNFaviconColorForURL(url)];
+  XNTab* tab = url ? [XNTab tabWithTitle:TitleForURL(url) url:url faviconColor:XNFaviconColorForURL(url)]
+                   : [XNTab tabWithTitle:@"New Tab" url:XNNewTabURL faviconColor:XNHex(0x8e8e93, 1)];
+  tab.itemID = NSUUID.UUID.UUIDString;
+  return tab;
 }
 
 XNTab* Favorite(NSString* url) {
@@ -79,7 +76,6 @@ NSString* Trimmed(NSString* s) {
 
 @interface XNMockEngine ()
 - (instancetype)initWithName:(NSString*)name emoji:(NSString*)emoji NS_DESIGNATED_INITIALIZER;
-@property(nonatomic, readonly) XNSpace* space;
 @property(nonatomic, copy, nullable) NSString* profileName;
 - (void)notify;
 @end
@@ -229,16 +225,6 @@ NSString* Trimmed(NSString* s) {
 @implementation XNMockEngine {
   // Strong: a window lives as long as any of its engines (tests hold one).
   XNMockWindow* _window;
-  XNSpaceStore* _store;
-  XNSpace* _space;
-  BOOL _privateWindow;
-  NSMutableArray<XNTab*>* _archivedTabs;
-  NSMutableArray<XNHistoryEntry*>* _history;
-  // Tabs shown before the current one, most recent first: closing the shown
-  // tab goes back through it.
-  NSMutableArray<XNTab*>* _tabHistory;
-  // The tab last seen as active, to stamp |lastActiveDate| on changes.
-  XNTab* _trackedActive;
   // Tabs paused by -togglePlayPauseForTab: that were audible (resuming makes
   // them audible again).
   NSHashTable<XNTab*>* _silencedByPause;
@@ -248,9 +234,6 @@ NSString* Trimmed(NSString* s) {
   NSString* _profileEmoji;
   NSMutableArray<XNExtensionAction*>* _extensions;
   NSMutableArray<XNDownloadItem*>* _downloads;
-  // Set by `--archive-after=`; wins over the profile's value.
-  NSTimeInterval _archiveOverride;
-  BOOL _hasArchiveOverride;
 }
 
 + (instancetype)sampleEngine {
@@ -315,15 +298,10 @@ NSString* Trimmed(NSString* s) {
 
 - (instancetype)initWithName:(NSString*)name emoji:(NSString*)emoji {
   if ((self = [super init])) {
-    _store = [[XNSpaceStore alloc] initWithEngine:self];
-    _space = [[XNSpace alloc] init];
     _space.name = name;
     _space.emoji = emoji;
     _space.profileIdentifier =
         [NSString stringWithFormat:@"mock-profile-%@", name.lowercaseString];
-    _archivedTabs = [NSMutableArray array];
-    _history = [NSMutableArray array];
-    _tabHistory = [NSMutableArray array];
     _silencedByPause = [NSHashTable weakObjectsHashTable];
     _cookies = [NSMutableDictionary dictionary];
     [self populateExtensionsAndDownloads];
@@ -332,20 +310,9 @@ NSString* Trimmed(NSString* s) {
     [self emit:XNSpaceEventDownloads tabs:@[]];
     for (NSString* arg in NSProcessInfo.processInfo.arguments) {
       if ([arg hasPrefix:@"--archive-after="]) {
-        _archiveOverride = [[arg substringFromIndex:16] doubleValue];
-        _hasArchiveOverride = YES;
+        _archiveOverride = @([[arg substringFromIndex:16] doubleValue]);
       }
     }
-    __weak XNMockEngine* weakSelf = self;
-    [NSTimer scheduledTimerWithTimeInterval:kArchiveCheckSeconds
-                                    repeats:YES
-                                      block:^(NSTimer* timer) {
-                                        if (weakSelf) {
-                                          [weakSelf archiveInactiveTabs];
-                                        } else {
-                                          [timer invalidate];
-                                        }
-                                      }];
   }
   return self;
 }
@@ -354,20 +321,8 @@ NSString* Trimmed(NSString* s) {
   return _window;
 }
 
-- (XNSpace*)space {
-  return _space;
-}
-
-- (XNSpaceStore*)store {
-  return _store;
-}
-
 - (id<XNSpaceList>)spaceList {
   return _window;
-}
-
-- (BOOL)isPrivateWindow {
-  return _privateWindow;
 }
 
 - (XNTab*)activeTab {
@@ -384,14 +339,7 @@ NSString* Trimmed(NSString* s) {
 
 // Every change that can move the active tab funnels through here.
 - (void)notify {
-  XNTab* active = self.activeTab;
-  if (active != _trackedActive) {
-    NSDate* now = [NSDate date];
-    _trackedActive.lastActiveDate = now;
-    active.lastActiveDate = now;
-    [self recordTabHistoryFrom:_trackedActive to:active];
-    _trackedActive = active;
-  }
+  [self trackActiveTab:self.activeTab];
   [self emit:XNSpaceEventStructure tabs:@[]];
 }
 
@@ -401,56 +349,19 @@ NSString* Trimmed(NSString* s) {
   [_window listChanged];
 }
 
-// Reports the live state to the store, which reads what the kind changes.
-- (void)emit:(XNSpaceEventKind)kind tabs:(NSArray<XNTab*>*)tabs {
-  XNSpaceEvent* event = [[XNSpaceEvent alloc] init];
-  event.kind = kind;
-  event.space = _space;
-  event.favorites = _space.favorites;
-  event.activeTab = self.activeTab;
-  event.archivedTabs = _archivedTabs;
-  event.tabs = tabs;
-  event.extensionActions = self.extensionActions;
-  event.downloads = _downloads;
-  [_store apply:event];
-}
-
-// The tab that stops being shown goes to the front of the history; the one
-// that becomes shown leaves it.
-- (void)recordTabHistoryFrom:(XNTab*)old to:(XNTab*)now {
-  if (now) {
-    [_tabHistory removeObjectIdenticalTo:now];
-  }
-  if (old && !old.isFavorite && [_space.tabs containsObject:old]) {
-    [_tabHistory removeObjectIdenticalTo:old];
-    [_tabHistory insertObject:old atIndex:0];
-    if (_tabHistory.count > 50) {
-      [_tabHistory removeLastObject];
-    }
-  }
-}
-
-// The most recent history tab that is still open and loaded.
-- (XNTab*)historyTabExcluding:(XNTab*)excluded {
-  for (XNTab* tab in _tabHistory) {
-    if (tab != excluded && !tab.unloaded && [_space.tabs containsObject:tab]) {
-      return tab;
-    }
-  }
-  return nil;
+- (NSArray<XNDownloadItem*>*)downloads {
+  return _downloads;
 }
 
 #pragma mark Archive
 
 - (NSTimeInterval)archiveInterval {
-  if (_hasArchiveOverride) {
-    return _archiveOverride;
-  }
+  if (_archiveOverride) return _archiveOverride.doubleValue;
   return _privateWindow ? [self storedArchiveInterval] : self.profileSettings.archiveInterval;
 }
 
 - (void)setArchiveInterval:(NSTimeInterval)interval {
-  _hasArchiveOverride = NO;
+  _archiveOverride = nil;
   [NSUserDefaults.standardUserDefaults setDouble:MAX(0, interval)
                                           forKey:kArchiveIntervalDefaultsKey];
   self.profileSettings.archiveInterval = MAX(0, interval);
@@ -463,49 +374,23 @@ NSString* Trimmed(NSString* s) {
   return stored ? stored.doubleValue : XNArchiveIntervalDefault;
 }
 
-- (void)archiveInactiveTabs {
-  NSTimeInterval interval = self.archiveInterval;
-  if (interval <= 0) {
-    return;
-  }
-  NSDate* cutoff = [NSDate dateWithTimeIntervalSinceNow:-interval];
-  XNTab* active = [self rowActiveTab];
-  NSIndexSet* stale = [_space.tabs
-      indexesOfObjectsPassingTest:^BOOL(XNTab* tab, NSUInteger, BOOL*) {
-        return !tab.pinned && tab != active &&
-               [tab.lastActiveDate compare:cutoff] == NSOrderedAscending;
-      }];
-  if (stale.count == 0) {
-    return;
-  }
-  NSMutableArray<XNTab*>* archived = [[_space.tabs objectsAtIndexes:stale] mutableCopy];
-  [_space.tabs removeObjectsAtIndexes:stale];
-  _space.activeIndex = active ? (NSInteger)[_space.tabs indexOfObjectIdenticalTo:active] : -1;
-  [archived sortUsingComparator:^NSComparisonResult(XNTab* a, XNTab* b) {
-    return [b.lastActiveDate compare:a.lastActiveDate];
-  }];
-  [_archivedTabs replaceObjectsInRange:NSMakeRange(0, 0) withObjectsFromArray:archived];
-  if (_archivedTabs.count > kMaxArchivedTabs) {
-    [_archivedTabs
-        removeObjectsInRange:NSMakeRange(kMaxArchivedTabs, _archivedTabs.count - kMaxArchivedTabs)];
-  }
-  [self notify];
-}
-
-- (void)archiveTab:(XNTab*)tab {
-  NSUInteger index = [_space.tabs indexOfObjectIdenticalTo:tab];
-  if (tab.pinned || tab.isFavorite || index == NSNotFound) {
-    return;
-  }
-  XNTab* active = [self rowActiveTab];
-  [_space.tabs removeObjectAtIndex:index];
-  NSInteger count = _space.tabs.count;
-  if (active && active != tab) {
-    _space.activeIndex = (NSInteger)[_space.tabs indexOfObjectIdenticalTo:active];
+- (void)archiveTabs:(NSArray<XNTab*>*)tabs {
+  if (tabs.count == 1 && [self rowActiveTab]) {
+    [self takeOutTab:tabs.firstObject];
   } else {
-    _space.activeIndex = count ? MIN((NSInteger)index, count - 1) : -1;
+    XNTab* active = [self rowActiveTab];
+    [_space.tabs removeObjectsInArray:tabs];
+    NSUInteger index = active ? [_space.tabs indexOfObjectIdenticalTo:active] : NSNotFound;
+    _space.activeIndex = index == NSNotFound ? -1 : (NSInteger)index;
+    tabs = [tabs sortedArrayUsingComparator:^NSComparisonResult(XNTab* a, XNTab* b) {
+      return [b.lastActiveDate compare:a.lastActiveDate];
+    }];
   }
-  [_archivedTabs insertObject:tab atIndex:0];
+  [_archivedTabs replaceObjectsInRange:NSMakeRange(0, 0) withObjectsFromArray:tabs];
+  if (_archivedTabs.count > kXNMaxArchivedTabs) {
+    [_archivedTabs removeObjectsInRange:NSMakeRange(kXNMaxArchivedTabs,
+                                                    _archivedTabs.count - kXNMaxArchivedTabs)];
+  }
   [self notify];
 }
 
@@ -544,36 +429,24 @@ NSString* Trimmed(NSString* s) {
   }
 }
 
-- (void)spaceSlideCommittedToIndex:(NSInteger)index {
-}
-
-- (void)spaceSlideNearlyLandedAtIndex:(NSInteger)index {
-}
-
-- (void)spaceSlideFromIndex:(NSInteger)from toIndex:(NSInteger)to progress:(CGFloat)progress {
-}
-
 - (id<XNBrowserModelProtocol>)modelForSpaceAtIndex:(NSInteger)index {
   return (index >= 0 && index < (NSInteger)_window.engines.count) ? _window.engines[index] : nil;
 }
 
-- (void)addSpaceNamed:(NSString*)name {
-  [self addSpaceNamed:name emoji:@"✨"];
-}
-
 // A new Space is a new profile: a new engine with a New Tab page, shown.
-- (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji {
-  if (_privateWindow) {
-    return;
+- (XNProfileInfo*)createSpace:(NSString*)name emoji:(NSString*)emoji withProfile:(BOOL)profile {
+  XNMockEngine* engine = [XNMockEngine engineInWindow:_window name:name
+                                              emoji:emoji.length ? emoji : (profile ? @"👤" : @"✨")];
+  if (profile) {
+    engine.profileName = name;
+    engine->_profileEmoji = emoji.length ? emoji : nil;
   }
-  XNMockEngine* engine = [XNMockEngine engineInWindow:_window
-                                                 name:name
-                                                emoji:emoji.length ? emoji : @"✨"];
   engine->_space.profileIdentifier =
       [NSString stringWithFormat:@"mock-profile-%@", NSUUID.UUID.UUIDString];
   [engine addNewTabWithURL:nil];
   [_window listChanged];
   [_window showEngine:engine];
+  return profile ? [engine profileInfo] : nil;
 }
 
 - (BOOL)canDeleteSpace:(XNSpace*)space {
@@ -611,17 +484,6 @@ NSString* Trimmed(NSString* s) {
     space.emoji = emoji;
   }
   [owner lookChanged];
-}
-
-- (void)setBackgroundPoints:(NSArray<NSColor*>*)points
-                  patternID:(NSString*)patternID
-             patternOpacity:(CGFloat)opacity
-                   forSpace:(XNSpace*)space {
-  [self setBackgroundPoints:points
-                  patternID:patternID
-             patternOpacity:opacity
-                       seed:space.backgroundSeed
-                   forSpace:space];
 }
 
 - (void)setBackgroundPoints:(NSArray<NSColor*>*)points
@@ -680,20 +542,14 @@ NSString* Trimmed(NSString* s) {
     }
     return;
   }
-  _space.selectedFavorite = nil;
-  tab.unloaded = NO;
-  _space.activeIndex = (NSInteger)i;
-  [self notify];
+  [self showTab:tab];
 }
 
-- (void)selectTabAtIndex:(NSInteger)index {
-  if (index < 0 || index >= (NSInteger)_space.tabs.count ||
-      (index == _space.activeIndex && !_space.selectedFavorite)) {
-    return;
-  }
+- (void)showTab:(XNTab*)tab {
+  if (!tab.unloaded && tab == self.activeTab) return;
   _space.selectedFavorite = nil;
-  _space.tabs[index].unloaded = NO;  // A closed pinned tab reloads.
-  _space.activeIndex = index;
+  tab.unloaded = NO;
+  _space.activeIndex = [_space.tabs indexOfObjectIdenticalTo:tab];
   [self notify];
 }
 
@@ -717,20 +573,6 @@ NSString* Trimmed(NSString* s) {
                      }]);
 }
 
-- (void)selectNextTab {
-  NSInteger n = _space.tabs.count;
-  if (n >= 2) {
-    [self selectTabAtIndex:(_space.activeIndex + 1) % n];
-  }
-}
-
-- (void)selectPreviousTab {
-  NSInteger n = _space.tabs.count;
-  if (n >= 2) {
-    [self selectTabAtIndex:(_space.activeIndex - 1 + n) % n];
-  }
-}
-
 - (XNTab*)addNewTabWithURL:(NSString*)url {
   XNTab* tab = Tab(url);
   [_space.tabs addObject:tab];
@@ -749,11 +591,7 @@ NSString* Trimmed(NSString* s) {
 // dimmed); anything else is removed. If the closed tab was the shown one, the
 // most recent history tab takes over, else the Space is empty (no tab
 // selected, no new tab opened).
-- (void)closeTabAtIndex:(NSInteger)index {
-  if (index < 0 || index >= (NSInteger)_space.tabs.count) {
-    return;
-  }
-  XNTab* tab = _space.tabs[index];
+- (void)closeRow:(XNTab*)tab {
   XNTab* shown = [self rowActiveTab];
   if (tab.pinned) {
     if (tab.unloaded) {
@@ -761,11 +599,10 @@ NSString* Trimmed(NSString* s) {
     }
     tab.unloaded = YES;
   } else {
-    [_space.tabs removeObjectAtIndex:index];
-    [_tabHistory removeObjectIdenticalTo:tab];
+    [_space.tabs removeObjectIdenticalTo:tab];
   }
   if (tab == shown) {
-    XNTab* next = [self historyTabExcluding:tab];
+    XNTab* next = [_store previousLoadedTabExcluding:tab];
     _space.activeIndex = next ? (NSInteger)[_space.tabs indexOfObject:next] : -1;
   } else if (shown) {
     _space.activeIndex = (NSInteger)[_space.tabs indexOfObject:shown];
@@ -773,26 +610,17 @@ NSString* Trimmed(NSString* s) {
   [self notify];
 }
 
-- (void)closeOtherTabsExceptIndex:(NSInteger)index {
-  if (index < 0 || index >= (NSInteger)_space.tabs.count) {
-    return;
-  }
-  XNTab* keep = _space.tabs[index];
-  NSIndexSet* kept = [_space.tabs indexesOfObjectsPassingTest:^BOOL(XNTab* tab, NSUInteger, BOOL*) {
-    return tab == keep || tab.pinned;
-  }];
-  [_space.tabs setArray:[_space.tabs objectsAtIndexes:kept]];
-  _space.activeIndex = [_space.tabs indexOfObject:keep];
+- (void)closeRows:(NSArray<XNTab*>*)tabs keeping:(XNTab*)keep {
+  [_space.tabs removeObjectsInArray:tabs];
+  keep.unloaded = NO;
+  _space.activeIndex = [_space.tabs indexOfObjectIdenticalTo:keep];
   _space.selectedFavorite = nil;
   [self notify];
 }
 
-- (void)duplicateTabAtIndex:(NSInteger)index {
-  if (index < 0 || index >= (NSInteger)_space.tabs.count) {
-    return;
-  }
-  XNTab* source = _space.tabs[index];
+- (void)duplicateRow:(XNTab*)source atIndex:(NSInteger)index {
   XNTab* copy = [XNTab tabWithTitle:source.title url:source.url faviconColor:source.faviconColor];
+  copy.itemID = NSUUID.UUID.UUIDString;
   copy.bookmarked = source.bookmarked;
   [copy.backStack addObjectsFromArray:source.backStack];
   [copy.forwardStack addObjectsFromArray:source.forwardStack];
@@ -804,19 +632,8 @@ NSString* Trimmed(NSString* s) {
   [self notify];
 }
 
-- (void)moveTabAtIndex:(NSInteger)from toIndex:(NSInteger)to {
-  NSInteger n = _space.tabs.count;
-  if (from < 0 || from >= n) {
-    return;
-  }
-  XNTab* tab = _space.tabs[from];
-  // Tabs never cross the pinned / unpinned boundary.
-  NSInteger pinned = _space.pinnedCount;
-  to = tab.pinned ? MIN(MAX(to, 0), pinned - 1) : MIN(MAX(to, pinned), n - 1);
-  if (from == to) {
-    return;
-  }
-  [self placeTab:tab pinned:tab.pinned atIndex:to];
+- (void)placeLocalTab:(XNTab*)tab pinned:(BOOL)pinned atIndex:(NSInteger)index {
+  [self placeTab:tab pinned:pinned atIndex:index];
   [self notify];
 }
 
@@ -857,13 +674,13 @@ NSString* Trimmed(NSString* s) {
   }
   XNMockEngine* dst = _window.engines[spaceIndex];
   if (dst == self) {
-    [self placeTab:tab pinned:pinned atIndex:index];
-    [self notify];
+    [self placeLocalTab:tab pinned:pinned atIndex:index];
     return;
   }
   // Another Space is another profile: the page is reopened there (same URL,
   // title and icon; a fresh page with no history).
   XNTab* reopened = [XNTab tabWithTitle:tab.title url:tab.url faviconColor:tab.faviconColor];
+  reopened.itemID = NSUUID.UUID.UUIDString;
   reopened.favicon = tab.favicon;
   [self takeOutTab:tab];
   [self notify];
@@ -900,16 +717,6 @@ NSString* Trimmed(NSString* s) {
   return tab;
 }
 
-- (void)togglePinAtIndex:(NSInteger)index {
-  if (index < 0 || index >= (NSInteger)_space.tabs.count) {
-    return;
-  }
-  XNTab* tab = _space.tabs[index];
-  // Pinning appends to the pinned section; unpinning starts the unpinned one.
-  [self placeTab:tab pinned:!tab.pinned atIndex:tab.pinned ? 0 : NSIntegerMax];
-  [self notify];
-}
-
 #pragma mark Favorites
 
 - (void)selectFavorite:(XNTab*)favorite {
@@ -924,6 +731,8 @@ NSString* Trimmed(NSString* s) {
   if (!fav) {
     return;
   }
+  XNTab* next = [self rowAfterClosingFavorite];
+  _space.activeIndex = next ? (NSInteger)[_space.tabs indexOfObjectIdenticalTo:next] : -1;
   fav.url = fav.homeURL ?: fav.url;
   fav.title = fav.homeTitle ?: fav.title;
   fav.loading = NO;
@@ -934,28 +743,15 @@ NSString* Trimmed(NSString* s) {
   [self notify];
 }
 
-- (BOOL)canAddTabToFavorites:(XNTab*)tab {
-  return !_privateWindow && tab && !tab.isFavorite && !tab.isNewTabPage &&
-         (NSInteger)_space.favorites.count < kXNMaxFavorites && [_space.tabs containsObject:tab];
-}
-
-- (BOOL)addTabToFavorites:(XNTab*)tab atIndex:(NSInteger)index {
-  if (![self canAddTabToFavorites:tab]) {
-    return NO;
-  }
+- (id)convertTabToFavorite:(XNTab*)tab {
   BOOL wasActive = tab == self.activeTab;
   [self takeOutTab:tab];
   tab.pinned = NO;
   tab.isFavorite = YES;
   tab.homeURL = tab.url;
   tab.homeTitle = tab.title;
-  NSInteger count = _space.favorites.count;
-  [_space.favorites insertObject:tab atIndex:index < 0 || index > count ? count : index];
-  if (wasActive) {
-    _space.selectedFavorite = tab;
-  }
-  [self notify];
-  return YES;
+  if (wasActive) _space.selectedFavorite = tab;
+  return tab;
 }
 
 - (void)removeFavorite:(XNTab*)favorite {
@@ -973,20 +769,12 @@ NSString* Trimmed(NSString* s) {
   [self notify];
 }
 
-- (void)moveFavoriteAtIndex:(NSInteger)from toIndex:(NSInteger)to {
-  NSInteger n = _space.favorites.count;
-  to = MIN(MAX(to, (NSInteger)0), n - 1);
-  if (from < 0 || from >= n || from == to) {
-    return;
-  }
-  XNTab* tab = _space.favorites[from];
-  [_space.favorites removeObjectAtIndex:from];
-  [_space.favorites insertObject:tab atIndex:to];
-  [self notify];
+- (NSMutableArray*)favoriteRecords {
+  return _space.favorites;
 }
 
-- (XNTab*)openFavoriteInNewTab:(XNTab*)favorite {
-  return [_space.favorites containsObject:favorite] ? [self addNewTabWithURL:favorite.url] : nil;
+- (void)favoritesChanged {
+  [self notify];
 }
 
 #pragma mark Navigation
@@ -1022,34 +810,13 @@ NSString* Trimmed(NSString* s) {
   [NSRunLoop.mainRunLoop addTimer:fakeTimer forMode:NSRunLoopCommonModes];
 }
 
-- (NSArray<XNHistoryEntry*>*)history {
-  return _history;
-}
-
-- (void)recordVisit:(NSString*)url title:(NSString*)title color:(NSColor*)color {
-  if ([url isEqualToString:XNNewTabURL]) {
-    return;
-  }
-  [_history filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(XNHistoryEntry* e, id) {
-              return ![e.url isEqualToString:url];
-            }]];
-  XNHistoryEntry* entry = [[XNHistoryEntry alloc] init];
-  entry.url = url;
-  entry.title = title;
-  entry.date = [NSDate date];
-  entry.faviconColor = color;
-  [_history insertObject:entry atIndex:0];
-  while (_history.count > kMaxHistory) {
-    [_history removeLastObject];
-  }
-}
-
 - (void)loadURL:(NSString*)url intoTab:(XNTab*)tab {
   tab.url = url;
   tab.title = TitleForURL(url);
-  [self recordVisit:url title:tab.title color:XNFaviconColorForURL(url)];
+  NSColor* color = XNFaviconColorForURL(url);
+  [_store recordVisit:url title:tab.title color:color];
   if (!tab.isFavorite) {  // A favorite tile keeps its icon.
-    tab.faviconColor = XNFaviconColorForURL(url);
+    tab.faviconColor = color;
   }
   tab.bookmarked = NO;
   // A navigation ends the page's media (the mute state stays, as Chromium's
@@ -1112,12 +879,6 @@ NSString* Trimmed(NSString* s) {
     tab.loading = NO;
     tab.loadProgress = 0;
     [self notify];
-  }
-}
-
-- (void)togglePinOnActiveTab {
-  if (!_space.selectedFavorite && self.activeTab) {
-    [self togglePinAtIndex:_space.activeIndex];
   }
 }
 
@@ -1406,31 +1167,20 @@ static NSMutableDictionary<XNBrowserSettingKey, id>* MockBrowserSettings() {
 
 #pragma mark Profiles (one per Space)
 
-- (NSArray<XNProfileInfo*>*)profiles {
-  if (_privateWindow) {
-    return @[];
-  }
-  NSMutableArray<XNProfileInfo*>* out = [NSMutableArray array];
-  for (XNMockEngine* engine in _window.engines) {
-    XNProfileInfo* info = [[XNProfileInfo alloc] init];
-    info.identifier = engine->_space.profileIdentifier;
-    info.name = engine.profileName ?: engine->_space.name;
-    info.emoji = engine->_profileEmoji ?: engine->_space.emoji;
-    [out addObject:info];
-  }
-  return out;
+- (XNProfileInfo*)profileInfo {
+  XNProfileInfo* info = [[XNProfileInfo alloc] init];
+  info.identifier = _space.profileIdentifier;
+  info.name = self.profileName ?: _space.name;
+  info.emoji = _profileEmoji ?: _space.emoji;
+  return info;
 }
 
-- (XNProfileInfo*)addProfileNamed:(NSString*)name emoji:(NSString*)emoji {
-  if (_privateWindow) {
-    return nil;
+- (NSArray<XNProfileInfo*>*)profiles {
+  NSMutableArray* out = [NSMutableArray array];
+  if (!_privateWindow) {
+    for (XNMockEngine* engine in _window.engines) [out addObject:engine.profileInfo];
   }
-  NSString* trimmed = Trimmed(name).length ? Trimmed(name) : @"Profile";
-  [self addSpaceNamed:trimmed emoji:emoji.length ? emoji : @"👤"];
-  XNMockEngine* added = _window.engines.lastObject;
-  added.profileName = trimmed;
-  added->_profileEmoji = emoji.length ? emoji : nil;
-  return [self.profiles lastObject];
+  return out;
 }
 
 - (BOOL)canRemoveProfile:(NSString*)profileID {
@@ -1451,7 +1201,7 @@ static NSMutableDictionary<XNBrowserSettingKey, id>* MockBrowserSettings() {
   XNMockEngine* engine = [_window engineForProfile:profileID];
   if (engine && Trimmed(name).length) {
     engine.profileName = Trimmed(name);
-    [engine notify];
+    [engine lookChanged];
   }
 }
 
@@ -1524,6 +1274,8 @@ static NSMutableDictionary<XNBrowserSettingKey, id>* MockBrowserSettings() {
                        record.searchSuggestEnabled = [value boolValue];
                        break;
                      case XNProfileSettingArchiveInterval:
+                       if (!engine) break;
+                       engine->_archiveOverride = nil;
                        record.archiveInterval = MAX(0, [value doubleValue]);
                        [NSNotificationCenter.defaultCenter
                            postNotificationName:XNBrowserModelSettingsDidChangeNotification

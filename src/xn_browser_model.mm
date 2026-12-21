@@ -38,6 +38,7 @@ NSArray<XNBrowserSettingKey>* XNBrowserSettingKeys(void) {
 
 const NSTimeInterval XNArchiveIntervalDefault = 12 * 60 * 60;
 const NSInteger kXNMaxFavorites = 12;
+const NSUInteger kXNMaxArchivedTabs = 50;
 
 namespace {
 
@@ -383,6 +384,209 @@ NSString* const XNProfilePageSearchEngines = @"searchEngines";
   c.archiveInterval = _archiveInterval;
   c.downloadDirectory = _downloadDirectory;
   return c;
+}
+
+@end
+
+#pragma mark - Shared tab commands
+
+// Both concrete engines implement the remaining Space operations.
+@interface XNTabEngine (SpaceProvider) <XNSpaceEngine>
+@end
+
+@implementation XNTabEngine
+
+@synthesize store = _store;
+@synthesize space = _space;
+@synthesize privateWindow = _privateWindow;
+
+- (instancetype)init {
+  if ((self = [super init])) {
+    _store = [[XNSpaceStore alloc] initWithEngine:self];
+    _space = [[XNSpace alloc] init];
+    _archivedTabs = [NSMutableArray array];
+    __weak XNTabEngine* weakSelf = self;
+    _archiveTimer = [NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(NSTimer*) {
+      [weakSelf archiveInactiveTabs];
+    }];
+  }
+  return self;
+}
+
+- (void)dealloc {
+  [_archiveTimer invalidate];
+}
+
+- (void)archiveInactiveTabs {
+  NSArray* inactive = [_store inactiveTabsOlderThan:self.archiveInterval];
+  if (inactive.count) [self archiveTabs:inactive];
+}
+
+- (void)archiveTab:(XNTab*)tab {
+  if ([_store canArchiveTab:tab]) [self archiveTabs:@[ tab ]];
+}
+
+- (void)emit:(XNSpaceEventKind)kind tabs:(NSArray<XNTab*>*)tabs {
+  XNSpaceEvent* event = [[XNSpaceEvent alloc] init];
+  event.kind = kind;
+  switch (kind) {
+    case XNSpaceEventStructure:
+    case XNSpaceEventRefresh:
+      event.space = _space;
+      event.favorites = _space.favorites;
+      event.activeTab = self.activeTab;
+      event.archivedTabs = _archivedTabs;
+      break;
+    case XNSpaceEventTabs:
+    case XNSpaceEventLoadProgress:
+      event.tabs = tabs;
+      break;
+    case XNSpaceEventExtensions:
+      event.extensionActions = self.extensionActions;
+      break;
+    case XNSpaceEventDownloads:
+      event.downloads = self.downloads;
+      break;
+    case XNSpaceEventPermissionPrompt:
+      event.permissionPrompt = _permissionPrompt;
+      break;
+  }
+  [_store apply:event];
+}
+
+- (NSArray<XNHistoryEntry*>*)history {
+  return _store.history;
+}
+
+- (XNTab*)rowAtIndex:(NSInteger)index {
+  return index >= 0 && index < (NSInteger)_space.tabs.count ? _space.tabs[index] : nil;
+}
+
+- (NSDate*)trackActiveTab:(XNTab*)tab {
+  if (tab == _trackedActive) return nil;
+  NSDate* now = [NSDate date];
+  _trackedActive.lastActiveDate = now;
+  tab.lastActiveDate = now;
+  _trackedActive = tab;
+  return now;
+}
+
+- (XNTab*)rowAfterClosingFavorite {
+  XNTab* previous = [_store previousLoadedTabExcluding:nil] ?: [self rowAtIndex:_space.activeIndex];
+  if (previous && !previous.unloaded) return previous;
+  for (XNTab* tab in _space.tabs) {
+    if (!tab.unloaded) return tab;
+  }
+  return nil;
+}
+
+- (void)selectTabAtIndex:(NSInteger)index {
+  if (XNTab* tab = [self rowAtIndex:index]) [self showTab:tab];
+}
+
+- (void)closeTabAtIndex:(NSInteger)index {
+  if (XNTab* tab = [self rowAtIndex:index]) [self closeRow:tab];
+}
+
+- (void)closeOtherTabsExceptIndex:(NSInteger)index {
+  XNTab* keep = [self rowAtIndex:index];
+  if (!keep) return;
+  // Snapshot identities before activating the survivor. Opening an unloaded
+  // row can replace the initial New Tab page and shift every subsequent index.
+  NSMutableArray* others = [NSMutableArray array];
+  for (XNTab* tab in _space.tabs) {
+    if (tab != keep && !tab.pinned) [others addObject:tab];
+  }
+  [self closeRows:others keeping:keep];
+}
+
+- (void)duplicateTabAtIndex:(NSInteger)index {
+  if (XNTab* tab = [self rowAtIndex:index]) [self duplicateRow:tab atIndex:index];
+}
+
+- (void)selectNextTab {
+  NSInteger n = _space.tabs.count;
+  if (n >= 2) [self selectTabAtIndex:(_space.activeIndex + 1) % n];
+}
+
+- (void)selectPreviousTab {
+  NSInteger n = _space.tabs.count;
+  if (n >= 2) [self selectTabAtIndex:(_space.activeIndex - 1 + n) % n];
+}
+
+- (void)moveTabAtIndex:(NSInteger)from toIndex:(NSInteger)to {
+  XNTab* tab = [self rowAtIndex:from];
+  if (!tab) return;
+  NSInteger n = _space.tabs.count;
+  NSInteger boundary = _space.pinnedCount;
+  to = tab.pinned ? std::clamp<NSInteger>(to, 0, boundary - 1) : std::clamp(to, boundary, n - 1);
+  if (from != to) [self placeLocalTab:tab pinned:tab.pinned atIndex:to];
+}
+
+- (void)togglePinAtIndex:(NSInteger)index {
+  XNTab* tab = [self rowAtIndex:index];
+  if (!tab) return;
+  // Destination indices exclude the moving row. Both operations land
+  // immediately at the boundary of the two sections.
+  [self placeLocalTab:tab pinned:!tab.pinned atIndex:_space.pinnedCount - tab.pinned];
+}
+
+- (void)togglePinOnActiveTab {
+  XNTab* tab = self.activeTab;
+  if (tab && !tab.isFavorite) [self togglePinAtIndex:[_space.tabs indexOfObjectIdenticalTo:tab]];
+}
+
+- (BOOL)canAddTabToFavorites:(XNTab*)tab {
+  return !_privateWindow && tab && !tab.isFavorite && !tab.isNewTabPage &&
+         _store.space.favorites.count < (NSUInteger)kXNMaxFavorites && [_store.space.tabs containsObject:tab];
+}
+
+- (BOOL)addTabToFavorites:(XNTab*)tab atIndex:(NSInteger)index {
+  if (![self canAddTabToFavorites:tab]) return NO;
+  id record = [self convertTabToFavorite:tab];
+  if (!record) return NO;
+  NSMutableArray* records = self.favoriteRecords;
+  [records insertObject:record atIndex:MIN((NSUInteger)index, records.count)];
+  [self favoritesChanged];
+  return YES;
+}
+
+- (XNTab*)openFavoriteInNewTab:(XNTab*)favorite {
+  NSString* url = favorite.url.length ? favorite.url : favorite.homeURL;
+  return url.length && [_space.favorites containsObject:favorite] ? [self addNewTabWithURL:url] : nil;
+}
+
+- (void)moveFavoriteAtIndex:(NSInteger)from toIndex:(NSInteger)to {
+  NSMutableArray* records = self.favoriteRecords;
+  if (from < 0 || from >= (NSInteger)records.count) return;
+  to = std::clamp<NSInteger>(to, 0, records.count - 1);
+  if (from == to) return;
+  id record = records[from];
+  [records removeObjectAtIndex:from];
+  [records insertObject:record atIndex:to];
+  [self favoritesChanged];
+}
+
+- (void)addSpaceNamed:(NSString*)name {
+  [self addSpaceNamed:name emoji:@"✨"];
+}
+
+- (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji {
+  if (!_privateWindow) [self createSpace:name emoji:emoji withProfile:NO];
+}
+
+- (XNProfileInfo*)addProfileNamed:(NSString*)name emoji:(NSString*)emoji {
+  if (_privateWindow) return nil;
+  NSString* trimmed = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  return [self createSpace:trimmed.length ? trimmed : @"Profile" emoji:emoji withProfile:YES];
+}
+
+- (void)setBackgroundPoints:(NSArray<NSColor*>*)points
+                  patternID:(NSString*)patternID
+             patternOpacity:(CGFloat)opacity
+                   forSpace:(XNSpace*)space {
+  [self setBackgroundPoints:points patternID:patternID patternOpacity:opacity
+                       seed:space.backgroundSeed forSpace:space];
 }
 
 @end

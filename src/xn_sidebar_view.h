@@ -53,12 +53,23 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 @property(nonatomic, copy, nullable) void (^onContentWidthChanged)(void);
 @end
 
+// Shared pointer, keyboard and accessibility behavior of rows and tiles.
+@interface XNSidebarItemView : XNSelectableBoxView
+@property(nonatomic, readonly) XNTab* tab;
+@property(nonatomic, readonly) XNTabMediaControlsView* mediaControls;
+@property(nonatomic) BOOL keyFocused;
+@property(nonatomic, copy, nullable) NSMenu* _Nullable (^menuProvider)(void);
+// Fired once when a press moves more than 4pt (drag-to-reorder); the press
+// is cancelled and no click follows. |start| is the mouse-down point.
+@property(nonatomic, copy, nullable) void (^onDragBegin)(NSEvent* event,
+                                                         NSPoint startInWindow);
+@end
+
 // One vertical tab row. Figma component "SidebarTab" (1:58):
 // 16pt favicon, 13pt fading title, 10pt radius, Liquid Glass when active.
 // Also used for the pinned section.
-@interface XNSidebarTabRow : XNSelectableBoxView
+@interface XNSidebarTabRow : XNSidebarItemView
 - (instancetype)initWithTab:(XNTab*)tab active:(BOOL)active;
-@property(nonatomic, readonly) XNTab* tab;
 // Table reuse: the row is positioned by its table (no Auto Layout height),
 // and a recycled row is re-pointed at another tab, clean (unhovered,
 // unpressed, no glass unless |active|, no ghost).
@@ -68,21 +79,12 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 // The hover close button (an X; a minus on pinned rows: closes the page, the
 // tab stays pinned). Tests.
 @property(nonatomic, readonly) NSButton* closeButton;
-// Play / pause and mute buttons (left of the close button).
-@property(nonatomic, readonly) XNTabMediaControlsView* mediaControls;
 @property(nonatomic, copy, nullable) void (^onToggleMute)(void);
 @property(nonatomic, copy, nullable) void (^onTogglePlayPause)(void);
 @property(nonatomic, copy, nullable) void (^onSelect)(void);
 @property(nonatomic, copy, nullable) void (^onClose)(void);
-@property(nonatomic, copy, nullable) NSMenu* _Nullable (^menuProvider)(void);
-// Fired once when a press moves more than 4pt (drag-to-reorder); the press
-// is cancelled and no click follows. |start| is the mouse-down point.
-@property(nonatomic, copy, nullable) void (^onDragBegin)(NSEvent* event,
-                                                         NSPoint startInWindow);
 // The "shadow" left in a dragged tab's slot: ~30% opacity, no glass.
 @property(nonatomic) BOOL ghost;
-// Keyboard focus ring (sidebar keyboard navigation): a 2pt accent outline.
-@property(nonatomic) BOOL keyFocused;
 // Accessibility: the row is ONE VoiceOver element: label = tab title, role =
 // row, value = "selected, pinned, playing audio, muted" (what applies),
 // press = select, custom actions = Close Tab (+ Mute / Pause when shown).
@@ -183,13 +185,10 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 // with progress 1 toward the new space before the model changes.
 @property(nonatomic, copy, nullable)
     void (^onSpaceSwipeProgress)(NSInteger from, NSInteger to, CGFloat progress);
-// Called once when a space slide commits to a Space (a click, a shortcut, a
-// swipe released past its dead zone): the slide to |index| has just started.
-// The Chromium model uses it to wake the incoming Space's page early.
-@property(nonatomic, copy, nullable) void (^onSpaceSlideCommitted)(NSInteger index);
-// Called once per committed slide when its page is nearly in place (the
-// spring's slow end), just before the slide lands.
-@property(nonatomic, copy, nullable) void (^onSpaceSlideNearEnd)(NSInteger index);
+// Share one idle timer for sidebar pages and toolbar previews. Return YES
+// if a preview was prepared and another idle turn may be needed.
+@property(nonatomic, copy, nullable) BOOL (^prepareSlidePreview)(void);
+- (void)scheduleSlidePrebuild;
 // Test hooks: track a raw swipe distance as a gesture would (positive moves
 // toward the previous space), and release it.
 - (void)testSwipeToRaw:(CGFloat)raw;

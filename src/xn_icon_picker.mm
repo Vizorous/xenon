@@ -200,15 +200,10 @@ NSImage* StripImage(NSString* symbol, NSString* label) {
 #pragma mark - Picker
 
 @implementation XNIconPickerView {
-  NSSegmentedControl* _modeControl;
-  NSSearchField* _search;
   NSScrollView* _strip;
   NSView* _stripDoc;
-  NSArray<NSButton*>* _categoryButtons;
   NSScrollView* _scroll;
-  NSCollectionView* _collection;
   NSTextField* _footer;
-  NSArray<XNIconEntry*>* _entries;
   NSString* _query;
 }
 
@@ -233,13 +228,13 @@ NSImage* StripImage(NSString* symbol, NSString* label) {
   _modeControl.accessibilityLabel = @"Icon kind";
   [self addSubview:_modeControl];
 
-  _search = [[NSSearchField alloc]
+  _searchField = [[NSSearchField alloc]
       initWithFrame:NSMakeRect(kPad + 150 + 8, top - 24,
                                kPickerWidth - 2 * kPad - 158, 24)];
-  _search.placeholderString = @"Search";
-  _search.delegate = self;
-  _search.accessibilityLabel = @"Search icons";
-  [self addSubview:_search];
+  _searchField.placeholderString = @"Search";
+  _searchField.delegate = self;
+  _searchField.accessibilityLabel = @"Search icons";
+  [self addSubview:_searchField];
 
   _strip = [[NSScrollView alloc]
       initWithFrame:NSMakeRect(0, top - 24 - 6 - 30, kPickerWidth, 30)];
@@ -257,21 +252,21 @@ NSImage* StripImage(NSString* symbol, NSString* label) {
   layout.minimumInteritemSpacing = 0;
   layout.minimumLineSpacing = 0;
   layout.sectionInset = NSEdgeInsetsMake(2, 6, 2, 6);
-  _collection = [[NSCollectionView alloc] initWithFrame:NSZeroRect];
-  _collection.collectionViewLayout = layout;
-  _collection.dataSource = self;
-  _collection.delegate = self;
-  _collection.selectable = YES;
-  _collection.allowsMultipleSelection = NO;
-  _collection.backgroundColors = @[ NSColor.clearColor ];
-  [_collection registerClass:XNIconCellItem.class forItemWithIdentifier:kCellId];
+  _collectionView = [[NSCollectionView alloc] initWithFrame:NSZeroRect];
+  _collectionView.collectionViewLayout = layout;
+  _collectionView.dataSource = self;
+  _collectionView.delegate = self;
+  _collectionView.selectable = YES;
+  _collectionView.allowsMultipleSelection = NO;
+  _collectionView.backgroundColors = @[ NSColor.clearColor ];
+  [_collectionView registerClass:XNIconCellItem.class forItemWithIdentifier:kCellId];
   CGFloat gridTop = NSMinY(_strip.frame) - 2;
   _scroll = [[NSScrollView alloc]
       initWithFrame:NSMakeRect(0, 30, kPickerWidth, gridTop - 30)];
   _scroll.hasVerticalScroller = YES;
   _scroll.autohidesScrollers = YES;
   _scroll.drawsBackground = NO;
-  _scroll.documentView = _collection;
+  _scroll.documentView = _collectionView;
   [self addSubview:_scroll];
 
   _footer = [NSTextField labelWithString:@""];
@@ -286,17 +281,12 @@ NSImage* StripImage(NSString* symbol, NSString* label) {
   return self;
 }
 
-- (NSSearchField*)searchField { return _search; }
-- (NSSegmentedControl*)modeControl { return _modeControl; }
-- (NSCollectionView*)collectionView { return _collection; }
-- (NSArray<NSButton*>*)categoryButtons { return _categoryButtons; }
-- (NSArray<XNIconEntry*>*)entries { return _entries; }
 - (NSString*)query { return _query; }
 
 - (void)setQuery:(NSString*)query {
   _query = [query copy] ?: @"";
-  if (![_search.stringValue isEqualToString:_query]) {
-    _search.stringValue = _query;
+  if (![_searchField.stringValue isEqualToString:_query]) {
+    _searchField.stringValue = _query;
   }
   [self reload];
 }
@@ -322,7 +312,7 @@ NSImage* StripImage(NSString* symbol, NSString* label) {
 
 - (void)setCurrentIcon:(NSString*)icon {
   _currentIcon = [icon copy];
-  [_collection reloadData];
+  [_collectionView reloadData];
 }
 
 #pragma mark Strip
@@ -395,11 +385,11 @@ NSImage* StripImage(NSString* symbol, NSString* label) {
 - (void)viewDidChangeEffectiveAppearance {
   [super viewDidChangeEffectiveAppearance];
   [self updateStripSelection];
-  [_collection reloadData];
+  [_collectionView reloadData];
 }
 
 - (void)stripClicked:(NSButton*)sender {
-  _search.stringValue = @"";
+  _searchField.stringValue = @"";
   _query = @"";
   self.category = sender.tag;
 }
@@ -465,14 +455,14 @@ NSImage* StripImage(NSString* symbol, NSString* label) {
   } else {
     _entries = [self entriesForCurrentCategory];
   }
-  [_collection reloadData];
+  [_collectionView reloadData];
   [_scroll.contentView scrollToPoint:NSZeroPoint];
   [_scroll reflectScrolledClipView:_scroll.contentView];
   _footer.stringValue = _entries.count ? @"" : @"No results";
 }
 
 - (void)controlTextDidChange:(NSNotification*)n {
-  _query = _search.stringValue ?: @"";
+  _query = _searchField.stringValue ?: @"";
   [self reload];
 }
 

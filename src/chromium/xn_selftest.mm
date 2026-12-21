@@ -9,6 +9,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import "chrome/browser/ui/cocoa/xenon/testdata/xn_test_capture.h"
 #include <functional>
 #include <set>
 #include <objc/runtime.h>
@@ -1005,54 +1006,34 @@ NSTextView* FieldEditor(NSWindow* w) {
              : nil;
 }
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-#pragma clang diagnostic ignored "-Wunguarded-availability"
-#pragma clang diagnostic ignored "-Wunguarded-availability-new"
-void Snapshot(NSWindow* w, NSString* name) {
+NSBitmapImageRep* WindowImage(NSWindow* w) {
+  CGImageRef image = w ? XNTestImage(@[ w ]) : nullptr;
+  NSBitmapImageRep* rep = image ? [[NSBitmapImageRep alloc] initWithCGImage:image] : nil;
+  if (image) {
+    CGImageRelease(image);
+  }
+  return rep;
+}
+
+void SnapshotWindows(NSArray<NSWindow*>* windows, NSString* name) {
   Spin(0.5);
-  CGImageRef image = CGWindowListCreateImage(
-      CGRectNull, kCGWindowListOptionIncludingWindow,
-      (CGWindowID)w.windowNumber, kCGWindowImageBoundsIgnoreFraming);
+  CGImageRef image = XNTestImage(windows);
   if (!image) {
     Note([NSString stringWithFormat:@"snapshot %@: no image", name]);
     return;
   }
   NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
   CGImageRelease(image);
-  NSData* png = [rep representationUsingType:NSBitmapImageFileTypePNG
-                                  properties:@{}];
   NSString* path = [g_out_dir
       stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
-  [png writeToFile:path atomically:YES];
+  [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+      writeToFile:path atomically:YES];
   Note([NSString stringWithFormat:@"snapshot %@", path]);
 }
 
-// The windows of |windows| composed (a bubble with the window it hangs from).
-void SnapshotWindows(NSArray<NSWindow*>* windows, NSString* name) {
-  Spin(0.5);
-  std::vector<const void*> ids;
-  for (NSWindow* w in windows) {
-    ids.push_back((const void*)(uintptr_t)w.windowNumber);
-  }
-  CFArrayRef array = CFArrayCreate(nullptr, ids.data(), (CFIndex)ids.size(), nullptr);
-  CGImageRef image = CGWindowListCreateImageFromArray(
-      CGRectNull, array, kCGWindowImageBoundsIgnoreFraming);
-  CFRelease(array);
-  if (!image) {
-    Note([NSString stringWithFormat:@"snapshot %@: no image", name]);
-    return;
-  }
-  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
-  CGImageRelease(image);
-  NSData* png = [rep representationUsingType:NSBitmapImageFileTypePNG
-                                  properties:@{}];
-  NSString* path = [g_out_dir
-      stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
-  [png writeToFile:path atomically:YES];
-  Note([NSString stringWithFormat:@"snapshot %@", path]);
+void Snapshot(NSWindow* w, NSString* name) {
+  SnapshotWindows(w ? @[ w ] : @[], name);
 }
-#pragma clang diagnostic pop
 
 // A test page: |name| is its title; a click sets the title to "clicked", a
 // scroll to "scrolled".
@@ -1318,23 +1299,6 @@ Pixel PixelAt(NSBitmapImageRep* rep, NSWindow* w, NSPoint p) {
   px.b = std::lround(color.blueComponent * 255);
   return px;
 }
-
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-#pragma clang diagnostic ignored "-Wunguarded-availability"
-#pragma clang diagnostic ignored "-Wunguarded-availability-new"
-NSBitmapImageRep* WindowImage(NSWindow* w) {
-  CGImageRef image = CGWindowListCreateImage(
-      CGRectNull, kCGWindowListOptionIncludingWindow,
-      (CGWindowID)w.windowNumber, kCGWindowImageBoundsIgnoreFraming);
-  if (!image) {
-    return nil;
-  }
-  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
-  CGImageRelease(image);
-  return rep;
-}
-#pragma clang diagnostic pop
 
 // A page reporting its CSS viewport in its title ("vp<width>x<height>").
 NSString* ViewportPageURL() {
@@ -3255,6 +3219,7 @@ void RunIncrementalScenarios() {
   const NSUInteger full0 = model.fullRebuildCount;
   const NSUInteger refreshed0 = model.tabsRefreshedCount;
   const NSUInteger incr0 = model.incrementalUpdateCount;
+  const NSUInteger pages0 = model.pageUpdateCount;
   for (int i = 0; i < 24; ++i) {
     [model addNewTabWithURL:PageURL([NSString stringWithFormat:@"Inc%d", i], @"white")];
     Spin(0.05);
@@ -3266,6 +3231,7 @@ void RunIncrementalScenarios() {
     return true;
   }, 20);
   Verify(@"24 inserts");
+  Check(model.pageUpdateCount > pages0, @"page updates bypass structural rebuilds");
   const NSUInteger refreshed = model.tabsRefreshedCount - refreshed0;
   Check(model.incrementalUpdateCount > incr0 && model.fullRebuildCount - full0 <= 2,
         [NSString stringWithFormat:@"24 inserts: incremental updates (%lu), few full rebuilds (%lu)",
@@ -7351,10 +7317,7 @@ void RunCustomize() {
 
 
 // ---- `--xenon-selftest=onscreen` -----------------------------------------
-// Real on-screen verification (testdata/run_onscreen.sh): the window is moved
-// to the main screen, activated and raised, and the pixels are taken with
-// /usr/sbin/screencapture (what the window server really composites, glass
-// and popovers included). Never part of the regular run: it activates the app.
+// Quiet on-screen verification with the same window capture path as the suite.
 namespace {
 NSString* const kOnscreenDir = @"/tmp/xenon-onscreen";
 
@@ -7372,22 +7335,6 @@ NSScreen* BuiltInScreen() {
   return nil;
 }
 
-// One window as the window server composites it, by CGWindowID
-// (`screencapture -x -o -l`: works while the window is occluded and never
-// touches the user's other windows). Nil when the capture failed.
-NSBitmapImageRep* CaptureWindowByID(NSWindow* win) {
-  NSString* tmp = [NSString stringWithFormat:@"/tmp/xenon-onscreen-tmp-%ld.png", (long)win.windowNumber];
-  NSString* cmd = [NSString
-      stringWithFormat:@"/usr/sbin/screencapture -x -o -l%ld %@", (long)win.windowNumber, tmp];
-  int rc = system(cmd.UTF8String);
-  NSData* data = [NSData dataWithContentsOfFile:tmp];
-  [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
-  if (rc || !data) {
-    return nil;
-  }
-  return [NSBitmapImageRep imageRepWithData:data];
-}
-
 void WritePNGRep(NSBitmapImageRep* rep, NSString* name) {
   [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
       writeToFile:[NSString stringWithFormat:@"%@/%@.png", kOnscreenDir, name]
@@ -7397,7 +7344,7 @@ void WritePNGRep(NSBitmapImageRep* rep, NSString* name) {
 // The window alone.
 void ShotWin(NSWindow* win, NSString* name) {
   Spin(0.7);
-  NSBitmapImageRep* rep = CaptureWindowByID(win);
+  NSBitmapImageRep* rep = WindowImage(win);
   Note([NSString stringWithFormat:@"shot %@ win=%ld %@ onBuiltIn=%d", name,
                                   (long)win.windowNumber, rep ? @"ok" : @"FAILED",
                                   (int)(win.screen != nil)]);
@@ -7410,7 +7357,7 @@ void ShotWin(NSWindow* win, NSString* name) {
 void ShotView(NSView* view, NSString* name) {
   Spin(0.7);
   NSWindow* win = view.window;
-  NSBitmapImageRep* rep = CaptureWindowByID(win);
+  NSBitmapImageRep* rep = WindowImage(win);
   if (!rep) {
     Note([NSString stringWithFormat:@"shot %@ FAILED", name]);
     return;
@@ -7461,7 +7408,7 @@ void ShotAll(NSWindow* main, NSString* name) {
   NSRectFill(NSMakeRect(0, 0, canvas.pixelsWide, canvas.pixelsHigh));
   int drawn = 0;
   for (NSWindow* aw in wins) {
-    NSBitmapImageRep* rep = CaptureWindowByID(aw);
+    NSBitmapImageRep* rep = WindowImage(aw);
     if (!rep) {
       continue;
     }
@@ -12499,6 +12446,10 @@ void RunSharedFrames() {
     return;
   }
   Note(@"scenario: shared-frames (ScreenCaptureKit, the host window only)");
+  if (NSProcessInfo.processInfo.environment[@"XN_TEST_CAPTURE_DIR"].length) {
+    Note(@"shared frames: SKIPPED, external runner supports still images only");
+    return;
+  }
   if (!CGPreflightScreenCaptureAccess()) {
     Note(@"shared frames: SKIPPED, this app has no Screen Recording permission (not requested, TCC "
          @"untouched); nothing verified");

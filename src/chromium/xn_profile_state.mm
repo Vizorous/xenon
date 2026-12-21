@@ -50,7 +50,6 @@ constexpr base::FilePath::CharType kStateFileName[] =
 // 4: one space, the profile's (Spaces are profiles). Older files are bound
 //    to it on read (see the header).
 constexpr int kVersion = 4;
-constexpr NSUInteger kMaxArchived = 50;
 constexpr NSUInteger kMaxTabs = 2000;
 // Larger favicon PNGs are not kept (the encoder makes ~1-3 KB ones).
 constexpr NSUInteger kMaxFaviconBytes = 24 * 1024;
@@ -237,6 +236,16 @@ XNProfileStateLoadHook g_load_hook = nil;
 
 namespace {
 
+template <class Record>
+Record* FindRecord(NSArray<Record*>* records, NSString* identifier) {
+  if (!identifier.length) return nil;
+  for (Record* record in records) {
+    if ([record.identifier isEqualToString:identifier]) return record;
+  }
+  return nil;
+}
+
+
 // Owned by the Profile (user data): keeps the state alive for the profile's
 // lifetime and writes it. A pending write is flushed when the profile goes.
 class StateHolder : public base::SupportsUserData::Data,
@@ -375,43 +384,19 @@ const char kStateUserDataKey[] = "XenonProfileState";
 }
 
 - (XNStoredFolder*)folderWithID:(NSString*)identifier {
-  if (!identifier.length) {
-    return nil;
-  }
-  for (XNStoredFolder* folder in _folders) {
-    if ([folder.identifier isEqualToString:identifier]) {
-      return folder;
-    }
-  }
-  return nil;
+  return FindRecord<XNStoredFolder>(_folders, identifier);
 }
 
 - (XNStoredItem*)favoriteWithID:(NSString*)identifier {
-  if (!identifier.length) {
-    return nil;
-  }
-  for (XNStoredItem* item in _favorites) {
-    if ([item.identifier isEqualToString:identifier]) {
-      return item;
-    }
-  }
-  return nil;
+  return FindRecord<XNStoredItem>(_favorites, identifier);
 }
 
 - (XNStoredItem*)tabWithID:(NSString*)identifier {
-  if (!identifier.length) {
-    return nil;
-  }
-  for (XNStoredItem* item in _tabs) {
-    if ([item.identifier isEqualToString:identifier]) {
-      return item;
-    }
-  }
-  return nil;
+  return FindRecord<XNStoredItem>(_tabs, identifier);
 }
 
 - (void)changed {
-  while (_archive.count > kMaxArchived) {
+  while (_archive.count > kXNMaxArchivedTabs) {
     [_archive removeLastObject];
   }
   [self setNeedsSave];

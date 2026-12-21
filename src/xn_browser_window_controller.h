@@ -50,7 +50,6 @@ extern NSString* const XNDeleteSpaceWarning;
 // swipe recogniser before AppKit routes them (NSScrollView stops scrolling
 // properly when its subtree overrides -scrollWheel:).
 @interface XNBrowserWindow : NSWindow
-@property(nonatomic, copy, nullable) BOOL (^scrollInterceptor)(NSEvent* event, NSPoint pointInWindow);
 // Offered every event first (sidebar tab drags take mouse drags / ups and
 // Esc, wherever the pointer is). YES = consumed.
 @property(nonatomic, copy, nullable) BOOL (^eventInterceptor)(NSEvent* event);
@@ -185,8 +184,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window);
 // sidebar in; leaving it hides it after 0.3s. Tracking areas call this;
 // tests inject XNBoxView.testPointerLocationInWindow.
 - (void)updatePeekFromPointer;
-// The pointer watch (local mouse monitor + 10Hz timer) runs only while
-// peeking or while the strip is revealed; a tick re-evaluates both.
+// The motion monitor tracks visible peek/reveal. Fullscreen shares its
+// timer to detect entry into the menu bar while the strip is hidden.
 @property(nonatomic, readonly, getter=isPointerWatchActive) BOOL pointerWatchActive;
 - (void)tickPointerWatch;
 // Tests: behaves as browser fullscreen without a real fullscreen Space.
@@ -295,7 +294,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window);
 @property(nonatomic, readonly, nullable) XNPathfinderPopupView* pathfinderPopup;
 // Re-anchors under the omnibox (window resized, toolbar moved).
 - (void)repositionPathfinderPopup;
-// Outside-click dismissal (the local monitor calls it; test hook).
+// Outside-click dismissal in the window event handler.
 - (void)handlePathfinderOutsideMouseDown:(NSEvent*)event;
 @end
 

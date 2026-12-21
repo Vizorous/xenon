@@ -16,7 +16,6 @@ constexpr CGFloat kFindBarHeight = 40;
 
 @implementation XNFindBarView {
   XNGlassView* _glass;
-  NSTextField* _field;
   NSTextField* _count;
   XNIconButton* _prev;
   XNIconButton* _next;
@@ -57,26 +56,26 @@ constexpr CGFloat kFindBarHeight = 40;
     magnifier.translatesAutoresizingMaskIntoConstraints = NO;
     magnifier.accessibilityElement = NO;
 
-    _field = [[NSTextField alloc] init];
-    _field.translatesAutoresizingMaskIntoConstraints = NO;
-    _field.bezeled = NO;
-    _field.bordered = NO;
-    _field.drawsBackground = NO;
-    _field.focusRingType = NSFocusRingTypeNone;
-    _field.font = [XNTheme fontOfSize:13 weight:NSFontWeightRegular];
-    _field.textColor = XNTheme.primaryText;
-    _field.usesSingleLineMode = YES;
-    _field.lineBreakMode = NSLineBreakByTruncatingTail;
-    _field.cell.scrollable = YES;
-    _field.placeholderAttributedString = [[NSAttributedString alloc]
+    _textField = [[NSTextField alloc] init];
+    _textField.translatesAutoresizingMaskIntoConstraints = NO;
+    _textField.bezeled = NO;
+    _textField.bordered = NO;
+    _textField.drawsBackground = NO;
+    _textField.focusRingType = NSFocusRingTypeNone;
+    _textField.font = [XNTheme fontOfSize:13 weight:NSFontWeightRegular];
+    _textField.textColor = XNTheme.primaryText;
+    _textField.usesSingleLineMode = YES;
+    _textField.lineBreakMode = NSLineBreakByTruncatingTail;
+    _textField.cell.scrollable = YES;
+    _textField.placeholderAttributedString = [[NSAttributedString alloc]
         initWithString:@"Find in page"
             attributes:@{
-              NSFontAttributeName : _field.font,
+              NSFontAttributeName : _textField.font,
               NSForegroundColorAttributeName : [XNTheme textWithAlpha:0.45],
             }];
-    _field.delegate = self;
-    _field.accessibilityLabel = @"Find in page";
-    [_field setContentHuggingPriority:1
+    _textField.delegate = self;
+    _textField.accessibilityLabel = @"Find in page";
+    [_textField setContentHuggingPriority:1
                        forOrientation:NSLayoutConstraintOrientationHorizontal];
 
     _count = XNLabel(@"", [NSFont monospacedDigitSystemFontOfSize:12
@@ -118,13 +117,13 @@ constexpr CGFloat kFindBarHeight = 40;
     _next.enabled = NO;
 
     NSStackView* row = [NSStackView stackViewWithViews:@[
-      magnifier, _field, _count, _prev, _next, _close
+      magnifier, _textField, _count, _prev, _next, _close
     ]];
     row.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     row.alignment = NSLayoutAttributeCenterY;
     row.spacing = 4;
     [row setCustomSpacing:8 afterView:magnifier];
-    [row setCustomSpacing:8 afterView:_field];
+    [row setCustomSpacing:8 afterView:_textField];
     row.edgeInsets = NSEdgeInsetsMake(0, 14, 0, 6);
     row.translatesAutoresizingMaskIntoConstraints = NO;
     [content addSubview:row];
@@ -142,9 +141,6 @@ constexpr CGFloat kFindBarHeight = 40;
   return NSMakeSize(kFindBarWidth, kFindBarHeight);
 }
 
-- (NSTextField*)textField {
-  return _field;
-}
 - (NSButton*)previousButton {
   return _prev;
 }
@@ -156,12 +152,12 @@ constexpr CGFloat kFindBarHeight = 40;
 }
 
 - (NSString*)text {
-  return _field.stringValue;
+  return _textField.stringValue;
 }
 
 - (void)setText:(NSString*)text {
-  if (![_field.stringValue isEqualToString:text]) {
-    _field.stringValue = text;
+  if (![_textField.stringValue isEqualToString:text]) {
+    _textField.stringValue = text;
   }
 }
 
@@ -171,7 +167,7 @@ constexpr CGFloat kFindBarHeight = 40;
 
 - (void)setActiveOrdinal:(NSInteger)ordinal total:(NSInteger)total {
   NSString* text = @"";
-  if (_field.stringValue.length) {
+  if (_textField.stringValue.length) {
     if (total == 0) {
       text = @"No results";
     } else if (total > 0) {
@@ -183,10 +179,10 @@ constexpr CGFloat kFindBarHeight = 40;
     _count.stringValue = text;
     _count.accessibilityValue = text;
   }
-  const BOOL has_match = total > 0 && _field.stringValue.length;
+  const BOOL has_match = total > 0 && _textField.stringValue.length;
   _prev.enabled = has_match;
   _next.enabled = has_match;
-  _count.textColor = (total == 0 && _field.stringValue.length)
+  _count.textColor = (total == 0 && _textField.stringValue.length)
                          // A light rose, not the stark system red: pastel in dark,
                          // a softer coral in light; text only, no fill.
                          ? XNDynamicColor(XNRGBA(230, 90, 90, 1), XNRGBA(255, 120, 120, 1))
@@ -198,15 +194,15 @@ constexpr CGFloat kFindBarHeight = 40;
   if (!window) {
     return;
   }
-  [window makeFirstResponder:_field];
-  [_field selectText:nil];
+  [window makeFirstResponder:_textField];
+  [_textField selectText:nil];
 }
 
 - (BOOL)isFieldFocused {
   NSResponder* first = self.window.firstResponder;
-  return first == _field ||
+  return first == _textField ||
          ([first isKindOfClass:NSTextView.class] &&
-          ((NSTextView*)first).delegate == (id)_field);
+          ((NSTextView*)first).delegate == (id)_textField);
 }
 
 // Shift+Return = previous match. The field editor reports plain Return and
@@ -217,7 +213,7 @@ constexpr CGFloat kFindBarHeight = 40;
       (event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) ==
           NSEventModifierFlagShift &&
       self.fieldFocused) {
-    if (_onNext && _field.stringValue.length) {
+    if (_onNext && _textField.stringValue.length) {
       _onNext(NO);
     }
     return YES;
@@ -250,13 +246,13 @@ constexpr CGFloat kFindBarHeight = 40;
 - (void)controlTextDidChange:(NSNotification*)note {
   // The composition text (IME) is not what the user is looking for: wait for
   // it to be committed.
-  NSTextView* editor = (NSTextView*)_field.currentEditor;
+  NSTextView* editor = (NSTextView*)_textField.currentEditor;
   if ([editor respondsToSelector:@selector(hasMarkedText)] &&
       editor.hasMarkedText) {
     return;
   }
   if (_onTextChange) {
-    _onTextChange(_field.stringValue);
+    _onTextChange(_textField.stringValue);
   }
 }
 
@@ -269,7 +265,7 @@ constexpr CGFloat kFindBarHeight = 40;
   }
   if (selector == @selector(insertNewline:) ||
       selector == @selector(insertNewlineIgnoringFieldEditor:)) {
-    if (_onNext && _field.stringValue.length) {
+    if (_onNext && _textField.stringValue.length) {
       _onNext(YES);
     }
     return YES;

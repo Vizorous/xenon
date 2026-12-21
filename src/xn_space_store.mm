@@ -23,12 +23,16 @@ NSNotificationName const XNSpaceListDidChangeNotification = @"XNSpaceListDidChan
 
 @implementation XNSpaceStore {
   __weak id _engine;
+  NSMutableOrderedSet<NSString*>* _previous;
+  NSMutableArray<XNHistoryEntry*>* _visits;
   NSMutableArray<XNTab*>* _recent;  // Most recent first; may hold closed tabs.
 }
 
 - (instancetype)initWithEngine:(id)engine {
   if ((self = [super init])) {
     _engine = engine;
+    _previous = [NSMutableOrderedSet orderedSet];
+    _visits = [NSMutableArray array];
     _favorites = @[];
     _archivedTabs = @[];
     _extensionActions = @[];
@@ -37,13 +41,63 @@ NSNotificationName const XNSpaceListDidChangeNotification = @"XNSpaceListDidChan
   return self;
 }
 
-- (NSArray<XNTab*>*)recentTabs {
-  NSMutableArray<XNTab*>* open = [NSMutableArray array];
-  for (XNTab* tab in _recent) {
-    if ([_space.tabs indexOfObjectIdenticalTo:tab] != NSNotFound ||
-        [_favorites indexOfObjectIdenticalTo:tab] != NSNotFound) {
-      [open addObject:tab];
+- (NSArray<XNHistoryEntry*>*)history {
+  return _visits;
+}
+
+- (void)recordVisit:(NSString*)url title:(NSString*)title color:(NSColor*)color {
+  if ([url isEqualToString:XNNewTabURL]) return;
+  NSUInteger index = [_visits indexOfObjectPassingTest:^BOOL(XNHistoryEntry* e, NSUInteger, BOOL*) {
+    return [e.url isEqualToString:url];
+  }];
+  if (index != NSNotFound) [_visits removeObjectAtIndex:index];
+  XNHistoryEntry* entry = [[XNHistoryEntry alloc] init];
+  entry.url = url;
+  entry.title = title;
+  entry.date = [NSDate date];
+  entry.faviconColor = color;
+  [_visits insertObject:entry atIndex:0];
+  if (_visits.count > 200) [_visits removeLastObject];
+}
+
+- (XNTab*)previousLoadedTabExcluding:(XNTab*)excluded {
+  if (!_previous.count) return nil;
+  XNTab* best = nil;
+  NSUInteger rank = NSNotFound;
+  for (XNTab* tab in _space.tabs) {
+    if (tab == excluded || tab.unloaded || !tab.itemID) continue;
+    NSUInteger index = [_previous indexOfObject:tab.itemID];
+    if (index == 0) return tab;
+    if (index < rank) {
+      rank = index;
+      best = tab;
     }
+  }
+  return best;
+}
+
+- (BOOL)canArchiveTab:(XNTab*)tab {
+  return tab && !tab.pinned && !tab.isFavorite && !tab.isNewTabPage && [_space.tabs containsObject:tab];
+}
+
+- (NSArray<XNTab*>*)inactiveTabsOlderThan:(NSTimeInterval)interval {
+  if (interval <= 0) return @[];
+  NSDate* cutoff = [NSDate dateWithTimeIntervalSinceNow:-interval];
+  NSMutableArray* stale = [NSMutableArray array];
+  for (XNTab* tab in _space.tabs) {
+    if (!tab.pinned && tab != _activeTab && [tab.lastActiveDate compare:cutoff] == NSOrderedAscending) {
+      [stale addObject:tab];
+    }
+  }
+  return stale;
+}
+
+- (NSArray<XNTab*>*)recentTabs {
+  NSMutableSet* live = [NSMutableSet setWithArray:_space.tabs];
+  [live addObjectsFromArray:_favorites];
+  NSMutableArray* open = [NSMutableArray arrayWithCapacity:_recent.count];
+  for (XNTab* tab in _recent) {
+    if ([live containsObject:tab]) [open addObject:tab];
   }
   return open;
 }
@@ -66,7 +120,8 @@ NSNotificationName const XNSpaceListDidChangeNotification = @"XNSpaceListDidChan
   }
   [_recent removeObjectIdenticalTo:_activeTab];
   [_recent insertObject:_activeTab atIndex:0];
-  if (_recent.count > 64) {
+  // With many open tabs, prune only when closed entries can justify a scan.
+  if (_recent.count > _space.tabs.count + _favorites.count + 64) {
     [_recent setArray:self.recentTabs];
   }
 }
@@ -85,7 +140,15 @@ NSNotificationName const XNSpaceListDidChangeNotification = @"XNSpaceListDidChan
     case XNSpaceEventRefresh:
       _space = event.space;
       _favorites = event.favorites ?: @[];
-      _activeTab = event.activeTab;
+      if (_activeTab != event.activeTab) {
+        if (!_activeTab.isFavorite && _activeTab.itemID && [_space.tabs containsObject:_activeTab]) {
+          [_previous removeObject:_activeTab.itemID];
+          [_previous insertObject:_activeTab.itemID atIndex:0];
+          if (_previous.count > 50) [_previous removeObjectAtIndex:50];
+        }
+        if (event.activeTab.itemID) [_previous removeObject:event.activeTab.itemID];
+        _activeTab = event.activeTab;
+      }
       _archivedTabs = event.archivedTabs ?: @[];
       [self recordActiveTab];
       break;

@@ -15,6 +15,8 @@
 
 #import <Foundation/Foundation.h>
 
+@class NSColor;
+@class XNHistoryEntry;
 @class XNDownloadItem;
 @class XNExtensionAction;
 @class XNPermissionPrompt;
@@ -95,6 +97,13 @@ typedef NS_ENUM(NSInteger, XNSpaceEventKind) {
 // order.
 @property(nonatomic, readonly) NSArray<XNTab*>* recentTabs;
 
+// Page history and close fallback are separate from the switcher, which
+// can also offer favorites and unloaded tabs from a previous session.
+@property(nonatomic, readonly) NSArray<XNHistoryEntry*>* history;
+- (void)recordVisit:(NSString*)url title:(NSString*)title color:(NSColor*)color;
+- (nullable XNTab*)previousLoadedTabExcluding:(nullable XNTab*)excluded;
+- (BOOL)canArchiveTab:(nullable XNTab*)tab;
+- (NSArray<XNTab*>*)inactiveTabsOlderThan:(NSTimeInterval)interval;
 - (void)apply:(XNSpaceEvent*)event;
 @end
 
@@ -110,6 +119,12 @@ extern NSNotificationName const XNSpaceListDidChangeNotification;
 @property(nonatomic, readonly) NSArray<XNSpace*>* spaces;
 // The Space the shell shows.
 @property(nonatomic, readonly) NSInteger currentSpaceIndex;
+// Window hosts with live pages use stable registry IDs throughout a slide.
+// Standalone only blends its AppKit previews.
+@optional
+- (void)prewakeSpace:(NSInteger)spaceID;
+- (void)slideNearlyLandedAtSpace:(NSInteger)spaceID;
+- (void)slideFromSpace:(NSInteger)from toSpace:(NSInteger)to progress:(CGFloat)progress side:(NSInteger)side;
 @end
 
 NS_ASSUME_NONNULL_END

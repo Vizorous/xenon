@@ -136,13 +136,9 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
 @implementation XNSettingsWindowController {
   __weak id<XNBrowserModelProtocol> _model;
   XNPathfinderStore* _store;
-  NSArray<id<XNSettingsPane>>* _panes;
-  XNGlassView* _glass;
-  NSView* _host;
   NSToolbar* _toolbar;
   NSInteger _current;
-  NSView* _currentView;
-  // The scroll view that holds |_currentView| in the host (fades and removal).
+  // The scroll view that holds |_sectionView| in the host (fades and removal).
   NSView* _currentContainer;
   id<XNSettingsPane> _currentPane;
   // Bumped when a transition starts or is snapped, so a stale completion
@@ -156,10 +152,6 @@ NSString* XNSettingsSectionIdentifier(XNSettingsSection section) {
   // -setStore: was called (tests): keep that store instead of following
   // XNPathfinderStore.shared.
   BOOL _customStore;
-  // The model's store and its Space list (xn_space_store.h).
-  NSArray* _modelObservers;
-  id _resetObserver;
-  id _moveObserver;
   NSURL* _stateFileURL;
   // Our own -setFrame: calls are not the person moving the window.
   BOOL _settingFrame;
@@ -205,6 +197,14 @@ static XNSettingsWindowController* gSharedSettingsController;
     ];
     [self buildChrome];
     [self buildToolbar];
+    NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(windowMoved:)
+                   name:NSWindowDidMoveNotification object:window];
+    [center addObserver:self selector:@selector(settingsReset:)
+                   name:XNSettingsDidResetNotification object:nil];
+    for (NSString* name in @[ XNSpaceStoreDidChangeNotification, XNSpaceListDidChangeNotification ]) {
+      [center addObserver:self selector:@selector(spacesChanged:) name:name object:nil];
+    }
   }
   return self;
 }
@@ -218,14 +218,10 @@ static XNSettingsWindowController* gSharedSettingsController;
   [self configurePanes];
 }
 - (XNSettingsSection)currentSection { return (XNSettingsSection)_current; }
-- (NSArray<id<XNSettingsPane>>*)panes { return _panes; }
 - (id<XNSettingsPane>)currentPane { return _currentPane ?: _panes[(NSUInteger)_current]; }
 - (BOOL)animationsEnabled { return _animationsEnabled; }
 - (void)setAnimationsEnabled:(BOOL)on { _animationsEnabled = on; }
 - (BOOL)transitionRunning { return _fadeRunning || _resizeTimer != nil; }
-- (XNGlassView*)glassView { return _glass; }
-- (NSView*)sectionView { return _currentView; }
-- (NSView*)paneHostView { return _host; }
 - (NSScrollView*)sectionScrollView { return (NSScrollView*)_currentContainer; }
 - (XNPathfinderSettingsView*)pathfinderView {
   for (id<XNSettingsPane> p in _panes) {
@@ -390,12 +386,12 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   XNPinEdges(behind, root, NSEdgeInsetsZero);
   // No colour wash (the blue / pink / teal pools): the settings stay neutral dark.
 
-  _glass = [[XNGlassView alloc] init];
-  _glass.translatesAutoresizingMaskIntoConstraints = NO;
-  _glass.cornerRadius = 16;
-  _glass.strength = 0.75;
-  _glass.blur = 0.75;
-  [root addSubview:_glass];
+  _glassView = [[XNGlassView alloc] init];
+  _glassView.translatesAutoresizingMaskIntoConstraints = NO;
+  _glassView.cornerRadius = 16;
+  _glassView.strength = 0.75;
+  _glassView.blur = 0.75;
+  [root addSubview:_glassView];
 
   // The panes' host: clips them (a fading pane stretches with the window) and
   // carries the card outline.
@@ -408,16 +404,16 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   host.borderColor = XNTheme.toolbarSeparator;
   host.borderWidth = 0.5;
   host.clipsContent = YES;
-  _host = host;
-  _glass.contentView = host;
-  XNPinEdges(host, _glass, NSEdgeInsetsZero);
+  _paneHostView = host;
+  _glassView.contentView = host;
+  XNPinEdges(host, _glassView, NSEdgeInsetsZero);
   // Below the title bar and toolbar (the content view runs under them).
   NSLayoutGuide* layout = (NSLayoutGuide*)window.contentLayoutGuide;
   XNActivate(@[
-    [_glass.topAnchor constraintEqualToAnchor:layout.topAnchor constant:kCardInset],
-    [_glass.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:kCardInset],
-    [_glass.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-kCardInset],
-    [_glass.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-kCardInset],
+    [_glassView.topAnchor constraintEqualToAnchor:layout.topAnchor constant:kCardInset],
+    [_glassView.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:kCardInset],
+    [_glassView.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-kCardInset],
+    [_glassView.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-kCardInset],
   ]);
 }
 
@@ -495,10 +491,10 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   _generation++;
   _fadeRunning = NO;
   [self stopResizeTimer];
-  for (NSView* v in [_host.subviews copy]) {
+  for (NSView* v in [_paneHostView.subviews copy]) {
     [v removeFromSuperview];
   }
-  _currentView = nil;
+  _sectionView = nil;
   _currentContainer = nil;
   _currentPane = nil;
 }
@@ -516,14 +512,12 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
       }
     }
   }
-  [self observeMoves];
   // The shared store may have been installed after this controller was made
   // (Chromium: local state's `xenon.pathfinder`, set up with the first window).
   if (!_customStore) {
     _store = XNPathfinderStore.shared;
   }
   [self configurePanes];
-  [self observeChanges];
   // Built hidden: no animation; the frame is right before it is shown.
   [self showPaneAtIndex:section force:YES animated:NO];
   NSRect restored;
@@ -572,77 +566,27 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   }
   [self setModel:replacement];
   [self configurePanes];
-  [self observeChanges];
   [self showPaneAtIndex:_current force:YES animated:NO];
 }
 
-- (void)observeMoves {
-  if (!_moveObserver) {
-    __weak XNSettingsWindowController* weakSelf = self;
-    _moveObserver = [NSNotificationCenter.defaultCenter
-        addObserverForName:NSWindowDidMoveNotification
-                    object:self.window
-                     queue:nil
-                usingBlock:^(NSNotification* note) { [weakSelf windowMoved:note]; }];
+- (void)spacesChanged:(NSNotification*)note {
+  if (_current == XNSettingsSectionAppearance && self.window.isVisible &&
+      (note.object == _model || note.object == _model.spaceList) &&
+      ![(XNAppearancePane*)_currentPane refreshSpaces]) {
+    [(XNSettingsPaneBase*)_currentPane invalidate];
+    [self showPaneAtIndex:_current force:YES animated:NO];
   }
 }
 
-- (void)observeChanges {
-  for (id observer in _modelObservers) {
-    [NSNotificationCenter.defaultCenter removeObserver:observer];
-  }
-  if (_resetObserver) {
-    [NSNotificationCenter.defaultCenter removeObserver:_resetObserver];
-    _resetObserver = nil;
-  }
-  __weak XNSettingsWindowController* weakSelf = self;
-  // The Spaces list (in Appearance) follows the model and its window's list.
-  void (^changed)(NSNotification*) = ^(NSNotification* note) {
-    XNSettingsWindowController* s = weakSelf;
-    if (s && s->_current == XNSettingsSectionAppearance && s.window.isVisible &&
-        (note.object == s->_model || note.object == s->_model.spaceList)) {
-      [s reloadCurrentPane];
-    }
-  };
-  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
-  _modelObservers = @[
-    [center addObserverForName:XNSpaceStoreDidChangeNotification object:nil queue:nil usingBlock:changed],
-    [center addObserverForName:XNSpaceListDidChangeNotification object:nil queue:nil usingBlock:changed],
-  ];
-  _resetObserver = [NSNotificationCenter.defaultCenter
-      addObserverForName:XNSettingsDidResetNotification
-                  object:nil
-                   queue:nil
-              usingBlock:^(NSNotification* note) {
-                XNSettingsWindowController* s = weakSelf;
-                if (s && s.window.isVisible) {
-                  [s reloadCurrentPane];
-                }
-              }];
+- (void)settingsReset:(NSNotification*)note {
+  if (!self.window.isVisible) return;
+  [self configurePanes];
+  [self showPaneAtIndex:_current force:YES animated:NO];
 }
 
 - (void)dealloc {
   [_moveFlushTimer invalidate];
-  if (_moveObserver) {
-    [NSNotificationCenter.defaultCenter removeObserver:_moveObserver];
-  }
-  for (id observer in _modelObservers) {
-    [NSNotificationCenter.defaultCenter removeObserver:observer];
-  }
-  if (_resetObserver) {
-    [NSNotificationCenter.defaultCenter removeObserver:_resetObserver];
-  }
-}
-
-// Rebuilds the visible pane from the model (no fade) and refits the window.
-- (void)reloadCurrentPane {
-  // Other panes are rebuilt when they are shown.
-  for (id<XNSettingsPane> p in _panes) {
-    if (p != _currentPane) {
-      [(XNSettingsPaneBase*)p invalidate];
-    }
-  }
-  [self showPaneAtIndex:_current force:YES animated:NO];
+  [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
 #pragma mark Selecting
@@ -671,7 +615,7 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
 - (void)snapTransition {
   _generation++;
   _fadeRunning = NO;
-  for (NSView* v in [_host.subviews copy]) {
+  for (NSView* v in [_paneHostView.subviews copy]) {
     if (v != _currentContainer) {
       [v removeFromSuperview];
     }
@@ -694,7 +638,7 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   }
   _toolbar.selectedItemIdentifier = pane.identifier;
   self.window.title = pane.title;
-  if (!force && _currentView && pane == _currentPane) {
+  if (!force && _sectionView && pane == _currentPane) {
     return;
   }
   [self snapTransition];
@@ -706,7 +650,7 @@ static NSString* const kStateTopLeftYKey = @"topLeftY";
   [pane willShow];
   NSView* paneView = pane.view;
   NSView* view = [self installView:paneView];
-  _currentView = paneView;
+  _sectionView = paneView;
   _currentContainer = view;
   _currentPane = pane;
   BOOL fade = animated && old && [self shouldAnimate];
@@ -775,7 +719,7 @@ static void CollectKeyViews(NSView* view, NSMutableArray<NSView*>* out) {
 
 - (NSArray<NSView*>*)keyViewOrder {
   NSMutableArray<NSView*>* views = [NSMutableArray array];
-  CollectKeyViews(_currentView, views);
+  CollectKeyViews(_sectionView, views);
   // Sorted in reading order; controls on one line (within 6 points) by x.
   [views sortUsingComparator:^NSComparisonResult(NSView* a, NSView* b) {
     NSRect ra = [a convertRect:a.bounds toView:nil], rb = [b convertRect:b.bounds toView:nil];
@@ -837,14 +781,10 @@ static void CollectKeyViews(NSView* view, NSMutableArray<NSView*>* out) {
   scroll.contentView = clip;
   scroll.documentView = view;
   scroll.accessibilityElement = NO;
-  [_host addSubview:scroll];
-  NSView* host = _host;
+  [_paneHostView addSubview:scroll];
+  XNPinEdges(scroll, _paneHostView, NSEdgeInsetsZero);
   NSClipView* contentView = scroll.contentView;
   XNActivate(@[
-    [scroll.topAnchor constraintEqualToAnchor:host.topAnchor],
-    [scroll.bottomAnchor constraintEqualToAnchor:host.bottomAnchor],
-    [scroll.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
-    [scroll.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
     [view.topAnchor constraintEqualToAnchor:contentView.topAnchor],
     [view.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor],
     [view.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor],
@@ -858,12 +798,7 @@ static void CollectKeyViews(NSView* view, NSMutableArray<NSView*>* out) {
   // Full-size content: the frame is the card plus its insets plus the title
   // bar and toolbar (measured, not derived from the style mask).
   // Same height on every tab: the Profiles pane's. A taller pane scrolls.
-  CGFloat paneHeight = self.currentPane.fittingHeight;
-  for (id<XNSettingsPane> p in _panes) {
-    if ([p.identifier isEqualToString:@"profiles"]) {
-      paneHeight = p.fittingHeight;
-    }
-  }
+  CGFloat paneHeight = _panes[XNSettingsSectionProfiles].fittingHeight;
   CGFloat height = paneHeight + 2 * kCardInset + [self chromeHeight];
   NSRect cur = self.window.frame;
   NSRect f = NSMakeRect(0, 0, kXNSettingsPaneWidth + 2 * kCardInset, height);

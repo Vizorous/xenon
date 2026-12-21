@@ -59,6 +59,7 @@ typedef NS_ENUM(NSInteger, XNCrashReportingMode) {
 // Settings or from any profile's chrome://settings.
 extern NSNotificationName const XNBrowserSettingsDidChangeNotification;
 
+extern const NSUInteger kXNMaxArchivedTabs;
 // Most favorite tiles a model holds (the row wraps every 4).
 extern const NSInteger kXNMaxFavorites;  // 12
 
@@ -166,8 +167,7 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 // A favorite's original page; closing the favorite resets it to this.
 @property(nonatomic, copy, nullable) NSString* homeURL;
 @property(nonatomic, copy, nullable) NSString* homeTitle;
-// Chromium model: the id of the tab's saved item (Xenon State). Nil in the
-// mock.
+// Stable saved item ID in Chromium, local ID in the mock.
 @property(nonatomic, copy, nullable) NSString* itemID;
 // Chromium model: a saved tab / favorite with no page yet (after a restart):
 // the row shows its saved title and favicon; selecting it opens the page.
@@ -355,16 +355,6 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // Visited pages, newest first, one entry per URL (max 200).
 @property(nonatomic, readonly) NSArray<XNHistoryEntry*>* history;
 
-// A slide to the Space at |index| has just started (committed); the model
-// may prepare it (Chromium wakes the incoming Space's page).
-- (void)spaceSlideCommittedToIndex:(NSInteger)index;
-// The committed slide to |index| is nearly in place: the model may show it.
-- (void)spaceSlideNearlyLandedAtIndex:(NSInteger)index;
-// Every frame of a Space slide (trackpad swipe, its spring, a click or key
-// slide): how far (0 to 1) the sidebar has moved from the Space at |from|
-// towards the one at |to| (|to| == |from| or 0: at rest / cancelled).
-// Chromium moves the Spaces' pages with it.
-- (void)spaceSlideFromIndex:(NSInteger)from toIndex:(NSInteger)to progress:(CGFloat)progress;
 // The engine of the Space at |index| of |spaceList| (this one for its own
 // Space); nil while that Space has no engine yet. The shell reads a
 // neighbour's store through it to blend its top bar and empty state with a
@@ -467,6 +457,48 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // is persisted. The UI drops space switching and favorites and uses the
 // private look (dark, violet-tinted glass).
 @property(nonatomic, readonly, getter=isPrivateWindow) BOOL privateWindow;
+@end
+
+// Shared engine for Chromium and in-memory pages. Keep live state separate
+// from the last snapshot published to the UI (store).
+@interface XNTabEngine : NSObject <XNTabCommands> {
+ @protected
+  XNSpaceStore* _store;
+  XNSpace* _space;
+  BOOL _privateWindow;
+  NSMutableArray<XNTab*>* _archivedTabs;
+  NSNumber* _archiveOverride;
+  NSTimer* _archiveTimer;
+  XNPermissionPrompt* _permissionPrompt;
+  XNTab* _trackedActive;
+}
+@property(nonatomic, readonly) XNSpace* space;
+@property(nonatomic, readonly, getter=isPrivateWindow) BOOL privateWindow;
+@property(nonatomic, readonly) NSArray<XNHistoryEntry*>* history;
+- (void)emit:(XNSpaceEventKind)kind tabs:(NSArray<XNTab*>*)tabs;
+- (nullable NSDate*)trackActiveTab:(nullable XNTab*)tab;
+- (nullable XNTab*)rowAfterClosingFavorite;
+- (nullable XNProfileInfo*)addProfileNamed:(NSString*)name emoji:(nullable NSString*)emoji;
+@end
+
+// The providers own the page and decide when a change has been accepted.
+@interface XNTabEngine (PageProvider)
+@property(nonatomic, readonly, nullable) XNTab* activeTab;
+@property(nonatomic, readonly) NSArray<XNExtensionAction*>* extensionActions;
+@property(nonatomic, readonly) NSArray<XNDownloadItem*>* downloads;
+- (void)placeLocalTab:(XNTab*)tab pinned:(BOOL)pinned atIndex:(NSInteger)index;
+- (NSMutableArray*)favoriteRecords;
+- (nullable id)convertTabToFavorite:(XNTab*)tab;
+- (void)favoritesChanged;
+- (void)showTab:(XNTab*)tab;
+- (void)closeRow:(XNTab*)tab;
+- (void)closeRows:(NSArray<XNTab*>*)tabs keeping:(XNTab*)keep;
+- (void)duplicateRow:(XNTab*)tab atIndex:(NSInteger)index;
+- (NSTimeInterval)archiveInterval;
+- (void)archiveTabs:(NSArray<XNTab*>*)tabs;
+- (nullable XNProfileInfo*)createSpace:(NSString*)name
+                                 emoji:(nullable NSString*)emoji
+                           withProfile:(BOOL)profile;
 @end
 
 NS_ASSUME_NONNULL_END

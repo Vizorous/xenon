@@ -93,29 +93,43 @@
 
 namespace {
 
-constexpr NSTimeInterval kArchiveCheckSeconds = 30;
 // Favicons cached for history / unloaded rows / the command bar.
 constexpr NSUInteger kFaviconCacheLimit = 500;
+constexpr uint32_t kUserClose = TabCloseTypes::CLOSE_USER_GESTURE |
+                                TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB;
 
 // Cache key of a page's favicon: its host (one icon per site, so thousands
 // of page URLs of a site share an entry); the whole spec for host-less URLs.
 NSString* FaviconCacheKey(const GURL& gurl) {
   return base::SysUTF8ToNSString(gurl.has_host() ? gurl.host() : gurl.spec());
 }
-constexpr NSUInteger kMaxArchivedTabs = 50;
-constexpr NSUInteger kMaxHistory = 200;
 // Saved favicons are this many pixels square (16pt at 2x).
 constexpr NSInteger kFaviconPixels = 32;
 
 // Xenon metadata carried by each WebContents: the item (XNProfileState) it
 // shows. It follows the tab into another window (items are per profile).
-class XenonTabData : public content::WebContentsUserData<XenonTabData> {
+class XenonTabData : public content::WebContentsUserData<XenonTabData>,
+                     public content::WebContentsObserver {
  public:
   ~XenonTabData() override = default;
+
+  // Only a confirmed deletion commits a requested archive. A cancelled
+  // beforeunload must not turn a later ordinary close into an archive.
+  XNStoredArchivedTab* pending_archive = nil;
+  bool empty_on_close = false;
+  void CancelClose() {
+    pending_archive = nil;
+    empty_on_close = false;
+  }
+  void BeforeUnloadFired(bool proceed) override {
+    if (!proceed) CancelClose();
+  }
 
   bool initialized = false;
   // A favorite's or a tab's item id ("" = not mapped yet).
   std::string item_id;
+  // Validated when the strip changes. The profile owns the record.
+  __weak XNStoredItem* item = nil;
   // A WebContents with no row: it only keeps the (hidden) window alive while
   // the empty state shows (a Chromium window cannot have zero tabs). Never
   // gets an item; closed as soon as a real tab is shown.
@@ -124,7 +138,8 @@ class XenonTabData : public content::WebContentsUserData<XenonTabData> {
  private:
   friend class content::WebContentsUserData<XenonTabData>;
   explicit XenonTabData(content::WebContents* contents)
-      : content::WebContentsUserData<XenonTabData>(*contents) {}
+      : content::WebContentsUserData<XenonTabData>(*contents),
+        content::WebContentsObserver(contents) {}
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 
@@ -253,7 +268,7 @@ NSData* FaviconPNG(NSImage* image) {
                                simple:(BOOL)simple;
 - (void)tabChangedForContents:(content::WebContents*)contents;
 - (void)unloadedFaviconArrived;
-- (void)tabContentsClosed:(content::WebContents*)contents;
+- (void)tabContentsClosed:(content::WebContents*)contents wasActive:(BOOL)wasActive;
 - (void)stripSelectionChanged;
 - (void)contentsReplaced:(content::WebContents*)old
                     with:(content::WebContents*)replacement;
@@ -300,7 +315,10 @@ class XNTabStripObserver : public TabStripModelObserver {
             (removed.remove_reason == TabRemovedReason::kDeleted ||
              removed.remove_reason ==
                  TabRemovedReason::kDeletedAndExpandSidePanel)) {
-          [owner_ tabContentsClosed:removed.contents];
+          [owner_ tabContentsClosed:removed.contents wasActive:removed.contents == selection.old_contents];
+        } else if (removed.contents) {
+          // Detach / transfer is not a close.
+          TabData(removed.contents)->CancelClose();
         }
       }
     } else if (change.type() == TabStripModelChange::kReplaced) {
@@ -329,6 +347,10 @@ class XNTabStripObserver : public TabStripModelObserver {
     }
     [owner_ tabStripModelChangedWithDirty:std::move(dirty) simple:simple];
   }
+  void OnTabCloseCancelled(const tabs::TabInterface* tab) override {
+    if (auto* contents = tab->GetContents()) TabData(contents)->CancelClose();
+  }
+
   void OnTabChangedAt(tabs::TabInterface* tab,
                       TabChangeType change_type) override {
     [owner_ tabChangedForContents:tab ? tab->GetContents() : nullptr];
@@ -426,10 +448,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 @implementation XNChromiumBrowserModel {
-  XNSpaceStore* _store;
   raw_ptr<BrowserWindowInterface> _browser;
   raw_ptr<TabStripModel> _tabStrip;
-  BOOL _privateWindow;  // Incognito or guest profile.
   std::unique_ptr<XNTabStripObserver> _observer;
   std::unique_ptr<XNProgressObserver> _progressObserver;
   // The xenon.* settings (and the Helium / Chromium prefs Xenon maps to its
@@ -444,8 +464,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   // Spaces, folders, favorites, tab items and the archive, shared by every
   // window of the profile (persisted). See xn_profile_state.h.
   XNProfileState* _state;
-  // The engine's one Space; its rows are rebuilt in place.
-  XNSpace* _space;
   // One XNTab per tab item this window owns (loaded or not), stable so rows
   // keep their identity when an item loads.
   NSMutableDictionary<NSString*, XNTab*>* _itemTabs;
@@ -453,8 +471,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   NSMutableDictionary<NSString*, XNTab*>* _favoriteTabs;
   // The registry id of this engine's Space (0: private window, no registry).
   NSInteger _spaceID;
-  // The page's pending permission request (see -showPermissionPrompt:).
-  XNPermissionPrompt* _permissionPrompt;
   // One of our own commands is opening a tab: it goes to the end of the
   // unpinned section, not after its opener.
   BOOL _openingTab;
@@ -463,26 +479,13 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   NSString* _pendingItemID;
   // The last tab shown; the empty state keeps it as the row to go back to.
   __weak XNTab* _lastActive;
-  XNTab* _trackedActive;
   // No tab is shown (a space with nothing open, the last shown tab closed):
   // the UI shows the empty state; the strip's active WebContents stays
   // hidden behind it. Reset when a tab is shown.
   BOOL _emptyState;
-  // Our own close of the shown tab is in flight (Chromium may finish it
-  // asynchronously and re-selects another tab then): that selection must not
-  // end the empty state. Cleared when the WebContents is gone.
-  raw_ptr<content::WebContents> _emptyClosing;
-  // Item ids that were shown before, most recent first.
-  NSMutableArray<NSString*>* _tabHistoryIDs;
-  NSMutableArray<XNTab*>* _archivedTabs;
+  NSMutableArray<XNStoredArchivedTab*>* _archiveBatch;
   // The state's archive records behind |_archivedTabs| (this Space's only).
-  NSMutableArray<XNStoredArchivedTab*>* _archivedRecords;
-  NSMutableArray<XNHistoryEntry*>* _history;
-  NSTimer* _archiveTimer;
-  // `--archive-after=<seconds>`: wins over the persisted value for this run;
-  // never written to defaults.
-  BOOL _hasArchiveOverride;
-  NSTimeInterval _archiveOverride;
+  NSArray<XNStoredArchivedTab*>* _archivedRecords;
   BOOL _updatePending;
   // Incremental updates: WebContents whose page state must be re-read at the
   // next rebuild; |_fullDirty| = re-read everything (anything that is not a
@@ -520,14 +523,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if ((self = [super init])) {
     _browser = browser;
     _tabStrip = browser->GetTabStripModel();
-    _store = [[XNSpaceStore alloc] initWithEngine:self];
-    _space = [[XNSpace alloc] init];
-    _tabHistoryIDs = [NSMutableArray array];
     _itemTabs = [NSMutableDictionary dictionary];
     _favoriteTabs = [NSMutableDictionary dictionary];
-    _archivedTabs = [NSMutableArray array];
-    _archivedRecords = [NSMutableArray array];
-    _history = [NSMutableArray array];
     _recordedURLs = [NSMapTable weakToStrongObjectsMapTable];
     _faviconCache = [[XNLRUCache alloc] initWithLimit:kFaviconCacheLimit];
     _faviconMisses = [[XNLRUCache alloc] initWithLimit:kFaviconCacheLimit];
@@ -591,20 +588,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       _services = std::make_unique<xenon::ChromiumServices>(
           browser, browserView, std::move(callbacks));
     }
-    {
-      const base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
-      if (cl->HasSwitch("archive-after")) {
-        _archiveOverride = [base::SysUTF8ToNSString(
-            cl->GetSwitchValueASCII("archive-after")) doubleValue];
-        _hasArchiveOverride = YES;
-      }
+    const auto* cl = base::CommandLine::ForCurrentProcess();
+    if (cl->HasSwitch("archive-after")) {
+      _archiveOverride = @([NS(cl->GetSwitchValueASCII("archive-after")) doubleValue]);
     }
-    _archiveTimer = [NSTimer
-        scheduledTimerWithTimeInterval:kArchiveCheckSeconds
-                               repeats:YES
-                                 block:^(NSTimer* timer) {
-                                   [weakSelf archiveInactiveTabs];
-                                 }];
     [self adoptUnownedItems];
     [self rebuild];
     [self syncArchive];
@@ -613,40 +600,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     [self emit:XNSpaceEventDownloads tabs:@[]];
   }
   return self;
-}
-
-- (XNSpaceStore*)store {
-  return _store;
-}
-
-// Reports the live state to the store (xn_space_store.h); only what |kind|
-// changes is read.
-- (void)emit:(XNSpaceEventKind)kind tabs:(NSArray<XNTab*>*)tabs {
-  XNSpaceEvent* event = [[XNSpaceEvent alloc] init];
-  event.kind = kind;
-  switch (kind) {
-    case XNSpaceEventStructure:
-    case XNSpaceEventRefresh:
-      event.space = _space;
-      event.favorites = self.favorites;
-      event.activeTab = self.activeTab;
-      event.archivedTabs = self.archivedTabs;
-      break;
-    case XNSpaceEventTabs:
-    case XNSpaceEventLoadProgress:
-      event.tabs = tabs;
-      break;
-    case XNSpaceEventExtensions:
-      event.extensionActions = self.extensionActions;
-      break;
-    case XNSpaceEventDownloads:
-      event.downloads = self.downloads;
-      break;
-    case XNSpaceEventPermissionPrompt:
-      event.permissionPrompt = _permissionPrompt;
-      break;
-  }
-  [_store apply:event];
 }
 
 - (void)dealloc {
@@ -675,18 +628,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 - (void)shutdown {
   [self windowGone];
-  [NSNotificationCenter.defaultCenter removeObserver:self
-                                                name:XNSpaceRegistryDidChangeNotification
-                                              object:nil];
-  [NSNotificationCenter.defaultCenter removeObserver:self
-                                                name:XNProfileStateDidChangeNotification
-                                              object:_state];
-  [NSNotificationCenter.defaultCenter removeObserver:self
-                                                name:XNProfileStateDidLoadNotification
-                                              object:_state];
-  [NSNotificationCenter.defaultCenter removeObserver:self
-                                                name:XNTabMediaDidChangeNotification
-                                              object:nil];
+  [NSNotificationCenter.defaultCenter removeObserver:self];
   _faviconTracker.reset();
   [_faviconWaiters removeAllObjects];
   _services.reset();
@@ -732,9 +674,48 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     XNChromiumBrowserModel* strongSelf = weakSelf;
     if (strongSelf) {
       strongSelf->_updatePending = NO;
-      [strongSelf incrementalUpdateAndNotify];
+      [strongSelf flushPageChanges];
     }
   });
+}
+
+// Structural callbacks synchronously rebuild _tabs and drain _dirtyContents.
+// Only use queued addresses as keys until matched against the live bindings.
+- (void)flushPageChanges {
+  if (_fullDirty || _forceFullNotify) {
+    [self incrementalUpdateAndNotify];
+    return;
+  }
+  if (_dirtyContents.empty() || !_tabStrip) return;
+
+  for (auto* key : _dirtyContents) {
+    auto it = _tabs.find(key);
+    if (it == _tabs.end()) continue;  // Closed or an empty-state placeholder.
+    XenonTabData* data = TabData(it->first);
+    XNStoredItem* item = data->item;
+    if (!item || data->orphan || it->second.isFavorite || item.owner != self ||
+        ![item.identifier isEqualToString:it->second.itemID]) {
+      [self incrementalUpdateAndNotify];
+      return;
+    }
+  }
+  std::set<content::WebContents*> pending;
+  pending.swap(_dirtyContents);
+  _incrementalUpdateCount++;
+  _pageUpdateCount++;
+  _refreshedTabs = [NSMutableArray array];
+  const BOOL frozen = [self stateFrozen];
+  BOOL dirty = NO;
+  for (auto* key : pending) {
+    auto it = _tabs.find(key);
+    if (it == _tabs.end()) continue;
+    auto* contents = it->first;
+    XNStoredItem* item = TabData(contents)->item;
+    if (!frozen) dirty |= [self updateItem:item fromContents:contents];
+    [self refreshRow:it->second item:item contents:contents];
+  }
+  if (dirty) [_state setNeedsSave];
+  if (_refreshedTabs.count) [self emit:XNSpaceEventTabs tabs:_refreshedTabs];
 }
 
 // A change with an unknown cause (bookmarks, services):
@@ -860,10 +841,12 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 - (void)syncArchive {
+  // Records are immutable after insertion. Retain the same menu targets and
+  // decoded favicons across unrelated profile changes.
+  if ([_archivedRecords isEqualToArray:_state.archive]) return;
+  _archivedRecords = [_state.archive copy];
   [_archivedTabs removeAllObjects];
-  [_archivedRecords removeAllObjects];
-  for (XNStoredArchivedTab* stored in _state.archive) {
-    [_archivedRecords addObject:stored];
+  for (XNStoredArchivedTab* stored in _archivedRecords) {
     XNTab* tab = [XNTab tabWithTitle:stored.title
                                  url:stored.url
                         faviconColor:XNFaviconColorForURL(stored.url)];
@@ -928,18 +911,28 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   });
 }
 
-- (void)tabContentsClosed:(content::WebContents*)contents {
+- (void)tabContentsClosed:(content::WebContents*)contents wasActive:(BOOL)wasActive {
   if ([self stateFrozen]) {
     return;  // Window closing / quitting: see -windowGone.
   }
-  if (contents == _emptyClosing) {
-    _emptyClosing = nullptr;
-  }
   XenonTabData* data = XenonTabData::FromWebContents(contents);
+  // A declined close must leave the current page visible. A delayed close
+  // must never hide a different page the user selected in the meantime.
+  if (wasActive && data && data->empty_on_close) _emptyState = YES;
   XNStoredItem* item = data ? [_state tabWithID:NS(data->item_id)] : nil;
   // A favorite's page closing leaves the favorite alone, and closing a pinned
   // tab only unloads it: the item stays pinned in its space.
   if (item && item.owner == self && !item.pinned) {
+    if (data->pending_archive && data->item == item) {
+      if (_archiveBatch) {
+        [_archiveBatch addObject:data->pending_archive];
+      } else {
+        // A delayed approval arrived after the original batch returned.
+        [_state.archive insertObject:data->pending_archive atIndex:0];
+        [self scheduleStateChanged];
+      }
+      data->pending_archive = nil;
+    }
     [_state.tabs removeObjectIdenticalTo:item];
     [_state setNeedsSave];
   }
@@ -948,9 +941,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // Chromium (or one of our commands) made another tab the active one: a tab is
 // shown again, so the empty state ends.
 - (void)stripSelectionChanged {
-  if (!_emptyClosing) {
-    _emptyState = NO;
-  }
+  _emptyState = NO;
 }
 
 - (void)contentsReplaced:(content::WebContents*)old
@@ -1092,13 +1083,14 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   return NO;
 }
 
-// An unloaded row: everything from the item.
-- (void)fillTab:(XNTab*)tab fromItem:(XNStoredItem*)item {
+// An unloaded favorite keeps its activity timestamp and last icon until
+// the saved home icon arrives. Regular rows take both from the stored item.
+- (void)fillTab:(XNTab*)tab fromItem:(XNStoredItem*)item favorite:(BOOL)favorite {
   if (![tab.url isEqualToString:item.url]) {
     tab.url = item.url;
   }
-  BOOL ntp = [item.url isEqualToString:XNNewTabURL];
-  tab.title = item.title.length ? item.title : (ntp ? @"New Tab" : item.url);
+  BOOL ntp = !favorite && [item.url isEqualToString:XNNewTabURL];
+  tab.title = (favorite || item.title.length) ? item.title : (ntp ? @"New Tab" : item.url);
   tab.loading = NO;
   tab.canGoBack = NO;
   tab.canGoForward = NO;
@@ -1115,8 +1107,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
                              [weakSelf unloadedFaviconArrived];
                            }];
   }
-  tab.favicon = favicon;
-  tab.lastActiveDate = item.lastActive;
+  if (!favorite || favicon || !tab.favicon) tab.favicon = favicon;
+  if (!favorite) tab.lastActiveDate = item.lastActive;
   tab.unloaded = YES;
 }
 
@@ -1191,7 +1183,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   if (!ntp && !tab.loading &&
       ![[_recordedURLs objectForKey:tab] isEqualToString:url]) {
     [_recordedURLs setObject:url forKey:tab];
-    [self recordVisit:url title:title color:tab.faviconColor];
+    [_store recordVisit:url title:title color:tab.faviconColor];
   }
 }
 
@@ -1203,6 +1195,14 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 - (void)rebuild {
   _fullDirty = YES;
   [self rebuildIncrementally];
+}
+
+- (void)refreshRow:(XNTab*)tab item:(XNStoredItem*)item contents:(content::WebContents*)contents {
+  [self updateTab:tab fromContents:contents];
+  _tabsRefreshedCount++;
+  [_refreshedTabs addObject:tab];
+  if (HasNoCommit(contents) && item.title.length) tab.title = item.title;
+  if (!tab.favicon) tab.favicon = item.faviconImage;
 }
 
 // Rebuilds the model. A tab's page state (updateItem / updateTab) is re-read
@@ -1223,6 +1223,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   BOOL dirty = NO;
   BOOL ownershipChanged = NO;
   NSMutableSet<NSString*>* openFavorites = [NSMutableSet set];
+  // Index once per structural update instead of scanning the profile per page.
+  NSMutableDictionary<NSString*, XNStoredItem*>* records =
+      [NSMutableDictionary dictionaryWithCapacity:_state.tabs.count];
+  for (XNStoredItem* record in _state.tabs) records[record.identifier] = record;
   // Tab item id -> its WebContents in this window.
   NSMutableDictionary<NSString*, NSValue*>* loaded = [NSMutableDictionary dictionary];
   content::WebContents* active = nullptr;
@@ -1279,7 +1283,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
         }
         itemID = nil;  // A second copy: a normal tab.
       }
-      XNStoredItem* item = [_state tabWithID:itemID];
+      XNStoredItem* item = itemID.length ? records[itemID] : nil;
       if (item && (loaded[itemID] ||
                    (item.owner && item.owner != self &&
                     [item.owner hasLoadedItem:itemID]))) {
@@ -1296,6 +1300,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
         item.owner = self;
         ownershipChanged = YES;
       }
+      data->item = item;
       loaded[item.identifier] = [NSValue valueWithPointer:contents];
       if (!frozen &&
           (full || justInitialized || !_itemTabs[item.identifier] ||
@@ -1324,19 +1329,11 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     if (contents) {
       // An unloaded row that just got its page must be read too.
       if (full || freshTab || tab.unloaded || dirtyContents.count(contents)) {
-        [self updateTab:tab fromContents:contents];
-        _tabsRefreshedCount++;
-        [_refreshedTabs addObject:tab];
-        if (HasNoCommit(contents) && item.title.length) {
-          tab.title = item.title;  // Opening: keep the saved title meanwhile.
-        }
-        if (!tab.favicon) {
-          tab.favicon = item.faviconImage;
-        }
+        [self refreshRow:tab item:item contents:contents];
       }
       _tabs[contents] = tab;
     } else {
-      [self fillTab:tab fromItem:item];
+      [self fillTab:tab fromItem:item favorite:NO];
       if (freshTab) {
         [_refreshedTabs addObject:tab];
       }
@@ -1355,7 +1352,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   for (XNStoredItem* record in _state.favorites) {
     XNTab* tab = [self favoriteTabForItem:record];
     if (![openFavorites containsObject:record.identifier]) {
-      [self resetFavoriteTab:tab toItem:record];
+      [self fillTab:tab fromItem:record favorite:YES];
     }
     [favorites addObject:tab];
   }
@@ -1377,22 +1374,15 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   _space.activeIndex =
       index == NSNotFound || rows[index].unloaded ? -1 : (NSInteger)index;
 
-  // Stamp activity for auto-archiving, like the mock engine.
-  if (activeTab != _trackedActive) {
-    [self recordTabHistoryFrom:_trackedActive to:activeTab];
-    NSDate* now = [NSDate date];
-    _trackedActive.lastActiveDate = now;
-    activeTab.lastActiveDate = now;
-    if (!frozen) {
-      for (XNStoredItem* item in @[ [self itemForTab:_trackedActive] ?: NSNull.null,
-                                    [self itemForTab:activeTab] ?: NSNull.null ]) {
-        if ([item isKindOfClass:XNStoredItem.class]) {
-          item.lastActive = now;
-          dirty = YES;
-        }
+  XNTab* previous = _trackedActive;
+  NSDate* now = [self trackActiveTab:activeTab];
+  if (now && !frozen) {
+    for (XNTab* tab : {previous, activeTab}) {
+      if (XNStoredItem* item = [self itemForTab:tab]) {
+        item.lastActive = now;
+        dirty = YES;
       }
     }
-    _trackedActive = activeTab;
   }
 
   if (!frozen) {
@@ -1619,40 +1609,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 // A favorite with no open page shows its saved page and favicon.
-- (void)resetFavoriteTab:(XNTab*)tab toItem:(XNStoredItem*)record {
-  if (![tab.url isEqualToString:record.url]) {
-    tab.url = record.url;
-  }
-  tab.title = record.title;
-  tab.loading = NO;
-  tab.canGoBack = NO;
-  tab.canGoForward = NO;
-  tab.bookmarked = NO;
-  tab.audible = NO;
-  tab.muted = NO;
-  tab.mediaPlaybackState = XNMediaPlaybackStateNone;
-  tab.unloaded = YES;
-  tab.faviconColor = XNFaviconColorForURL(record.url);
-  NSImage* favicon = record.faviconImage;
-  if (!favicon) {
-    __weak XNChromiumBrowserModel* weakSelf = self;
-    favicon = [self faviconForPageURL:record.url
-                           completion:^(NSImage* image) {
-                             [weakSelf unloadedFaviconArrived];
-                           }];
-  }
-  if (favicon || !tab.favicon) {
-    tab.favicon = favicon;
-  }
-}
-
 - (NSString*)favoriteIDForTab:(XNTab*)tab {
-  for (NSString* fid in _favoriteTabs) {
-    if (_favoriteTabs[fid] == tab) {
-      return fid;
-    }
-  }
-  return nil;
+  return tab.itemID.length && _favoriteTabs[tab.itemID] == tab ? tab.itemID : nil;
 }
 
 - (content::WebContents*)contentsForFavoriteID:(NSString*)fid {
@@ -1863,33 +1821,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 #pragma mark Tab history
 
-// The tab that stops being shown goes to the front of the history (most
-// recent first); the one that becomes shown leaves it.
-- (void)recordTabHistoryFrom:(XNTab*)old to:(XNTab*)now {
-  if (NSString* shown = [self itemForTab:now].identifier) {
-    [_tabHistoryIDs removeObject:shown];
-  }
-  if (NSString* hidden = [self itemForTab:old].identifier) {
-    [_tabHistoryIDs removeObject:hidden];
-    [_tabHistoryIDs insertObject:hidden atIndex:0];
-    if (_tabHistoryIDs.count > 50) {
-      [_tabHistoryIDs removeLastObject];
-    }
-  }
-}
-
-// The most recent history tab that is still open and loaded.
-- (XNTab*)loadedHistoryTabExcluding:(XNTab*)excluded {
-  for (NSString* identifier in _tabHistoryIDs) {
-    XNTab* tab = _itemTabs[identifier];
-    if (tab && tab != excluded && !tab.unloaded && [_space.tabs containsObject:tab] &&
-        [self contentsForTab:tab]) {
-      return tab;
-    }
-  }
-  return nil;
-}
-
 // Closes the hidden placeholder WebContents of the empty state once a real
 // tab is shown.
 - (void)closeOrphanContents {
@@ -1910,43 +1841,23 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // tab that goes (nullptr: none); when it is the strip's only WebContents it is
 // kept as a hidden orphan, because a window cannot have zero tabs.
 - (void)enterEmptyStateClosing:(content::WebContents*)closing {
-  // Set first: Chromium re-selects another tab while the close runs, and the
-  // rebuilds in between must neither show it nor move the current space.
-  _emptyState = YES;
-  if (closing && _tabStrip && _tabStrip->count() > 1) {
-    _emptyClosing = closing;
-    __weak XNChromiumBrowserModel* weakSelf = self;
-    // Failsafe: a close that never completes (beforeunload) must not freeze
-    // selection handling.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC),
-                   dispatch_get_main_queue(), ^{
-                     if (XNChromiumBrowserModel* me = weakSelf) {
-                       me->_emptyClosing = nullptr;
-                     }
-                   });
-  }
   if (closing && _tabStrip) {
     int index = _tabStrip->GetIndexOfWebContents(closing);
-    if (index != TabStripModel::kNoTab) {
-      if (_tabStrip->count() == 1) {
-        XenonTabData* data = TabData(closing);
-        XNStoredItem* item = [_state tabWithID:NS(data->item_id)];
-        if (item && item.owner == self && !item.pinned) {
-          [_state.tabs removeObjectIdenticalTo:item];
-        }
-        data->orphan = true;
-        data->item_id.clear();  // A pinned item stays, unloaded.
-        [_state setNeedsSave];
-      } else {
-        _tabStrip->CloseWebContentsAt(index,
-                                      TabCloseTypes::CLOSE_USER_GESTURE |
-                                          TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
-      }
+    if (index == TabStripModel::kNoTab) return;
+    XenonTabData* data = TabData(closing);
+    if (_tabStrip->count() > 1) {
+      data->empty_on_close = true;
+      _tabStrip->CloseWebContentsAt(index, kUserClose);
+      return;  // The deletion callback owns the transition, even after beforeunload.
     }
+    XNStoredItem* item = [_state tabWithID:NS(data->item_id)];
+    if (item && item.owner == self && !item.pinned) [_state.tabs removeObjectIdenticalTo:item];
+    data->orphan = true;
+    data->item_id.clear();  // A pinned item stays, unloaded.
+    [_state setNeedsSave];
   }
   _emptyState = YES;
   [self rebuildAndNotify];
-
 }
 
 // The nearest loaded row to |index| (after it first), or nil.
@@ -1958,25 +1869,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       if (j >= 0 && j < n && !rows[j].unloaded && [self contentsForTab:rows[j]]) {
         return rows[j];
       }
-    }
-  }
-  return nil;
-}
-
-// The tab to show: the last shown one if loaded, else any loaded one (nil:
-// no page open in this window).
-- (XNTab*)loadedTabToShow {
-  XNTab* target = _lastActive;
-  if (target.isFavorite && [_space.favorites containsObject:target] &&
-      [self contentsForFavoriteID:target.itemID]) {
-    return target;  // A favorite was showing.
-  }
-  if ([_space.tabs containsObject:target] && [self contentsForTab:target]) {
-    return target;
-  }
-  for (XNTab* tab in _space.tabs) {
-    if ([self contentsForTab:tab]) {
-      return tab;
     }
   }
   return nil;
@@ -2065,10 +1957,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   return _space.favorites;
 }
 
-- (XNSpace*)space {
-  return _space;
-}
-
 - (XNTab*)activeTab {
   if (!_tabStrip || _emptyState) {
     return nil;
@@ -2109,7 +1997,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     return;
   }
   content::WebContents* favorite = _tabStrip->GetActiveWebContents();
-  XNTab* target = [self loadedHistoryTabExcluding:nil] ?: [self loadedTabToShow];
+  XNTab* target = [self rowAfterClosingFavorite];
   if (target) {
     [self activateTab:target];
     int index = _tabStrip ? _tabStrip->GetIndexOfWebContents(favorite)
@@ -2120,47 +2008,24 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     [self rebuildAndNotify];
     return;
   }
-  // Nothing else to show: the empty state (the favorite's page closes, or is
-  // kept hidden when it is the window's only tab).
-  XenonTabData* data = TabData(favorite);
-  if (_tabStrip && _tabStrip->count() == 1) {
-    data->orphan = true;
-    data->item_id.clear();
-    _emptyState = YES;
-    [self rebuildAndNotify];
-    return;
-  }
   [self enterEmptyStateClosing:favorite];
 }
 
-- (BOOL)isPrivateWindow {
-  return _privateWindow;
-}
-
 - (BOOL)canAddTabToFavorites:(XNTab*)tab {
-  // Private windows: favorites are the profile's, hidden here (decision:
-  // hidden, not read-only, so no private page ever lands in them).
-  return !_privateWindow && tab && !tab.isFavorite && !tab.isNewTabPage &&
-         _state.favorites.count < (NSUInteger)kXNMaxFavorites &&
-         [self itemForTab:tab] != nil;
+  return [super canAddTabToFavorites:tab] && [self itemForTab:tab] != nil;
 }
 
 // The tab's item becomes the favorite (same id): an open WebContents turns
 // into the favorite's page (Arc: the tab moves into the favorites).
-- (BOOL)addTabToFavorites:(XNTab*)tab atIndex:(NSInteger)index {
-  if (![self canAddTabToFavorites:tab]) {
-    return NO;
-  }
+- (id)convertTabToFavorite:(XNTab*)tab {
   XNStoredItem* item = [self itemForTab:tab];
+  if (item.owner != self || [self stateFrozen]) return nil;
   [_state.tabs removeObjectIdenticalTo:item];
   item.pinned = NO;
   item.folderID = nil;
   item.owner = nil;
   item.active = NO;
-  const NSInteger count = _state.favorites.count;
-  [_state.favorites insertObject:item atIndex:index < 0 || index > count ? count : index];
-  [_state changed];  // Rebuilds every window of the profile.
-  return YES;
+  return item;
 }
 
 - (void)removeFavorite:(XNTab*)favorite {
@@ -2174,28 +2039,12 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   [_state changed];
 }
 
-- (void)moveFavoriteAtIndex:(NSInteger)from toIndex:(NSInteger)to {
-  NSMutableArray<XNStoredItem*>* favorites = _state.favorites;
-  NSInteger n = favorites.count;
-  if (from < 0 || from >= n) {
-    return;
-  }
-  to = std::min(std::max(to, (NSInteger)0), n - 1);
-  if (from == to) {
-    return;
-  }
-  XNStoredItem* record = favorites[from];
-  [favorites removeObjectAtIndex:from];
-  [favorites insertObject:record atIndex:to];
-  [_state changed];
+- (NSMutableArray*)favoriteRecords {
+  return _state.favorites;
 }
 
-- (XNTab*)openFavoriteInNewTab:(XNTab*)favorite {
-  NSString* url = favorite.url.length ? favorite.url : favorite.homeURL;
-  if (![self favoriteIDForTab:favorite] || !url.length) {
-    return nil;
-  }
-  return [self addNewTabWithURL:url];
+- (void)favoritesChanged {
+  [_state changed];
 }
 
 - (void)setPinnedCollapsed:(BOOL)collapsed forSpace:(XNSpace*)space {
@@ -2277,27 +2126,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   return nil;
 }
 
-- (NSArray<XNHistoryEntry*>*)history {
-  return _history;
-}
-
-- (void)recordVisit:(NSString*)url title:(NSString*)title color:(NSColor*)color {
-  for (XNHistoryEntry* entry in [_history copy]) {
-    if ([entry.url isEqualToString:url]) {
-      [_history removeObject:entry];
-    }
-  }
-  XNHistoryEntry* entry = [[XNHistoryEntry alloc] init];
-  entry.url = url;
-  entry.title = title;
-  entry.date = [NSDate date];
-  entry.faviconColor = color;
-  [_history insertObject:entry atIndex:0];
-  while (_history.count > kMaxHistory) {
-    [_history removeLastObject];
-  }
-}
-
 #pragma mark Archive
 
 - (NSArray<XNTab*>*)archivedTabs {
@@ -2307,60 +2135,28 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // xenon.archive_after_seconds (the `--archive-after=<s>` switch wins until the
 // setting is changed).
 - (NSTimeInterval)archiveInterval {
-  if (_hasArchiveOverride) {
-    return _archiveOverride;
-  }
+  if (_archiveOverride) return _archiveOverride.doubleValue;
   PrefService* prefs = [self prefs];
   return prefs ? prefs->GetInteger(xenon::xprefs::kArchiveAfterSeconds)
                : XNArchiveIntervalDefault;
 }
 
 - (void)setArchiveInterval:(NSTimeInterval)interval {
-  _hasArchiveOverride = NO;
+  _archiveOverride = nil;
   if (PrefService* prefs = [self prefs]) {
     prefs->SetInteger(xenon::xprefs::kArchiveAfterSeconds,
                       static_cast<int>(std::max(0.0, interval)));
   }
 }
 
-// Unpinned tabs of this window, loaded or not, idle for longer than the
-// archive interval (unloaded ones: since they were last active, saved).
-- (void)archiveInactiveTabs {
-  NSTimeInterval interval = self.archiveInterval;
-  if (interval <= 0 || !_tabStrip || [self stateFrozen]) {
-    return;
-  }
-  NSDate* cutoff = [NSDate dateWithTimeIntervalSinceNow:-interval];
-  XNTab* active = self.activeTab;
-  NSMutableArray<XNTab*>* stale = [NSMutableArray array];
-  for (XNTab* tab in _space.tabs) {
-    if (tab != active && !tab.pinned &&
-        [tab.lastActiveDate compare:cutoff] == NSOrderedAscending) {
-      [stale addObject:tab];
-    }
-  }
-  [self archiveTabs:stale];
-}
-
-- (void)archiveTab:(XNTab*)tab {
-  if (tab && !tab.isFavorite) {
-    [self archiveTabs:@[ tab ]];
-  }
-}
-
 // Closes |list| (loaded or not) into Recently Archived (profile-wide,
 // persisted, newest first, max 50).
 - (void)archiveTabs:(NSArray<XNTab*>*)list {
-  if (!list.count || !_tabStrip) {
-    return;
-  }
-  NSMutableArray<XNStoredArchivedTab*>* archived = [NSMutableArray array];
-  std::vector<content::WebContents*> doomed;
+  if (!_tabStrip || _archiveBatch || [self stateFrozen]) return;
+  _archiveBatch = [NSMutableArray array];
   for (XNTab* tab in list) {
     XNStoredItem* item = [self itemForTab:tab];
-    if (!item) {
-      continue;
-    }
+    if (!_tabStrip || item.owner != self || item.pinned) continue;
     XNStoredArchivedTab* record = [[XNStoredArchivedTab alloc] init];
     record.title = tab.title;
     record.url = item.url.length ? item.url : tab.url;
@@ -2372,28 +2168,28 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
           setObject:tab.favicon
              forKey:FaviconCacheKey(GURL(base::SysNSStringToUTF8(record.url)))];
     }
-    [archived addObject:record];
-    [_state.tabs removeObjectIdenticalTo:item];
-    if (content::WebContents* contents = [self contentsForTab:tab]) {
-      doomed.push_back(contents);
+    if (tab.unloaded) {
+      [_archiveBatch addObject:record];
+      [_state.tabs removeObjectIdenticalTo:item];
+      continue;
     }
+    // Each synchronous close can change every remaining strip index.
+    int index = [self stripIndexOfTab:tab];
+    if (index == TabStripModel::kNoTab) continue;
+    XenonTabData* data = TabData(_tabStrip->GetWebContentsAt(index));
+    if (data->pending_archive) continue;
+    data->pending_archive = record;
+    _tabStrip->CloseWebContentsAt(index, TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
   }
-  for (content::WebContents* contents : doomed) {
-    int index = _tabStrip ? _tabStrip->GetIndexOfWebContents(contents)
-                          : TabStripModel::kNoTab;
-    if (index != TabStripModel::kNoTab) {
-      _tabStrip->CloseWebContentsAt(index, TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
-    }
-  }
+  NSMutableArray<XNStoredArchivedTab*>* archived = _archiveBatch;
+  _archiveBatch = nil;
+  if (!archived.count) return;
   [archived sortUsingComparator:^NSComparisonResult(XNStoredArchivedTab* a,
                                                     XNStoredArchivedTab* b) {
     return [b.date compare:a.date];
   }];
   [_state.archive replaceObjectsInRange:NSMakeRange(0, 0)
                    withObjectsFromArray:archived];
-  while (_state.archive.count > kMaxArchivedTabs) {
-    [_state.archive removeLastObject];
-  }
   [_state changed];  // Every window's archive menu.
 }
 
@@ -2402,7 +2198,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     return;
   }
   XNStoredArchivedTab* record = _archivedRecords[index];
-  [_archivedRecords removeObjectAtIndex:index];
+  if (![_state.archive containsObject:record]) return;
   [_state.archive removeObjectIdenticalTo:record];
   [_state changed];
   BOOL ntp = [record.url isEqualToString:XNNewTabURL];
@@ -2416,31 +2212,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 - (NSInteger)spaceIDAtIndex:(NSInteger)index {
   NSArray<XNStoredSpace*>* spaces = _spaceID ? XNSpaceRegistry.shared.spaces : nil;
   return index >= 0 && index < (NSInteger)spaces.count ? spaces[index].identifier : 0;
-}
-
-- (void)spaceSlideCommittedToIndex:(NSInteger)index {
-  const NSInteger sid = [self spaceIDAtIndex:index];
-  if (sid && sid != _spaceID) {
-    [[XNWindowHost hostOfModel:self] prewakeSpace:sid];
-  }
-}
-
-- (void)spaceSlideNearlyLandedAtIndex:(NSInteger)index {
-  const NSInteger sid = [self spaceIDAtIndex:index];
-  if (sid && sid != _spaceID) {
-    [[XNWindowHost hostOfModel:self] slideNearlyLandedAtSpace:sid];
-  }
-}
-
-// Only a slide away from this Space moves its page.
-- (void)spaceSlideFromIndex:(NSInteger)from toIndex:(NSInteger)to progress:(CGFloat)progress {
-  XNWindowHost* host = _spaceID ? [XNWindowHost hostOfModel:self] : nil;
-  const NSInteger target = [self spaceIDAtIndex:to];
-  if (!target || from == to || progress <= 0 || [self spaceIDAtIndex:from] != _spaceID) {
-    [host slideFromSpace:_spaceID toSpace:0 progress:0 side:0];
-    return;
-  }
-  [host slideFromSpace:_spaceID toSpace:target progress:MIN(1, progress) side:to > from ? 1 : -1];
 }
 
 - (id<XNBrowserModelProtocol>)modelForSpaceAtIndex:(NSInteger)index {
@@ -2461,20 +2232,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   const NSInteger sid = [self spaceIDAtIndex:index];
   if (sid && sid != _spaceID) {
     [[XNWindowHost hostOfModel:self] showSpace:sid];
-  }
-}
-
-- (void)addSpaceNamed:(NSString*)name {
-  [self addSpaceNamed:name emoji:@"✨"];
-}
-
-// A new Space in a new profile: the registry adds it (every window lists it
-// at once), the window host makes its Browser and switches to it once that
-// is ready (a New Tab page there).
-- (void)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji {
-  if (_spaceID) {
-    XNStoredSpace* added = [XNSpaceRegistry.shared addSpaceNamed:name emoji:emoji];
-    [[XNWindowHost hostOfModel:self] showSpace:added.identifier];
   }
 }
 
@@ -2531,17 +2288,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     stored.emoji = emoji;
   }
   [self storedSpacesChanged];
-}
-
-- (void)setBackgroundPoints:(NSArray<NSColor*>*)points
-                  patternID:(NSString*)patternID
-             patternOpacity:(CGFloat)opacity
-                   forSpace:(XNSpace*)space {
-  [self setBackgroundPoints:points
-                  patternID:patternID
-             patternOpacity:opacity
-                       seed:space.backgroundSeed
-                   forSpace:space];
 }
 
 - (void)setBackgroundPoints:(NSArray<NSColor*>*)points
@@ -2611,16 +2357,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 // Whether |tab| is one of this window's rows, tiles or pages.
 - (BOOL)ownsTab:(XNTab*)tab {
-  if (!tab) {
-    return NO;
-  }
-  for (const auto& [contents, mapped] : _tabs) {
-    if (mapped == tab) {
-      return YES;
-    }
-  }
-  return [_itemTabs.allValues containsObject:tab] ||
-         [_favoriteTabs.allValues containsObject:tab];
+  if (!tab) return NO;
+  NSString* key = tab.itemID;
+  if (key && (_itemTabs[key] == tab || _favoriteTabs[key] == tab)) return YES;
+  return [self contentsForTab:tab] != nullptr;
 }
 
 // The member of this window's host listing |tab| (another Space's tab from
@@ -2646,13 +2386,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     return;
   }
   [self showTab:tab];
-}
-
-- (void)selectTabAtIndex:(NSInteger)index {
-  if (index < 0 || index >= (NSInteger)_space.tabs.count) {
-    return;
-  }
-  [self showTab:_space.tabs[index]];
 }
 
 - (void)thumbnailForTab:(XNTab*)tab completion:(void (^)(NSImage*))completion {
@@ -2681,22 +2414,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
                   : nil);
 }
 
-- (void)selectNextTab {
-  NSInteger n = _space.tabs.count;
-  if (n < 2) {
-    return;
-  }
-  [self selectTabAtIndex:(_space.activeIndex + 1) % n];
-}
-
-- (void)selectPreviousTab {
-  NSInteger n = _space.tabs.count;
-  if (n < 2) {
-    return;
-  }
-  [self selectTabAtIndex:(_space.activeIndex - 1 + n) % n];
-}
-
 - (XNTab*)addNewTabWithURL:(NSString*)url {
   GURL gurl;
   if (url && ![url isEqualToString:XNNewTabURL]) {
@@ -2716,12 +2433,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // section (unloaded, dimmed). If the closed tab was the shown one, the most
 // recent loaded history tab of the space takes over; with none the empty
 // state shows (no New Tab page, the window stays).
-- (void)closeTabAtIndex:(NSInteger)index {
-  NSInteger n = _space.tabs.count;
-  if (index < 0 || index >= n || !_tabStrip) {
-    return;
-  }
-  XNTab* tab = _space.tabs[index];
+- (void)closeRow:(XNTab*)tab {
+  if (!_tabStrip) return;
   XNStoredItem* item = [self itemForTab:tab];
   content::WebContents* contents = [self contentsForTab:tab];
   if (!contents) {
@@ -2735,19 +2448,20 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   const BOOL shown = !_emptyState && contents == _tabStrip->GetActiveWebContents();
   if (shown) {
-    if (XNTab* next = [self loadedHistoryTabExcluding:tab]) {
+    if (XNTab* next = [_store previousLoadedTabExcluding:tab]) {
       [self activateTab:next];
     } else {
       [self enterEmptyStateClosing:contents];
       return;
     }
   }
-  int stripIndex = _tabStrip->GetIndexOfWebContents(contents);
-  if (stripIndex != TabStripModel::kNoTab) {
-    _tabStrip->CloseWebContentsAt(stripIndex,
-                                  TabCloseTypes::CLOSE_USER_GESTURE |
-                                      TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
-  }
+  [self requestClose:contents];
+}
+
+- (void)requestClose:(content::WebContents*)contents {
+  if (!_tabStrip || !contents) return;
+  int index = _tabStrip->GetIndexOfWebContents(contents);
+  if (index != TabStripModel::kNoTab) _tabStrip->CloseWebContentsAt(index, kUserClose);
 }
 
 - (NSUInteger)ownedItemCountExcluding:(XNStoredItem*)excluded {
@@ -2758,31 +2472,20 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   return count;
 }
 
-- (void)closeOtherTabsExceptIndex:(NSInteger)index {
-  if (index < 0 || index >= (NSInteger)_space.tabs.count || !_tabStrip) {
-    return;
-  }
-  XNTab* keep = _space.tabs[index];
+- (void)closeRows:(NSArray<XNTab*>*)tabs keeping:(XNTab*)keep {
+  if (!_tabStrip) return;
   [self showTab:keep];
-  std::vector<content::WebContents*> doomed;
-  for (XNTab* tab in [_space.tabs copy]) {
-    if (tab == keep || tab.pinned) {
-      continue;
-    }
+  // Resolve after each close. A beforeunload callback may already have
+  // removed another page, changed its pin or transferred it to a new window.
+  for (XNTab* tab in tabs) {
+    if (!_tabStrip) return;
+    XNStoredItem* item = [self itemForTab:tab];
+    if (item.owner != self || item.pinned) continue;
     if (content::WebContents* contents = [self contentsForTab:tab]) {
-      doomed.push_back(contents);
-    } else if (XNStoredItem* item = [self itemForTab:tab]) {
+      [self requestClose:contents];
+    } else {
       [_state.tabs removeObjectIdenticalTo:item];
       [_state setNeedsSave];
-    }
-  }
-  for (content::WebContents* contents : doomed) {
-    int stripIndex =
-        _tabStrip ? _tabStrip->GetIndexOfWebContents(contents) : TabStripModel::kNoTab;
-    if (stripIndex != TabStripModel::kNoTab) {
-      _tabStrip->CloseWebContentsAt(stripIndex,
-                                    TabCloseTypes::CLOSE_USER_GESTURE |
-                                        TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
     }
   }
   [self incrementalUpdateAndNotify];
@@ -2791,11 +2494,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // The copy is a new unpinned tab right after its source (the start of the
 // unpinned section for a pinned source). An unloaded source's copy opens
 // its saved page.
-- (void)duplicateTabAtIndex:(NSInteger)index {
-  if (index < 0 || index >= (NSInteger)_space.tabs.count || !_browser) {
-    return;
-  }
-  XNTab* source = _space.tabs[index];
+- (void)duplicateRow:(XNTab*)source atIndex:(NSInteger)index {
+  if (!_browser) return;
   XNStoredItem* sourceItem = [self itemForTab:source];
   content::WebContents* copy = nullptr;
   int stripIndex = [self stripIndexOfTab:source];
@@ -2832,24 +2532,11 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   [self incrementalUpdateAndNotify];
 }
 
-- (void)moveTabAtIndex:(NSInteger)from toIndex:(NSInteger)to {
-  NSInteger n = _space.tabs.count;
-  if (from < 0 || from >= n) {
-    return;
-  }
-  XNTab* tab = _space.tabs[from];
+- (void)placeLocalTab:(XNTab*)tab pinned:(BOOL)pinned atIndex:(NSInteger)index {
   XNStoredItem* item = [self itemForTab:tab];
-  if (!item) {
-    return;
-  }
-  // Tabs never cross the pinned / unpinned boundary.
-  NSInteger pinnedCount = _space.pinnedCount;
-  to = tab.pinned ? std::min(std::max(to, (NSInteger)0), pinnedCount - 1)
-                  : std::min(std::max(to, pinnedCount), n - 1);
-  if (from == to) {
-    return;
-  }
-  [self placeItem:item pinned:tab.pinned atIndex:tab.pinned ? to : to - pinnedCount];
+  if (item.owner != self || [self stateFrozen]) return;
+  NSInteger boundary = _space.pinnedCount - tab.pinned;
+  [self placeItem:item pinned:pinned atIndex:pinned ? index : index - boundary];
   [self incrementalUpdateAndNotify];
 }
 
@@ -2857,18 +2544,12 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
         toSpace:(NSInteger)spaceIndex
           index:(NSInteger)index
          pinned:(BOOL)pinned {
-  XNStoredItem* item = [self itemForTab:tab];
-  if (!item) {
-    return;
-  }
   const NSInteger dst = [self spaceIDAtIndex:spaceIndex];
-  if (_spaceID ? dst != _spaceID : spaceIndex != 0) {
+  if (_spaceID ? dst == _spaceID : spaceIndex == 0) {
+    [self placeLocalTab:tab pinned:pinned atIndex:index];
+  } else if (XNStoredItem* item = [self itemForTab:tab]) {
     [self reopenTab:tab item:item inSpace:dst index:index pinned:pinned];
-    return;
   }
-  NSInteger pinnedCount = (NSInteger)[self itemsPinned:YES excluding:item].count;
-  [self placeItem:item pinned:pinned atIndex:pinned ? index : index - pinnedCount];
-  [self incrementalUpdateAndNotify];
 }
 
 // Moving a tab to another Space = another profile: a live page cannot move
@@ -3002,22 +2683,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   return other->_itemTabs[item.identifier];
 }
 
-- (void)togglePinAtIndex:(NSInteger)index {
-  if (index < 0 || index >= (NSInteger)_space.tabs.count) {
-    return;
-  }
-  XNTab* tab = _space.tabs[index];
-  XNStoredItem* item = [self itemForTab:tab];
-  if (!item) {
-    return;
-  }
-  BOOL pin = !tab.pinned;
-  // Pinning appends to the pinned section; unpinning starts the unpinned one.
-  NSInteger count = (NSInteger)[self itemsPinned:pin excluding:item].count;
-  [self placeItem:item pinned:pin atIndex:pin ? count : 0];
-  [self incrementalUpdateAndNotify];
-}
-
 #pragma mark Navigation
 
 - (void)navigateActiveTabTo:(NSString*)input {
@@ -3080,14 +2745,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 - (void)togglePlayPauseForTab:(XNTab*)tab {
   xenon::ToggleTabPlayPause([self contentsForTab:tab]);
-}
-
-- (void)togglePinOnActiveTab {
-  XNTab* tab = self.activeTab;
-  NSUInteger index = [_space.tabs indexOfObjectIdenticalTo:tab];
-  if (tab && index != NSNotFound) {
-    [self togglePinAtIndex:(NSInteger)index];
-  }
 }
 
 #pragma mark Page info, extensions, downloads
@@ -3200,7 +2857,7 @@ gfx::Rect ScreenRectOfView(NSView* view) {
   }
   if (path == xenon::xprefs::kArchiveAfterSeconds) {
     // A change made in the settings replaces the `--archive-after` switch.
-    _hasArchiveOverride = NO;
+    _archiveOverride = nil;
     [self archiveInactiveTabs];
   } else if (path == ::prefs::kBrowserColorScheme) {
     const int scheme = prefs->GetInteger(::prefs::kBrowserColorScheme);

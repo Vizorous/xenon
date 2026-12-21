@@ -68,6 +68,7 @@ source_set("chromium") {
     "xn_helium_settings.mm",
     "xn_profile_state.h",
     "xn_profile_state.mm",
+    "../testdata/xn_test_capture.h",
     "xn_selftest.h",
     "xn_selftest.mm",
     "xn_selftest_day.h",  # Xenon phase T

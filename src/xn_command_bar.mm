@@ -44,24 +44,6 @@ const Site kSites[] = {
     {@"Amazon", @"https://www.amazon.com"},
 };
 
-NSColor* ColorFor(NSString* s) {
-  static NSArray<NSColor*>* palette;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    palette = @[
-      XNHex(0x0a84ff, 1), XNHex(0x34c759, 1), XNHex(0xff9f0a, 1),
-      XNHex(0xaf52de, 1), XNHex(0xff375f, 1), XNHex(0x5ac8fa, 1),
-      XNHex(0x5856d6, 1), XNHex(0xffcc00, 1)
-    ];
-  });
-  NSString* host = [NSURL URLWithString:s].host ?: s;
-  NSUInteger h = 0;
-  for (NSUInteger i = 0; i < host.length; ++i) {
-    h = h * 31 + [host characterAtIndex:i];
-  }
-  return palette[h % palette.count];
-}
-
 NSString* Key(NSString* url) {
   NSString* k = url.lowercaseString;
   while ([k hasSuffix:@"/"]) {
@@ -298,21 +280,15 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 @implementation XNCommandBar {
   __weak id<XNBrowserModelProtocol> _model;
   XNBoxView* _dim;
-  NSView* _panel;
   CALayer* _shadowLayer;
   XNGlassView* _glass;
   XNEdgeFadeTextField* _field;
   XNGlassView* _micGlass;
   XNIconButton* _mic;
   NSMutableArray<XNCommandBarRow*>* _rows;
-  NSArray<XNSuggestion*>* _suggestions;
-  NSInteger _selected;
   BOOL _listening;
   BOOL _closing;
-  CGFloat _targetScale;
-  CGFloat _targetAlpha;
   // Real autocomplete (nil with the mock engine).
-  id<XNAutocompleteSession> _session;
   // What the user typed (the field may also hold an inline completion).
   NSString* _userText;
   BOOL _sessionPrepared;
@@ -387,7 +363,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     return;
   }
   _sessionPrepared = YES;
-  _session = [_model makeAutocompleteSession];
+  _autocompleteSession = [_model makeAutocompleteSession];
   [self observeSession];
 }
 
@@ -588,7 +564,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 }
 
 - (void)controlTextDidChange:(NSNotification*)note {
-  if (!_session) {
+  if (!_autocompleteSession) {
     [self reloadSuggestions];
     return;
   }
@@ -621,13 +597,9 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   [self reloadSuggestions];
 }
 
-- (id<XNAutocompleteSession>)autocompleteSession {
-  return _session;
-}
-
 - (void)observeSession {
   __weak XNCommandBar* weakSelf = self;
-  _session.onUpdate = ^(NSArray<XNSuggestion*>* list, NSString* inlineText) {
+  _autocompleteSession.onUpdate = ^(NSArray<XNSuggestion*>* list, NSString* inlineText) {
     [weakSelf showSessionSuggestions:list inlineAutocompletion:inlineText];
   };
 }
@@ -635,13 +607,13 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 - (void)setMode:(XNCommandBarMode)mode {
   if (_mode == mode) return;
   _mode = mode;
-  if (_session && !_closing) {
+  if (_autocompleteSession && !_closing) {
     [self startAutocompletePreventingInline:YES];
   }
 }
 
 - (void)startAutocompletePreventingInline:(BOOL)prevent {
-  [_session startWithText:_userText ?: @""
+  [_autocompleteSession startWithText:_userText ?: @""
                      newTab:_mode == XNCommandBarModeNewTab
   preventInlineAutocomplete:prevent];
 }
@@ -654,14 +626,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   for (XNSuggestion* command in commands) {
     [merged insertObject:command atIndex:MIN((NSUInteger)1, merged.count)];
   }
-  while ((NSInteger)merged.count > kXNCommandBarRowCount) [merged removeLastObject];
-  _suggestions = [merged copy];
-  for (NSInteger i = 0; i < kXNCommandBarRowCount; ++i) {
-    XNSuggestion* s = i < (NSInteger)_suggestions.count ? _suggestions[i] : nil;
-    [_rows[i] configureWith:s model:_model];
-  }
-  _selected = 0;
-  [self applySelection];
+  [self presentSuggestions:merged];
   // Inline autocompletion: the rest of the default match, selected, after
   // what the user typed (only while the field still holds exactly that,
   // possibly plus a previous completion).
@@ -681,19 +646,11 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   editor.selectedRange = NSMakeRange(user.length, want.length - user.length);
 }
 
-- (NSArray<XNSuggestion*>*)suggestions {
-  return _suggestions;
-}
-
 - (void)setSpaceColor:(NSColor*)color {
   _spaceColor = color;
   for (XNCommandBarRow* row in _rows) {
     row.spaceColor = color;
   }
-}
-
-- (NSInteger)selectedIndex {
-  return _selected;
 }
 
 - (NSArray<NSView*>*)rowViews {
@@ -765,10 +722,10 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   };
   auto addHistory = [&](XNHistoryEntry* e) {
     add(XNSuggestionKindHistory, e.title, e.url, e.url, nil, nil,
-        e.faviconColor ?: ColorFor(e.url), e.url);
+        e.faviconColor ?: XNFaviconColorForURL(e.url), e.url);
   };
   auto addSite = [&](const Site& s) {
-    add(XNSuggestionKindSite, s.title, s.url, s.url, nil, nil, ColorFor(s.url),
+    add(XNSuggestionKindSite, s.title, s.url, s.url, nil, nil, XNFaviconColorForURL(s.url),
         s.url);
   };
 
@@ -829,45 +786,51 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 }
 
 - (void)reloadSuggestions {
-  if (_session) {
+  if (_autocompleteSession) {
     // Prefilled / programmatic text: never inline-complete it.
     [self startAutocompletePreventingInline:YES];
     return;
   }
-  _suggestions = [self computeSuggestions];
+  [self presentSuggestions:[self computeSuggestions]];
+}
+
+- (void)presentSuggestions:(NSArray<XNSuggestion*>*)suggestions {
+  _suggestions = suggestions.count > (NSUInteger)kXNCommandBarRowCount
+      ? [suggestions subarrayWithRange:NSMakeRange(0, kXNCommandBarRowCount)]
+      : [suggestions copy];
   for (NSInteger i = 0; i < kXNCommandBarRowCount; ++i) {
     XNSuggestion* s = i < (NSInteger)_suggestions.count ? _suggestions[i] : nil;
     [_rows[i] configureWith:s model:_model];
   }
-  _selected = 0;
+  _selectedIndex = 0;
   [self applySelection];
 }
 
 - (void)applySelection {
   for (NSInteger i = 0; i < (NSInteger)_rows.count; ++i) {
-    _rows[i].selected = i == _selected;
+    _rows[i].selected = i == _selectedIndex;
   }
 }
 
 - (void)selectSuggestionAtIndex:(NSInteger)index {
   if (index < 0 || index >= (NSInteger)_suggestions.count ||
-      index == _selected) {
+      index == _selectedIndex) {
     return;
   }
-  _selected = index;
+  _selectedIndex = index;
   [self applySelection];
 }
 
 - (void)moveSelectionBy:(NSInteger)delta {
   NSInteger n = _suggestions.count;
   if (n == 0) return;
-  NSInteger next = ((_selected + delta) % n + n) % n;
-  _selected = -1;  // Force the change through selectSuggestionAtIndex:.
+  NSInteger next = ((_selectedIndex + delta) % n + n) % n;
+  _selectedIndex = -1;  // Force the change through selectSuggestionAtIndex:.
   [self selectSuggestionAtIndex:next];
 }
 
 - (void)activateSelection {
-  [self activateSuggestionAtIndex:_selected];
+  [self activateSuggestionAtIndex:_selectedIndex];
 }
 
 - (void)activateSuggestionAtIndex:(NSInteger)index {
@@ -884,10 +847,10 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     }
     return;
   }
-  if (_session) {
+  if (_autocompleteSession) {
     BOOL newTab = _mode == XNCommandBarModeNewTab;
     if (index >= 0 && index < (NSInteger)_suggestions.count) {
-      [_session openSuggestion:_suggestions[index] newTab:newTab];
+      [_autocompleteSession openSuggestion:_suggestions[index] newTab:newTab];
     } else if (index == 0 && _field.stringValue.length) {
       // Nothing came back (e.g. no search engine): plain navigation.
       if (newTab) {
@@ -927,10 +890,6 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 
 - (NSView*)micButton {
   return _mic;
-}
-
-- (NSView*)panel {
-  return _panel;
 }
 
 - (NSTextField*)field {
@@ -976,13 +935,6 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 }
 
 #pragma mark Presentation
-
-- (CGFloat)targetScale {
-  return _targetScale;
-}
-- (CGFloat)targetAlpha {
-  return _targetAlpha;
-}
 
 - (CGFloat)shownScale {
   CALayer* l = _panel.layer;
@@ -1055,13 +1007,13 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 }
 
 - (void)stopSession {
-  [_session stop];
-  _session.onUpdate = nil;
-  _session = nil;
+  [_autocompleteSession stop];
+  _autocompleteSession.onUpdate = nil;
+  _autocompleteSession = nil;
 }
 
 - (void)dealloc {
-  [_session stop];
+  [_autocompleteSession stop];
 }
 
 - (void)dismissAnimated {

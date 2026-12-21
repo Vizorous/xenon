@@ -754,7 +754,6 @@ static NSMutableArray<XNPathfinderSiteRule*>* DefaultSiteRules() {
 
 @implementation XNPathfinderSmartCheck {
   NSMutableDictionary<NSString*, NSDictionary*>* _cache;
-  NSInteger _probeCount;
 }
 
 + (NSMutableArray<XNPathfinderSiteRule*>*)mutableSiteRules {
@@ -889,10 +888,6 @@ static BOOL TitleLooksLikeSignIn(NSString* title) {
   return _clock ? _clock() : NSDate.date;
 }
 
-- (NSInteger)probeCount {
-  return _probeCount;
-}
-
 - (void)clearCache {
   [_cache removeAllObjects];
 }
@@ -968,22 +963,17 @@ static BOOL TitleLooksLikeSignIn(NSString* title) {
 #pragma mark - Coordinator
 
 @implementation XNPathfinderCoordinator {
-  XNPathfinderStore* _store;
-  XNPathfinderSmartCheck* _smart;
   NSMutableSet<NSString*>* _inFlight;
 }
 
 - (instancetype)initWithStore:(XNPathfinderStore*)store smartCheck:(XNPathfinderSmartCheck*)smart {
   if ((self = [super init])) {
     _store = store;
-    _smart = smart;
+    _smartCheck = smart;
     _inFlight = [NSMutableSet set];
   }
   return self;
 }
-
-- (XNPathfinderStore*)store { return _store; }
-- (XNPathfinderSmartCheck*)smartCheck { return _smart; }
 
 static NSString* HostForSuggestion(NSString* url) {
   return HostOfURL(url);
@@ -1079,7 +1069,7 @@ static NSString* HostForSuggestion(NSString* url) {
   }
   [_inFlight addObject:key];
   __weak XNPathfinderCoordinator* weakSelf = self;
-  [_smart checkURL:docURL
+  [_smartCheck checkURL:docURL
       sourceProfileID:nav.sourceProfileID
              profiles:_store.profiles
       includeUnloaded:includeUnloaded

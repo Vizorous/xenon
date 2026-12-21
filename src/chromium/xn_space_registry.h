@@ -68,7 +68,7 @@ extern NSNotificationName const XNSpaceRegistryDidChangeNotification;
 - (nullable XNStoredSpace*)spaceForProfile:(Profile*)profile;
 // A new Space backed by a new profile directory (created by the first window
 // that needs it, see -loadProfileForSpace:completion:). Appended.
-- (XNStoredSpace*)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji;
+- (XNStoredSpace*)addSpaceNamed:(NSString*)name emoji:(NSString*)emoji withProfile:(BOOL)profile;
 // Removes the Space and schedules its profile (and all its data) for
 // deletion. Never the last Space. Windows react to the change notification
 // (they leave and close the Space's browser windows) before the profile is

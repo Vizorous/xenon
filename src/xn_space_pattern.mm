@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdint>
 
+#import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_generator.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
@@ -326,6 +327,17 @@ bool IsLight(NSColor* c) {
 
 }  // namespace
 
+NSString* XNSelectPattern(NSInteger index, NSString* current, uint32_t* seed, CGFloat* opacity) {
+  NSArray<NSString*>* ids = [XNSpacePattern allPatternIDs];
+  if (index < 0 || index >= (NSInteger)ids.count) return nil;
+  NSString* style = ids[index];
+  if (![style isEqualToString:XNPatternNone]) {
+    if (!*seed && ![style isEqualToString:current]) *seed = [XNSpaceGenerator newSeed];
+    if (*opacity < 0.05) *opacity = XNSliderDefaultValue;
+  }
+  return style;
+}
+
 @implementation XNSpacePattern
 
 + (NSArray<NSString*>*)allPatternIDs {
@@ -522,27 +534,6 @@ static NSString* PatternIdentity(NSString* pid, uint32_t seed) {
 // colour, while the chroma (a, b) is mostly kept (scaled by 1 - 0.35 t) so the
 // background holds more of its colour at the same darkness. A result outside
 // sRGB loses chroma at fixed lightness and hue until it fits.
-static void SRGBToOKLab(double r, double g, double b, double lab[3]) {
-  auto dec = [](double v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); };
-  double lr = dec(r), lg = dec(g), lb = dec(b);
-  double l = cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
-  double m = cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
-  double ss = cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
-  lab[0] = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * ss;
-  lab[1] = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * ss;
-  lab[2] = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * ss;
-}
-
-static void OKLabToLinear(double L, double a, double b, double rgb[3]) {
-  double l_ = L + 0.3963377774 * a + 0.2158037573 * b;
-  double m_ = L - 0.1055613458 * a - 0.0638541728 * b;
-  double s_ = L - 0.0894841775 * a - 1.2914855480 * b;
-  double l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
-  rgb[0] = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
-  rgb[1] = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
-  rgb[2] = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
-}
-
 // darken=NO: no adaptation (glass/UI tints).
 static NSColor* AdaptOKLab(NSColor* c, BOOL dark, BOOL darken = YES) {
   CGFloat r, g, b;
@@ -553,31 +544,13 @@ static NSColor* AdaptOKLab(NSColor* c, BOOL dark, BOOL darken = YES) {
     return [NSColor colorWithSRGBRed:r green:g blue:b alpha:0.94];
   }
   double lab[3];
-  SRGBToOKLab(r, g, b, lab);
+  XNSRGBToOKLab(r, g, b, lab);
   const double L = lab[0] + ((dark ? 0.0 : 1.0) - lab[0]) * t;
   const double chroma = 1 - 0.35 * t;
-  auto fits = [&](double k, double rgb[3]) {
-    OKLabToLinear(L, lab[1] * chroma * k, lab[2] * chroma * k, rgb);
-    const double eps = 1e-5;
-    return rgb[0] >= -eps && rgb[0] <= 1 + eps && rgb[1] >= -eps && rgb[1] <= 1 + eps &&
-           rgb[2] >= -eps && rgb[2] <= 1 + eps;
-  };
-  double rgb[3];
-  double k = 1;
-  if (!fits(1, rgb)) {
-    double lo = 0, hi = 1;
-    for (int i = 0; i < 20; ++i) {
-      double mid = (lo + hi) / 2;
-      (fits(mid, rgb) ? lo : hi) = mid;
-    }
-    k = lo;
-    fits(k, rgb);
-  }
+  const double a = lab[1] * chroma, bAxis = lab[2] * chroma;
+  const double scale = XNGamutLimit(L, a, bAxis, 1);
   double out[3];
-  for (int i = 0; i < 3; ++i) {
-    double v = std::min(1.0, std::max(0.0, rgb[i]));
-    out[i] = v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055;
-  }
+  XNOKLabToSRGB(L, a * scale, bAxis * scale, out);
   return [NSColor colorWithSRGBRed:out[0] green:out[1] blue:out[2] alpha:0.94];
 }
 
@@ -587,13 +560,8 @@ NSColor* XNDefaultSpaceColor(void) {
   dispatch_once(&once, ^{
     // The logo tile blue, sRGB (33, 58, 105) = #213A69 = OKLCH 0.3545 / 0.0876 / 261.84.
     const double h = 261.84 * M_PI / 180, C = 0.0876, L = 0.3545;
-    double rgb[3];
-    OKLabToLinear(L, C * cos(h), C * sin(h), rgb);
     double out[3];
-    for (int i = 0; i < 3; ++i) {
-      double v = std::min(1.0, std::max(0.0, rgb[i]));
-      out[i] = v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055;
-    }
+    XNOKLabToSRGB(L, C * cos(h), C * sin(h), out);
     color = [NSColor colorWithSRGBRed:out[0] green:out[1] blue:out[2] alpha:1];
   });
   return color;
@@ -613,7 +581,6 @@ static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
 @implementation XNSpaceBackgroundView {
   CALayer* _root;
   CALayer* _fadeHost;   // Colour + pattern layers: fades a whole background in / out.
-  CALayer* _colorLayer;
   CALayer* _patternHost;  // The pattern layers: |patternFade| (swipe overlay blend).
   XNTiledPatternLayer* _patternLayer;   // The current pattern.
   XNTiledPatternLayer* _patternLayerB;  // The cross-fade partner: the other pattern.
@@ -629,11 +596,9 @@ static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
   BOOL _shownBackground;  // The last applied state had a background.
   NSUInteger _builtPointCount;  // Points the colour layers were built for.
   NSString* _builtPatternID;
-  uint32_t _patternSeed;
   // What the primary pattern layer was built for (identity = id + seed).
   uint32_t _builtSeed;
   NSArray<NSColor*>* _builtPoints;
-  NSUInteger _resizeRenderCount;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -671,10 +636,6 @@ static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
   return nil;
 }
 
-- (CALayer*)colorLayer {
-  return _colorLayer;
-}
-
 - (CALayer*)patternLayer {
   return _patternLayer;
 }
@@ -685,10 +646,6 @@ static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
 
 - (BOOL)hasBackground {
   return _points.count > 0;
-}
-
-- (uint32_t)patternSeed {
-  return _patternSeed;
 }
 
 - (BOOL)patternIsGenerated {
@@ -702,10 +659,6 @@ static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
 - (CGSize)generatedPatternImageSize {
   return _patternLayer.generated && _patternLayer.contents ? _patternLayer.imageSize
                                                           : CGSizeZero;
-}
-
-- (NSUInteger)resizeRenderCount {
-  return _resizeRenderCount;
 }
 
 - (CGFloat)effectivePatternAlphaForPattern:(NSString*)patternID {

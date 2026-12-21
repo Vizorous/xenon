@@ -6,8 +6,6 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
 
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-
 #include <algorithm>
 #include <iterator>
 
@@ -99,19 +97,14 @@ NSString* const kRuleDragType = @"net.imput.xenon.pathfinder-rule";
 
 #pragma mark - Rule row
 
+@interface XNPathfinderSettingsView (RuleEditing)
+- (void)commitRule:(XNPathfinderRule*)rule;
+@end
+
 @interface XNPathfinderRuleRowView () <NSTextFieldDelegate>
-- (instancetype)initWithRule:(XNPathfinderRule*)rule
-                       store:(XNPathfinderStore*)store
-                    profiles:(NSArray<XNPathfinderProfile*>* (^)(void))profiles;
+- (instancetype)initWithRule:(XNPathfinderRule*)rule owner:(XNPathfinderSettingsView*)owner;
 - (void)reloadTargets;
 @property(nonatomic) BOOL matchHighlighted;
-@property(nonatomic, copy, nullable) void (^onEdited)(void);
-// Runs the store write of an edit made in this row. The settings view uses it
-// to ignore the store's own change notification for that write: reloading the
-// table under a field being typed in would end the edit after one character.
-@property(nonatomic, copy, nullable) void (^wrapEdit)(void (^write)(void));
-@property(nonatomic, copy, nullable) void (^onDuplicate)(void);
-@property(nonatomic, copy, nullable) void (^onDelete)(void);
 @end
 
 namespace {
@@ -119,27 +112,14 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
 }
 
 @implementation XNPathfinderRuleRowView {
-  XNPathfinderRule* _rule;
-  __weak XNPathfinderStore* _store;
-  NSArray<XNPathfinderProfile*>* (^_profiles)(void);
-  BOOL _missing;
-  NSButton* _enabled;
-  NSTextField* _pattern;
-  NSPopUpButton* _mode;
-  NSPopUpButton* _target;
-  NSPopUpButton* _action;
-  NSButton* _duplicate;
-  NSButton* _delete;
+  __weak XNPathfinderSettingsView* _owner;
   XNBoxView* _highlight;
 }
 
-- (instancetype)initWithRule:(XNPathfinderRule*)rule
-                       store:(XNPathfinderStore*)store
-                    profiles:(NSArray<XNPathfinderProfile*>* (^)(void))profiles {
+- (instancetype)initWithRule:(XNPathfinderRule*)rule owner:(XNPathfinderSettingsView*)owner {
   if ((self = [super initWithFrame:NSMakeRect(0, 0, 600, 40)])) {
     _rule = rule;
-    _store = store;
-    _profiles = [profiles copy];
+    _owner = owner;
     _highlight = [[XNBoxView alloc] init];
     _highlight.translatesAutoresizingMaskIntoConstraints = NO;
     _highlight.cornerRadius = 8;
@@ -148,53 +128,53 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
     [self addSubview:_highlight];
     XNPinEdges(_highlight, self, NSEdgeInsetsMake(2, 0, 2, 0));
 
-    _enabled = XNCreateCheckbox(@"", rule.enabled, self, @selector(enabledChanged:));
-    _enabled.toolTip = @"Enable this rule";
-    _enabled.accessibilityLabel = @"Enabled";
-    _pattern = [[NSTextField alloc] init];
-    _pattern.translatesAutoresizingMaskIntoConstraints = NO;
-    _pattern.font = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular];
-    _pattern.placeholderString = @"Pattern";
-    _pattern.stringValue = rule.pattern;
-    _pattern.delegate = self;
-    _pattern.bezelStyle = NSTextFieldRoundedBezel;
-    _pattern.accessibilityLabel = @"Pattern";
-    _mode = XNCreateCombobox(@[ @"Contains", @"Wildcard", @"Regex" ], rule.mode);
-    _mode.target = self;
-    _mode.action = @selector(modeChanged:);
-    _mode.accessibilityLabel = @"Match mode";
-    _target = XNCreateCombobox(@[], -1);
-    _target.target = self;
-    _target.action = @selector(targetChanged:);
-    _target.accessibilityLabel = @"Profile";
-    _action = XNCreateCombobox(@[ @"Ask", @"Auto", @"Ignore" ], rule.action);
-    _action.target = self;
-    _action.action = @selector(actionChanged:);
-    _action.accessibilityLabel = @"Action";
-    _duplicate = [NSButton buttonWithImage:[XNTheme symbol:@"plus.square.on.square" pointSize:13 weight:NSFontWeightRegular]
+    _enabledCheckbox = XNCreateCheckbox(@"", rule.enabled, self, @selector(enabledChanged:));
+    _enabledCheckbox.toolTip = @"Enable this rule";
+    _enabledCheckbox.accessibilityLabel = @"Enabled";
+    _patternField = [[NSTextField alloc] init];
+    _patternField.translatesAutoresizingMaskIntoConstraints = NO;
+    _patternField.font = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular];
+    _patternField.placeholderString = @"Pattern";
+    _patternField.stringValue = rule.pattern;
+    _patternField.delegate = self;
+    _patternField.bezelStyle = NSTextFieldRoundedBezel;
+    _patternField.accessibilityLabel = @"Pattern";
+    _modePopup = XNCreateCombobox(@[ @"Contains", @"Wildcard", @"Regex" ], rule.mode);
+    _modePopup.target = self;
+    _modePopup.action = @selector(modeChanged:);
+    _modePopup.accessibilityLabel = @"Match mode";
+    _targetPopup = XNCreateCombobox(@[], -1);
+    _targetPopup.target = self;
+    _targetPopup.action = @selector(targetChanged:);
+    _targetPopup.accessibilityLabel = @"Profile";
+    _actionPopup = XNCreateCombobox(@[ @"Ask", @"Auto", @"Ignore" ], rule.action);
+    _actionPopup.target = self;
+    _actionPopup.action = @selector(actionChanged:);
+    _actionPopup.accessibilityLabel = @"Action";
+    _duplicateButton = [NSButton buttonWithImage:[XNTheme symbol:@"plus.square.on.square" pointSize:13 weight:NSFontWeightRegular]
                                     target:self
                                     action:@selector(duplicateClicked:)];
-    _duplicate.bordered = NO;
-    _duplicate.toolTip = @"Duplicate";
-    _duplicate.accessibilityLabel = @"Duplicate rule";
-    _delete = [NSButton buttonWithImage:[XNTheme symbol:@"trash" pointSize:13 weight:NSFontWeightRegular]
+    _duplicateButton.bordered = NO;
+    _duplicateButton.toolTip = @"Duplicate";
+    _duplicateButton.accessibilityLabel = @"Duplicate rule";
+    _deleteButton = [NSButton buttonWithImage:[XNTheme symbol:@"trash" pointSize:13 weight:NSFontWeightRegular]
                                  target:self
                                  action:@selector(deleteClicked:)];
-    _delete.bordered = NO;
-    _delete.toolTip = @"Delete";
-    _delete.accessibilityLabel = @"Delete rule";
-    for (NSView* v in @[ _enabled, _duplicate, _delete ]) {
+    _deleteButton.bordered = NO;
+    _deleteButton.toolTip = @"Delete";
+    _deleteButton.accessibilityLabel = @"Delete rule";
+    for (NSView* v in @[ _enabledCheckbox, _duplicateButton, _deleteButton ]) {
       v.translatesAutoresizingMaskIntoConstraints = NO;
     }
     XNActivate(@[
-      [_enabled.widthAnchor constraintEqualToConstant:kEnabledW],
-      [_mode.widthAnchor constraintEqualToConstant:kModeW],
-      [_target.widthAnchor constraintEqualToConstant:kTargetW],
-      [_action.widthAnchor constraintEqualToConstant:kActionW],
-      [_duplicate.widthAnchor constraintEqualToConstant:kIconW],
-      [_delete.widthAnchor constraintEqualToConstant:kIconW],
+      [_enabledCheckbox.widthAnchor constraintEqualToConstant:kEnabledW],
+      [_modePopup.widthAnchor constraintEqualToConstant:kModeW],
+      [_targetPopup.widthAnchor constraintEqualToConstant:kTargetW],
+      [_actionPopup.widthAnchor constraintEqualToConstant:kActionW],
+      [_duplicateButton.widthAnchor constraintEqualToConstant:kIconW],
+      [_deleteButton.widthAnchor constraintEqualToConstant:kIconW],
     ]);
-    NSStackView* row = HRow(@[ _enabled, _pattern, _mode, _target, _action, _duplicate, _delete ], 8);
+    NSStackView* row = XNHStack(@[ _enabledCheckbox, _patternField, _modePopup, _targetPopup, _actionPopup, _duplicateButton, _deleteButton ], 8);
     [self addSubview:row];
     XNPinEdges(row, self, NSEdgeInsetsMake(0, 6, 0, 6));
     [self reloadTargets];
@@ -203,17 +183,8 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   return self;
 }
 
-- (XNPathfinderRule*)rule { return _rule; }
-- (NSButton*)enabledCheckbox { return _enabled; }
-- (NSTextField*)patternField { return _pattern; }
-- (NSPopUpButton*)modePopup { return _mode; }
-- (NSPopUpButton*)targetPopup { return _target; }
-- (NSPopUpButton*)actionPopup { return _action; }
-- (NSButton*)duplicateButton { return _duplicate; }
-- (NSButton*)deleteButton { return _delete; }
 - (BOOL)isInvalid { return _rule.validityError != nil; }
 - (BOOL)isMatchHighlighted { return !_highlight.hidden; }
-- (BOOL)isMissingProfile { return _missing; }
 
 - (void)setMatchHighlighted:(BOOL)on {
   _highlight.hidden = !on;
@@ -222,31 +193,31 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
 }
 
 - (void)reloadTargets {
-  [_target removeAllItems];
-  NSArray<XNPathfinderProfile*>* profiles = _profiles ? _profiles() : _store.profiles;
+  [_targetPopup removeAllItems];
+  NSArray<XNPathfinderProfile*>* profiles = _owner.pickerProfiles;
   BOOL found = NO;
   for (XNPathfinderProfile* p in profiles) {
-    [_target addItemWithTitle:ProfileTitle(p)];
-    _target.lastItem.representedObject = p.identifier;
-    _target.lastItem.image = DotImage(p.color);
+    [_targetPopup addItemWithTitle:ProfileTitle(p)];
+    _targetPopup.lastItem.representedObject = p.identifier;
+    _targetPopup.lastItem.image = DotImage(p.color);
     found |= [p.identifier isEqualToString:_rule.targetProfileID ?: @""];
   }
   // A rule whose profile is gone keeps pointing at it (nothing is rewritten
   // behind the user's back) and says so.
-  _missing = _rule.targetProfileID && !found;
-  if (_missing) {
+  _missingProfile = _rule.targetProfileID && !found;
+  if (_missingProfile) {
     NSString* name = _rule.targetProfileName ?: _rule.targetProfileID;
-    [_target insertItemWithTitle:[NSString stringWithFormat:@"Missing profile (%@)", name] atIndex:0];
-    NSMenuItem* first = _target.itemArray.firstObject;
+    [_targetPopup insertItemWithTitle:[NSString stringWithFormat:@"Missing profile (%@)", name] atIndex:0];
+    NSMenuItem* first = _targetPopup.itemArray.firstObject;
     first.representedObject = _rule.targetProfileID;
     first.image = [XNTheme symbol:@"exclamationmark.triangle.fill" pointSize:11 weight:NSFontWeightRegular];
   }
-  if (_target.numberOfItems == 0) {
-    [_target addItemWithTitle:@"No profiles"];
+  if (_targetPopup.numberOfItems == 0) {
+    [_targetPopup addItemWithTitle:@"No profiles"];
   }
-  for (NSMenuItem* item in _target.itemArray) {
+  for (NSMenuItem* item in _targetPopup.itemArray) {
     if ([item.representedObject isEqual:_rule.targetProfileID]) {
-      [_target selectItem:item];
+      [_targetPopup selectItem:item];
     }
   }
   [self syncState];
@@ -260,47 +231,40 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   self.accessibilityElement = YES;
   self.accessibilityRole = NSAccessibilityGroupRole;
   self.accessibilityLabel = [NSString stringWithFormat:@"Rule %@, %@, %@%@%@", name,
-                                                       _mode.titleOfSelectedItem ?: @"",
-                                                       _action.titleOfSelectedItem ?: @"",
+                                                       _modePopup.titleOfSelectedItem ?: @"",
+                                                       _actionPopup.titleOfSelectedItem ?: @"",
                                                        _rule.enabled ? @"" : @", disabled",
                                                        error ? @", invalid pattern" : @""];
-  _enabled.accessibilityLabel = [NSString stringWithFormat:@"Enable rule %@", name];
-  _enabled.accessibilityHelp = @"Turns this rule on or off";
-  _pattern.accessibilityLabel = @"Pattern";
-  _pattern.accessibilityHelp = error ?: @"The link or part of a link this rule matches";
-  _mode.accessibilityLabel = [NSString stringWithFormat:@"Match mode for %@", name];
-  _mode.accessibilityHelp = @"Contains, wildcard or regular expression";
-  _target.accessibilityLabel = [NSString stringWithFormat:@"Profile for %@", name];
-  _target.accessibilityHelp = @"The profile that opens matching links";
-  _action.accessibilityLabel = [NSString stringWithFormat:@"Action for %@", name];
-  _action.accessibilityHelp = @"Ask first, open automatically, or ignore matching links";
-  _duplicate.accessibilityLabel = [NSString stringWithFormat:@"Duplicate rule %@", name];
-  _duplicate.accessibilityHelp = @"Adds a copy of this rule below it";
-  _delete.accessibilityLabel = [NSString stringWithFormat:@"Delete rule %@", name];
-  _delete.accessibilityHelp = @"Removes this rule";
+  _enabledCheckbox.accessibilityLabel = [NSString stringWithFormat:@"Enable rule %@", name];
+  _enabledCheckbox.accessibilityHelp = @"Turns this rule on or off";
+  _patternField.accessibilityLabel = @"Pattern";
+  _patternField.accessibilityHelp = error ?: @"The link or part of a link this rule matches";
+  _modePopup.accessibilityLabel = [NSString stringWithFormat:@"Match mode for %@", name];
+  _modePopup.accessibilityHelp = @"Contains, wildcard or regular expression";
+  _targetPopup.accessibilityLabel = [NSString stringWithFormat:@"Profile for %@", name];
+  _targetPopup.accessibilityHelp = @"The profile that opens matching links";
+  _actionPopup.accessibilityLabel = [NSString stringWithFormat:@"Action for %@", name];
+  _actionPopup.accessibilityHelp = @"Ask first, open automatically, or ignore matching links";
+  _duplicateButton.accessibilityLabel = [NSString stringWithFormat:@"Duplicate rule %@", name];
+  _duplicateButton.accessibilityHelp = @"Adds a copy of this rule below it";
+  _deleteButton.accessibilityLabel = [NSString stringWithFormat:@"Delete rule %@", name];
+  _deleteButton.accessibilityHelp = @"Removes this rule";
 }
 
 - (void)syncState {
   [self updateAccessibility];
   NSString* error = _rule.validityError;
-  _pattern.textColor = error ? NSColor.systemRedColor : NSColor.labelColor;
-  _pattern.toolTip = error;
-  _target.enabled = _rule.action != XNPathfinderActionIgnore;
-  _target.toolTip = _missing && _rule.action != XNPathfinderActionIgnore
+  _patternField.textColor = error ? NSColor.systemRedColor : NSColor.labelColor;
+  _patternField.toolTip = error;
+  _targetPopup.enabled = _rule.action != XNPathfinderActionIgnore;
+  _targetPopup.toolTip = _missingProfile && _rule.action != XNPathfinderActionIgnore
                         ? @"This profile no longer exists, so the rule does nothing. Pick another profile."
                         : nil;
 }
 
 - (void)commit {
-  if (_wrapEdit) {
-    _wrapEdit(^{ [self->_store ruleDidChange:self->_rule]; });
-  } else {
-    [_store ruleDidChange:_rule];
-  }
+  [_owner commitRule:_rule];
   [self syncState];
-  if (_onEdited) {
-    _onEdited();
-  }
 }
 
 - (void)enabledChanged:(NSButton*)sender {
@@ -309,7 +273,7 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
 }
 
 - (void)controlTextDidChange:(NSNotification*)note {
-  _rule.pattern = _pattern.stringValue;
+  _rule.pattern = _patternField.stringValue;
   [self commit];
 }
 
@@ -330,7 +294,7 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
 - (void)actionChanged:(NSPopUpButton*)sender {
   _rule.action = (XNPathfinderAction)sender.indexOfSelectedItem;
   if (_rule.action != XNPathfinderActionIgnore && !_rule.targetProfileID) {
-    NSArray<XNPathfinderProfile*>* profiles = _profiles ? _profiles() : _store.profiles;
+    NSArray<XNPathfinderProfile*>* profiles = _owner.pickerProfiles;
     _rule.targetProfileID = profiles.firstObject.identifier;
     [self reloadTargets];
   }
@@ -338,11 +302,11 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
 }
 
 - (void)duplicateClicked:(id)sender {
-  if (_onDuplicate) _onDuplicate();
+  [_owner duplicateRuleAtRow:[_owner.visibleRules indexOfObjectIdenticalTo:_rule]];
 }
 
 - (void)deleteClicked:(id)sender {
-  if (_onDelete) _onDelete();
+  [_owner deleteRuleAtRow:[_owner.visibleRules indexOfObjectIdenticalTo:_rule]];
 }
 
 @end
@@ -354,31 +318,10 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
 @end
 
 @implementation XNPathfinderSettingsView {
-  XNPathfinderStore* _store;
   __weak id<XNBrowserModelProtocol> _model;
-  NSArray<XNPathfinderProfile*>* _profiles;
   NSString* _profilesSignature;
-  NSArray<XNGlassView*>* _cards;
-  NSTextField* _scope;
-  NSTextField* _missingBanner;
-  id _modelObserver;
-  id _registryObserver;
-  NSSwitch* _enabledSwitch;
-  NSSwitch* _smartSwitch;
-  NSTextField* _privacyNotice;
-  NSSearchField* _search;
-  NSTableView* _table;
-  NSScrollView* _scroll;
-  NSButton* _add;
-  NSButton* _import;
-  NSButton* _export;
-  NSTextField* _testField;
-  NSTextField* _testResult;
-  NSTextField* _empty;
-  NSArray<XNPathfinderRule*>* _visible;
-  NSMutableArray<XNPathfinderRuleRowView*>* _rows;
+  __weak XNPathfinderRule* _matchedRule;
   BOOL _selfChange;
-  id _observer;
 }
 
 - (instancetype)initWithStore:(XNPathfinderStore*)store {
@@ -389,55 +332,26 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   if ((self = [super initWithFrame:NSMakeRect(0, 0, kPaneWidth, 640)])) {
     _store = store;
     _model = model;
-    _rows = [NSMutableArray array];
-    _profiles = [self currentProfiles];
-    _profilesSignature = ProfilesSignature(_profiles);
+    _pickerProfiles = [self currentProfiles];
+    _profilesSignature = ProfilesSignature(_pickerProfiles);
     [self build];
-    __weak XNPathfinderSettingsView* weakSelf = self;
+    NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
     if (model) {
-      _modelObserver = [NSNotificationCenter.defaultCenter
-          addObserverForName:XNSpaceStoreDidChangeNotification
-                      object:nil
-                       queue:nil
-                  usingBlock:^(NSNotification* note) {
-                    // Any Space of the window may post; only the profile list matters.
-                    [weakSelf reloadProfiles];
-                  }];
-      // Chromium: the Space registry posts this for a profile rename, which
-      // does not change the model's structure (so no model notification).
-      // Named by string: the registry lives in the Chromium-only part.
-      _registryObserver = [NSNotificationCenter.defaultCenter
-          addObserverForName:@"XNSpaceRegistryDidChangeNotification"
-                      object:nil
-                       queue:nil
-                  usingBlock:^(NSNotification*) {
-                    [weakSelf reloadProfiles];
-                  }];
+      [center addObserver:self selector:@selector(profileListChanged:)
+                     name:XNSpaceListDidChangeNotification object:model.spaceList];
     }
-    _observer = [NSNotificationCenter.defaultCenter
-        addObserverForName:XNPathfinderStoreDidChangeNotification
-                    object:store
-                     queue:nil
-                usingBlock:^(NSNotification*) {
-                  XNPathfinderSettingsView* v = weakSelf;
-                  if (v && !v->_selfChange) {
-                    [v reloadRules];
-                  }
-                }];
+    [center addObserver:self selector:@selector(rulesChanged:)
+                   name:XNPathfinderStoreDidChangeNotification object:store];
   }
   return self;
 }
 
-- (void)dealloc {
-  if (_observer) {
-    [NSNotificationCenter.defaultCenter removeObserver:_observer];
-  }
-  if (_modelObserver) {
-    [NSNotificationCenter.defaultCenter removeObserver:_modelObserver];
-  }
-  if (_registryObserver) {
-    [NSNotificationCenter.defaultCenter removeObserver:_registryObserver];
-  }
+- (void)profileListChanged:(NSNotification*)note {
+  [self reloadProfiles];
+}
+
+- (void)rulesChanged:(NSNotification*)note {
+  if (!_selfChange) [self reloadRules];
 }
 
 #pragma mark Profiles
@@ -456,13 +370,11 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   return out;
 }
 
-- (NSArray<XNPathfinderProfile*>*)pickerProfiles { return _profiles; }
-
 - (XNPathfinderProfile*)profileWithID:(NSString*)identifier {
   if (!identifier) {
     return nil;
   }
-  for (XNPathfinderProfile* p in _profiles) {
+  for (XNPathfinderProfile* p in _pickerProfiles) {
     if ([p.identifier isEqualToString:identifier]) {
       return p;
     }
@@ -476,12 +388,12 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   if ([sig isEqualToString:_profilesSignature]) {
     return;
   }
-  _profiles = now;
+  _pickerProfiles = now;
   _profilesSignature = sig;
   // Only the pickers change; the rows (and any text being edited) stay.
-  for (XNPathfinderRuleRowView* row in _rows) {
-    [row reloadTargets];
-  }
+  [_tableView enumerateAvailableRowViewsUsingBlock:^(NSTableRowView* row, NSInteger) {
+    [(XNPathfinderRuleRowView*)[row viewAtColumn:0] reloadTargets];
+  }];
   [self updateMissingBanner];
   [self updateTestResult];
 }
@@ -491,51 +403,55 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   for (XNPathfinderRule* r in _store.rules) {
     n += r.targetProfileID && r.action != XNPathfinderActionIgnore && ![self profileWithID:r.targetProfileID];
   }
-  _missingBanner.hidden = n == 0;
-  _missingBanner.stringValue =
+  _missingProfileBanner.hidden = n == 0;
+  _missingProfileBanner.stringValue =
       n == 1 ? @"1 rule points at a profile that no longer exists. It does nothing until you pick another profile."
              : [NSString stringWithFormat:@"%ld rules point at a profile that no longer exists. They do nothing until you pick another profile.", (long)n];
 }
 
-- (XNPathfinderStore*)store { return _store; }
-- (NSSwitch*)enabledSwitch { return _enabledSwitch; }
-- (NSSwitch*)smartCheckSwitch { return _smartSwitch; }
-- (NSTextField*)privacyNoticeLabel { return _privacyNotice; }
-- (NSSearchField*)searchField { return _search; }
-- (NSTableView*)tableView { return _table; }
-- (NSButton*)addButton { return _add; }
-- (NSButton*)importButton { return _import; }
-- (NSButton*)exportButton { return _export; }
-- (NSTextField*)testField { return _testField; }
-- (NSTextField*)testResultLabel { return _testResult; }
-- (NSTextField*)emptyLabel { return _empty; }
-- (NSArray<XNPathfinderRule*>*)visibleRules { return _visible; }
-- (NSArray<XNPathfinderRuleRowView*>*)rowViews { return _rows; }
-- (NSTextField*)scopeLabel { return _scope; }
-- (NSTextField*)missingProfileBanner { return _missingBanner; }
-- (NSArray<XNGlassView*>*)cards { return _cards; }
+// Resolve current table views for inspection. AppKit can detach and replace
+// cells when a pane is hidden, so never cache this array.
+- (NSArray<XNPathfinderRuleRowView*>*)rowViews {
+  [_tableView layoutSubtreeIfNeeded];
+  NSMutableArray* rows = [NSMutableArray array];
+  for (NSInteger i = 0; i < _tableView.numberOfRows; ++i) {
+    NSView* view = [_tableView viewAtColumn:0 row:i makeIfNecessary:YES];
+    if (view) [rows addObject:view];
+  }
+  return rows;
+}
+
+- (void)commitRule:(XNPathfinderRule*)rule {
+  if (![_store.rules containsObject:rule]) return;
+  // Keep the editor alive across the synchronous store notification.
+  _selfChange = YES;
+  [_store ruleDidChange:rule];
+  _selfChange = NO;
+  [self updateMissingBanner];
+  [self updateTestResult];
+}
 
 - (void)build {
   _enabledSwitch = XNCreateToggle(_store.enabled, self, @selector(switchChanged:));
-  _smartSwitch = XNCreateToggle(_store.smartCheckEnabled, self, @selector(switchChanged:));
+  _smartCheckSwitch = XNCreateToggle(_store.smartCheckEnabled, self, @selector(switchChanged:));
   _enabledSwitch.accessibilityLabel = @"Enable Pathfinder";
-  _smartSwitch.accessibilityLabel = @"Check access across profiles";
+  _smartCheckSwitch.accessibilityLabel = @"Check access across profiles";
 
-  _privacyNotice = Note(
+  _privacyNoticeLabel = Note(
       @"Privacy: when a Google Docs, Sheets, Slides, Forms or Drive link ends at a sign-in or "
       @"\"You need access\" page, Pathfinder asks your other open profiles whether they can "
       @"open it. For that, the link (without a request body) is sent to Google with each "
       @"profile's own sign-in. No cookies are copied. Off by default.");
 
-  _search = [[NSSearchField alloc] init];
-  _search.translatesAutoresizingMaskIntoConstraints = NO;
-  _search.placeholderString = @"Search rules";
-  _search.delegate = self;
-  _search.target = self;
-  _search.action = @selector(searchChanged:);
-  _search.accessibilityLabel = @"Search rules";
-  _add = XNCreateSecondaryButton(@"Add Rule", self, @selector(addRuleClicked:));
-  _add.accessibilityLabel = @"Add rule";
+  _searchField = [[NSSearchField alloc] init];
+  _searchField.translatesAutoresizingMaskIntoConstraints = NO;
+  _searchField.placeholderString = @"Search rules";
+  _searchField.delegate = self;
+  _searchField.target = self;
+  _searchField.action = @selector(searchChanged:);
+  _searchField.accessibilityLabel = @"Search rules";
+  _addButton = XNCreateSecondaryButton(@"Add Rule", self, @selector(addRuleClicked:));
+  _addButton.accessibilityLabel = @"Add rule";
 
   NSTextField* hdr[5];
   NSString* titles[5] = {@"", @"Pattern", @"Match", @"Profile", @"Action"};
@@ -553,36 +469,23 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   NSView* tail = [[NSView alloc] init];
   tail.translatesAutoresizingMaskIntoConstraints = NO;
   [tail.widthAnchor constraintEqualToConstant:kIconW * 2 + 8].active = YES;
-  NSStackView* header = HRow(@[ hdr[0], hdr[1], hdr[2], hdr[3], hdr[4], tail ], 8);
+  NSStackView* header = XNHStack(@[ hdr[0], hdr[1], hdr[2], hdr[3], hdr[4], tail ], 8);
   header.edgeInsets = NSEdgeInsetsMake(0, 6, 0, 6);
 
-  _table = [[NSTableView alloc] init];
-  _table.headerView = nil;
-  _table.rowHeight = kSettingsRowHeight;
-  _table.intercellSpacing = NSMakeSize(0, 2);
-  _table.backgroundColor = NSColor.clearColor;
-  _table.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
-  _table.dataSource = self;
-  _table.delegate = self;
-  _table.allowsEmptySelection = YES;
-  _table.style = NSTableViewStylePlain;
-  [_table registerForDraggedTypes:@[ kRuleDragType ]];
-  _table.draggingDestinationFeedbackStyle = NSTableViewDraggingDestinationFeedbackStyleGap;
-  NSTableColumn* col = [[NSTableColumn alloc] initWithIdentifier:@"rule"];
-  col.resizingMask = NSTableColumnAutoresizingMask;
-  [_table addTableColumn:col];
-  _table.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
-  _table.accessibilityLabel = @"Pathfinder rules";
-  _scroll = [[NSScrollView alloc] init];
-  _scroll.translatesAutoresizingMaskIntoConstraints = NO;
-  _scroll.documentView = _table;
-  _scroll.hasVerticalScroller = YES;
-  _scroll.drawsBackground = NO;
-  _scroll.borderType = NSNoBorder;
+  _tableView = [[NSTableView alloc] init];
+  _tableView.rowHeight = kSettingsRowHeight;
+  _tableView.intercellSpacing = NSMakeSize(0, 2);
+  _tableView.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
+  _tableView.allowsEmptySelection = YES;
+  _tableView.style = NSTableViewStylePlain;
+  [_tableView registerForDraggedTypes:@[ kRuleDragType ]];
+  _tableView.draggingDestinationFeedbackStyle = NSTableViewDraggingDestinationFeedbackStyleGap;
+  _tableView.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
+  NSScrollView* scroll = TableScroll(_tableView, @"rule", @"Pathfinder rules", self);
 
-  _empty = XNLabel(@"No rules yet. A rule sends links that match it to another profile.",
+  _emptyLabel = XNLabel(@"No rules yet. A rule sends links that match it to another profile.",
                    SmallFont(), XNTheme.secondaryText);
-  _empty.translatesAutoresizingMaskIntoConstraints = NO;
+  _emptyLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
   _testField = [[NSTextField alloc] init];
   _testField.translatesAutoresizingMaskIntoConstraints = NO;
@@ -590,53 +493,53 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   _testField.delegate = self;
   _testField.bezelStyle = NSTextFieldRoundedBezel;
   _testField.accessibilityLabel = @"Test a URL";
-  _testResult = XNLabel(@"", SmallFont(), XNTheme.secondaryText);
-  _testResult.lineBreakMode = NSLineBreakByTruncatingTail;
-  _testResult.accessibilityLabel = @"Test result";
+  _testResultLabel = XNLabel(@"", SmallFont(), XNTheme.secondaryText);
+  _testResultLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+  _testResultLabel.accessibilityLabel = @"Test result";
 
-  _import = XNCreateTextButton(@"Import…", self, @selector(importClicked:));
-  _export = XNCreateTextButton(@"Export…", self, @selector(exportClicked:));
+  _importButton = XNCreateTextButton(@"Import…", self, @selector(importClicked:));
+  _exportButton = XNCreateTextButton(@"Export…", self, @selector(exportClicked:));
 
   NSTextField* subtitle = Note(@"Send links to the profile they belong to. The first matching rule wins "
                                @"and routes the link automatically (Auto, with Undo), or asks first if "
                                @"you set the rule to Ask. Rules apply to the top-level page only, never "
                                @"in private windows. A link opened just for the route closes its tab.");
-  _scope = Note(@"Links rules are shared by all profiles: they are kept once for the whole app, "
+  _scopeLabel = Note(@"Links rules are shared by all profiles: they are kept once for the whole app, "
                 @"not per profile.");
-  _scope.font = [XNTheme fontOfSize:12 weight:NSFontWeightMedium];
-  _missingBanner = Note(@"");
-  _missingBanner.textColor = NSColor.systemOrangeColor;
-  _missingBanner.hidden = YES;
-  _missingBanner.accessibilityLabel = @"Rules with a missing profile";
+  _scopeLabel.font = [XNTheme fontOfSize:12 weight:NSFontWeightMedium];
+  _missingProfileBanner = Note(@"");
+  _missingProfileBanner.textColor = NSColor.systemOrangeColor;
+  _missingProfileBanner.hidden = YES;
+  _missingProfileBanner.accessibilityLabel = @"Rules with a missing profile";
 
   NSStackView* r1 = FormRow(@"Enable Pathfinder", _enabledSwitch);
-  NSStackView* r4 = FormRow(@"Check access across profiles (Google Docs, Drive…)", _smartSwitch);
-  NSStackView* toolbar = SettingRow(@[ _search, _add ], 8);
+  NSStackView* r4 = FormRow(@"Check access across profiles (Google Docs, Drive…)", _smartCheckSwitch);
+  NSStackView* toolbar = SettingRow(@[ _searchField, _addButton ], 8);
   NSStackView* test = SettingRow(@[ _testField ], 8);
-  NSStackView* bottom = SettingRow(@[ _testResult, XNFlexibleSpacer(), _import, _export ], 8);
+  NSStackView* bottom = SettingRow(@[ _testResultLabel, XNFlexibleSpacer(), _importButton, _exportButton ], 8);
 
   // Card 1: the switches. Card 2: the rules.
   NSTextField* routingTitle = CardHeading(@"Routing");
-  NSStackView* routing = VStack(@[ routingTitle, r1, r4, _privacyNotice ], 8);
+  NSStackView* routing = XNVStack(@[ routingTitle, r1, r4, _privacyNoticeLabel ], 8);
   routing.edgeInsets = NSEdgeInsetsMake(12, 14, 14, 14);
   [routing setCustomSpacing:4 afterView:routingTitle];
-  FillWidth(routing, @[ r1, r4, _privacyNotice ]);
+  FillWidth(routing, @[ r1, r4, _privacyNoticeLabel ]);
   XNGlassView* routingCard = GlassCard(routing);
 
   NSTextField* rulesTitle = CardHeading(@"Rules");
-  [_scroll.heightAnchor constraintEqualToConstant:kRulesHeight].active = YES;
-  NSStackView* rules = VStack(@[ rulesTitle, toolbar, _missingBanner, header, _scroll, test, bottom ], 8);
+  [scroll.heightAnchor constraintEqualToConstant:kRulesHeight].active = YES;
+  NSStackView* rules = XNVStack(@[ rulesTitle, toolbar, _missingProfileBanner, header, scroll, test, bottom ], 8);
   rules.edgeInsets = NSEdgeInsetsMake(12, 14, 14, 14);
   [rules setCustomSpacing:4 afterView:rulesTitle];
   [rules setCustomSpacing:2 afterView:header];
-  FillWidth(rules, @[ toolbar, _missingBanner, header, _scroll, test, bottom ]);
+  FillWidth(rules, @[ toolbar, _missingProfileBanner, header, scroll, test, bottom ]);
   XNGlassView* rulesCard = GlassCard(rules);
   _cards = @[ routingCard, rulesCard ];
 
-  NSStackView* stack = VStack(@[ subtitle, _scope, routingCard, rulesCard ], 10);
+  NSStackView* stack = XNVStack(@[ subtitle, _scopeLabel, routingCard, rulesCard ], 10);
   stack.edgeInsets = NSEdgeInsetsMake(20, 16, 20, 16);
   [stack setCustomSpacing:4 afterView:subtitle];
-  [stack setCustomSpacing:14 afterView:_scope];
+  [stack setCustomSpacing:14 afterView:_scopeLabel];
   [self addSubview:stack];
   // Pinned top and sides; the bottom follows the content, so the view's fitting
   // height is the stack's (the pane's height).
@@ -644,11 +547,11 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor].active = YES;
   [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor].active = YES;
   [stack.bottomAnchor constraintLessThanOrEqualToAnchor:self.bottomAnchor].active = YES;
-  FillWidth(stack, @[ subtitle, _scope, routingCard, rulesCard ]);
-  [self addSubview:_empty];
+  FillWidth(stack, @[ subtitle, _scopeLabel, routingCard, rulesCard ]);
+  [self addSubview:_emptyLabel];
   XNActivate(@[
-    [_empty.centerXAnchor constraintEqualToAnchor:_scroll.centerXAnchor],
-    [_empty.centerYAnchor constraintEqualToAnchor:_scroll.centerYAnchor],
+    [_emptyLabel.centerXAnchor constraintEqualToAnchor:scroll.centerXAnchor],
+    [_emptyLabel.centerYAnchor constraintEqualToAnchor:scroll.centerYAnchor],
   ]);
   [self reloadRules];
 }
@@ -657,14 +560,14 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   BOOL on = sender.state == NSControlStateValueOn;
   _selfChange = YES;
   if (sender == _enabledSwitch) _store.enabled = on;
-  else if (sender == _smartSwitch) _store.smartCheckEnabled = on;
+  else if (sender == _smartCheckSwitch) _store.smartCheckEnabled = on;
   _selfChange = NO;
 }
 
 #pragma mark Rules
 
 - (BOOL)filtering {
-  return Trim(_search.stringValue).length > 0;
+  return Trim(_searchField.stringValue).length > 0;
 }
 
 static NSString* Trim(NSString* s) {
@@ -674,8 +577,8 @@ static NSString* Trim(NSString* s) {
 - (void)reloadRules {
   [self reloadProfiles];
   _enabledSwitch.state = _store.enabled ? NSControlStateValueOn : NSControlStateValueOff;
-  _smartSwitch.state = _store.smartCheckEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-  NSString* q = Trim(_search.stringValue);
+  _smartCheckSwitch.state = _store.smartCheckEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+  NSString* q = Trim(_searchField.stringValue);
   NSMutableArray* visible = [NSMutableArray array];
   for (XNPathfinderRule* r in _store.rules) {
     if (q.length == 0) {
@@ -688,40 +591,37 @@ static NSString* Trim(NSString* s) {
       [visible addObject:r];
     }
   }
-  _visible = visible;
-  [_rows removeAllObjects];
-  [_table reloadData];
-  [_table layoutSubtreeIfNeeded];
-  for (NSInteger i = 0; i < (NSInteger)visible.count; ++i) {
-    NSView* v = [_table viewAtColumn:0 row:i makeIfNecessary:YES];
-    if ([v isKindOfClass:XNPathfinderRuleRowView.class]) {
-      [_rows addObject:(XNPathfinderRuleRowView*)v];
-    }
-  }
-  _empty.hidden = visible.count > 0;
+  _visibleRules = visible;
+  [_tableView reloadData];
+  _emptyLabel.hidden = visible.count > 0;
   [self updateMissingBanner];
-  _empty.stringValue = [self filtering] ? @"No rules match the search."
+  _emptyLabel.stringValue = [self filtering] ? @"No rules match the search."
                                         : @"No rules yet. A rule sends links that match it to another profile.";
   [self updateTestResult];
 }
 
 - (NSInteger)storeIndexForRow:(NSInteger)row {
-  if (row < 0 || row >= (NSInteger)_visible.count) {
+  if (row < 0 || row >= (NSInteger)_visibleRules.count) {
     return -1;
   }
-  return (NSInteger)[_store.rules indexOfObjectIdenticalTo:_visible[(NSUInteger)row]];
+  return (NSInteger)[_store.rules indexOfObjectIdenticalTo:_visibleRules[(NSUInteger)row]];
 }
 
 - (XNPathfinderRule*)addRule {
   XNPathfinderRule* r = [XNPathfinderRule ruleWithPattern:@""
                                                      mode:XNPathfinderMatchModeText
-                                            targetProfile:_profiles.firstObject.identifier
+                                            targetProfile:_pickerProfiles.firstObject.identifier
                                                    action:XNPathfinderActionAuto];
   if ([self filtering]) {
-    _search.stringValue = @"";
+    _searchField.stringValue = @"";
   }
   [_store addRule:r];  // The store's notification reloads the table.
-  [self.window makeFirstResponder:_rows.lastObject.patternField];
+  NSInteger index = [_visibleRules indexOfObjectIdenticalTo:r];
+  if (index != NSNotFound) {
+    [_tableView scrollRowToVisible:index];
+    XNPathfinderRuleRowView* row = [_tableView viewAtColumn:0 row:index makeIfNecessary:YES];
+    [self.window makeFirstResponder:row.patternField];
+  }
   return r;
 }
 
@@ -754,20 +654,18 @@ static NSString* Trim(NSString* s) {
 
 - (void)updateTestResult {
   NSString* url = Trim(_testField.stringValue);
-  for (XNPathfinderRuleRowView* row in _rows) {
-    row.matchHighlighted = NO;
-  }
+  [self highlightRule:nil];
   if (url.length == 0) {
-    _testResult.stringValue = @"";
+    _testResultLabel.stringValue = @"";
     return;
   }
   if (![XNPathfinderMatcher isRoutableURL:url]) {
-    _testResult.stringValue = @"Not a web address (http or https); Pathfinder ignores it.";
+    _testResultLabel.stringValue = @"Not a web address (http or https); Pathfinder ignores it.";
     return;
   }
   NSInteger i = [XNPathfinderMatcher indexOfFirstRuleIn:_store.rules forURL:url];
   if (i == NSNotFound) {
-    _testResult.stringValue = @"No rule matches.";
+    _testResultLabel.stringValue = @"No rule matches.";
     return;
   }
   XNPathfinderRule* rule = _store.rules[(NSUInteger)i];
@@ -781,18 +679,24 @@ static NSString* Trim(NSString* s) {
     default:
       what = [NSString stringWithFormat:@"asks to open in %@", p.name ?: rule.targetProfileName ?: @"a missing profile"];
   }
-  _testResult.stringValue = [NSString stringWithFormat:@"Rule %ld matches: %@", (long)i + 1, what];
-  for (XNPathfinderRuleRowView* row in _rows) {
-    if (row.rule == rule) {
-      row.matchHighlighted = YES;
-    }
-  }
+  _testResultLabel.stringValue = [NSString stringWithFormat:@"Rule %ld matches: %@", (long)i + 1, what];
+  [self highlightRule:rule];
+}
+
+- (void)highlightRule:(XNPathfinderRule*)rule {
+  XNPathfinderRule* target = rule ?: _matchedRule;
+  _matchedRule = rule;
+  if (!target) return;
+  NSInteger index = [_visibleRules indexOfObjectIdenticalTo:target];
+  if (index == NSNotFound) return;
+  XNPathfinderRuleRowView* row = [_tableView viewAtColumn:0 row:index makeIfNecessary:NO];
+  row.matchHighlighted = rule != nil;
 }
 
 - (void)controlTextDidChange:(NSNotification*)note {
   if (note.object == _testField) {
     [self updateTestResult];
-  } else if (note.object == _search) {
+  } else if (note.object == _searchField) {
     [self reloadRules];
   }
 }
@@ -804,71 +708,29 @@ static NSString* Trim(NSString* s) {
 #pragma mark Import / export
 
 - (void)exportClicked:(id)sender {
-  NSSavePanel* panel = [NSSavePanel savePanel];
-  panel.nameFieldStringValue = @"Pathfinder Rules.json";
-  panel.allowedContentTypes = @[ UTTypeJSON ];
   XNPathfinderStore* store = _store;
-  [panel beginSheetModalForWindow:self.window
-                completionHandler:^(NSModalResponse r) {
-                  if (r == NSModalResponseOK && panel.URL) {
-                    [store.exportJSON writeToURL:panel.URL atomically:YES];
-                  }
-                }];
+  PickJSON(self.window, @"Pathfinder Rules.json", ^(NSURL* url) {
+    [store.exportJSON writeToURL:url atomically:YES];
+  });
 }
 
 - (void)importClicked:(id)sender {
-  NSOpenPanel* panel = [NSOpenPanel openPanel];
-  panel.allowedContentTypes = @[ UTTypeJSON ];
   XNPathfinderStore* store = _store;
-  [panel beginSheetModalForWindow:self.window
-                completionHandler:^(NSModalResponse r) {
-                  if (r == NSModalResponseOK && panel.URL) {
-                    NSData* data = [NSData dataWithContentsOfURL:panel.URL];
-                    [store importJSON:data replace:NO];
-                  }
-                }];
+  PickJSON(self.window, nil, ^(NSURL* url) {
+    if (NSData* data = [NSData dataWithContentsOfURL:url]) [store importJSON:data replace:NO];
+  });
 }
 
 #pragma mark Table
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView*)tableView {
-  return (NSInteger)_visible.count;
+  return (NSInteger)_visibleRules.count;
 }
 
 - (NSView*)tableView:(NSTableView*)tableView viewForTableColumn:(NSTableColumn*)column row:(NSInteger)row {
-  XNPathfinderRule* rule = _visible[(NSUInteger)row];
-  __weak XNPathfinderSettingsView* weakSelf = self;
-  XNPathfinderRuleRowView* v = [[XNPathfinderRuleRowView alloc]
-      initWithRule:rule
-             store:_store
-          profiles:^NSArray<XNPathfinderProfile*>* {
-            return weakSelf.pickerProfiles ?: @[];
-          }];
-  __weak XNPathfinderRule* weakRule = rule;
-  v.onEdited = ^{
-    XNPathfinderSettingsView* s = weakSelf;
-    if (s) {
-      [s updateMissingBanner];
-      [s updateTestResult];
-    }
-  };
-  v.wrapEdit = ^(void (^write)(void)) {
-    XNPathfinderSettingsView* s = weakSelf;
-    BOOL was = s ? s->_selfChange : NO;
-    if (s) s->_selfChange = YES;
-    write();
-    if (s) s->_selfChange = was;
-  };
-  v.onDuplicate = ^{
-    XNPathfinderSettingsView* s = weakSelf;
-    NSInteger r = weakRule ? (NSInteger)[s->_visible indexOfObjectIdenticalTo:weakRule] : -1;
-    if (s && r >= 0) [s duplicateRuleAtRow:r];
-  };
-  v.onDelete = ^{
-    XNPathfinderSettingsView* s = weakSelf;
-    NSInteger r = weakRule ? (NSInteger)[s->_visible indexOfObjectIdenticalTo:weakRule] : -1;
-    if (s && r >= 0) [s deleteRuleAtRow:r];
-  };
+  XNPathfinderRule* rule = _visibleRules[(NSUInteger)row];
+  XNPathfinderRuleRowView* v = [[XNPathfinderRuleRowView alloc] initWithRule:rule owner:self];
+  v.matchHighlighted = rule == _matchedRule;
   return v;
 }
 
@@ -881,7 +743,7 @@ static NSString* Trim(NSString* s) {
     return nil;
   }
   NSPasteboardItem* item = [[NSPasteboardItem alloc] init];
-  [item setString:[NSString stringWithFormat:@"%ld", (long)row] forType:kRuleDragType];
+  [item setString:_visibleRules[row].identifier forType:kRuleDragType];
   return item;
 }
 
@@ -901,10 +763,9 @@ static NSString* Trim(NSString* s) {
               row:(NSInteger)row
     dropOperation:(NSTableViewDropOperation)op {
   NSString* s = [info.draggingPasteboard stringForType:kRuleDragType];
-  if (!s) {
-    return NO;
-  }
-  NSInteger from = s.integerValue;
+  if (!s.length || [self filtering]) return NO;
+  NSInteger from = [[_visibleRules valueForKey:@"identifier"] indexOfObject:s];
+  if (from == NSNotFound) return NO;
   NSInteger to = row > from ? row - 1 : row;  // Dropped "above |row|".
   [self moveRuleAtRow:from toRow:to];
   return YES;

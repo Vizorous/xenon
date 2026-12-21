@@ -43,13 +43,13 @@ NSMenuItem* Submenu(NSString* title, NSMenu* menu) {
   return item;
 }
 
-// The user's shortcut for the commands of |item| (a lone item: applied
-// through a throwaway menu).
-NSMenuItem* WithShortcut(NSMenuItem* item) {
-  NSMenu* temp = [[NSMenu alloc] initWithTitle:@""];
-  [temp addItem:item];
-  XNShortcutApplyToMenu(temp);
-  [temp removeItem:item];
+// Native menu punctuation can differ from the command name in Settings.
+NSMenuItem* ShortcutItem(NSString* identifier, NSString* title = nil) {
+  XNShortcutCommand* command = [XNShortcutRegistry commandWithIdentifier:identifier];
+  XNKeyCombo* combo = [XNShortcutStore.shared comboForCommand:identifier];
+  NSMenuItem* item = Item(title ?: command.name, command.action, combo.menuKeyEquivalent ?: @"",
+                          combo ? combo.menuModifierMask : NSEventModifierFlagCommand);
+  item.tag = command.tag;
   return item;
 }
 
@@ -88,34 +88,18 @@ NSMenuItem* RecentlyArchivedItem(void) {
   return Submenu(@"Recently Archived", menu);
 }
 
-NSString* ArrowKey(unichar key) {
-  return [NSString stringWithFormat:@"%C", key];
-}
-
-const NSEventModifierFlags kSpaceModifiers =
-    NSEventModifierFlagCommand | NSEventModifierFlagControl;
-
 NSMenu* SpacesMenu(void) {
   NSMenu* space = [[NSMenu alloc] initWithTitle:@"Spaces"];
-  // ⌘⇧N is Chromium's incognito window and ⌘⌥N a split tab: ⌃⌘N.
-  [space addItem:Item(@"New Space…", @selector(newSpace:), @"n",
-                      kSpaceModifiers)];
-  [space addItem:Item(@"Rename Space…", @selector(renameSpace:), @"")];
-  [space addItem:Item(@"Delete Space…", @selector(deleteSpace:), @"")];
+  [space addItem:ShortcutItem(@"space.new", @"New Space…")];
+  [space addItem:ShortcutItem(@"space.rename", @"Rename Space…")];
+  [space addItem:ShortcutItem(@"space.delete", @"Delete Space…")];
   [space addItem:NSMenuItem.separatorItem];
-  // ⌘⌥← / ⌘⌥→ are Chromium's previous / next tab.
-  [space addItem:Item(@"Next Space", @selector(selectNextSpace:),
-                      ArrowKey(NSRightArrowFunctionKey), kSpaceModifiers)];
-  [space addItem:Item(@"Previous Space", @selector(selectPreviousSpace:),
-                      ArrowKey(NSLeftArrowFunctionKey), kSpaceModifiers)];
+  [space addItem:ShortcutItem(@"space.next")];
+  [space addItem:ShortcutItem(@"space.previous")];
   [space addItem:NSMenuItem.separatorItem];
   for (int i = 1; i <= 9; ++i) {
-    NSMenuItem* item =
-        Item([NSString stringWithFormat:@"Select Space %d", i],
-             @selector(selectSpaceByNumber:),
-             [NSString stringWithFormat:@"%d", i], NSEventModifierFlagControl);
-    item.tag = i;
-    [space addItem:item];
+    [space addItem:ShortcutItem([NSString stringWithFormat:@"space.go.%d", i],
+                                [NSString stringWithFormat:@"Select Space %d", i])];
   }
   return space;
 }
@@ -129,8 +113,7 @@ NSMenuItem* XNCreateSpacesMenuItem(void) {
 }
 
 NSMenuItem* XNCreateToggleSidebarMenuItem(void) {
-  return WithShortcut(Item(@"Toggle Sidebar", @selector(toggleSidebar:), @"s",
-                           kSpaceModifiers));
+  return ShortcutItem(@"sidebar.toggle");
 }
 
 NSMenuItem* XNCreateRecentlyArchivedMenuItem(void) {
@@ -138,19 +121,17 @@ NSMenuItem* XNCreateRecentlyArchivedMenuItem(void) {
 }
 
 NSMenuItem* XNCreateArchiveTabMenuItem(void) {
-  return WithShortcut(Item(@"Archive Tab", @selector(archiveTab:), @""));
+  return ShortcutItem(@"tab.archive");
 }
 
 NSMenu* XNCreateAppMenu(void) {
   NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Xenon"];
-  [menu addItem:Item(@"New Tab", @selector(newTab:), @"t")];
-  [menu addItem:Item(@"New Window", @selector(newWindow:), @"n")];
-  [menu addItem:Item(@"New Space", @selector(newSpace:), @"n",
-                     kSpaceModifiers)];
+  [menu addItem:ShortcutItem(@"tab.new")];
+  [menu addItem:ShortcutItem(@"window.new")];
+  [menu addItem:ShortcutItem(@"space.new")];
   [menu addItem:NSMenuItem.separatorItem];
-  [menu addItem:Item(@"Bookmark This Tab…", @selector(bookmarkPage:), @"d")];
-  [menu addItem:Item(@"Save Password…", @selector(showSavePasswordBubble:),
-                     @"")];
+  [menu addItem:ShortcutItem(@"page.bookmark", @"Bookmark This Tab…")];
+  [menu addItem:ShortcutItem(@"page.savePassword", @"Save Password…")];
   [menu addItem:NSMenuItem.separatorItem];
   [menu addItem:XNCreateToggleSidebarMenuItem()];
   [menu addItem:RecentlyArchivedItem()];
@@ -169,7 +150,7 @@ NSMenu* XNCreateMainMenu(NSString* appName) {
                  action:@selector(orderFrontStandardAboutPanel:)
           keyEquivalent:@""];
   [app addItem:NSMenuItem.separatorItem];
-  [app addItem:Item(@"Settings…", @selector(showSettings:), @",")];
+  [app addItem:ShortcutItem(@"window.settings", @"Settings…")];
   [app addItem:NSMenuItem.separatorItem];
   [app addItem:Item([@"Hide " stringByAppendingString:appName],
                     @selector(hide:), @"h")];
@@ -184,9 +165,9 @@ NSMenu* XNCreateMainMenu(NSString* appName) {
   [bar addItem:Submenu(appName, app)];
 
   NSMenu* file = [[NSMenu alloc] init];
-  [file addItem:Item(@"New Tab", @selector(newTab:), @"t")];
-  [file addItem:Item(@"New Window", @selector(newWindow:), @"n")];
-  [file addItem:Item(@"Open Location…", @selector(focusLocation:), @"l")];
+  [file addItem:ShortcutItem(@"tab.new")];
+  [file addItem:ShortcutItem(@"window.new")];
+  [file addItem:ShortcutItem(@"nav.location", @"Open Location…")];
   [file addItem:NSMenuItem.separatorItem];
   [file addItem:Item(@"Close Tab", @selector(closeTab:), @"w")];
   [file addItem:Item(@"Close Window", @selector(performClose:), @"w",
@@ -208,22 +189,21 @@ NSMenu* XNCreateMainMenu(NSString* appName) {
   [view addItem:XNCreateToggleSidebarMenuItem()];
   [view addItem:Submenu(@"Appearance", AppearanceMenu())];
   [view addItem:NSMenuItem.separatorItem];
-  [view addItem:Item(@"Reload Page", @selector(reloadPage:), @"r")];
+  [view addItem:ShortcutItem(@"nav.reload")];
   [view addItem:Item(@"Native Controls Gallery",
                      @selector(showControlsGallery:), @"g",
                      NSEventModifierFlagCommand | NSEventModifierFlagOption)];
   [bar addItem:Submenu(@"View", view)];
 
   NSMenu* history = [[NSMenu alloc] init];
-  [history addItem:Item(@"Back", @selector(goBack:), @"[")];
-  [history addItem:Item(@"Forward", @selector(goForward:), @"]")];
+  [history addItem:ShortcutItem(@"nav.back")];
+  [history addItem:ShortcutItem(@"nav.forward")];
   [history addItem:NSMenuItem.separatorItem];
   [history addItem:XNCreateRecentlyArchivedMenuItem()];
   [bar addItem:Submenu(@"History", history)];
 
   NSMenu* bookmarks = [[NSMenu alloc] init];
-  [bookmarks addItem:Item(@"Bookmark This Tab…", @selector(bookmarkPage:),
-                          @"d")];
+  [bookmarks addItem:ShortcutItem(@"page.bookmark", @"Bookmark This Tab…")];
   [bar addItem:Submenu(@"Bookmarks", bookmarks)];
 
   NSMenu* tab = [[NSMenu alloc] init];
@@ -247,8 +227,7 @@ NSMenu* XNCreateMainMenu(NSString* appName) {
   NSMenu* window = [[NSMenu alloc] init];
   [window addItem:Item(@"Minimize", @selector(performMiniaturize:), @"m")];
   [window addItem:Item(@"Zoom", @selector(performZoom:), @"")];
-  [window addItem:Item(@"Save Password…", @selector(showSavePasswordBubble:),
-                       @"")];
+  [window addItem:ShortcutItem(@"page.savePassword", @"Save Password…")];
   NSApp.windowsMenu = window;
   [bar addItem:Submenu(@"Window", window)];
   XNShortcutApplyToMenu(bar);
@@ -307,42 +286,6 @@ namespace {
 
 const char kHandlerKey = 0;
 const char kZoomLabelKey = 0;
-
-// Fallback key equivalents (Chromium's defaults) for models that do not
-// report one (the mock, tests).
-struct DefaultKey {
-  XNBrowserCommand command;
-  NSString* key;
-  NSEventModifierFlags modifiers;
-};
-
-bool DefaultKeyFor(XNBrowserCommand command, NSString** key,
-                   NSEventModifierFlags* modifiers) {
-  const NSEventModifierFlags cmd = NSEventModifierFlagCommand;
-  const NSEventModifierFlags shift = NSEventModifierFlagShift;
-  const NSEventModifierFlags opt = NSEventModifierFlagOption;
-  switch (command) {
-    case XNBrowserCommandNewTab: *key = @"t"; *modifiers = cmd; return true;
-    case XNBrowserCommandNewWindow: *key = @"n"; *modifiers = cmd; return true;
-    case XNBrowserCommandNewIncognitoWindow:
-      *key = @"n"; *modifiers = cmd | shift; return true;
-    case XNBrowserCommandShowHistory: *key = @"y"; *modifiers = cmd; return true;
-    case XNBrowserCommandShowDownloads:
-      *key = @"j"; *modifiers = cmd | shift; return true;
-    case XNBrowserCommandShowBookmarks:
-      *key = @"b"; *modifiers = cmd | opt; return true;
-    case XNBrowserCommandPrint: *key = @"p"; *modifiers = cmd; return true;
-    case XNBrowserCommandFind: *key = @"f"; *modifiers = cmd; return true;
-    case XNBrowserCommandSavePage: *key = @"s"; *modifiers = cmd; return true;
-    case XNBrowserCommandDeveloperTools:
-      *key = @"i"; *modifiers = cmd | opt; return true;
-    case XNBrowserCommandClearBrowsingData:
-      *key = @"\b"; *modifiers = cmd | shift; return true;
-    case XNBrowserCommandSettings: *key = @","; *modifiers = cmd; return true;
-    case XNBrowserCommandQuit: *key = @"q"; *modifiers = cmd; return true;
-    default: return false;
-  }
-}
 
 }  // namespace
 
@@ -409,18 +352,17 @@ NSMenuItem* BrowserItem(XNAppMenuHandler* handler,
   item.tag = command;
   NSEventModifierFlags modifiers = 0;
   NSString* key = [model keyEquivalentForBrowserCommand:command modifiers:&modifiers];
-  if (!key.length) {
-    DefaultKeyFor(command, &key, &modifiers);
-  }
-  // A shortcut the user rebound in Settings > Shortcuts.
-  NSString* shortcutID = command == XNBrowserCommandNewTab        ? @"tab.new"
-                         : command == XNBrowserCommandNewWindow   ? @"window.new"
-                         : command == XNBrowserCommandSettings    ? @"window.settings"
-                                                                  : nil;
-  if (shortcutID && [XNShortcutStore.shared isCustomized:shortcutID]) {
-    XNKeyCombo* combo = [XNShortcutStore.shared comboForCommand:shortcutID];
-    key = combo ? combo.menuKeyEquivalent : @"";
-    modifiers = combo ? combo.menuModifierMask : 0;
+  XNShortcutCommand* shortcut = [XNShortcutRegistry commandForBrowserCommand:command];
+  if (shortcut.editable && [XNShortcutStore.shared isCustomized:shortcut.identifier]) {
+    XNKeyCombo* combo = [XNShortcutStore.shared comboForCommand:shortcut.identifier];
+    key = combo.menuKeyEquivalent;
+    modifiers = combo.menuModifierMask;
+  } else if (!key.length && shortcut) {
+    key = shortcut.defaultCombo.menuKeyEquivalent;
+    modifiers = shortcut.defaultCombo.menuModifierMask;
+  } else if (!key.length && command == XNBrowserCommandQuit) {
+    key = @"q";  // Reserved by macOS.
+    modifiers = NSEventModifierFlagCommand;
   }
   if (key.length) {
     item.keyEquivalent = key;
@@ -531,8 +473,7 @@ NSMenu* XNCreateBrowserAppMenu(id<XNBrowserModelProtocol> model,
   [menu addItem:Submenu(@"More Tools", tools)];
   [menu addItem:NSMenuItem.separatorItem];
   // Xenon's own commands (the window controller).
-  NSMenuItem* newSpace = Item(@"New Space…", @selector(newSpace:), @"n",
-                              kSpaceModifiers);
+  NSMenuItem* newSpace = ShortcutItem(@"space.new", @"New Space…");
   newSpace.target = xenonTarget;
   [menu addItem:newSpace];
   NSMenuItem* archived = XNCreateRecentlyArchivedMenuItem();

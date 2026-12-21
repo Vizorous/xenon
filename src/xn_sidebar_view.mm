@@ -453,20 +453,106 @@ static BOOL XNHasFocusRing(NSView* host) {
 
 #pragma mark - XNSidebarTabRow
 
+@implementation XNSidebarItemView {
+  NSPoint _dragStart;
+  BOOL _dragArmed;
+ @protected
+  XNTab* _tab;
+  XNTabMediaControlsView* _media;
+  NSString* _postedValue;
+}
+
+@synthesize tab = _tab;
+@synthesize mediaControls = _media;
+
+- (void)prepareForReuse {
+  [super prepareForReuse];
+  _dragArmed = NO;
+}
+
+- (BOOL)canBeginDrag {
+  return YES;
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  _dragStart = event.locationInWindow;
+  _dragArmed = self.canBeginDrag && _onDragBegin != nil;
+  [super mouseDown:event];
+}
+
+- (void)mouseDragged:(NSEvent*)event {
+  [super mouseDragged:event];
+  if (!_dragArmed) {
+    return;
+  }
+  NSPoint p = event.locationInWindow;
+  if (hypot(p.x - _dragStart.x, p.y - _dragStart.y) > kDragThreshold) {
+    _dragArmed = NO;
+    [self cancelMouseTracking];
+    if (_onDragBegin) _onDragBegin(event, _dragStart);
+  }
+}
+
+- (void)mouseUp:(NSEvent*)event {
+  _dragArmed = NO;
+  [super mouseUp:event];
+}
+
+- (BOOL)isAccessibilityElement {
+  return YES;
+}
+
+- (NSArray*)accessibilityChildren {
+  return @[];
+}
+
+- (NSMenu*)menuForEvent:(NSEvent*)event {
+  return _menuProvider ? _menuProvider() : nil;
+}
+
+- (id)accessibilityValue {
+  NSMutableArray* state = [NSMutableArray array];
+  if (self.isAccessibilitySelected) [state addObject:@"selected"];
+  if (_tab.pinned) [state addObject:@"pinned"];
+  if (_tab.muted) {
+    [state addObject:@"muted"];
+  } else if (_tab.audible) {
+    [state addObject:@"playing audio"];
+  }
+  return [state componentsJoinedByString:@", "];
+}
+
+// The tab mutates before the view hears about it. Compare with the last
+// value announced to VoiceOver, not a second read of the live model.
+- (void)postAccessibilityValueChangeIfNeeded {
+  NSString* value = [self accessibilityValue];
+  if (_postedValue && ![_postedValue isEqualToString:value]) {
+    ++gAccessibilityValueChanges;
+    NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
+  }
+  _postedValue = value;
+}
+
+- (void)setKeyFocused:(BOOL)keyFocused {
+  XNSetFocusRing(self, keyFocused, 10);
+}
+
+- (BOOL)keyFocused {
+  return XNHasFocusRing(self);
+}
+
+@end
+
 @implementation XNSidebarTabRow {
   XNBoxView* _favicon;
   NSProgressIndicator* _spinner;
   XNFadingLabel* _title;
   XNIconButton* _close;
   BOOL _closeIsMinus;  // Pinned rows: "close but keep pinned".
-  XNTabMediaControlsView* _media;
   NSLayoutConstraint* _mediaTrailing;
   NSLayoutConstraint* _titleTrailing;
   NSLayoutConstraint* _heightConstraint;
-  NSPoint _dragStart;
-  BOOL _dragArmed;
   BOOL _spinning;
-  NSString* _postedValue;  // Last AX value clients were told about.
 }
 
 - (instancetype)initWithTab:(XNTab*)tab active:(BOOL)active {
@@ -577,7 +663,6 @@ static BOOL XNHasFocusRing(NSView* host) {
 // A clean slate for reuse: not hovered, not pressed, not glassed, not a ghost.
 - (void)prepareForReuse {
   [super prepareForReuse];
-  _dragArmed = NO;
   _ghost = NO;
   _active = NO;
   self.alphaValue = 1;
@@ -587,9 +672,7 @@ static BOOL XNHasFocusRing(NSView* host) {
   [self xn_setSpinning:NO];
 }
 
-- (XNTabMediaControlsView*)mediaControls {
-  return _media;
-}
+
 
 // The media buttons sit left of the close button when it shows (else at the
 // row's edge); the title ends before whatever is visible on the right.
@@ -611,9 +694,7 @@ static BOOL XNHasFocusRing(NSView* host) {
 
 #pragma mark Accessibility
 
-- (BOOL)isAccessibilityElement {
-  return YES;
-}
+
 
 - (NSAccessibilityRole)accessibilityRole {
   return NSAccessibilityRowRole;
@@ -627,26 +708,11 @@ static BOOL XNHasFocusRing(NSView* host) {
   return _tab.url;
 }
 
-- (id)accessibilityValue {
-  NSMutableArray* state = [NSMutableArray array];
-  if (_active) [state addObject:@"selected"];
-  if (_tab.pinned) [state addObject:@"pinned"];
-  if (_tab.muted) {
-    [state addObject:@"muted"];
-  } else if (_tab.audible) {
-    [state addObject:@"playing audio"];
-  }
-  return [state componentsJoinedByString:@", "];
-}
-
 - (BOOL)isAccessibilitySelected {
   return _active;
 }
 
-// One element: the favicon, title and buttons are not walked separately.
-- (NSArray*)accessibilityChildren {
-  return @[];
-}
+
 
 - (BOOL)accessibilityPerformPress {
   if (!_onSelect) {
@@ -696,15 +762,9 @@ static BOOL XNHasFocusRing(NSView* host) {
   return actions;
 }
 
-#pragma mark Keyboard focus ring
 
-- (void)setKeyFocused:(BOOL)keyFocused {
-  XNSetFocusRing(self, keyFocused, 10);
-}
 
-- (BOOL)keyFocused {
-  return XNHasFocusRing(self);
-}
+
 
 - (void)xn_setSpinning:(BOOL)spinning {
   if (_spinning == spinning) {
@@ -750,19 +810,6 @@ static BOOL XNHasFocusRing(NSView* host) {
   [self postAccessibilityValueChangeIfNeeded];
 }
 
-// Muted / playing / pinned / selected live in the AX value; clients (VoiceOver,
-// the full-mode driver) cache it until told it changed.
-// The tab model is mutated before the row hears of it, so the row remembers the
-// value it last reported instead of diffing against a live read.
-- (void)postAccessibilityValueChangeIfNeeded {
-  NSString* value = [self accessibilityValue];
-  if (_postedValue && ![_postedValue isEqualToString:value]) {
-    ++gAccessibilityValueChanges;
-    NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
-  }
-  _postedValue = value;
-}
-
 - (void)setActive:(BOOL)active {
   if (_active == active) {
     return;  // Model changes re-apply the same state to every visible row.
@@ -781,28 +828,8 @@ static BOOL XNHasFocusRing(NSView* host) {
   [self refreshState];
 }
 
-- (void)mouseDown:(NSEvent*)event {
-  _dragStart = event.locationInWindow;
-  _dragArmed = !_ghost && _onDragBegin != nil;
-  [super mouseDown:event];
-}
-
-- (void)mouseDragged:(NSEvent*)event {
-  [super mouseDragged:event];
-  if (!_dragArmed) {
-    return;
-  }
-  NSPoint p = event.locationInWindow;
-  if (hypot(p.x - _dragStart.x, p.y - _dragStart.y) > kDragThreshold) {
-    _dragArmed = NO;
-    [self cancelMouseTracking];
-    _onDragBegin(event, _dragStart);
-  }
-}
-
-- (void)mouseUp:(NSEvent*)event {
-  _dragArmed = NO;
-  [super mouseUp:event];
+- (BOOL)canBeginDrag {
+  return !_ghost;
 }
 
 - (void)refreshState {
@@ -871,61 +898,19 @@ static BOOL XNHasFocusRing(NSView* host) {
   [super otherMouseUp:event];
 }
 
-- (NSMenu*)menuForEvent:(NSEvent*)event {
-  return _menuProvider ? _menuProvider() : nil;
-}
+
 
 @end
 
 #pragma mark - Favorite tile
 
-@interface XNFavoriteTile : XNSelectableBoxView
+@interface XNFavoriteTile : XNSidebarItemView
 - (instancetype)initWithTab:(XNTab*)tab selected:(BOOL)selected;
 - (void)updateFromTab:(XNTab*)tab;
-@property(nonatomic, readonly) XNTab* tab;
-// Media badges in the top corners (play / pause left, mute right).
-@property(nonatomic, readonly) XNTabMediaControlsView* mediaControls;
-@property(nonatomic, copy, nullable) NSMenu* _Nullable (^menuProvider)(void);
-@property(nonatomic) BOOL keyFocused;
-// Fired once when a press moves more than 4pt (reorder); no click follows.
-@property(nonatomic, copy, nullable) void (^onDragBegin)(NSEvent* event,
-                                                         NSPoint startInWindow);
 @end
 
 @implementation XNFavoriteTile {
   XNBoxView* _icon;
-  XNTabMediaControlsView* _media;
-  NSPoint _dragStart;
-  BOOL _dragArmed;
-  NSString* _postedValue;  // Last AX value clients were told about.
-}
-
-- (NSMenu*)menuForEvent:(NSEvent*)event {
-  return _menuProvider ? _menuProvider() : nil;
-}
-
-- (void)mouseDown:(NSEvent*)event {
-  _dragStart = event.locationInWindow;
-  _dragArmed = _onDragBegin != nil;
-  [super mouseDown:event];
-}
-
-- (void)mouseDragged:(NSEvent*)event {
-  [super mouseDragged:event];
-  if (!_dragArmed) {
-    return;
-  }
-  NSPoint p = event.locationInWindow;
-  if (hypot(p.x - _dragStart.x, p.y - _dragStart.y) > kDragThreshold) {
-    _dragArmed = NO;
-    [self cancelMouseTracking];
-    _onDragBegin(event, _dragStart);
-  }
-}
-
-- (void)mouseUp:(NSEvent*)event {
-  _dragArmed = NO;
-  [super mouseUp:event];
 }
 
 // The tile itself takes every click (its icon is decorative), except on a
@@ -939,14 +924,6 @@ static BOOL XNHasFocusRing(NSView* host) {
   return badge ?: self;
 }
 
-- (XNTabMediaControlsView*)mediaControls {
-  return _media;
-}
-
-- (BOOL)isAccessibilityElement {
-  return YES;
-}
-
 - (NSAccessibilityRole)accessibilityRole {
   return NSAccessibilityButtonRole;
 }
@@ -955,29 +932,8 @@ static BOOL XNHasFocusRing(NSView* host) {
   return _tab.title.length ? _tab.title : (_tab.homeTitle ?: @"");
 }
 
-- (id)accessibilityValue {
-  NSMutableArray* state = [NSMutableArray array];
-  if (self.selected) [state addObject:@"selected"];
-  if (_tab.muted) {
-    [state addObject:@"muted"];
-  } else if (_tab.audible) {
-    [state addObject:@"playing audio"];
-  }
-  return [state componentsJoinedByString:@", "];
-}
-
-// Same contract as the rows: clients cache the value until told it changed.
-- (void)postAccessibilityValueChangeIfNeeded {
-  NSString* value = [self accessibilityValue];
-  if (_postedValue && ![_postedValue isEqualToString:value]) {
-    ++gAccessibilityValueChanges;
-    NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
-  }
-  _postedValue = value;
-}
-
-- (NSArray*)accessibilityChildren {
-  return @[];
+- (BOOL)isAccessibilitySelected {
+  return self.selected;
 }
 
 - (BOOL)accessibilityPerformPress {
@@ -986,14 +942,6 @@ static BOOL XNHasFocusRing(NSView* host) {
   }
   self.onClick((NSEvent* _Nonnull)NSApp.currentEvent);  // The handlers ignore the event.
   return YES;
-}
-
-- (void)setKeyFocused:(BOOL)keyFocused {
-  XNSetFocusRing(self, keyFocused, 10);
-}
-
-- (BOOL)keyFocused {
-  return XNHasFocusRing(self);
 }
 
 - (void)setSelected:(BOOL)selected {
@@ -1080,11 +1028,6 @@ static BOOL XNHasFocusRing(NSView* host) {
   XNBoxView* _dot;
   NSPoint _pressStart;
   BOOL _pressArmed;
-  BOOL _reordering;
-}
-
-- (BOOL)reordering {
-  return _reordering;
 }
 
 - (void)mouseDown:(NSEvent*)event {
@@ -1737,7 +1680,6 @@ static BOOL XNHasFocusRing(NSView* host) {
     _emojiLabel.alphaValue = 0.75;
     _nameLabel = XNLabel(@"", font, [XNTheme textWithAlpha:0.58]);
     _chevronView = [[XNChevronView alloc] init];
-    _chevronView.translatesAutoresizingMaskIntoConstraints = NO;
     _chevronView.alphaValue = 0;
     [self addSubview:_nameLabel];
     [self addSubview:_emojiLabel];
@@ -1753,12 +1695,8 @@ static BOOL XNHasFocusRing(NSView* host) {
       [_nameLabel.trailingAnchor
           constraintLessThanOrEqualToAnchor:self.trailingAnchor
                                    constant:-6],
-      // The chevron sits exactly on the emoji.
-      [_chevronView.leadingAnchor constraintEqualToAnchor:_emojiLabel.leadingAnchor],
-      [_chevronView.trailingAnchor constraintEqualToAnchor:_emojiLabel.trailingAnchor],
-      [_chevronView.topAnchor constraintEqualToAnchor:_emojiLabel.topAnchor],
-      [_chevronView.bottomAnchor constraintEqualToAnchor:_emojiLabel.bottomAnchor],
     ]);
+    XNPinEdges(_chevronView, _emojiLabel, NSEdgeInsetsZero);
     __weak XNSpaceHeaderView* weakSelf = self;
     self.onHoverChanged = ^(BOOL) {
       [weakSelf updateHoverSwapAnimated:YES];
@@ -1815,9 +1753,7 @@ static BOOL XNHasFocusRing(NSView* host) {
 @property(nonatomic, readonly) CAGradientLayer* edgeFadeMask;
 @end
 
-@implementation XNPageHostView {
-  CAGradientLayer* _mask;
-}
+@implementation XNPageHostView
 
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
@@ -1825,17 +1761,13 @@ static BOOL XNHasFocusRing(NSView* host) {
     self.wantsLayer = YES;
     self.clipsToBounds = YES;
     self.layer.masksToBounds = YES;
-    _mask = [CAGradientLayer layer];
-    _mask.startPoint = CGPointMake(0, 0.5);
-    _mask.endPoint = CGPointMake(1, 0.5);
-    self.layer.mask = _mask;
+    _edgeFadeMask = [CAGradientLayer layer];
+    _edgeFadeMask.startPoint = CGPointMake(0, 0.5);
+    _edgeFadeMask.endPoint = CGPointMake(1, 0.5);
+    self.layer.mask = _edgeFadeMask;
     [self updateFadeColors];
   }
   return self;
-}
-
-- (CAGradientLayer*)edgeFadeMask {
-  return _mask;
 }
 
 - (void)setEdgeFadeActive:(BOOL)active {
@@ -1851,7 +1783,7 @@ static BOOL XNHasFocusRing(NSView* host) {
   [CATransaction setDisableActions:YES];
   CGColorRef edge = [NSColor colorWithWhite:0 alpha:_edgeFadeActive ? 0 : 1].CGColor;
   CGColorRef solid = NSColor.blackColor.CGColor;
-  _mask.colors = @[ (__bridge id)edge, (__bridge id)solid, (__bridge id)solid,
+  _edgeFadeMask.colors = @[ (__bridge id)edge, (__bridge id)solid, (__bridge id)solid,
                     (__bridge id)edge ];
   [CATransaction commit];
 }
@@ -1860,10 +1792,10 @@ static BOOL XNHasFocusRing(NSView* host) {
   [super layout];
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  _mask.frame = NSRectToCGRect(self.bounds);
+  _edgeFadeMask.frame = NSRectToCGRect(self.bounds);
   CGFloat w = MAX(NSWidth(self.bounds), 1);
   CGFloat f = MIN(kEdgeFade / w, 0.45);
-  _mask.locations = @[ @0, @(f), @(1 - f), @1 ];
+  _edgeFadeMask.locations = @[ @0, @(f), @(1 - f), @1 ];
   [CATransaction commit];
 }
 
@@ -2076,37 +2008,12 @@ namespace {
 constexpr CGFloat kListCellInsetY = 2;
 constexpr CGFloat kSeparatorGap = 8;  // Cell edge to the 1pt rule (+ 4 gap = 12).
 
-enum XNListKind {
-  XNListKindPinnedTab,
-  XNListKindPinnedHeader,  // Reserved: the header lives above the table.
-  XNListKindSeparator,
-  XNListKindNewTab,
-  XNListKindTab,
-  XNListKindPlaceholder,   // Reserved: collapsed-pinned stand-in (not needed).
-};
+// The row identity is the tab itself, or one of the two fixed controls.
+// No extra row objects or copied tab state are needed.
+NSString* const kSeparatorRowID = @"xn.sep";
+NSString* const kNewTabRowID = @"xn.new";
 
 }  // namespace
-
-@interface XNListItem : NSObject
-@property(nonatomic) XNListKind kind;
-@property(nonatomic, strong, nullable) XNTab* tab;
-// What the row is: the tab itself, or a per-kind singleton.
-@property(nonatomic, readonly) id identity;
-@end
-
-@implementation XNListItem
-+ (id)singletonForKind:(XNListKind)kind {
-  static NSObject* singletons[8];
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    for (int i = 0; i < 8; ++i) singletons[i] = [[NSObject alloc] init];
-  });
-  return singletons[kind];
-}
-- (id)identity {
-  return _tab ?: [XNListItem singletonForKind:_kind];
-}
-@end
 
 // Rows draw nothing themselves (no selection, no background).
 @interface XNListRowView : NSTableRowView
@@ -2243,7 +2150,8 @@ enum XNListKind {
 // Clips |scroll|'s top 2pt; this is what the page lays out.
 @property(nonatomic, readonly) NSView* container;
 @property(nonatomic, readonly) XNTabTable* table;
-@property(nonatomic, readonly) NSArray<XNListItem*>* items;
+@property(nonatomic, readonly) NSInteger separatorRow;
+- (nullable XNTab*)tabAtRow:(NSInteger)row;
 @property(nonatomic, readonly) NSUInteger rowViewsCreated;
 @property(nonatomic, readonly) NSUInteger viewForRowCalls;
 @property(nonatomic, readonly) NSUInteger reloadCount;
@@ -2300,10 +2208,9 @@ CATransform3D PinCentredScale(NSRect bounds, CGFloat scale) {
 @implementation XNTabList {
   __weak XNSidebarView* _sidebar;
   BOOL _interactive;
-  NSMutableArray<XNListItem*>* _items;
+  NSArray* _items;
   XNTab* _activeTab;
   BOOL _populated;
-  BOOL _sepFirst;
   NSUInteger _offscreenAppendCount;
   // Pin animation bookkeeping. |_pinGeneration| invalidates pending phases
   // when a newer update cancels the animation.
@@ -2311,7 +2218,6 @@ CATransform3D PinCentredScale(NSRect bounds, CGFloat scale) {
   NSMutableArray<XNSidebarTabRow*>* _pinHiddenRows;
   NSUInteger _pinGeneration;
   NSUInteger _pinPendingPhases;
-  NSUInteger _pinStartCount;
 }
 
 - (NSUInteger)pinGhostCount {
@@ -2319,9 +2225,6 @@ CATransform3D PinCentredScale(NSRect bounds, CGFloat scale) {
 }
 - (BOOL)pinAnimationRunning {
   return _pinPendingPhases > 0 || _pinGhosts.count > 0;
-}
-- (NSUInteger)pinStartCount {
-  return _pinStartCount;
 }
 
 // Stops any pin animation at once: ghosts go, hidden rows are shown, pending
@@ -2439,7 +2342,6 @@ CATransform3D PinCentredScale(NSRect bounds, CGFloat scale) {
     _table.delegate = self;
 
     _scroll = [[NSScrollView alloc] init];
-    _scroll.translatesAutoresizingMaskIntoConstraints = NO;
     _scroll.drawsBackground = NO;
     _scroll.hasVerticalScroller = YES;
     _scroll.autohidesScrollers = YES;
@@ -2456,29 +2358,16 @@ CATransform3D PinCentredScale(NSRect bounds, CGFloat scale) {
     _container.translatesAutoresizingMaskIntoConstraints = NO;
     _container.clipsToBounds = YES;
     [_container addSubview:_scroll];
-    XNActivate(@[
-      [_scroll.leadingAnchor constraintEqualToAnchor:_container.leadingAnchor],
-      [_scroll.trailingAnchor constraintEqualToAnchor:_container.trailingAnchor],
-      [_scroll.topAnchor constraintEqualToAnchor:_container.topAnchor
-                                        constant:-kListCellInsetY],
-      [_scroll.bottomAnchor constraintEqualToAnchor:_container.bottomAnchor],
-    ]);
+    XNPinEdges(_scroll, _container, NSEdgeInsetsMake(-kListCellInsetY, 0, 0, 0));
   }
   return self;
 }
 
-- (NSArray<XNListItem*>*)items {
-  return _items;
-}
-
-- (CGFloat)heightForItem:(XNListItem*)item row:(NSInteger)row {
-  switch (item.kind) {
-    case XNListKindSeparator:
-      // The rule sits at the very top when no pinned row is above it.
-      return (row == 0 ? 0 : kSeparatorGap) + 1 + kSeparatorGap;
-    default:
-      return kTabRowHeight;
+- (XNTab*)tabAtRow:(NSInteger)row {
+  if (row < 0 || row >= (NSInteger)_items.count || row == _separatorRow || row == _separatorRow + 1) {
+    return nil;
   }
+  return _items[row];
 }
 
 - (NSRect)cellRectForRow:(NSInteger)row {
@@ -2486,10 +2375,8 @@ CATransform3D PinCentredScale(NSRect bounds, CGFloat scale) {
 }
 
 - (NSInteger)rowForTab:(XNTab*)tab {
-  for (NSUInteger i = 0; i < _items.count; ++i) {
-    if (_items[i].tab == tab) return (NSInteger)i;
-  }
-  return -1;
+  NSUInteger row = [_items indexOfObjectIdenticalTo:tab];
+  return row == NSNotFound ? -1 : (NSInteger)row;
 }
 
 - (XNSidebarTabRow*)visibleRowForTab:(XNTab*)tab {
@@ -2510,41 +2397,6 @@ CATransform3D PinCentredScale(NSRect bounds, CGFloat scale) {
 }
 
 #pragma mark Update
-
-- (NSMutableArray<XNListItem*>*)buildItemsForSpace:(XNSpace*)space
-                                   selectedFavorite:(XNTab*)favorite
-                                          activeTab:(XNTab* __strong*)activeOut {
-  NSArray<XNTab*>* tabs = space.tabs;
-  XNTab* active = (!favorite && space.activeIndex >= 0 &&
-                   space.activeIndex < (NSInteger)tabs.count)
-                      ? tabs[space.activeIndex]
-                      : nil;
-  *activeOut = active;
-  // Collapsed pinned section: only the active tab's row stays (as in Arc).
-  BOOL collapsed = space.pinnedCollapsed && space.pinnedCount > 0;
-  NSMutableArray<XNListItem*>* items = [NSMutableArray arrayWithCapacity:tabs.count + 2];
-  for (XNTab* tab in tabs) {
-    if (!tab.pinned || (collapsed && tab != active)) continue;
-    XNListItem* item = [[XNListItem alloc] init];
-    item.kind = XNListKindPinnedTab;
-    item.tab = tab;
-    [items addObject:item];
-  }
-  XNListItem* sep = [[XNListItem alloc] init];
-  sep.kind = XNListKindSeparator;
-  [items addObject:sep];
-  XNListItem* newTab = [[XNListItem alloc] init];
-  newTab.kind = XNListKindNewTab;
-  [items addObject:newTab];
-  for (XNTab* tab in tabs) {
-    if (tab.pinned) continue;
-    XNListItem* item = [[XNListItem alloc] init];
-    item.kind = XNListKindTab;
-    item.tab = tab;
-    [items addObject:item];
-  }
-  return items;
-}
 
 // Longest increasing subsequence of |a| (indices into |a|), O(n log n).
 static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
@@ -2572,23 +2424,40 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 - (void)updateWithSpace:(XNSpace*)space
         selectedFavorite:(XNTab*)favorite
                 animated:(BOOL)animated {
-  XNTab* active = nil;
-  NSMutableArray<XNListItem*>* items =
-      [self buildItemsForSpace:space selectedFavorite:favorite activeTab:&active];
-  _activeTab = active;
-  NSArray<XNListItem*>* old = _items;
-  // A newer update ends a running pin animation first (rapid toggles).
   [self cancelPinAnimation];
-  NSInteger newSep = 0;
-  for (NSUInteger i = 0; i < items.count; ++i) {
-    if (items[i].kind == XNListKindSeparator) newSep = (NSInteger)i;
-  }
-  BOOL newSepFirst = newSep == 0;
+  NSArray<XNTab*>* tabs = space.tabs;
+  _activeTab = !favorite && space.activeIndex >= 0 && space.activeIndex < (NSInteger)tabs.count
+                   ? tabs[space.activeIndex] : nil;
+  const NSInteger oldSep = _separatorRow;
+  const NSInteger pinned = space.pinnedCount;
+  const NSInteger newSep = space.pinnedCollapsed ? (_activeTab.pinned ? 1 : 0) : pinned;
+  const BOOL newSepFirst = newSep == 0;
+  NSArray* old = _items;
 
+  // A selection or title change normally keeps every row. Avoid creating
+  // diff maps, rebuilding the list or moving any views in that case.
+  auto tabForRow = [&](NSInteger row) -> XNTab* {
+    if (row < newSep) return space.pinnedCollapsed ? _activeTab : tabs[row];
+    return tabs[row - newSep - 2 + pinned];
+  };
+  const NSInteger count = (NSInteger)tabs.count - pinned + newSep + 2;
+  BOOL same = oldSep == newSep && count == (NSInteger)old.count;
+  for (NSInteger i = 0; same && i < count; ++i) {
+    if (i != newSep && i != newSep + 1) same = old[i] == tabForRow(i);
+  }
+  if (same) {
+    [self refreshVisibleRows];
+    return;
+  }
+  NSMutableArray* items = [NSMutableArray arrayWithCapacity:count];
+  for (NSInteger i = 0; i < newSep; ++i) [items addObject:tabForRow(i)];
+  [items addObject:kSeparatorRowID];
+  [items addObject:kNewTabRowID];
+  for (NSInteger i = newSep + 2; i < count; ++i) [items addObject:tabForRow(i)];
   if (!_populated) {
     _populated = YES;
     _items = items;
-    _sepFirst = newSepFirst;
+    _separatorRow = newSep;
     _reloadCount++;
     [_table reloadData];
     return;
@@ -2597,39 +2466,26 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   // Row identity diff: removes (old indices), then moves, then inserts (new
   // indices), applied in that order.
   NSMapTable* oldIndex = [NSMapTable strongToStrongObjectsMapTable];
-  NSMapTable* newIndex = [NSMapTable strongToStrongObjectsMapTable];
-  for (NSUInteger i = 0; i < old.count; ++i) {
-    [oldIndex setObject:@(i) forKey:old[i].identity];
-  }
-  for (NSUInteger i = 0; i < items.count; ++i) {
-    [newIndex setObject:@(i) forKey:items[i].identity];
-  }
-  NSMutableIndexSet* removes = [NSMutableIndexSet indexSet];
+  for (NSUInteger i = 0; i < old.count; ++i) [oldIndex setObject:@(i) forKey:old[i]];
+  NSMutableIndexSet* removes = [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(0, old.count)];
   NSMutableIndexSet* inserts = [NSMutableIndexSet indexSet];
   std::vector<id> keptOld, keptNew;
-  for (NSUInteger i = 0; i < old.count; ++i) {
-    if ([newIndex objectForKey:old[i].identity]) {
-      keptOld.push_back(old[i].identity);
-    } else {
-      [removes addIndex:i];
-    }
-  }
   for (NSUInteger i = 0; i < items.count; ++i) {
-    if ([oldIndex objectForKey:items[i].identity]) {
-      keptNew.push_back(items[i].identity);
+    if (NSNumber* previous = [oldIndex objectForKey:items[i]]) {
+      [removes removeIndex:previous.unsignedIntegerValue];
+      keptNew.push_back(items[i]);
     } else {
       [inserts addIndex:i];
     }
+  }
+  for (NSUInteger i = 0; i < old.count; ++i) {
+    if (![removes containsIndex:i]) keptOld.push_back(old[i]);
   }
   // Moves among the survivors: the longest run already in order stays, every
   // other row is moved right after its predecessor in the new order.
   std::vector<std::pair<NSInteger, NSInteger>> moves;
   {
-    BOOL same = keptOld.size() == keptNew.size();
-    for (size_t i = 0; same && i < keptOld.size(); ++i) {
-      same = keptOld[i] == keptNew[i];
-    }
-    if (!same) {
+    if (keptOld != keptNew) {
       NSMapTable* newPos = [NSMapTable strongToStrongObjectsMapTable];
       for (size_t i = 0; i < keptNew.size(); ++i) {
         [newPos setObject:@(i) forKey:keptNew[i]];
@@ -2663,10 +2519,9 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
   if (_interactive && _table.window && !removes.count && !inserts.count &&
       _sidebar && [_sidebar xn_pinAnimationAllowed]) {
     for (NSUInteger i = 0; i < items.count && flipTabs.count < 3; ++i) {
-      XNListItem* ni = items[i];
-      if (!ni.tab) continue;
-      NSNumber* oi = [oldIndex objectForKey:ni.identity];
-      if (!oi || old[oi.unsignedIntegerValue].kind == ni.kind) continue;
+      if ((NSInteger)i == newSep || (NSInteger)i == newSep + 1) continue;
+      NSNumber* oi = [oldIndex objectForKey:items[i]];
+      if (!oi || (oi.integerValue < oldSep) == ((NSInteger)i < newSep)) continue;
       NSView* v = [_table viewAtColumn:0 row:oi.integerValue makeIfNecessary:NO];
       if (![v isKindOfClass:XNSidebarTabRow.class] ||
           !NSIntersectsRect(_table.visibleRect, [_table convertRect:v.bounds fromView:v])) {
@@ -2674,14 +2529,14 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
       }
       XNPinGhostView* g = [self addGhostForRow:v];
       if (!g) continue;
-      [flipTabs addObject:ni.tab];
+      [flipTabs addObject:items[i]];
       [flipGhosts addObject:g];
     }
   }
   const BOOL pinAnimate = flipTabs.count > 0;
   _items = items;
-  BOOL sepFirstChanged = newSepFirst != _sepFirst;
-  _sepFirst = newSepFirst;
+  BOOL sepFirstChanged = newSepFirst != (oldSep == 0);
+  _separatorRow = newSep;
   // Rows appended below everything that is on screen: no view exists for
   // them and no existing row moves, so skip begin / endUpdates (AppKit
   // re-attaches and invalidates every visible row view for it).
@@ -2737,22 +2592,25 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
     }
   }
 
+  [self refreshVisibleRows];
+  if (pinAnimate) {
+    [self runPinAnimationForTabs:flipTabs ghosts:flipGhosts];
+  }
+}
+
+- (void)refreshVisibleRows {
   // Content / selection changes only touch the views that exist.
   NSRange vis = [_table rowsInRect:_table.visibleRect];
   for (NSUInteger r = vis.location; r < NSMaxRange(vis) && r < _items.count; ++r) {
-    XNListItem* item = _items[r];
-    if (!item.tab) continue;
+    XNTab* tab = [self tabAtRow:r];
+    if (!tab) continue;
     NSView* v = [_table viewAtColumn:0 row:r makeIfNecessary:NO];
     if (![v isKindOfClass:XNSidebarTabRow.class]) continue;
     XNSidebarTabRow* row = (XNSidebarTabRow*)v;
-    if (row.tab != item.tab) continue;
+    if (row.tab != tab) continue;
     [row updateFromTab];
-    row.active = item.tab == _activeTab;
+    row.active = tab == _activeTab;
     if (_interactive) [_sidebar xn_applyDragStateToRow:row];
-  }
-
-  if (pinAnimate) {
-    [self runPinAnimationForTabs:flipTabs ghosts:flipGhosts];
   }
 }
 
@@ -2810,7 +2668,7 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
 
 - (CGFloat)tableView:(NSTableView*)tableView heightOfRow:(NSInteger)row {
   if (row < 0 || row >= (NSInteger)_items.count) return kTabRowHeight;
-  return [self heightForItem:_items[row] row:row];
+  return row == _separatorRow ? (row == 0 ? 0 : kSeparatorGap) + 1 + kSeparatorGap : kTabRowHeight;
 }
 
 - (BOOL)tableView:(NSTableView*)tableView shouldSelectRow:(NSInteger)row {
@@ -2831,47 +2689,39 @@ static std::vector<int> LongestIncreasing(const std::vector<int>& a) {
                    row:(NSInteger)row {
   _viewForRowCalls++;
   if (row < 0 || row >= (NSInteger)_items.count) return nil;
-  XNListItem* item = _items[row];
-  switch (item.kind) {
-    case XNListKindPinnedTab:
-    case XNListKindTab: {
-      BOOL active = item.tab == _activeTab;
-      XNSidebarTabRow* v = [tableView makeViewWithIdentifier:@"xn.tab" owner:nil];
-      if (![v isKindOfClass:XNSidebarTabRow.class]) {
-        v = [[XNSidebarTabRow alloc] initWithTab:item.tab active:active];
-        v.identifier = @"xn.tab";
-        [v useFrameLayout];
-        if (_interactive) [_sidebar xn_setUpTabRow:v];
-        _rowViewsCreated++;
-      } else {
-        [v configureWithTab:item.tab active:active];
-      }
-      if (_interactive) {
-        [_sidebar xn_applyDragStateToRow:v];
-        [_sidebar xn_applyKeyFocusToRow:v];
-      }
-      return v;
+  if (XNTab* tab = [self tabAtRow:row]) {
+    BOOL active = tab == _activeTab;
+    XNSidebarTabRow* v = [tableView makeViewWithIdentifier:@"xn.tab" owner:nil];
+    if (![v isKindOfClass:XNSidebarTabRow.class]) {
+      v = [[XNSidebarTabRow alloc] initWithTab:tab active:active];
+      v.identifier = @"xn.tab";
+      [v useFrameLayout];
+      if (_interactive) [_sidebar xn_setUpTabRow:v];
+      _rowViewsCreated++;
+    } else {
+      [v configureWithTab:tab active:active];
     }
-    case XNListKindSeparator: {
-      XNSeparatorCell* v = [tableView makeViewWithIdentifier:@"xn.sep" owner:nil];
-      if (![v isKindOfClass:XNSeparatorCell.class]) {
-        v = [[XNSeparatorCell alloc] initWithFrame:NSZeroRect];
-        v.identifier = @"xn.sep";
-      }
-      v.topInset = row == 0 ? 0 : kSeparatorGap;
-      return v;
+    if (_interactive) {
+      [_sidebar xn_applyDragStateToRow:v];
+      [_sidebar xn_applyKeyFocusToRow:v];
     }
-    case XNListKindNewTab: {
-      XNBoxView* v = [tableView makeViewWithIdentifier:@"xn.new" owner:nil];
-      if (![v isKindOfClass:XNNewTabCell.class]) {
-        v = [_sidebar makeNewTabRow];
-        v.identifier = @"xn.new";
-      }
-      return v;
-    }
-    default:
-      return nil;
+    return v;
   }
+  if (row == _separatorRow) {
+    XNSeparatorCell* v = [tableView makeViewWithIdentifier:@"xn.sep" owner:nil];
+    if (![v isKindOfClass:XNSeparatorCell.class]) {
+      v = [[XNSeparatorCell alloc] initWithFrame:NSZeroRect];
+      v.identifier = @"xn.sep";
+    }
+    v.topInset = row == 0 ? 0 : kSeparatorGap;
+    return v;
+  }
+  XNBoxView* v = [tableView makeViewWithIdentifier:@"xn.new" owner:nil];
+  if (![v isKindOfClass:XNNewTabCell.class]) {
+    v = [_sidebar makeNewTabRow];
+    v.identifier = @"xn.new";
+  }
+  return v;
 }
 
 @end
@@ -2912,22 +2762,96 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
 
 }  // namespace
 
+// Live and preview pages have identical geometry. Only the live page wires
+// button actions and drag handlers. Keep unchanged rows and tiles in place.
+@interface XNFavoritesGrid : XNBoxView
+- (void)setTiles:(NSArray<NSView*>*)tiles;
+@end
+
+@implementation XNFavoritesGrid {
+  NSStackView* _rows;
+  NSArray<NSView*>* _tiles;
+  CGFloat _layoutWidth;
+}
+
+- (instancetype)init {
+  if ((self = [super initWithFrame:NSZeroRect])) {
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    self.cornerRadius = 12;
+    _rows = XNVStack(@[], kFavTileGap);
+    [self addSubview:_rows];
+    XNPinEdges(_rows, self, NSEdgeInsetsZero);
+    self.postsFrameChangedNotifications = YES;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resized:)
+                                               name:NSViewFrameDidChangeNotification object:self];
+  }
+  return self;
+}
+
+- (void)resized:(NSNotification*)note {
+  if (_tiles.count && NSWidth(self.bounds) >= 1) [self setTiles:_tiles];
+}
+
+- (void)setTiles:(NSArray<NSView*>*)tiles {
+  CGFloat width = NSWidth(self.bounds);
+  if (width < 1) width = kXNSidebarWidth - 36;
+  if (fabs(width - _layoutWidth) <= 0.5 && [_tiles isEqualToArray:tiles]) return;
+  _layoutWidth = width;
+  _tiles = [tiles copy];
+  NSArray<NSNumber*>* counts = XNFavoriteRowCounts(tiles.count, width);
+  while (_rows.arrangedSubviews.count > counts.count) {
+    [_rows.arrangedSubviews.lastObject removeFromSuperview];
+  }
+  NSUInteger offset = 0;
+  for (NSUInteger i = 0; i < counts.count; ++i) {
+    if (i == _rows.arrangedSubviews.count) {
+      NSStackView* row = XNHStack(@[], kFavTileGap);
+      row.distribution = NSStackViewDistributionFillEqually;
+      [_rows addArrangedSubview:row];
+      [row.widthAnchor constraintEqualToAnchor:_rows.widthAnchor].active = YES;
+    }
+    NSStackView* row = (NSStackView*)_rows.arrangedSubviews[i];
+    NSRange range = NSMakeRange(offset, counts[i].unsignedIntegerValue);
+    NSArray* next = [tiles subarrayWithRange:range];
+    if (![row.arrangedSubviews isEqualToArray:next]) {
+      for (NSView* tile in row.arrangedSubviews) [tile removeFromSuperview];
+      for (NSView* tile in next) [row addArrangedSubview:tile];
+    }
+    offset = NSMaxRange(range);
+  }
+}
+@end
+
+static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* empty,
+                                NSView* header, XNTabList* list) {
+  NSView* scroll = list.container;
+  [scroll setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+  [scroll setContentCompressionResistancePriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+  NSStackView* page = XNVStack(@[ grid, empty, header, scroll ], 6);
+  page.alignment = NSLayoutAttributeCenterX;
+  page.distribution = NSStackViewDistributionFill;
+  [page setCustomSpacing:14 afterView:grid];
+  [page setCustomSpacing:14 afterView:empty];
+  empty.translatesAutoresizingMaskIntoConstraints = NO;
+  [empty.heightAnchor constraintEqualToConstant:40].active = YES;
+  for (NSView* view in @[ grid, empty, header ]) {
+    [view.widthAnchor constraintEqualToAnchor:page.widthAnchor constant:-2 * kPadSide].active = YES;
+  }
+  [scroll.widthAnchor constraintEqualToAnchor:page.widthAnchor].active = YES;
+  return page;
+}
+
 @implementation XNSidebarView {
   XNWindowControlsView* _windowControls;
-  XNGlassView* _glass;
   XNBoxView* _content;
   NSStackView* _stack;
 
   NSMapTable<XNTab*, XNFavoriteTile*>* _tiles;
   NSTrackingArea* _pointerArea;
   // Favorites: a box (drop highlight) around rows of up to 4 tiles.
-  XNBoxView* _favoritesBox;
+  XNFavoritesGrid* _favoritesBox;
   XNBoxView* _favDropBox;  // Padded drop highlight around the tiles.
   BOOL _favDropShown;
-  NSStackView* _favoritesRow;  // Vertical: one horizontal stack per row.
-  NSArray<NSView*>* _favoriteTileViews;
-  CGFloat _favoriteLayoutWidth;
-  NSMutableArray<NSStackView*>* _favoriteRowStacks;
   XNFavoritesEmptyView* _favoritesEmpty;  // Placeholder when there are none.
   XNTabList* _list;
   XNTabList* _neighbourList;
@@ -2937,15 +2861,12 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   BOOL _animateNextListUpdate;
   BOOL _hoverRefreshQueued;
   BOOL _hoverReloadQueued;
-  NSScrollView* _tabScroll;
   XNSpaceSwitcherView* _switcher;
   NSView* _newSpaceButton;
 
   // Space swipe.
   XNPageHostView* _pageHost;
   NSView* _pageMover;  // Carries the sublayerTransform; the host keeps the mask.
-  NSStackView* _pageStack;
-  NSView* _neighbourPage;
   NSView* _neighbourSlot;  // Fixed-frame parent; its sublayerTransform offsets the page.
   NSInteger _neighbourIndex;
   // Neighbour pages built ahead of a slide (idle time after a landing) or
@@ -2957,7 +2878,6 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   NSString* _neighbourFingerprint;
   NSTimer* _pagePrebuildTimer;
   CGFloat _swipeRaw;
-  CGFloat _swipeDisplay;
   NSInteger _swipeTarget;  // -1 = none (rubber band / idle).
   int _axis;               // 0 undecided, 1 horizontal, 2 vertical.
   BOOL _gestureActive;
@@ -2965,10 +2885,10 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   BOOL _swallowMomentum;
   CGFloat _accX, _accY;
   NSMutableArray<NSEvent*>* _heldEvents;
-  NSMutableArray<NSArray<NSNumber*>*>* _samples;
   NSTimer* _animTimer;
   CGFloat _animX, _animV, _animTarget;
-  NSInteger _animCommit;  // Space to select when done; -1 = spring back.
+  NSInteger _animCommit;  // Index for geometry, -1 = spring back.
+  NSInteger _destinationID;  // Commit by identity even if Spaces are reordered.
   CFTimeInterval _animLast;
   BOOL _animNearEndSent;  // The committed slide told it is nearly there.
   BOOL _committing;
@@ -2985,7 +2905,6 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   XNDragOverlayView* _dragOverlay;
   NSView* _dragFloat;  // Moves with the pointer.
   NSView* _dragLift;   // Carries the lift scale and shadow.
-  XNGlassView* _dragGlass;
   XNDragOverlayView* _dragIndicator;
   BOOL _indNoop;
   CGFloat _indAlphaTarget;
@@ -3004,13 +2923,10 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   int _edgeSide;
   CGFloat _edgeProgress, _glowLA, _glowRA;
   BOOL _dropValid, _dropPinned, _indShown;
-  XNTab* _dropBefore;
   CGFloat _indY, _indTargetY, _indX, _indW;
-  // Tab drag over the favorites: drop = add to favorites at |_favDropIndex|.
+  // Tab drag over the favorites: drop = add to favorites at |_tabDragFavoriteIndex|.
   BOOL _dropFavorite;
-  NSInteger _favDropIndex;
   // Favorite tile drag (reorder within the favorites).
-  BOOL _favDragging;
   XNFavoriteTile* _favDragTile;
   NSView* _favDragFloat;
   NSPoint _favDragGrab;
@@ -3040,20 +2956,19 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
     _swipeTarget = -1;
     _animCommit = -1;
     _heldEvents = [NSMutableArray array];
-    _samples = [NSMutableArray array];
     NSPointerFunctionsOptions opts =
         NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality;
     _tiles = [NSMapTable mapTableWithKeyOptions:opts valueOptions:opts];
     self.translatesAutoresizingMaskIntoConstraints = NO;
 
-    _glass = [[XNGlassView alloc] initWithFrame:self.bounds];
-    _glass.cornerRadius = 12;  // Window radius (16) - inset (4); see header.
-    [self addSubview:_glass];
-    XNPinEdges(_glass, self, NSEdgeInsetsZero);
+    _glassView = [[XNGlassView alloc] initWithFrame:self.bounds];
+    _glassView.cornerRadius = 12;  // Window radius (16) - inset (4); see header.
+    [self addSubview:_glassView];
+    XNPinEdges(_glassView, self, NSEdgeInsetsZero);
 
     _content = [[XNBoxView alloc] initWithFrame:self.bounds];
     _content.draggable = YES;
-    _glass.contentView = _content;
+    _glassView.contentView = _content;
 
     _stack = [[NSStackView alloc] init];
     _stack.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -3097,15 +3012,11 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
 }
 
 - (CGFloat)cornerRadius {
-  return _glass.cornerRadius;
+  return _glassView.cornerRadius;
 }
 
 - (void)setCornerRadius:(CGFloat)cornerRadius {
-  _glass.cornerRadius = cornerRadius;
-}
-
-- (XNGlassView*)glassView {
-  return _glass;
+  _glassView.cornerRadius = cornerRadius;
 }
 
 - (void)updateTrackingAreas {
@@ -3225,37 +3136,17 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
 }
 
 - (void)buildFavoritesRow {
-  _favoriteRowStacks = [NSMutableArray array];
-  _favoritesBox = [[XNBoxView alloc] init];
-  _favoritesBox.translatesAutoresizingMaskIntoConstraints = NO;
-  _favoritesBox.cornerRadius = 12;
-  _favoritesRow = [[NSStackView alloc] init];
-  _favoritesRow.orientation = NSUserInterfaceLayoutOrientationVertical;
-  _favoritesRow.alignment = NSLayoutAttributeLeading;
-  _favoritesRow.spacing = 8;
-  _favoritesRow.translatesAutoresizingMaskIntoConstraints = NO;
-  _favoritesBox.postsFrameChangedNotifications = YES;
-  [NSNotificationCenter.defaultCenter addObserver:self
-                                         selector:@selector(xn_favoritesBoxResized:)
-                                             name:NSViewFrameDidChangeNotification
-                                           object:_favoritesBox];
-  [_favoritesBox addSubview:_favoritesRow];
-  XNPinEdges(_favoritesRow, _favoritesBox, NSEdgeInsetsZero);
-  // (Arranged in the swipeable page by buildTabList: each space's favorites
-  // move with its page.)
+  _favoritesBox = [[XNFavoritesGrid alloc] init];
+  _favoritesEmpty = [[XNFavoritesEmptyView alloc] init];
   // The drop highlight lives under the stack (it never affects layout) and
   // extends |kFavDropPad| past the tiles.
   _favDropBox = [[XNNoHitBoxView alloc] init];
-  _favDropBox.translatesAutoresizingMaskIntoConstraints = NO;
   _favDropBox.cornerRadius = 12 + kFavDropPad;
   _favDropBox.fillColor = [XNTheme.accent colorWithAlphaComponent:0.18];
   _favDropBox.borderColor = [XNTheme.accent colorWithAlphaComponent:0.6];
   _favDropBox.borderWidth = 1;
   _favDropBox.alphaValue = 0;
   [_content addSubview:_favDropBox positioned:NSWindowBelow relativeTo:_stack];
-  _favoritesEmpty = [[XNFavoritesEmptyView alloc] init];
-  _favoritesEmpty.translatesAutoresizingMaskIntoConstraints = NO;
-  [_favoritesEmpty.heightAnchor constraintEqualToConstant:40].active = YES;
 }
 
 - (NSView*)favoritesEmptyView {
@@ -3270,54 +3161,13 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   return _favDropBox;
 }
 
-- (NSStackView*)xn_favoriteRowStackAtIndex:(NSUInteger)i {
-  while (_favoriteRowStacks.count <= i) {
-    NSStackView* row = [[NSStackView alloc] init];
-    row.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    row.spacing = kFavTileGap;
-    row.distribution = NSStackViewDistributionFillEqually;
-    row.translatesAutoresizingMaskIntoConstraints = NO;
-    [_favoriteRowStacks addObject:row];
-  }
-  return _favoriteRowStacks[i];
-}
-
-// Lays the tiles out in balanced rows that each span the full box width (see
-// XNFavoriteRowCounts). Re-run when the box width changes.
-- (void)xn_layoutFavoriteTiles:(NSArray<NSView*>*)tiles {
-  _favoriteTileViews = [tiles copy];
-  CGFloat width = NSWidth(_favoritesBox.bounds);
-  if (width < 1) {
-    width = kXNSidebarWidth - 36;
-  }
-  _favoriteLayoutWidth = width;
-  NSMutableArray<NSView*>* rows = [NSMutableArray array];
-  NSUInteger at = 0, i = 0;
-  for (NSNumber* k in XNFavoriteRowCounts(tiles.count, width)) {
-    NSStackView* row = [self xn_favoriteRowStackAtIndex:i++];
-    row.distribution = NSStackViewDistributionFillEqually;
-    [self syncStack:row toViews:[tiles subarrayWithRange:NSMakeRange(at, k.unsignedIntegerValue)]
-            widthTo:nil];
-    at += k.unsignedIntegerValue;
-    [rows addObject:row];
-  }
-  [self syncStack:_favoritesRow toViews:rows widthTo:_favoritesRow];
-}
-
-- (void)xn_favoritesBoxResized:(NSNotification*)note {
-  const CGFloat w = NSWidth(_favoritesBox.bounds);
-  if (w >= 1 && fabs(w - _favoriteLayoutWidth) > 0.5 && _favoriteTileViews.count) {
-    [self xn_layoutFavoriteTiles:_favoriteTileViews];
-  }
-}
-
 // The scrolling part of the sidebar: pinned tabs of the current space, the
 // separator, "+ New Tab" and the unpinned tabs are all rows of one table, so
 // they scroll together. Pinned only means "not auto-archived".
 - (void)buildTabList {
   _list = [[XNTabList alloc] initWithSidebar:self interactive:YES];
-  _tabScroll = _list.scroll;
-  NSClipView* clip = _tabScroll.contentView;
+  _tabListScrollView = _list.scroll;
+  NSClipView* clip = _tabListScrollView.contentView;
   // Scrolling moves rows under a stationary pointer without mouse events, so
   // re-derive hover from the pointer position whenever the clip view scrolls.
   clip.postsBoundsChangedNotifications = YES;
@@ -3326,46 +3176,15 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
          selector:@selector(tabListScrolled:)
              name:NSViewBoundsDidChangeNotification
            object:clip];
-  NSView* listView = _list.container;
-  [listView setContentHuggingPriority:1
-                       forOrientation:NSLayoutConstraintOrientationVertical];
-  [listView setContentCompressionResistancePriority:1
-                                     forOrientation:
-                                         NSLayoutConstraintOrientationVertical];
-
-  // Page = space header + scroll view; it slides as one during a swipe.
-  _pageStack = [[NSStackView alloc] init];
-  _pageStack.orientation = NSUserInterfaceLayoutOrientationVertical;
-  _pageStack.alignment = NSLayoutAttributeCenterX;
-  _pageStack.spacing = 6;
-  _pageStack.distribution = NSStackViewDistributionFill;
-  _pageStack.translatesAutoresizingMaskIntoConstraints = NO;
-  // The page: this space's favorites, then the header, then the list.
-  [_pageStack addArrangedSubview:_favoritesBox];
-  [_pageStack addArrangedSubview:_favoritesEmpty];
-  [_pageStack setCustomSpacing:14 afterView:_favoritesBox];
-  [_pageStack setCustomSpacing:14 afterView:_favoritesEmpty];
-  [_favoritesBox.widthAnchor constraintEqualToAnchor:_pageStack.widthAnchor
-                                            constant:-2 * kPadSide]
-      .active = YES;
-  [_favoritesEmpty.widthAnchor constraintEqualToAnchor:_pageStack.widthAnchor
-                                              constant:-2 * kPadSide]
-      .active = YES;
-  [_pageStack addArrangedSubview:_spaceHeader];
-  [_pageStack addArrangedSubview:listView];
-  [_spaceHeader.widthAnchor constraintEqualToAnchor:_pageStack.widthAnchor
-                                           constant:-2 * kPadSide]
-      .active = YES;
-  [listView.widthAnchor constraintEqualToAnchor:_pageStack.widthAnchor]
-      .active = YES;
+  NSStackView* page = SidebarPage(_favoritesBox, _favoritesEmpty, _spaceHeader, _list);
   _pageHost = [[XNPageHostView alloc] initWithFrame:NSZeroRect];
   _pageMover = [[NSView alloc] init];
   _pageMover.translatesAutoresizingMaskIntoConstraints = NO;
   _pageMover.wantsLayer = YES;
   [_pageHost addSubview:_pageMover];
   XNPinEdges(_pageMover, _pageHost, NSEdgeInsetsZero);
-  [_pageMover addSubview:_pageStack];
-  XNPinEdges(_pageStack, _pageMover, NSEdgeInsetsZero);
+  [_pageMover addSubview:page];
+  XNPinEdges(page, _pageMover, NSEdgeInsetsZero);
   [_pageHost setContentHuggingPriority:1
                         forOrientation:NSLayoutConstraintOrientationVertical];
   [_pageHost setContentCompressionResistancePriority:
@@ -3377,24 +3196,12 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   [_pageHost.widthAnchor constraintEqualToAnchor:_stack.widthAnchor].active =
       YES;
   // The drop highlight hugs the favorites box (which lives in the page).
-  XNActivate(@[
-    [_favDropBox.leadingAnchor constraintEqualToAnchor:_favoritesBox.leadingAnchor
-                                              constant:-kFavDropPad],
-    [_favDropBox.trailingAnchor constraintEqualToAnchor:_favoritesBox.trailingAnchor
-                                               constant:kFavDropPad],
-    [_favDropBox.topAnchor constraintEqualToAnchor:_favoritesBox.topAnchor
-                                          constant:-kFavDropPad],
-    [_favDropBox.bottomAnchor constraintEqualToAnchor:_favoritesBox.bottomAnchor
-                                             constant:kFavDropPad],
-  ]);
+  XNPinEdges(_favDropBox, _favoritesBox,
+             NSEdgeInsetsMake(-kFavDropPad, -kFavDropPad, -kFavDropPad, -kFavDropPad));
 }
 
 - (NSTableView*)tabListTable {
   return _list.table;
-}
-
-- (NSScrollView*)tabListScrollView {
-  return _tabScroll;
 }
 
 - (NSUInteger)tabListRowViewsCreated {
@@ -3563,7 +3370,7 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   if (_dragging || _landing) {
     return;  // No hover fills under a dragged tab (auto-scroll).
   }
-  [XNBoxView refreshHoverInViewTree:_tabScroll.documentView];
+  [XNBoxView refreshHoverInViewTree:_tabListScrollView.documentView];
   // Rows the scroll just pulled in are created after this notification.
   if (!_hoverRefreshQueued) {
     _hoverRefreshQueued = YES;
@@ -3573,7 +3380,7 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
       if (!strong) return;
       strong->_hoverRefreshQueued = NO;
       if (!strong->_dragging && !strong->_landing) {
-        [XNBoxView refreshHoverInViewTree:strong->_tabScroll.documentView];
+        [XNBoxView refreshHoverInViewTree:strong->_tabListScrollView.documentView];
       }
     });
   }
@@ -3592,7 +3399,7 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
     [self xn_cancelSwipeImmediately];
   }
   [self xn_pruneKeptPages];
-  [self xn_schedulePagePrebuild];
+  [self scheduleSlidePrebuild];
   id<XNBrowserModelProtocol> model = _model;
   XNSpace* space = model.store.space;
   __weak XNSidebarView* weakSelf = self;
@@ -3640,11 +3447,11 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
       [tile updateFromTab:favorite];
       tile.selected = selected;
     }
-    tile.alphaValue = (_favDragging && tile == _favDragTile) ? kDragGhostAlpha : 1;
+    tile.alphaValue = (_favoriteDragActive && tile == _favDragTile) ? kDragGhostAlpha : 1;
     [liveFavorites addObject:[NSValue valueWithNonretainedObject:favorite]];
     [tileViews addObject:tile];
   }
-  [self xn_layoutFavoriteTiles:tileViews];
+  [_favoritesBox setTiles:tileViews];
   {
     BOOL none = tileViews.count == 0;
     BOOL showEmpty = none && !model.privateWindow;
@@ -3714,43 +3521,6 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   return [[_tiles objectForKey:favorite] mediaControls];
 }
 
-// Makes |stack|'s arranged views exactly |views|, in order, touching only
-// what changed: unchanged stacks are left alone, views no longer wanted are
-// removed, and survivors are re-ordered / re-parented without being rebuilt.
-// |widthTo|: pin each view's width to that stack (nil = none).
-- (void)syncStack:(NSStackView*)stack
-          toViews:(NSArray<NSView*>*)views
-          widthTo:(nullable NSStackView*)widthTo {
-  if ([stack.arrangedSubviews isEqualToArray:views]) {
-    return;
-  }
-  NSSet* wanted = [NSSet setWithArray:views];
-  for (NSView* v in [stack.arrangedSubviews copy]) {
-    [stack removeArrangedSubview:v];
-    if (![wanted containsObject:v]) {
-      [v removeFromSuperview];
-    }
-  }
-  [views enumerateObjectsUsingBlock:^(NSView* v, NSUInteger i, BOOL* stop) {
-    BOOL reparented = v.superview != stack;
-    [stack insertArrangedSubview:v atIndex:i];
-    if (widthTo && (reparented || ![v.constraints count] ||
-                    ![self hasWidthConstraint:v to:widthTo])) {
-      [v.widthAnchor constraintEqualToAnchor:widthTo.widthAnchor].active = YES;
-    }
-  }];
-}
-
-- (BOOL)hasWidthConstraint:(NSView*)v to:(NSView*)other {
-  for (NSLayoutConstraint* c in v.superview.constraints) {
-    if ((c.firstItem == v && c.secondItem == other) ||
-        (c.secondItem == v && c.firstItem == other)) {
-      if (c.firstAttribute == NSLayoutAttributeWidth) return YES;
-    }
-  }
-  return NO;
-}
-
 // "+   New Tab" (Figma 1:101: pl 12, 13pt @ 75%), first in the tab list.
 - (XNBoxView*)makeNewTabRow {
   __weak XNSidebarView* weakSelf = self;
@@ -3789,20 +3559,12 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
 
 #pragma mark Space swipe
 
-- (CGFloat)spaceSwipeOffset {
-  return _swipeDisplay;
-}
-
 - (NSView*)spacePageClipView {
   return _pageHost;
 }
 
 - (BOOL)spacePageEdgeFadeActive {
   return _pageHost.edgeFadeActive;
-}
-
-- (NSView*)spaceSwipeNeighbourPage {
-  return _neighbourPage;
 }
 
 - (BOOL)spaceSwipeActive {
@@ -3817,119 +3579,43 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   return NSWidth(_pageHost.bounds);
 }
 
-// A real page for |space|: header + a table with its pinned rows, rule,
-// "New Tab" and rows (a second XNTabList, same widths and insets as live).
-- (NSView*)xn_buildPageForSpace:(XNSpace*)space {
-  XNTabList* list = nil;
-  NSView* page = [self xn_buildPageForSpace:space list:&list];
-  _neighbourList = list;
-  return page;
-}
-
 - (NSView*)xn_buildPageForSpace:(XNSpace*)space list:(XNTabList* __strong*)outList {
-  XNFlippedView* page = [[XNFlippedView alloc] init];
-  page.translatesAutoresizingMaskIntoConstraints = YES;
-  page.wantsLayer = YES;
-
   XNSpaceHeaderView* header = [[XNSpaceHeaderView alloc] init];
   [header configureForSpace:space];
-
   XNTabList* list = [[XNTabList alloc] initWithSidebar:self interactive:NO];
-  [list updateWithSpace:space selectedFavorite:nil animated:NO];
+  [list updateWithSpace:space selectedFavorite:space.selectedFavorite animated:NO];
   *outList = list;
-  NSView* scroll = list.container;
-  NSView* favorites = [self xn_buildFavoritesViewForSpace:space];
-  [page addSubview:favorites];
-  [page addSubview:header];
-  [page addSubview:scroll];
-  XNActivate(@[
-    [favorites.leadingAnchor constraintEqualToAnchor:page.leadingAnchor
-                                            constant:kPadSide],
-    [favorites.trailingAnchor constraintEqualToAnchor:page.trailingAnchor
-                                             constant:-kPadSide],
-    [favorites.topAnchor constraintEqualToAnchor:page.topAnchor],
-    [header.topAnchor constraintEqualToAnchor:favorites.bottomAnchor constant:14],
-    // Same side padding as the live page (header = page width - 2 * kPadSide;
-    // the table insets its rows by the same 10pt), so swipes do not change
-    // row widths.
-    [header.leadingAnchor constraintEqualToAnchor:page.leadingAnchor
-                                         constant:kPadSide],
-    [header.trailingAnchor constraintEqualToAnchor:page.trailingAnchor
-                                          constant:-kPadSide],
-    [scroll.leadingAnchor constraintEqualToAnchor:page.leadingAnchor],
-    [scroll.trailingAnchor constraintEqualToAnchor:page.trailingAnchor],
-    [scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:6],
-    [scroll.bottomAnchor constraintEqualToAnchor:page.bottomAnchor],
-  ]);
+  XNFavoritesGrid* grid = [[XNFavoritesGrid alloc] init];
+  XNFavoritesEmptyView* empty = [[XNFavoritesEmptyView alloc] init];
+  NSMutableArray* tiles = [NSMutableArray array];
+  for (XNTab* favorite in space.favorites) {
+    [tiles addObject:[[XNFavoriteTile alloc] initWithTab:favorite
+                                               selected:favorite == space.selectedFavorite]];
+  }
+  [grid setTiles:tiles];
+  NSStackView* page = SidebarPage(grid, empty, header, list);
+  grid.hidden = !tiles.count;
+  empty.hidden = tiles.count || _model.privateWindow;
+  page.translatesAutoresizingMaskIntoConstraints = YES;
+  page.wantsLayer = YES;
   return page;
-}
-
-// The favorites part of a neighbour page: the same tiles in the same rows (not
-// interactive: the page only slides in), or the empty placeholder.
-- (NSView*)xn_buildFavoritesViewForSpace:(XNSpace*)space {
-  if (space.favorites.count == 0) {
-    if (_model.privateWindow) {
-      NSView* none = [[NSView alloc] init];
-      none.translatesAutoresizingMaskIntoConstraints = NO;
-      [none.heightAnchor constraintEqualToConstant:0].active = YES;
-      return none;
-    }
-    XNFavoritesEmptyView* empty = [[XNFavoritesEmptyView alloc] init];
-    empty.translatesAutoresizingMaskIntoConstraints = NO;
-    [empty.heightAnchor constraintEqualToConstant:40].active = YES;
-    return empty;
-  }
-  XNBoxView* box = [[XNBoxView alloc] init];
-  box.translatesAutoresizingMaskIntoConstraints = NO;
-  box.cornerRadius = 12;
-  NSStackView* rows = [[NSStackView alloc] init];
-  rows.orientation = NSUserInterfaceLayoutOrientationVertical;
-  rows.alignment = NSLayoutAttributeLeading;
-  rows.spacing = kFavTileGap;
-  rows.translatesAutoresizingMaskIntoConstraints = NO;
-  [box addSubview:rows];
-  XNPinEdges(rows, box, NSEdgeInsetsZero);
-  NSArray<XNTab*>* favorites = space.favorites;
-  CGFloat boxWidth = NSWidth(_favoritesBox.bounds);
-  if (boxWidth < 1) {
-    boxWidth = kXNSidebarWidth - 36;
-  }
-  NSUInteger at = 0;
-  for (NSNumber* k in XNFavoriteRowCounts(favorites.count, boxWidth)) {
-    NSStackView* row = [[NSStackView alloc] init];
-    row.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    row.spacing = kFavTileGap;
-    row.distribution = NSStackViewDistributionFillEqually;
-    row.translatesAutoresizingMaskIntoConstraints = NO;
-    for (NSUInteger j = at; j < at + k.unsignedIntegerValue; ++j) {
-      XNFavoriteTile* tile = [[XNFavoriteTile alloc]
-          initWithTab:favorites[j]
-             selected:favorites[j] == space.selectedFavorite];
-      tile.translatesAutoresizingMaskIntoConstraints = NO;
-      [row addArrangedSubview:tile];
-    }
-    at += k.unsignedIntegerValue;
-    [rows addArrangedSubview:row];
-    [row.widthAnchor constraintEqualToAnchor:rows.widthAnchor].active = YES;
-  }
-  return box;
 }
 
 - (void)xn_removeNeighbour {
   // The page is kept for the next slide to its Space (the one just landed on,
   // or one a cancelled swipe showed).
-  if (_neighbourPage && _neighbourFingerprint && _neighbourSpaceID) {
-    [self xn_keepPage:_neighbourPage
+  if (_spaceSwipeNeighbourPage && _neighbourFingerprint && _neighbourSpaceID) {
+    [self xn_keepPage:_spaceSwipeNeighbourPage
                  list:_neighbourList
           fingerprint:_neighbourFingerprint
               spaceID:_neighbourSpaceID];
   }
   _neighbourFingerprint = nil;
   _neighbourSpaceID = 0;
-  [_neighbourPage removeFromSuperview];
+  [_spaceSwipeNeighbourPage removeFromSuperview];
   [_neighbourSlot removeFromSuperview];
   _neighbourSlot = nil;
-  _neighbourPage = nil;
+  _spaceSwipeNeighbourPage = nil;
   _neighbourList = nil;
   _neighbourIndex = -1;
 }
@@ -3939,22 +3625,22 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
 - (void)xn_setDisplayOffset:(CGFloat)disp neighbour:(NSInteger)neighbour {
   CGFloat W = [self xn_pageWidth];
   CGFloat pitch = W + kSwipeGap;
-  _swipeDisplay = disp;
+  _spaceSwipeOffset = disp;
   _pageHost.blocksHits = disp != 0 || _gestureActive || _animTimer;
   _pageHost.edgeFadeActive = disp != 0 || neighbour >= 0;
   if (neighbour >= 0 && neighbour < (NSInteger)_model.spaceList.spaces.count &&
       neighbour != _model.spaceList.currentSpaceIndex) {
-    if (!_neighbourPage || _neighbourIndex != neighbour) {
+    if (!_spaceSwipeNeighbourPage || _neighbourIndex != neighbour) {
       [self xn_removeNeighbour];
       XNSpace* space = _model.spaceList.spaces[neighbour];
       XNNeighbourPage* kept = [self xn_takeKeptPageForSpace:space];
       if (kept) {
-        _neighbourPage = kept.page;
+        _spaceSwipeNeighbourPage = kept.page;
         _neighbourList = kept.list;
         _neighbourFingerprint = kept.fingerprint;
       } else {
         _neighbourFingerprint = [self xn_fingerprintForSpace:space];
-        _neighbourPage = [self xn_buildPageForSpace:space];
+        _spaceSwipeNeighbourPage = [self xn_buildPageForSpace:space list:&_neighbourList];
       }
       _neighbourSpaceID = space.identifier;
       _neighbourIndex = neighbour;
@@ -3962,7 +3648,7 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
       _neighbourSlot.wantsLayer = YES;
       _neighbourSlot.clipsToBounds = NO;
       _neighbourSlot.layer.masksToBounds = NO;
-      [_neighbourSlot addSubview:_neighbourPage];
+      [_neighbourSlot addSubview:_spaceSwipeNeighbourPage];
       [_pageMover addSubview:_neighbourSlot];
     }
     CGFloat side = neighbour < _model.spaceList.currentSpaceIndex ? -1 : 1;
@@ -3970,14 +3656,14 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
     // resets view layers' own transforms, so the page keeps frame == host
     // bounds and its slot's sublayerTransform carries the offset.
     _neighbourSlot.frame = _pageMover.bounds;
-    _neighbourPage.frame = _neighbourSlot.bounds;
-    [_neighbourPage layoutSubtreeIfNeeded];
+    _spaceSwipeNeighbourPage.frame = _neighbourSlot.bounds;
+    [_spaceSwipeNeighbourPage layoutSubtreeIfNeeded];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _neighbourSlot.layer.sublayerTransform =
         CATransform3DMakeTranslation(side * pitch, 0, 0);
     [CATransaction commit];
-  } else if (_neighbourPage) {
+  } else if (_spaceSwipeNeighbourPage) {
     [self xn_removeNeighbour];
   }
   [CATransaction begin];
@@ -3986,11 +3672,11 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   [CATransaction commit];
   NSInteger cur = _model.spaceList.currentSpaceIndex;
   [_switcher setSwipeFrom:cur
-                       to:_neighbourPage ? _neighbourIndex : cur
-                 fraction:_neighbourPage ? fabs(disp) / pitch : 0];
+                       to:_spaceSwipeNeighbourPage ? _neighbourIndex : cur
+                 fraction:_spaceSwipeNeighbourPage ? fabs(disp) / pitch : 0];
   if (_onSpaceSwipeProgress && !_suppressSwipeProgress) {
-    _onSpaceSwipeProgress(cur, _neighbourPage ? _neighbourIndex : cur,
-                          _neighbourPage ? MIN(1, fabs(disp) / pitch) : 0);
+    _onSpaceSwipeProgress(cur, _spaceSwipeNeighbourPage ? _neighbourIndex : cur,
+                          _spaceSwipeNeighbourPage ? MIN(1, fabs(disp) / pitch) : 0);
   }
 }
 
@@ -4017,7 +3703,7 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   kept.list = list;
   kept.fingerprint = fingerprint;
   _pageCache[@(spaceID)] = kept;
-  [self xn_schedulePagePrebuild];
+  [self scheduleSlidePrebuild];
 }
 
 // The kept page of |space| if it still shows what |space| has (else nil;
@@ -4058,8 +3744,8 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
 
 // Builds the neighbours' pages after the window settles (a landing, a model
 // change), one per idle turn, so a slide's first frame only moves views.
-- (void)xn_schedulePagePrebuild {
-  if (_pagePrebuildTimer || !self.window || _model.spaceList.spaces.count < 2) {
+- (void)scheduleSlidePrebuild {
+  if (_pagePrebuildTimer || !self.window) {
     return;
   }
   __weak XNSidebarView* weakSelf = self;
@@ -4079,9 +3765,9 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   if (!self.window || !self.window.visible) {
     return;  // Shown again: the next landing / model change schedules it.
   }
-  if (_animTimer || _gestureActive || _dragging || _landing || _favDragging || _committing ||
-      _neighbourPage || NSWidth(_pageMover.bounds) < 20) {
-    [self xn_schedulePagePrebuild];  // Busy: try again shortly.
+  if (_animTimer || _gestureActive || _dragging || _landing || _favoriteDragActive || _committing ||
+      _spaceSwipeNeighbourPage || NSWidth(_pageMover.bounds) < 20) {
+    [self scheduleSlidePrebuild];  // Busy: try again shortly.
     return;
   }
   [self xn_pruneKeptPages];
@@ -4093,10 +3779,8 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
     }
     XNSpace* space = spaces[i];
     XNNeighbourPage* kept = _pageCache[@(space.identifier)];
-    if (kept && [kept.fingerprint isEqualToString:[self xn_fingerprintForSpace:space]]) {
-      continue;
-    }
     NSString* fingerprint = [self xn_fingerprintForSpace:space];
+    if ([kept.fingerprint isEqualToString:fingerprint]) continue;
     XNTabList* list = nil;
     NSView* page = [self xn_buildPageForSpace:space list:&list];
     page.frame = _pageMover.bounds;
@@ -4104,13 +3788,14 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
     [self xn_keepPage:page list:list fingerprint:fingerprint spaceID:space.identifier];
     return;  // One page per turn; -xn_keepPage: schedules the next.
   }
+  if (_prepareSlidePreview && _prepareSlidePreview()) [self scheduleSlidePrebuild];
 }
 
 - (void)testSwipeToRaw:(CGFloat)raw {
   _gestureActive = YES;
   _axis = 1;
   _swipeRaw = raw;
-  [self xn_trackRaw:nil];
+  [self xn_trackRaw];
 }
 
 - (void)testReleaseSwipe {
@@ -4131,7 +3816,9 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   _swipeRaw = 0;
   _swipeTarget = -1;
   _animCommit = -1;
-  if (_swipeDisplay != 0 || _neighbourPage || _pageHost.blocksHits) {
+  _destinationID = 0;
+  _slideCompletion = nil;
+  if (_spaceSwipeOffset != 0 || _spaceSwipeNeighbourPage || _pageHost.blocksHits) {
     [self xn_setDisplayOffset:0 neighbour:-1];
   }
   _pageHost.blocksHits = NO;
@@ -4186,19 +3873,18 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
       [self xn_finishAnimation];  // Commit the previous switch first.
     } else if (_animTimer) {
       [self xn_stopTimer];  // Catch the springing page with the finger.
-      _swipeRaw = _swipeDisplay;
+      _swipeRaw = _spaceSwipeOffset;
     }
-    if (!_animTimer && _swipeDisplay == 0) {
+    if (!_animTimer && _spaceSwipeOffset == 0) {
       _swipeRaw = 0;
     }
     _gestureActive = YES;
     _axis = 0;
     _accX = _accY = 0;
     [_heldEvents removeAllObjects];
-    [_samples removeAllObjects];
     NSPoint p = [self.superview convertPoint:e.locationInWindow fromView:nil];
     NSView* hit = [self hitTest:p];
-    _gestureOverScroll = hit && [hit isDescendantOf:_tabScroll];
+    _gestureOverScroll = hit && [hit isDescendantOf:_tabListScrollView];
     if (_swipeRaw != 0) {
       _axis = 1;  // Caught mid-spring: stays a swipe.
     }
@@ -4216,7 +3902,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
         _axis = 1;
         [_heldEvents removeAllObjects];
         _swipeRaw += _accX;
-        [self xn_trackRaw:e];
+        [self xn_trackRaw];
       } else {
         _axis = 2;
         NSArray* held = [_heldEvents copy];
@@ -4224,13 +3910,13 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
         if (_gestureOverScroll) {
           // Replay what the list has not seen yet (all but |e| unless ended).
           for (NSEvent* h in held) {
-            if (h != e) [_tabScroll scrollWheel:h];
+            if (h != e) [_tabListScrollView scrollWheel:h];
           }
         }
         if (ended) {
           _gestureActive = NO;
           if (_gestureOverScroll) {
-            [_tabScroll scrollWheel:e];
+            [_tabListScrollView scrollWheel:e];
             return YES;
           }
           return YES;
@@ -4242,7 +3928,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
     }
   } else if (_axis == 1) {
     _swipeRaw += e.scrollingDeltaX;
-    [self xn_trackRaw:e];
+    [self xn_trackRaw];
   } else {
     if (ended) _gestureActive = NO;
     return NO;  // Vertical: the list scrolls.
@@ -4280,7 +3966,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   return YES;
 }
 
-- (void)xn_trackRaw:(NSEvent*)e {
+- (void)xn_trackRaw {
   CGFloat W = [self xn_pageWidth];
   CGFloat pitch = W + kSwipeGap;
   NSInteger cur = _model.spaceList.currentSpaceIndex;
@@ -4296,22 +3982,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
     disp = Rubber(_swipeRaw, W);
   }
   _swipeTarget = valid ? target : -1;
-  [_samples addObject:@[ @(e.timestamp), @(_swipeRaw) ]];
-  while (_samples.count > 12) [_samples removeObjectAtIndex:0];
   [self xn_setDisplayOffset:disp neighbour:valid ? target : -1];
-}
-
-- (CGFloat)xn_releaseVelocity {
-  if (_samples.count < 2) return 0;
-  double tLast = [_samples.lastObject[0] doubleValue];
-  double rLast = [_samples.lastObject[1] doubleValue];
-  NSArray* ref = nil;
-  for (NSArray* s in _samples) {
-    if (tLast - [s[0] doubleValue] <= 0.1) { ref = s; break; }
-  }
-  double dt = tLast - [ref[0] doubleValue];
-  if (!ref || dt < 0.005) return 0;
-  return (rLast - [ref[1] doubleValue]) / dt;
 }
 
 - (void)xn_releaseGesture {
@@ -4324,30 +3995,32 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   // (inside the dead zone) and the ends (no neighbour) return.
   if (_swipeTarget >= 0 && fabs(raw) >= kSwipeDeadZone) {
     [self xn_animateTo:(raw > 0 ? pitch : -pitch)
-                commit:_swipeTarget
-              velocity:0];
+                commit:_swipeTarget];
   } else {
-    [self xn_animateTo:0 commit:-1 velocity:0];
+    [self xn_animateTo:0 commit:-1];
   }
 }
 
-- (void)xn_animateTo:(CGFloat)target commit:(NSInteger)commit velocity:(CGFloat)v {
+- (void)xn_animateTo:(CGFloat)target commit:(NSInteger)commit {
   [self xn_stopTimer];
   _animTarget = target;
   _animCommit = commit;
-  _animV = v;
+  _animV = 0;
   _animNearEndSent = NO;
-  if (commit >= 0 && _onSpaceSlideCommitted) {
-    _onSpaceSlideCommitted(commit);
+  _destinationID = commit >= 0 ? _neighbourSpaceID : 0;
+  id<XNSpaceList> list = _model.spaceList;
+  if (_destinationID && [list respondsToSelector:@selector(prewakeSpace:)]) {
+    [list prewakeSpace:_destinationID];
   }
-  _animX = _swipeDisplay;
+  _animX = _spaceSwipeOffset;
   _animLast = CACurrentMediaTime();
   _pageHost.blocksHits = YES;
   __weak XNSidebarView* weakSelf = self;
   _animTimer = [NSTimer timerWithTimeInterval:1.0 / 120
                                       repeats:YES
                                         block:^(NSTimer* t) {
-                                          [weakSelf xn_tick];
+                                          XNSidebarView* sidebar = weakSelf;
+                                          if (sidebar && sidebar->_animTimer == t) [sidebar xn_tick];
                                         }];
   [NSRunLoop.mainRunLoop addTimer:_animTimer forMode:NSRunLoopCommonModes];
 }
@@ -4371,10 +4044,13 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
     [self xn_finishAnimation];
     return;
   }
-  if (commit && !_animNearEndSent && _onSpaceSlideNearEnd &&
+  if (commit && !_animNearEndSent &&
       fabs(e1) <= kSlideNearEndFraction * [self xn_pageWidth]) {
     _animNearEndSent = YES;
-    _onSpaceSlideNearEnd(_animCommit);
+    id<XNSpaceList> list = _model.spaceList;
+    if ([list respondsToSelector:@selector(slideNearlyLandedAtSpace:)]) {
+      [list slideNearlyLandedAtSpace:_destinationID];
+    }
   }
   [self xn_setDisplayOffset:_animX
                   neighbour:commit ? _animCommit : _swipeTarget];
@@ -4382,8 +4058,20 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
 
 - (void)xn_finishAnimation {
   [self xn_stopTimer];
-  NSInteger commit = _animCommit;
+  NSInteger commit = -1;
+  if (_animCommit >= 0 && _destinationID) {
+    NSArray<XNSpace*>* spaces = _model.spaceList.spaces;
+    for (NSUInteger i = 0; i < spaces.count; ++i) {
+      if (spaces[i].identifier == _destinationID) {
+        commit = (NSInteger)i;
+        break;
+      }
+    }
+  }
+  void (^done)(void) = _slideCompletion;
+  _slideCompletion = nil;
   _animCommit = -1;
+  _destinationID = 0;
   _swipeTarget = -1;
   _swipeRaw = 0;
   _committing = YES;
@@ -4407,11 +4095,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   [CATransaction commit];
   _committing = NO;
   _mouseLockUntil = CACurrentMediaTime() + kMouseDebounce;
-  if (_slideCompletion) {
-    void (^done)(void) = _slideCompletion;
-    _slideCompletion = nil;
-    done();
-  }
+  if (commit >= 0 && done) done();
 }
 
 - (void)animateToSpaceAtIndex:(NSInteger)index {
@@ -4439,7 +4123,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   _swipeTarget = index;
   _swipeRaw = 0;
   [self xn_setDisplayOffset:0 neighbour:index];
-  [self xn_animateTo:(index < cur ? pitch : -pitch) commit:index velocity:0];
+  [self xn_animateTo:(index < cur ? pitch : -pitch) commit:index];
 }
 
 #pragma mark Tab drag
@@ -4458,10 +4142,6 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
 
 - (NSView*)tabDragFloatingView {
   return _dragFloat;
-}
-
-- (XNGlassView*)tabDragFloatingGlass {
-  return _dragGlass;
 }
 
 - (XNSidebarTabRow*)tabDragGhostRow {
@@ -4488,20 +4168,8 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   return _dropPinned;
 }
 
-- (XNTab*)tabDragTargetBeforeTab {
-  return _dropBefore;
-}
-
 - (BOOL)tabDragTargetFavorites {
   return _dragging && _dropFavorite;
-}
-
-- (NSInteger)tabDragFavoriteIndex {
-  return _favDropIndex;
-}
-
-- (BOOL)favoriteDragActive {
-  return _favDragging;
 }
 
 - (BOOL)tabDragExternalHover {
@@ -4589,11 +4257,11 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   CGPathRelease(path);
   [_dragFloat addSubview:_dragLift];
 
-  _dragGlass = [[XNGlassView alloc] initWithFrame:bounds];
-  _dragGlass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  _dragGlass.passthrough = YES;
-  _dragGlass.cornerRadius = 10;
-  _dragGlass.tintColor = XNTheme.selectionGlassTint;
+  _tabDragFloatingGlass = [[XNGlassView alloc] initWithFrame:bounds];
+  _tabDragFloatingGlass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  _tabDragFloatingGlass.passthrough = YES;
+  _tabDragFloatingGlass.cornerRadius = 10;
+  _tabDragFloatingGlass.tintColor = XNTheme.selectionGlassTint;
   XNFlippedView* content = [[XNFlippedView alloc] initWithFrame:bounds];
   XNBoxView* favicon = [[XNBoxView alloc]
       initWithFrame:NSMakeRect(10, round((size.height - 16) / 2), 16, 16)];
@@ -4608,8 +4276,8 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   title.frame = NSMakeRect(34, 0, MAX(0, size.width - 44), size.height);
   title.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   [content addSubview:title];
-  _dragGlass.contentView = content;
-  [_dragLift addSubview:_dragGlass];
+  _tabDragFloatingGlass.contentView = content;
+  [_dragLift addSubview:_tabDragFloatingGlass];
   // Below the edge glows and the insertion line: the gap nearest the pointer
   // is always under the copy, and the line must stay visible.
   [_dragOverlay addSubview:_dragFloat positioned:NSWindowBelow relativeTo:_glowL];
@@ -4656,7 +4324,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   _edgeProgress = _glowLA = _glowRA = 0;
   _indShown = NO;
   _dropValid = NO;
-  _dropBefore = nil;
+  _tabDragTargetBeforeTab = nil;
   _dragLiftStart = _dragLast = CACurrentMediaTime();
   _dragPointer = event.locationInWindow;
   [self xn_startDragTimer];
@@ -4721,7 +4389,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
        atScreenPoint:(NSPoint)screenPoint {
   NSWindow* w = self.window;
   if (!w || !tab || self.hiddenOrHasHiddenAncestor || self.alphaValue <= 0 ||
-      (_dragging && !_dragExternal) || _favDragging || _gestureActive) {
+      (_dragging && !_dragExternal) || _favoriteDragActive || _gestureActive) {
     return NO;
   }
   NSPoint p = [self convertPoint:[w convertPointFromScreen:screenPoint] fromView:nil];
@@ -4784,7 +4452,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   _edgeProgress = _glowLA = _glowRA = 0;
   _indShown = NO;
   _dropValid = NO;
-  _dropBefore = nil;
+  _tabDragTargetBeforeTab = nil;
   _dragLast = CACurrentMediaTime();
   _dragLiftStart = _dragLast - kDragLiftDuration;
   [self xn_startDragTimer];
@@ -4828,7 +4496,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   if (tab) {
     [tabs removeObjectIdenticalTo:tab];
   }
-  NSUInteger before = _dropBefore ? [tabs indexOfObjectIdenticalTo:_dropBefore] : NSNotFound;
+  NSUInteger before = _tabDragTargetBeforeTab ? [tabs indexOfObjectIdenticalTo:_tabDragTargetBeforeTab] : NSNotFound;
   if (before != NSNotFound) {
     return (NSInteger)before;
   }
@@ -4894,7 +4562,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
 }
 
 - (BOOL)handleTabDragEvent:(NSEvent*)event {
-  if (_favDragging) {
+  if (_favoriteDragActive) {
     switch (event.type) {
       case NSEventTypeLeftMouseDragged:
         [self xn_updateFavoriteDrag:event.locationInWindow];
@@ -5051,7 +4719,7 @@ struct XNDropGap {
     }
   }
   _dropFavorite = YES;
-  _favDropIndex = index;
+  _tabDragFavoriteIndex = index;
   return YES;
 }
 
@@ -5066,64 +4734,46 @@ struct XNDropGap {
     return;
   }
   NSTableView* table = _list.table;
-  NSRect visible = _tabScroll.contentView.bounds;
+  NSRect visible = _tabListScrollView.contentView.bounds;
   CGFloat py = [table convertPoint:_dragPointer fromView:nil].y;
   py = MAX(NSMinY(visible), MIN(NSMaxY(visible), py));
 
   // Gaps come from the table's row geometry (not from row views), so they
   // exist for rows that are scrolled out too. A row rect is the cell plus
   // half the 4pt gap on each side, so its edges are the gaps themselves.
-  std::vector<XNDropGap> gaps;
-  NSArray<XNListItem*>* items = _list.items;
-  NSInteger sepRow = -1, newRow = -1;
-  std::vector<NSInteger> pinnedRows, tabRows;
-  for (NSInteger i = 0; i < (NSInteger)items.count; ++i) {
-    switch (items[i].kind) {
-      case XNListKindPinnedTab: pinnedRows.push_back(i); break;
-      case XNListKindTab: tabRows.push_back(i); break;
-      case XNListKindSeparator: sepRow = i; break;
-      case XNListKindNewTab: newRow = i; break;
-      default: break;
-    }
-  }
-  auto addSection = [&](const std::vector<NSInteger>& rows, BOOL pinned) {
-    XNTab* prevTab = nil;
-    for (NSInteger r : rows) {
-      gaps.push_back({NSMinY([table rectOfRow:r]), pinned, items[r].tab, prevTab});
-      prevTab = items[r].tab;
-    }
-    gaps.push_back({NSMaxY([table rectOfRow:rows.back()]), pinned, nil, prevTab});
-  };
-  if (!pinnedRows.empty()) {
-    addSection(pinnedRows, YES);
-  } else if (sepRow >= 0) {
-    // No visible pinned row: one gap above the separator pins the tab.
-    NSRect sepCell = [_list cellRectForRow:sepRow];
-    CGFloat ruleY = NSMinY(sepCell) + (sepRow == 0 ? 0 : kSeparatorGap);
-    gaps.push_back({MAX(2, ruleY - kSectionGap / 2), YES, nil, nil});
-  }
-  if (!tabRows.empty()) {
-    addSection(tabRows, NO);
-  } else if (newRow >= 0) {
-    gaps.push_back({NSMaxY([table rectOfRow:newRow]), NO, nil, nil});
-  }
-  const XNDropGap* best = nullptr;
-  for (const XNDropGap& g : gaps) {
-    if (!best || fabs(g.y - py) < fabs(best->y - py)) {
-      best = &g;
-    }
-  }
-  if (!best) {
+  NSInteger count = table.numberOfRows;
+  if (count < 2) {
     _indShown = NO;
     return;
   }
-  _dropPinned = best->pinned;
-  _dropBefore = best->before;
-  // Gaps directly above / below the dragged tab's own slot are no-ops.
-  _indNoop = _dragTab && (best->before == _dragTab || best->prev == _dragTab);
+  NSInteger sep = _list.separatorRow;
+  NSInteger hit = [table rowAtPoint:NSMakePoint(NSMidX(table.bounds), py)];
+  if (hit < 0) hit = py <= 0 ? 0 : count - 1;
+  // In each section only the edges of the row under the pointer (or the
+  // closest end row) can win. Preserve the upper gap on exact ties.
+  auto nearest = [&](NSInteger first, NSInteger end, BOOL pinned) -> XNDropGap {
+    if (first == end) {
+      CGFloat y = pinned ? MAX(2, NSMinY([_list cellRectForRow:sep]) - kSectionGap / 2)
+                         : NSMaxY([table rectOfRow:sep + 1]);
+      return {y, pinned, nil, nil};
+    }
+    NSInteger row = std::clamp(hit, first, end - 1);
+    NSRect rect = [table rectOfRow:row];
+    BOOL below = py > NSMidY(rect);
+    NSInteger gap = row + below;
+    return {below ? NSMaxY(rect) : NSMinY(rect), pinned,
+            gap < end ? [_list tabAtRow:gap] : nil,
+            gap > first ? [_list tabAtRow:gap - 1] : nil};
+  };
+  XNDropGap top = nearest(0, sep, YES);
+  XNDropGap bottom = nearest(sep + 2, count, NO);
+  const auto& best = fabs(top.y - py) <= fabs(bottom.y - py) ? top : bottom;
+  _dropPinned = best.pinned;
+  _tabDragTargetBeforeTab = best.before;
+  _indNoop = _dragTab && (best.before == _dragTab || best.prev == _dragTab);
   NSRect clipInOverlay = [_dragOverlay convertRect:_list.container.bounds
                                           fromView:_list.container];
-  NSPoint at = [_dragOverlay convertPoint:NSMakePoint(kPadSide, best->y) fromView:table];
+  NSPoint at = [_dragOverlay convertPoint:NSMakePoint(kPadSide, best.y) fromView:table];
   _indX = at.x;
   _indW = NSWidth(table.bounds) - 2 * kPadSide;
   _indTargetY = MAX(NSMinY(clipInOverlay) + 1, MIN(NSMaxY(clipInOverlay) - 1, at.y));
@@ -5182,7 +4832,7 @@ struct XNDropGap {
   if (!_dropValid || _animTimer) {
     return;
   }
-  NSClipView* clip = _tabScroll.contentView;
+  NSClipView* clip = _tabListScrollView.contentView;
   NSRect b = clip.bounds;
   NSPoint pc = [clip convertPoint:_dragPointer fromView:nil];
   CGFloat top = clip.isFlipped ? pc.y - NSMinY(b) : NSMaxY(b) - pc.y;
@@ -5196,13 +4846,13 @@ struct XNDropGap {
   if (v == 0) {
     return;
   }
-  CGFloat maxY = MAX(0, NSHeight(_tabScroll.documentView.frame) - NSHeight(b));
+  CGFloat maxY = MAX(0, NSHeight(_tabListScrollView.documentView.frame) - NSHeight(b));
   CGFloat y = MAX(0, MIN(maxY, NSMinY(b) + v * kDragAutoScrollSpeed * dt));
   if (fabs(y - NSMinY(b)) < 0.01) {
     return;
   }
   [clip scrollToPoint:NSMakePoint(NSMinX(b), y)];
-  [_tabScroll reflectScrolledClipView:clip];
+  [_tabListScrollView reflectScrolledClipView:clip];
 }
 
 - (void)xn_dragTick {
@@ -5308,7 +4958,7 @@ struct XNDropGap {
   XNTab* tab = _dragTab;
   NSRect favoriteLanding = NSZeroRect;
   if (toFavorites) {
-    NSInteger index = _favDropIndex;
+    NSInteger index = _tabDragFavoriteIndex;
     if ([_model addTabToFavorites:tab atIndex:index]) {
       [self xn_flushModelChanges];
       [self layoutSubtreeIfNeeded];
@@ -5368,7 +5018,7 @@ struct XNDropGap {
   _dragging = NO;
   _landing = NO;
   _dragTab = nil;
-  _dropBefore = nil;
+  _tabDragTargetBeforeTab = nil;
   _dropFavorite = NO;
   _indShown = NO;
   _edgeSide = 0;
@@ -5376,7 +5026,7 @@ struct XNDropGap {
   [_dragFloat removeFromSuperview];
   _dragFloat = nil;
   _dragLift = nil;
-  _dragGlass = nil;
+  _tabDragFloatingGlass = nil;
   // The ghost / landing row may have been recycled while the list scrolled:
   // clear every row view that still shows drag state.
   for (XNSidebarTabRow* r in [_list visibleTabRows]) {
@@ -5408,7 +5058,7 @@ struct XNDropGap {
 - (void)xn_beginFavoriteDrag:(XNFavoriteTile*)tile
                        event:(NSEvent*)event
                        start:(NSPoint)start {
-  if (_dragging || _landing || _favDragging || !tile.window || _gestureActive ||
+  if (_dragging || _landing || _favoriteDragActive || !tile.window || _gestureActive ||
       _animTimer) {
     return;
   }
@@ -5418,9 +5068,9 @@ struct XNDropGap {
   }
   [self xn_ensureDragOverlay];
   [_content layoutSubtreeIfNeeded];
-  _favDragging = YES;
+  _favoriteDragActive = YES;
   _favDragTile = tile;
-  _favDropIndex = (NSInteger)from;
+  _tabDragFavoriteIndex = (NSInteger)from;
   NSRect r = [_dragOverlay convertRect:tile.bounds fromView:tile];
   NSPoint s = [_dragOverlay convertPoint:start fromView:nil];
   _favDragGrab = NSMakePoint(s.x - NSMinX(r), s.y - NSMinY(r));
@@ -5446,7 +5096,7 @@ struct XNDropGap {
 }
 
 - (void)xn_updateFavoriteDrag:(NSPoint)pointInWindow {
-  if (!_favDragging) {
+  if (!_favoriteDragActive) {
     return;
   }
   NSPoint p = [_dragOverlay convertPoint:pointInWindow fromView:nil];
@@ -5470,17 +5120,17 @@ struct XNDropGap {
     CGFloat d = hypot(NSMidX(r) - p.x, NSMidY(r) - p.y);
     if (d < best) {
       best = d;
-      _favDropIndex = (NSInteger)i;
+      _tabDragFavoriteIndex = (NSInteger)i;
     }
   }
 }
 
 - (void)xn_finishFavoriteDrag:(BOOL)drop {
-  if (!_favDragging) {
+  if (!_favoriteDragActive) {
     return;
   }
   XNFavoriteTile* tile = _favDragTile;
-  _favDragging = NO;
+  _favoriteDragActive = NO;
   _favDragTile = nil;
   [_favDragFloat removeFromSuperview];
   _favDragFloat = nil;
@@ -5490,8 +5140,8 @@ struct XNDropGap {
   }
   NSUInteger from = [_model.store.favorites indexOfObjectIdenticalTo:tile.tab];
   if (drop && _favDropInside && from != NSNotFound &&
-      (NSInteger)from != _favDropIndex) {
-    [_model moveFavoriteAtIndex:from toIndex:_favDropIndex];
+      (NSInteger)from != _tabDragFavoriteIndex) {
+    [_model moveFavoriteAtIndex:from toIndex:_tabDragFavoriteIndex];
     [self xn_flushModelChanges];
   }
 }
@@ -5763,10 +5413,8 @@ struct XNDropGap {
 // unpinned; a collapsed pinned section is not in the list).
 - (NSArray<XNTab*>*)xn_keyboardTabs {
   NSMutableArray* tabs = [NSMutableArray arrayWithArray:_model.store.favorites];
-  for (XNListItem* item in _list.items) {
-    if (item.tab && (item.kind == XNListKindTab || item.kind == XNListKindPinnedTab)) {
-      [tabs addObject:item.tab];
-    }
+  for (NSInteger row = 0; row < _list.table.numberOfRows; ++row) {
+    if (XNTab* tab = [_list tabAtRow:row]) [tabs addObject:tab];
   }
   return tabs;
 }

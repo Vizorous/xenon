@@ -31,6 +31,33 @@
 
 namespace {
 
+// Both anchored prompts sit above the sidebar. Each computes its own offset
+// from the page or toolbar and can be dismissed independently.
+struct PopupAnchor {
+  NSLayoutConstraint* leading;
+  NSLayoutConstraint* top;
+
+  void attach(NSView* popup, NSView* root, NSView* sidebar) {
+    [root addSubview:popup positioned:NSWindowAbove relativeTo:sidebar];
+    leading = [popup.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:300];
+    top = [popup.topAnchor constraintEqualToAnchor:root.topAnchor constant:48];
+    XNActivate(@[ top, leading ]);
+  }
+
+  void move(CGFloat x, CGFloat y) {
+    XNSetConstantIfChanged(leading, x);
+    XNSetConstantIfChanged(top, y);
+  }
+};
+
+void FadeIn(NSView* view) {
+  view.alphaValue = 0;
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+    context.duration = 0.15;
+    view.animator.alphaValue = 1;
+  }];
+}
+
 // 8pt from the window edge to the sidebar and web contents, and 8pt between
 // them. Corner radius is the window's (read at runtime) minus the inset, so
 // the corners are concentric with the window's.
@@ -464,18 +491,11 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   if (_eventInterceptor && _eventInterceptor(event)) {
     return;
   }
-  if (event.type == NSEventTypeScrollWheel) {
-    // Events built from CGEvents (tests) carry screen coordinates, no window.
-    BOOL synthetic = event.windowNumber == 0;
-    NSPoint p = synthetic ? [self convertPointFromScreen:event.locationInWindow]
-                          : event.locationInWindow;
-    if (_scrollInterceptor && _scrollInterceptor(event, p)) {
-      return;
-    }
-    if (synthetic) {
-      [[self.contentView.superview hitTest:p] scrollWheel:event];
-      return;
-    }
+  if (event.type == NSEventTypeScrollWheel && !event.windowNumber) {
+    // Synthetic scroll events carry screen coordinates and no window.
+    NSPoint p = [self convertPointFromScreen:event.locationInWindow];
+    [[self.contentView.superview hitTest:p] scrollWheel:event];
+    return;
   }
   [super sendEvent:event];
 }
@@ -534,15 +554,10 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 @implementation XNBrowserWindowController {
   // The view every Xenon view lives in: the window's contentView standalone,
   // an XNChromeHostView above Chromium's contentView when attached.
-  NSView* _root;
   NSPopover* _customizePopover;
-  id _customizeMonitor;  // Local mouse-down monitor: outside click = Done.
-  XNCustomizeSpacePanel* _customizePanel;
   XNSpace* _customizeSpace;  // The space the popover edits.
   NSAlert* _deleteSpaceAlert;  // The confirmation sheet while it is up.
   NSAlert* _spaceCreationAlert;     // The New Space sheet while it is up.
-  XNNewSpaceForm* _spaceCreationForm;
-  BOOL _attached;
   BOOL _shared;  // In a Xenon window host's window, on top of its pages.
   __weak NSWindow* _hostWindow;
   XNBackdropView* _backdropHole;  // Attached only.
@@ -564,17 +579,14 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   // Space slide (-blendSpaceFrom:to:progress:): the neighbour Space's top bar
   // controls over the real ones, and the empty state blended by progress when
   // exactly one of the two Spaces shows it.
-  XNToolbarBubbleView* _toolbarBlend;
   // Stand-in strips built ahead for the neighbour Spaces (idle time after a
   // landing), hidden on the glass; a slide's first frame only shows one.
   // Only the current Space's neighbours keep one (each holds its model).
   NSMutableArray<XNToolbarBubbleView*>* _toolbarBlendSpares;
-  NSTimer* _slidePrebuildTimer;
   // A command bar built ahead (idle time), hidden in the chrome: Cmd+T only
   // shows it.
   XNCommandBar* _spareCommandBar;
   NSTimer* _spareCommandBarTimer;
-  BOOL _emptyBlending;
   CGFloat _emptyBlendWeight;  // The empty state's share of the page area.
   // While a peek is open the top bar and the page behind it contract,
   // fade, blur and darken (-setLinkPeekBackground:duration:).
@@ -590,24 +602,13 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNPeekHotZoneView* _hotZone;
   XNIconButton* _floatToggle;
   // The window's sidebar docked / peek state, shared by every Space's chrome.
-  XNShellState* _shell;
-  BOOL _hidePending;
   XNBubbleOverlayView* _overlay;
-  XNFindBarView* _findBar;
   NSLayoutConstraint* _findBarTrailing;
-  XNPermissionPrompt* _permissionPrompt;
-  XNPermissionPromptView* _permissionBubble;
-  NSLayoutConstraint* _permissionTop;
-  NSLayoutConstraint* _permissionLeading;
+  NSUInteger _findTransition;
+  PopupAnchor _permissionAnchor;
   XNPermissionScrimView* _permissionScrim;  // element-anchored prompts only
   XNLinkPeekView* _linkPeek;  // Peek card over the page (one at a time).
-  XNCommandBar* _commandBar;
-  XNPathfinderPopupView* _pfPopup;
-  XNTabSwitcher* _tabSwitcher;
-  NSLayoutConstraint* _pfTop;
-  NSLayoutConstraint* _pfLeading;
-  id _pfMonitor;
-  id _pfModelObserver;
+  PopupAnchor _pathfinderAnchor;
   XNTab* _pfTab;
   NSString* _pfTabURL;
   XNSidebarShadowView* _sidebarShadow;
@@ -615,14 +616,12 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   // own: once the sidebar's buttons are in the window,
   // -standardWindowButton: may return THOSE, and hiding them made the
   // traffic lights vanish from the peeking sidebar.
-  NSArray<NSButton*>* _titlebarButtons;
   BOOL _windowFullscreen;       // Between will-enter and will-exit.
   BOOL _concealPending;
   CGFloat _menuBarFraction;     // Fullscreen menu bar reveal, 0...1.
   EventHandlerRef _menuBarHandler;
-  NSTimer* _revealPoll;
-  NSTimer* _watchTimer;   // 10Hz, only while peeking or revealed.
-  id _watchMonitor;       // Local mouse-moved / dragged monitor, same span.
+  NSTimer* _watchTimer;   // One 10Hz poll for peek and fullscreen reveal.
+  id _watchMonitor;       // Local motion tracking while either is visible.
   NSLayoutConstraint* _toolbarTop;
   NSLayoutConstraint* _webTopToToolbar;
   NSLayoutConstraint* _webTopToRoot;
@@ -630,7 +629,6 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSLayoutConstraint* _webBottom;
   XNPeekHotZoneView* _topHotZone;
   XNBoxView* _tint;
-  XNSpaceBackgroundView* _spaceBackground;
   // One driver for every Space-switch colour transition (click / model
   // switch): background, glass tint, layout tint, wash, loading bar blend by
   // the same eased progress, like a swipe.
@@ -642,14 +640,11 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   XNSpaceBackgroundView* _blendOverlay;  // Swipe blend: the neighbour's background.
   NSString* _spaceBackgroundSpace;  // Space the background was last shown for.
   XNBackdropWashView* _wash;
-  NSView* _backdropBase;
   // Model notifications are merged into one reload per run-loop pass (see
   // -scheduleReload).
-  BOOL _reloadPending;
   BOOL _fullReloadPending;
   NSMutableOrderedSet<XNTab*>* _pendingTabs;
   CFRunLoopObserverRef _reloadObserver;
-  NSUInteger _reloadFlushCount;
 }
 
 static Class gWindowClass;
@@ -708,28 +703,16 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
   if ((self = [super initWithWindow:window])) {
     _model = model;
-    _shell = [[XNShellState alloc] init];
+    _shellState = [[XNShellState alloc] init];
     [self captureTitlebarButtons];
     window.delegate = self;
     [self buildViews];
-  if ([self.window isKindOfClass:XNBrowserWindow.class]) {
-    __weak XNBrowserWindowController* weakSelf = self;
-    ((XNBrowserWindow*)self.window).scrollInterceptor =
-        ^BOOL(NSEvent* e, NSPoint p) {
-          XNSidebarView* sb = weakSelf.sidebar;
-          if (!sb || sb.hidden || !sb.superview) return NO;
-          NSPoint local = [sb convertPoint:p fromView:nil];
-          if (!NSPointInRect(local, sb.bounds)) return NO;
-          return [sb handleSpaceSwipeScrollEvent:e];
-        };
-    ((XNBrowserWindow*)self.window).eventInterceptor = ^BOOL(NSEvent* e) {
-      if ([weakSelf.sidebar handleTabDragEvent:e] || [weakSelf.tabSwitcher handleEvent:e]) {
-        return YES;
-      }
-      // Settings > Shortcuts (same as the attached event monitor).
-      return e.type == NSEventTypeKeyDown && XNShortcutPerformKeyEvent(e);
-    };
-  }
+    if ([window isKindOfClass:XNBrowserWindow.class]) {
+      __weak XNBrowserWindowController* weakSelf = self;
+      ((XNBrowserWindow*)window).eventInterceptor = ^BOOL(NSEvent* event) {
+        return [weakSelf interceptEvent:event];
+      };
+    }
     [self setStandardWindowButtonsHidden:YES];
     [self observeStores];
     [self installSettingsObservation];
@@ -754,7 +737,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   // No window: the host owns |window|; -window is overridden below.
   if ((self = [super initWithWindow:nil])) {
     _model = model;
-    _shell = shellState;
+    _shellState = shellState;
     _attached = YES;
     _shared = shared;
     _hostWindow = window;
@@ -850,21 +833,13 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _toolbar.model = model;
   [self observeStores];
   [self applySpaceBackground];
-  [self reload];
+  [self finishReload];  // Both model setters already reloaded their controls.
   [self endContentsBlend];
   [self permissionPromptChanged:nil];
 }
 
 - (NSWindow*)window {
   return _attached ? _hostWindow : [super window];
-}
-
-- (BOOL)isAttached {
-  return _attached;
-}
-
-- (NSView*)chromeRootView {
-  return _root;
 }
 
 - (void)setPageHoleClosed:(BOOL)closed {
@@ -879,7 +854,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 }
 
 - (NSEdgeInsets)webContentsInsets {
-  if (_shell.chromeMode != XNChromeModeNormal) {
+  if (_shellState.chromeMode != XNChromeModeNormal) {
     return NSEdgeInsetsZero;  // Edge to edge; the strip overlays the page.
   }
   // The page starts below the toolbar strip.
@@ -934,6 +909,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
           @selector(windowDidExitFullScreen:));
 
   NSEventMask mask = NSEventMaskScrollWheel | NSEventMaskLeftMouseDown |
+                     NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown |
                      NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp |
                      NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged;
   _eventMonitor = [NSEvent
@@ -959,19 +935,27 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   if ([_sidebar handleTabDragEvent:event] || [_tabSwitcher handleEvent:event]) {
     return YES;
   }
-  if (_pfPopup && event.type == NSEventTypeKeyDown &&
+  if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown ||
+      event.type == NSEventTypeOtherMouseDown) {
+    [self handleCustomizeOutsideMouseDown:event];
+    if (event.type != NSEventTypeOtherMouseDown) {
+      [self handlePathfinderOutsideMouseDown:event];
+    }
+    return NO;
+  }
+  if (_pathfinderPopup && event.type == NSEventTypeKeyDown &&
       !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
                                NSEventModifierFlagOption))) {
     if (event.keyCode == 53) {  // Esc.
-      [_pfPopup dismiss];
+      [_pathfinderPopup dismiss];
       return YES;
     }
     NSResponder* r = self.window.firstResponder;
     const BOOL inPage = r && ([NSStringFromClass(r.class) containsString:@"RenderWidgetHostView"] ||
                               [r isKindOfClass:NSText.class]);
     if ((event.keyCode == 36 || event.keyCode == 76) && !inPage &&
-        (_pfPopup.switchButton || _pfPopup.undoButton)) {
-      [_pfPopup keyDown:event];
+        (_pathfinderPopup.switchButton || _pathfinderPopup.undoButton)) {
+      [_pathfinderPopup keyDown:event];
       return YES;
     }
   }
@@ -982,7 +966,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   }
   if (event.type == NSEventTypeScrollWheel && !_sidebar.hidden &&
       _sidebar.superview) {
-    NSPoint local = [_sidebar convertPoint:event.locationInWindow fromView:nil];
+    NSPoint p = event.windowNumber ? event.locationInWindow
+                                   : [self.window convertPointFromScreen:event.locationInWindow];
+    NSPoint local = [_sidebar convertPoint:p fromView:nil];
     if (NSPointInRect(local, _sidebar.bounds)) {
       return [_sidebar handleSpaceSwipeScrollEvent:event];
     }
@@ -1021,8 +1007,8 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     return YES;
   }
   // Pathfinder's popup floats over the page: it owns the pointer too.
-  if (_pfPopup.superview && !_pfPopup.hidden &&
-      NSPointInRect([_pfPopup convertPoint:p fromView:nil], _pfPopup.bounds)) {
+  if (_pathfinderPopup.superview && !_pathfinderPopup.hidden &&
+      NSPointInRect([_pathfinderPopup convertPoint:p fromView:nil], _pathfinderPopup.bounds)) {
     return YES;
   }
   // The empty state covers the (hidden) page: it owns the pointer too.
@@ -1037,7 +1023,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 }
 
 - (BOOL)toolbarPopoverCoversWindowPoint:(NSPoint)p {
-  for (XNToolbarBubbleView* toolbar in @[ _toolbar ?: (id)NSNull.null, _toolbarBlend ?: (id)NSNull.null ]) {
+  for (XNToolbarBubbleView* toolbar in @[ _toolbar ?: (id)NSNull.null, _toolbarBlendContents ?: (id)NSNull.null ]) {
     if (![toolbar isKindOfClass:XNToolbarBubbleView.class]) {
       continue;
     }
@@ -1075,7 +1061,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 - (void)raisePointerShield {
   NSView* shield = _pointerShield;
   NSView* content = self.window.contentView;
-  NSView* above = _root.superview == content ? _root : nil;
+  NSView* above = _chromeRootView.superview == content ? _chromeRootView : nil;
   NSArray<NSView*>* views = content.subviews;
   const NSUInteger want = above ? [views indexOfObjectIdenticalTo:above] : views.count;
   if (shield && (shield.superview != content || want == 0 || views[want - 1] != shield)) {
@@ -1084,7 +1070,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 }
 
 - (void)detach {
-  if (!_attached || !_root) {
+  if (!_attached || !_chromeRootView) {
     return;
   }
   [self dismissCommandBar];
@@ -1092,9 +1078,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [self hidePermissionPrompt];
   [self hidePathfinderSuggestion];
   [self removeLinkPeek:_linkPeek animated:NO];
-  [_findBar removeFromSuperview];
-  _findBar = nil;
-  [self cancelPeekHide];
+  _findBarVisible = NO;
+  _findBarTrailing = nil;
+  [_findBarView removeFromSuperview];
+  _findBarView = nil;
   [self stopPointerWatch];
   [self stopFullscreenTracking];
   [_pointerShield removeFromSuperview];
@@ -1125,16 +1112,16 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     [self setStandardWindowButtonsHidden:NO];
   }
   [_tabSwitcher cancel];
-  ((XNChromeHostView*)_root).onLayout = nil;
-  [_root removeFromSuperview];
-  _root = nil;
+  ((XNChromeHostView*)_chromeRootView).onLayout = nil;
+  [_chromeRootView removeFromSuperview];
+  _chromeRootView = nil;
   _onWebContentsInsetsChanged = nil;
 }
 
 // The backdrop hole shows the page; closed while the empty state shows (the
 // window backdrop is the empty panel's background).
 - (void)updateBackdropHole {
-  if (_emptyBlending && !_pageHoleClosed) {
+  if (_emptyStateBlending && !_pageHoleClosed) {
     // Between a page and an empty state: the backdrop covers the page by the
     // empty state's share, so the empty glass refracts the same mix.
     _backdropHole.holeRect = _web.frame;
@@ -1160,7 +1147,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   }
   // Chromium may show its titlebar buttons again (fullscreen, frame updates).
   // Page fullscreen keeps AppKit's own titlebar reveal (as Chromium does).
-  [self setStandardWindowButtonsHidden:_shell.chromeMode != XNChromeModeContentFullscreen];
+  [self setStandardWindowButtonsHidden:_shellState.chromeMode != XNChromeModeContentFullscreen];
   NSEdgeInsets insets = self.webContentsInsets;
   if (!NSEdgeInsetsEqual(insets, _reportedInsets)) {
     _reportedInsets = insets;
@@ -1176,8 +1163,8 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     CFRelease(_reloadObserver);
     _reloadObserver = nullptr;
   }
-  [self removeCustomizeMonitor];
   [self detach];
+  [self stopPointerWatch];
   [self stopFullscreenTracking];
   [NSNotificationCenter.defaultCenter removeObserver:self];
 }
@@ -1210,7 +1197,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     self.window.contentView = root;
     backdropParent = root;
   }
-  _root = root;
+  _chromeRootView = root;
   _tabSwitcher = [[XNTabSwitcher alloc] initWithHostView:root
                                            modelProvider:^id<XNBrowserModelProtocol> {
                                              return weakSelf.model;
@@ -1229,13 +1216,13 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   backdrop.draggable = YES;
   [backdropParent addSubview:backdrop];
   XNPinEdges(backdrop, backdropParent, NSEdgeInsetsZero);
-  _backdropBase = backdrop;
+  _backdropBaseView = backdrop;
 
   // The current space's background (colour / gradient / pattern), under the
   // tint; the tint is hidden while a space has one.
-  _spaceBackground = [[XNSpaceBackgroundView alloc] init];
-  [backdropParent addSubview:_spaceBackground];
-  XNPinEdges(_spaceBackground, backdropParent, NSEdgeInsetsZero);
+  _spaceBackgroundView = [[XNSpaceBackgroundView alloc] init];
+  [backdropParent addSubview:_spaceBackgroundView];
+  XNPinEdges(_spaceBackgroundView, backdropParent, NSEdgeInsetsZero);
 
   XNBoxView* tint = [[XNBoxView alloc] init];
   tint.fillColor = XNTheme.windowTint;
@@ -1268,15 +1255,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     [weakSelf deleteSpace:nil];
   };
   _sidebar.onSpaceSwipeProgress = ^(NSInteger from, NSInteger to, CGFloat progress) {
-    XNBrowserWindowController* me = weakSelf;
-    [me blendSpaceFrom:from to:to progress:progress];
-    [me.model spaceSlideFromIndex:from toIndex:to progress:progress];
+    [weakSelf blendSpaceFrom:from to:to progress:progress];
   };
-  _sidebar.onSpaceSlideCommitted = ^(NSInteger index) {
-    [weakSelf.model spaceSlideCommittedToIndex:index];
-  };
-  _sidebar.onSpaceSlideNearEnd = ^(NSInteger index) {
-    [weakSelf.model spaceSlideNearlyLandedAtIndex:index];
+  _sidebar.prepareSlidePreview = ^BOOL {
+    return [weakSelf prepareSlidePreview];
   };
   _sidebar.onToggleSidebar = ^{
     [weakSelf toggleSidebar:nil];
@@ -1335,14 +1317,8 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _emptyGlass = [[XNGlassView alloc] init];
   _emptyGlass.cornerRadius = radius;
   _emptyGlass.contentView = [[NSView alloc] init];
-  _emptyGlass.translatesAutoresizingMaskIntoConstraints = NO;
   [_emptyState addSubview:_emptyGlass];
-  XNActivate(@[
-    [_emptyGlass.leadingAnchor constraintEqualToAnchor:_emptyState.leadingAnchor],
-    [_emptyGlass.trailingAnchor constraintEqualToAnchor:_emptyState.trailingAnchor],
-    [_emptyGlass.topAnchor constraintEqualToAnchor:_emptyState.topAnchor constant:-radius],
-    [_emptyGlass.bottomAnchor constraintEqualToAnchor:_emptyState.bottomAnchor],
-  ]);
+  XNPinEdges(_emptyGlass, _emptyState, NSEdgeInsetsMake(-radius, 0, 0, 0));
 
   // Toolbar strip: attached to the top of the web contents, same width.
   _toolbar = [[XNToolbarBubbleView alloc] initWithModel:_model];
@@ -1355,7 +1331,6 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   // The sidebar floats above the web contents when peeking. Its shadow is a
   // sibling just below it, shown only while peeking.
   _sidebarShadow = [[XNSidebarShadowView alloc] init];
-  _sidebarShadow.translatesAutoresizingMaskIntoConstraints = NO;
   _sidebarShadow.cornerRadius = radius;
   _sidebarShadow.alphaValue = 0;
   [root addSubview:_sidebarShadow positioned:NSWindowAbove relativeTo:_toolbar];
@@ -1429,6 +1404,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _webTopToRoot = [_web.topAnchor constraintEqualToAnchor:root.topAnchor];
   _toolbarTop = [_toolbar.topAnchor constraintEqualToAnchor:root.topAnchor
                                                    constant:kInset];
+  XNPinEdges(_sidebarShadow, _sidebar, NSEdgeInsetsZero);
   XNActivate(@[
     _sidebarLeading,
     [_sidebar.topAnchor constraintEqualToAnchor:root.topAnchor constant:kInset],
@@ -1437,10 +1413,6 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     [_sidebar.widthAnchor constraintEqualToConstant:kXNSidebarWidth],
 
     _webLeading,
-    [_sidebarShadow.leadingAnchor constraintEqualToAnchor:_sidebar.leadingAnchor],
-    [_sidebarShadow.trailingAnchor constraintEqualToAnchor:_sidebar.trailingAnchor],
-    [_sidebarShadow.topAnchor constraintEqualToAnchor:_sidebar.topAnchor],
-    [_sidebarShadow.bottomAnchor constraintEqualToAnchor:_sidebar.bottomAnchor],
     [_hotZone.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
     [_hotZone.topAnchor constraintEqualToAnchor:root.topAnchor],
     [_hotZone.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
@@ -1475,16 +1447,8 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   return _blendOverlay;
 }
 
-- (XNSpaceBackgroundView*)spaceBackgroundView {
-  return _spaceBackground;
-}
-
 - (NSView*)backdropWashView {
   return _wash;
-}
-
-- (NSView*)backdropBaseView {
-  return _backdropBase;
 }
 
 // The loading bar takes the first colour of a Space (nil: default accent).
@@ -1529,7 +1493,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   }
   // A swipe / slide already blended the colours up to the new space (progress
   // 1): land on the real values without a second animation.
-  BOOL blended = _shell.swipeProgress > 0;
+  BOOL blended = _shellState.swipeProgress > 0;
   if (blended) {
     [self endSpaceBlend];
   }
@@ -1542,16 +1506,16 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     return;
   }
   [self updateLoadingBarColor];
-  [_spaceBackground setPoints:show ? space.backgroundPoints : @[]
+  [_spaceBackgroundView setPoints:show ? space.backgroundPoints : @[]
                     patternID:show ? space.patternID : @"none"
                patternOpacity:show ? space.patternOpacity : 0
                          seed:show ? space.backgroundSeed : 0
                      animated:NO];
-  _spaceBackground.glassLevel = show ? space.glassLevel : 0.75;
+  _spaceBackgroundView.glassLevel = show ? space.glassLevel : 0.75;
   _shownVisuals = to;
   if (!self.privateWindow) {
-    _tint.hidden = _spaceBackground.hasBackground;
-    _wash.hidden = _spaceBackground.hasBackground;
+    _tint.hidden = _spaceBackgroundView.hasBackground;
+    _wash.hidden = _spaceBackgroundView.hasBackground;
     // Arc: the background tints the whole chrome. The sidebar and the strip
     // stay Liquid Glass over it (blurring and refracting its colours and
     // pattern), lightly tinted with its average colour. No background: the
@@ -1559,8 +1523,8 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     // Blur slider: backdrop blur under the glass (page and background).
     CGFloat blur = show ? space.panelBlur : 0;
     for (XNGlassView* glass in [self chromeGlassViews]) {
-      [glass animateTintColor:_spaceBackground.glassTintColor
-                     strength:_spaceBackground.glassLevel
+      [glass animateTintColor:_spaceBackgroundView.glassTintColor
+                     strength:_spaceBackgroundView.glassLevel
                          blur:blur
                      duration:0];
       [self applyLayoutTintTo:glass animated:NO];
@@ -1588,16 +1552,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   return v;
 }
 
-- (XNSpaceVisuals*)visualsOfSpaceAtIndex:(NSInteger)index {
-  return [self visualsOfSpace:(index >= 0 && index < (NSInteger)_model.spaceList.spaces.count)
-                                  ? _model.spaceList.spaces[index]
-                                  : nil];
-}
-
 - (void)endSpaceBlend {
-  [_shell setSwipeTarget:-1 progress:0];
-  _spaceBackground.alphaValue = 1;
-  _spaceBackground.patternFade = 1;
+  [_shellState setSwipeTarget:-1 progress:0];
+  _spaceBackgroundView.alphaValue = 1;
+  _spaceBackgroundView.patternFade = 1;
   _blendOverlay.hidden = YES;
   _blendOverlay.alphaValue = 1;
   _wash.alphaValue = 1;
@@ -1670,7 +1628,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   const CGFloat layoutB = [XNSpaceBackgroundView layoutTintAlphaForGlassLevel:b.level];
   for (XNGlassView* glass in [self chromeGlassViews]) {
     [glass animateTintColor:tint strength:strength blur:blur duration:0];
-    glass.layoutTintReference = _spaceBackground;
+    glass.layoutTintReference = _spaceBackgroundView;
     [glass blendLayoutTintFromPoints:a.points
                                alpha:layoutA
                             toPoints:b.points
@@ -1684,7 +1642,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _tint.alphaValue = 1 - cover;
   _wash.hidden = _tint.hidden = (1 - cover) < 0.002;
   // Background.
-  if ([_spaceBackground blendFromPoints:a.points
+  if ([_spaceBackgroundView blendFromPoints:a.points
                               patternID:a.pattern
                                 opacity:a.opacity
                                    seed:a.seed
@@ -1694,27 +1652,27 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                                    seed:b.seed
                                progress:progress]) {
     _blendOverlay.hidden = YES;
-    _spaceBackground.alphaValue = 1;
-    _spaceBackground.patternFade = 1;
+    _spaceBackgroundView.alphaValue = 1;
+    _spaceBackgroundView.patternFade = 1;
     return;
   }
   // Different structure: the neighbour's background fades in over the
   // current one by progress (or the current one fades out over the wash).
   if (!_blendOverlay) {
     _blendOverlay = [[XNSpaceBackgroundView alloc] init];
-    [_spaceBackground.superview addSubview:_blendOverlay
+    [_spaceBackgroundView.superview addSubview:_blendOverlay
                                 positioned:NSWindowAbove
-                                relativeTo:_spaceBackground];
-    XNPinEdges(_blendOverlay, _spaceBackground.superview, NSEdgeInsetsZero);
+                                relativeTo:_spaceBackgroundView];
+    XNPinEdges(_blendOverlay, _spaceBackgroundView.superview, NSEdgeInsetsZero);
   }
   _blendOverlay.hidden = NO;
   [_blendOverlay setPoints:b.points patternID:b.pattern patternOpacity:b.opacity seed:b.seed animated:NO];
   _blendOverlay.glassLevel = b.level;
   _blendOverlay.alphaValue = toHas ? progress : 1;
-  _spaceBackground.alphaValue = toHas ? 1 : 1 - progress;
+  _spaceBackgroundView.alphaValue = toHas ? 1 : 1 - progress;
   // The overlay (almost opaque) covers the current background's pattern: fade
   // that pattern out with the blend too, so it ends at nothing, not at 6%.
-  _spaceBackground.patternFade = toHas ? 1 - progress : 1;
+  _spaceBackgroundView.patternFade = toHas ? 1 - progress : 1;
 }
 
 #pragma mark Space swipe blend
@@ -1723,9 +1681,17 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 // target and the contents). progress 0 puts the current space's exact values
 // back.
 - (void)blendSpaceFrom:(NSInteger)from to:(NSInteger)to progress:(CGFloat)progress {
-  if (self.privateWindow || from == to || from < 0 || to < 0 || progress <= 0 ||
-      from >= (NSInteger)_model.spaceList.spaces.count || to >= (NSInteger)_model.spaceList.spaces.count) {
-    if (_shell.swipeProgress > 0) {
+  id<XNSpaceList> list = _model.spaceList;
+  NSArray<XNSpace*>* spaces = list.spaces;
+  BOOL sliding = !self.privateWindow && from != to && progress > 0 &&
+                 (NSUInteger)from < spaces.count && (NSUInteger)to < spaces.count &&
+                 spaces[from].identifier == _model.store.space.identifier;
+  if ([list respondsToSelector:@selector(slideFromSpace:toSpace:progress:side:)]) {
+    [list slideFromSpace:_model.store.space.identifier toSpace:sliding ? spaces[to].identifier : 0
+               progress:sliding ? progress : 0 side:to > from ? 1 : -1];
+  }
+  if (!sliding) {
+    if (_shellState.swipeProgress > 0) {
       [self endSpaceBlend];
       // Back on the current space exactly (cancel / rubber-band / settle).
       [self restoreCurrentSpaceVisuals];
@@ -1738,10 +1704,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     // A transition still running lands first; the swipe goes on from there.
     [self stopSpaceDriverLandingOn:[self visualsOfSpace:_model.store.space]];
   }
-  [_shell setSwipeTarget:to progress:progress];
+  [_shellState setSwipeTarget:to progress:progress];
   [self blendContentsTo:to progress:progress];
-  [self blendSpaceColorsFrom:[self visualsOfSpaceAtIndex:from]
-                          to:[self visualsOfSpaceAtIndex:to]
+  [self blendSpaceColorsFrom:[self visualsOfSpace:spaces[from]]
+                          to:[self visualsOfSpace:spaces[to]]
                     progress:progress];
 }
 
@@ -1756,7 +1722,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [self updateCaretColors];
   // The blend wrote the layer colours in place; progress 0 puts them back
   // exactly (the setPoints below skips an unchanged key).
-  [_spaceBackground blendFromPoints:v.points
+  [_spaceBackgroundView blendFromPoints:v.points
                           patternID:v.pattern
                             opacity:v.opacity
                                seed:v.seed
@@ -1765,17 +1731,17 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                             opacity:v.opacity
                                seed:v.seed
                            progress:0];
-  [_spaceBackground setPoints:v.points
+  [_spaceBackgroundView setPoints:v.points
                     patternID:v.pattern
                patternOpacity:v.opacity
                          seed:v.seed
                      animated:NO];
-  _spaceBackground.glassLevel = v.level;
-  _tint.hidden = _spaceBackground.hasBackground;
-  _wash.hidden = _spaceBackground.hasBackground;
+  _spaceBackgroundView.glassLevel = v.level;
+  _tint.hidden = _spaceBackgroundView.hasBackground;
+  _wash.hidden = _spaceBackgroundView.hasBackground;
   for (XNGlassView* glass in [self chromeGlassViews]) {
-    [glass animateTintColor:_spaceBackground.glassTintColor
-                   strength:_spaceBackground.glassLevel
+    [glass animateTintColor:_spaceBackgroundView.glassTintColor
+                   strength:_spaceBackgroundView.glassLevel
                        blur:v.blur
                    duration:0];
     [self applyLayoutTintTo:glass animated:NO];
@@ -1785,11 +1751,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 // The glass also carries the Space's colours laid out like its background
 // (not one averaged colour), aligned with the real background behind it.
 - (void)applyLayoutTintTo:(XNGlassView*)glass animated:(BOOL)animated {
-  glass.layoutTintReference = _spaceBackground;
-  NSArray<NSColor*>* points = _spaceBackground.points;
+  glass.layoutTintReference = _spaceBackgroundView;
+  NSArray<NSColor*>* points = _spaceBackgroundView.points;
   const CGFloat alpha =
-      [XNSpaceBackgroundView layoutTintAlphaForGlassLevel:_spaceBackground.glassLevel];
-  [glass setLayoutTintPoints:_spaceBackground.hasBackground ? points : @[]
+      [XNSpaceBackgroundView layoutTintAlphaForGlassLevel:_spaceBackgroundView.glassLevel];
+  [glass setLayoutTintPoints:_spaceBackgroundView.hasBackground ? points : @[]
                        alpha:alpha
                     animated:animated];
 }
@@ -1801,7 +1767,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 // Incognito / guest: always dark, a deep violet backdrop tint and violet
 // glass, so a private window is recognisable at a glance (Arc / Safari).
 - (void)applyPrivateStyle {
-  _root.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  _chromeRootView.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
   _tint.fillColor = XNTheme.privateWindowTint;
   _wash.hidden = YES;
   _sidebar.glassView.tintColor = XNTheme.privateGlassTint;
@@ -1821,15 +1787,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 }
 
 - (CGFloat)contentsCornerRadius {
-  return _shell.chromeMode == XNChromeModeNormal ? self.chromeCornerRadius : 0;
+  return _shellState.chromeMode == XNChromeModeNormal ? self.chromeCornerRadius : 0;
 }
 
 - (NSView*)sidebarShadowView {
   return _sidebarShadow;
-}
-
-- (NSArray<NSButton*>*)titlebarButtons {
-  return _titlebarButtons;
 }
 
 // Only the titlebar's own buttons; never the sidebar's traffic lights.
@@ -1878,14 +1840,6 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
                        kCFRunLoopCommonModes);
 }
 
-- (BOOL)reloadPending {
-  return _reloadPending;
-}
-
-- (NSUInteger)reloadFlushCount {
-  return _reloadFlushCount;
-}
-
 - (void)flushPendingReload {
   if (!_reloadPending) {
     return;
@@ -1915,7 +1869,20 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   }
 }
 
+- (void)validatePathfinderSuggestion:(NSNotification*)note {
+  if (!_pathfinderPopup || note.object != _model) {
+    return;
+  }
+  XNTab* tab = _model.store.activeTab;
+  // The suggestion can arrive before the model exposes its committed URL.
+  if (tab != _pfTab || (tab.url != _pfTabURL && ![tab.url isEqualToString:_pfTabURL] &&
+                        ![tab.url isEqualToString:_pathfinderPopup.suggestion.url])) {
+    [_pathfinderPopup dismiss];
+  }
+}
+
 - (void)modelDidChange:(NSNotification*)note {
+  [self validatePathfinderSuggestion:note];
   [self applySpaceBackground];
   _fullReloadPending = YES;
   [self scheduleReload];
@@ -1923,6 +1890,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 
 // Content-only change of some tabs: merged (unioned) into the pending reload.
 - (void)modelTabsDidChange:(NSNotification*)note {
+  [self validatePathfinderSuggestion:note];
   NSArray<XNTab*>* tabs = note.userInfo[@"tabs"];
   if (!tabs.count) {
     return;
@@ -1971,13 +1939,16 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 }
 
 - (void)reload {
+  [_sidebar reload];
+  [_toolbar reload];
+  [self finishReload];
+}
+
+- (void)finishReload {
   // A full reload covers whatever was merged so far.
   _fullReloadPending = NO;
   [_pendingTabs removeAllObjects];
-  [self scheduleSlidePrebuild];
   [self scheduleSpareCommandBar];
-  [_sidebar reload];
-  [_toolbar reload];
   [self updateLoadingBar];
   [self updateEmptyState];
   XNTab* tab = _model.store.activeTab;
@@ -2013,7 +1984,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   }
   _emptyShown = empty;
   const NSUInteger generation = ++_emptyFadeGeneration;
-  if (_emptyBlending) {
+  if (_emptyStateBlending) {
     // A Space slide drives it: the rebind at its landing (or a change on
     // either side mid-slide) re-applies the blend, no fade of its own.
     [self applyEmptyBlend];
@@ -2077,7 +2048,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   }
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  if (_toolbarBlend.model != target) {
+  if (_toolbarBlendContents.model != target) {
     [self retireToolbarBlend];
     XNToolbarBubbleView* ghost = [self takeToolbarBlendSpareForModel:target];
     if (ghost) {
@@ -2089,9 +2060,9 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
       [_toolbar addContentsOverlay:ghost];
       [_toolbar layoutSubtreeIfNeeded];
     }
-    _toolbarBlend = ghost;
+    _toolbarBlendContents = ghost;
   }
-  _toolbarBlend.alphaValue = progress;
+  _toolbarBlendContents.alphaValue = progress;
   _toolbar.contentsAlpha = 1 - progress;
   [CATransaction commit];
   [self blendEmptyStateTo:target progress:progress];
@@ -2103,12 +2074,12 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 - (void)blendEmptyStateTo:(id<XNBrowserModelProtocol>)target progress:(CGFloat)progress {
   const BOOL toEmpty = target.store.activeTab == nil;
   if (toEmpty == _emptyShown) {
-    if (_emptyBlending) {
+    if (_emptyStateBlending) {
       [self endEmptyBlend];
     }
     return;
   }
-  _emptyBlending = YES;
+  _emptyStateBlending = YES;
   _emptyBlendWeight = _emptyShown ? 1 - progress : progress;
   if (!_attached && _emptyShown) {
     // Standalone: the incoming Space's page under the fading empty state.
@@ -2131,10 +2102,10 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 
 // The empty state as the bound Space has it, no fade.
 - (void)endEmptyBlend {
-  if (!_emptyBlending) {
+  if (!_emptyStateBlending) {
     return;
   }
-  _emptyBlending = NO;
+  _emptyStateBlending = NO;
   _emptyBlendWeight = 0;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
@@ -2161,11 +2132,11 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 // Space (dropped by -pruneToolbarBlendSpares unless that Space is a
 // neighbour of the shown one).
 - (void)retireToolbarBlend {
-  XNToolbarBubbleView* ghost = _toolbarBlend;
+  XNToolbarBubbleView* ghost = _toolbarBlendContents;
   if (!ghost) {
     return;
   }
-  _toolbarBlend = nil;
+  _toolbarBlendContents = nil;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   ghost.alphaValue = 0;
@@ -2175,7 +2146,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
     _toolbarBlendSpares = [NSMutableArray array];
   }
   [_toolbarBlendSpares addObject:ghost];
-  [self scheduleSlidePrebuild];
+  [_sidebar scheduleSlidePrebuild];
 }
 
 - (nullable XNToolbarBubbleView*)takeToolbarBlendSpareForModel:(id<XNBrowserModelProtocol>)model {
@@ -2188,38 +2159,26 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   return nil;
 }
 
-// The models a slide from the shown Space can reach (its neighbours).
-- (NSArray<id<XNBrowserModelProtocol>>*)neighbourSpaceModels {
-  return [self slideSpaceModelsWithCurrent:NO];
-}
-
-// |current|: the shown Space's model too (its stand-in serves the slide back).
-- (NSArray<id<XNBrowserModelProtocol>>*)slideSpaceModelsWithCurrent:(BOOL)current {
-  NSMutableArray* out = [NSMutableArray array];
-  if (self.privateWindow) {
-    return out;
+// The current Space and both neighbours may keep a stand-in.
+- (NSArray<id<XNBrowserModelProtocol>>*)slideModels {
+  if (self.privateWindow) return @[];
+  NSMutableArray* models = [NSMutableArray arrayWithObject:_model];
+  NSInteger cur = _model.spaceList.currentSpaceIndex;
+  NSInteger count = _model.spaceList.spaces.count;
+  for (NSInteger i : {cur - 1, cur + 1}) {
+    if (i < 0 || i >= count) continue;
+    id model = [_model modelForSpaceAtIndex:i];
+    if (model) [models addObject:model];
   }
-  const NSInteger cur = _model.spaceList.currentSpaceIndex;
-  const NSInteger count = (NSInteger)_model.spaceList.spaces.count;
-  for (NSInteger i : {cur - 1, cur, cur + 1}) {
-    if (i < 0 || i >= count || (i == cur && !current)) {
-      continue;
-    }
-    id<XNBrowserModelProtocol> m = [_model modelForSpaceAtIndex:i];
-    if (m && (m != _model || current)) {
-      [out addObject:m];
-    }
-  }
-  return out;
+  return models;
 }
 
 // Spares of Spaces that are neither shown nor neighbours (or gone) go, and
 // with them the reference to their model.
-- (void)pruneToolbarBlendSpares {
+- (void)pruneToolbarBlendSpares:(NSArray*)wanted {
   if (!_toolbarBlendSpares.count) {
     return;
   }
-  NSArray* wanted = [self slideSpaceModelsWithCurrent:YES];
   NSMutableSet* seen = [NSMutableSet set];
   for (XNToolbarBubbleView* ghost in [_toolbarBlendSpares copy]) {
     id m = ghost.model;
@@ -2232,35 +2191,13 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   }
 }
 
-- (void)scheduleSlidePrebuild {
-  if (_slidePrebuildTimer || !_toolbar) {
-    return;
-  }
-  __weak XNBrowserWindowController* weakSelf = self;
-  _slidePrebuildTimer = [NSTimer scheduledTimerWithTimeInterval:0.15
-                                                        repeats:NO
-                                                          block:^(NSTimer*) {
-                                                            XNBrowserWindowController* me = weakSelf;
-                                                            if (me) {
-                                                              me->_slidePrebuildTimer = nil;
-                                                              [me prebuildSlideStandIns];
-                                                            }
-                                                          }];
-  _slidePrebuildTimer.tolerance = 0.05;
-}
-
-// Idle time: a hidden stand-in strip for each neighbour Space, laid out, one
-// per turn.
-- (void)prebuildSlideStandIns {
-  [self pruneToolbarBlendSpares];
-  if (!self.window.visible || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-    return;
-  }
-  if (_toolbarBlend || _shell.swipeProgress > 0) {
-    [self scheduleSlidePrebuild];  // Mid-slide: after it.
-    return;
-  }
-  for (id<XNBrowserModelProtocol> m in [self neighbourSpaceModels]) {
+- (BOOL)prepareSlidePreview {
+  NSArray* models = [self slideModels];
+  [self pruneToolbarBlendSpares:models];
+  if (!_toolbar || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return NO;
+  if (_toolbarBlendContents || _shellState.swipeProgress > 0) return YES;
+  for (id<XNBrowserModelProtocol> m in models) {
+    if (m == _model) continue;
     BOOL have = NO;
     for (XNToolbarBubbleView* ghost in _toolbarBlendSpares) {
       have |= ghost.model == m;
@@ -2280,17 +2217,9 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
       _toolbarBlendSpares = [NSMutableArray array];
     }
     [_toolbarBlendSpares addObject:ghost];
-    [self scheduleSlidePrebuild];  // The next one on a later turn.
-    return;
+    return YES;
   }
-}
-
-- (XNToolbarBubbleView*)toolbarBlendContents {
-  return _toolbarBlend;
-}
-
-- (BOOL)emptyStateBlending {
-  return _emptyBlending;
+  return NO;
 }
 
 - (CGFloat)backdropHoleFill {
@@ -2313,10 +2242,6 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 
 #pragma mark Commands
 
-- (XNCommandBar*)commandBar {
-  return _commandBar;
-}
-
 // Opens the floating command bar. |text| prefills (and selects) the field.
 - (void)showCommandBarWithMode:(XNCommandBarMode)mode text:(NSString*)text {
   [self dismissBubble];
@@ -2329,7 +2254,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
     [_commandBar.field applyCaretColor];
     return;
   }
-  NSView* root = _root;
+  NSView* root = _chromeRootView;
   // Normally the spare built ahead (in the chrome, laid out, hidden): only
   // its session starts here. Else one is built now.
   XNCommandBar* bar = [self takeSpareCommandBar];
@@ -2358,7 +2283,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   [bar layoutSubtreeIfNeeded];
   // Centred on the browsing area (toolbar strip + page).
   bar.contentRect = [root
-      convertRect:_shell.chromeMode == XNChromeModeNormal
+      convertRect:_shellState.chromeMode == XNChromeModeNormal
                       ? NSUnionRect(_toolbar.frame, _web.frame)
                       : _web.frame
            toView:bar];
@@ -2370,15 +2295,15 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 - (void)addCommandBarView:(XNCommandBar*)bar {
   bar.translatesAutoresizingMaskIntoConstraints = YES;
   bar.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  bar.frame = _root.bounds;
-  [_root addSubview:bar positioned:NSWindowAbove relativeTo:nil];
+  bar.frame = _chromeRootView.bounds;
+  [_chromeRootView addSubview:bar positioned:NSWindowAbove relativeTo:nil];
   [bar layoutSubtreeIfNeeded];
 }
 
 - (nullable XNCommandBar*)takeSpareCommandBar {
   XNCommandBar* bar = _spareCommandBar;
   _spareCommandBar = nil;
-  if (bar && bar.superview != _root) {
+  if (bar && bar.superview != _chromeRootView) {
     [bar removeFromSuperview];  // No longer in the chrome.
     bar = nil;
   }
@@ -2394,7 +2319,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 // After the window settles (shown, a bar dismissed, a Space switch): a bar
 // for the next Cmd+T / Cmd+L, built and laid out off the key press.
 - (void)scheduleSpareCommandBar {
-  if (_spareCommandBarTimer || _spareCommandBar.superview == _root || !_root) {
+  if (_spareCommandBarTimer || _spareCommandBar.superview == _chromeRootView || !_chromeRootView) {
     return;
   }
   __weak XNBrowserWindowController* weakSelf = self;
@@ -2414,11 +2339,11 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   if (!self.window.visible || !_model) {
     return;  // The next reload once shown schedules it again.
   }
-  if (_commandBar || _toolbarBlend || _shell.swipeProgress > 0) {
+  if (_commandBar || _toolbarBlendContents || _shellState.swipeProgress > 0) {
     [self scheduleSpareCommandBar];  // Busy: later.
     return;
   }
-  if (_spareCommandBar.superview == _root) {
+  if (_spareCommandBar.superview == _chromeRootView) {
     return;
   }
   [self dropSpareCommandBar];
@@ -2487,10 +2412,10 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 // Keyboard navigation of the sidebar: shows it when hidden, then puts the
 // focus ring on the active tab.
 - (void)focusSidebar:(id)sender {
-  if (_shell.chromeMode == XNChromeModeContentFullscreen) {
+  if (_shellState.chromeMode == XNChromeModeContentFullscreen) {
     return;
   }
-  if (!self.sidebarVisible && !_shell.peeking) {
+  if (!self.sidebarVisible && !_shellState.peeking) {
     [self toggleSidebar:nil];
   }
   [_sidebar focusKeyboard];
@@ -2558,10 +2483,6 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 
 - (void)selectPreviousRecentTab:(id)sender {
   [_tabSwitcher stepBy:-1 event:XNShortcutCurrentKeyEvent()];
-}
-
-- (XNTabSwitcher*)tabSwitcher {
-  return _tabSwitcher;
 }
 
 - (void)windowDidResignKey:(NSNotification*)notification {
@@ -2673,31 +2594,10 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
     NSTextView* editor = (NSTextView*)panel.nameField.currentEditor;
     editor.selectedRange = NSMakeRange(editor.string.length, 0);
   }
-  // A click anywhere outside the popover (and its emoji picker) dismisses it
-  // like Done. The monitor, not NSPopoverBehaviorTransient, so the emoji
-  // sub-popover, colour panel and sliders never close it.
-  [self removeCustomizeMonitor];
-  __weak XNBrowserWindowController* monitorSelf = self;
-  _customizeMonitor = [NSEvent
-      addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown |
-                                           NSEventMaskRightMouseDown |
-                                           NSEventMaskOtherMouseDown
-                                   handler:^NSEvent*(NSEvent* event) {
-                                     [monitorSelf
-                                         handleCustomizeOutsideMouseDown:event];
-                                     return event;
-                                   }];
-}
-
-- (void)removeCustomizeMonitor {
-  if (_customizeMonitor) {
-    [NSEvent removeMonitor:_customizeMonitor];
-    _customizeMonitor = nil;
-  }
 }
 
 - (BOOL)customizeOutsideDismissArmed {
-  return _customizeMonitor != nil;
+  return _customizePanel && _customizePopover.shown;
 }
 
 // Dismisses the Customize popover (the edits stay, nothing reverts) for
@@ -2705,8 +2605,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 // emoji picker or the colour panel are other windows and never dismiss. A
 // press on the Customize button is left to its toggle action.
 - (void)handleCustomizeOutsideMouseDown:(NSEvent*)event {
-  if (!_customizePopover.shown || !_customizePanel || !event.window ||
-      event.window != self.window) {
+  if (!self.customizeOutsideDismissArmed || event.window != self.window) {
     return;
   }
   NSView* hit = [self.window.contentView
@@ -2723,7 +2622,6 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 // Closes the popover and commits what it edited: the name and emoji (the
 // background and look were applied live). Every way out comes through here.
 - (void)closeCustomizePanel {
-  [self removeCustomizeMonitor];
   NSPopover* popover = _customizePopover;
   XNCustomizeSpacePanel* panel = _customizePanel;
   XNSpace* space = _customizeSpace;
@@ -2737,13 +2635,9 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   }
   [popover close];
   // The popover held a peek open; close it now if the pointer is outside.
-  if (_shell.peeking) {
+  if (_shellState.peeking) {
     [self updatePeekFromPointer];
   }
-}
-
-- (XNCustomizeSpacePanel*)customizePanel {
-  return _customizePanel;
 }
 
 NSString* const XNDeleteSpaceWarning =
@@ -2793,7 +2687,7 @@ NSString* const XNDeleteSpaceWarning =
   id<XNBrowserModelProtocol> model = _model;
   [_sidebar animateToSpaceAtIndex:i > 0 ? i - 1 : i + 1
                        completion:^{
-                         [model deleteSpace:space];
+                         if ([model canDeleteSpace:space]) [model deleteSpace:space];
                          [weakSelf.sidebar reload];
                        }];
 }
@@ -2804,10 +2698,6 @@ NSString* const XNDeleteSpaceWarning =
 
 - (NSAlert*)spaceCreationAlert {
   return _spaceCreationAlert;
-}
-
-- (XNNewSpaceForm*)spaceCreationForm {
-  return _spaceCreationForm;
 }
 
 - (void)renameSpace:(id)sender {
@@ -2912,10 +2802,10 @@ static NSRect ScreenRectOf(NSView* view) {
   [self setStandardWindowButtonsHidden:YES];
   // Fullscreen: AppKit hides the sidebar's system buttons, so Xenon's own set
   // shows (exactly one set) whenever the sidebar is visible.
-  [_sidebar setFullscreenTrafficLights:_shell.chromeMode == XNChromeModeBrowserFullscreen];
+  [_sidebar setFullscreenTrafficLights:_shellState.chromeMode == XNChromeModeBrowserFullscreen];
   _floatToggle.hidden = YES;
-  _hotZone.hidden = self.sidebarVisible || _shell.peeking ||
-                   _shell.chromeMode == XNChromeModeContentFullscreen;
+  _hotZone.hidden = self.sidebarVisible || _shellState.peeking ||
+                   _shellState.chromeMode == XNChromeModeContentFullscreen;
   [self updateClickThrough];
 }
 
@@ -2923,15 +2813,15 @@ static NSRect ScreenRectOf(NSView* view) {
 // peeking) and a concealed strip pass hits through to the page below.
 - (void)updateClickThrough {
   // A hiding sidebar keeps owning the pointer until its fade has finished.
-  _sidebar.clickThrough = !self.sidebarVisible && !_shell.peeking && !_sidebarSliding;
+  _sidebar.clickThrough = !self.sidebarVisible && !_shellState.peeking && !_sidebarSliding;
   [self raisePointerShield];
   _toolbar.clickThrough =
-      _shell.chromeMode != XNChromeModeNormal && !_shell.toolbarRevealed;
+      _shellState.chromeMode != XNChromeModeNormal && !_shellState.toolbarRevealed;
 }
 
 // Lines the floating toggle up with the standard traffic lights.
 - (void)positionFloatingToggle {
-  NSView* root = _root;
+  NSView* root = _chromeRootView;
   NSButton* zoom = _titlebarButtons.lastObject;
   if (zoom.superview && ![self isFullScreen]) {
     NSRect r = [root convertRect:zoom.bounds fromView:zoom];
@@ -2965,7 +2855,7 @@ static NSRect ScreenRectOf(NSView* view) {
         // The sidebar (glass and content) fades against the window
         // background while it slides: hidden = fully transparent.
         self->_sidebar.animator.alphaValue = leading >= 0 ? 1 : 0;
-        [self->_root layoutSubtreeIfNeeded];
+        [self->_chromeRootView layoutSubtreeIfNeeded];
       }
       completionHandler:nil];
   // Release click-through only after the fade has really finished (not from
@@ -2987,18 +2877,17 @@ static NSRect ScreenRectOf(NSView* view) {
 }
 
 - (void)toggleSidebar:(id)sender {
-  [self cancelPeekHide];
-  switch (_shell.chromeMode) {
+  switch (_shellState.chromeMode) {
     case XNChromeModeContentFullscreen:
       return;  // Only the page.
     case XNChromeModeBrowserFullscreen:
       // Fullscreen never docks (the page stays edge to edge): the toggle
       // slides the sidebar in / out as a peek.
-      _shell.peeking = !_shell.peeking;
+      _shellState.peeking = !_shellState.peeking;
       return;
     case XNChromeModeNormal:
       // A peeking sidebar is pinned open where it is; a docked one hides.
-      [_shell setSidebarVisible:!_shell.sidebarVisible || _shell.peeking peeking:NO];
+      [_shellState setSidebarVisible:!_shellState.sidebarVisible || _shellState.peeking peeking:NO];
       return;
   }
 }
@@ -3011,7 +2900,7 @@ static NSRect ScreenRectOf(NSView* view) {
   [NSNotificationCenter.defaultCenter addObserver:self
                                          selector:@selector(shellStateDidChange:)
                                              name:XNShellStateDidChangeNotification
-                                           object:_shell];
+                                           object:_shellState];
   [self updateLoadingBar];
   [self layoutSidebarAnimated:NO];
 }
@@ -3021,23 +2910,19 @@ static NSRect ScreenRectOf(NSView* view) {
 }
 
 - (void)shellStateDidChange:(NSNotification*)note {
-  if (!_shell.peekEnabled && _shell.peeking && _shell.chromeMode == XNChromeModeNormal) {
-    _shell.peeking = NO;  // Posts again: that pass lays out.
+  if (!_shellState.peekEnabled && _shellState.peeking && _shellState.chromeMode == XNChromeModeNormal) {
+    _shellState.peeking = NO;  // Posts again: that pass lays out.
     return;
   }
   [self layoutSidebarAnimated:self.window.visible];
 }
 
-- (XNShellState*)shellState {
-  return _shell;
-}
-
 - (BOOL)isSidebarVisible {
-  return _shell.chromeMode == XNChromeModeNormal && _shell.sidebarVisible;
+  return _shellState.chromeMode == XNChromeModeNormal && _shellState.sidebarVisible;
 }
 
 - (BOOL)isSidebarPeeking {
-  return _shell.peeking && !self.sidebarVisible;
+  return _shellState.peeking && !self.sidebarVisible;
 }
 
 // Puts the sidebar and the page where the shell state says. A hidden Space's
@@ -3047,7 +2932,7 @@ static NSRect ScreenRectOf(NSView* view) {
   const BOOL peeking = self.sidebarPeeking;
   const CGFloat leading = docked || peeking ? kInset : -kXNSidebarWidth;
   const CGFloat web = docked ? kInset * 2 + kXNSidebarWidth
-                             : (_shell.chromeMode == XNChromeModeNormal ? kInset : 0);
+                             : (_shellState.chromeMode == XNChromeModeNormal ? kInset : 0);
   [self updatePointerWatch];
   [self updateChromeForSidebarState];
   if (animated) {
@@ -3070,14 +2955,16 @@ static NSRect ScreenRectOf(NSView* view) {
 
 #pragma mark Pointer watch
 
-// While peeking or revealed, tracking-area exits are not reliable (fullscreen,
-// pointer leaving fast, other spaces): a local mouse-moved / dragged monitor
-// and a 10Hz timer both re-read the pointer and hide when it left the region.
-- (void)startPointerWatch {
-  NSWindow* window = self.window;
-  if (!_watchMonitor) {
-    window.acceptsMouseMovedEvents = YES;
-    __weak XNBrowserWindowController* weakSelf = self;
+// Fullscreen also needs the timer when hidden: the menu bar consumes moves.
+- (void)updatePointerWatch {
+  BOOL visible = _shellState.peeking || _shellState.toolbarRevealed;
+  if (!visible && _shellState.chromeMode != XNChromeModeBrowserFullscreen) {
+    [self stopPointerWatch];
+    return;
+  }
+  __weak XNBrowserWindowController* weakSelf = self;
+  if (visible && !_watchMonitor) {
+    self.window.acceptsMouseMovedEvents = YES;
     _watchMonitor = [NSEvent
         addLocalMonitorForEventsMatchingMask:NSEventMaskMouseMoved |
                                              NSEventMaskLeftMouseDragged |
@@ -3086,14 +2973,14 @@ static NSRect ScreenRectOf(NSView* view) {
                                        [weakSelf tickPointerWatch];
                                        return event;
                                      }];
+  } else if (!visible && _watchMonitor) {
+    [NSEvent removeMonitor:_watchMonitor];
+    _watchMonitor = nil;
   }
   if (!_watchTimer) {
-    __weak XNBrowserWindowController* weakSelf = self;
-    _watchTimer = [NSTimer scheduledTimerWithTimeInterval:0.1
-                                                  repeats:YES
-                                                    block:^(NSTimer* timer) {
-                                                      [weakSelf tickPointerWatch];
-                                                    }];
+    _watchTimer = [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer*) {
+      [weakSelf tickPointerWatch];
+    }];
   }
 }
 
@@ -3106,26 +2993,24 @@ static NSRect ScreenRectOf(NSView* view) {
   }
 }
 
-- (void)updatePointerWatch {
-  if (_shell.peeking || _shell.toolbarRevealed) {
-    [self startPointerWatch];
-  } else {
-    [self stopPointerWatch];
-  }
-}
-
 - (BOOL)isPointerWatchActive {
-  return _watchTimer != nil;
+  return _watchMonitor != nil;
 }
 
 - (void)tickPointerWatch {
-  if (_shell.peeking) {
-    [self updatePeekFromPointer];
+  BOOL reveal = _shellState.toolbarRevealed ||
+      (_shellState.chromeMode == XNChromeModeBrowserFullscreen &&
+       std::isnan(XNBoxView.testPointerLocationInWindow.x) && self.window.isVisible);
+  if (!_shellState.peeking && !reveal) {
+    return;
   }
-  if (_shell.toolbarRevealed) {
-    [self updateToolbarRevealFromPointer];
+  NSPoint point = [self revealPointer];
+  if (_shellState.peeking) {
+    [self updatePeekAt:point];
   }
-  [self updatePointerWatch];
+  if (reveal) {
+    [self updateToolbarRevealAt:point];
+  }
 }
 
 - (void)setTreatAsWindowFullscreenForTesting:(BOOL)fullscreen {
@@ -3133,67 +3018,42 @@ static NSRect ScreenRectOf(NSView* view) {
   [self updateFullscreenState];
 }
 
-- (void)cancelPeekHide {
-  if (_hidePending) {
-    [NSObject cancelPreviousPerformRequestsWithTarget:self
-                                             selector:@selector(endPeek)
-                                               object:nil];
-    _hidePending = NO;
-  }
+- (void)updatePeekFromPointer {
+  [self updatePeekAt:[self revealPointer]];
 }
 
-- (void)updatePeekFromPointer {
-  if (self.sidebarVisible || _shell.chromeMode == XNChromeModeContentFullscreen) {
+- (void)updatePeekAt:(NSPoint)p {
+  if (self.sidebarVisible || _shellState.chromeMode == XNChromeModeContentFullscreen) {
     return;
   }
-  NSPoint p = [self revealPointer];
-  NSView* root = _root;
+  NSView* root = _chromeRootView;
   NSRect rootRect = [root convertRect:root.bounds toView:nil];
   const CGFloat left = NSMinX(rootRect) - kPeekKeepOpenMargin;
   const BOOL inBand = p.y >= NSMinY(rootRect) && p.y <= NSMaxY(rootRect);
-  if (!_shell.peeking) {
+  if (!_shellState.peeking) {
     // The "Peek at the sidebar on hover" setting (fullscreen always peeks).
     if (inBand && p.x >= left && p.x <= NSMinX(rootRect) + kHotZoneWidth &&
-        (_shell.peekEnabled || _shell.chromeMode != XNChromeModeNormal)) {
-      [self beginPeek];
+        (_shellState.peekEnabled || _shellState.chromeMode != XNChromeModeNormal)) {
+      _shellState.peeking = YES;
     }
     return;
   }
-  if (_sidebar.tabDragActive) {
-    [self cancelPeekHide];  // Never slide away under a drag.
-    return;
-  }
-  // The Customize Space popover holds the peek open wherever the pointer is.
-  if (_customizePopover.shown) {
-    [self cancelPeekHide];
+  // A tab drag or an open Customize popover holds the sidebar in place.
+  // Synthetic pointers belong to the test window, independent of real input.
+  if (_sidebar.tabDragActive || _customizePopover.shown ||
+      (std::isnan(XNBoxView.testPointerLocationInWindow.x) && NSEvent.pressedMouseButtons)) {
     return;
   }
   // Peeking: the sidebar plus the keep-open margin on both sides.
   NSRect sidebarRect = [root convertRect:_sidebar.frame toView:nil];
   const CGFloat right = NSMaxX(sidebarRect) + kPeekKeepOpenMargin;
-  if ((inBand && p.x >= left && p.x <= right) ||
-      NSEvent.pressedMouseButtons != 0) {
-    [self cancelPeekHide];  // In the zone, or mid-drag: stay.
-    return;
+  if (!(inBand && p.x >= left && p.x <= right)) {
+    _shellState.peeking = NO;
   }
-  [self endPeek];
 }
 
 - (void)mouseExited:(NSEvent*)event {
   [self updatePeekFromPointer];
-}
-
-- (void)beginPeek {
-  if (_shell.peeking || self.sidebarVisible) {
-    return;
-  }
-  [self cancelPeekHide];
-  _shell.peeking = YES;
-}
-
-- (void)endPeek {
-  _hidePending = NO;
-  _shell.peeking = NO;
 }
 
 // The only peek-specific visual: a soft shadow while the sidebar overlaps
@@ -3218,18 +3078,14 @@ static NSRect ScreenRectOf(NSView* view) {
   _overlay.onDismiss = ^{
     [weakSelf dismissBubble];
   };
-  NSView* root = _root;
+  NSView* root = _chromeRootView;
   [root addSubview:_overlay];
   XNPinEdges(_overlay, root, NSEdgeInsetsZero);
   [root layoutSubtreeIfNeeded];
   NSView* anchor = _toolbar.omnibox.pinButton;
   [_overlay anchorBelowRect:[_overlay convertRect:anchor.bounds fromView:anchor]];
 
-  _overlay.alphaValue = 0;
-  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-    context.duration = 0.15;
-    self->_overlay.animator.alphaValue = 1;
-  }];
+  FadeIn(_overlay);
   [self.window makeFirstResponder:bubble.initialFirstResponder];
 }
 
@@ -3249,47 +3105,36 @@ static NSRect ScreenRectOf(NSView* view) {
 
 #pragma mark Find bar
 
-- (XNFindBarView*)findBarView {
-  return _findBar;
-}
-
-- (BOOL)isFindBarVisible {
-  return _findBar && !_findBar.hidden;
-}
-
 - (XNFindBarView*)showFindBarAnimated:(BOOL)animated {
-  if (!_findBar) {
-    _findBar = [[XNFindBarView alloc] init];
-    _findBar.hidden = YES;
+  if (!_findBarView) {
+    _findBarView = [[XNFindBarView alloc] init];
     // Above the sidebar (a peeking sidebar never covers it) but below the
     // command bar and bubbles, which are added later.
-    [_root addSubview:_findBar positioned:NSWindowAbove relativeTo:_sidebar];
-    _findBarTrailing = [_findBar.trailingAnchor
+    [_chromeRootView addSubview:_findBarView positioned:NSWindowAbove relativeTo:_sidebar];
+    _findBarTrailing = [_findBarView.trailingAnchor
         constraintEqualToAnchor:_web.trailingAnchor
                        constant:-kFindBarMargin];
     XNActivate(@[
-      [_findBar.topAnchor constraintEqualToAnchor:_web.topAnchor constant:10],
+      [_findBarView.topAnchor constraintEqualToAnchor:_web.topAnchor constant:10],
       _findBarTrailing,
     ]);
   }
-  if (_findBar.hidden) {
-    _findBar.hidden = NO;
+  if (!_findBarVisible) {
+    ++_findTransition;
+    _findBarVisible = YES;
+    _findBarView.hidden = NO;
     if (animated) {
-      _findBar.alphaValue = 0;
-      [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-        context.duration = 0.15;
-        self->_findBar.animator.alphaValue = 1;
-      }];
+      FadeIn(_findBarView);
     } else {
-      _findBar.alphaValue = 1;
+      _findBarView.alphaValue = 1;
     }
-    [_root layoutSubtreeIfNeeded];
+    [_chromeRootView layoutSubtreeIfNeeded];
   }
-  return _findBar;
+  return _findBarView;
 }
 
 - (void)setFindBarAvoidRect:(NSRect)rect {
-  if (!_findBar || !_findBarTrailing) {
+  if (!_findBarView || !_findBarTrailing) {
     return;
   }
   CGFloat trailing = -kFindBarMargin;
@@ -3311,13 +3156,11 @@ static NSRect ScreenRectOf(NSView* view) {
 }
 
 - (void)hideFindBarAnimated:(BOOL)animated {
-  if (!self.findBarVisible) {
-    return;
-  }
-  if (_findBar.fieldFocused) {
-    [self.window makeFirstResponder:nil];
-  }
-  XNFindBarView* bar = _findBar;
+  XNFindBarView* bar = _findBarView;
+  if (!bar || (!_findBarVisible && animated)) return;
+  _findBarVisible = NO;
+  NSUInteger transition = ++_findTransition;
+  if (bar.fieldFocused) [self.window makeFirstResponder:nil];
   if (!animated) {
     bar.hidden = YES;
     return;
@@ -3325,14 +3168,10 @@ static NSRect ScreenRectOf(NSView* view) {
   [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
     context.duration = 0.12;
     bar.animator.alphaValue = 0;
-  }
-      completionHandler:^{
-        // Shown again meanwhile: leave it.
-        if (bar.alphaValue == 0) {
-          bar.hidden = YES;
-          bar.alphaValue = 1;
-        }
-      }];
+  } completionHandler:^{
+    // A second Cmd+F can reuse this bar before the first fade finishes.
+    if (transition == self->_findTransition) bar.hidden = YES;
+  }];
 }
 
 #pragma mark Peek
@@ -3344,7 +3183,7 @@ static NSRect ScreenRectOf(NSView* view) {
 - (void)showLinkPeek:(XNLinkPeekView*)peek
      fromWindowPoint:(NSPoint)point
             animated:(BOOL)animated {
-  if (_linkPeek == peek && peek.superview == _root) {
+  if (_linkPeek == peek && peek.superview == _chromeRootView) {
     return;
   }
   if (_linkPeek && _linkPeek != peek) {
@@ -3361,20 +3200,20 @@ static NSRect ScreenRectOf(NSView* view) {
   // the window's top edge), under the sidebar, the find bar, bubbles and the
   // command bar. Horizontally it keeps to the page area.
   if (!_peekDim) {
-    _peekDim = [[XNPeekDimView alloc] initWithFrame:_root.bounds];
+    _peekDim = [[XNPeekDimView alloc] initWithFrame:_chromeRootView.bounds];
     _peekDim.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   }
-  if (_peekDim.superview != _root) {
-    [_root addSubview:_peekDim positioned:NSWindowAbove relativeTo:_toolbar];
+  if (_peekDim.superview != _chromeRootView) {
+    [_chromeRootView addSubview:_peekDim positioned:NSWindowAbove relativeTo:_toolbar];
   }
-  [_root addSubview:peek positioned:NSWindowAbove relativeTo:_peekDim];
+  [_chromeRootView addSubview:peek positioned:NSWindowAbove relativeTo:_peekDim];
   XNActivate(@[
-    [peek.topAnchor constraintEqualToAnchor:_root.topAnchor],
-    [peek.bottomAnchor constraintEqualToAnchor:_root.bottomAnchor],
+    [peek.topAnchor constraintEqualToAnchor:_chromeRootView.topAnchor],
+    [peek.bottomAnchor constraintEqualToAnchor:_chromeRootView.bottomAnchor],
     [peek.leadingAnchor constraintEqualToAnchor:_webClip.leadingAnchor],
     [peek.trailingAnchor constraintEqualToAnchor:_webClip.trailingAnchor],
   ]);
-  [_root layoutSubtreeIfNeeded];
+  [_chromeRootView layoutSubtreeIfNeeded];
   [self updateLinkPeekGeometry];
   [peek layoutSubtreeIfNeeded];
   if (animated) {
@@ -3409,14 +3248,14 @@ static NSRect ScreenRectOf(NSView* view) {
 // the contraction is a layer transform), and the dim's shape.
 - (void)updateLinkPeekGeometry {
   XNLinkPeekView* peek = _linkPeek;
-  if (!peek.superview || !_root) {
+  if (!peek.superview || !_chromeRootView) {
     return;
   }
-  const NSRect bg = [peek convertRect:self.peekBackgroundRect fromView:_root];
+  const NSRect bg = [peek convertRect:self.peekBackgroundRect fromView:_chromeRootView];
   peek.cardInsets = NSEdgeInsetsMake(std::max<CGFloat>(0, NSMinY(bg)), 0,
                                      std::max<CGFloat>(0, NSHeight(peek.bounds) - NSMaxY(bg)), 0);
   [(XNPeekDimView*)_peekDim setShape:[_peekDim convertRect:[self peekContractedRect:self.peekBackgroundRect]
-                                                  fromView:_root]
+                                                  fromView:_chromeRootView]
                               radius:self.chromeCornerRadius * kXNPeekContraction];
   if (_peekContracted) {
     // AppKit may reset a view's layer transform on a geometry change.
@@ -3477,15 +3316,15 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 }
 
 - (void)applyPeekTransforms:(BOOL)contracted duration:(NSTimeInterval)duration {
-  if (!_root.window || !_root.layer) {
+  if (!_chromeRootView.window || !_chromeRootView.layer) {
     return;
   }
   // The shared centre, in the host's layer (the parent of both the chrome
   // and Chromium's content view); standalone, the root's own.
-  CALayer* reference = _root.superview.layer ?: _root.layer;
+  CALayer* reference = _chromeRootView.superview.layer ?: _chromeRootView.layer;
   const NSRect bg = self.peekBackgroundRect;
   const CGPoint centre = [reference convertPoint:CGPointMake(NSMidX(bg), NSMidY(bg))
-                                       fromLayer:_root.layer];
+                                       fromLayer:_chromeRootView.layer];
   CAMediaTimingFunction* ease = [CAMediaTimingFunction functionWithControlPoints:0.2:0.9:0.3:1];
   const CFTimeInterval start = CACurrentMediaTime();
   [CATransaction begin];
@@ -3606,10 +3445,10 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   _peekFade = fade;
   _peekContracted = open;
   if (_backdropHole) {
-    if (!_emptyBlending) {
+    if (!_emptyStateBlending) {
       [_backdropHole setHoleFill:fade duration:duration];
     }
-    if (!_emptyShown && !_pageHoleClosed && !_emptyBlending) {
+    if (!_emptyShown && !_pageHoleClosed && !_emptyStateBlending) {
       const NSRect hole = open ? [self peekContractedRect:_web.frame] : _web.frame;
       const CGFloat r = self.contentsCornerRadius * (open ? kXNPeekContraction : 1);
       [_backdropHole setHoleRect:hole radius:r duration:duration];
@@ -3710,14 +3549,6 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 
 #pragma mark Permission prompt
 
-- (XNPermissionPromptView*)permissionPromptView {
-  return _permissionBubble;
-}
-
-- (XNPermissionPrompt*)permissionPrompt {
-  return _permissionPrompt;
-}
-
 - (void)showPermissionPrompt:(XNPermissionPrompt*)prompt {
   [self hidePermissionPrompt];
   _permissionPrompt = prompt;
@@ -3734,7 +3565,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 }
 
 - (void)toggleQuietBubble {
-  if (_permissionBubble) {
+  if (_permissionPromptView) {
     [self closePermissionBubble];
   } else {
     [self openPermissionBubble];
@@ -3742,18 +3573,17 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 }
 
 - (void)openPermissionBubble {
-  if (!_permissionPrompt || _permissionBubble) {
+  if (!_permissionPrompt || _permissionPromptView) {
     return;
   }
-  _permissionBubble =
+  _permissionPromptView =
       [[XNPermissionPromptView alloc] initWithPrompt:_permissionPrompt];
-  NSView* root = _root;
-  [root addSubview:_permissionBubble positioned:NSWindowAbove relativeTo:_sidebar];
+  NSView* root = _chromeRootView;
+  _permissionAnchor.attach(_permissionPromptView, root, _sidebar);
   if (_permissionPrompt.elementAnchored && _webClip.superview) {
     // As Chromium's content scrim: the page is dimmed and takes no input
     // while the element's prompt is up; a click on it dismisses the prompt.
     _permissionScrim = [[XNPermissionScrimView alloc] init];
-    _permissionScrim.translatesAutoresizingMaskIntoConstraints = NO;
     _permissionScrim.wantsLayer = YES;
     _permissionScrim.layer.cornerRadius = _webClip.cornerRadius;
     _permissionScrim.layer.maskedCorners = _webClip.layer.maskedCorners;
@@ -3763,46 +3593,28 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
         prompt.onScrimClick();
       }
     };
-    [root addSubview:_permissionScrim positioned:NSWindowBelow relativeTo:_permissionBubble];
-    XNActivate(@[
-      [_permissionScrim.topAnchor constraintEqualToAnchor:_webClip.topAnchor],
-      [_permissionScrim.bottomAnchor constraintEqualToAnchor:_webClip.bottomAnchor],
-      [_permissionScrim.leadingAnchor constraintEqualToAnchor:_webClip.leadingAnchor],
-      [_permissionScrim.trailingAnchor constraintEqualToAnchor:_webClip.trailingAnchor],
-    ]);
+    [root addSubview:_permissionScrim positioned:NSWindowBelow relativeTo:_permissionPromptView];
+    XNPinEdges(_permissionScrim, _webClip, NSEdgeInsetsZero);
   }
-  _permissionTop = [_permissionBubble.topAnchor constraintEqualToAnchor:root.topAnchor
-                                                               constant:48];
-  _permissionLeading =
-      [_permissionBubble.leadingAnchor constraintEqualToAnchor:root.leadingAnchor
-                                                      constant:300];
-  XNActivate(@[ _permissionTop, _permissionLeading ]);
   [self repositionPermissionPrompt];
   [root layoutSubtreeIfNeeded];
-  _permissionBubble.alphaValue = 0;
-  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-    context.duration = 0.15;
-    self->_permissionBubble.animator.alphaValue = 1;
-  }];
-  [self.window makeFirstResponder:_permissionBubble.allowButton ?: (NSView*)_permissionBubble];
+  FadeIn(_permissionPromptView);
+  [self.window makeFirstResponder:_permissionPromptView.allowButton ?: (NSView*)_permissionPromptView];
 }
 
 - (void)closePermissionBubble {
-  if (!_permissionBubble) {
+  if (!_permissionPromptView) {
     return;
   }
-  if (_permissionBubble.window.firstResponder != nil &&
-      [_permissionBubble.window.firstResponder isKindOfClass:NSView.class] &&
-      [(NSView*)_permissionBubble.window.firstResponder
-          isDescendantOf:_permissionBubble]) {
+  NSResponder* focus = _permissionPromptView.window.firstResponder;
+  if ([focus isKindOfClass:NSView.class] && [(NSView*)focus isDescendantOf:_permissionPromptView]) {
     [self.window makeFirstResponder:nil];
   }
-  [_permissionBubble removeFromSuperview];
-  _permissionBubble = nil;
+  [_permissionPromptView removeFromSuperview];
+  _permissionPromptView = nil;
   [_permissionScrim removeFromSuperview];
   _permissionScrim = nil;
-  _permissionTop = nil;
-  _permissionLeading = nil;
+  _permissionAnchor = {};
 }
 
 - (void)hidePermissionPrompt {
@@ -3812,10 +3624,10 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 }
 
 - (void)repositionPermissionPrompt {
-  if (!_permissionBubble || !_permissionTop) {
+  if (!_permissionPromptView || !_permissionAnchor.top) {
     return;
   }
-  NSView* root = _root;
+  NSView* root = _chromeRootView;
   NSView* anchor = _toolbar.omnibox.permissionChip.hidden
                        ? (NSView*)_toolbar.omnibox.securityButton
                        : (NSView*)_toolbar.omnibox.permissionChip;
@@ -3825,8 +3637,8 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
     left = NSMinX(r) - 6;
     top = NSMaxY(r) + 10;
   }
-  const CGFloat width = NSWidth(_permissionBubble.frame) > 0
-                            ? NSWidth(_permissionBubble.frame)
+  const CGFloat width = NSWidth(_permissionPromptView.frame) > 0
+                            ? NSWidth(_permissionPromptView.frame)
                             : 320;
   left = MAX(8, MIN(left, NSWidth(root.bounds) - width - 8));
   NSRect element = _permissionPrompt.anchorRectInScreen
@@ -3835,8 +3647,8 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   if (!NSIsEmptyRect(element) && self.window) {
     // Element-anchored (Chromium's kNearElement placement): centred under
     // the element, else above it, inside the page; clamped to it otherwise.
-    const NSSize size = NSWidth(_permissionBubble.frame) > 0 ? _permissionBubble.frame.size
-                                                            : _permissionBubble.fittingSize;
+    const NSSize size = NSWidth(_permissionPromptView.frame) > 0 ? _permissionPromptView.frame.size
+                                                            : _permissionPromptView.fittingSize;
     const CGFloat gap = 8;
     NSRect e = [root convertRect:[self.window convertRectFromScreen:element] fromView:nil];
     NSRect page = _webClip.superview ? [root convertRect:_webClip.bounds fromView:_webClip]
@@ -3864,64 +3676,31 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
     left = MAX(8, x);
     top = MAX(pageTop, y);
   }
-  XNSetConstantIfChanged(_permissionLeading, left);
-  XNSetConstantIfChanged(_permissionTop, top);
+  _permissionAnchor.move(left, top);
 }
 
 #pragma mark Pathfinder popup
 
-- (XNPathfinderPopupView*)pathfinderPopup {
-  return _pfPopup;
-}
-
 - (XNPathfinderPopupView*)showPathfinderSuggestion:(XNPathfinderSuggestion*)suggestion {
   [self hidePathfinderSuggestion];
   XNPathfinderPopupView* popup = [[XNPathfinderPopupView alloc] initWithSuggestion:suggestion];
-  _pfPopup = popup;
+  _pathfinderPopup = popup;
   _pfTab = _model.store.activeTab;
   _pfTabURL = _pfTab.url;
-  NSString* suggestedURL = [suggestion.url copy];
-  NSView* root = _root;
-  [root addSubview:popup positioned:NSWindowAbove relativeTo:_sidebar];
-  _pfTop = [popup.topAnchor constraintEqualToAnchor:root.topAnchor constant:48];
-  _pfLeading = [popup.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:300];
-  XNActivate(@[ _pfTop, _pfLeading ]);
+  NSView* root = _chromeRootView;
+  _pathfinderAnchor.attach(popup, root, _sidebar);
   __weak XNBrowserWindowController* weakSelf = self;
   __weak XNPathfinderPopupView* weakPopup = popup;
   popup.onFinished = ^{
     XNBrowserWindowController* s = weakSelf;
-    if (s && s->_pfPopup == weakPopup) {
+    if (s && s->_pathfinderPopup == weakPopup) {
       [s removePathfinderPopup];
     }
   };
   [root layoutSubtreeIfNeeded];
   [self repositionPathfinderPopup];
   [root layoutSubtreeIfNeeded];
-  _pfMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
-                                                     handler:^NSEvent*(NSEvent* e) {
-                                                       [weakSelf handlePathfinderOutsideMouseDown:e];
-                                                       return e;
-                                                     }];
-  _pfModelObserver = [NSNotificationCenter.defaultCenter
-      addObserverForName:XNSpaceStoreDidChangeNotification
-                  object:_model
-                   queue:nil
-              usingBlock:^(NSNotification*) {
-                XNBrowserWindowController* s = weakSelf;
-                if (!s || !s->_pfPopup) {
-                  return;
-                }
-                XNTab* now = s->_model.store.activeTab;
-                // The popup is shown when the navigation commits, which can be
-                // before the model's tab shows that URL: arriving at the URL
-                // the suggestion is for is not leaving the page.
-                if (now != s->_pfTab ||
-                    (now.url != s->_pfTabURL && ![now.url isEqualToString:s->_pfTabURL] &&
-                     ![now.url isEqualToString:suggestedURL])) {
-                  [s->_pfPopup dismiss];
-                }
-              }];
-  if (_shell.chromeMode == XNChromeModeBrowserFullscreen && !_shell.toolbarRevealed) {
+  if (_shellState.chromeMode == XNChromeModeBrowserFullscreen && !_shellState.toolbarRevealed) {
     [self setToolbarRevealed:YES];  // The pill hangs off the strip: keep it in view.
   }
   [self raisePointerShield];
@@ -3931,29 +3710,20 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 }
 
 - (void)removePathfinderPopup {
-  XNPathfinderPopupView* popup = _pfPopup;
-  _pfPopup = nil;
-  _pfTop = nil;
-  _pfLeading = nil;
+  XNPathfinderPopupView* popup = _pathfinderPopup;
+  _pathfinderPopup = nil;
+  _pathfinderAnchor = {};
   _pfTab = nil;
   _pfTabURL = nil;
-  if (_pfMonitor) {
-    [NSEvent removeMonitor:_pfMonitor];
-    _pfMonitor = nil;
-  }
-  if (_pfModelObserver) {
-    [NSNotificationCenter.defaultCenter removeObserver:_pfModelObserver];
-    _pfModelObserver = nil;
-  }
   [popup removeFromSuperview];
-  if (_shell.chromeMode == XNChromeModeBrowserFullscreen) {
+  if (_shellState.chromeMode == XNChromeModeBrowserFullscreen) {
     [self updateToolbarRevealFromPointer];  // Conceals again unless the pointer is up there.
   }
 }
 
 - (void)hidePathfinderSuggestion {
-  if (_pfPopup) {
-    XNPathfinderPopupView* popup = _pfPopup;
+  if (_pathfinderPopup) {
+    XNPathfinderPopupView* popup = _pathfinderPopup;
     popup.onFinished = nil;
     [self removePathfinderPopup];
     [popup dismiss];
@@ -3961,22 +3731,22 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 }
 
 - (void)handlePathfinderOutsideMouseDown:(NSEvent*)event {
-  if (!_pfPopup || event.window != self.window) {
+  if (!_pathfinderPopup || event.window != self.window) {
     return;
   }
-  NSPoint p = [_pfPopup convertPoint:event.locationInWindow fromView:nil];
-  if (!NSPointInRect(p, _pfPopup.bounds)) {
-    [_pfPopup dismiss];
+  NSPoint p = [_pathfinderPopup convertPoint:event.locationInWindow fromView:nil];
+  if (!NSPointInRect(p, _pathfinderPopup.bounds)) {
+    [_pathfinderPopup dismiss];
   }
 }
 
 - (void)repositionPathfinderPopup {
-  if (!_pfPopup || !_pfTop) {
+  if (!_pathfinderPopup || !_pathfinderAnchor.top) {
     return;
   }
-  NSView* root = _root;
+  NSView* root = _chromeRootView;
   XNOmniboxView* anchor = _toolbar.omnibox;
-  const CGFloat width = NSWidth(_pfPopup.frame) > 0 ? NSWidth(_pfPopup.frame) : 360;
+  const CGFloat width = NSWidth(_pathfinderPopup.frame) > 0 ? NSWidth(_pathfinderPopup.frame) : 360;
   CGFloat left = (NSWidth(root.bounds) - width) / 2, top = 56;
   if (anchor.window && !anchor.hiddenOrHasHiddenAncestor) {
     NSRect r = [root convertRect:anchor.bounds fromView:anchor];
@@ -3984,8 +3754,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
     top = NSMaxY(r) + 8;
   }
   left = MAX(8, MIN(left, NSWidth(root.bounds) - width - 8));
-  XNSetConstantIfChanged(_pfLeading, left);
-  XNSetConstantIfChanged(_pfTop, top);
+  _pathfinderAnchor.move(left, top);
 }
 
 #pragma mark Recently Archived
@@ -4008,6 +3777,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
                             keyEquivalent:@""];
     item.target = self;
     item.tag = i;
+    item.representedObject = archived[i];
     item.toolTip = archived[i].url;
     [menu addItem:item];
   }
@@ -4015,7 +3785,11 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 
 - (void)reopenArchivedTab:(NSMenuItem*)sender {
   [self dismissBubble];
-  [_model restoreArchivedTabAtIndex:sender.tag];
+  // The menu can outlive the archive snapshot (another window or Space).
+  NSInteger index = sender.representedObject
+      ? (NSInteger)[_model.store.archivedTabs indexOfObjectIdenticalTo:sender.representedObject]
+      : sender.tag;
+  if (index != NSNotFound) [_model restoreArchivedTabAtIndex:index];
 }
 
 #pragma mark Appearance and settings
@@ -4047,11 +3821,11 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 }
 
 - (void)pathfinderSwitchProfile:(id)sender {
-  [_pfPopup performSwitch];
+  [_pathfinderPopup performSwitch];
 }
 
 - (void)pathfinderDismissSuggestion:(id)sender {
-  [_pfPopup performNotNow];
+  [_pathfinderPopup performNotNow];
 }
 
 #pragma mark Validation
@@ -4082,7 +3856,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
     return tab && !tab.isFavorite;
   }
   if (action == @selector(archiveTab:)) {
-    return tab && !tab.isFavorite && !tab.pinned && !tab.isNewTabPage;
+    return [_model.store canArchiveTab:tab];
   }
   if (action == @selector(newSpace:) || action == @selector(renameSpace:)) {
     return !self.privateWindow;
@@ -4107,10 +3881,10 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
     item.title = self.sidebarVisible ? @"Hide Sidebar" : @"Show Sidebar";
   }
   if (action == @selector(pathfinderSwitchProfile:)) {
-    return _pfPopup != nil && _pfPopup.switchButton != nil;
+    return _pathfinderPopup != nil && _pathfinderPopup.switchButton != nil;
   }
   if (action == @selector(pathfinderDismissSuggestion:)) {
-    return _pfPopup != nil;
+    return _pathfinderPopup != nil;
   }
   if (action == @selector(showProfilesSettings:)) {
     return !self.privateWindow;
@@ -4127,7 +3901,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 
 - (void)syncRootFrame {
   if (_attached) {
-    [(XNChromeHostView*)_root syncToSuperview];
+    [(XNChromeHostView*)_chromeRootView syncToSuperview];
   }
 }
 
@@ -4135,7 +3909,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   [self syncRootFrame];
   _windowFullscreen = YES;
   [self updateFullscreenState];
-  [self setStandardWindowButtonsHidden:_shell.chromeMode != XNChromeModeContentFullscreen];
+  [self setStandardWindowButtonsHidden:_shellState.chromeMode != XNChromeModeContentFullscreen];
 }
 
 - (void)windowWillExitFullScreen:(NSNotification*)notification {
@@ -4153,15 +3927,15 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 #pragma mark Fullscreen
 
 - (XNChromeMode)chromeMode {
-  return _shell.chromeMode;
+  return _shellState.chromeMode;
 }
 
 - (BOOL)isToolbarRevealed {
-  return _shell.toolbarRevealed;
+  return _shellState.toolbarRevealed;
 }
 
 - (void)updateFullscreenState {
-  if (!_root) {
+  if (!_chromeRootView) {
     return;
   }
   BOOL content = _contentFullscreenProvider && _contentFullscreenProvider();
@@ -4174,20 +3948,19 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 // the animation. Fullscreen never docks the sidebar; the shell state keeps the
 // docked choice for the return.
 - (void)applyChromeMode:(XNChromeMode)mode {
-  if (mode == _shell.chromeMode) {
+  if (mode == _shellState.chromeMode) {
     return;
   }
-  _shell.chromeMode = mode;
+  _shellState.chromeMode = mode;
   const BOOL fullscreen = mode != XNChromeModeNormal;
-  [self cancelPeekHide];
   [self cancelConceal];
   if (mode == XNChromeModeContentFullscreen) {
     [self dismissCommandBar];
     [self dismissBubble];
     [_toolbar closePopover];
   }
-  _shell.toolbarRevealed = NO;
-  _shell.peeking = NO;
+  _shellState.toolbarRevealed = NO;
+  _shellState.peeking = NO;
   [self layoutSidebarAnimated:NO];
 
   const CGFloat inset = fullscreen ? 0 : kInset;
@@ -4219,7 +3992,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
     [self stopFullscreenTracking];
   }
   [self syncRootFrame];
-  [_root layoutSubtreeIfNeeded];
+  [_chromeRootView layoutSubtreeIfNeeded];
   if (_attached) {
     // The radius changes even when the insets do not (browser <-> page
     // fullscreen): the host re-reads both.
@@ -4241,16 +4014,6 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 }
 
 - (void)startFullscreenTracking {
-  if (!_revealPoll) {
-    // Moves into the menu bar area are not delivered to the window; a
-    // light poll keeps the reveal in sync with the pointer there.
-    __weak XNBrowserWindowController* weakSelf = self;
-    _revealPoll = [NSTimer scheduledTimerWithTimeInterval:0.1
-                                                  repeats:YES
-                                                    block:^(NSTimer* timer) {
-                                                      [weakSelf pollReveal];
-                                                    }];
-  }
   if (!_menuBarHandler) {
     const EventTypeSpec specs[] = {
         {kEventClassMenu, kMenuBarRevealEventKind},
@@ -4264,8 +4027,6 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 }
 
 - (void)stopFullscreenTracking {
-  [_revealPoll invalidate];
-  _revealPoll = nil;
   if (_menuBarHandler) {
     RemoveEventHandler(_menuBarHandler);
     _menuBarHandler = nullptr;
@@ -4274,24 +4035,16 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   [self cancelConceal];
 }
 
-- (void)pollReveal {
-  // Only a real pointer: tests drive the reveal explicitly.
-  if (std::isnan(XNBoxView.testPointerLocationInWindow.x) &&
-      self.window.isVisible) {
-    [self updateToolbarRevealFromPointer];
-  }
-}
-
 - (void)menuBarRevealChanged:(CGFloat)fraction {
-  if (_shell.chromeMode != XNChromeModeBrowserFullscreen || !self.window.onActiveSpace) {
+  if (_shellState.chromeMode != XNChromeModeBrowserFullscreen || !self.window.onActiveSpace) {
     return;
   }
   _menuBarFraction = fraction;
-  if (_shell.toolbarRevealed) {
+  if (_shellState.toolbarRevealed) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _toolbarTop.constant = [self revealedToolbarTop];
-    [_root layoutSubtreeIfNeeded];
+    [_chromeRootView layoutSubtreeIfNeeded];
     [CATransaction commit];
     [CATransaction flush];  // AppKit animates the menu bar in a nested loop.
   }
@@ -4301,7 +4054,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 // is in a bubble anchored at it (page info, extension popups: child
 // windows). Other child windows (the exit-fullscreen hint) do not count.
 - (BOOL)stripHasOpenUIAtScreenPoint:(NSPoint)screenPoint {
-  if (_commandBar || _overlay || _toolbar.popover.shown || _pfPopup) {
+  if (_commandBar || _overlay || _toolbar.popover.shown || _pathfinderPopup) {
     return YES;
   }
   for (NSWindow* child in self.window.childWindows) {
@@ -4324,7 +4077,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 // The revealed strip stays while the pointer is over the menu bar + strip
 // (plus a little slack) or the strip's UI is open.
 - (BOOL)pointerKeepsReveal:(NSPoint)p {
-  NSView* root = _root;
+  NSView* root = _chromeRootView;
   const NSRect rootRect = [root convertRect:root.bounds toView:nil];
   const BOOL inColumn = p.x >= NSMinX(rootRect) && p.x <= NSMaxX(rootRect);
   const CGFloat stripBottom = NSMaxY(rootRect) - [self revealedToolbarTop] -
@@ -4334,19 +4087,22 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 }
 
 - (void)updateToolbarRevealFromPointer {
-  if (_shell.chromeMode != XNChromeModeBrowserFullscreen) {
+  [self updateToolbarRevealAt:[self revealPointer]];
+}
+
+- (void)updateToolbarRevealAt:(NSPoint)p {
+  if (_shellState.chromeMode != XNChromeModeBrowserFullscreen) {
     return;
   }
   NSWindow* window = self.window;
   if (std::isnan(XNBoxView.testPointerLocationInWindow.x) &&
       (!window.onActiveSpace ||
-       !NSMouseInRect(NSEvent.mouseLocation, window.screen.frame, NO))) {
+       !NSMouseInRect([window convertPointToScreen:p], window.screen.frame, NO))) {
     return;  // The pointer is on another screen / space.
   }
-  const NSPoint p = [self revealPointer];
-  NSView* root = _root;
+  NSView* root = _chromeRootView;
   const NSRect rootRect = [root convertRect:root.bounds toView:nil];
-  if (!_shell.toolbarRevealed) {
+  if (!_shellState.toolbarRevealed) {
     if (p.x >= NSMinX(rootRect) && p.x <= NSMaxX(rootRect) &&
         p.y >= NSMaxY(rootRect) - kTopHotZoneHeight) {
       [self setToolbarRevealed:YES];
@@ -4378,7 +4134,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 
 - (void)concealToolbar {
   _concealPending = NO;
-  if (_shell.chromeMode != XNChromeModeBrowserFullscreen ||
+  if (_shellState.chromeMode != XNChromeModeBrowserFullscreen ||
       [self pointerKeepsReveal:[self revealPointer]]) {
     return;  // Came back meanwhile.
   }
@@ -4386,10 +4142,10 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 }
 
 - (void)setToolbarRevealed:(BOOL)revealed {
-  if (_shell.toolbarRevealed == revealed) {
+  if (_shellState.toolbarRevealed == revealed) {
     return;
   }
-  _shell.toolbarRevealed = revealed;
+  _shellState.toolbarRevealed = revealed;
   [self updateClickThrough];
   [self updatePointerWatch];
   [self cancelConceal];
@@ -4410,7 +4166,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
         context.timingFunction = curve;
         context.allowsImplicitAnimation = YES;
         self->_toolbarTop.animator.constant = top;
-        [self->_root layoutSubtreeIfNeeded];
+        [self->_chromeRootView layoutSubtreeIfNeeded];
       }
       completionHandler:nil];
 }
@@ -4419,10 +4175,9 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   [self syncRootFrame];
   [self repositionPermissionPrompt];
   [self repositionPathfinderPopup];
-  if (!self.sidebarVisible && !_shell.peeking) {
+  if (!self.sidebarVisible && !_shellState.peeking) {
     [self positionFloatingToggle];
   }
 }
-
 
 @end

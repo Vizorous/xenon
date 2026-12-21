@@ -146,44 +146,32 @@ void EnsureGoogleDefaultSearch(Profile* profile) {
 
 #pragma mark Profiles
 
-- (NSArray<XNProfileInfo*>*)profiles {
+- (XNProfileInfo*)profileInfoForSpace:(XNStoredSpace*)space {
   XNSpaceRegistry* registry = XNSpaceRegistry.shared;
-  if (self.privateWindow || !registry) {
-    return @[];
-  }
-  NSMutableArray<XNProfileInfo*>* out = [NSMutableArray array];
-  for (XNStoredSpace* space in registry.spaces) {
-    XNProfileInfo* info = [[XNProfileInfo alloc] init];
-    info.identifier = space.profileDir;
-    info.name = [registry displayNameForProfileDir:space.profileDir];
-    info.emoji = [registry emojiForProfileDir:space.profileDir] ?: space.emoji;
-    [out addObject:info];
+  XNProfileInfo* info = [[XNProfileInfo alloc] init];
+  info.identifier = space.profileDir;
+  info.name = [registry displayNameForProfileDir:space.profileDir];
+  info.emoji = [registry emojiForProfileDir:space.profileDir] ?: space.emoji;
+  return info;
+}
+
+- (NSArray<XNProfileInfo*>*)profiles {
+  NSMutableArray* out = [NSMutableArray array];
+  if (!self.privateWindow) {
+    for (XNStoredSpace* space in XNSpaceRegistry.shared.spaces) {
+      [out addObject:[self profileInfoForSpace:space]];
+    }
   }
   return out;
 }
 
-// The New Space flow (a new profile directory, created by the window host
-// for the new Space's Browser; the window switches to it), then the
-// profile's own name and emoji.
-- (XNProfileInfo*)addProfileNamed:(NSString*)name emoji:(NSString*)emoji {
-  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
-  if (self.privateWindow || !registry) {
-    return nil;
-  }
-  NSString* trimmed =
-      [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-  if (!trimmed.length) {
-    trimmed = @"Profile";
-  }
-  [self addSpaceNamed:trimmed emoji:emoji.length ? emoji : @"👤"];
-  NSString* added = registry.spaces.lastObject.profileDir;
-  [registry setDisplayName:trimmed emoji:emoji forProfileDir:added];
-  for (XNProfileInfo* info in self.profiles) {
-    if ([info.identifier isEqualToString:added]) {
-      return info;
-    }
-  }
-  return nil;
+- (XNProfileInfo*)createSpace:(NSString*)name emoji:(NSString*)emoji withProfile:(BOOL)profile {
+  if (!self.spaceID) return nil;
+  XNStoredSpace* added = [XNSpaceRegistry.shared addSpaceNamed:name emoji:emoji ?: @""
+                                                 withProfile:profile];
+  if (!added) return nil;
+  [[XNWindowHost hostOfModel:self] showSpace:added.identifier];
+  return profile ? [self profileInfoForSpace:added] : nil;
 }
 
 - (BOOL)canRemoveProfile:(NSString*)profileID {

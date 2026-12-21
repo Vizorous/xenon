@@ -29,6 +29,8 @@
 
 #import <AppKit/AppKit.h>
 
+#import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
+
 NS_ASSUME_NONNULL_BEGIN
 
 // Posted by an XNShortcutStore whenever a binding changes (object = store).
@@ -119,6 +121,7 @@ typedef NS_ENUM(NSInteger, XNShortcutPriority) {
 @property(class, nonatomic, readonly) NSArray<XNShortcutCommand*>* commands;
 // Chromium accelerators Xenon does not own (read-only list, conflicts).
 @property(class, nonatomic, readonly) NSArray<XNShortcutCommand*>* readOnlyCommands;
++ (nullable XNShortcutCommand*)commandForBrowserCommand:(XNBrowserCommand)command;
 + (nullable XNShortcutCommand*)commandWithIdentifier:(NSString*)identifier;
 // "Go to <Space name>" for space commands (generic "Go to Space n" when
 // |spaceNames| has no name there; "Go to Last Space (<name>)" for 9 when

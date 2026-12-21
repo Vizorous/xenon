@@ -4,7 +4,6 @@
 // Settings > Shortcuts: the shortcut editor (the model is xn_shortcuts.h).
 
 #import <AppKit/AppKit.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_panes.h"
@@ -164,44 +163,46 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 @interface XNShortcutsPane () <NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate>
 @end
 
+@interface XNShortcutCell : NSTableCellView
+@property(nonatomic, strong) XNKeyCapsuleButton* capsule;
+@property(nonatomic, strong) NSButton* priority;
+@end
+
+@implementation XNShortcutCell
+@end
+
 @implementation XNShortcutsPane {
   XNShortcutStore* _store;
-  NSSearchField* _search;
-  NSButton* _recordSearch;
-  NSSegmentedControl* _mode;
-  NSTableView* _table;
-  NSTextField* _empty;
-  NSTextField* _warning;
-  NSWindow* _sheet;
   NSArray<NSString*>* _essentialsLines;
-  NSButton* _resetAll;
-  NSButton* _more;
-  NSMenu* _moreMenu;
   NSArray<NSView*>* _cards;
   XNShortcutKeyCatcher* _catcher;
-  NSString* _recordingID;
-  BOOL _recordingSearch;
   BOOL _endingRecording;
   NSArray<XNShortcutSection*>* _sections;
+  NSArray<NSString*>* _shownSpaceNames;
   NSMutableArray* _items;            // XNShortcutSection (header) or XNShortcutRow.
-  NSMutableArray<NSView*>* _rowViews;
-  NSMutableDictionary<NSString*, XNKeyCapsuleButton*>* _capsules;
-  NSMutableDictionary<NSString*, NSButton*>* _priorityButtons;
-  NSMutableDictionary<NSString*, NSString*>* _titles;
-  id _storeObserver;
-  NSArray* _modelObservers;
 }
 
 @synthesize exportURLHandler = _exportURLHandler;
 @synthesize importURLHandler = _importURLHandler;
 
 - (instancetype)init {
-  return [super initWithIdentifier:@"shortcuts" title:@"Shortcuts" symbolName:@"keyboard"];
+  if ((self = [super initWithIdentifier:@"shortcuts" title:@"Shortcuts" symbolName:@"keyboard"])) {
+    for (NSString* name in @[ XNShortcutsDidChangeNotification, XNSpaceStoreDidChangeNotification,
+                              XNSpaceListDidChangeNotification ]) {
+      [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sourceChanged:)
+                                                name:name object:nil];
+    }
+  }
+  return self;
 }
 
-- (void)dealloc {
-  if (_storeObserver) [NSNotificationCenter.defaultCenter removeObserver:_storeObserver];
-  for (id observer in _modelObservers) [NSNotificationCenter.defaultCenter removeObserver:observer];
+- (void)sourceChanged:(NSNotification*)note {
+  if (!self.viewLoaded) return;
+  if (note.object == self.shortcutStore ||
+      ((note.object == self.model || note.object == self.model.spaceList) &&
+       ![_shownSpaceNames isEqualToArray:self.spaceNames])) {
+    [self reloadRows];
+  }
 }
 
 - (XNShortcutStore*)shortcutStore {
@@ -210,59 +211,12 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 
 - (void)setShortcutStore:(XNShortcutStore*)store {
   _store = store;
-  [self observeStore];
   if (self.viewLoaded) [self reloadRows];
 }
 
-- (NSSearchField*)searchField { return _search; }
-- (NSButton*)recordSearchButton { return _recordSearch; }
-- (NSSegmentedControl*)modeControl { return _mode; }
-- (NSTableView*)tableView { return _table; }
 - (NSArray<XNShortcutSection*>*)shownSections { return _sections ?: @[]; }
-- (NSTextField*)emptyLabel { return _empty; }
-- (NSTextField*)warningLabel { return _warning; }
-- (NSWindow*)essentialsSheet { return _sheet; }
 - (NSArray<NSString*>*)essentialsLines { return _essentialsLines ?: @[]; }
-- (NSButton*)resetAllButton { return _resetAll; }
-- (NSButton*)moreButton { return _more; }
-- (NSMenu*)moreMenu { return _moreMenu; }
 - (NSArray<NSView*>*)cards { return _cards ?: @[]; }
-- (NSString*)recordingCommandID { return _recordingID; }
-- (BOOL)isRecordingSearch { return _recordingSearch; }
-
-- (void)observeStore {
-  if (_storeObserver) [NSNotificationCenter.defaultCenter removeObserver:_storeObserver];
-  __weak XNShortcutsPane* weakSelf = self;
-  _storeObserver = [NSNotificationCenter.defaultCenter
-      addObserverForName:XNShortcutsDidChangeNotification
-                  object:nil
-                   queue:nil
-              usingBlock:^(NSNotification* note) {
-                XNShortcutsPane* s = weakSelf;
-                if (s && note.object == s.shortcutStore && s.viewLoaded) [s reloadRows];
-              }];
-}
-
-- (void)setModel:(id<XNBrowserModelProtocol>)model {
-  [super setModel:model];
-  for (id observer in _modelObservers) [NSNotificationCenter.defaultCenter removeObserver:observer];
-  _modelObservers = nil;
-  if (!model) return;
-  __weak XNShortcutsPane* weakSelf = self;
-  // Renaming or reordering Spaces renames the "Go to <Space>" rows.
-  void (^changed)(NSNotification*) = ^(NSNotification*) {
-    XNShortcutsPane* s = weakSelf;
-    if (s.viewLoaded) [s reloadRows];
-  };
-  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
-  _modelObservers = @[
-    [center addObserverForName:XNSpaceStoreDidChangeNotification object:model queue:nil usingBlock:changed],
-    [center addObserverForName:XNSpaceListDidChangeNotification
-                        object:model.spaceList
-                         queue:nil
-                    usingBlock:changed],
-  ];
-}
 
 - (NSArray<NSString*>*)spaceNames {
   id<XNBrowserModelProtocol> model = self.model;
@@ -275,14 +229,13 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 #pragma mark Build
 
 - (NSView*)buildView {
-  if (!_storeObserver) [self observeStore];
   _catcher = [[XNShortcutKeyCatcher alloc] initWithFrame:NSZeroRect];
   _catcher.pane = self;
 
   NSView* list = [self buildListCard];
   NSView* explainer = [self buildExplainer];
   _cards = @[ list, explainer ];
-  NSStackView* body = HRow(@[ list, explainer ], 12);
+  NSStackView* body = XNHStack(@[ list, explainer ], 12);
   body.alignment = NSLayoutAttributeTop;
   NSView* container = WrapPane(@[ body ], @[]);
   [container addSubview:_catcher];
@@ -292,77 +245,65 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 }
 
 - (NSView*)buildListCard {
-  _search = [[NSSearchField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];
-  _search.placeholderString = @"Search by name or shortcut";
-  _search.translatesAutoresizingMaskIntoConstraints = NO;
-  _search.delegate = self;
-  _search.target = self;
-  _search.action = @selector(searchChanged:);
-  _search.sendsSearchStringImmediately = YES;
-  _search.accessibilityLabel = @"Search shortcuts";
+  _searchField = [[NSSearchField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];
+  _searchField.placeholderString = @"Search by name or shortcut";
+  _searchField.translatesAutoresizingMaskIntoConstraints = NO;
+  _searchField.delegate = self;
+  _searchField.target = self;
+  _searchField.action = @selector(searchChanged:);
+  _searchField.sendsSearchStringImmediately = YES;
+  _searchField.accessibilityLabel = @"Search shortcuts";
   // Search by shortcut: a labelled button next to the field (a bare record
   // glyph inside the field did not say what it does). While it listens it
   // turns accent and says so; the next key combination becomes the query.
-  _recordSearch = XNCreateSecondaryButton(@"Search by Keys", self, @selector(recordSearchClicked:));
-  _recordSearch.image = [NSImage imageWithSystemSymbolName:@"keyboard" accessibilityDescription:nil];
-  _recordSearch.imagePosition = NSImageLeading;
-  _recordSearch.imageHugsTitle = YES;
-  _recordSearch.toolTip = @"Click, then press a key combination to find the command that uses it";
-  _recordSearch.accessibilityLabel = @"Search by shortcut";
-  _recordSearch.accessibilityHelp = @"Press a key combination to find the command bound to it";
-  [_recordSearch setContentCompressionResistancePriority:NSLayoutPriorityRequired
+  _recordSearchButton = XNCreateSecondaryButton(@"Search by Keys", self, @selector(recordSearchClicked:));
+  _recordSearchButton.image = [NSImage imageWithSystemSymbolName:@"keyboard" accessibilityDescription:nil];
+  _recordSearchButton.imagePosition = NSImageLeading;
+  _recordSearchButton.imageHugsTitle = YES;
+  _recordSearchButton.toolTip = @"Click, then press a key combination to find the command that uses it";
+  _recordSearchButton.accessibilityLabel = @"Search by shortcut";
+  _recordSearchButton.accessibilityHelp = @"Press a key combination to find the command bound to it";
+  [_recordSearchButton setContentCompressionResistancePriority:NSLayoutPriorityRequired
                                           forOrientation:NSLayoutConstraintOrientationHorizontal];
-  [_search setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
-  NSStackView* searchRow = SettingRow(@[ _search, _recordSearch ], 8);
+  [_searchField setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+  NSStackView* searchRow = SettingRow(@[ _searchField, _recordSearchButton ], 8);
 
-  _mode = [NSSegmentedControl segmentedControlWithLabels:@[ @"Name", @"Shortcut", @"Both" ]
+  _modeControl = [NSSegmentedControl segmentedControlWithLabels:@[ @"Name", @"Shortcut", @"Both" ]
                                             trackingMode:NSSegmentSwitchTrackingSelectOne
                                                   target:self
                                                   action:@selector(modeChanged:)];
-  _mode.selectedSegment = XNShortcutSearchModeBoth;
-  _mode.controlSize = NSControlSizeSmall;
-  _mode.segmentDistribution = NSSegmentDistributionFillEqually;
-  _mode.translatesAutoresizingMaskIntoConstraints = NO;
-  _mode.toolTip = @"Search command names, key combinations, or both";
+  _modeControl.selectedSegment = XNShortcutSearchModeBoth;
+  _modeControl.controlSize = NSControlSizeSmall;
+  _modeControl.segmentDistribution = NSSegmentDistributionFillEqually;
+  _modeControl.translatesAutoresizingMaskIntoConstraints = NO;
+  _modeControl.toolTip = @"Search command names, key combinations, or both";
 
-  _table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, kListCardWidth - 16, kTableHeight)];
-  NSTableColumn* column = [[NSTableColumn alloc] initWithIdentifier:@"shortcut"];
-  column.resizingMask = NSTableColumnAutoresizingMask;
-  [_table addTableColumn:column];
-  _table.headerView = nil;
-  _table.backgroundColor = NSColor.clearColor;
-  _table.style = NSTableViewStylePlain;
-  _table.rowHeight = kRowHeight;
-  _table.intercellSpacing = NSMakeSize(0, 0);
-  _table.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
-  _table.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
-  _table.floatsGroupRows = YES;
-  _table.dataSource = self;
-  _table.delegate = self;
-  _table.accessibilityLabel = @"Shortcuts";
-  NSScrollView* scroll = [[NSScrollView alloc] initWithFrame:_table.frame];
-  scroll.documentView = _table;
-  scroll.drawsBackground = NO;
-  scroll.hasVerticalScroller = YES;
+  _tableView = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, kListCardWidth - 16, kTableHeight)];
+  _tableView.style = NSTableViewStylePlain;
+  _tableView.rowHeight = kRowHeight;
+  _tableView.intercellSpacing = NSMakeSize(0, 0);
+  _tableView.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
+  _tableView.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
+  _tableView.floatsGroupRows = YES;
+  NSScrollView* scroll = TableScroll(_tableView, @"shortcut", @"Shortcuts", self);
   scroll.autohidesScrollers = YES;
-  scroll.translatesAutoresizingMaskIntoConstraints = NO;
   [scroll.heightAnchor constraintEqualToConstant:kTableHeight].active = YES;
 
-  _empty = XNLabel(@"No shortcuts match", BodyFont(), XNTheme.secondaryText);
-  _empty.alignment = NSTextAlignmentCenter;
-  _empty.hidden = YES;
-  _warning = Note(@"");
-  _warning.textColor = NSColor.systemOrangeColor;
-  _warning.preferredMaxLayoutWidth = kListCardWidth - 32;
-  _warning.hidden = YES;
+  _emptyLabel = XNLabel(@"No shortcuts match", BodyFont(), XNTheme.secondaryText);
+  _emptyLabel.alignment = NSTextAlignmentCenter;
+  _emptyLabel.hidden = YES;
+  _warningLabel = Note(@"");
+  _warningLabel.textColor = NSColor.systemOrangeColor;
+  _warningLabel.preferredMaxLayoutWidth = kListCardWidth - 32;
+  _warningLabel.hidden = YES;
 
-  NSStackView* stack = VStack(@[ searchRow, _mode, scroll, _warning ], 8);
+  NSStackView* stack = XNVStack(@[ searchRow, _modeControl, scroll, _warningLabel ], 8);
   stack.edgeInsets = NSEdgeInsetsMake(12, 12, 12, 12);
-  FillWidth(stack, @[ searchRow, _mode, scroll ]);
-  [stack addSubview:_empty];
+  FillWidth(stack, @[ searchRow, _modeControl, scroll ]);
+  [stack addSubview:_emptyLabel];
   XNActivate(@[
-    [_empty.centerXAnchor constraintEqualToAnchor:scroll.centerXAnchor],
-    [_empty.centerYAnchor constraintEqualToAnchor:scroll.centerYAnchor],
+    [_emptyLabel.centerXAnchor constraintEqualToAnchor:scroll.centerXAnchor],
+    [_emptyLabel.centerYAnchor constraintEqualToAnchor:scroll.centerYAnchor],
   ]);
   return Card(stack, kListCardWidth);
 }
@@ -393,7 +334,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 }
 
 - (NSView*)buildExplainer {
-  NSStackView* caps = HRow(@[ [self keyCap:@"⌃" size:46], [self keyCap:@"⌘" size:56],
+  NSStackView* caps = XNHStack(@[ [self keyCap:@"⌃" size:46], [self keyCap:@"⌘" size:56],
                               [self keyCap:@"K" size:46] ], 8);
   caps.alignment = NSLayoutAttributeBottom;
   NSTextField* title = XNLabel(@"Custom Shortcuts", [XNTheme fontOfSize:15 weight:NSFontWeightSemibold],
@@ -402,16 +343,16 @@ XNGlassView* Card(NSView* content, CGFloat width) {
                            @"Delete to remove it. Shortcuts with a globe let the website use the keys "
                            @"first; click it to give Xenon priority. Shortcuts apply to every profile.");
   text.preferredMaxLayoutWidth = kExplainerWidth - 32;
-  _resetAll = XNCreateSecondaryButton(@"Reset All Shortcuts", self, @selector(resetAllClicked:));
-  _more = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"ellipsis.circle"
+  _resetAllButton = XNCreateSecondaryButton(@"Reset All Shortcuts", self, @selector(resetAllClicked:));
+  _moreButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"ellipsis.circle"
                                                accessibilityDescription:@"More"]
                                         ?: [[NSImage alloc] init]
                              target:self
                              action:@selector(moreClicked:)];
-  _more.bordered = NO;
-  _more.toolTip = @"Export, import or restore shortcuts";
-  _more.accessibilityLabel = @"More shortcut actions";
-  _more.translatesAutoresizingMaskIntoConstraints = NO;
+  _moreButton.bordered = NO;
+  _moreButton.toolTip = @"Export, import or restore shortcuts";
+  _moreButton.accessibilityLabel = @"More shortcut actions";
+  _moreButton.translatesAutoresizingMaskIntoConstraints = NO;
   _moreMenu = [[NSMenu alloc] initWithTitle:@"Shortcuts"];
   NSMenuItem* exp = [_moreMenu addItemWithTitle:@"Export Shortcuts…" action:@selector(exportClicked:)
                                   keyEquivalent:@""];
@@ -431,8 +372,8 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   NSMenuItem* restoreItem = [_moreMenu addItemWithTitle:@"Restore Defaults For" action:nil keyEquivalent:@""];
   restoreItem.submenu = restore;
 
-  NSStackView* buttons = HRow(@[ _resetAll, _more ], 8);
-  NSStackView* stack = VStack(@[ caps, title, text, XNFlexibleSpacer(), buttons ], 10);
+  NSStackView* buttons = XNHStack(@[ _resetAllButton, _moreButton ], 8);
+  NSStackView* stack = XNVStack(@[ caps, title, text, XNFlexibleSpacer(), buttons ], 10);
   stack.alignment = NSLayoutAttributeCenterX;
   stack.edgeInsets = NSEdgeInsetsMake(24, 16, 16, 16);
   text.alignment = NSTextAlignmentCenter;
@@ -442,27 +383,19 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 #pragma mark Rows
 
 - (void)reloadRows {
-  if (!_table) return;
+  if (!_tableView) return;
   XNShortcutStore* store = self.shortcutStore;
-  NSString* query = _recordingSearch ? @"" : (_search.stringValue ?: @"");
-  XNShortcutSearchMode mode = (XNShortcutSearchMode)MAX(0, _mode.selectedSegment);
-  _sections = XNShortcutSearch(store, [self spaceNames], query, mode);
+  NSString* query = _recordingSearch ? @"" : (_searchField.stringValue ?: @"");
+  XNShortcutSearchMode mode = (XNShortcutSearchMode)MAX(0, _modeControl.selectedSegment);
+  _shownSpaceNames = self.spaceNames;
+  _sections = XNShortcutSearch(store, _shownSpaceNames, query, mode);
   _items = [NSMutableArray array];
-  _rowViews = [NSMutableArray array];
-  _capsules = [NSMutableDictionary dictionary];
-  _priorityButtons = [NSMutableDictionary dictionary];
-  _titles = [NSMutableDictionary dictionary];
   for (XNShortcutSection* section in _sections) {
     [_items addObject:section];
-    [_rowViews addObject:[self headerViewFor:section]];
-    for (XNShortcutRow* row in section.rows) {
-      [_items addObject:row];
-      [_rowViews addObject:[self viewForRow:row store:store]];
-      if (row.command.editable) _titles[row.command.identifier] = row.title;
-    }
+    [_items addObjectsFromArray:section.rows];
   }
-  _empty.hidden = _items.count > 0;
-  [_table reloadData];
+  _emptyLabel.hidden = _items.count > 0;
+  [_tableView reloadData];
 }
 
 - (NSView*)headerViewFor:(XNShortcutSection*)section {
@@ -483,69 +416,77 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 
 - (NSView*)viewForRow:(XNShortcutRow*)row store:(XNShortcutStore*)store {
   NSString* identifier = row.command.identifier;
-  NSView* v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kListCardWidth - 24, kRowHeight)];
-  NSTextField* name = XNLabel(row.title, BodyFont(),
-                              row.command.editable ? XNTheme.primaryText : XNTheme.secondaryText);
-  name.lineBreakMode = NSLineBreakByTruncatingTail;
-  name.translatesAutoresizingMaskIntoConstraints = NO;
-  [name setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
-                                 forOrientation:NSLayoutConstraintOrientationHorizontal];
-  XNKeyCapsuleButton* capsule = [[XNKeyCapsuleButton alloc] initWithFrame:NSMakeRect(0, 0, 60, 22)];
+  BOOL priority = row.command.editable && [store offersPriorityForCommand:identifier];
+  NSString* reuseID = priority ? @"shortcut-priority" : @"shortcut";
+  XNShortcutCell* v = [_tableView makeViewWithIdentifier:reuseID owner:self];
+  if (!v) {
+    v = [[XNShortcutCell alloc] initWithFrame:NSMakeRect(0, 0, kListCardWidth - 24, kRowHeight)];
+    NSTextField* name = XNLabel(@"", BodyFont(), XNTheme.primaryText);
+    name.lineBreakMode = NSLineBreakByTruncatingTail;
+    name.translatesAutoresizingMaskIntoConstraints = NO;
+    [name setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+    XNKeyCapsuleButton* capsule = [[XNKeyCapsuleButton alloc] initWithFrame:NSMakeRect(0, 0, 60, 22)];
+    capsule.target = self;
+    capsule.action = @selector(capsuleClicked:);
+    v.accessibilityElement = YES;
+    v.accessibilityRole = NSAccessibilityGroupRole;
+    v.identifier = reuseID;
+    v.capsule = capsule;
+    v.textField = name;
+    [v addSubview:name];
+    [v addSubview:capsule];
+    NSMutableArray* constraints = [@[
+      [name.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:6],
+      [name.centerYAnchor constraintEqualToAnchor:v.centerYAnchor],
+      [capsule.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-4],
+      [capsule.centerYAnchor constraintEqualToAnchor:v.centerYAnchor],
+    ] mutableCopy];
+    NSView* rightOfName = capsule;
+    if (priority) {
+      NSButton* p = [NSButton buttonWithTitle:@"" target:self action:@selector(priorityClicked:)];
+      p.imagePosition = NSImageOnly;
+      v.priority = p;
+      p.bordered = NO;
+      p.translatesAutoresizingMaskIntoConstraints = NO;
+      [v addSubview:p];
+      [constraints addObjectsFromArray:@[
+        [p.trailingAnchor constraintEqualToAnchor:capsule.leadingAnchor constant:-6],
+        [p.centerYAnchor constraintEqualToAnchor:v.centerYAnchor],
+        [p.widthAnchor constraintEqualToConstant:18],
+      ]];
+      rightOfName = p;
+    }
+    [constraints addObject:[name.trailingAnchor constraintLessThanOrEqualToAnchor:rightOfName.leadingAnchor
+                                                                         constant:-8]];
+    XNActivate(constraints);
+  }
+  v.textField.stringValue = row.title;
+  v.textField.textColor = row.command.editable ? XNTheme.primaryText : XNTheme.secondaryText;
+  v.accessibilityLabel = row.title;
+  XNKeyCapsuleButton* capsule = v.capsule;
   capsule.commandID = identifier;
   capsule.commandTitle = row.title;
   capsule.comboText = row.combo.canonicalString ?: @"";
   capsule.readOnly = !row.command.editable;
   capsule.customized = row.customized;
-  capsule.recording = [_recordingID isEqualToString:identifier];
-  capsule.target = self;
-  capsule.action = @selector(capsuleClicked:);
+  capsule.recording = [_recordingCommandID isEqualToString:identifier];
   capsule.toolTip = row.command.editable ? @"Click to record a new shortcut"
                                          : @"Chromium's shortcut (read-only)";
   capsule.accessibilityHelp = capsule.toolTip;
-  // The row reads as one element: "New Tab, ⌘T", its controls inside.
-  v.accessibilityElement = YES;
-  v.accessibilityRole = NSAccessibilityGroupRole;
-  v.accessibilityLabel = row.title;
-  [v addSubview:name];
-  [v addSubview:capsule];
-  NSMutableArray* constraints = [@[
-    [name.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:6],
-    [name.centerYAnchor constraintEqualToAnchor:v.centerYAnchor],
-    [capsule.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-4],
-    [capsule.centerYAnchor constraintEqualToAnchor:v.centerYAnchor],
-  ] mutableCopy];
-  NSView* rightOfName = capsule;
-  if (row.command.editable && [store offersPriorityForCommand:identifier]) {
+  if (NSButton* p = v.priority) {
     BOOL website = [store priorityForCommand:identifier] == XNShortcutPriorityWebsite;
     NSString* symbol = website ? @"globe" : @"macwindow";
     NSString* tip = website ? @"The website takes priority: pages that use these keys get them first"
                             : @"Xenon takes priority: the keys never reach the page";
-    NSButton* p = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:symbol
-                                                       accessibilityDescription:tip]
-                                                ?: [[NSImage alloc] init]
-                                     target:self
-                                     action:@selector(priorityClicked:)];
-    p.bordered = NO;
+    p.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:tip];
     p.toolTip = tip;
     p.accessibilityLabel = [NSString stringWithFormat:@"%@: %@", row.title, tip];
     p.accessibilityHelp = @"Toggles who gets the keys first when a page uses them too";
     p.identifier = identifier;
     p.state = website ? NSControlStateValueOn : NSControlStateValueOff;
     p.contentTintColor = website ? XNTheme.accent : XNTheme.secondaryText;
-    p.translatesAutoresizingMaskIntoConstraints = NO;
-    [v addSubview:p];
-    [constraints addObjectsFromArray:@[
-      [p.trailingAnchor constraintEqualToAnchor:capsule.leadingAnchor constant:-6],
-      [p.centerYAnchor constraintEqualToAnchor:v.centerYAnchor],
-      [p.widthAnchor constraintEqualToConstant:18],
-    ]];
-    rightOfName = p;
-    _priorityButtons[identifier] = p;
   }
-  [constraints addObject:[name.trailingAnchor constraintLessThanOrEqualToAnchor:rightOfName.leadingAnchor
-                                                                       constant:-8]];
-  XNActivate(constraints);
-  _capsules[identifier] = capsule;
   return v;
 }
 
@@ -554,7 +495,10 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 }
 
 - (NSView*)tableView:(NSTableView*)tableView viewForTableColumn:(NSTableColumn*)column row:(NSInteger)row {
-  return row >= 0 && row < (NSInteger)_rowViews.count ? _rowViews[row] : nil;
+  if (row < 0 || row >= (NSInteger)_items.count) return nil;
+  id item = _items[row];
+  return [item isKindOfClass:XNShortcutSection.class] ? [self headerViewFor:item]
+                                                     : [self viewForRow:item store:self.shortcutStore];
 }
 
 - (BOOL)tableView:(NSTableView*)tableView isGroupRow:(NSInteger)row {
@@ -565,16 +509,27 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   return NO;
 }
 
+- (XNShortcutCell*)cellForCommand:(NSString*)commandID {
+  for (NSUInteger i = 0; i < _items.count; ++i) {
+    XNShortcutRow* row = _items[i];
+    if ([row isKindOfClass:XNShortcutRow.class] && [row.command.identifier isEqualToString:commandID]) {
+      return (XNShortcutCell*)[_tableView viewAtColumn:0 row:i makeIfNecessary:YES];
+    }
+  }
+  return nil;
+}
+
 - (NSButton*)capsuleForCommand:(NSString*)commandID {
-  return _capsules[commandID];
+  return [self cellForCommand:commandID].capsule;
 }
 
 - (NSButton*)priorityButtonForCommand:(NSString*)commandID {
-  return _priorityButtons[commandID];
+  return [self cellForCommand:commandID].priority;
 }
 
 - (NSString*)titleForCommand:(NSString*)commandID {
-  return _titles[commandID];
+  XNKeyCapsuleButton* capsule = [self cellForCommand:commandID].capsule;
+  return capsule.readOnly ? nil : capsule.commandTitle;
 }
 
 #pragma mark Search
@@ -593,8 +548,8 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 
 - (void)setSearchText:(NSString*)text mode:(XNShortcutSearchMode)mode {
   (void)self.view;
-  _search.stringValue = text ?: @"";
-  _mode.selectedSegment = mode;
+  _searchField.stringValue = text ?: @"";
+  _modeControl.selectedSegment = mode;
   [self reloadRows];
 }
 
@@ -605,17 +560,17 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 #pragma mark Recording
 
 - (void)showWarning:(NSString*)text {
-  _warning.stringValue = text ?: @"";
-  _warning.hidden = text.length == 0;
+  _warningLabel.stringValue = text ?: @"";
+  _warningLabel.hidden = text.length == 0;
 }
 
 - (void)beginRecordingForCommand:(NSString*)commandID {
   (void)self.view;
   if (![XNShortcutRegistry commandWithIdentifier:commandID].editable) return;
   [self cancelRecording];
-  _recordingID = [commandID copy];
+  _recordingCommandID = [commandID copy];
   [self showWarning:@""];
-  _capsules[commandID].recording = YES;
+  [self cellForCommand:commandID].capsule.recording = YES;
   [self takeKeyboard];
 }
 
@@ -623,24 +578,24 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   (void)self.view;
   [self cancelRecording];
   _recordingSearch = YES;
-  _search.placeholderString = @"Press the keys now (Esc cancels)";
-  _search.stringValue = @"";
+  _searchField.placeholderString = @"Press the keys now (Esc cancels)";
+  _searchField.stringValue = @"";
   [self showRecordSearchListening:YES];
   [self takeKeyboard];
 }
 
 // The Search by Keys button while it listens: accent, "Press Keys…".
 - (void)showRecordSearchListening:(BOOL)on {
-  if (!_recordSearch) return;
-  _recordSearch.title = on ? @"Press Keys…" : @"Search by Keys";
-  _recordSearch.image = [NSImage imageWithSystemSymbolName:on ? @"record.circle.fill" : @"keyboard"
+  if (!_recordSearchButton) return;
+  _recordSearchButton.title = on ? @"Press Keys…" : @"Search by Keys";
+  _recordSearchButton.image = [NSImage imageWithSystemSymbolName:on ? @"record.circle.fill" : @"keyboard"
                                   accessibilityDescription:nil];
-  _recordSearch.contentTintColor = on ? XNTheme.accent : nil;
+  _recordSearchButton.contentTintColor = on ? XNTheme.accent : nil;
   if (@available(macOS 26.0, *)) {
-    _recordSearch.tintProminence = on ? NSTintProminencePrimary : NSTintProminenceAutomatic;
-    _recordSearch.bezelColor = on ? XNTheme.accent : nil;
+    _recordSearchButton.tintProminence = on ? NSTintProminencePrimary : NSTintProminenceAutomatic;
+    _recordSearchButton.bezelColor = on ? XNTheme.accent : nil;
   }
-  _recordSearch.accessibilityValue = on ? @"listening" : nil;
+  _recordSearchButton.accessibilityValue = on ? @"listening" : nil;
 }
 
 - (void)takeKeyboard {
@@ -649,11 +604,11 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 }
 
 - (void)endRecording {
-  BOOL wasRecording = _recordingID || _recordingSearch;
-  if (_recordingID) _capsules[_recordingID].recording = NO;
-  _recordingID = nil;
+  BOOL wasRecording = _recordingCommandID || _recordingSearch;
+  if (_recordingCommandID) [self cellForCommand:_recordingCommandID].capsule.recording = NO;
+  _recordingCommandID = nil;
   _recordingSearch = NO;
-  _search.placeholderString = @"Search by name or shortcut";
+  _searchField.placeholderString = @"Search by name or shortcut";
   [self showRecordSearchListening:NO];
   if (wasRecording && _catcher.window.firstResponder == _catcher) {
     _endingRecording = YES;
@@ -671,7 +626,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 }
 
 - (BOOL)handleRecordingKeyEvent:(NSEvent*)event {
-  if (!_recordingID && !_recordingSearch) return NO;
+  if (!_recordingCommandID && !_recordingSearch) return NO;
   if (event.type != NSEventTypeKeyDown) return YES;
   XNKeyCombo* combo = [XNKeyCombo comboWithEvent:event];
   const NSEventModifierFlags mods = event.modifierFlags & kMods;
@@ -682,10 +637,10 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   if (!mods && ([combo.key isEqualToString:@"⌫"] || [combo.key isEqualToString:@"⌦"])) {
     if (_recordingSearch) {
       [self endRecording];
-      _search.stringValue = @"";
+      _searchField.stringValue = @"";
       [self reloadRows];
     } else {
-      NSString* identifier = _recordingID;
+      NSString* identifier = _recordingCommandID;
       [self endRecording];
       [self.shortcutStore clearCommand:identifier];
       [self reloadRows];
@@ -695,11 +650,11 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   if (!combo) return YES;  // A key Xenon cannot name: keep listening.
   if (_recordingSearch) {
     [self endRecording];
-    _search.stringValue = combo.canonicalString;
+    _searchField.stringValue = combo.canonicalString;
     [self reloadRows];
     return YES;
   }
-  NSString* identifier = _recordingID;
+  NSString* identifier = _recordingCommandID;
   [self endRecording];
   XNShortcutCheck* check = [self.shortcutStore setCombo:combo forCommand:identifier];
   [self reloadRows];
@@ -708,7 +663,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 }
 
 - (void)capsuleClicked:(XNKeyCapsuleButton*)sender {
-  if ([_recordingID isEqualToString:sender.commandID]) {
+  if ([_recordingCommandID isEqualToString:sender.commandID]) {
     [self cancelRecording];
     return;
   }
@@ -746,14 +701,14 @@ XNGlassView* Card(NSView* content, CGFloat width) {
     XNKeyCapsuleButton* cap = [[XNKeyCapsuleButton alloc] initWithFrame:NSMakeRect(0, 0, 60, 22)];
     cap.comboText = [store comboForCommand:identifier].canonicalString ?: @"";
     cap.readOnly = YES;
-    NSStackView* row = HRow(@[ Body(name), XNFlexibleSpacer(), cap ], 12);
+    NSStackView* row = XNHStack(@[ Body(name), XNFlexibleSpacer(), cap ], 12);
     [rows addObject:row];
   }
   NSButton* done = XNCreatePrimaryButton(@"Done", self, @selector(closeEssentials));
   done.keyEquivalent = @"\r";
-  NSStackView* footer = HRow(@[ XNFlexibleSpacer(), done ], 8);
+  NSStackView* footer = XNHStack(@[ XNFlexibleSpacer(), done ], 8);
   [rows addObject:footer];
-  NSStackView* stack = VStack(rows, 10);
+  NSStackView* stack = XNVStack(rows, 10);
   stack.edgeInsets = NSEdgeInsetsMake(20, 24, 20, 24);
   FillWidth(stack, [rows subarrayWithRange:NSMakeRange(1, rows.count - 1)]);
   NSPanel* panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 380, 420)
@@ -770,15 +725,15 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   [content layoutSubtreeIfNeeded];
   [panel setContentSize:stack.fittingSize];
   _essentialsLines = lines;
-  _sheet = panel;
-  if (NSWindow* host = self.hostWindow ?: _table.window) {
+  _essentialsSheet = panel;
+  if (NSWindow* host = self.hostWindow ?: _tableView.window) {
     [host beginSheet:panel completionHandler:nil];
   }
 }
 
 - (void)closeEssentials {
-  NSWindow* sheet = _sheet;
-  _sheet = nil;
+  NSWindow* sheet = _essentialsSheet;
+  _essentialsSheet = nil;
   if (sheet.sheetParent) {
     [sheet.sheetParent endSheet:sheet];
   }
@@ -788,7 +743,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
 #pragma mark Reset, export, import
 
 - (void)resetAllClicked:(id)sender {
-  NSWindow* host = self.hostWindow ?: _table.window;
+  NSWindow* host = self.hostWindow ?: _tableView.window;
   if (!host) {
     [self resetAllShortcuts];
     return;
@@ -842,18 +797,10 @@ XNGlassView* Card(NSView* content, CGFloat width) {
     if (NSURL* url = _exportURLHandler()) [self exportShortcutsToURL:url];
     return;
   }
-  NSSavePanel* panel = [NSSavePanel savePanel];
-  panel.nameFieldStringValue = @"Xenon Shortcuts.json";
-  panel.allowedContentTypes = @[ UTTypeJSON ];
   __weak XNShortcutsPane* weakSelf = self;
-  void (^done)(NSModalResponse) = ^(NSModalResponse r) {
-    if (r == NSModalResponseOK && panel.URL) [weakSelf exportShortcutsToURL:panel.URL];
-  };
-  if (NSWindow* host = self.hostWindow) {
-    [panel beginSheetModalForWindow:host completionHandler:done];
-  } else {
-    done([panel runModal]);
-  }
+  PickJSON(self.hostWindow, @"Xenon Shortcuts.json", ^(NSURL* url) {
+    [weakSelf exportShortcutsToURL:url];
+  });
 }
 
 - (void)importClicked:(id)sender {
@@ -861,17 +808,8 @@ XNGlassView* Card(NSView* content, CGFloat width) {
     if (NSURL* url = _importURLHandler()) [self importShortcutsFromURL:url];
     return;
   }
-  NSOpenPanel* panel = [NSOpenPanel openPanel];
-  panel.allowedContentTypes = @[ UTTypeJSON ];
   __weak XNShortcutsPane* weakSelf = self;
-  void (^done)(NSModalResponse) = ^(NSModalResponse r) {
-    if (r == NSModalResponseOK && panel.URL) [weakSelf importShortcutsFromURL:panel.URL];
-  };
-  if (NSWindow* host = self.hostWindow) {
-    [panel beginSheetModalForWindow:host completionHandler:done];
-  } else {
-    done([panel runModal]);
-  }
+  PickJSON(self.hostWindow, nil, ^(NSURL* url) { [weakSelf importShortcutsFromURL:url]; });
 }
 
 - (BOOL)exportShortcutsToURL:(NSURL*)url {
@@ -910,21 +848,18 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   [self cancelRecording];
   [self closeEssentials];
   [super invalidate];
-  _search = nil;
-  _recordSearch = nil;
-  _mode = nil;
-  _table = nil;
-  _empty = nil;
-  _warning = nil;
-  _resetAll = nil;
-  _more = nil;
+  _searchField = nil;
+  _recordSearchButton = nil;
+  _modeControl = nil;
+  _tableView = nil;
+  _emptyLabel = nil;
+  _warningLabel = nil;
+  _resetAllButton = nil;
+  _moreButton = nil;
   _moreMenu = nil;
   _cards = nil;
   _catcher = nil;
   _items = nil;
-  _rowViews = nil;
-  _capsules = nil;
-  _priorityButtons = nil;
 }
 
 @end
