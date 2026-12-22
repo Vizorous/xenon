@@ -55,6 +55,8 @@ source_set("chromium") {
     "xn_link_peek.mm",
     "xn_chromium_pathfinder.h",
     "xn_chromium_pathfinder.mm",
+    "xn_welcome_favicons.h",
+    "xn_welcome_favicons.mm",
     "xn_chromium_profiles.mm",
     "xn_chromium_shortcuts.h",
     "xn_chromium_shortcuts.mm",

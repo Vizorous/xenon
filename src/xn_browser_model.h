@@ -493,6 +493,15 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // delivers it later. The mock has none.
 - (nullable NSImage*)faviconForPageURL:(NSString*)url
                             completion:(nullable void (^)(NSImage* image))completion;
+// The welcome's picked apps: fetch each page's own icon (apple-touch-icon or
+// <link rel=icon>, else /favicon.ico) through this profile's network stack and
+// store it in its favicon database under the page URL, so the new favorites
+// show real icons in the first window. Only these URLs are fetched; no
+// favicon servers. Failures are silent. |completion| (main thread, may be
+// nil) gets how many icons were stored. The mock records the URLs and stores
+// nothing.
+- (void)prefetchFaviconsForPageURLs:(NSArray<NSString*>*)urls
+                         completion:(nullable void (^)(NSInteger stored))completion;
 // A private window (Chromium: incognito or guest profile). It has exactly
 // one space (named "Private" / "Guest"), no favorites, and nothing it does
 // is persisted. The UI drops space switching and favorites and uses the

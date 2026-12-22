@@ -116,6 +116,10 @@ extern "C" void XNRunUITests(void);
     }
     _welcome = [[XNWelcomeController alloc] initWithScreen:screen quiet:screen != nil];
     _welcome.previewInteraction = [self hasArg:@"--welcome-preview"];
+    __weak XNMockEngine* weakModel = model;
+    _welcome.onAppsPicked = ^(NSArray<NSString*>* urls) {
+      [weakModel prefetchFaviconsForPageURLs:urls completion:nil];
+    };
     __weak XNAppDelegate* weakSelf = self;
     [_welcome showWithCompletion:^(XNWelcomeChoices* choices) {
       NSLog(@"welcome finished: %@", choices);

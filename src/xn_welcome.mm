@@ -905,6 +905,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
     if (url && (NSInteger)urls.count < kXNMaxFavorites) [urls addObject:url];
   }
   _choices.appURLs = urls;
+  if (urls.count && _onAppsPicked) _onAppsPicked([urls copy]);
   [self goToPage:4];
 }
 

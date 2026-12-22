@@ -79,6 +79,12 @@ void TestWelcome(void) {
         @"welcome: default choices (DuckDuckGo, every Helium service on, no apps)");
 
   XNWelcomeController* welcome = [[XNWelcomeController alloc] initWithScreen:screen quiet:YES];
+  // Leaving Apps prefetches the picked apps' icons (the mock's stub records
+  // them and fetches nothing).
+  XNMockEngine* model = [XNMockEngine emptyEngine];
+  welcome.onAppsPicked = ^(NSArray<NSString*>* urls) {
+    [model prefetchFaviconsForPageURLs:urls completion:nil];
+  };
   __block int calls = 0;
   __block XNWelcomeChoices* result = nil;
   [welcome showWithCompletion:^(XNWelcomeChoices* choices) {
@@ -153,7 +159,11 @@ void TestWelcome(void) {
   Spin(0.4);
   Check(WelcomeControl(welcome.pageView, @"Add 3 apps") != nil, @"welcome: \"Add 3 apps\"");
   WelcomeSnapshot(welcome, @"welcome-3-apps");
+  Check(model.prefetchedFaviconURLs.count == 0, @"welcome: no icon fetch while picking");
   Check(WelcomePress(welcome, @"Add 3 apps"), @"welcome: Add 3 apps");
+  Check([model.prefetchedFaviconURLs
+            isEqualToArray:@[ @"https://github.com/", @"https://mail.google.com/", @"https://claude.ai/" ]],
+        @"welcome: leaving Apps prefetches the picked apps' icons only");
 
   // Password manager.
   Check(WelcomeWait(^BOOL { return welcome.page == 4 && !welcome.window.ignoresMouseEvents; }, 3),

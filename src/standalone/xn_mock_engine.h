@@ -59,6 +59,9 @@ NS_ASSUME_NONNULL_BEGIN
 // A private window's engine: one "Private" Space, no favorites.
 + (instancetype)privateEngine;
 - (instancetype)init NS_UNAVAILABLE;
+// Every URL given to -prefetchFaviconsForPageURLs:completion: (the stub
+// fetches nothing), in order.
+@property(nonatomic, readonly) NSArray<NSString*>* prefetchedFaviconURLs;
 
 @property(nonatomic, readonly) XNMockWindow* window;
 // The stand-in profile's cookie jar of |space|'s engine (empty for none).

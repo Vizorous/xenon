@@ -223,6 +223,7 @@ NSString* Trimmed(NSString* s) {
 #pragma mark - XNMockEngine
 
 @implementation XNMockEngine {
+  NSArray<NSString*>* _prefetchedFavicons;
   // Strong: a window lives as long as any of its engines (tests hold one).
   XNMockWindow* _window;
   // Tabs paused by -togglePlayPauseForTab: that were audible (resuming makes
@@ -1174,6 +1175,21 @@ static NSMutableDictionary<XNBrowserSettingKey, id>* MockBrowserSettings() {
 
 - (NSImage*)faviconForPageURL:(NSString*)url completion:(void (^)(NSImage* image))completion {
   return nil;
+}
+
+// Stub: no network in the standalone app.
+- (void)prefetchFaviconsForPageURLs:(NSArray<NSString*>*)urls
+                         completion:(void (^)(NSInteger stored))completion {
+  _prefetchedFavicons = [(_prefetchedFavicons ?: @[]) arrayByAddingObjectsFromArray:urls ?: @[]];
+  if (completion) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      completion(0);
+    });
+  }
+}
+
+- (NSArray<NSString*>*)prefetchedFaviconURLs {
+  return _prefetchedFavicons ?: @[];
 }
 
 #pragma mark Profiles (one per Space)

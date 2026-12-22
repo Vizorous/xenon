@@ -1222,6 +1222,12 @@ NSScreen* ScreenForFrame(NSRect frame) {
     const bool quiet = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("xenon-welcome") == "quiet";
     XNWelcomeController* welcome = [[XNWelcomeController alloc] initWithScreen:ScreenForFrame(_hostWindow.frame)
                                                                          quiet:quiet];
+    // Leaving Apps with apps picked: their real icons are fetched into this
+    // profile's favicon database while the welcome finishes.
+    __weak XNWindowHost* weakHost = self;
+    welcome.onAppsPicked = ^(NSArray<NSString*>* urls) {
+      [[weakHost boundModel] prefetchFaviconsForPageURLs:urls completion:nil];
+    };
     WelcomeController() = welcome;
     [WelcomeWaiting() addObject:self];
     [welcome showWithCompletion:^(XNWelcomeChoices* choices) {

@@ -61,6 +61,7 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_welcome_favicons.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_helium_settings.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_change_registrar.h"
@@ -2140,6 +2141,42 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       }),
       _faviconTracker.get());
   return nil;
+}
+
+- (void)prefetchFaviconsForPageURLs:(NSArray<NSString*>*)urls
+                         completion:(void (^)(NSInteger stored))completion {
+  void (^done)(NSInteger) = [completion copy];
+  Profile* profile = _browser ? _browser->GetProfile() : nullptr;
+  __weak XNChromiumBrowserModel* weakSelf = self;
+  xenon::PrefetchWelcomeFavicons(profile, urls, ^(NSArray<NSString*>* stored) {
+    XNChromiumBrowserModel* strongSelf = weakSelf;
+    // Favorites already shown without an icon pick up the stored one.
+    for (NSString* url in strongSelf ? stored : @[]) {
+      NSString* key = FaviconCacheKey(GURL(base::SysNSStringToUTF8(url)));
+      [strongSelf->_faviconMisses removeObjectForKey:key];
+      [strongSelf faviconForPageURL:url
+                         completion:^(NSImage* image) {
+                           XNChromiumBrowserModel* model = weakSelf;
+                           if (!model || !image) {
+                             return;
+                           }
+                           BOOL changed = NO;
+                           for (XNTab* tab in model->_favoriteTabs.allValues) {
+                             if (!tab.favicon && tab.url &&
+                                 [FaviconCacheKey(GURL(base::SysNSStringToUTF8(tab.url))) isEqualToString:key]) {
+                               tab.favicon = image;
+                               changed = YES;
+                             }
+                           }
+                           if (changed) {
+                             [model notify];
+                           }
+                         }];
+    }
+    if (done) {
+      done((NSInteger)stored.count);
+    }
+  });
 }
 
 #pragma mark Archive

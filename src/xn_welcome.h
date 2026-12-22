@@ -72,6 +72,10 @@ NS_ASSUME_NONNULL_BEGIN
 // Lab parity: the scripted demo the welcome lab runs with
 // --preview-interaction (fixed picks, then finishes by itself).
 @property(nonatomic) BOOL previewInteraction;
+// Called when the user leaves the Apps page with apps picked (Continue), with
+// their page URLs in pick order. The host prefetches their icons
+// (-prefetchFaviconsForPageURLs:completion:). Not called for "Skip for now".
+@property(nonatomic, copy, nullable) void (^onAppsPicked)(NSArray<NSString*>* urls);
 @end
 
 NS_ASSUME_NONNULL_END
