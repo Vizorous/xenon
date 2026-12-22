@@ -184,6 +184,11 @@ static BOOL XNEventCoveredByOtherView(NSView* view, NSEvent* event) {
   BOOL _pressShown;
 }
 
+- (void)didAddSubview:(NSView*)subview {
+  [super didAddSubview:subview];
+  [subview xn_syncForeground];
+}
+
 - (void)setPressShown:(BOOL)shown {
   if (_pressShown == shown) {
     return;
@@ -295,8 +300,16 @@ XN_REDRAW_OBJECT_SETTER(NSColor*, hoverFillColor, HoverFillColor)
 // Glyph placeholders are per-appearance bitmaps: swap on an appearance change.
 - (void)viewDidChangeEffectiveAppearance {
   [super viewDidChangeEffectiveAppearance];
+  [self xn_foregroundDidChange];
+}
+
+// The glyph is a foreground: it follows the text colour, not the surfaces.
+- (void)xn_foregroundDidChange {
+  if (!_contentsImage) {
+    return;
+  }
   NSImage* fresh = [XNTheme placeholderRefreshed:_contentsImage
-                                      appearance:self.effectiveAppearance];
+                                      appearance:self.xn_foregroundDrawingAppearance];
   if (fresh != _contentsImage) {
     self.contentsImage = fresh;
   }
@@ -457,6 +470,10 @@ static NSPoint gTestPointer = {NAN, NAN};
 - (BOOL)isFlipped {
   return YES;
 }
+- (void)didAddSubview:(NSView*)subview {
+  [super didAddSubview:subview];
+  [subview xn_syncForeground];
+}
 @end
 
 #pragma mark - XNGlassView
@@ -475,6 +492,11 @@ static NSPoint gTestPointer = {NAN, NAN};
   XNSpaceBackgroundView* _layoutTintBlend;
   BOOL _layoutTintBlending;
   NSMutableArray<NSView*>* _observedViews;
+}
+
+- (void)didAddSubview:(NSView*)subview {
+  [super didAddSubview:subview];
+  [subview xn_syncForeground];
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -745,7 +767,6 @@ static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4
   }
   [self ensureLayoutTintClip];
   _layoutTintClip.layer.cornerRadius = _cornerRadius;
-  [self syncLayoutTintAppearance];
   if (points.count) {
     [_layoutTint setPoints:points patternID:@"none" patternOpacity:0 animated:animated && self.window != nil];
   }
@@ -779,13 +800,6 @@ static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4
   }
 }
 
-// The tint copies the reference background, so it resolves its colours in
-// the reference's appearance, not the chrome's (which may follow the
-// background's luminance instead of the system).
-- (void)syncLayoutTintAppearance {
-  _layoutTintClip.appearance = _layoutTintReference.appearance;
-}
-
 static CGFloat ClampedTintAlpha(NSArray<NSColor*>* points, CGFloat alpha) {
   return points.count ? std::min<CGFloat>(1, std::max<CGFloat>(0, alpha)) : 0;
 }
@@ -801,7 +815,6 @@ static CGFloat ClampedTintAlpha(NSArray<NSColor*>* points, CGFloat alpha) {
     return;
   }
   [self ensureLayoutTintClip];
-  [self syncLayoutTintAppearance];
   progress = std::min<CGFloat>(1, std::max<CGFloat>(0, progress));
   // A fade from -setLayoutTintPoints: still running gives way to the blend.
   [_layoutTintClip.layer removeAllAnimations];
@@ -1673,31 +1686,38 @@ static float XNShownOpacity(CALayer* layer) {
   }
   self.layer.cornerRadius = _squircleRadius;
   self.layer.cornerCurve = kCACornerCurveContinuous;
-  NSColor* fill = nil;
-  if (self.cell.highlighted) {
-    fill = [XNTheme textWithAlpha:0.12];
-  } else if (_hovered) {
-    fill = [XNTheme iconHoverFill];
-  }
-  self.layer.backgroundColor = fill ? fill.CGColor : nil;
+  // The glyph follows the foreground appearance; the pill is a surface.
+  [self.xn_systemDrawingAppearance performAsCurrentDrawingAppearance:^{
+    NSColor* fill = nil;
+    if (self.cell.highlighted) {
+      fill = [XNTheme textWithAlpha:0.12];
+    } else if (self->_hovered) {
+      fill = [XNTheme iconHoverFill];
+    }
+    self.layer.backgroundColor = fill ? fill.CGColor : nil;
+  }];
+}
+
+- (BOOL)xn_isForegroundLeaf {
+  return YES;
+}
+
+- (void)xn_foregroundDidChange {
+  self.needsDisplay = YES;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
   [self updatePill];
-  if (_hovered || self.cell.highlighted) {
-    NSColor* fill = [XNTheme iconHoverFill];
-    if (self.cell.highlighted) {
-      fill = [XNTheme textWithAlpha:0.12];
-    }
-    [fill setFill];
-    NSRect r = self.bounds;
-    if (_squircleRadius > 0) {
-      // Drawn by the layer (continuous corners); see -updatePill.
-    } else {
+  if ((_hovered || self.cell.highlighted) && _squircleRadius <= 0) {
+    [self.xn_systemDrawingAppearance performAsCurrentDrawingAppearance:^{
+      NSColor* fill = self.cell.highlighted ? [XNTheme textWithAlpha:0.12]
+                                            : [XNTheme iconHoverFill];
+      [fill setFill];
+      NSRect r = self.bounds;
       CGFloat radius = MIN(NSWidth(r), NSHeight(r)) / 2;
       [[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius]
           fill];
-    }
+    }];
   }
   [super drawRect:dirtyRect];
 }

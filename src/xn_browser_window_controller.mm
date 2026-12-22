@@ -1476,6 +1476,9 @@ static CGFloat XNBackgroundLuminance(NSArray<NSColor*>* points) {
 // (luminance 0.0123) vs white text, which meet at a luminance of ~0.206.
 static const CGFloat kXNLightBackgroundLuminance = 0.206;
 
+// Only the text and glyph colours follow the background (|xn_foregroundAppearance|
+// on the chrome root, applied to the leaf text / icon views); surfaces, glass
+// and separators stay in the system appearance.
 - (void)applyChromeAppearanceForLuminance:(CGFloat)luminance {
   if (self.privateWindow || !_chromeRootView) {
     return;
@@ -1484,19 +1487,11 @@ static const CGFloat kXNLightBackgroundLuminance = 0.206;
       : [NSAppearance appearanceNamed:luminance > kXNLightBackgroundLuminance
                                           ? NSAppearanceNameAqua
                                           : NSAppearanceNameDarkAqua];
-  if (_chromeRootView.appearance == want || [_chromeRootView.appearance.name isEqual:want.name]) {
+  NSAppearance* have = _chromeRootView.xn_foregroundAppearance;
+  if (have == want || [have.name isEqual:want.name]) {
     return;
   }
-  _chromeRootView.appearance = want;
-  // The page and the background itself keep the system appearance (the
-  // background adapts its colours to it, so it must not flip with the text).
-  NSAppearance* system = want ? NSApp.effectiveAppearance : nil;
-  _webClip.appearance = system;
-  _spaceBackgroundView.appearance = system;
-  _blendOverlay.appearance = system;
-  for (XNGlassView* glass in [self chromeGlassViews]) {
-    glass.layoutTintView.appearance = system;
-  }
+  [_chromeRootView xn_setForegroundRoot:want];
 }
 
 - (void)updateChromeAppearance {
@@ -1697,7 +1692,6 @@ static const CGFloat kXNLightBackgroundLuminance = 0.206;
     XNPinEdges(_blendOverlay, _spaceBackgroundView.superview, NSEdgeInsetsZero);
   }
   _blendOverlay.hidden = NO;
-  _blendOverlay.appearance = _spaceBackgroundView.appearance;
   [_blendOverlay setPoints:b.points patternID:b.pattern patternOpacity:b.opacity seed:b.seed animated:NO];
   _blendOverlay.glassLevel = b.level;
   _blendOverlay.alphaValue = toHas ? progress : 1;
@@ -2609,7 +2603,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   popover.behavior = NSPopoverBehaviorApplicationDefined;
   popover.contentViewController = vc;
   popover.contentSize = panel.frame.size;
-  popover.appearance = _chromeRootView.effectiveAppearance ?: self.window.effectiveAppearance;
+  popover.appearance = self.window.effectiveAppearance;
   _customizePopover = popover;
   _customizePanel = panel;
   _customizeSpace = space;

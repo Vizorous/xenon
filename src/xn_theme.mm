@@ -417,3 +417,101 @@ NSTextField* XNLabel(NSString* text, NSFont* font, NSColor* color) {
   label.translatesAutoresizingMaskIntoConstraints = NO;
   return label;
 }
+
+#pragma mark - Foreground appearance
+
+@interface XNForegroundHolder : NSObject
+@property(nonatomic, strong, nullable) NSAppearance* appearance;
+@end
+@implementation XNForegroundHolder
+@end
+
+static const void* kForegroundHolderKey = &kForegroundHolderKey;
+
+static XNForegroundHolder* ForegroundHolderOf(NSView* view) {
+  for (NSView* v = view; v; v = v.superview) {
+    XNForegroundHolder* holder = objc_getAssociatedObject(v, kForegroundHolderKey);
+    if (holder) {
+      return holder;
+    }
+  }
+  return nil;
+}
+
+static BOOL SameAppearance(NSAppearance* a, NSAppearance* b) {
+  return a == b || [a.name isEqual:b.name];
+}
+
+static void ApplyForeground(NSView* view, NSAppearance* fg) {
+  if ([view respondsToSelector:@selector(xn_followsSystemForeground)] &&
+      [(id<XNForegroundView>)view xn_followsSystemForeground]) {
+    fg = nil;
+  }
+  BOOL leaf = [view isKindOfClass:NSTextField.class] ||
+              [view isKindOfClass:NSImageView.class] ||
+              ([view respondsToSelector:@selector(xn_isForegroundLeaf)] &&
+               [(id<XNForegroundView>)view xn_isForegroundLeaf]);
+  if (leaf && !SameAppearance(view.appearance, fg)) {
+    view.appearance = fg;
+  }
+  if ([view respondsToSelector:@selector(xn_foregroundDidChange)]) {
+    [(id<XNForegroundView>)view xn_foregroundDidChange];
+  }
+  for (NSView* sub in view.subviews) {
+    ApplyForeground(sub, fg);
+  }
+}
+
+@implementation NSView (XNForeground)
+
+- (NSAppearance*)xn_foregroundAppearance {
+  return ForegroundHolderOf(self).appearance;
+}
+
+- (NSAppearance*)xn_foregroundDrawingAppearance {
+  for (NSView* v = self; v; v = v.superview) {
+    if ([v respondsToSelector:@selector(xn_followsSystemForeground)] &&
+        [(id<XNForegroundView>)v xn_followsSystemForeground]) {
+      return self.xn_systemDrawingAppearance;
+    }
+    XNForegroundHolder* holder = objc_getAssociatedObject(v, kForegroundHolderKey);
+    if (holder) {
+      return holder.appearance ?: self.xn_systemDrawingAppearance;
+    }
+  }
+  return self.effectiveAppearance;
+}
+
+- (NSAppearance*)xn_systemDrawingAppearance {
+  return self.window.effectiveAppearance ?: NSApp.effectiveAppearance;
+}
+
+- (void)xn_setForegroundRoot:(NSAppearance*)appearance {
+  XNForegroundHolder* holder = objc_getAssociatedObject(self, kForegroundHolderKey);
+  if (!holder) {
+    holder = [[XNForegroundHolder alloc] init];
+    objc_setAssociatedObject(self, kForegroundHolderKey, holder,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  holder.appearance = appearance;
+  ApplyForeground(self, appearance);
+}
+
+- (void)xn_syncForeground {
+  // Without a foreground every view already has the system appearance.
+  NSAppearance* fg = ForegroundHolderOf(self).appearance;
+  if (!fg) {
+    return;
+  }
+  for (NSView* v = self.superview; v; v = v.superview) {
+    if ([v respondsToSelector:@selector(xn_followsSystemForeground)] &&
+        [(id<XNForegroundView>)v xn_followsSystemForeground]) {
+      fg = nil;
+      break;
+    }
+  }
+  ApplyForeground(self, fg);
+}
+
+@end
+

@@ -103,6 +103,42 @@ BOOL XNIsDarkAppearance(NSAppearance* _Nullable appearance);
 
 @end
 
+// Foreground appearance: only text and glyph colours follow the Space
+// background's luminance (Aqua = dark ink on a light background, DarkAqua =
+// light ink on a dark one, nil = the system's); surfaces, glass and
+// separators keep the system appearance. The chrome root holds it
+// (-xn_setForegroundRoot:); leaf text / icon views below get it as their own
+// .appearance, and custom-drawn views resolve their glyph and text colours
+// under -xn_foregroundDrawingAppearance while drawing fills in
+// -xn_systemDrawingAppearance.
+@interface NSView (XNForeground)
+// The nearest ancestor-or-self root's appearance; nil without a root.
+@property(nonatomic, readonly, nullable) NSAppearance* xn_foregroundAppearance;
+// For drawing text and glyphs: the foreground, else the view's own.
+@property(nonatomic, readonly) NSAppearance* xn_foregroundDrawingAppearance;
+// For drawing fills, separators and shadows: the window's (system) one.
+@property(nonatomic, readonly) NSAppearance* xn_systemDrawingAppearance;
+// Makes this view the root of |appearance| and applies it to the subtree.
+- (void)xn_setForegroundRoot:(nullable NSAppearance*)appearance;
+// Applies the current foreground to this view and its subtree (a view just
+// added, a row whose "follows the system" state changed).
+- (void)xn_syncForeground;
+@end
+
+// Optional hooks of views in the chrome.
+@protocol XNForegroundView <NSObject>
+@optional
+// YES: a leaf drawing glyphs / text itself (e.g. an icon button): it gets the
+// foreground as its appearance; it must draw its fills in
+// -xn_systemDrawingAppearance.
+- (BOOL)xn_isForegroundLeaf;
+// YES: this view and its subtree keep the system appearance (text over an
+// opaque system fill, e.g. the active tab row).
+- (BOOL)xn_followsSystemForeground;
+// The foreground changed (custom-drawn views re-render).
+- (void)xn_foregroundDidChange;
+@end
+
 // Convenience: non-editable, non-selectable single line label.
 NSTextField* XNLabel(NSString* text, NSFont* font, NSColor* color);
 

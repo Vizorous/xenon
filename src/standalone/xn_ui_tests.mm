@@ -3052,8 +3052,39 @@ static NSColor* TC(CGFloat r, CGFloat g, CGFloat b) {
   return [NSColor colorWithSRGBRed:r green:g blue:b alpha:1];
 }
 
+static void CollectTextFields(NSView* v, NSMutableArray<NSTextField*>* out) {
+  if ([v isKindOfClass:NSTextField.class] && ((NSTextField*)v).stringValue.length &&
+      !v.hidden) {
+    [out addObject:(NSTextField*)v];
+  }
+  for (NSView* sub in v.subviews) {
+    CollectTextFields(sub, out);
+  }
+}
+
+static BOOL UnderSystemForegroundView(NSView* v) {
+  for (; v; v = v.superview) {
+    if ([v respondsToSelector:@selector(xn_followsSystemForeground)] &&
+        [(id<XNForegroundView>)v xn_followsSystemForeground]) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+// Luminance of a colour as the view draws it.
+static CGFloat ResolvedLuminance(NSColor* color, NSAppearance* appearance) {
+  __block CGFloat lum = -1;
+  [appearance performAsCurrentDrawingAppearance:^{
+    NSColor* c = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    lum = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent;
+  }];
+  return lum;
+}
+
 void TestAutoContrast(void) {
-  Note(@"scenario: chrome appearance follows the background luminance");
+  Note(@"scenario: text and glyph colours follow the background luminance, surfaces the system");
+  NSAppearance* saved = NSApp.appearance;
   XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
@@ -3064,22 +3095,70 @@ void TestAutoContrast(void) {
   [model setBackgroundPoints:@[ TC(0.08, 0.1, 0.25) ] patternID:@"none" patternOpacity:0 forSpace:second];
   Spin(0.5);
   Layout(w);
-  auto dark = ^BOOL { return XNIsDarkAppearance(w.contentView.effectiveAppearance); };
-  Check(dark(), @"dark Space: dark appearance (light text)");
-  Snapshot(w, @"auto-contrast-dark", nil);
-  [model selectSpaceAtIndex:0];
-  Spin(1.0);
-  Layout(w);
-  Check(!dark(), @"pale yellow Space: light appearance (dark text)");
-  Snapshot(w, @"auto-contrast-light", nil);
-  [model selectSpaceAtIndex:(NSInteger)[model.spaceList.spaces indexOfObject:second]];
-  Spin(1.0);
-  Layout(w);
-  Check(dark(), @"switch back to dark Space flips to dark appearance");
-  [model setBackgroundPoints:@[ TC(1, 1, 1) ] patternID:@"none" patternOpacity:0 forSpace:second];
-  Spin(0.5);
-  Layout(w);
-  Check(!dark(), @"recolouring the shown Space to white flips live");
+  // Lowest / highest text luminance among the chrome's labels not on the
+  // active row (that one follows the system).
+  auto textRange = ^(CGFloat* lo, CGFloat* hi) {
+    NSMutableArray<NSTextField*>* fields = [NSMutableArray array];
+    CollectTextFields(w.contentView, fields);
+    *lo = 2;
+    *hi = -1;
+    NSUInteger n = 0;
+    for (NSTextField* f in fields) {
+      if (UnderSystemForegroundView(f) || !f.textColor) {
+        continue;
+      }
+      CGFloat l = ResolvedLuminance(f.textColor, f.effectiveAppearance);
+      *lo = MIN(*lo, l);
+      *hi = MAX(*hi, l);
+      ++n;
+    }
+    return n;
+  };
+  // A surface colour and the chrome's own appearance, as drawn.
+  auto surface = ^CGFloat {
+    return ResolvedLuminance(XNTheme.tabActiveFill, w.contentView.effectiveAppearance);
+  };
+  auto systemDark = ^BOOL { return XNIsDarkAppearance(NSApp.effectiveAppearance); };
+  auto chromeDark = ^BOOL { return XNIsDarkAppearance(w.contentView.effectiveAppearance); };
+  for (NSString* mode in @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]) {
+    NSApp.appearance = [NSAppearance appearanceNamed:mode];
+    Spin(0.3);
+    Layout(w);
+    NSString* tag = [mode isEqual:NSAppearanceNameAqua] ? @"system light" : @"system dark";
+    [model selectSpaceAtIndex:(NSInteger)[model.spaceList.spaces indexOfObject:second]];
+    Spin(1.0);
+    Layout(w);
+    CGFloat lo, hi;
+    Check(textRange(&lo, &hi) > 3, ([NSString stringWithFormat:@"%@: labels found", tag]));
+    Check(lo > 0.7, ([NSString stringWithFormat:@"%@: dark Space: text is light (lowest %.2f)", tag, lo]));
+    CGFloat darkSurface = surface();
+    Check(chromeDark() == systemDark(), ([NSString stringWithFormat:@"%@: dark Space: chrome surfaces follow the system", tag]));
+    if ([mode isEqual:NSAppearanceNameAqua]) {
+      Snapshot(w, @"auto-contrast-dark", nil);
+    }
+    [model selectSpaceAtIndex:0];
+    Spin(1.0);
+    Layout(w);
+    Check(textRange(&lo, &hi) > 3, ([NSString stringWithFormat:@"%@: labels found", tag]));
+    Check(hi < 0.5, ([NSString stringWithFormat:@"%@: pale Space: text is dark (highest %.2f)", tag, hi]));
+    Check(chromeDark() == systemDark(), ([NSString stringWithFormat:@"%@: pale Space: chrome surfaces follow the system", tag]));
+    Check(fabs(surface() - darkSurface) < 0.001, ([NSString stringWithFormat:@"%@: a surface colour is the same on a dark and a pale Space", tag]));
+    if ([mode isEqual:NSAppearanceNameAqua]) {
+      Snapshot(w, @"auto-contrast-light", nil);
+    }
+    [model selectSpaceAtIndex:(NSInteger)[model.spaceList.spaces indexOfObject:second]];
+    Spin(1.0);
+    Layout(w);
+    Check(textRange(&lo, &hi) > 3 && lo > 0.7, ([NSString stringWithFormat:@"%@: switching back flips the text to light", tag]));
+    [model setBackgroundPoints:@[ TC(1, 1, 1) ] patternID:@"none" patternOpacity:0 forSpace:second];
+    Spin(0.5);
+    Layout(w);
+    Check(textRange(&lo, &hi) > 3 && hi < 0.5, ([NSString stringWithFormat:@"%@: recolouring the shown Space to white flips live", tag]));
+    [model setBackgroundPoints:@[ TC(0.08, 0.1, 0.25) ] patternID:@"none" patternOpacity:0 forSpace:second];
+    Spin(0.5);
+    Layout(w);
+  }
+  NSApp.appearance = saved;
   Dispose(c);
 }
 

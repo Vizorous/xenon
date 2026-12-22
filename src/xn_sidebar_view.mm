@@ -110,7 +110,8 @@ constexpr CGFloat kDragAutoScrollSpeed = 520;  // pt/s at the edge.
 void ShowFavicon(XNBoxView* view, XNTab* tab) {
   if (!tab.favicon && XNTheme.symbolPlaceholders) {
     view.contentsImage =
-        [XNTheme globePlaceholderWithSize:16 appearance:view.effectiveAppearance];
+        [XNTheme globePlaceholderWithSize:16
+                                appearance:view.xn_foregroundDrawingAppearance];
     view.fillColor = nil;
     return;
   }
@@ -552,6 +553,13 @@ static BOOL XNHasFocusRing(NSView* host) {
   NSLayoutConstraint* _heightConstraint;
   NSLayoutConstraint* _faviconLeading;
   BOOL _spinning;
+  BOOL _syncedSystemForeground;
+}
+
+// The active row sits on a light (light mode) system fill, so its text and
+// glyphs follow the system appearance, not the Space background's.
+- (BOOL)xn_followsSystemForeground {
+  return _active;
 }
 
 - (instancetype)initWithTab:(XNTab*)tab active:(BOOL)active {
@@ -902,6 +910,10 @@ static BOOL XNHasFocusRing(NSView* host) {
   BOOL loading = _tab.loading;
   XNSetHiddenIfChanged(_favicon, loading);
   [self xn_setSpinning:loading];
+  if (_active != _syncedSystemForeground) {
+    _syncedSystemForeground = _active;
+    [self xn_syncForeground];
+  }
 }
 
 - (void)viewDidMoveToWindow {
@@ -1652,13 +1664,17 @@ static BOOL XNHasFocusRing(NSView* host) {
 }
 
 - (void)updateColor {
-  [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+  [self.xn_foregroundDrawingAppearance performAsCurrentDrawingAppearance:^{
     self->_shape.strokeColor = [XNTheme textWithAlpha:0.5].CGColor;
   }];
 }
 
 - (void)viewDidChangeEffectiveAppearance {
   [super viewDidChangeEffectiveAppearance];
+  [self updateColor];
+}
+
+- (void)xn_foregroundDidChange {
   [self updateColor];
 }
 
@@ -1956,8 +1972,11 @@ static BOOL XNHasFocusRing(NSView* host) {
   [super viewDidChangeEffectiveAppearance];
   self.needsDisplay = YES;
 }
+- (void)xn_foregroundDidChange {
+  self.needsDisplay = YES;
+}
 - (void)drawRect:(NSRect)dirty {
-  [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+  [self.xn_foregroundDrawingAppearance performAsCurrentDrawingAppearance:^{
     NSRect r = NSInsetRect(self.bounds, 0.5, 0.5);
     NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:r
                                                          xRadius:12
@@ -2045,6 +2064,10 @@ NSString* const kNewTabRowID = @"xn.new";
 @interface XNListRowView : NSTableRowView
 @end
 @implementation XNListRowView
+- (void)didAddSubview:(NSView*)subview {
+  [super didAddSubview:subview];
+  [subview xn_syncForeground];
+}
 - (void)drawBackgroundInRect:(NSRect)dirtyRect {
 }
 - (void)drawSelectionInRect:(NSRect)dirtyRect {
@@ -2086,6 +2109,10 @@ NSString* const kNewTabRowID = @"xn.new";
 @property(nonatomic, weak, nullable) XNSidebarView* keyboardSidebar;
 @end
 @implementation XNTabTable
+- (void)didAddSubview:(NSView*)subview {
+  [super didAddSubview:subview];
+  [subview xn_syncForeground];
+}
 - (void)mouseDown:(NSEvent*)event {
 }
 - (BOOL)acceptsFirstResponder {
