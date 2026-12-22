@@ -6,19 +6,25 @@
 
 #import <AppKit/AppKit.h>
 
-// Two choices in the same layout for the import and default-browser pages.
+// A welcome page with a title, a line under it and N answers (import,
+// default browser, tour). Two answers sit
+// in one centred row (the hoped-for one as the start button, the other as a
+// link); three or more stack as glass buttons. Any answer calls |onChoose|
+// with its index.
 @interface XNWelcomeChoicePicker : NSView
 - (instancetype)initWithFrame:(NSRect)frame
                         title:(NSString*)title
                      subtitle:(NSString*)subtitle
-                      primary:(NSString*)primary
-                    secondary:(NSString*)secondary;
+                      choices:(NSArray<NSString*>*)choices;
 @property(nonatomic, copy) void (^onBack)(void);
-@property(nonatomic, copy) void (^onChoose)(BOOL primary);
-// Returning from Style after an import must not offer to start fresh.
+@property(nonatomic, copy) void (^onChoose)(NSInteger index);
+// The answer that takes the focus ring first (a hint, nothing is chosen).
+@property(nonatomic) NSInteger preselectedIndex;
+// Import page: after a finished import, "Data imported" and Continue in
+// place of the second answer.
 - (void)showImportComplete;
 - (void)setReveal:(double)progress reduceMotion:(BOOL)reduceMotion;
-// Scripted demo for --preview-interaction: presses "You are my favorite".
+// Scripted demo for --preview-interaction: presses the first answer.
 - (void)previewStep:(int)step;
 @end
 

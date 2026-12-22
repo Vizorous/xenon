@@ -64,7 +64,7 @@ if [[ "$link" == 1 || ! -f "$BIN" || ! -f "$plist" || "$HERE/Info.plist" -nt "$p
   echo "  LINK $NAME"
   xcrun clang++ -fobjc-arc -mmacosx-version-min=14.0 "${OBJS[@]}" \
     -framework AppKit -framework CoreText -framework Carbon -framework QuartzCore -framework Symbols \
-    -framework UniformTypeIdentifiers -framework AVFAudio -o "$BIN"
+    -framework UniformTypeIdentifiers -framework AVFAudio -framework AVFoundation -framework CoreMedia -o "$BIN"
   if [[ "$NAME" == XenonGallery ]]; then
     sed -e 's|<string>Xenon</string>|<string>XenonGallery</string>|g' \
         -e 's|net.lithium.xenon-ui|net.lithium.xenon-gallery|' "$HERE/Info.plist" > "$plist"
@@ -79,6 +79,14 @@ if [[ "$NAME" == Xenon && ( ! -d "$APP/Contents/Resources/Welcome" || -n "$(find
   rm -rf "$APP/Contents/Resources/Welcome"
   mkdir -p "$APP/Contents/Resources"
   cp -R "$WELCOME_RES" "$APP/Contents/Resources/Welcome"
+  codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+fi
+# The tour's page and clips, next to the welcome's files (Welcome/Tour).
+TOUR_RES="$XENON/resources/tour"
+if [[ "$NAME" == Xenon && -d "$TOUR_RES" && ( ! -d "$APP/Contents/Resources/Welcome/Tour" || -n "$(find "$TOUR_RES" -newer "$APP/Contents/Resources/Welcome/Tour" 2>/dev/null | head -1)" ) ]]; then
+  rm -rf "$APP/Contents/Resources/Welcome/Tour"
+  mkdir -p "$APP/Contents/Resources/Welcome"
+  cp -R "$TOUR_RES" "$APP/Contents/Resources/Welcome/Tour"
   codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 fi
 echo "Built $APP"

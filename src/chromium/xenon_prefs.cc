@@ -38,6 +38,7 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   registry->RegisterIntegerPref(kStartupChoice, -1);
   registry->RegisterBooleanPref(kWelcomeShown, false);
   registry->RegisterStringPref(kWelcomePasswordManager, std::string());
+  registry->RegisterStringPref(kOnboarding, std::string());
 }
 
 }  // namespace xenon::xprefs

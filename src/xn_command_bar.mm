@@ -645,6 +645,15 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 - (XNSuggestion*)commandSuggestionForText:(NSString*)text {
   NSString* needle = [text stringByTrimmingCharactersInSet:
                                NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+  if (needle.length >= 3 && [@"take the tour" containsString:needle] && [needle hasPrefix:@"t"]) {
+    XNSuggestion* tour = [[XNSuggestion alloc] init];
+    tour.kind = XNSuggestionKindCommand;
+    tour.title = @"Take the Tour";
+    tour.subtitle = @"A quick tour of Xenon";
+    tour.symbol = @"questionmark.circle";
+    tour.commandName = @"tour";
+    return tour;
+  }
   if (needle.length < 3 || (![@"delete space" containsString:needle] && ![needle hasPrefix:@"delete"]) ||
       ![_model canDeleteSpace:_model.store.space]) return nil;
   XNSuggestion* s = [[XNSuggestion alloc] init];

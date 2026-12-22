@@ -1234,3 +1234,12 @@ Xenon not running:
 
 (Encrypted data such as saved passwords/cookies will not decrypt: the keychain
 item is now "Xenon Storage Key".)
+
+## Onboarding tour
+
+`xn_tour.{h,mm}` (controller, steps, callout, store), `xn_browser_window_controller_tour.mm` (the window
+controller as `XNTourHost`: anchors, snapshot, staging). The welcome's last page picks the track
+(`XNWelcomeChoices.tour`); the host starts it after the welcome and resumes a half-done tour once.
+Hooks: `XNTourNoteAction(window, action)` and `XNTourNoteReload(window)`. State: `XNOnboarding`
+(standalone) / `xenon.onboarding` (local state). Plan: docs/xenon-onboarding-plan.md. Tests:
+`--only=TestWelcomeTourPage,TestTourSteps,TestTourResume`. Clips go in `src/resources/tour/`.

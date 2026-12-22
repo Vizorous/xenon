@@ -25,19 +25,19 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
 @implementation XNWelcomeChoicePicker {
   NSView* _intro;
   NSView* _choices;
-  NSTextField* _title;
-  NSTextField* _subtitle;
   CAGradientLayer* _light;
   XNWelcomeNavigationButton* _back;
-  XNWelcomeNavigationButton* _primary;
-  XNWelcomeNavigationButton* _secondary;
+  NSArray<XNWelcomeNavigationButton*>* _buttons;
+  NSTextField* _title;
+  NSTextField* _subtitle;
+  BOOL _stacked;
+  CGFloat _top;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame
                         title:(NSString*)title
                      subtitle:(NSString*)subtitle
-                      primary:(NSString*)primary
-                    secondary:(NSString*)secondary {
+                      choices:(NSArray<NSString*>*)choices {
   if (!(self = [super initWithFrame:frame])) return nil;
   self.wantsLayer = YES;
   self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
@@ -51,6 +51,7 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
   [self.layer addSublayer:_light];
 
   // Centred, like the opening greeting.
+  const BOOL stacked = _stacked = choices.count > 2;
   _intro = [[NSView alloc] initWithFrame:self.bounds];
   _intro.wantsLayer = YES;
   [self addSubview:_intro];
@@ -60,53 +61,85 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
   _back.target = self;
   _back.action = @selector(back:);
   [_intro addSubview:_back];
-  NSFont* heading = [NSFont fontWithName:@"Poppins-SemiBold" size:46] ?:
-      [NSFont systemFontOfSize:46 weight:NSFontWeightSemibold];
-  _title = Centered(_intro, title, heading, 1, 270, 68);
-  _subtitle = Centered(_intro, subtitle, [NSFont systemFontOfSize:17], 0.76, 236, 24);
+  // The heading shrinks until it fits the pane.
+  CGFloat size = 46;
+  NSFont* heading = nil;
+  for (; size >= 28; size -= 2) {
+    heading = [NSFont fontWithName:@"Poppins-SemiBold" size:size] ?:
+        [NSFont systemFontOfSize:size weight:NSFontWeightSemibold];
+    if ([title sizeWithAttributes:@{NSFontAttributeName : heading}].width <= NSWidth(frame) - 100) break;
+  }
+  const CGFloat top = _top = stacked ? 340 : 270;
+  _title = Centered(_intro, title, heading, 1, top, 68);
+  _subtitle = Centered(_intro, subtitle, [NSFont systemFontOfSize:17], 0.76, top - 34, 24);
 
-  // The answer row must not intercept clicks on Back in the intro above.
-  _choices = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(frame), 220)];
+  _choices = [[NSView alloc] initWithFrame:self.bounds];
   _choices.wantsLayer = YES;
   [self addSubview:_choices];
-  _primary = [[XNWelcomeNavigationButton alloc] initWithTitle:primary style:XNWelcomeButtonStart];
-  _primary.target = self;
-  _primary.action = @selector(choose:);
-  _secondary = [[XNWelcomeNavigationButton alloc] initWithTitle:secondary style:XNWelcomeButtonLink];
-  _secondary.target = self;
-  _secondary.action = @selector(choose:);
-  [_choices addSubview:_primary];
-  [_choices addSubview:_secondary];
-
-  [self centerButtons];
-  _back.nextKeyView = _primary;
-  _primary.nextKeyView = _secondary;
-  _secondary.nextKeyView = _back;
-  self.nextKeyView = _primary;
+  NSMutableArray<XNWelcomeNavigationButton*>* buttons = [NSMutableArray array];
+  for (NSString* text in choices) {
+    const BOOL first = buttons.count == 0;
+    XNWelcomeButtonStyle style = first ? XNWelcomeButtonStart : stacked ? XNWelcomeButtonPrimary : XNWelcomeButtonLink;
+    XNWelcomeNavigationButton* button = [[XNWelcomeNavigationButton alloc] initWithTitle:text style:style];
+    button.target = self;
+    button.action = @selector(choose:);
+    [_choices addSubview:button];
+    [buttons addObject:button];
+  }
+  _buttons = buttons;
+  [self layoutButtons];
+  NSView* previous = _back;
+  for (XNWelcomeNavigationButton* button in _buttons) {
+    previous.nextKeyView = button;
+    previous = button;
+  }
+  previous.nextKeyView = _back;
+  self.nextKeyView = _buttons.firstObject;
   return self;
 }
 
-- (void)centerButtons {
-  const CGFloat gap = 14;
-  const CGFloat row = NSWidth(_primary.frame) + gap + NSWidth(_secondary.frame);
-  [_primary setFrameOrigin:NSMakePoint((NSWidth(self.bounds) - row) / 2, 150)];
-  [_secondary setFrameOrigin:NSMakePoint(NSMaxX(_primary.frame) + gap,
-                                         NSMidY(_primary.frame) - NSHeight(_secondary.frame) / 2)];
+- (void)layoutButtons {
+  if (_stacked) {
+    // One column, centred, the first on top.
+    CGFloat y = _top - 100;
+    for (XNWelcomeNavigationButton* button in _buttons) {
+      [button setFrameOrigin:NSMakePoint((NSWidth(self.bounds) - NSWidth(button.frame)) / 2, y)];
+      y -= NSHeight(button.frame) + 14;
+    }
+  } else {
+    // One centred row: the answer we hope for, then the polite way out.
+    const CGFloat gap = 14;
+    CGFloat row = gap * (_buttons.count - 1);
+    for (NSView* button in _buttons) row += NSWidth(button.frame);
+    CGFloat x = (NSWidth(self.bounds) - row) / 2;
+    const CGFloat y = 150;
+    for (XNWelcomeNavigationButton* button in _buttons) {
+      [button setFrameOrigin:NSMakePoint(x, y + (NSHeight(_buttons[0].frame) - NSHeight(button.frame)) / 2)];
+      x = NSMaxX(button.frame) + gap;
+    }
+  }
 }
 
+// Returning from Style after an import must not offer to start fresh.
 - (void)showImportComplete {
   _title.stringValue = @"Data imported";
   _subtitle.stringValue = @"Importing again creates additional spaces.";
-  [_secondary setTitle:@"Continue"];
-  [self centerButtons];
+  if (_buttons.count > 1) [_buttons[1] setTitle:@"Continue"];
+  [self layoutButtons];
 }
 
 - (BOOL)acceptsFirstResponder { return YES; }
 
+- (void)setPreselectedIndex:(NSInteger)index {
+  _preselectedIndex = index;
+  if (index >= 0 && index < (NSInteger)_buttons.count) self.nextKeyView = _buttons[index];
+}
+
 - (void)back:(id)sender { self.onBack(); }
 
 - (void)choose:(XNWelcomeAction*)sender {
-  self.onChoose(sender == _primary);
+  NSUInteger index = [_buttons indexOfObjectIdenticalTo:(XNWelcomeNavigationButton*)sender];
+  if (index != NSNotFound && self.onChoose) self.onChoose((NSInteger)index);
 }
 
 - (void)setReveal:(double)progress reduceMotion:(BOOL)reduceMotion {
@@ -119,6 +152,6 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
 }
 
 - (void)previewStep:(int)step {
-  [_primary accessibilityPerformPress];
+  [_buttons.firstObject accessibilityPerformPress];
 }
 @end

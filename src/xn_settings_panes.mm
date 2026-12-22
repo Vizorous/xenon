@@ -12,6 +12,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_icon.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_tour.h"
 
 using namespace xnsettings;
 
@@ -94,6 +95,10 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   NSView* invertRow =
       FormRow(@"Invert Space switching with a mouse (tilt wheel or Shift+scroll)", _invertMouseSwitch);
   [cards addObject:GroupCard(@[ sidebarRow, peekRow, invertRow ])];
+  NSButton* tourButton = XNCreateSecondaryButton(@"Show tour again", self, @selector(showTourAgain:));
+  tourButton.accessibilityLabel = @"Show tour again";
+  NSTextField* tourLabel = Body(@"Take the tour of Xenon again");
+  [cards addObject:GroupCard(@[ SettingRow(@[ tourLabel, XNFlexibleSpacer(), tourButton ], 12) ])];
   NSView* note = Note(@"These settings apply to every profile and Space. Archive time, search "
                       @"engine and download folder are set per profile, in Profiles.");
   return WrapPane([cards arrayByAddingObject:note], cards);
@@ -110,6 +115,12 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 
 - (void)invertMouseChanged:(NSSwitch*)sender {
   XNShellState.invertMouseSpaceSwitch = sender.state == NSControlStateValueOn;
+}
+
+// The browser window's tour (its responder chain); the sender's tag 0 starts
+// the track from the welcome.
+- (void)showTourAgain:(id)sender {
+  [XNTourController startTrackInFrontWindow:XNTourTrackNone];
 }
 
 @end

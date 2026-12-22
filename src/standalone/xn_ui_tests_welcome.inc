@@ -173,17 +173,21 @@ void TestWelcome(void) {
   WelcomeSnapshot(welcome, @"welcome-4-passwords");
   Check(WelcomePress(welcome, @"Continue"), @"welcome: Password Continue");
 
-  // Default browser: either answer finishes.
+  // Default browser: either answer goes on to the tour page.
   Check(WelcomeWait(^BOOL { return welcome.page == 5 && !welcome.window.ignoresMouseEvents; }, 3),
         @"welcome: Default browser");
   WelcomeSnapshot(welcome, @"welcome-5-default");
   Check(calls == 0, @"welcome: not finished before the last answer");
   Check(WelcomePress(welcome, @"You are my favorite"), @"welcome: You are my favorite");
+  Check(WelcomeWait(^BOOL { return welcome.page == 6 && !welcome.window.ignoresMouseEvents; }, 3) && calls == 0,
+        @"welcome: the default answer opens the tour page");
+  Check(WelcomePress(welcome, @"Teach me everything"), @"welcome: Teach me everything");
   Check(WelcomeWait(^BOOL { return calls > 0; }, 3), @"welcome: completion after the fade");
   Spin(0.3);
   Check(calls == 1 && welcome.finished && !w.visible, @"welcome: window closed, completion once");
-  Check(result.completed && result.appearance == XNAppearanceChoiceDark && result.makeDefaultBrowser,
-        @"welcome: choices completed, dark, default browser");
+  Check(result.completed && result.appearance == XNAppearanceChoiceDark && result.makeDefaultBrowser &&
+            result.tour == XNTourTrackFull,
+        @"welcome: choices completed, dark, default browser, the full tour");
   Check([result.searchEngine isEqualToString:@"kagi"] &&
             [result.heliumServices[@"helium.services.bangs"] isEqual:@NO] &&
             [result.heliumServices[@"helium.services.enabled"] isEqual:@YES] &&
@@ -205,7 +209,7 @@ void TestWelcome(void) {
   KeyPress(early.window, @"\x1b", 53);
   Check(WelcomeWait(^BOOL { return earlyResult != nil; }, 3), @"welcome: Esc on the intro closes it");
   Check(!earlyResult.completed && [earlyResult.searchEngine isEqualToString:@"duckduckgo"] &&
-            earlyResult.appURLs.count == 0 && !early.window.visible,
+            earlyResult.appURLs.count == 0 && earlyResult.tour == XNTourTrackNone && !early.window.visible,
         @"welcome: an early close keeps the defaults");
 
   // Applying the choices through the model (the mock records each call).

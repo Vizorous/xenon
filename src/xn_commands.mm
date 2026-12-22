@@ -124,6 +124,14 @@ NSMenuItem* XNCreateArchiveTabMenuItem(void) {
   return ShortcutItem(@"tab.archive");
 }
 
+NSArray<NSMenuItem*>* XNCreateTourMenuItems(void) {
+  NSMenuItem* full = Item(@"Take the Tour", @selector(takeTour:), @"");
+  full.tag = 1;  // XNTourTrackFull
+  NSMenuItem* arc = Item(@"What's Different from Arc", @selector(takeTour:), @"");
+  arc.tag = 2;  // XNTourTrackArc
+  return @[ full, arc ];
+}
+
 NSMenu* XNCreateAppMenu(void) {
   NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Xenon"];
   [menu addItem:ShortcutItem(@"tab.new")];
@@ -230,6 +238,10 @@ NSMenu* XNCreateMainMenu(NSString* appName) {
   [window addItem:ShortcutItem(@"page.savePassword", @"Save Password…")];
   NSApp.windowsMenu = window;
   [bar addItem:Submenu(@"Window", window)];
+  NSMenu* help = [[NSMenu alloc] initWithTitle:@"Help"];
+  for (NSMenuItem* item in XNCreateTourMenuItems()) [help addItem:item];
+  NSApp.helpMenu = help;
+  [bar addItem:Submenu(@"Help", help)];
   XNShortcutApplyToMenu(bar);
   return bar;
 }
@@ -488,6 +500,7 @@ NSMenu* XNCreateBrowserAppMenu(id<XNBrowserModelProtocol> model,
   NSMenu* help = [[NSMenu alloc] initWithTitle:@"Help"];
   [help addItem:BrowserItem(handler, accelerators, @"About", XNBrowserCommandAbout)];
   [help addItem:BrowserItem(handler, accelerators, @"Help Center", XNBrowserCommandHelp)];
+  for (NSMenuItem* item in XNCreateTourMenuItems()) [help addItem:item];
   [menu addItem:Submenu(@"Help", help)];
   [menu addItem:NSMenuItem.separatorItem];
   add(@"Quit", XNBrowserCommandQuit);

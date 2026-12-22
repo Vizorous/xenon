@@ -28,6 +28,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_tour.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"
 
@@ -125,12 +126,21 @@ extern "C" void XNRunUITests(void);
       NSLog(@"welcome finished: %@", choices);
       XNAppDelegate* me = weakSelf;
       me->_welcome = nil;
-      [me openWindowWithModel:model onScreen:screen];
+      XNBrowserWindowController* opened = [me openWindowWithModel:model onScreen:screen];
+      // The track picked on the last page (an early close picked none).
+      XNTourTrack track = choices.completed ? choices.tour : XNTourTrackNone;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 600 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        [XNTourController startTrack:track forHost:(id<XNTourHost>)opened];
+      });
     }];
     if (!screen) [NSApp activate];
     return;
   }
   XNBrowserWindowController* controller = [self openWindowWithModel:model];
+  // A tour left half done is resumed once.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 600 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    [XNTourController resumeForHost:(id<XNTourHost>)controller];
+  });
   if ([self hasArg:@"--gallery"]) {
     [self showControlsGallery:nil];
   }

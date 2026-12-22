@@ -536,15 +536,16 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   choices.heliumServices = services;
   choices.searchEngine = @"duckduckgo";
   choices.appURLs = @[];
+  choices.tour = XNTourTrackNone;
   return choices;
 }
 
 - (NSString*)description {
   return [NSString stringWithFormat:@"<XNWelcomeChoices completed=%d appearance=%ld colors=%lu "
-                                    @"services=%@ search=%@ apps=%@ passwords=%@ default=%d>",
+                                    @"services=%@ search=%@ apps=%@ passwords=%@ default=%d tour=%ld>",
                                     _completed, (long)_appearance, (unsigned long)_spaceColors.count,
                                     _heliumServices, _searchEngine, _appURLs,
-                                    _passwordManagerExtensionID, _makeDefaultBrowser];
+                                    _passwordManagerExtensionID, _makeDefaultBrowser, (long)_tour];
 }
 
 @end
@@ -569,6 +570,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   XNWelcomeAppPicker* _picker;
   XNWelcomePasswordPicker* _passwords;
   XNWelcomeChoicePicker* _default;
+  XNWelcomeChoicePicker* _tourPage;  // The last page: how much of a tour.
   NSArray<NSView*>* _pages;
   // Page zero is the greeting. _page eases towards _target and
   // starts moving at _moveAfter (age), after a forward press settles.
@@ -913,6 +915,13 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 - (void)finishWithDefault:(BOOL)makeDefault {
   if (_finishAt || self.pageView != _default) return;
   _choices.makeDefaultBrowser = makeDefault;
+  [self goToPage:_target + 1];
+}
+
+// The last page: how much of a tour. Finishes the welcome.
+- (void)finishWithTour:(NSInteger)index {
+  if (_finishAt || self.pageView != _tourPage) return;
+  _choices.tour = index == 0 ? XNTourTrackFull : index == 1 ? XNTourTrackArc : XNTourTrackNone;
   _choices.completed = YES;
   _finishAt = CACurrentMediaTime() - _start;
   _window.ignoresMouseEvents = YES;
@@ -929,9 +938,8 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
       _importPicker = [[XNWelcomeChoicePicker alloc] initWithFrame:_glass.frame
                                                             title:@"Import data or start fresh?"
                                                          subtitle:@"Bring your tabs, folders and history with you. You can also import later."
-                                                          primary:@"Import from another browser"
-                                                        secondary:@"Start fresh"];
-      _importPicker.onChoose = ^(BOOL shouldImport) { [weakSelf chooseImport:shouldImport]; };
+                                                          choices:@[ @"Import from another browser", @"Start fresh" ]];
+      _importPicker.onChoose = ^(NSInteger index) { [weakSelf chooseImport:index == 0]; };
     }
     _style = [[XNWelcomeStylePicker alloc] initWithFrame:_glass.frame colors:nil appearance:nil];
     _style.onContinue = ^{ [weakSelf saveStyle]; };
@@ -945,12 +953,17 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
     _default = [[XNWelcomeChoicePicker alloc] initWithFrame:_glass.frame
                                                      title:@"Am I your favorite?"
                                                   subtitle:@"Make Xenon your default browser."
-                                                   primary:@"You are my favorite"
-                                                 secondary:@"I'm juggling a few right now"];
-    _default.onChoose = ^(BOOL makeDefault) { [weakSelf finishWithDefault:makeDefault]; };
+                                                   choices:@[ @"You are my favorite", @"I'm juggling a few right now" ]];
+    _default.onChoose = ^(NSInteger index) { [weakSelf finishWithDefault:index == 0]; };
+    _tourPage = [[XNWelcomeChoicePicker alloc] initWithFrame:_glass.frame
+                                                       title:@"How should we show you around?"
+                                                    subtitle:@"You can take the tour any time from the Help menu."
+                                                     choices:@[ @"Teach me everything", @"I've used Arc",
+                                                                @"Leave me alone, I know what I'm doing" ]];
+    _tourPage.onChoose = ^(NSInteger index) { [weakSelf finishWithTour:index]; };
 
-    _pages = _importPicker ? @[_importPicker, _style, _privacy, _picker, _passwords, _default]
-                           : @[_style, _privacy, _picker, _passwords, _default];
+    _pages = _importPicker ? @[_importPicker, _style, _privacy, _picker, _passwords, _default, _tourPage]
+                           : @[_style, _privacy, _picker, _passwords, _default, _tourPage];
     for (NSView* page in _pages) {
       ClipToPane(page.layer);
       [(id)page setOnBack:^{ [weakSelf goToPage:weakSelf.page - 1]; }];
@@ -1096,7 +1109,8 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
       else [_passwords previewStep:n - 10];
     }
     if (elapsed >= 9.9) [self finishWithApps:nil];
-    if (elapsed >= 13.9) [_default previewStep:0];
+    if (elapsed >= 13.9 && self.pageView == _default) [_default previewStep:0];
+    if (elapsed >= 16.5 && self.pageView == _tourPage) [_tourPage previewStep:0];  // Picks "Teach me everything".
   }
 }
 
