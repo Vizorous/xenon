@@ -1,0 +1,27 @@
+#pragma once
+
+#import <AppKit/AppKit.h>
+
+// Second welcome view: the window colours (Xenon's colour disc, scheme
+// selector and presets: one to three points, solid to mesh) and the
+// appearance (automatic, light or dark).
+@interface StylePicker : NSView
+@property(nonatomic, copy) void (^onBack)(void);
+@property(nonatomic, copy) void (^onContinue)(void);
+// Fires on every colour change, with the points primary first.
+@property(nonatomic, copy) void (^onColorsChanged)(NSArray<NSColor*>* points);
+@property(nonatomic, readonly) NSArray<NSColor*>* points;
+// "#RRGGBB" per point, primary first; one, two or three entries.
+@property(nonatomic, readonly) NSArray<NSString*>* colors;
+// "system", "light" or "dark".
+@property(nonatomic, readonly) NSString* appearanceName;
+// The default colours: lavender with teal and coral, Analogous.
++ (NSArray<NSColor*>*)defaultPoints;
+// Nil arguments start from the default style.
+- (instancetype)initWithFrame:(NSRect)frame
+                       colors:(NSArray<NSString*>*)colors
+                   appearance:(NSString*)appearance;
+- (void)setReveal:(double)progress reduceMotion:(BOOL)reduceMotion;
+// Scripted demo for --preview-interaction: step 0...3, the last presses Continue.
+- (void)previewStep:(int)step;
+@end

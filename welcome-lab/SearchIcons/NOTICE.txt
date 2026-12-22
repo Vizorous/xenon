@@ -1,0 +1,5 @@
+Search engine marks identify their respective services and belong to their owners.
+
+Copied unchanged from Helium's onboarding (components/helium_onboarding,
+node_modules/nonfree-icons/search-engines), the same files Helium shows when
+choosing a search engine.
