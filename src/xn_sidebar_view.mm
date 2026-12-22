@@ -1852,14 +1852,17 @@ static BOOL XNHasFocusRing(NSView* host) {
 @end
 
 // Soft light at a sidebar edge while a dragged tab dwells there: a vertical
-// strip, accent mixed with white at the edge, fading inward (and softly at
+// strip in a shade of the Space's colour (much lighter in dark, darker in
+// light; the accent without a Space colour), fading inward (and softly at
 // the top and bottom).
 @interface XNEdgeGlowView : NSView
 - (instancetype)initWithSide:(int)side;  // -1 left, 1 right.
+@property(nonatomic, nullable) NSColor* spaceColor;
 @end
 
 @implementation XNEdgeGlowView {
   int _side;
+  NSColor* _spaceColor;
   CAGradientLayer* _gradient;
   CAGradientLayer* _mask;
 }
@@ -1896,17 +1899,31 @@ static BOOL XNHasFocusRing(NSView* host) {
   return nil;
 }
 
+- (NSColor*)spaceColor {
+  return _spaceColor;
+}
+
+- (void)setSpaceColor:(NSColor*)spaceColor {
+  if (_spaceColor == spaceColor || [_spaceColor isEqual:spaceColor]) return;
+  _spaceColor = spaceColor;
+  [self updateColors];
+}
+
 - (void)updateColors {
   [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
-    NSColor* accent =
-        [XNTheme.accent colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?:
+    NSColor* base =
+        [(self->_spaceColor ?: XNTheme.accent)
+            colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?:
         NSColor.systemBlueColor;
-    NSColor* hot = [accent blendedColorWithFraction:0.45
-                                            ofColor:NSColor.whiteColor] ?: accent;
+    NSColor* shade =
+        (XNIsDarkAppearance(self.effectiveAppearance)
+             ? [base blendedColorWithFraction:0.65 ofColor:NSColor.whiteColor]
+             : [base blendedColorWithFraction:0.4 ofColor:NSColor.blackColor]) ?:
+        base;
     self->_gradient.colors = @[
-      (id)[hot colorWithAlphaComponent:0.85].CGColor,
-      (id)[accent colorWithAlphaComponent:0.3].CGColor,
-      (id)[accent colorWithAlphaComponent:0].CGColor,
+      (id)[shade colorWithAlphaComponent:0.85].CGColor,
+      (id)[shade colorWithAlphaComponent:0.3].CGColor,
+      (id)[shade colorWithAlphaComponent:0].CGColor,
     ];
   }];
 }
@@ -3278,6 +3295,7 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   NSArray<NSView*>* _dragBalls;
   XNEdgeGlowView* _glowL;
   XNEdgeGlowView* _glowR;
+  NSColor* _spaceColor;
   NSTimer* _dragTimer;
   CFTimeInterval _dragLast, _dragLiftStart, _landStart;
   NSPoint _dragPointer;  // Window coordinates.
@@ -4634,6 +4652,16 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   }
 }
 
+- (NSColor*)spaceColor {
+  return _spaceColor;
+}
+
+- (void)setSpaceColor:(NSColor*)spaceColor {
+  _spaceColor = spaceColor;
+  _glowL.spaceColor = spaceColor;
+  _glowR.spaceColor = spaceColor;
+}
+
 - (void)xn_ensureDragOverlay {
   if (!_dragOverlay) {
     _dragOverlay = [[XNDragOverlayView alloc] initWithFrame:_content.bounds];
@@ -4641,6 +4669,8 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
     _dragOverlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _glowL = [[XNEdgeGlowView alloc] initWithSide:-1];
     _glowR = [[XNEdgeGlowView alloc] initWithSide:1];
+    _glowL.spaceColor = _spaceColor;
+    _glowR.spaceColor = _spaceColor;
     [_dragOverlay addSubview:_glowL];
     [_dragOverlay addSubview:_glowR];
 
