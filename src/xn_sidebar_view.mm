@@ -899,10 +899,10 @@ static BOOL XNHasFocusRing(NSView* host) {
   }
   const BOOL closedPinned = pinned && _tab.unloaded;
   if (_tab.unloaded && !_active) {
-    // Unloaded tabs: dark ink at 0.5. White ink is opaque grey #999999
-    // (60% white on black); translucent white sank into coloured backdrops.
+    // Unloaded tabs: dark ink at 0.65, white ink at 0.85 (weaker ones sank
+    // into coloured backdrops).
     static NSColor* dimmed =
-        XNDynamicColor(XNRGBA(29, 29, 31, 0.5), XNRGBA(153, 153, 153, 1));
+        XNDynamicColor(XNRGBA(29, 29, 31, 0.65), XNRGBA(255, 255, 255, 0.85));
     _title.textColor = dimmed;
   }
   BOOL closeVisible = (hovered || _active) && !closedPinned;
@@ -3130,6 +3130,15 @@ NSString* XNNeighbourPageFingerprint(XNSpace* space, CGFloat width, NSAppearance
   for (XNTab* t in space.tabs) add(t);
   [f appendString:@"|F"];
   for (XNTab* t in space.favorites) add(t);
+  [f appendString:@"|D"];
+  for (XNFolder* folder in space.folders) {
+    [f appendFormat:@"|%p:%@:%@:%d", folder, folder.name, folder.parentID, folder.collapsed];
+  }
+  [f appendString:@"|I"];
+  for (XNTab* t in space.tabs) {
+    if (!t.pinned) break;
+    [f appendFormat:@"|%@", t.folderID];
+  }
   return f;
 }
 
@@ -3245,6 +3254,7 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   // Space swipe.
   XNPageHostView* _pageHost;
   NSView* _pageMover;  // Carries the sublayerTransform; the host keeps the mask.
+  NSView* _livePage;       // The current Space's page.
   NSView* _neighbourSlot;  // Fixed-frame parent; its sublayerTransform offsets the page.
   NSInteger _neighbourIndex;
   // Neighbour pages built ahead of a slide (idle time after a landing) or
@@ -3559,6 +3569,7 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
              name:NSViewBoundsDidChangeNotification
            object:clip];
   NSStackView* page = SidebarPage(_favoritesBox, _favoritesEmpty, _spaceHeader, _list);
+  _livePage = page;
   _pageHost = [[XNPageHostView alloc] initWithFrame:NSZeroRect];
   _pageMover = [[NSView alloc] init];
   _pageMover.translatesAutoresizingMaskIntoConstraints = NO;
@@ -3868,6 +3879,7 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   [self scheduleSlidePrebuild];
   id<XNBrowserModelProtocol> model = _model;
   XNSpace* space = model.store.space;
+  [self xn_applyForegroundOfSpace:space toPage:_livePage];
   __weak XNSidebarView* weakSelf = self;
 
   // Favorite tiles, reused by tab identity. The selected favorite (if any)
@@ -4052,7 +4064,22 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   empty.hidden = tiles.count || _model.privateWindow;
   page.translatesAutoresizingMaskIntoConstraints = YES;
   page.wantsLayer = YES;
+  [self xn_applyForegroundOfSpace:space toPage:page];
   return page;
+}
+
+- (void)xn_applyForegroundOfSpace:(XNSpace*)space toPage:(NSView*)page {
+  if (_foregroundForSpace && space && page && !_model.privateWindow) {
+    [page xn_updateForegroundRoot:_foregroundForSpace(space)];
+  }
+}
+
+- (void)syncPageForegrounds {
+  [self xn_applyForegroundOfSpace:_model.store.space toPage:_livePage];
+  NSArray<XNSpace*>* spaces = _model.spaceList.spaces;
+  if (_spaceSwipeNeighbourPage && _neighbourIndex >= 0 && _neighbourIndex < (NSInteger)spaces.count) {
+    [self xn_applyForegroundOfSpace:spaces[_neighbourIndex] toPage:_spaceSwipeNeighbourPage];
+  }
 }
 
 - (void)xn_removeNeighbour {
@@ -4092,6 +4119,7 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
         _spaceSwipeNeighbourPage = kept.page;
         _neighbourList = kept.list;
         _neighbourFingerprint = kept.fingerprint;
+        [self xn_applyForegroundOfSpace:space toPage:kept.page];
       } else {
         _neighbourFingerprint = [self xn_fingerprintForSpace:space];
         _spaceSwipeNeighbourPage = [self xn_buildPageForSpace:space list:&_neighbourList];

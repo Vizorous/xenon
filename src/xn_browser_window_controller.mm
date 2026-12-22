@@ -543,6 +543,10 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 - (void)menuBarRevealChanged:(CGFloat)fraction;
 @end
 
+// Defined under "Chrome appearance from the background".
+static CGFloat XNTextValue(NSArray<NSColor*>* points, CGFloat level, XNSpaceTextStyle style);
+static NSAppearance* XNForegroundForLuminance(CGFloat luminance);
+
 @implementation XNBrowserWindowController {
   // The view every Xenon view lives in: the window's contentView standalone,
   // an XNChromeHostView above Chromium's contentView when attached.
@@ -1286,6 +1290,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _sidebar.onSpaceSwipeProgress = ^(NSInteger from, NSInteger to, CGFloat progress) {
     [weakSelf blendSpaceFrom:from to:to progress:progress];
   };
+  _sidebar.foregroundForSpace = ^NSAppearance*(XNSpace* space) {
+    return XNForegroundForLuminance(XNTextValue(space.backgroundPoints, space.glassLevel, space.textStyle));
+  };
   _sidebar.prepareSlidePreview = ^BOOL {
     return [weakSelf prepareSlidePreview];
   };
@@ -1584,6 +1591,13 @@ static BOOL XNSystemIsDark() {
 // (luminance 0.0123) vs white text, which meet at a luminance of ~0.206.
 static const CGFloat kXNLightBackgroundLuminance = 0.206;
 
+static NSAppearance* XNForegroundForLuminance(CGFloat luminance) {
+  return luminance < 0 ? nil
+      : [NSAppearance appearanceNamed:luminance > kXNLightBackgroundLuminance
+                                          ? NSAppearanceNameAqua
+                                          : NSAppearanceNameDarkAqua];
+}
+
 // Only the text and glyph colours follow the background (|xn_foregroundAppearance|
 // on the chrome root, applied to the leaf text / icon views); surfaces, glass
 // and separators stay in the system appearance.
@@ -1591,10 +1605,7 @@ static const CGFloat kXNLightBackgroundLuminance = 0.206;
   if (self.privateWindow || !_chromeRootView) {
     return;
   }
-  NSAppearance* want = luminance < 0 ? nil
-      : [NSAppearance appearanceNamed:luminance > kXNLightBackgroundLuminance
-                                          ? NSAppearanceNameAqua
-                                          : NSAppearanceNameDarkAqua];
+  NSAppearance* want = XNForegroundForLuminance(luminance);
   NSAppearance* have = _chromeRootView.xn_foregroundAppearance;
   if (have == want || [have.name isEqual:want.name]) {
     return;
@@ -1617,10 +1628,12 @@ static CGFloat XNTextValue(NSArray<NSColor*>* points, CGFloat level, XNSpaceText
       (space && !self.privateWindow)
           ? XNTextValue(space.backgroundPoints, space.glassLevel, space.textStyle)
           : -1];
+  [_sidebar syncPageForegrounds];
 }
 
-// Appearance for a blend between two Spaces: the values mix while both
-// have one, else the nearer Space decides.
+// Appearance of the shared chrome (toolbar, footer) for a blend between two
+// Spaces: the values mix while both have one, else the nearer Space decides.
+// The Spaces' sidebar pages keep their own (-foregroundForSpace).
 - (void)blendChromeAppearanceFrom:(XNSpaceVisuals*)a to:(XNSpaceVisuals*)b progress:(CGFloat)progress {
   const CGFloat la = XNTextValue(a.points, a.level, a.textStyle);
   const CGFloat lb = XNTextValue(b.points, b.level, b.textStyle);
@@ -1865,6 +1878,7 @@ static CGFloat XNTextValue(NSArray<NSColor*>* points, CGFloat level, XNSpaceText
 
 // |v| on the chrome exactly, no animation.
 - (void)landVisuals:(XNSpaceVisuals*)v {
+  [self applyChromeAppearanceForLuminance:XNTextValue(v.points, v.level, v.textStyle)];
   _loadingBar.barColor = v.loadingColor;
   [self updateCaretColors];
   // The blend wrote the layer colours in place; progress 0 puts them back

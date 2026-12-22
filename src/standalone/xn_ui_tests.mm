@@ -3158,6 +3158,80 @@ void TestAutoContrast(void) {
   Dispose(c);
 }
 
+// Each Space's sidebar page keeps its own text colour through a slide, and a
+// page kept from before shows the folders as they are now.
+void TestSpacePageInkAndFolders(void) {
+  Note(@"scenario: Space pages keep their text colour and folders while sliding");
+  NSAppearance* saved = NSApp.appearance;
+  NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSidebarView* sb = c.sidebar;
+  NSArray<XNSpace*>* spaces = model.spaceList.spaces;
+  [model setBackgroundPoints:@[ TC(0.08, 0.1, 0.25) ] patternID:@"none" patternOpacity:0 forSpace:spaces[0]];
+  [model setBackgroundPoints:@[ TC(1, 1, 0.9) ] patternID:@"none" patternOpacity:0 forSpace:spaces[1]];
+  Spin(0.8);
+  Layout(w);
+  // Every label of |page| resolves to light (dark appearance) or dark ink.
+  auto allInk = ^BOOL(NSView* page, BOOL light) {
+    NSUInteger seen = 0;
+    for (NSTextField* tf in ViewsOfClass(page, NSTextField.class)) {
+      BOOL system = NO;  // The active row follows the system.
+      for (NSView* v = tf; v && !system; v = v.superview) {
+        system = [v respondsToSelector:@selector(xn_followsSystemForeground)] &&
+                 [(id<XNForegroundView>)v xn_followsSystemForeground];
+      }
+      if (system) continue;
+      ++seen;
+      if (XNIsDarkAppearance(tf.effectiveAppearance) != light) return NO;
+    }
+    return seen > 0;
+  };
+  NSView* live = TabScroll(c);
+  const CGFloat width = NSWidth(sb.spacePageClipView.bounds);
+  Check(allInk(live, YES) && allInk(sb.spaceHeader, YES), @"page ink: dark Space starts with light text");
+  for (NSNumber* part in @[ @0.1, @0.5, @0.9 ]) {
+    [sb testSwipeToRaw:-width * part.doubleValue];
+    Layout(w);
+    Check(allInk(live, YES) && allInk(sb.spaceHeader, YES) && allInk(sb.spaceSwipeNeighbourPage, NO),
+          ([NSString stringWithFormat:@"page ink: both pages keep theirs at %.0f%%", part.doubleValue * 100]));
+  }
+  [sb testReleaseSwipe];
+  Spin(0.8);
+  Layout(w);
+  Check(model.spaceList.currentSpaceIndex == 1 && allInk(live, NO) && allInk(sb.spaceHeader, NO),
+        @"page ink: landed on the pale Space with dark text");
+
+  // Space 1 gets a folder, open, with a pinned tab; its page is kept on leaving.
+  XNSpace* space = Shown(model).store.space;
+  XNTab* tab = space.tabs.firstObject;
+  XNFolder* folder = [sb createFolderWithTabs:@[ tab ] parent:nil];
+  Spin(0.5);
+  [sb animateToSpaceAtIndex:0];
+  Spin(1.0);
+  auto neighbourShows = ^BOOL(XNTab* t) {
+    for (XNSidebarTabRow* row in ViewsOfClass(sb.spaceSwipeNeighbourPage, XNSidebarTabRow.class)) {
+      if (row.tab == t) return YES;
+    }
+    return NO;
+  };
+  for (NSNumber* closed in @[ @YES, @NO ]) {
+    folder.collapsed = closed.boolValue;  // No model event: only the kept page can tell.
+    [sb testSwipeToRaw:-width * 0.3];
+    Layout(w);
+    Check(neighbourShows(tab) == !closed.boolValue,
+          closed.boolValue ? @"folders: a closed folder slides in closed"
+                           : @"folders: an open folder slides in with its tabs");
+    [sb testSwipeToRaw:0];
+    [sb testReleaseSwipe];
+    Spin(0.6);
+  }
+  Check(allInk(live, YES), @"page ink: a cancelled swipe leaves the text alone");
+  NSApp.appearance = saved;
+  Dispose(c);
+}
+
 void TestSpaceTextStyle(void) {
   Note(@"scenario: command bar stays system; per-Space text colour toggle");
   NSAppearance* saved = NSApp.appearance;
@@ -12266,6 +12340,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSidebarSwallowsPointer);
   XN_RUN(TestSpaceColorInterpolation);
   XN_RUN(TestAutoContrast);
+  XN_RUN(TestSpacePageInkAndFolders);
   XN_RUN(TestSpaceTextStyle);
   XN_RUN(TestSpaceSwipeBlend);
   XN_RUN(TestPatternBlend);

@@ -118,8 +118,11 @@ BOOL XNIsDarkAppearance(NSAppearance* _Nullable appearance);
 @property(nonatomic, readonly) NSAppearance* xn_foregroundDrawingAppearance;
 // For drawing fills, separators and shadows: the window's (system) one.
 @property(nonatomic, readonly) NSAppearance* xn_systemDrawingAppearance;
-// Makes this view the root of |appearance| and applies it to the subtree.
+// Makes this view the root of |appearance| and applies it to the subtree. Views
+// below that are roots themselves (a Space's sidebar page) keep their own.
 - (void)xn_setForegroundRoot:(nullable NSAppearance*)appearance;
+// Same, but does nothing when this view is a root of |appearance| already.
+- (void)xn_updateForegroundRoot:(nullable NSAppearance*)appearance;
 // Applies the current foreground to this view and its subtree (a view just
 // added, a row whose "follows the system" state changed).
 - (void)xn_syncForeground;

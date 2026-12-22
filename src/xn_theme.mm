@@ -458,7 +458,9 @@ static void ApplyForeground(NSView* view, NSAppearance* fg) {
     [(id<XNForegroundView>)view xn_foregroundDidChange];
   }
   for (NSView* sub in view.subviews) {
-    ApplyForeground(sub, fg);
+    if (!objc_getAssociatedObject(sub, kForegroundHolderKey)) {
+      ApplyForeground(sub, fg);
+    }
   }
 }
 
@@ -497,12 +499,21 @@ static void ApplyForeground(NSView* view, NSAppearance* fg) {
   ApplyForeground(self, appearance);
 }
 
+- (void)xn_updateForegroundRoot:(NSAppearance*)appearance {
+  XNForegroundHolder* holder = objc_getAssociatedObject(self, kForegroundHolderKey);
+  if (!holder || !SameAppearance(holder.appearance, appearance)) {
+    [self xn_setForegroundRoot:appearance];
+  }
+}
+
 - (void)xn_syncForeground {
-  // Without a foreground every view already has the system appearance.
-  NSAppearance* fg = ForegroundHolderOf(self).appearance;
-  if (!fg) {
+  // Without a root every view already has the system appearance. A root on the
+  // system's still applies: a reused row may carry another Space's colours.
+  XNForegroundHolder* holder = ForegroundHolderOf(self);
+  if (!holder) {
     return;
   }
+  NSAppearance* fg = holder.appearance;
   for (NSView* v = self.superview; v; v = v.superview) {
     if ([v respondsToSelector:@selector(xn_followsSystemForeground)] &&
         [(id<XNForegroundView>)v xn_followsSystemForeground]) {

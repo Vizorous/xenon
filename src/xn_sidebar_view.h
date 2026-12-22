@@ -16,6 +16,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @protocol XNBrowserModelProtocol;
+@class XNSpace;
 @class XNFolder;
 @class XNTab;
 
@@ -215,6 +216,12 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 // with progress 1 toward the new space before the model changes.
 @property(nonatomic, copy, nullable)
     void (^onSpaceSwipeProgress)(NSInteger from, NSInteger to, CGFloat progress);
+// The text appearance of |space| (nil: the system's). Each Space's page keeps its
+// own while pages slide; only the chrome around them blends. Unset: the pages
+// follow the chrome (private windows).
+@property(nonatomic, copy, nullable) NSAppearance* _Nullable (^foregroundForSpace)(XNSpace* space);
+// Applies it again to the pages (background, text colour or system mode changed).
+- (void)syncPageForegrounds;
 // Share one idle timer for sidebar pages and toolbar previews. Return YES
 // if a preview was prepared and another idle turn may be needed.
 @property(nonatomic, copy, nullable) BOOL (^prepareSlidePreview)(void);
