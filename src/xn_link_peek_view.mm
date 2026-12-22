@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license.
 
 #import "chrome/browser/ui/cocoa/xenon/xn_link_peek_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
 #import <QuartzCore/QuartzCore.h>
 
@@ -126,7 +127,7 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
     _hostLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
     _hostLabel.accessibilityLabel = @"Peek host";
     _titleLabel = XNLabel(@"", [XNTheme fontOfSize:12 weight:NSFontWeightRegular],
-                          XNTheme.secondaryText);
+                          XNPopupSecondaryTextColor());
     _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     for (NSTextField* l in @[ _hostLabel, _titleLabel ]) {
       [l setContentCompressionResistancePriority:200

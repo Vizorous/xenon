@@ -33,8 +33,8 @@
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
     self.wantsLayer = YES;
-    self.layer.backgroundColor =
-        [NSColor.blackColor colorWithAlphaComponent:0.28].CGColor;
+    // Click catcher only: the popup backdrop (XNPopupScrimView) does the dimming.
+    self.layer.backgroundColor = NSColor.clearColor.CGColor;
     self.accessibilityElement = NO;
   }
   return self;
@@ -145,6 +145,11 @@ NSStackView* Stack(NSArray<NSView*>* views,
 
 @implementation XNPermissionPromptView {
   NSMutableArray<NSTextField*>* _lineLabels;
+}
+
+// Popup text follows the system appearance (its glass), not the Space's text colour.
+- (BOOL)xn_followsSystemForeground {
+  return YES;
 }
 
 - (instancetype)initWithPrompt:(XNPermissionPrompt*)prompt {

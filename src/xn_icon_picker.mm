@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license.
 
 #import "chrome/browser/ui/cocoa/xenon/xn_icon_picker.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
@@ -272,7 +273,7 @@ NSImage* StripImage(NSString* symbol, NSString* label) {
   _footer = [NSTextField labelWithString:@""];
   _footer.frame = NSMakeRect(kPad, 6, kPickerWidth - 2 * kPad, 18);
   _footer.font = [NSFont systemFontOfSize:12];
-  _footer.textColor = NSColor.secondaryLabelColor;
+  _footer.textColor = XNPopupTertiaryTextColor();
   _footer.lineBreakMode = NSLineBreakByTruncatingTail;
   [self addSubview:_footer];
 
@@ -360,7 +361,7 @@ NSImage* StripImage(NSString* symbol, NSString* label) {
     b.frame = NSMakeRect(x, 0, kStripCell, kStripCell);
     b.wantsLayer = YES;
     b.layer.cornerRadius = 7;
-    b.contentTintColor = NSColor.secondaryLabelColor;
+    b.contentTintColor = XNPopupSecondaryTextColor();
     [_stripDoc addSubview:b];
     [buttons addObject:b];
     x += kStripCell;
@@ -378,7 +379,7 @@ NSImage* StripImage(NSString* symbol, NSString* label) {
       b.layer.backgroundColor =
           on ? [NSColor.labelColor colorWithAlphaComponent:0.14].CGColor : nil;
     }];
-    b.contentTintColor = on ? NSColor.labelColor : NSColor.secondaryLabelColor;
+    b.contentTintColor = on ? NSColor.labelColor : XNPopupSecondaryTextColor();
   }
 }
 

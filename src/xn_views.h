@@ -329,6 +329,30 @@ void XNSetConstantIfChanged(NSLayoutConstraint* constraint, CGFloat constant);
 // light / dark.
 NSColor* XNSecondaryTextColor(void);
 
+// Popup text: pure black (light) / white (dark) at |alpha|, in place of the
+// system greys, which are hard to read on the popups' glass.
+NSColor* XNPopupInkColor(CGFloat alpha);
+NSColor* XNPopupSecondaryTextColor(void);  // 0.8: subtitles, secondary labels, glyphs.
+NSColor* XNPopupTertiaryTextColor(void);   // 0.65: hints, placeholders, footers.
+
+// The backdrop behind every in-window popup: dark appearance darkens (black
+// 35%), light appearance lightens (white 35%).
+NSColor* XNPopupScrimColor(void);
+
+// Full-size scrim for a popup that is not already inside a full-size view of
+// its own. It never takes clicks: the popup's own outside-click handling
+// stays in charge. Fades in and out in 0.15s; resolves its colour against the
+// window's (system) appearance.
+@interface XNPopupScrimView : NSView
+// Adds a scrim over |host|, below |sibling| (a subview of |host|) or above
+// everything when nil, and fades it in.
++ (XNPopupScrimView*)showInHost:(NSView*)host belowView:(nullable NSView*)sibling;
+// Fades in (0.15s); also called by the helper above.
+- (void)fadeIn;
+// Fades out (0.15s) and removes it. A nil scrim is fine.
++ (void)hide:(nullable XNPopupScrimView*)scrim;
+@end
+
 // OKLab shared by gradients, the colour disc and Space appearance. Inputs
 // and outputs are encoded sRGB. Gamut fitting preserves hue and lightness.
 void XNSRGBToOKLab(double r, double g, double b, double* lab);

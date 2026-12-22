@@ -1028,6 +1028,7 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   NSArray* _extensionSignature;
   NSUInteger _reloadExtensionsCount;
   NSPopover* _popover;
+  XNPopupScrimView* _popoverBackdrop;  // Darkens / lightens the window behind it.
   XNPopoverContent* _popoverContent;
 }
 
@@ -1311,6 +1312,9 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   popover.contentViewController = _popoverContent;
   _popover = popover;
   _popoverKind = kind;
+  if (anchor.window.contentView) {
+    _popoverBackdrop = [XNPopupScrimView showInHost:anchor.window.contentView belowView:nil];
+  }
   [popover showRelativeToRect:anchor.bounds
                        ofView:anchor
                 preferredEdge:NSRectEdgeMaxY];
@@ -1323,6 +1327,12 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   _popoverContent = nil;
   _popoverKind = XNToolbarPopoverNone;
   [popover close];
+  [self hidePopoverBackdrop];
+}
+
+- (void)hidePopoverBackdrop {
+  [XNPopupScrimView hide:_popoverBackdrop];
+  _popoverBackdrop = nil;
 }
 
 - (void)popoverDidClose:(NSNotification*)note {
@@ -1330,6 +1340,7 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
     _popover = nil;
     _popoverContent = nil;
     _popoverKind = XNToolbarPopoverNone;
+    [self hidePopoverBackdrop];
   }
 }
 

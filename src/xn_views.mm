@@ -1064,9 +1064,108 @@ void XNGradientStops(NSColor* primary, NSColor* first, NSColor* last, CGFloat pl
   *locations = ls;
 }
 
-NSColor* XNSecondaryTextColor(void) {
-  return [XNTheme textWithAlpha:0.38];  // As the command bar's placeholder.
+NSColor* XNPopupInkColor(CGFloat alpha) {
+  static NSMutableDictionary<NSNumber*, NSColor*>* cache;
+  if (!cache) {
+    cache = [NSMutableDictionary dictionary];
+  }
+  NSColor* color = cache[@(alpha)];
+  if (!color) {
+    color = XNDynamicColor([NSColor.blackColor colorWithAlphaComponent:alpha],
+                           [NSColor.whiteColor colorWithAlphaComponent:alpha]);
+    cache[@(alpha)] = color;
+  }
+  return color;
 }
+
+NSColor* XNPopupSecondaryTextColor(void) {
+  return XNPopupInkColor(0.8);
+}
+
+NSColor* XNPopupTertiaryTextColor(void) {
+  return XNPopupInkColor(0.65);
+}
+
+NSColor* XNSecondaryTextColor(void) {
+  return XNPopupTertiaryTextColor();
+}
+
+NSColor* XNPopupScrimColor(void) {
+  static NSColor* color;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    // Light: white (lightens); dark: black (darkens).
+    color = XNDynamicColor(XNRGBA(255, 255, 255, 0.35), XNRGBA(0, 0, 0, 0.35));
+  });
+  return color;
+}
+
+@implementation XNPopupScrimView
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.wantsLayer = YES;
+    self.accessibilityElement = NO;
+    [self applyColor];
+  }
+  return self;
+}
+
+- (void)applyColor {
+  [(self.window ? self.window.effectiveAppearance : NSApp.effectiveAppearance)
+      performAsCurrentDrawingAppearance:^{
+    self.layer.backgroundColor = XNPopupScrimColor().CGColor;
+  }];
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self applyColor];
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  [self applyColor];
+}
+
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+
++ (XNPopupScrimView*)showInHost:(NSView*)host belowView:(NSView*)sibling {
+  XNPopupScrimView* scrim = [[XNPopupScrimView alloc] initWithFrame:host.bounds];
+  scrim.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  if (sibling.superview == host) {
+    [host addSubview:scrim positioned:NSWindowBelow relativeTo:sibling];
+  } else {
+    [host addSubview:scrim positioned:NSWindowAbove relativeTo:nil];
+  }
+  [scrim fadeIn];
+  return scrim;
+}
+
+- (void)fadeIn {
+  self.alphaValue = 0;
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+    context.duration = 0.15;
+    self.animator.alphaValue = 1;
+  }];
+}
+
++ (void)hide:(XNPopupScrimView*)scrim {
+  if (!scrim.superview) {
+    return;
+  }
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+    context.duration = 0.15;
+    scrim.animator.alphaValue = 0;
+  }];
+  // A run-loop timer, not the animation's completion block (needs the render
+  // server, never the case off-screen).
+  [scrim performSelector:@selector(removeFromSuperview) withObject:nil afterDelay:0.15];
+}
+
+@end
 
 void XNApplyCommandBarMaterialToPopover(NSPopover* popover) {
   NSView* content = popover.contentViewController.view;

@@ -23,6 +23,11 @@ static NSInteger gReduceOverride = -1;
   BOOL _finished;
 }
 
+// Popup text follows the system appearance (its glass), not the Space's text colour.
+- (BOOL)xn_followsSystemForeground {
+  return YES;
+}
+
 + (NSInteger)reduceMotionOverride { return gReduceOverride; }
 + (void)setReduceMotionOverride:(NSInteger)v { gReduceOverride = v; }
 + (BOOL)reduceMotion {

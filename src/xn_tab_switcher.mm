@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license.
 
 #import "chrome/browser/ui/cocoa/xenon/xn_tab_switcher.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
 #include <algorithm>
 #include <cmath>
@@ -153,6 +154,11 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 @end
 
 @implementation XNTabSwitcherOverlay
+// Popup text follows the system appearance (its glass), not the Space's text colour.
+- (BOOL)xn_followsSystemForeground {
+  return YES;
+}
+
 - (void)mouseDown:(NSEvent*)event {
   if (!NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], _panel.frame)) {
     _onOutsideClick();
@@ -317,6 +323,10 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     [weakSelf cancel];
   };
   _overlay = overlay;
+  XNPopupScrimView* scrim = [[XNPopupScrimView alloc] initWithFrame:overlay.bounds];
+  scrim.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [overlay addSubview:scrim];
+  [scrim fadeIn];
 
   const NSInteger n = (NSInteger)_tabs.count;
   const CGFloat room = NSWidth(host.bounds) - 48 - 2 * kPanelPadding - (n - 1) * kGap;
