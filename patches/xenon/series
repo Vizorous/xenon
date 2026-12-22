@@ -4,3 +4,4 @@ xenon/xenon-branding.patch
 xenon/xenon-rename.patch
 xenon/xenon-rebrand-core.patch
 xenon/xenon-crash-issue-link.patch
+xenon/xenon-scheme.patch
