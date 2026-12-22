@@ -1,0 +1,79 @@
+// Copyright 2026 The Lithium Authors
+// Use of this source code is governed by a BSD-style license.
+//
+// The first-launch welcome: a borderless glass pane in its own window. A
+// water drop lands on the screen, the pane forms from its ripples, "Hello
+// there!" and the Xenon mark appear, then "Get Started" leads through five
+// pages: Style, Privacy, Apps, Password manager, Default browser. The browser
+// window is not on screen meanwhile; the host shows it from |completion|.
+//
+// No Chromium dependencies. Glass and ripples read what is behind the window
+// through Core Animation's private backdrop layer and filters
+// (CABackdropLayer, CAFilter displacementMap / chromaticAberrationMap /
+// variableBlur / gaussianBlur); see xn_welcome.mm.
+//
+// The pages: xn_welcome_style.h, xn_welcome_privacy.h, xn_welcome_apps.h,
+// xn_welcome_passwords.h, xn_welcome_default.h (+ xn_welcome_search_menu.h).
+// Resources (Poppins, the drop sound, logos) come from Welcome/ in the app's
+// resources (XNWelcomeResourcePath).
+
+#ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_WELCOME_H_
+#define CHROME_BROWSER_UI_COCOA_XENON_XN_WELCOME_H_
+
+#import <AppKit/AppKit.h>
+
+#import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
+
+NS_ASSUME_NONNULL_BEGIN
+
+// What the person picked. Every page they did not reach keeps the default
+// shown on it.
+@interface XNWelcomeChoices : NSObject
+// YES: they reached the end ("Am I your favorite?" answered). NO: the welcome
+// was closed early (Esc on the first view, Cmd+W): only the defaults apply.
+@property(nonatomic) BOOL completed;
+@property(nonatomic) XNAppearanceChoice appearance;
+// The first Space's colours, primary first (1...3).
+@property(nonatomic, copy) NSArray<NSColor*>* spaceColors;
+// Helium service toggles by Helium pref name ("helium.services.enabled",
+// "helium.services.ext_proxy", ...) -> BOOL.
+@property(nonatomic, copy) NSDictionary<NSString*, NSNumber*>* heliumServices;
+// The welcome's search engine keyword: duckduckgo, google, kagi, startpage,
+// brave, ecosia, qwant or bing.
+@property(nonatomic, copy) NSString* searchEngine;
+// Sites to pin as favorites, in pick order (at most kXNMaxFavorites).
+@property(nonatomic, copy) NSArray<NSString*>* appURLs;
+// Web Store id of the password manager to install, or nil.
+@property(nonatomic, copy, nullable) NSString* passwordManagerExtensionID;
+@property(nonatomic) BOOL makeDefaultBrowser;
+// The defaults (what a person who presses Continue throughout gets, minus
+// apps / password manager / default browser).
++ (instancetype)defaultChoices;
+@end
+
+@interface XNWelcomeController : NSObject
+// Centred on |screen| (nil: the main screen). |quiet|: no sound, never
+// activates or takes key (tests, background launches).
+- (instancetype)initWithScreen:(nullable NSScreen*)screen quiet:(BOOL)quiet;
+// Opens the window and starts the drop. |completion| runs once, after the
+// window faded out and closed. Cmd+Q quits the app instead.
+- (void)showWithCompletion:(void (^)(XNWelcomeChoices* choices))completion;
+@property(nonatomic, readonly, nullable) NSWindow* window;
+@property(nonatomic, readonly) BOOL finished;
+
+// Tests: the page shown (0 the welcome, 1 style, 2 privacy, 3 apps,
+// 4 password manager, 5 default browser) and, once the drop settled, the
+// "Get Started" button. -[NSView accessibilityPerformPress] on the page
+// buttons drives the flow.
+@property(nonatomic, readonly) int page;
+@property(nonatomic, readonly) BOOL introComplete;
+@property(nonatomic, readonly, nullable) NSView* startButton;
+@property(nonatomic, readonly, nullable) NSView* pageView;  // The current page.
+// Lab parity: the scripted demo the welcome lab runs with
+// --preview-interaction (fixed picks, then finishes by itself).
+@property(nonatomic) BOOL previewInteraction;
+@end
+
+NS_ASSUME_NONNULL_END
+
+#endif  // CHROME_BROWSER_UI_COCOA_XENON_XN_WELCOME_H_
