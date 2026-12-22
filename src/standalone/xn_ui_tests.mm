@@ -11122,8 +11122,9 @@ void TestTabSwitcher() {
 
   // Hold ⌃, ⇥ ⇥ ⇧⇥ ⇧⇥ ⇧⇥ (wraps), release.
   [w sendEvent:tab()];
-  Check(sw.active && sw.panel == nil && sw.selectedIndex == 1 && sw.tabs.count == 6,
-        @"switcher: ⌃⇥ starts it on the previous tab, six tabs, no panel yet");
+  Check(sw.active && sw.panel.superview && sw.panel.subviews.firstObject.layer.animationKeys.count == 0 &&
+            sw.selectedIndex == 1 && sw.tabs.count == 6,
+        @"switcher: ⌃⇥ shows the panel at once, not animated, on the previous tab, six tabs");
   Spin(0.35);
   Layout(w);
   NSView* panel = sw.panel;
@@ -11148,13 +11149,12 @@ void TestTabSwitcher() {
   Check(!sw.active && sw.panel == nil && model.store.activeTab == tabs[1],
         @"switcher: releasing ⌃ shows the selected tab and closes");
 
-  // Quick tap toggles, no panel.
-  const NSUInteger shown = sw.panelShowCount;
+  // Quick tap toggles.
   [w sendEvent:tab()];
   [w sendEvent:FlagsEvent(w, 0)];
   Spin(0.3);
-  Check(model.store.activeTab == tabs[4] && sw.panelShowCount == shown && !sw.active,
-        @"switcher: a quick ⌃⇥ tap toggles to the previous tab without the panel");
+  Check(model.store.activeTab == tabs[4] && sw.panel == nil && !sw.active,
+        @"switcher: a quick ⌃⇥ tap toggles to the previous tab and leaves no panel");
   // Esc cancels.
   [w sendEvent:tab()];
   Spin(0.3);

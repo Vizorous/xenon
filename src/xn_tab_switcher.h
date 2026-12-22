@@ -7,8 +7,9 @@
 // favicon and title, in a glass panel centred over the window. Held like
 // ⌘⇥: the first press selects the previous tab, each press moves on (the
 // backward command or ⇧ goes back, wrapping), releasing the binding's
-// modifiers shows the selection, Esc cancels, a click picks a card. Released
-// before |showDelay| the panel never shows: a tap toggles to the previous tab.
+// modifiers shows the selection, Esc cancels, a click picks a card. The panel
+// shows on the first press, with no delay or animation; a tap toggles to the
+// previous tab.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_TAB_SWITCHER_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_XN_TAB_SWITCHER_H_
@@ -48,9 +49,6 @@ extern const NSInteger kXNTabSwitcherMaxTabs;  // 6
 
 // The shown Space's colour for the selection highlight (nil: accent).
 @property(nonatomic, copy, nullable) NSColor* _Nullable (^spaceColorProvider)(void);
-
-// How long a held shortcut waits before the panel shows (0.18 s).
-@property(class, nonatomic) NSTimeInterval showDelay;
 
 // A switcher command ran: |step| +1 (next) or -1 (previous). |event| is its
 // key event: its ⌃ / ⌥ / ⌘ are the modifiers to hold. Without one (a menu

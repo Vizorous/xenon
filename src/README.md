@@ -840,7 +840,8 @@ active tab; seeded once from the saved `lastActiveDate`). The commands Next /
 Previous Recent Tab (⌃⇥ / ⌃⇧⇥) start a session that holds the binding's ⌃ / ⌥ /
 ⌘ (read from the key event, `XNShortcutCurrentKeyEvent`); while it runs the
 shell's key monitor gives it every key and flags change first, so the page sees
-none of them. Previews: `-[XNSpaceEngine thumbnailForTab:completion:]`
+none of them. The panel shows on the first press, with no delay or animation.
+Previews: `-[XNSpaceEngine thumbnailForTab:completion:]`
 (Chromium: a surface copy of the shown page, else `ThumbnailTabHelper`'s
 preview from when the tab was left). Selftest: `--xenon-selftest=tab-switcher`;
 standalone `TestTabSwitcher`.

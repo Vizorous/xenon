@@ -15,8 +15,6 @@ const NSInteger kXNTabSwitcherMaxTabs = 6;
 
 namespace {
 
-NSTimeInterval gShowDelay = 0.18;
-
 constexpr NSEventModifierFlags kHoldMask =
     NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand;
 constexpr CGFloat kMaxCardWidth = 208;
@@ -26,12 +24,6 @@ constexpr CGFloat kGap = 10;
 constexpr CGFloat kPanelPadding = 14;
 constexpr CGFloat kPanelRadius = 22;
 constexpr CGFloat kThumbAspect = 0.625;  // 16:10.
-
-CATransform3D CentredScale(NSView* view, CGFloat scale) {
-  CGFloat cx = NSMidX(view.bounds), cy = NSMidY(view.bounds);
-  return CATransform3DTranslate(
-      CATransform3DScale(CATransform3DMakeTranslation(cx, cy, 0), scale, scale, 1), -cx, -cy, 0);
-}
 
 }  // namespace
 
@@ -172,17 +164,8 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   // The engine the session's tabs came from: a commit for another one is dropped.
   __weak id<XNBrowserModelProtocol> _model;
   NSEventModifierFlags _hold;
-  NSTimer* _showTimer;
   XNTabSwitcherOverlay* _overlay;
   NSMutableArray<XNTabSwitcherCard*>* _cards;
-}
-
-+ (NSTimeInterval)showDelay {
-  return gShowDelay;
-}
-
-+ (void)setShowDelay:(NSTimeInterval)delay {
-  gShowDelay = delay;
 }
 
 - (instancetype)initWithHostView:(NSView*)host
@@ -220,18 +203,12 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
       [self commit];
       return;
     }
-    _showTimer = XNCommonTimer(self, gShowDelay, NO, ^(XNTabSwitcher* me, NSTimer*) {
-      [me showPanel];
-    });
+    [self showPanel];
     return;
   }
   const NSInteger n = (NSInteger)_tabs.count;
   _selectedIndex = ((_selectedIndex + step) % n + n) % n;
-  if (_overlay) {
-    [self updateSelection];
-  } else {
-    [self showPanel];  // A second press while held: no need to wait.
-  }
+  [self updateSelection];
 }
 
 - (BOOL)handleEvent:(NSEvent*)event {
@@ -297,8 +274,6 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 }
 
 - (void)close {
-  [_showTimer invalidate];
-  _showTimer = nil;
   [_overlay removeFromSuperview];
   _overlay = nil;
   [_cards removeAllObjects];
@@ -308,9 +283,8 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 
 #pragma mark Panel
 
+// Shown at once, with no animation.
 - (void)showPanel {
-  [_showTimer invalidate];
-  _showTimer = nil;
   NSView* host = _host;
   if (!_active || _overlay || !host) {
     return;
@@ -368,21 +342,6 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   panel.accessibilityLabel = @"Recent Tabs";
   [host addSubview:overlay];
   [self updateSelection];
-
-  // Appears like the command bar; Reduce Motion: a fade only.
-  CABasicAnimation* fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
-  fade.fromValue = @0;
-  fade.toValue = @1;
-  fade.duration = 0.15;
-  [panel.layer addAnimation:fade forKey:@"xn.switcher.fade"];
-  if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-    CABasicAnimation* scale = [CABasicAnimation animationWithKeyPath:@"transform"];
-    scale.fromValue = [NSValue valueWithCATransform3D:CentredScale(panel, 0.96)];
-    scale.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
-    scale.duration = 0.15;
-    scale.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-    [panel.layer addAnimation:scale forKey:@"xn.switcher.scale"];
-  }
 }
 
 // A soft shadow outside the glass only (it would show through the glass).

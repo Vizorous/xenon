@@ -94,9 +94,10 @@ void RunTabSwitcher() {
   [w makeFirstResponder:page->GetRenderWidgetHostView()->GetNativeView().GetNativeNSView()];
   EvalJS(page, @"window.xnKeys = []; addEventListener('keydown', e => xnKeys.push(e.key), true); 'ok'");
   Send(c, TabKey(w, NSEventTypeKeyDown, ctrl));
-  Check(sw.active && !sw.panel && sw.selectedIndex == 1 && sw.tabs.count == 6 &&
+  Check(sw.active && sw.panel.window == w && sw.panel.subviews.firstObject.layer.animationKeys.count == 0 &&
+            sw.selectedIndex == 1 && sw.tabs.count == 6 &&
             [TabNames(sw.tabs) isEqualToString:@"H5,H2,H6,H1,H3,H7"],
-        [NSString stringWithFormat:@"tab-switcher: ⌃⇥ starts on the previous tab, six most recent (%@)",
+        [NSString stringWithFormat:@"tab-switcher: ⌃⇥ shows the panel at once, not animated, on the previous tab, six most recent (%@)",
                                    TabNames(sw.tabs)]);
   Send(c, TabKey(w, NSEventTypeKeyUp, ctrl));
   Send(c, ShortcutKey(w, ctrl, @"\x1b", 53));
@@ -164,8 +165,7 @@ void RunTabSwitcher() {
   Check(WaitFor(^{ return e.model.store.activeTab == TabTitled(home, @"H3"); }, 5) && !sw.active && !sw.panel,
         @"tab-switcher: releasing ⌃ shows the selected tab (H3) and closes");
 
-  // A quick tap toggles to the previous tab and back, never showing the panel.
-  const NSUInteger shown = sw.panelShowCount;
+  // A quick tap toggles to the previous tab and back.
   Send(c, TabKey(w, NSEventTypeKeyDown, ctrl));
   Send(c, TabKey(w, NSEventTypeKeyUp, ctrl));
   Send(c, FlagsKey(w, 0));
@@ -174,8 +174,8 @@ void RunTabSwitcher() {
   Send(c, TabKey(w, NSEventTypeKeyDown, ctrl));
   Send(c, FlagsKey(w, 0));
   Spin(0.4);
-  Check(e.model.store.activeTab == TabTitled(home, @"H3") && sw.panelShowCount == shown,
-        @"tab-switcher: a second tap toggles back (H3); the panel never showed");
+  Check(e.model.store.activeTab == TabTitled(home, @"H3") && !sw.active && !sw.panel,
+        @"tab-switcher: a second tap toggles back (H3); no panel left");
 
   // A click on a card.
   Send(c, TabKey(w, NSEventTypeKeyDown, ctrl));

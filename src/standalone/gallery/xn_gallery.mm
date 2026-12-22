@@ -588,7 +588,6 @@ static NSArray<XNGallerySpec*>* AllSpecs() {
              XNFlippedView* root = [[XNFlippedView alloc] initWithFrame:host.bounds];
              root.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
              [host addSubview:root];
-             XNTabSwitcher.showDelay = 0;
              XNTabSwitcher* sw = [[XNTabSwitcher alloc]
                  initWithHostView:root
                     modelProvider:^id<XNBrowserModelProtocol> { return gEngine; }];
