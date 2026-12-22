@@ -553,13 +553,6 @@ static BOOL XNHasFocusRing(NSView* host) {
   NSLayoutConstraint* _heightConstraint;
   NSLayoutConstraint* _faviconLeading;
   BOOL _spinning;
-  BOOL _syncedSystemForeground;
-}
-
-// The active row sits on a light (light mode) system fill, so its text and
-// glyphs follow the system appearance, not the Space background's.
-- (BOOL)xn_followsSystemForeground {
-  return _active;
 }
 
 - (instancetype)initWithTab:(XNTab*)tab active:(BOOL)active {
@@ -910,10 +903,6 @@ static BOOL XNHasFocusRing(NSView* host) {
   BOOL loading = _tab.loading;
   XNSetHiddenIfChanged(_favicon, loading);
   [self xn_setSpinning:loading];
-  if (_active != _syncedSystemForeground) {
-    _syncedSystemForeground = _active;
-    [self xn_syncForeground];
-  }
 }
 
 - (void)viewDidMoveToWindow {

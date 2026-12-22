@@ -623,9 +623,11 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   BOOL _fullReloadPending;
   NSMutableOrderedSet<XNTab*>* _pendingTabs;
   CFRunLoopObserverRef _reloadObserver;
+  BOOL _observingSystemAppearance;
 }
 
 static Class gWindowClass;
+static char kSystemAppearanceContext;
 
 // Fullscreen menu bar: follows its reveal so the revealed strip sits right
 // below it instead of under it.
@@ -1135,7 +1137,23 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   }
 }
 
+- (void)observeValueForKeyPath:(NSString*)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary*)change
+                       context:(void*)context {
+  if (context == &kSystemAppearanceContext) {
+    // The surfaces changed with the system mode: pick the text again.
+    [self updateChromeAppearance];
+    return;
+  }
+  [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+}
+
 - (void)dealloc {
+  if (_observingSystemAppearance) {
+    [NSApp removeObserver:self forKeyPath:@"effectiveAppearance" context:&kSystemAppearanceContext];
+    _observingSystemAppearance = NO;
+  }
   if (_reloadObserver) {
     CFRunLoopObserverInvalidate(_reloadObserver);
     CFRelease(_reloadObserver);
@@ -1176,6 +1194,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     backdropParent = root;
   }
   _chromeRootView = root;
+  if (!_observingSystemAppearance) {
+    _observingSystemAppearance = YES;
+    [NSApp addObserver:self forKeyPath:@"effectiveAppearance" options:0
+               context:&kSystemAppearanceContext];
+  }
   _tabSwitcher = [[XNTabSwitcher alloc] initWithHostView:root
                                            modelProvider:^id<XNBrowserModelProtocol> {
                                              return weakSelf.model;
@@ -1451,9 +1474,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 #pragma mark Chrome appearance from the background
 
-// Relative luminance (WCAG, sRGB) of the average of |points| as picked (the
-// dark appearance shows them unadapted; the light one only lightens them, so
-// the choice stays stable). -1: no points.
+static CGFloat XNLinearChannel(CGFloat v) {
+  return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
+}
+
+// WCAG relative luminance of the average of |points| as picked. -1: no points.
 static CGFloat XNBackgroundLuminance(NSArray<NSColor*>* points) {
   NSArray<NSColor*>* clean = XNCleanBackgroundPoints(points);
   if (!clean.count) {
@@ -1465,14 +1490,58 @@ static CGFloat XNBackgroundLuminance(NSArray<NSColor*>* points) {
     g += c.greenComponent;
     b += c.blueComponent;
   }
-  auto lin = [](CGFloat v) {
-    return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
-  };
   const CGFloat n = clean.count;
-  return 0.2126 * lin(r / n) + 0.7152 * lin(g / n) + 0.0722 * lin(b / n);
+  return 0.2126 * XNLinearChannel(r / n) + 0.7152 * XNLinearChannel(g / n) +
+         0.0722 * XNLinearChannel(b / n);
 }
 
-// Light background: dark text (Aqua). Picks by WCAG contrast: dark #1d1d1f
+// Luminance of the surface the text sits on, not of the picked colour: the
+// background seen through the sidebar glass in the SYSTEM appearance (light
+// mode lightens it a lot: black reads as ~0.37, white ~0.89; dark mode keeps
+// it close to as picked, black ~0.03, white ~0.43). Piecewise-linear table
+// of (picked luminance -> measured luminance of the sidebar next to the Space
+// title, standalone glass at the default 75% level), measured from pixels in
+// both appearances; the toolbar's glass is a little brighter (about +0.05 to
+// +0.1 in luminance), which moves the dark/light text flip by <0.05 in picked
+// luminance, so one value serves both. Other glass levels move the result
+// toward the picked colour by the extra tint cover.
+static CGFloat XNSurfaceLuminance(NSArray<NSColor*>* points, CGFloat level, BOOL dark) {
+  const CGFloat in = XNBackgroundLuminance(points);
+  if (in < 0) {
+    return -1;
+  }
+  static const CGFloat kLight[][2] = {{0, 0.371}, {0.0124, 0.4515}, {0.14, 0.555},
+                                      {0.214, 0.625}, {0.9123, 0.8544}, {1, 0.89}};
+  static const CGFloat kDark[][2] = {{0, 0.0325}, {0.0124, 0.0604}, {0.14, 0.168},
+                                     {0.214, 0.2}, {0.9123, 0.404}, {1, 0.4325}};
+  const CGFloat (*table)[2] = dark ? kDark : kLight;
+  const int count = 6;
+  CGFloat out = table[count - 1][1];
+  for (int i = 1; i < count; ++i) {
+    if (in <= table[i][0]) {
+      const CGFloat t = (in - table[i - 1][0]) / (table[i][0] - table[i - 1][0]);
+      out = table[i - 1][1] + (table[i][1] - table[i - 1][1]) * t;
+      break;
+    }
+  }
+  // Tint + layout tint cover at |level| vs the measured 75%.
+  auto cover = [&](CGFloat lv) {
+    CGFloat a = [XNSpaceBackgroundView glassTintForPoints:points glassLevel:lv].alphaComponent;
+    CGFloat b = [XNSpaceBackgroundView layoutTintAlphaForGlassLevel:lv];
+    return 1 - (1 - a) * (1 - b);
+  };
+  const CGFloat base = cover(0.75), now = cover(level);
+  if (now > base) {
+    out += (in - out) * (now - base) / (1 - base);
+  }
+  return out;
+}
+
+static BOOL XNSystemIsDark() {
+  return XNIsDarkAppearance(NSApp.effectiveAppearance);
+}
+
+// Light surface: dark text (Aqua). Picks by WCAG contrast: dark #1d1d1f
 // (luminance 0.0123) vs white text, which meet at a luminance of ~0.206.
 static const CGFloat kXNLightBackgroundLuminance = 0.206;
 
@@ -1497,13 +1566,17 @@ static const CGFloat kXNLightBackgroundLuminance = 0.206;
 - (void)updateChromeAppearance {
   XNSpace* space = _model.store.space;
   [self applyChromeAppearanceForLuminance:
-      (space && !self.privateWindow) ? XNBackgroundLuminance(space.backgroundPoints) : -1];
+      (space && !self.privateWindow)
+          ? XNSurfaceLuminance(space.backgroundPoints, space.glassLevel, XNSystemIsDark())
+          : -1];
 }
 
 // Appearance for a blend between two Spaces: the luminances mix while both
 // have a background, else the nearer Space decides.
 - (void)blendChromeAppearanceFrom:(XNSpaceVisuals*)a to:(XNSpaceVisuals*)b progress:(CGFloat)progress {
-  const CGFloat la = XNBackgroundLuminance(a.points), lb = XNBackgroundLuminance(b.points);
+  const BOOL dark = XNSystemIsDark();
+  const CGFloat la = XNSurfaceLuminance(a.points, a.level, dark);
+  const CGFloat lb = XNSurfaceLuminance(b.points, b.level, dark);
   [self applyChromeAppearanceForLuminance:
       (la >= 0 && lb >= 0) ? la + (lb - la) * progress : (progress < 0.5 ? la : lb)];
 }
