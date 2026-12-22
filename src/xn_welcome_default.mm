@@ -22,16 +22,18 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
 
 }  // namespace
 
-@implementation XNWelcomeDefaultPicker {
+@implementation XNWelcomeChoicePicker {
   NSView* _intro;
   NSView* _choices;
   CAGradientLayer* _light;
   XNWelcomeNavigationButton* _back;
-  XNWelcomeNavigationButton* _favorite;
-  XNWelcomeNavigationButton* _later;
+  NSArray<XNWelcomeNavigationButton*>* _buttons;
 }
 
-- (instancetype)initWithFrame:(NSRect)frame {
+- (instancetype)initWithFrame:(NSRect)frame
+                        title:(NSString*)title
+                     subtitle:(NSString*)subtitle
+                      choices:(NSArray<NSString*>*)choices {
   if (!(self = [super initWithFrame:frame])) return nil;
   self.wantsLayer = YES;
   self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
@@ -45,6 +47,7 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
   [self.layer addSublayer:_light];
 
   // Centred, like the opening greeting.
+  const BOOL stacked = choices.count > 2;
   _intro = [[NSView alloc] initWithFrame:self.bounds];
   _intro.wantsLayer = YES;
   [self addSubview:_intro];
@@ -54,43 +57,73 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
   _back.target = self;
   _back.action = @selector(back:);
   [_intro addSubview:_back];
-  NSFont* heading = [NSFont fontWithName:@"Poppins-SemiBold" size:46] ?:
-      [NSFont systemFontOfSize:46 weight:NSFontWeightSemibold];
-  Centered(_intro, @"Am I your favorite?", heading, 1, 270, 68);
-  Centered(_intro, @"Make Xenon your default browser.", [NSFont systemFontOfSize:17], 0.76, 236, 24);
+  // The heading shrinks until it fits the pane.
+  CGFloat size = 46;
+  NSFont* heading = nil;
+  for (; size >= 28; size -= 2) {
+    heading = [NSFont fontWithName:@"Poppins-SemiBold" size:size] ?:
+        [NSFont systemFontOfSize:size weight:NSFontWeightSemibold];
+    if ([title sizeWithAttributes:@{NSFontAttributeName : heading}].width <= NSWidth(frame) - 100) break;
+  }
+  const CGFloat top = stacked ? 340 : 270;
+  Centered(_intro, title, heading, 1, top, 68);
+  Centered(_intro, subtitle, [NSFont systemFontOfSize:17], 0.76, top - 34, 24);
 
   _choices = [[NSView alloc] initWithFrame:self.bounds];
   _choices.wantsLayer = YES;
   [self addSubview:_choices];
-  _favorite = [[XNWelcomeNavigationButton alloc] initWithTitle:@"You are my favorite" style:XNWelcomeButtonStart];
-  _favorite.target = self;
-  _favorite.action = @selector(choose:);
-  _later = [[XNWelcomeNavigationButton alloc] initWithTitle:@"I'm juggling a few right now" style:XNWelcomeButtonLink];
-  _later.target = self;
-  _later.action = @selector(choose:);
-  // One centred row: the answer we hope for, then the polite way out.
-  const CGFloat gap = 14;
-  const CGFloat row = NSWidth(_favorite.frame) + gap + NSWidth(_later.frame);
-  const CGFloat y = 150;
-  [_favorite setFrameOrigin:NSMakePoint((NSWidth(frame) - row) / 2, y)];
-  [_later setFrameOrigin:NSMakePoint(NSMaxX(_favorite.frame) + gap,
-                                     NSMidY(_favorite.frame) - NSHeight(_later.frame) / 2)];
-  [_choices addSubview:_favorite];
-  [_choices addSubview:_later];
-
-  _back.nextKeyView = _favorite;
-  _favorite.nextKeyView = _later;
-  _later.nextKeyView = _back;
-  self.nextKeyView = _favorite;
+  NSMutableArray<XNWelcomeNavigationButton*>* buttons = [NSMutableArray array];
+  for (NSString* text in choices) {
+    const BOOL first = buttons.count == 0;
+    XNWelcomeButtonStyle style = first ? XNWelcomeButtonStart : stacked ? XNWelcomeButtonPrimary : XNWelcomeButtonLink;
+    XNWelcomeNavigationButton* button = [[XNWelcomeNavigationButton alloc] initWithTitle:text style:style];
+    button.target = self;
+    button.action = @selector(choose:);
+    [_choices addSubview:button];
+    [buttons addObject:button];
+  }
+  _buttons = buttons;
+  if (stacked) {
+    // One column, centred, the first on top.
+    CGFloat y = top - 100;
+    for (XNWelcomeNavigationButton* button in _buttons) {
+      [button setFrameOrigin:NSMakePoint((NSWidth(frame) - NSWidth(button.frame)) / 2, y)];
+      y -= NSHeight(button.frame) + 14;
+    }
+  } else {
+    // One centred row: the answer we hope for, then the polite way out.
+    const CGFloat gap = 14;
+    CGFloat row = gap * (_buttons.count - 1);
+    for (NSView* button in _buttons) row += NSWidth(button.frame);
+    CGFloat x = (NSWidth(frame) - row) / 2;
+    const CGFloat y = 150;
+    for (XNWelcomeNavigationButton* button in _buttons) {
+      [button setFrameOrigin:NSMakePoint(x, y + (NSHeight(_buttons[0].frame) - NSHeight(button.frame)) / 2)];
+      x = NSMaxX(button.frame) + gap;
+    }
+  }
+  NSView* previous = _back;
+  for (XNWelcomeNavigationButton* button in _buttons) {
+    previous.nextKeyView = button;
+    previous = button;
+  }
+  previous.nextKeyView = _back;
+  self.nextKeyView = _buttons.firstObject;
   return self;
 }
 
 - (BOOL)acceptsFirstResponder { return YES; }
 
+- (void)setPreselectedIndex:(NSInteger)index {
+  _preselectedIndex = index;
+  if (index >= 0 && index < (NSInteger)_buttons.count) self.nextKeyView = _buttons[index];
+}
+
 - (void)back:(id)sender { self.onBack(); }
 
 - (void)choose:(XNWelcomeAction*)sender {
-  self.onChoose(sender == _favorite);
+  NSUInteger index = [_buttons indexOfObjectIdenticalTo:(XNWelcomeNavigationButton*)sender];
+  if (index != NSNotFound && self.onChoose) self.onChoose((NSInteger)index);
 }
 
 - (void)setReveal:(double)progress reduceMotion:(BOOL)reduceMotion {
@@ -103,6 +136,33 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
 }
 
 - (void)previewStep:(int)step {
-  [_favorite accessibilityPerformPress];
+  [_buttons.firstObject accessibilityPerformPress];
 }
+@end
+
+// "Am I your favorite?": the two-answer page on the generic picker.
+@implementation XNWelcomeDefaultPicker {
+  XNWelcomeChoicePicker* _picker;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+  if (!(self = [super initWithFrame:frame])) return nil;
+  self.wantsLayer = YES;
+  _picker = [[XNWelcomeChoicePicker alloc] initWithFrame:self.bounds
+                                                   title:@"Am I your favorite?"
+                                                subtitle:@"Make Xenon your default browser."
+                                                 choices:@[ @"You are my favorite", @"I'm juggling a few right now" ]];
+  __weak XNWelcomeDefaultPicker* weakSelf = self;
+  _picker.onBack = ^{ weakSelf.onBack(); };
+  _picker.onChoose = ^(NSInteger index) { weakSelf.onChoose(index == 0); };
+  [self addSubview:_picker];
+  self.nextKeyView = _picker.nextKeyView;
+  return self;
+}
+
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)setReveal:(double)progress reduceMotion:(BOOL)reduceMotion {
+  [_picker setReveal:progress reduceMotion:reduceMotion];
+}
+- (void)previewStep:(int)step { [_picker previewStep:step]; }
 @end

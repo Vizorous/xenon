@@ -27,6 +27,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_tab_switcher.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_tour.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 
 namespace {
@@ -1988,6 +1989,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   } else if (tabs.count) {
     [self applyTabsChange:tabs];
   }
+  XNTourNoteReload(self.window);
 }
 
 + (void)flushAllPendingReloads {
@@ -2366,6 +2368,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 
 // Opens the floating command bar. |text| prefills (and selects) the field.
 - (void)showCommandBarWithMode:(XNCommandBarMode)mode text:(NSString*)text {
+  XNTourNoteAction(self.window, XNTourActionCommandBarOpened);
   [self dismissBubble];
   if (_commandBar) {
     _commandBar.mode = mode;
@@ -2398,6 +2401,8 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   bar.onCommand = ^(NSString* name) {
     if ([name isEqualToString:@"deleteSpace"]) {
       [weakSelf deleteSpace:nil];
+    } else if ([name isEqualToString:@"tour"]) {
+      [weakSelf takeTour:nil];
     }
   };
   _commandBar = bar;
@@ -2604,6 +2609,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
 
 - (void)selectNextRecentTab:(id)sender {
   [_tabSwitcher stepBy:1 event:XNShortcutCurrentKeyEvent()];
+  if (_tabSwitcher.active) XNTourNoteAction(self.window, XNTourActionSwitcherShown);
 }
 
 - (void)selectPreviousRecentTab:(id)sender {
@@ -3322,6 +3328,7 @@ static NSRect ScreenRectOf(NSView* view) {
     return;
   }
   _linkPeek = peek;
+  XNTourNoteAction(self.window, XNTourActionPeekOpened);
   [peek resetAnimations];
   peek.alphaValue = 1;
   peek.translatesAutoresizingMaskIntoConstraints = NO;
@@ -3835,6 +3842,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   [self raisePointerShield];
   [popup animateIn];
   [popup startAutoDismiss];
+  XNTourNoteAction(self.window, XNTourActionPathfinderShown);
   return popup;
 }
 
@@ -3934,6 +3942,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 // Settings window (sidebar of sections; "Open Chromium Settings…" inside it
 // still reaches chrome://settings).
 - (void)showSettings:(id)sender {
+  XNTourNoteAction(self.window, XNTourActionSettingsOpened);
   [[XNSettingsWindowController sharedController] showForModel:_model
                                                       section:XNSettingsSectionLastUsed
                                              relativeToWindow:self.window];

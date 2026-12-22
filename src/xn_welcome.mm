@@ -536,15 +536,16 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   choices.heliumServices = services;
   choices.searchEngine = @"duckduckgo";
   choices.appURLs = @[];
+  choices.tour = XNTourTrackNone;
   return choices;
 }
 
 - (NSString*)description {
   return [NSString stringWithFormat:@"<XNWelcomeChoices completed=%d appearance=%ld colors=%lu "
-                                    @"services=%@ search=%@ apps=%@ passwords=%@ default=%d>",
+                                    @"services=%@ search=%@ apps=%@ passwords=%@ default=%d tour=%ld>",
                                     _completed, (long)_appearance, (unsigned long)_spaceColors.count,
                                     _heliumServices, _searchEngine, _appURLs,
-                                    _passwordManagerExtensionID, _makeDefaultBrowser];
+                                    _passwordManagerExtensionID, _makeDefaultBrowser, (long)_tour];
 }
 
 @end
@@ -568,8 +569,9 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   XNWelcomeAppPicker* _picker;
   XNWelcomePasswordPicker* _passwords;
   XNWelcomeDefaultPicker* _default;
+  XNWelcomeChoicePicker* _tourPage;
   // Views: 0 the welcome, 1 style, 2 privacy, 3 apps, 4 password manager,
-  // 5 default browser. _page eases towards _target and
+  // 5 default browser, 6 the tour. _page eases towards _target and
   // starts moving at _moveAfter (age), after a forward press settles.
   double _page, _lastAge, _moveAfter;
   int _target;
@@ -626,6 +628,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
     case 3: return _picker;
     case 4: return _passwords;
     case 5: return _default;
+    case 6: return _tourPage;
     default: return nil;
   }
 }
@@ -918,6 +921,13 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 - (void)finishWithDefault:(BOOL)makeDefault {
   if (_finishAt || _target != 5) return;
   _choices.makeDefaultBrowser = makeDefault;
+  [self goToPage:6];
+}
+
+// The last page: how much of a tour. Finishes the welcome.
+- (void)finishWithTour:(NSInteger)index {
+  if (_finishAt || _target != 6) return;
+  _choices.tour = index == 0 ? XNTourTrackFull : index == 1 ? XNTourTrackArc : XNTourTrackNone;
   _choices.completed = YES;
   _finishAt = CACurrentMediaTime() - _start;
   _window.ignoresMouseEvents = YES;
@@ -969,6 +979,18 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
     _default.onChoose = ^(BOOL makeDefault) { [weakSelf finishWithDefault:makeDefault]; };
     _default.hidden = YES;
     [_window.contentView addSubview:_default];
+  }
+  if (!_tourPage) {
+    _tourPage = [[XNWelcomeChoicePicker alloc] initWithFrame:_glass.frame
+                                                       title:@"How should we show you around?"
+                                                    subtitle:@"You can take the tour any time from the Help menu."
+                                                     choices:@[ @"Teach me everything", @"I've used Arc",
+                                                                @"Leave me alone, I know what I'm doing" ]];
+    ClipToPane(_tourPage.layer);
+    _tourPage.onBack = ^{ [weakSelf goToPage:5]; };
+    _tourPage.onChoose = ^(NSInteger index) { [weakSelf finishWithTour:index]; };
+    _tourPage.hidden = YES;
+    [_window.contentView addSubview:_tourPage];
   }
   _page = 0;
   _moveAfter = 0;
@@ -1049,7 +1071,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
     return 1 - std::clamp((_page - k) / 0.45, 0.0, 1.0);
   };
   const double style = reveal(1), privacy = reveal(2), apps = reveal(3), passwords = reveal(4),
-               last = reveal(5);
+               last = reveal(5), tour = reveal(6);
   const bool moving = _page != _target || age < _moveAfter;
 
   if (t < 0.35) [self updateStartButton:age];
@@ -1070,6 +1092,8 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   [_passwords setReveal:passwords reduceMotion:_reduceMotion];
   _default.hidden = last == 0;
   [_default setReveal:last reduceMotion:_reduceMotion];
+  _tourPage.hidden = tour == 0;
+  [_tourPage setReveal:tour reduceMotion:_reduceMotion];
   _picker.hidden = apps == 0;
   [_picker setReveal:apps reduceMotion:_reduceMotion];
   [CATransaction commit];
@@ -1080,7 +1104,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
       [self updateStartButton:age];
     } else if (!_previewInteraction) {
       // Input is event-driven. No display-link work while choosing.
-      [_window makeFirstResponder:@[_style, _privacy, _picker, _passwords, _default][_target - 1]];
+      [_window makeFirstResponder:@[_style, _privacy, _picker, _passwords, _default, _tourPage][_target - 1]];
       _link.paused = YES;
     }
   }
@@ -1097,7 +1121,8 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
       else [_passwords previewStep:n - 10];
     }
     if (elapsed >= 9.9) [self finishWithApps:nil];
-    if (elapsed >= 13.9) [_default previewStep:0];
+    if (elapsed >= 13.9 && _target == 5) [_default previewStep:0];
+    if (elapsed >= 16.5 && _target == 6) [_tourPage previewStep:0];  // Picks "Teach me everything".
   }
 }
 

@@ -64,6 +64,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_tour.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"
 
@@ -1169,6 +1170,8 @@ void InstallOnce() {
 // (Chromium's first run, once per user data dir: xenon.welcome_shown);
 // `--xenon-welcome` forces it (`--xenon-welcome=quiet`: no sound, never key,
 // for tests); `--no-first-run` (unless forced) and `--xenon-selftest` skip it.
+static void InstallTourStore();
+
 namespace {
 
 enum class WelcomeState { kUnchecked, kShowing, kDone };
@@ -1219,6 +1222,11 @@ NSScreen* ScreenForFrame(NSRect frame) {
       if (!xenon::PendingWelcomePasswordManager().empty()) {
         [self installWelcomePasswordManager:40];
       }
+      // A tour left half done is resumed once (not under selftests).
+      if (!base::CommandLine::ForCurrentProcess()->HasSwitch("xenon-selftest")) {
+        InstallTourStore();
+        [XNWindowHost startTourTrack:XNTourTrackNone resume:YES triesLeft:40];
+      }
       return NO;
     }
     // Marked at show time: a quit halfway never shows it again.
@@ -1251,6 +1259,67 @@ NSScreen* ScreenForFrame(NSRect frame) {
   return NO;
 }
 
+// The tour's state lives in local state (xenon.onboarding, a JSON string),
+// installed once. Shared windows have no window controller of their own, so
+// the tour's "front window" is the first shown host's shell.
+static void InstallTourStore() {
+  static bool installed = false;
+  if (installed) {
+    return;
+  }
+  installed = true;
+  [XNTourStore
+      setLoader:^NSDictionary* {
+        PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+        if (!local) {
+          return nil;
+        }
+        NSData* data = [base::SysUTF8ToNSString(local->GetString(xenon::xprefs::kOnboarding))
+            dataUsingEncoding:NSUTF8StringEncoding];
+        id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        return [json isKindOfClass:NSDictionary.class] ? json : nil;
+      }
+          saver:^(NSDictionary* state) {
+            PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+            NSData* data = [NSJSONSerialization dataWithJSONObject:state options:0 error:nil];
+            if (local && data) {
+              local->SetString(xenon::xprefs::kOnboarding,
+                               base::SysNSStringToUTF8([[NSString alloc] initWithData:data
+                                                                             encoding:NSUTF8StringEncoding]));
+            }
+          }];
+  [XNTourController setHostProvider:^id<XNTourHost> {
+    for (XNWindowHost* host in XNWindowHost.allHosts) {
+      if (host.shownWindow && host.shell) {
+        return (id<XNTourHost>)host.shell;
+      }
+    }
+    return nil;
+  }];
+}
+
+// Starts |track| (or, with |resume|, the saved tour) in the first host whose
+// shell is attached; waits for one up to 10 s.
++ (void)startTourTrack:(XNTourTrack)track resume:(BOOL)resume triesLeft:(int)tries {
+  for (XNWindowHost* host in XNWindowHost.allHosts) {
+    if (!host->_closing && !Quitting() && host.shell && host.shownWindow) {
+      id<XNTourHost> shell = (id<XNTourHost>)host.shell;
+      if (resume) {
+        [XNTourController resumeForHost:shell];
+      } else {
+        [XNTourController startTrack:track forHost:shell];
+      }
+      return;
+    }
+  }
+  if (tries <= 0 || Quitting()) {
+    return;
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    [XNWindowHost startTourTrack:track resume:resume triesLeft:tries - 1];
+  });
+}
+
 // The welcome closed: its choices go into the first waiting window's model,
 // then the waiting windows come on screen and the password manager pick is
 // installed there.
@@ -1262,6 +1331,9 @@ NSScreen* ScreenForFrame(NSRect frame) {
       [host orderHostFront:YES];
     }
   }
+  // The tour: the track from the last page (an early close picked none).
+  InstallTourStore();
+  [self startTourTrack:choices.completed ? choices.tour : XNTourTrackNone resume:NO triesLeft:40];
 }
 
 // Into the first window whose Space engine is bound (normally at once; a

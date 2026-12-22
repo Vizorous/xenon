@@ -44,6 +44,8 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome_default.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_tour.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_apps.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_search_menu.h"
@@ -6989,8 +6991,9 @@ void TestToolbarSettingsAndMenu(void) {
                                        @"Clear Browsing Data…" ])],
         @"More Tools: Extensions, Task Manager, Developer Tools, Clear Browsing Data");
   NSMenu* help = MenuItemTitled(menu, @"Help").submenu;
-  Check(help.itemArray.count == 2 && [help.itemArray[0].title isEqualToString:@"About"],
-        @"Help: About, Help Center");
+  Check(help.itemArray.count == 4 && [help.itemArray[0].title isEqualToString:@"About"] &&
+            [help.itemArray[2].title isEqualToString:@"Take the Tour"],
+        @"Help: About, Help Center, Take the Tour, What's Different from Arc");
   Check(MenuItemTitled(menu, @"Recently Archived").submenu != nil,
         @"Recently Archived is a submenu");
 
@@ -12174,6 +12177,7 @@ void TestMediaControls(void) {
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_gaps.inc"  // Xenon phase G
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_folders.inc"  // Xenon folders
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_welcome.inc"  // First-launch welcome
+#include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_tour.inc"  // Onboarding tour
 
 }  // namespace
 
@@ -12282,6 +12286,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestMediaControls);
   XN_RUN(TestIconPicker);
   XN_RUN(TestWelcome);
+  XN_RUN(TestWelcomeTourPage); XN_RUN(TestTourSteps); XN_RUN(TestTourResume);  // Onboarding tour
   XN_RUN(TestGapsAccessibility); XN_RUN(TestGapsKeyboard); XN_RUN(TestGapsSpaces); XN_RUN(TestGapsCloseBelow);  // Xenon phase G
   XN_RUN(TestFoldersModel); XN_RUN(TestFoldersView); XN_RUN(TestFoldersMenus); XN_RUN(TestTabMultiSelect); XN_RUN(TestFoldersDrag);  // Xenon folders
   XN_RUN(TestTabDragAutoScrollAndPeek);
