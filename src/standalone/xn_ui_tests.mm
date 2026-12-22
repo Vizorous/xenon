@@ -3048,6 +3048,37 @@ static NSColor* TC(CGFloat r, CGFloat g, CGFloat b) {
   return [NSColor colorWithSRGBRed:r green:g blue:b alpha:1];
 }
 
+void TestAutoContrast(void) {
+  Note(@"scenario: chrome appearance follows the background luminance");
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSpace* first = model.store.space;
+  [model setBackgroundPoints:@[ TC(1.0, 0.97, 0.7) ] patternID:@"none" patternOpacity:0 forSpace:first];
+  [model addSpaceNamed:@"Dark" emoji:@"🌙"];
+  XNSpace* second = Shown(model).store.space;
+  [model setBackgroundPoints:@[ TC(0.08, 0.1, 0.25) ] patternID:@"none" patternOpacity:0 forSpace:second];
+  Spin(0.5);
+  Layout(w);
+  auto dark = ^BOOL { return XNIsDarkAppearance(w.contentView.effectiveAppearance); };
+  Check(dark(), @"dark Space: dark appearance (light text)");
+  Snapshot(w, @"auto-contrast-dark", nil);
+  [model selectSpaceAtIndex:0];
+  Spin(1.0);
+  Layout(w);
+  Check(!dark(), @"pale yellow Space: light appearance (dark text)");
+  Snapshot(w, @"auto-contrast-light", nil);
+  [model selectSpaceAtIndex:(NSInteger)[model.spaceList.spaces indexOfObject:second]];
+  Spin(1.0);
+  Layout(w);
+  Check(dark(), @"switch back to dark Space flips to dark appearance");
+  [model setBackgroundPoints:@[ TC(1, 1, 1) ] patternID:@"none" patternOpacity:0 forSpace:second];
+  Spin(0.5);
+  Layout(w);
+  Check(!dark(), @"recolouring the shown Space to white flips live");
+  Dispose(c);
+}
+
 void TestSpaceColorInterpolation(void) {
   Note(@"scenario: space switch interpolates colours");
   XNMockEngine* model = [XNMockEngine sampleEngine];
@@ -12028,6 +12059,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestCustomizeDismiss);
   XN_RUN(TestSidebarSwallowsPointer);
   XN_RUN(TestSpaceColorInterpolation);
+  XN_RUN(TestAutoContrast);
   XN_RUN(TestSpaceSwipeBlend);
   XN_RUN(TestPatternBlend);
   XN_RUN(TestPeekCancellation);

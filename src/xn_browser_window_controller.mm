@@ -1449,6 +1449,67 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _commandBar.spaceColor = color;
 }
 
+#pragma mark Chrome appearance from the background
+
+// Relative luminance (WCAG, sRGB) of the average of |points| as picked (the
+// dark appearance shows them unadapted; the light one only lightens them, so
+// the choice stays stable). -1: no points.
+static CGFloat XNBackgroundLuminance(NSArray<NSColor*>* points) {
+  NSArray<NSColor*>* clean = XNCleanBackgroundPoints(points);
+  if (!clean.count) {
+    return -1;
+  }
+  CGFloat r = 0, g = 0, b = 0;
+  for (NSColor* c in clean) {
+    r += c.redComponent;
+    g += c.greenComponent;
+    b += c.blueComponent;
+  }
+  auto lin = [](CGFloat v) {
+    return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
+  };
+  const CGFloat n = clean.count;
+  return 0.2126 * lin(r / n) + 0.7152 * lin(g / n) + 0.0722 * lin(b / n);
+}
+
+// Light background: dark text (Aqua). Picks by WCAG contrast: dark #1d1d1f
+// (luminance 0.0123) vs white text, which meet at a luminance of ~0.206.
+static const CGFloat kXNLightBackgroundLuminance = 0.206;
+
+- (void)applyChromeAppearanceForLuminance:(CGFloat)luminance {
+  if (self.privateWindow || !_chromeRootView) {
+    return;
+  }
+  NSAppearance* want = luminance < 0 ? nil
+      : [NSAppearance appearanceNamed:luminance > kXNLightBackgroundLuminance
+                                          ? NSAppearanceNameAqua
+                                          : NSAppearanceNameDarkAqua];
+  if (_chromeRootView.appearance == want || [_chromeRootView.appearance.name isEqual:want.name]) {
+    return;
+  }
+  _chromeRootView.appearance = want;
+  // The page and the background itself keep the system appearance (the
+  // background adapts its colours to it, so it must not flip with the text).
+  NSAppearance* system = want ? NSApp.effectiveAppearance : nil;
+  _webClip.appearance = system;
+  _spaceBackgroundView.appearance = system;
+  _blendOverlay.appearance = system;
+}
+
+- (void)updateChromeAppearance {
+  XNSpace* space = _model.store.space;
+  [self applyChromeAppearanceForLuminance:
+      (space && !self.privateWindow) ? XNBackgroundLuminance(space.backgroundPoints) : -1];
+}
+
+// Appearance for a blend between two Spaces: the luminances mix while both
+// have a background, else the nearer Space decides.
+- (void)blendChromeAppearanceFrom:(XNSpaceVisuals*)a to:(XNSpaceVisuals*)b progress:(CGFloat)progress {
+  const CGFloat la = XNBackgroundLuminance(a.points), lb = XNBackgroundLuminance(b.points);
+  [self applyChromeAppearanceForLuminance:
+      (la >= 0 && lb >= 0) ? la + (lb - la) * progress : (progress < 0.5 ? la : lb)];
+}
+
 // Shows the current space's background behind the sidebar and the chrome.
 // A Space change (click / model) runs one driver that blends every colour
 // together; a swipe / slide has blended them live already.
@@ -1479,6 +1540,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     return;
   }
   [self updateLoadingBarColor];
+  [self updateChromeAppearance];
   [_spaceBackgroundView setPoints:show ? space.backgroundPoints : @[]
                     patternID:show ? space.patternID : @"none"
                patternOpacity:show ? space.patternOpacity : 0
@@ -1576,6 +1638,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 // Swipe and click switches both come through here.
 - (void)blendSpaceColorsFrom:(XNSpaceVisuals*)a to:(XNSpaceVisuals*)b progress:(CGFloat)progress {
   progress = MIN(1, MAX(0, progress));
+  [self blendChromeAppearanceFrom:a to:b progress:progress];
   NSAppearance* appearance = self.window.effectiveAppearance ?: NSApp.effectiveAppearance;
   _loadingBar.barColor = (a.loadingColor && b.loadingColor)
       ? XNLerpColor(a.loadingColor, b.loadingColor, progress, appearance)
@@ -1631,6 +1694,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     XNPinEdges(_blendOverlay, _spaceBackgroundView.superview, NSEdgeInsetsZero);
   }
   _blendOverlay.hidden = NO;
+  _blendOverlay.appearance = _spaceBackgroundView.appearance;
   [_blendOverlay setPoints:b.points patternID:b.pattern patternOpacity:b.opacity seed:b.seed animated:NO];
   _blendOverlay.glassLevel = b.level;
   _blendOverlay.alphaValue = toHas ? progress : 1;
@@ -2542,7 +2606,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   popover.behavior = NSPopoverBehaviorApplicationDefined;
   popover.contentViewController = vc;
   popover.contentSize = panel.frame.size;
-  popover.appearance = self.window.effectiveAppearance;
+  popover.appearance = _chromeRootView.effectiveAppearance ?: self.window.effectiveAppearance;
   _customizePopover = popover;
   _customizePanel = panel;
   _customizeSpace = space;
