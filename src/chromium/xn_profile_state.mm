@@ -50,7 +50,6 @@ constexpr base::FilePath::CharType kStateFileName[] =
 // 4: one space, the profile's (Spaces are profiles). Older files are bound
 //    to it on read (see the header).
 constexpr int kVersion = 4;
-constexpr NSUInteger kMaxTabs = 2000;
 // Larger favicon PNGs are not kept (the encoder makes ~1-3 KB ones).
 constexpr NSUInteger kMaxFaviconBytes = 24 * 1024;
 
@@ -651,7 +650,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
       for (const base::Value& v : *list) {
         const base::DictValue* d = v.GetIfDict();
         XNStoredItem* item = d ? [self itemFromDict:*d] : nil;
-        if (item && mine(d->FindInt("space").value_or(0)) && tabs.count < kMaxTabs) {
+        if (item && mine(d->FindInt("space").value_or(0)) && tabs.count < kXNMaxStoredTabs) {
           [tabs addObject:item];
         }
       }

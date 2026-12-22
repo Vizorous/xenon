@@ -3,6 +3,8 @@
 
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
 
+#import "xn_import.h"
+
 #include <objc/message.h>
 
 #include <algorithm>
@@ -61,7 +63,7 @@ namespace {
 // (a host window stands for its shown Space). Normal windows beat private
 // ones. Nothing on screen (all minimised, app hidden): any shown member, else
 // any Xenon window. Nullptr when there is none.
-XenonWindow* FrontmostXenonWindow() {
+XenonWindow* FrontmostXenonWindow(bool prefer_normal = true) {
   const std::vector<XenonWindow*> all = XenonWindow::All();
   if (all.empty()) {
     return nullptr;
@@ -91,7 +93,7 @@ XenonWindow* FrontmostXenonWindow() {
     if (!xw) {
       continue;
     }
-    if (!xw->model().privateWindow) {
+    if (!prefer_normal || !xw->model().privateWindow) {
       return xw;
     }
     private_window = private_window ? private_window : xw;
@@ -173,11 +175,27 @@ bool ShowNativeSettings(Profile* profile) {
 
 }  // namespace xenon
 
-@interface XNChromiumSettingsMenuTarget : NSObject
+@interface XNChromiumSettingsMenuTarget : NSObject <NSMenuItemValidation>
+- (void)importBrowser:(id)sender;
 - (void)openChromiumSettings:(id)sender;
 @end
 
 @implementation XNChromiumSettingsMenuTarget
+- (NSWindow*)importWindow {
+  auto* chosen = xenon::FrontmostXenonWindow(/*prefer_normal=*/false);
+  if (!chosen || chosen->model().privateWindow) return nil;
+  NSWindow* window = chosen->controller().window;
+  return window.visible && !window.attachedSheet ? window : nil;
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem*)item {
+  return item.action != @selector(importBrowser:) || [self importWindow] != nil;
+}
+
+- (void)importBrowser:(id)sender {
+  if (NSWindow* window = [self importWindow]) XNShowBrowserImport(window, ^{});
+}
+
 - (void)openChromiumSettings:(id)sender {
   // The frontmost Xenon window's browser shows chrome://settings.
   if (xenon::XenonWindow* chosen = xenon::FrontmostXenonWindow()) {
@@ -193,6 +211,13 @@ bool InstallChromiumSettingsMenuItem() {
   NSMenu* app = [NSApp.mainMenu numberOfItems] > 0 ? [NSApp.mainMenu itemAtIndex:0].submenu : nil;
   if (!app) {
     return false;
+  }
+  // Reuse the stock Import Bookmarks and Settings item in the application
+  // menu. Keep its tag so rebuilding a window cannot duplicate the command.
+  if (NSMenuItem* item = [app itemWithTag:IDC_IMPORT_SETTINGS]) {
+    item.title = @"Import…";
+    item.target = target;
+    item.action = @selector(importBrowser:);
   }
   if ([app itemWithTitle:@"Chromium Settings…"]) {
     return true;

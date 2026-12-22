@@ -3,8 +3,8 @@
 //
 // The first-launch welcome: a borderless glass pane in its own window. A
 // water drop lands on the screen, the pane forms from its ripples, "Hello
-// there!" and the Xenon mark appear, then "Get Started" leads through five
-// pages: Style, Privacy, Apps, Password manager, Default browser. The browser
+// there!" and the Xenon mark appear, then "Get Started" leads through Import,
+// Style, Privacy, Apps, Password manager and Default browser. The browser
 // window is not on screen meanwhile; the host shows it from |completion|.
 //
 // No Chromium dependencies. Glass and ripples read what is behind the window
@@ -63,8 +63,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly, nullable) NSWindow* window;
 @property(nonatomic, readonly) BOOL finished;
 
-// Tests: the page shown (0 the welcome, 1 style, 2 privacy, 3 apps,
-// 4 password manager, 5 default browser) and, once the drop settled, the
+// The browser supplies its importer before showing the welcome. Hosts without
+// one skip the import page. Call imported after dismissing a successful result.
+@property(nonatomic, copy, nullable) void (^onImport)(NSWindow* window, void (^imported)(void));
+
+// Tests: the page shown (0 the greeting) and, once the drop settled, the
 // "Get Started" button. -[NSView accessibilityPerformPress] on the page
 // buttons drives the flow.
 @property(nonatomic, readonly) int page;

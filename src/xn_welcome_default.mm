@@ -22,16 +22,22 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
 
 }  // namespace
 
-@implementation XNWelcomeDefaultPicker {
+@implementation XNWelcomeChoicePicker {
   NSView* _intro;
   NSView* _choices;
+  NSTextField* _title;
+  NSTextField* _subtitle;
   CAGradientLayer* _light;
   XNWelcomeNavigationButton* _back;
-  XNWelcomeNavigationButton* _favorite;
-  XNWelcomeNavigationButton* _later;
+  XNWelcomeNavigationButton* _primary;
+  XNWelcomeNavigationButton* _secondary;
 }
 
-- (instancetype)initWithFrame:(NSRect)frame {
+- (instancetype)initWithFrame:(NSRect)frame
+                        title:(NSString*)title
+                     subtitle:(NSString*)subtitle
+                      primary:(NSString*)primary
+                    secondary:(NSString*)secondary {
   if (!(self = [super initWithFrame:frame])) return nil;
   self.wantsLayer = YES;
   self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
@@ -56,33 +62,43 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
   [_intro addSubview:_back];
   NSFont* heading = [NSFont fontWithName:@"Poppins-SemiBold" size:46] ?:
       [NSFont systemFontOfSize:46 weight:NSFontWeightSemibold];
-  Centered(_intro, @"Am I your favorite?", heading, 1, 270, 68);
-  Centered(_intro, @"Make Xenon your default browser.", [NSFont systemFontOfSize:17], 0.76, 236, 24);
+  _title = Centered(_intro, title, heading, 1, 270, 68);
+  _subtitle = Centered(_intro, subtitle, [NSFont systemFontOfSize:17], 0.76, 236, 24);
 
-  _choices = [[NSView alloc] initWithFrame:self.bounds];
+  // The answer row must not intercept clicks on Back in the intro above.
+  _choices = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(frame), 220)];
   _choices.wantsLayer = YES;
   [self addSubview:_choices];
-  _favorite = [[XNWelcomeNavigationButton alloc] initWithTitle:@"You are my favorite" style:XNWelcomeButtonStart];
-  _favorite.target = self;
-  _favorite.action = @selector(choose:);
-  _later = [[XNWelcomeNavigationButton alloc] initWithTitle:@"I'm juggling a few right now" style:XNWelcomeButtonLink];
-  _later.target = self;
-  _later.action = @selector(choose:);
-  // One centred row: the answer we hope for, then the polite way out.
-  const CGFloat gap = 14;
-  const CGFloat row = NSWidth(_favorite.frame) + gap + NSWidth(_later.frame);
-  const CGFloat y = 150;
-  [_favorite setFrameOrigin:NSMakePoint((NSWidth(frame) - row) / 2, y)];
-  [_later setFrameOrigin:NSMakePoint(NSMaxX(_favorite.frame) + gap,
-                                     NSMidY(_favorite.frame) - NSHeight(_later.frame) / 2)];
-  [_choices addSubview:_favorite];
-  [_choices addSubview:_later];
+  _primary = [[XNWelcomeNavigationButton alloc] initWithTitle:primary style:XNWelcomeButtonStart];
+  _primary.target = self;
+  _primary.action = @selector(choose:);
+  _secondary = [[XNWelcomeNavigationButton alloc] initWithTitle:secondary style:XNWelcomeButtonLink];
+  _secondary.target = self;
+  _secondary.action = @selector(choose:);
+  [_choices addSubview:_primary];
+  [_choices addSubview:_secondary];
 
-  _back.nextKeyView = _favorite;
-  _favorite.nextKeyView = _later;
-  _later.nextKeyView = _back;
-  self.nextKeyView = _favorite;
+  [self centerButtons];
+  _back.nextKeyView = _primary;
+  _primary.nextKeyView = _secondary;
+  _secondary.nextKeyView = _back;
+  self.nextKeyView = _primary;
   return self;
+}
+
+- (void)centerButtons {
+  const CGFloat gap = 14;
+  const CGFloat row = NSWidth(_primary.frame) + gap + NSWidth(_secondary.frame);
+  [_primary setFrameOrigin:NSMakePoint((NSWidth(self.bounds) - row) / 2, 150)];
+  [_secondary setFrameOrigin:NSMakePoint(NSMaxX(_primary.frame) + gap,
+                                         NSMidY(_primary.frame) - NSHeight(_secondary.frame) / 2)];
+}
+
+- (void)showImportComplete {
+  _title.stringValue = @"Data imported";
+  _subtitle.stringValue = @"Importing again creates additional spaces.";
+  [_secondary setTitle:@"Continue"];
+  [self centerButtons];
 }
 
 - (BOOL)acceptsFirstResponder { return YES; }
@@ -90,7 +106,7 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
 - (void)back:(id)sender { self.onBack(); }
 
 - (void)choose:(XNWelcomeAction*)sender {
-  self.onChoose(sender == _favorite);
+  self.onChoose(sender == _primary);
 }
 
 - (void)setReveal:(double)progress reduceMotion:(BOOL)reduceMotion {
@@ -103,6 +119,6 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
 }
 
 - (void)previewStep:(int)step {
-  [_favorite accessibilityPerformPress];
+  [_primary accessibilityPerformPress];
 }
 @end

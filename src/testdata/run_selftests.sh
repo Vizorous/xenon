@@ -44,6 +44,7 @@ run() { # phase, extra args...
   local ph=$1; shift
   local pn=$ph   # *-2 phases reuse their first phase's profile (a restart)
   case $ph in persist-2) pn=persist-1;; spaces-2) pn=spaces-1;; spaces-migrate-2) pn=spaces-migrate;;
+    browser-import-restart) pn=browser-import;;
     settings-persist-2) pn=settings-persist-1;;
     datasafety-kill-2) pn=datasafety-kill-1;; datasafety-purge-2) pn=datasafety-purge-1;;
     shell-2) pn=shell-1;; esac
@@ -85,7 +86,7 @@ run() { # phase, extra args...
 
 PHASES=("$@")
 [ ${#PHASES[@]} -eq 0 ] && PHASES=(full windows ${XN_FULLSCREEN:+fullscreen} app appearance loading prompts find \
-  settings media crosswindow customize persist-1 persist-2 favorites archive permissions pepc peek empty delspace pathfinder profiles shortcuts tab-switcher \
+  settings browser-import browser-import-restart media crosswindow customize persist-1 persist-2 favorites archive permissions pepc peek empty delspace pathfinder profiles shortcuts tab-switcher \
   text spaces-1 spaces-2 spaces-migrate spaces-migrate-2 shared shared-close shared-fs shared-frames shared-pointer shared-slide \
   shell-1 shell-2 shell-migrate \
   tabs-extra spaces-extra nav pagefeat downloads window-extra settings-persist-1 settings-persist-2 perf

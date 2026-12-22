@@ -63,6 +63,8 @@ extern NSNotificationName const XNProfileStateDidChangeNotification;
 // Posted once the file has been read (object = the state).
 extern NSNotificationName const XNProfileStateDidLoadNotification;
 
+inline constexpr NSUInteger kXNMaxStoredTabs = 2000;
+
 @interface XNStoredSpace : NSObject
 @property(nonatomic) NSInteger identifier;
 @property(nonatomic, copy) NSString* name;

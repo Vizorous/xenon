@@ -37,6 +37,7 @@ class View;
 
 namespace xenon {
 
+// Routes the application menu’s Import… to Xenon.
 // Adds "Chromium Settings…" (no shortcut, opens chrome://settings) after the
 // app menu's "Settings…" (Cmd+,, which opens Xenon's native window). Once;
 // returns whether the item exists afterwards.

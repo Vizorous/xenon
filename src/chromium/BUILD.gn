@@ -70,6 +70,11 @@ source_set("chromium") {
     "xn_chromium_window.mm",
     "xn_helium_settings.h",
     "xn_helium_settings.mm",
+    "xn_import.h",
+    "xn_import.mm",
+    "xn_import_sheet.mm",
+    "xn_import_reader.h",
+    "xn_import_reader.mm",
     "xn_profile_state.h",
     "xn_profile_state.mm",
     "../testdata/xn_test_capture.h",
@@ -142,6 +147,7 @@ source_set("chromium") {
     "//components/security_state/core",
     "//components/crx_file",
     "//extensions/browser",
+    "//extensions/browser:webstore_installer",
     "//extensions/common",
     "//ui/base",
     "//ui/base/metadata",
@@ -176,6 +182,7 @@ source_set("chromium") {
     "//components/favicon/content",
     "//components/favicon/core",
     "//components/favicon_base",
+    "//chrome/browser/history",
     "//components/history/core/browser",
     "//components/omnibox/browser",
     "//components/omnibox/common",
@@ -186,12 +193,16 @@ source_set("chromium") {
     "//ui/views",
     "//url",
   ]
+  libs = [ "sqlite3", "compression" ]
   frameworks = [
     "AppKit.framework",
     "CoreGraphics.framework",
     "CoreMedia.framework",
     "CoreVideo.framework",
     "ImageIO.framework",
+    "LocalAuthentication.framework",
     "ScreenCaptureKit.framework",
+    "Security.framework",
+    "UniformTypeIdentifiers.framework",
   ]
 }

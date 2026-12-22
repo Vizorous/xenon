@@ -6,12 +6,17 @@
 
 #import <AppKit/AppKit.h>
 
-// Last welcome view: "Am I your favorite?", asking to make Xenon the default
-// browser. Either answer finishes the welcome.
-@interface XNWelcomeDefaultPicker : NSView
+// Two choices in the same layout for the import and default-browser pages.
+@interface XNWelcomeChoicePicker : NSView
+- (instancetype)initWithFrame:(NSRect)frame
+                        title:(NSString*)title
+                     subtitle:(NSString*)subtitle
+                      primary:(NSString*)primary
+                    secondary:(NSString*)secondary;
 @property(nonatomic, copy) void (^onBack)(void);
-// YES: make Xenon the default browser. NO: not now.
-@property(nonatomic, copy) void (^onChoose)(BOOL makeDefault);
+@property(nonatomic, copy) void (^onChoose)(BOOL primary);
+// Returning from Style after an import must not offer to start fresh.
+- (void)showImportComplete;
 - (void)setReveal:(double)progress reduceMotion:(BOOL)reduceMotion;
 // Scripted demo for --preview-interaction: presses "You are my favorite".
 - (void)previewStep:(int)step;

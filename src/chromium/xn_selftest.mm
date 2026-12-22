@@ -64,6 +64,7 @@
 #include "chrome/browser/ui/views/location_bar/zoom_bubble_coordinator.h"
 #include "chrome/browser/ui/views/location_bar/zoom_bubble_view.h"
 #include "extensions/browser/extension_registry.h"
+#include "extensions/browser/webstore_data_fetcher.h"
 #include "extensions/browser/load_error_reporter.h"
 #include "extensions/browser/unpacked_installer.h"
 #include "chrome/browser/ui/views/extensions/extension_popup.h"
@@ -113,6 +114,8 @@
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "ui/gfx/mac/coordinate_conversion.h"
 #include "content/public/browser/visibility.h"
+#import "xn_import.h"
+#import "xn_import_reader.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
 #include "base/files/file_util.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
@@ -3594,6 +3597,352 @@ void CheckNoProfilePicker(Env& e) {
   Check(!ProfilePicker::IsOpen(), @"picker: Cmd+Shift+M / Manage do nothing");
   Check([NSApp.mainMenu itemWithTag:IDC_PROFILE_MAIN_MENU] == nil,
         @"picker: no Profiles menu in the menu bar");
+}
+
+NSButton* ImportSheetButton(NSWindow* sheet, NSString* label) {
+  for (NSButton* b in ViewsOfClass(sheet.contentView, NSButton.class))
+    if ([b.accessibilityLabel isEqual:label] && !b.hiddenOrHasHiddenAncestor) return b;
+  return nil;
+}
+bool PressImportButton(NSWindow* sheet, NSString* label) {
+  NSButton* b = ImportSheetButton(sheet, label);
+  return b && b.enabled && [b accessibilityPerformPress];
+}
+// Renders the sheet's content offscreen over a plain backdrop (vibrancy does
+// not render in a cached display) and writes a PNG.
+void SnapshotImportSheet(NSWindow* sheet, NSWindow* parent, NSString* name) {
+  NSString* dir = @"~/git/xenon/docs/xenon-verify/import-ui";
+  [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+  for (NSString* mode in @[@"light", @"dark"]) {
+    NSAppearance* appearance = [NSAppearance appearanceNamed:[mode isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    sheet.appearance = appearance;
+    Spin(0.35);
+    NSView* view = sheet.contentView;
+    [view layoutSubtreeIfNeeded];
+    NSBitmapImageRep* rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+    NSImage* out = [[NSImage alloc] initWithSize:NSMakeSize(680, 580)];
+    [out lockFocus];
+    [([mode isEqual:@"dark"] ? [NSColor colorWithWhite:0.12 alpha:1] : [NSColor colorWithWhite:0.80 alpha:1]) setFill];
+    NSRectFill(NSMakeRect(0, 0, 680, 580));
+    NSBezierPath* clip = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(20, 20, 640, 540) xRadius:16 yRadius:16];
+    [NSGraphicsContext saveGraphicsState];
+    [clip addClip];
+    [([mode isEqual:@"dark"] ? [NSColor colorWithWhite:0.20 alpha:1] : [NSColor colorWithWhite:0.96 alpha:1]) setFill];
+    NSRectFill(NSMakeRect(20, 20, 640, 540));
+    [rep drawInRect:NSMakeRect(20, 20, 640, 540)];
+    [NSGraphicsContext restoreGraphicsState];
+    [out unlockFocus];
+    NSBitmapImageRep* png = [[NSBitmapImageRep alloc] initWithData:out.TIFFRepresentation];
+    [[png representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+        writeToFile:[dir stringByAppendingFormat:@"/%@-%@.png", name, mode] atomically:YES];
+  }
+}
+
+void RunBrowserImport() {
+  Env e;
+  if (!MakeEnv(&e)) return;
+  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+  NSUInteger before = registry.spaces.count;
+  NSArray* favorites = @[@{@"title":@"Inbox", @"url":@"https://example.test/"}];
+  NSMutableArray* plans = [NSMutableArray array];
+  for (NSString* name in @[@"Personal", @"Office"]) {
+    XNImportSpace* plan = [XNImportSpace new];
+    plan.name = name;
+    plan.icon = @"🌳";
+    plan.colors = @[@"#558833"];
+    [plan.favorites addObjectsFromArray:favorites];
+    [plan.folders addObject:@{@"name":@"Projects", @"id":@"folder"}];
+    [plan.pins addObject:@{@"title":@"Work", @"url":@"https://example.test/work", @"parent":@"folder"}];
+    [plan.tabs addObjectsFromArray:favorites];
+    [plan.archive addObject:@{@"title":@"Old", @"url":@"https://example.test/old", @"date":NSDate.date}];
+    [plan.extensions addObject:@"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"];
+    [plan.history addObject:@{@"title":@"Visit", @"url":@"https://example.test/visit", @"date":NSDate.date, @"count":@2}];
+    if (!plans.count)
+      [plan.rules addObject:@{@"pattern":@"example.test", @"exact":@NO}];
+    [plans addObject:plan];
+  }
+  NSWindow* window = e.c.window;
+  __block bool accepted = false;
+  NSMenu* application = [NSApp.mainMenu itemAtIndex:0].submenu;
+  xenon::InstallChromiumSettingsMenuItem();
+  NSMenuItem* command = [application itemWithTitle:@"Import…"];
+  NSUInteger importCount = 0;
+  for (NSMenuItem* item in application.itemArray) {
+    if (item.tag == IDC_IMPORT_SETTINGS || [item.title isEqual:@"Import…"]) ++importCount;
+  }
+  Check(command && command.tag == IDC_IMPORT_SETTINGS && importCount == 1 && command.target,
+        @"Xenon menu has one Import… command");
+  auto checkSignInNotice = ^(NSWindow* sheet, bool needsText) {
+    bool disclosed = !needsText;
+    for (NSTextField* field in ViewsOfClass(sheet.contentView, NSTextField.class)) {
+      if ([field.stringValue containsString:@"won’t import or save passwords"] &&
+          [field.stringValue containsString:@"Helium"] &&
+          [field.stringValue containsString:@"Chromium’s built-in password saving"] &&
+          [field.stringValue containsString:@"third-party password manager"] &&
+          [field.stringValue containsString:@"sign in again"])
+        disclosed = true;
+    }
+    Check(disclosed, @"import warns that passwords are not saved and sites need a new sign-in");
+    for (NSButton* button in ViewsOfClass(sheet.contentView, NSButton.class)) {
+      if ([button.title localizedCaseInsensitiveContainsString:@"password"] ||
+          [button.title localizedCaseInsensitiveContainsString:@"CSV"]) {
+        Check(false, @"import must not offer to read a password file");
+        return;
+      }
+    }
+    Check(sheet != nil, @"no password import option");
+  };
+  if (command) [NSApp sendAction:command.action to:command.target from:command];
+  Check(WaitFor(^{ return window.attachedSheet != nil; }, 2), @"import source sheet opens");
+  checkSignInNotice(window.attachedSheet, false);
+  XNImportSheetShowStepForTesting(window.attachedSheet, @"include");
+  Spin(0.3);
+  {
+    NSControl* cookieOption = nil;
+    for (NSSwitch* option in ViewsOfClass(window.attachedSheet.contentView, NSSwitch.class))
+      if ([option.accessibilityLabel isEqual:@"Stay signed in"]) cookieOption = option;
+    Check(cookieOption && [(NSSwitch*)cookieOption state] == NSControlStateValueOff,
+          @"cookie import is offered and off until chosen");
+    SnapshotImportSheet(window.attachedSheet, window, @"2-include");
+    XNImportSheetShowStepForTesting(window.attachedSheet, @"reading");
+    Spin(0.3);
+    SnapshotImportSheet(window.attachedSheet, window, @"3-reading");
+    XNImportSheetShowStepForTesting(window.attachedSheet, @"choose");
+    Spin(0.3);
+    SnapshotImportSheet(window.attachedSheet, window, @"1-choose");
+  }
+  Check(PressImportButton(window.attachedSheet, @"Cancel"), @"source sheet has Cancel");
+  Check(WaitFor(^{ return window.attachedSheet == nil; }, 2), @"Cancel closes the source sheet");
+  Spin(0.2);
+  {
+    NSMutableArray* shots = [NSMutableArray array];
+    NSArray* rows = @[@[@"Personal", @"Default", @"🌳"], @[@"Side projects", @"Default", @"🚀"],
+                      @[@"Office", @"Work", @"💼"], @[@"Research", @"Work", @"🔬"]];
+    for (NSArray* row in rows) {
+      XNImportSpace* shot = [XNImportSpace new];
+      shot.name = row[0]; shot.sourceProfile = row[1]; shot.icon = row[2];
+      shot.colors = @[@"#558833"];
+      [shot.favorites addObjectsFromArray:favorites];
+      [shot.pins addObject:@{@"title":@"Work", @"url":@"https://example.test/work"}];
+      [shot.tabs addObjectsFromArray:favorites];
+      [shot.history addObject:@{@"title":@"Visit", @"url":@"https://example.test/visit", @"date":NSDate.date, @"count":@2}];
+      [shot.extensions addObject:@"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"];
+      [shot.cookies addObject:@{@"host":@"example.test"}];
+      shot.skipped = 3;
+      [shots addObject:shot];
+    }
+    XNPreviewBrowserImportWithNote(window, shots, NO, @"Cookies for Work could not be read: access to Chrome Safe Storage was denied.", nil);
+    Check(WaitFor(^{ return window.attachedSheet != nil; }, 2), @"multi-profile review opens");
+    SnapshotImportSheet(window.attachedSheet, window, @"4-spaces-note");
+    PressImportButton(window.attachedSheet, @"Cancel");
+    WaitFor(^{ return window.attachedSheet == nil; }, 2);
+    Spin(0.2);
+    XNPreviewBrowserImport(window, @[shots[0], shots[2], shots[3]], NO, nil);
+    Check(WaitFor(^{ return window.attachedSheet != nil; }, 2), @"two-profile review opens");
+    SnapshotImportSheet(window.attachedSheet, window, @"4-spaces-profiles");
+    PressImportButton(window.attachedSheet, @"Cancel");
+    WaitFor(^{ return window.attachedSheet == nil; }, 2);
+    Spin(0.2);
+  }
+  XNPreviewBrowserImport(window,plans,NO,^{ accepted = true; });
+  Check(WaitFor(^{ return window.attachedSheet != nil; }, 2), @"space selection sheet opens");
+  checkSignInNotice(window.attachedSheet, true);
+  SnapshotImportSheet(window.attachedSheet, window, @"4-spaces");
+  XNImportSheetShowStepForTesting(window.attachedSheet, @"importing");
+  Spin(0.3);
+  SnapshotImportSheet(window.attachedSheet, window, @"5-importing");
+  XNImportSheetShowStepForTesting(window.attachedSheet, @"done");
+  Spin(0.3);
+  SnapshotImportSheet(window.attachedSheet, window, @"6-done");
+  XNImportSheetShowStepForTesting(window.attachedSheet, @"empty");
+  Spin(0.3);
+  SnapshotImportSheet(window.attachedSheet, window, @"7-empty");
+  XNImportSheetShowStepForTesting(window.attachedSheet, @"review");
+  Spin(0.3);
+  Check(PressImportButton(window.attachedSheet, @"Cancel"), @"review sheet has Cancel");
+  Check(WaitFor(^{ return window.attachedSheet == nil; }, 2), @"Cancel closes the review sheet");
+  Spin(0.2);
+  Check(!accepted && registry.spaces.count == before, @"cancelling preview leaves profiles untouched");
+  XNImportSpace* uiPlan = [XNImportSpace new];
+  uiPlan.name = @"UI import";
+  [uiPlan.extensions addObjectsFromArray:@[@"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                          @"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]];
+  NSMutableArray* requested = [NSMutableArray array];
+  xenon::SetWelcomeInstallHookForTesting(
+      base::BindRepeating(^(const std::string& key, const std::string& route) {
+        if (route == "install") [requested addObject:base::SysUTF8ToNSString(key)];
+      }));
+  [e.model setBrowserSetting:XNBrowserSettingHeliumServices value:@YES];
+  [e.model setBrowserSetting:XNBrowserSettingExtensionProxy value:@YES];
+  [uiPlan.pins addObjectsFromArray:favorites];
+  // Exercise the actual welcome window, keeping the source browser untouched.
+  // Cancel the source picker first, then supply the fixture at preview time.
+  XNWelcomeController* welcome = [[XNWelcomeController alloc] initWithScreen:window.screen quiet:YES];
+  __block bool useFixture = false;
+  __block bool completed = false;
+  welcome.onImport = ^(NSWindow* parent, void (^imported)(void)) {
+    if (useFixture)
+      XNPreviewBrowserImport(parent, @[uiPlan], NO, imported);
+    else
+      XNShowBrowserImport(parent, imported);
+  };
+  [welcome showWithCompletion:^(XNWelcomeChoices* choices) { completed = choices.completed; }];
+  NSWindow* pane = welcome.window;
+  auto atPage = ^bool(int page) {
+    return WaitFor(^{ return welcome.page == page && !pane.ignoresMouseEvents && !pane.attachedSheet; }, 4);
+  };
+  auto navigationButton = ^NSView*(NSString* title) {
+    for (NSView* button in ViewsOfClass(welcome.pageView, NSClassFromString(@"XNWelcomeNavigationButton"))) {
+      if ([button.accessibilityLabel isEqual:title]) return button;
+    }
+    return nil;
+  };
+  auto press = ^bool(NSString* title) {
+    return [navigationButton(title) accessibilityPerformPress];
+  };
+  Check(WaitFor(^{ return welcome.introComplete && welcome.startButton.alphaValue > 0.99; }, 15) &&
+            [welcome.startButton accessibilityPerformPress] && atPage(1),
+        @"Get Started opens the import choice on slide two");
+  for (NSString* label in @[@"Back", @"Import from another browser", @"Start fresh"]) {
+    NSView* button = navigationButton(label);
+    NSPoint center = NSMakePoint(NSMidX(button.bounds), NSMidY(button.bounds));
+    Check(button && [welcome.pageView hitTest:[button convertPoint:center toView:welcome.pageView.superview]] == button,
+          [NSString stringWithFormat:@"welcome choice receives clicks on %@", label]);
+  }
+  Check(press(@"Import from another browser") && WaitFor(^{ return pane.attachedSheet != nil; }, 3),
+        @"welcome import opens the browser picker immediately");
+  checkSignInNotice(pane.attachedSheet, false);
+  Check(PressImportButton(pane.attachedSheet, @"Cancel") && WaitFor(^{ return pane.attachedSheet == nil; }, 2),
+        @"welcome import sheet Cancel closes it");
+  Spin(0.4);
+  Check(atPage(1) && registry.spaces.count == before, @"cancel returns to the choice without importing");
+  Check(press(@"Start fresh") && atPage(2) &&
+            [welcome.pageView isKindOfClass:NSClassFromString(@"XNWelcomeStylePicker")] &&
+            registry.spaces.count == before, @"Start fresh goes directly to Style");
+  Check(press(@"Back") && atPage(1), @"Style returns to the import choice");
+  useFixture = true;
+  Check(press(@"Import from another browser") && WaitFor(^{ return pane.attachedSheet != nil; }, 3),
+        @"welcome can import after returning from Style");
+  Spin(0.4);
+  NSWindow* preview = pane.attachedSheet;
+  Check(preview && PressImportButton(preview, @"Import 1 space"), @"preview offers Import 1 space");
+  Check(WaitFor(^{ return pane.attachedSheet && ImportSheetButton(pane.attachedSheet, @"Done"); }, 15) &&
+            welcome.page == 1 && registry.spaces.count == before+1 &&
+            [registry.spaces.lastObject.name isEqual:@"UI import"],
+        @"accepting preview creates one space and shows the result before advancing");
+  Check(PressImportButton(pane.attachedSheet, @"Done"), @"result sheet has Done");
+  Check(atPage(2), @"dismissing import results advances to Style");
+  Check(press(@"Back") && atPage(1) && !navigationButton(@"Start fresh") &&
+            press(@"Continue") && atPage(2) && registry.spaces.count == before+1,
+        @"going back after import offers Continue without duplicating the import");
+  Check(press(@"Continue") && atPage(3) && press(@"Continue") && atPage(4) &&
+            press(@"Skip for now") && atPage(5), @"setup reaches the password manager page");
+  bool explained = false;
+  for (NSTextField* field in ViewsOfClass(welcome.pageView, NSTextField.class)) {
+    if ([field.stringValue containsString:@"Helium"] &&
+        [field.stringValue containsString:@"Chromium’s built-in password saving"] &&
+        [field.stringValue containsString:@"third-party password manager"])
+      explained = !field.hiddenOrHasHiddenAncestor && NSMinY(field.frame) > 200;
+  }
+  Check(explained, @"password manager page explains Helium's policy above the install status");
+  Check(press(@"Skip for now") && atPage(6) &&
+            press(@"I'm juggling a few right now") && WaitFor(^{ return completed && !pane.visible; }, 4),
+        @"remaining welcome pages complete without a second import prompt");
+  Check([requested isEqual:uiPlan.extensions], @"one Web Store prompt requested per extension in order");
+  xenon::SetWelcomeInstallHookForTesting(xenon::WelcomeInstallHook());
+  // Exercise Chromium's real installer and completion callback without a
+  // network request or approval prompt. Reject an invalid store response.
+  extensions::FetchItemSnippetResponse response;
+  response.set_logo_uri("https://[invalid");
+  extensions::WebstoreDataFetcher::SetMockItemSnippetReponseForTesting(&response);
+  __block bool fallback = false;
+  const std::string fixture_id = "abcdefghijklmnopabcdefghijklmnop";
+  xenon::RequestWebStoreInstall(e.b->GetProfile(), gfx::NativeWindow(window), fixture_id,
+                               ^(bool needs_store_page) { fallback = needs_store_page; });
+  extensions::WebstoreDataFetcher::SetMockItemSnippetReponseForTesting(nullptr);
+  Check(response.item_id() == fixture_id && fallback,
+        @"Web Store rejection returns a review link through Chromium's installer");
+  if (window.attachedSheet) [window endSheet:window.attachedSheet returnCode:NSAlertFirstButtonReturn];
+  Spin(0.4);
+  before = registry.spaces.count;
+  __block NSArray<XNStoredSpace*>* added = nil;
+  XNImportSpaces(nil,plans,YES,^(NSArray* created, NSArray* errors) {
+    Check(errors.count == 2 && [errors.firstObject containsString:@"Web Store links"], @"offline extensions use Web Store fallback");
+    added = created;
+  });
+  Check(WaitFor(^{ return added != nil; }, 25) && added.count == 2 && registry.spaces.count == before+2,
+        @"import creates two spaces without replacing existing spaces");
+  if (added.count != 2) return;
+  XNPathfinderRule* link = XNPathfinderStore.shared.rules.lastObject;
+  Check([link.targetProfileID isEqual:added.firstObject.profileDir] &&
+        link.action == XNPathfinderActionAsk && [link matchesURL:@"https://example.test/path"] &&
+        ![link matchesURL:@"https://exampleXtest/path"], @"Arc rule targets new profile and escapes literal dots");
+  Check(![added[0].profileDir isEqual:added[1].profileDir], @"shared favorites, separate profiles");
+  for (XNStoredSpace* space in added) {
+    Profile* profile = [registry loadedProfileForSpace:space];
+    Check(profile && profile != e.b->GetProfile(), @"new Chromium profile");
+    if (!profile) continue;
+    XNProfileState* state = [XNProfileState stateForProfile:profile];
+    Check([space.backgroundHexes.firstObject isEqual:@"#558833"] && [space.emoji isEqual:@"🌳"], @"space look");
+    Check(state.favorites.count == 1 && state.archive.count == 1, @"favorites and archive");
+    Check(state.tabs.count == 3 && state.tabs.firstObject.pinned &&
+          [state.tabs.firstObject.folderID isEqual:@"folder"] && !state.tabs.lastObject.pinned,
+          @"lazy pin, extension and open tab");
+    Check(state.folders.count == 2 && [state.folders.lastObject.name isEqual:@"Review extensions"],
+          @"imported folders and extension review");
+  }
+}
+
+// Run only against the first phase's synthetic profiles and mock Keychain.
+// Validate the live sidebar after switching, plus the persistent backing stores.
+void RunBrowserImportRestart() {
+  Env e;
+  if (!MakeEnv(&e)) return;
+  XNStoredSpace* personal = RegisteredSpaceNamed(@"Personal");
+  XNStoredSpace* office = RegisteredSpaceNamed(@"Office");
+  bool fixture = base::CommandLine::ForCurrentProcess()->HasSwitch("use-mock-keychain") &&
+                 personal && office && RegisteredSpaceNamed(@"UI import") &&
+                 ![personal.profileDir isEqual:office.profileDir];
+  Check(fixture, @"imported spaces reappear as separate profiles after restart");
+  if (!fixture) return;
+  XNPathfinderRule* link = XNPathfinderStore.shared.rules.lastObject;
+  Check([link.targetProfileID isEqual:personal.profileDir] && link.action == XNPathfinderActionAsk &&
+        [link matchesURL:@"https://example.test/path"], @"imported link rule retains its destination");
+  for (XNStoredSpace* space in @[personal, office]) {
+    bool shown = e.model.spaceID == space.identifier || SwitchToSpace(e,space.name);
+    Check(shown, [NSString stringWithFormat:@"reopened imported space %@",space.name]);
+    if (!shown) continue;
+    Profile* profile = e.b->GetProfile();
+    XNProfileState* state = [XNProfileState stateForProfile:profile];
+    Check(WaitFor(^{ return !!state.loaded; },10) && [state.profileDir isEqual:space.profileDir],
+          @"visible imported profile matches registry");
+    XNTab* work = TabTitled(e.model.store.space,@"Work");
+    XNTab* today = TabTitled(e.model.store.space,@"Inbox");
+    Check(work && work.pinned && work.unloaded && today && !today.pinned && today.unloaded,
+          @"pinned and open tabs remain unloaded after restart");
+    Check([state.favorites.firstObject.url isEqual:@"https://example.test/"] &&
+          [state.archive.firstObject.url isEqual:@"https://example.test/old"] &&
+          [space.backgroundHexes.firstObject isEqual:@"#558833"] && [space.emoji isEqual:@"🌳"],
+          @"favorites, archive and appearance survive restart");
+    Check(state.tabs.count == 3 && [[state folderWithID:state.tabs.firstObject.folderID].name isEqual:@"Projects"] &&
+          [[state folderWithID:state.tabs[1].folderID].name isEqual:@"Review extensions"] &&
+          [state.tabs[1].url hasPrefix:@"https://chromewebstore.google.com/detail/"],
+          @"restored pins keep folder membership and Web Store destination");
+
+    history::HistoryService* service =
+        HistoryServiceFactory::GetForProfile(profile,ServiceAccessType::EXPLICIT_ACCESS);
+    base::CancelableTaskTracker tracker;
+    __block bool queried = false;
+    __block bool found = false;
+    if (service) {
+      service->QueryURL(GURL("https://example.test/visit"),base::BindOnce(^(history::QueryURLResult result) {
+        found = result.success && result.row.title() == u"Visit" && result.row.visit_count() == 2;
+        queried = true;
+      }),&tracker);
+    }
+    Check(service && WaitFor(^{ return queried; },10) && found, @"imported history survives restart");
+  }
 }
 
 void RunPersist1() {
@@ -9939,7 +10288,11 @@ void RunScenario() {
                           withIntermediateDirectories:YES
                                            attributes:nil
                                                 error:nil];
-  if (g_scenario == "persist-1") {
+  if (g_scenario == "browser-import") {
+    RunBrowserImport();
+  } else if (g_scenario == "browser-import-restart") {
+    RunBrowserImportRestart();
+  } else if (g_scenario == "persist-1") {
     RunPersist1();
   } else if (g_scenario == "persist-2") {
     RunPersist2();
@@ -13370,7 +13723,7 @@ void MaybeStartSelfTest() {
   g_started_frontmost =
       NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == getpid();
   std::string out = cl->GetSwitchValueASCII(kSwitch);
-  if (out == "persist-1" || out == "persist-2" ||
+  if (out == "browser-import" || out == "browser-import-restart" || out == "persist-1" || out == "persist-2" ||
       out == "favorites" || out == "windows" || out == "app" ||
       out == "fullscreen" || out == "ubo" || out == "archive" ||
       out == "loading" || out == "appearance" || out == "bench" ||

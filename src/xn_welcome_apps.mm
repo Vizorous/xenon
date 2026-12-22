@@ -60,14 +60,30 @@ NSTextField* Label(NSView* parent, NSString* text, NSFont* font,
 
 NSString* XNWelcomeResourcePath(NSString* name, NSString* type, NSString* folder) {
   NSString* directory = folder ? [@"Welcome" stringByAppendingPathComponent:folder] : @"Welcome";
-  // Chromium: the framework holding this code; standalone: the app.
-  for (NSBundle* bundle in @[ [NSBundle bundleForClass:XNWelcomeAction.class], NSBundle.mainBundle ]) {
-    NSString* path = [bundle pathForResource:name ofType:type inDirectory:directory];
-    if (path) {
-      return path;
+  // In component builds this class lives in a dylib, but the assets are
+  // still bundled in the browser framework. Standalone uses the app bundle.
+  static NSBundle* resources;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSBundle* app = NSBundle.mainBundle;
+    NSBundle* owner = [NSBundle bundleForClass:XNWelcomeAction.class];
+    for (NSBundle* bundle in @[owner, app]) {
+      if ([bundle pathForResource:@"Welcome" ofType:nil]) {
+        resources = bundle;
+        return;
+      }
     }
-  }
-  return nil;
+    NSString* frameworks = app.privateFrameworksPath;
+    for (NSString* entry in [NSFileManager.defaultManager contentsOfDirectoryAtPath:frameworks error:nil]) {
+      if (![entry.pathExtension isEqual:@"framework"]) continue;
+      NSBundle* bundle = [NSBundle bundleWithPath:[frameworks stringByAppendingPathComponent:entry]];
+      if ([bundle pathForResource:@"Welcome" ofType:nil]) {
+        resources = bundle;
+        return;
+      }
+    }
+  });
+  return [resources pathForResource:name ofType:type inDirectory:directory];
 }
 
 void XNWelcomeRegisterFonts(void) {

@@ -97,26 +97,26 @@ void InstallPendingWelcomePasswordManager(BrowserWindowInterface* browser,
     OpenStorePage(id, open_url);
     return;
   }
-  if (Hook()) {
-    Hook().Run(id, "install");
-    return;
-  }
-  void (^opener)(NSString*) = [open_url copy];
   gfx::NativeWindow window =
       browser->GetWindow() ? browser->GetWindow()->GetNativeWindow() : gfx::NativeWindow();
+  RequestWebStoreInstall(profile, window, id, ^(bool needs_store_page) {
+    if (needs_store_page) OpenStorePage(id, open_url);
+  });
+}
+
+void RequestWebStoreInstall(Profile* profile, const gfx::NativeWindow& window,
+                            const std::string& id, void (^finished)(bool)) {
+  if (Hook()) {
+    Hook().Run(id, "install");
+    finished(false);
+    return;
+  }
   auto installer = base::MakeRefCounted<extensions::WebstoreInstallWithPrompt>(
       id, profile, window,
-      base::BindOnce(
-          [](std::string id, void (^opener)(NSString*), bool success, const std::string& error,
-             extensions::webstore_install::Result result) {
-            // Declined by the user: their answer. Anything else failed: the
-            // store page, where they can try again.
-            if (!success && result != extensions::webstore_install::USER_CANCELLED &&
-                result != extensions::webstore_install::ABORTED) {
-              OpenStorePage(id, opener);
-            }
-          },
-          id, opener));
+      base::BindOnce(^(bool success, const std::string& error, extensions::webstore_install::Result result) {
+        finished(!success && result != extensions::webstore_install::USER_CANCELLED &&
+                 result != extensions::webstore_install::ABORTED);
+      }));
   installer->BeginInstall();
 }
 

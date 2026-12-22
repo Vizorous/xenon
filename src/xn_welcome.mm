@@ -563,13 +563,14 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   CADisplayLink* _link;
   NSView* _glass;
   XNWelcomeNavigationButton* _startButton;
+  XNWelcomeChoicePicker* _importPicker;
   XNWelcomeStylePicker* _style;
   XNWelcomePrivacyPicker* _privacy;
   XNWelcomeAppPicker* _picker;
   XNWelcomePasswordPicker* _passwords;
-  XNWelcomeDefaultPicker* _default;
-  // Views: 0 the welcome, 1 style, 2 privacy, 3 apps, 4 password manager,
-  // 5 default browser. _page eases towards _target and
+  XNWelcomeChoicePicker* _default;
+  NSArray<NSView*>* _pages;
+  // Page zero is the greeting. _page eases towards _target and
   // starts moving at _moveAfter (age), after a forward press settles.
   double _page, _lastAge, _moveAfter;
   int _target;
@@ -620,14 +621,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 }
 
 - (NSView*)pageView {
-  switch (_target) {
-    case 1: return _style;
-    case 2: return _privacy;
-    case 3: return _picker;
-    case 4: return _passwords;
-    case 5: return _default;
-    default: return nil;
-  }
+  return _target ? _pages[_target - 1] : nil;
 }
 
 // Ends the welcome at once: no glass (an older macOS), or the window could
@@ -870,14 +864,15 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 }
 
 - (void)escape {
-  if (_target == 2 && [_privacy closeMenu]) return;
+  if (_window.attachedSheet) return;
+  if (self.pageView == _privacy && [_privacy closeMenu]) return;
   if (_clickedAt && _target > 0) [self goToPage:_target - 1];
   else if (!_clickedAt) [self finishEarly];
 }
 
 // Esc on the first view or Cmd+W: the welcome goes, only the defaults apply.
 - (void)finishEarly {
-  if (_finishAt || !_window) return;
+  if (_finishAt || !_window || _window.attachedSheet) return;
   _choices.completed = NO;
   _finishAt = CACurrentMediaTime() - _start;
   _window.ignoresMouseEvents = YES;
@@ -885,7 +880,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 }
 
 - (void)goToPage:(int)page {
-  if (_finishAt || !_clickedAt || page == _target) return;
+  if (_finishAt || !_clickedAt || page == _target || page < 0 || page > (int)_pages.count) return;
   const double age = CACurrentMediaTime() - _start;
   // Forward presses finish their downstroke first; Back moves at once.
   _moveAfter = std::max(_moveAfter, page > _target ? age + kPressDelay : age);
@@ -897,7 +892,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 }
 
 - (void)finishWithApps:(NSArray<NSString*>*)identifiers {
-  if (_finishAt || _target != 3) return;
+  if (_finishAt || self.pageView != _picker) return;
   // Nil: "Skip for now".
   NSMutableArray<NSString*>* urls = [NSMutableArray array];
   for (NSString* identifier in identifiers) {
@@ -906,17 +901,17 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   }
   _choices.appURLs = urls;
   if (urls.count && _onAppsPicked) _onAppsPicked([urls copy]);
-  [self goToPage:4];
+  [self goToPage:_target + 1];
 }
 
 - (void)savePasswordManager {
-  if (_target != 4) return;
+  if (self.pageView != _passwords) return;
   _choices.passwordManagerExtensionID = _passwords.extensionId;
-  [self goToPage:5];
+  [self goToPage:_target + 1];
 }
 
 - (void)finishWithDefault:(BOOL)makeDefault {
-  if (_finishAt || _target != 5) return;
+  if (_finishAt || self.pageView != _default) return;
   _choices.makeDefaultBrowser = makeDefault;
   _choices.completed = YES;
   _finishAt = CACurrentMediaTime() - _start;
@@ -929,71 +924,82 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   _clickedAt = CACurrentMediaTime() - _start;
   _startButton.enabled = NO;
   __weak XNWelcomeController* weakSelf = self;
-  if (!_style) {
+  if (!_pages) {
+    if (self.onImport && !_previewInteraction) {
+      _importPicker = [[XNWelcomeChoicePicker alloc] initWithFrame:_glass.frame
+                                                            title:@"Import data or start fresh?"
+                                                         subtitle:@"Bring your tabs, folders and history with you. You can also import later."
+                                                          primary:@"Import from another browser"
+                                                        secondary:@"Start fresh"];
+      _importPicker.onChoose = ^(BOOL shouldImport) { [weakSelf chooseImport:shouldImport]; };
+    }
     _style = [[XNWelcomeStylePicker alloc] initWithFrame:_glass.frame colors:nil appearance:nil];
-    ClipToPane(_style.layer);
-    _style.onBack = ^{ [weakSelf goToPage:0]; };
     _style.onContinue = ^{ [weakSelf saveStyle]; };
     _style.onColorsChanged = ^(NSArray<NSColor*>* points) { [weakSelf tintPane:points]; };
-    _style.hidden = YES;
-    [_window.contentView addSubview:_style];
-  }
-  if (!_privacy) {
     _privacy = [[XNWelcomePrivacyPicker alloc] initWithFrame:_glass.frame services:nil searchEngine:nil];
-    ClipToPane(_privacy.layer);
-    _privacy.onBack = ^{ [weakSelf goToPage:1]; };
     _privacy.onContinue = ^{ [weakSelf savePrivacy]; };
-    _privacy.hidden = YES;
-    [_window.contentView addSubview:_privacy];
-  }
-  if (!_picker) {
     _picker = [[XNWelcomeAppPicker alloc] initWithFrame:_glass.frame pinnedApps:@[]];
-    ClipToPane(_picker.layer);
-    _picker.onBack = ^{ [weakSelf goToPage:2]; };
     _picker.onFinish = ^(NSArray<NSString*>* ids) { [weakSelf finishWithApps:ids]; };
-    _picker.hidden = YES;
-    [_window.contentView addSubview:_picker];
-  }
-  if (!_passwords) {
     _passwords = [[XNWelcomePasswordPicker alloc] initWithFrame:_glass.frame extensionId:nil];
-    ClipToPane(_passwords.layer);
-    _passwords.onBack = ^{ [weakSelf goToPage:3]; };
     _passwords.onContinue = ^{ [weakSelf savePasswordManager]; };
-    _passwords.hidden = YES;
-    [_window.contentView addSubview:_passwords];
-  }
-  if (!_default) {
-    _default = [[XNWelcomeDefaultPicker alloc] initWithFrame:_glass.frame];
-    ClipToPane(_default.layer);
-    _default.onBack = ^{ [weakSelf goToPage:4]; };
+    _default = [[XNWelcomeChoicePicker alloc] initWithFrame:_glass.frame
+                                                     title:@"Am I your favorite?"
+                                                  subtitle:@"Make Xenon your default browser."
+                                                   primary:@"You are my favorite"
+                                                 secondary:@"I'm juggling a few right now"];
     _default.onChoose = ^(BOOL makeDefault) { [weakSelf finishWithDefault:makeDefault]; };
-    _default.hidden = YES;
-    [_window.contentView addSubview:_default];
+
+    _pages = _importPicker ? @[_importPicker, _style, _privacy, _picker, _passwords, _default]
+                           : @[_style, _privacy, _picker, _passwords, _default];
+    for (NSView* page in _pages) {
+      ClipToPane(page.layer);
+      [(id)page setOnBack:^{ [weakSelf goToPage:weakSelf.page - 1]; }];
+      page.hidden = YES;
+      [_window.contentView addSubview:page];
+    }
   }
   _page = 0;
   _moveAfter = 0;
   [self goToPage:1];
 }
 
+- (void)chooseImport:(BOOL)shouldImport {
+  if (_finishAt || self.pageView != _importPicker || _window.attachedSheet) return;
+  if (!shouldImport) {
+    [self goToPage:_target + 1];
+    return;
+  }
+  __weak XNWelcomeController* weakSelf = self;
+  self.onImport(_window, ^{
+    XNWelcomeController* controller = weakSelf;
+    if (!controller) return;
+    [controller->_importPicker showImportComplete];
+    if (controller.pageView == controller->_importPicker)
+      [controller goToPage:controller.page + 1];
+  });
+}
+
 - (void)saveStyle {
+  if (self.pageView != _style) return;
   _choices.spaceColors = _style.points;
   NSString* name = _style.appearanceName;
   _choices.appearance = [name isEqualToString:@"light"]  ? XNAppearanceChoiceLight
                         : [name isEqualToString:@"dark"] ? XNAppearanceChoiceDark
                                                          : XNAppearanceChoiceSystem;
-  [self goToPage:2];
+  [self goToPage:_target + 1];
 }
 
 // Helium records consent when its services page is passed (the model does
 // when the services are turned on).
 - (void)savePrivacy {
+  if (self.pageView != _privacy) return;
   NSMutableDictionary<NSString*, NSNumber*>* services = [NSMutableDictionary dictionary];
   [_privacy.services enumerateKeysAndObjectsUsingBlock:^(NSString* key, NSNumber* on, BOOL*) {
     services[[@"helium." stringByAppendingString:key]] = on;
   }];
   _choices.heliumServices = services;
   _choices.searchEngine = _privacy.searchEngine ?: @"duckduckgo";
-  [self goToPage:3];
+  [self goToPage:_target + 1];
 }
 
 // The settled pane takes clicks, so clicking it keeps the welcome focused
@@ -1032,7 +1038,6 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 }
 
 // Keep the native panel and tint in place while the foreground changes.
-// 0...1 leaves the welcome for the style view; 1...2 swaps style for apps.
 - (void)updatePages:(double)age {
   const double speed = 1 / (_reduceMotion ? 0.22 : kPickerDuration);
   const double step = std::max(0.0, age - std::max(_lastAge, _moveAfter)) * speed;
@@ -1048,8 +1053,6 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
     }
     return 1 - std::clamp((_page - k) / 0.45, 0.0, 1.0);
   };
-  const double style = reveal(1), privacy = reveal(2), apps = reveal(3), passwords = reveal(4),
-               last = reveal(5);
   const bool moving = _page != _target || age < _moveAfter;
 
   if (t < 0.35) [self updateStartButton:age];
@@ -1062,16 +1065,12 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   _monogram.opacity = mark;
   _startButton.alphaValue = 1 - smooth(0, 0.32, t);
   _startButton.hidden = t >= 0.32;
-  _style.hidden = style == 0;
-  [_style setReveal:style reduceMotion:_reduceMotion];
-  _privacy.hidden = privacy == 0;
-  [_privacy setReveal:privacy reduceMotion:_reduceMotion];
-  _passwords.hidden = passwords == 0;
-  [_passwords setReveal:passwords reduceMotion:_reduceMotion];
-  _default.hidden = last == 0;
-  [_default setReveal:last reduceMotion:_reduceMotion];
-  _picker.hidden = apps == 0;
-  [_picker setReveal:apps reduceMotion:_reduceMotion];
+  int index = 0;
+  for (NSView* page in _pages) {
+    const double progress = reveal(++index);
+    page.hidden = progress == 0;
+    [(id)page setReveal:progress reduceMotion:_reduceMotion];
+  }
   [CATransaction commit];
 
   if (!moving) {
@@ -1080,7 +1079,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
       [self updateStartButton:age];
     } else if (!_previewInteraction) {
       // Input is event-driven. No display-link work while choosing.
-      [_window makeFirstResponder:@[_style, _privacy, _picker, _passwords, _default][_target - 1]];
+      [_window makeFirstResponder:self.pageView];
       _link.paused = YES;
     }
   }

@@ -845,6 +845,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // The file has been read: its tabs become this window's rows (the first
 // window's), unloaded.
 - (void)profileStateLoaded:(NSNotification*)note {
+  [self adoptRestoredTabs];
+}
+
+- (void)adoptRestoredTabs {
   [self syncSpaceFromState];
   const NSUInteger adopted = [self adoptUnownedItems];
   [self syncFoldersFromState];

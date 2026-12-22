@@ -51,6 +51,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command);
 void XNApplyStoredSpaceLook(XNStoredSpace* stored, XNSpace* space);
 
 @interface XNChromiumBrowserModel : XNTabEngine <XNBrowserModelProtocol, XNSpaceList>
+// Claim newly imported lazy rows and remove the untouched startup tab.
+- (void)adoptRestoredTabs;
 // |browserView| hosts the anchor view of Chromium bubbles (page info,
 // extension popups).
 - (instancetype)initWithBrowser:(BrowserWindowInterface*)browser

@@ -21,6 +21,8 @@
 #include "base/functional/callback.h"
 
 class BrowserWindowInterface;
+class Profile;
+namespace gfx { class NativeWindow; }
 
 namespace xenon {
 
@@ -32,6 +34,11 @@ std::string PendingWelcomePasswordManager();
 // Web Store page through |open_url| (a new tab). Does nothing without a pick.
 void InstallPendingWelcomePasswordManager(BrowserWindowInterface* browser,
                                           void (^open_url)(NSString* url));
+
+// Called after checking the extension service pref and installed state.
+// Requests the ordinary Chromium prompt. A decline never opens a second prompt.
+void RequestWebStoreInstall(Profile* profile, const gfx::NativeWindow& window,
+                            const std::string& id, void (^finished)(bool needs_store_page));
 
 // The Web Store page of |extension_id|.
 NSString* WebStoreDetailURL(const std::string& extension_id);

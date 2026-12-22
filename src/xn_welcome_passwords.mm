@@ -183,9 +183,12 @@ NSImageView* ManagerLogo(NSString* icon) {
   NSFont* body = [NSFont systemFontOfSize:16];
   Label(_intro, @"I don't keep", heading, 1, NSMakeRect(48, 356, 370, 54));
   Label(_intro, @"your secrets.", heading, 1, NSMakeRect(48, 313, 370, 54));
-  Label(_intro, @"Xenon has no password manager of its", body, 0.76, NSMakeRect(49, 284, 370, 23));
-  Label(_intro, @"own. Bring the one you trust, and it'll be", body, 0.76, NSMakeRect(49, 262, 370, 23));
-  Label(_intro, @"waiting for you when you start browsing.", body, 0.76, NSMakeRect(49, 240, 370, 23));
+  NSTextField* explanation = Wrapping(
+      @"Xenon is based on Helium, which disables Chromium’s built-in password saving. "
+      @"For security, we recommend a third-party password manager to save and autofill your passwords.",
+      body, 0.76, 360);
+  [explanation setFrameOrigin:NSMakePoint(49, 307 - NSHeight(explanation.frame))];
+  [_intro addSubview:explanation];
 
   // What happens next, in one line under the text.
   _status = Wrapping(@"", [NSFont systemFontOfSize:12.5], 0.6, 340);

@@ -37,6 +37,7 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
+#import "xn_import.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_welcome_install.h"
 #include "chrome/browser/ui/fullscreen_util_mac.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -1230,6 +1231,11 @@ NSScreen* ScreenForFrame(NSRect frame) {
     // Leaving Apps with apps picked: their real icons are fetched into this
     // profile's favicon database while the welcome finishes.
     __weak XNWindowHost* weakHost = self;
+    if (![self boundModel].isPrivateWindow) {
+      welcome.onImport = ^(NSWindow* window, void (^imported)(void)) {
+        XNShowBrowserImport(window, imported);
+      };
+    }
     welcome.onAppsPicked = ^(NSArray<NSString*>* urls) {
       [[weakHost boundModel] prefetchFaviconsForPageURLs:urls completion:nil];
     };
