@@ -95,6 +95,9 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_link_peek_view.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_link_peek.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_browser_model.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_welcome_favicons.h"  // Xenon welcome
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_welcome_install.h"  // Xenon welcome
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"  // Xenon welcome
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_helium_settings.h"
@@ -165,6 +168,10 @@
 #include "chrome/browser/history/history_service_factory.h"
 #include "components/history/core/browser/history_service.h"
 #include "base/task/cancelable_task_tracker.h"
+#include "chrome/browser/favicon/favicon_service_factory.h"  // Xenon welcome
+#include "components/favicon/core/favicon_service.h"  // Xenon welcome
+#include "components/favicon_base/favicon_types.h"  // Xenon welcome
+#include "components/keyed_service/core/service_access_type.h"  // Xenon welcome
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_test_hooks.h"  // Xenon phase T
 
 // Private routing of the attached controller (its local event monitor);
@@ -8997,13 +9004,12 @@ void RunProfiles() {
   {
     TemplateURLService* betaTurls = ChromeAutocompleteProviderClient(beta).GetTemplateURLService();
     TemplateURLService* homeTurls = ChromeAutocompleteProviderClient(homeProfile).GetTemplateURLService();
-    // Nobody chose an engine in this fresh profile: Xenon makes Google the
-    // default (Helium's own fallback is DuckDuckGo).
+    // Nobody chose an engine in this fresh profile: Helium's own default
+    // (Xenon no longer forces Google; the welcome sets the pick).
     Check(WaitFor(^{
-            const TemplateURL* d = homeTurls ? homeTurls->GetDefaultSearchProvider() : nullptr;
-            return d && d->prepopulate_id() == 1;
+            return homeTurls && homeTurls->loaded() && homeTurls->GetDefaultSearchProvider();
           }, 5),
-          [NSString stringWithFormat:@"profiles: Google is the default search engine of a new profile (%@)",
+          [NSString stringWithFormat:@"profiles: a new profile has a default search engine (%@)",
                                      homeTurls && homeTurls->GetDefaultSearchProvider()
                                          ? base::SysUTF16ToNSString(homeTurls->GetDefaultSearchProvider()->short_name())
                                          : @"none"]);
@@ -9401,6 +9407,7 @@ void RunText();
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_compat.inc"  // Helium compat
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_switcher.inc"  // Recent-tab switcher
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_peek.inc"  // Peek
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_welcome.inc"  // First-launch welcome
 
 // popover-click: a press inside a toolbar popover (puzzle, downloads) stays
 // in the popover; the page under it never gets it.
@@ -9954,6 +9961,8 @@ void RunScenario() {
     RunPepcScenarios();
   } else if (g_scenario == "peek") {
     RunPeek();
+  } else if (g_scenario == "welcome") {
+    RunWelcome();
   } else if (g_scenario == "prompts") {
     RunPromptsScenarios();
   } else if (g_scenario == "settings") {
@@ -13365,7 +13374,7 @@ void MaybeStartSelfTest() {
       out == "favorites" || out == "windows" || out == "app" ||
       out == "fullscreen" || out == "ubo" || out == "archive" ||
       out == "loading" || out == "appearance" || out == "bench" ||
-      out == "find" || out == "permissions" || out == "pepc" || out == "peek" || out == "prompts" ||
+      out == "find" || out == "permissions" || out == "pepc" || out == "peek" || out == "welcome" || out == "prompts" ||
       out == "settings" || out == "shortcuts" || out == "tab-switcher" || out == "media" || out == "crosswindow" ||
       out == "customize" || out == "cmdbar-look" || out == "onscreen" || out == "empty" ||
       out == "delspace" || out == "pathfinder" || out == "profiles" || out == "spaces-1" ||

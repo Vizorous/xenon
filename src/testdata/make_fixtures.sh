@@ -64,6 +64,12 @@ def page(name, body):
 page('fav.html', '<link rel=icon href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 '
      'width=%2716%27 height=%2716%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%23e91e63%27/%3E'
      '%3C/svg%3E"><title>fav</title><body>fav</body>')
+# The welcome's icon prefetch (phase welcome): the apple-touch-icon (green)
+# must win over the small rel=icon (red).
+page('xn-welcome-app.html', '<!doctype html><link rel=icon href="xn-welcome-small.png">'
+     '<link rel="apple-touch-icon" sizes="180x180" href="/xn-welcome-touch.png"><title>app</title>')
+png(os.path.join(www, 'xn-welcome-touch.png'), 180, (0, 200, 83))
+png(os.path.join(www, 'xn-welcome-small.png'), 16, (220, 40, 40))
 page('xn-popup.html', '<!doctype html><title>XNPopup</title><body style="background:#fff">popup</body>')
 page('xn-red.html', '<!doctype html><title>xn-red.html</title><body style="margin:0;height:100vh;background:#dc2828"></body>')
 page('xn-blue.html', '<!doctype html><title>xn-blue.html</title><body style="margin:0;height:100vh;background:#2850dc"></body>')

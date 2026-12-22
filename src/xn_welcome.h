@@ -24,6 +24,8 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 
+@protocol XNBrowserModelProtocol;
+
 NS_ASSUME_NONNULL_BEGIN
 
 // What the person picked. Every page they did not reach keeps the default
@@ -77,6 +79,22 @@ NS_ASSUME_NONNULL_BEGIN
 // (-prefetchFaviconsForPageURLs:completion:). Not called for "Skip for now".
 @property(nonatomic, copy, nullable) void (^onAppsPicked)(NSArray<NSString*>* urls);
 @end
+
+// Applies |choices| through |model| (the first window's engine), in Xenon's
+// model only: the appearance (XNApplyAppearance), the colours of |model|'s
+// Space, the Helium services (browser-wide; turning them on records the
+// consent), the default search engine of that Space's profile (the welcome's
+// pick, DuckDuckGo when the page was skipped), the apps as favorites
+// (appended after any there are, never replacing one, while slots are free;
+// the shown page stays the shown page) and, when chosen, the default browser
+// prompt. The password manager is left to the host: it needs the extension
+// system (chromium/xn_welcome_install.h). xn_welcome_apply.mm.
+void XNApplyWelcomeChoices(XNWelcomeChoices* choices, id<XNBrowserModelProtocol> model);
+
+// The engine among |engineIDs| (a profile's XNSearchEngineInfo identifiers,
+// Chromium keywords such as "duckduckgo.com" or "search.brave.com") that the
+// welcome's keyword |keyword| stands for; nil when none does.
+NSString* _Nullable XNWelcomeSearchEngineID(NSString* keyword, NSArray<NSString*>* engineIDs);
 
 NS_ASSUME_NONNULL_END
 

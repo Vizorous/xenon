@@ -207,5 +207,72 @@ void TestWelcome(void) {
   Check(!earlyResult.completed && [earlyResult.searchEngine isEqualToString:@"duckduckgo"] &&
             earlyResult.appURLs.count == 0 && !early.window.visible,
         @"welcome: an early close keeps the defaults");
+
+  // Applying the choices through the model (the mock records each call).
+  Check([XNWelcomeSearchEngineID(@"duckduckgo", @[ @"google.com", @"duckduckgo.com" ])
+            isEqualToString:@"duckduckgo.com"] &&
+            [XNWelcomeSearchEngineID(@"brave", @[ @"bing.com", @"search.brave.com" ])
+                isEqualToString:@"search.brave.com"] &&
+            [XNWelcomeSearchEngineID(@"google", @[ @"google.com" ]) isEqualToString:@"google.com"] &&
+            XNWelcomeSearchEngineID(@"kagi", @[ @"google.com", @"bing.com" ]) == nil &&
+            XNWelcomeSearchEngineID(@"bing", @[ @"bingo.example" ]) == nil,
+        @"welcome: welcome keyword to the profile's engine");
+  const XNAppearanceChoice savedAppearance = XNCurrentAppearanceChoice();
+  NSMutableDictionary* savedSettings = [NSMutableDictionary dictionary];
+  for (NSString* key in XNBrowserSettingKeys()) {
+    id value = [model browserSettingValue:key];
+    if (value) savedSettings[key] = value;
+  }
+  XNSpace* space = model.space;
+  NSArray<NSString*>* before = [space.favorites valueForKey:@"url"];
+  XNTab* shownBefore = space.tabs[space.activeIndex];
+  result.searchEngine = @"bing";  // The mock knows no Kagi.
+  XNApplyWelcomeChoices(result, model);
+  Spin(0.2);
+  NSArray<NSString*>* calls2 = model.recordedCalls;
+  Note([calls2 componentsJoinedByString:@" | "]);
+  Check(XNCurrentAppearanceChoice() == XNAppearanceChoiceDark, @"welcome apply: appearance");
+  Check([calls2 containsObject:[NSString stringWithFormat:@"setBackgroundPoints %lu", (unsigned long)picked.count]] &&
+            [space.backgroundPoints isEqualToArray:XNCleanBackgroundPoints(result.spaceColors)],
+        @"welcome apply: the Space's colours");
+  NSUInteger connection = [calls2 indexOfObject:@"setBrowserSetting helium.services.enabled=1"];
+  NSUInteger bangsCall = [calls2 indexOfObject:@"setBrowserSetting helium.services.bangs=0"];
+  Check(connection != NSNotFound && bangsCall != NSNotFound && connection < bangsCall &&
+            [[model browserSettingValue:XNBrowserSettingBangs] isEqual:@NO],
+        @"welcome apply: services (the connection first, bangs off)");
+  __block NSString* engineNow = nil;
+  [model loadSettingsForProfile:space.profileIdentifier
+                     completion:^(XNProfileSettings* settings, NSString* error) {
+                       engineNow = settings.defaultSearchEngineID;
+                     }];
+  Spin(0.1);
+  Check([calls2 containsObject:@"setProfileSetting 0=bing.com"] && [engineNow isEqualToString:@"bing.com"],
+        @"welcome apply: the default search engine");
+  NSArray<NSString*>* after = [space.favorites valueForKey:@"url"];
+  NSArray<NSString*>* added = [@[] arrayByAddingObjectsFromArray:result.appURLs];
+  Check(after.count == before.count + 3 &&
+            [[after subarrayWithRange:NSMakeRange(0, before.count)] isEqualToArray:before] &&
+            [[after subarrayWithRange:NSMakeRange(before.count, 3)] isEqualToArray:added],
+        @"welcome apply: the apps appended as favorites, in pick order");
+  Check(space.selectedFavorite == nil && space.tabs[space.activeIndex] == shownBefore,
+        @"welcome apply: the page shown before stays shown");
+  Check([calls2 containsObject:@"makeDefaultBrowser"], @"welcome apply: default browser asked");
+  // No room: nothing replaced.
+  XNMockEngine* full = [XNMockEngine emptyEngine];
+  while ((NSInteger)full.space.favorites.count < kXNMaxFavorites) {
+    XNTab* t = [full addNewTabWithURL:[NSString stringWithFormat:@"https://f%lu.example/",
+                                                                  (unsigned long)full.space.favorites.count]];
+    [full addTabToFavorites:t atIndex:-1];
+  }
+  NSArray<NSString*>* fullBefore = [full.space.favorites valueForKey:@"url"];
+  XNWelcomeChoices* skipped = [XNWelcomeChoices defaultChoices];
+  skipped.appURLs = result.appURLs;
+  XNApplyWelcomeChoices(skipped, full);
+  Spin(0.1);
+  Check([[full.space.favorites valueForKey:@"url"] isEqualToArray:fullBefore] &&
+            ![full.recordedCalls containsObject:@"makeDefaultBrowser"],
+        @"welcome apply: full favorites are never replaced; no default browser unless chosen");
+  XNApplyAppearance(savedAppearance);
+  for (NSString* key in savedSettings) [model setBrowserSetting:key value:savedSettings[key]];
   XNSidebarView.reduceMotionOverride = savedMotion;
 }

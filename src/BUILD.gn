@@ -104,6 +104,7 @@ if (is_mac) {
       "xn_welcome.mm",
       "xn_welcome_apps.h",
       "xn_welcome_apps.mm",
+    "xn_welcome_apply.mm",
       "xn_welcome_default.h",
       "xn_welcome_default.mm",
       "xn_welcome_passwords.h",

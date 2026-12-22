@@ -37,6 +37,7 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_welcome_install.h"
 #include "chrome/browser/ui/fullscreen_util_mac.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -169,6 +170,7 @@ class FrameWaiter : public ui::CompositorObserver {
 
 @interface XNWindowHost ()
 - (instancetype)initWithFrame:(NSRect)frame NS_DESIGNATED_INITIALIZER;
+- (void)installWelcomePasswordManager:(int)tries;
 - (nullable NSWindow*)shownProxy;
 + (void)rememberShownProfiles;
 + (nullable XNWindowHost*)hostOfProxy:(NSWindow*)proxy sid:(NSInteger*)sid;
@@ -1214,6 +1216,9 @@ NSScreen* ScreenForFrame(NSRect frame) {
   if (g_welcome_state == WelcomeState::kUnchecked) {
     g_welcome_state = WelcomeState::kDone;
     if (!ShouldShowWelcome()) {
+      if (!xenon::PendingWelcomePasswordManager().empty()) {
+        [self installWelcomePasswordManager:40];
+      }
       return NO;
     }
     // Marked at show time: a quit halfway never shows it again.
@@ -1246,15 +1251,61 @@ NSScreen* ScreenForFrame(NSRect frame) {
   return NO;
 }
 
-// The welcome closed: the waiting windows come on screen.
-// Phase 3 applies |choices| here; for now they are only logged.
+// The welcome closed: its choices go into the first waiting window's model,
+// then the waiting windows come on screen and the password manager pick is
+// installed there.
 + (void)welcomeFinished:(XNWelcomeChoices*)choices hosts:(NSArray<XNWindowHost*>*)hosts {
-  LOG(WARNING) << "Xenon welcome finished: " << base::SysNSStringToUTF8(choices.description);
+  xenon::SetPendingWelcomePasswordManager(choices.passwordManagerExtensionID);
+  [self applyWelcomeChoices:choices hosts:hosts triesLeft:40];
   for (XNWindowHost* host in hosts) {
     if (!host->_closing && !Quitting()) {
       [host orderHostFront:YES];
     }
   }
+}
+
+// Into the first window whose Space engine is bound (normally at once; a
+// window still making its Browser is waited for, up to 10 s).
++ (void)applyWelcomeChoices:(XNWelcomeChoices*)choices
+                      hosts:(NSArray<XNWindowHost*>*)hosts
+                  triesLeft:(int)tries {
+  for (XNWindowHost* host in hosts) {
+    if (!host->_closing && !Quitting() && [host boundModel]) {
+      XNApplyWelcomeChoices(choices, [host boundModel]);
+      [host installWelcomePasswordManager:1];
+      return;
+    }
+  }
+  if (tries <= 0 || Quitting()) {
+    LOG(WARNING) << "Xenon welcome: no window to apply the choices to";
+    return;
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    [XNWindowHost applyWelcomeChoices:choices hosts:hosts triesLeft:tries - 1];
+  });
+}
+
+// A password manager picked in the welcome and not installed yet (also after
+// a quit right after the welcome), in this window's profile. Waits for the
+// Space engine (|tries| times 250 ms).
+- (void)installWelcomePasswordManager:(int)tries {
+  if (xenon::PendingWelcomePasswordManager().empty() || _closing || Quitting()) {
+    return;
+  }
+  XNChromiumBrowserModel* model = [self boundModel];
+  if (!model) {
+    if (tries > 1) {
+      __weak XNWindowHost* weakSelf = self;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        [weakSelf installWelcomePasswordManager:tries - 1];
+      });
+    }
+    return;
+  }
+  __weak XNChromiumBrowserModel* weakModel = model;
+  xenon::InstallPendingWelcomePasswordManager(model.browser, ^(NSString* url) {
+    [weakModel addNewTabWithURL:url];
+  });
 }
 
 #pragma mark Showing the window

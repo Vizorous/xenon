@@ -111,7 +111,7 @@ for ph in "${PHASES[@]}"; do
                --disable-features=DisableLoadExtensionCommandLineSwitch,$FS_FEATURES ;;
     fullscreen) run fullscreen --xenon-selftest-page-base=$BASE --disable-features=$FS_FEATURES ;;
     app) run app --app=${BASE}xn-app.html ;;
-    appearance|loading|prompts|pathfinder|media|peek|helium-ui) run $ph --xenon-selftest-page-base=$BASE ;;
+    appearance|loading|prompts|pathfinder|media|peek|helium-ui|welcome) run $ph --xenon-selftest-page-base=$BASE ;;
     # The page embedded permission element (<usermedia type=camera>): fake
     # capture devices, never a real camera; macOS permission faked in-process.
     pepc) run pepc --xenon-selftest-page-base=$BASE --use-fake-device-for-media-stream \

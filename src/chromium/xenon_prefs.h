@@ -37,6 +37,10 @@ inline constexpr char kStartupChoice[] = "xenon.startup_choice";
 // `--xenon-welcome` shows it again; `--no-first-run` and `--xenon-selftest`
 // never (xn_window_host.mm).
 inline constexpr char kWelcomeShown[] = "xenon.welcome_shown";
+// Local state: the Web Store id of the password manager picked in the
+// welcome, until it is installed / enabled or its store page opened once the
+// first browser window is up (chromium/xn_welcome_install.h). Empty: none.
+inline constexpr char kWelcomePasswordManager[] = "xenon.welcome_password_manager";
 
 // Pathfinder's rules and settings (a JSON string, schema in xn_pathfinder.h).
 // Local state: shared by every profile.

@@ -59,6 +59,10 @@ NS_ASSUME_NONNULL_BEGIN
 // A private window's engine: one "Private" Space, no favorites.
 + (instancetype)privateEngine;
 - (instancetype)init NS_UNAVAILABLE;
+// The settings calls made on this engine, in order, as "selector key=value"
+// lines (setBrowserSetting, setProfileSetting, setBackgroundPoints,
+// addTabToFavorites, makeDefaultBrowser): what the welcome's apply did.
+@property(nonatomic, readonly) NSArray<NSString*>* recordedCalls;
 // Every URL given to -prefetchFaviconsForPageURLs:completion: (the stub
 // fetches nothing), in order.
 @property(nonatomic, readonly) NSArray<NSString*>* prefetchedFaviconURLs;

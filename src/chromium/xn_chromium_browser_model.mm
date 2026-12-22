@@ -535,7 +535,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     // Real browser: neutral symbols instead of coloured placeholder boxes.
     XNTheme.symbolPlaceholders = YES;
     xenon::PrepareProfileState(browser->GetProfile());
-    xenon::EnsureGoogleDefaultSearch(browser->GetProfile());
     // Helium's settings are browser-wide (and its setup page never shows).
     xenon::helium_settings::Start();
     [self observePrefs];

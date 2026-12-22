@@ -173,13 +173,6 @@ namespace xenon {
 // before the window's first tab).
 void PrepareProfileState(Profile* profile);
 
-// Makes Google the default search engine of |profile| when nobody chose one
-// (no user-selected default, not managed by policy or an extension): Helium's
-// own fallback is DuckDuckGo. Runs once the profile's search engines are
-// loaded; a later choice in Settings sticks (it is a user value).
-// xn_chromium_profiles.mm.
-void EnsureGoogleDefaultSearch(Profile* profile);
-
 // A new random id.
 std::string NewItemID();
 
