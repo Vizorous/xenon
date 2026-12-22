@@ -97,7 +97,7 @@ constexpr CGFloat kDragGhostAlpha = 0.3;
 constexpr CGFloat kDragEdgeZone = 14;           // Pointer-to-edge distance.
 constexpr CFTimeInterval kDragEdgeDwell = 0.5;  // Edge hold before a switch.
 constexpr CFTimeInterval kDragGlowFadeOut = 0.12;
-constexpr CGFloat kDragGlowWidth = 30;
+constexpr CGFloat kDragGlowWidth = 24;
 constexpr CGFloat kDragBall = 6;
 constexpr CGFloat kDragLine = 2;
 // Balls sit just outside the row edges, bracketing the slot.
@@ -882,7 +882,10 @@ static BOOL XNHasFocusRing(NSView* host) {
                                     : (hovered ? XNTheme.tabHoverFill : nil);
     self.shadowColor = nil;
     _title.font = [XNTheme fontOfSize:13 weight:NSFontWeightRegular];
-    _title.textColor = [XNTheme textWithAlpha:0.85];
+    // Dark ink at 0.85; white ink at full strength, so it stays crisp on
+    // dark and coloured backdrops.
+    static NSColor* ink = XNDynamicColor(XNRGBA(29, 29, 31, 0.85), NSColor.whiteColor);
+    _title.textColor = ink;
   }
   // A pinned tab's close button is a minus (it closes the page, the tab stays
   // pinned); a closed pinned tab is dimmed and has nothing left to close.
@@ -894,8 +897,12 @@ static BOOL XNHasFocusRing(NSView* host) {
     _close.accessibilityLabel = _close.toolTip;
   }
   const BOOL closedPinned = pinned && _tab.unloaded;
-  if (closedPinned && !_active) {
-    _title.textColor = [XNTheme textWithAlpha:0.5];
+  if (_tab.unloaded && !_active) {
+    // Unloaded tabs: dark ink at 0.5. White ink is opaque grey #999999
+    // (60% white on black); translucent white sank into coloured backdrops.
+    static NSColor* dimmed =
+        XNDynamicColor(XNRGBA(29, 29, 31, 0.5), XNRGBA(153, 153, 153, 1));
+    _title.textColor = dimmed;
   }
   BOOL closeVisible = (hovered || _active) && !closedPinned;
   XNSetHiddenIfChanged(_close, !closeVisible);
@@ -1852,17 +1859,16 @@ static BOOL XNHasFocusRing(NSView* host) {
 @end
 
 // Soft light at a sidebar edge while a dragged tab dwells there: a vertical
-// strip in a shade of the Space's colour (much lighter in dark, darker in
-// light; the accent without a Space colour), fading inward (and softly at
-// the top and bottom).
+// strip fading inward (and softly at the top and bottom), overlay-blended so
+// it shows the colour below lighter in dark (white) and deeper in light
+// (black). It never reads the Space colour, so it keeps up with fast Space
+// switches.
 @interface XNEdgeGlowView : NSView
 - (instancetype)initWithSide:(int)side;  // -1 left, 1 right.
-@property(nonatomic, nullable) NSColor* spaceColor;
 @end
 
 @implementation XNEdgeGlowView {
   int _side;
-  NSColor* _spaceColor;
   CAGradientLayer* _gradient;
   CAGradientLayer* _mask;
 }
@@ -1874,7 +1880,6 @@ static BOOL XNHasFocusRing(NSView* host) {
     _gradient = [CAGradientLayer layer];
     _gradient.startPoint = CGPointMake(side < 0 ? 0 : 1, 0.5);
     _gradient.endPoint = CGPointMake(side < 0 ? 1 : 0, 0.5);
-    _gradient.locations = @[ @0, @0.3, @1 ];
     _mask = [CAGradientLayer layer];
     _mask.startPoint = CGPointMake(0.5, 0);
     _mask.endPoint = CGPointMake(0.5, 1);
@@ -1899,33 +1904,22 @@ static BOOL XNHasFocusRing(NSView* host) {
   return nil;
 }
 
-- (NSColor*)spaceColor {
-  return _spaceColor;
-}
-
-- (void)setSpaceColor:(NSColor*)spaceColor {
-  if (_spaceColor == spaceColor || [_spaceColor isEqual:spaceColor]) return;
-  _spaceColor = spaceColor;
-  [self updateColors];
-}
-
 - (void)updateColors {
-  [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
-    NSColor* base =
-        [(self->_spaceColor ?: XNTheme.accent)
-            colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?:
-        NSColor.systemBlueColor;
-    NSColor* shade =
-        (XNIsDarkAppearance(self.effectiveAppearance)
-             ? [base blendedColorWithFraction:0.65 ofColor:NSColor.whiteColor]
-             : [base blendedColorWithFraction:0.4 ofColor:NSColor.blackColor]) ?:
-        base;
-    self->_gradient.colors = @[
-      (id)[shade colorWithAlphaComponent:0.85].CGColor,
-      (id)[shade colorWithAlphaComponent:0.3].CGColor,
-      (id)[shade colorWithAlphaComponent:0].CGColor,
-    ];
-  }];
+  NSColor* ink = XNIsDarkAppearance(self.effectiveAppearance) ? NSColor.whiteColor
+                                                              : NSColor.blackColor;
+  _gradient.compositingFilter = @"overlayBlendMode";
+  // Many stops on an ease-out curve, so the fade has no visible kink.
+  constexpr int kStops = 12;
+  NSMutableArray* colors = [NSMutableArray arrayWithCapacity:kStops];
+  NSMutableArray* locations = [NSMutableArray arrayWithCapacity:kStops];
+  for (int i = 0; i < kStops; ++i) {
+    const CGFloat t = (CGFloat)i / (kStops - 1);
+    const CGFloat k = (1 - t) * (1 - t);
+    [colors addObject:(id)[ink colorWithAlphaComponent:0.7 * k].CGColor];
+    [locations addObject:@(t)];
+  }
+  _gradient.colors = colors;
+  _gradient.locations = locations;
 }
 
 - (void)viewDidChangeEffectiveAppearance {
@@ -3295,7 +3289,6 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   NSArray<NSView*>* _dragBalls;
   XNEdgeGlowView* _glowL;
   XNEdgeGlowView* _glowR;
-  NSColor* _spaceColor;
   NSTimer* _dragTimer;
   CFTimeInterval _dragLast, _dragLiftStart, _landStart;
   NSPoint _dragPointer;  // Window coordinates.
@@ -4652,16 +4645,6 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   }
 }
 
-- (NSColor*)spaceColor {
-  return _spaceColor;
-}
-
-- (void)setSpaceColor:(NSColor*)spaceColor {
-  _spaceColor = spaceColor;
-  _glowL.spaceColor = spaceColor;
-  _glowR.spaceColor = spaceColor;
-}
-
 - (void)xn_ensureDragOverlay {
   if (!_dragOverlay) {
     _dragOverlay = [[XNDragOverlayView alloc] initWithFrame:_content.bounds];
@@ -4669,8 +4652,6 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
     _dragOverlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _glowL = [[XNEdgeGlowView alloc] initWithSide:-1];
     _glowR = [[XNEdgeGlowView alloc] initWithSide:1];
-    _glowL.spaceColor = _spaceColor;
-    _glowR.spaceColor = _spaceColor;
     [_dragOverlay addSubview:_glowL];
     [_dragOverlay addSubview:_glowR];
 

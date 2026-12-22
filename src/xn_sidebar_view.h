@@ -150,9 +150,6 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 // YES while the sidebar is hidden (slid out, not peeking): it takes no
 // clicks, they reach what is below it (the page). The window controller sets it.
 @property(nonatomic) BOOL clickThrough;
-// The Space's colour (nil: none / private window); the edge glow of a tab
-// drag takes a shade of it. The window controller sets it.
-@property(nonatomic, nullable) NSColor* spaceColor;
 // The glass surface behind the sidebar content (tests).
 @property(nonatomic, readonly) XNGlassView* glassView;
 // Fired when the pointer enters or leaves the sidebar (tracking area).

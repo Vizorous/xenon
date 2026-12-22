@@ -1489,7 +1489,6 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
                      }]
             : nil;
   _commandBar.spaceColor = color;
-  _sidebar.spaceColor = color;
 }
 
 #pragma mark Chrome appearance from the background
