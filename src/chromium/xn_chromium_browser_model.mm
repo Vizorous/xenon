@@ -260,13 +260,12 @@ NSData* FaviconPNG(NSImage* image) {
 }
 @end
 
-@interface XNChromiumBrowserModel ()
+@interface XNChromiumBrowserModel () <XNTabMediaObserver>
 - (void)loadProgressChanged:(double)progress
                 forContents:(content::WebContents*)contents;
 - (void)tabStripModelChanged;
 - (void)tabStripModelChangedWithDirty:(std::vector<content::WebContents*>)dirty
                                simple:(BOOL)simple;
-- (void)tabChangedForContents:(content::WebContents*)contents;
 - (void)unloadedFaviconArrived;
 - (void)tabContentsClosed:(content::WebContents*)contents wasActive:(BOOL)wasActive;
 - (void)stripSelectionChanged;
@@ -427,19 +426,23 @@ int CommandFor(XNBrowserCommand command) {
   return 0;
 }
 
-// The key equivalent of Chromium command |command| as the Mac main menu
-// shows it (menu items carry the command id as their tag; Helium's custom
-// shortcuts update them).
-NSMenuItem* FindMainMenuItem(NSMenu* menu, NSInteger tag) {
+enum DeferredUpdate : unsigned {
+  kExtensionsChanged = 1 << 0,
+  kPagesChanged = 1 << 1,
+  kOwnershipChanged = 1 << 2,
+  kStripOrderChanged = 1 << 3,
+};
+
+// Keep the first equivalent in main-menu order, including submenus.
+void CollectAccelerators(NSMenu* menu, NSMutableDictionary* items) {
   for (NSMenuItem* item in menu.itemArray) {
-    if (item.tag == tag && item.keyEquivalent.length) {
-      return item;
+    if (item.tag && item.keyEquivalent.length && !items[@(item.tag)]) {
+      items[@(item.tag)] = item;
     }
-    if (NSMenuItem* found = FindMainMenuItem(item.submenu, tag)) {
-      return found;
+    if (item.submenu) {
+      CollectAccelerators(item.submenu, items);
     }
   }
-  return nil;
 }
 }  // namespace
 
@@ -483,10 +486,11 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   // the UI shows the empty state; the strip's active WebContents stays
   // hidden behind it. Reset when a tab is shown.
   BOOL _emptyState;
+  NSSet<NSString*>* _pinnedFolderIDs;
   NSMutableArray<XNStoredArchivedTab*>* _archiveBatch;
   // The state's archive records behind |_archivedTabs| (this Space's only).
   NSArray<XNStoredArchivedTab*>* _archivedRecords;
-  BOOL _updatePending;
+  unsigned _pendingUpdates;
   // Incremental updates: WebContents whose page state must be re-read at the
   // next rebuild; |_fullDirty| = re-read everything (anything that is not a
   // plain insert / remove / move / per-tab change).
@@ -500,13 +504,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   NSUInteger _fullRebuildCount;
   NSUInteger _incrementalUpdateCount;
   NSUInteger _tabsRefreshedCount;
-  BOOL _stripSyncPending;
-  BOOL _stateChangePending;
   BOOL _windowGone;
   // Last URL recorded in |_history| per tab.
   NSMapTable<XNTab*, NSString*>* _recordedURLs;
   std::unique_ptr<xenon::ChromiumServices> _services;
-  BOOL _extensionsNotifyPending;
   // Favicons by site (host; the page URL spec when it has no host), for
   // history / typed URLs / unloaded rows. Bounded (kFaviconCacheLimit).
   XNLRUCache<NSString*, NSImage*>* _faviconCache;
@@ -559,11 +560,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
                                            selector:@selector(profileStateLoaded:)
                                                name:XNProfileStateDidLoadNotification
                                              object:_state];
-    // Audio / media session changes of any WebContents (xn_tab_media.h).
-    [NSNotificationCenter.defaultCenter addObserver:self
-                                           selector:@selector(tabMediaChanged:)
-                                               name:XNTabMediaDidChangeNotification
-                                             object:nil];
     _observer = std::make_unique<XNTabStripObserver>(self);
     _tabStrip->AddObserver(_observer.get());
     xenon::EnsurePathfinder();
@@ -579,7 +575,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       [weakSelf tabChangedForContents:contents];
     });
     callbacks.extensions_changed = base::BindRepeating(^{
-      [weakSelf extensionsChanged];
+      [weakSelf scheduleUpdate:kExtensionsChanged];
     });
     callbacks.downloads_changed = base::BindRepeating(^{
       [weakSelf emit:XNSpaceEventDownloads tabs:@[]];
@@ -593,6 +589,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       _archiveOverride = @([NS(cl->GetSwitchValueASCII("archive-after")) doubleValue]);
     }
     [self adoptUnownedItems];
+    [self syncFoldersFromState];
     [self rebuild];
     [self syncArchive];
     [self emit:XNSpaceEventRefresh tabs:@[]];
@@ -610,18 +607,21 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   return _services.get();
 }
 
-// Icon / pin / install updates come in bursts; post one notification.
-- (void)extensionsChanged {
-  if (_extensionsNotifyPending) {
-    return;
-  }
-  _extensionsNotifyPending = YES;
+// Coalesce each source independently, preserving the order of first arrival.
+// Clear its bit before notifying so a reentrant update gets another turn.
+- (void)scheduleUpdate:(DeferredUpdate)update {
+  if (_pendingUpdates & update) return;
+  _pendingUpdates |= update;
   __weak XNChromiumBrowserModel* weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
-    XNChromiumBrowserModel* strongSelf = weakSelf;
-    if (strongSelf) {
-      strongSelf->_extensionsNotifyPending = NO;
-      [strongSelf emit:XNSpaceEventExtensions tabs:@[]];
+    XNChromiumBrowserModel* model = weakSelf;
+    if (!model) return;
+    model->_pendingUpdates &= ~update;
+    switch (update) {
+      case kExtensionsChanged: [model emit:XNSpaceEventExtensions tabs:@[]]; break;
+      case kPagesChanged: [model flushPageChanges]; break;
+      case kOwnershipChanged: [model->_state changed]; break;
+      case kStripOrderChanged: [model syncStripOrder]; break;
     }
   });
 }
@@ -661,22 +661,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   _dirtyContents.insert(dirty.begin(), dirty.end());
   [self incrementalUpdateAndNotify];
-}
-
-// Title / loading / favicon updates arrive in bursts; coalesce them.
-- (void)scheduleIncrementalUpdate {
-  if (_updatePending) {
-    return;
-  }
-  _updatePending = YES;
-  __weak XNChromiumBrowserModel* weakSelf = self;
-  dispatch_async(dispatch_get_main_queue(), ^{
-    XNChromiumBrowserModel* strongSelf = weakSelf;
-    if (strongSelf) {
-      strongSelf->_updatePending = NO;
-      [strongSelf flushPageChanges];
-    }
-  });
 }
 
 // Structural callbacks synchronously rebuild _tabs and drain _dirtyContents.
@@ -722,7 +706,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // everything is re-read.
 - (void)tabChanged {
   _fullDirty = YES;
-  [self scheduleIncrementalUpdate];
+  [self scheduleUpdate:kPagesChanged];
 }
 
 // One tab's page state changed (title, loading, favicon, URL).
@@ -732,24 +716,14 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     return;
   }
   _dirtyContents.insert(contents);
-  [self scheduleIncrementalUpdate];
-}
-
-// A WebContents' audio / media session state changed: re-read its tab if it
-// is one of ours (the pointer is only compared).
-- (void)tabMediaChanged:(NSNotification*)note {
-  auto* contents = static_cast<content::WebContents*>(
-      [note.userInfo[XNTabMediaContentsKey] pointerValue]);
-  if (contents && _tabs.find(contents) != _tabs.end()) {
-    [self tabChangedForContents:contents];
-  }
+  [self scheduleUpdate:kPagesChanged];
 }
 
 // An icon for an unloaded row / favorite arrived: those rows refill from the
 // cache on every rebuild, no loaded tab needs re-reading.
 - (void)unloadedFaviconArrived {
   _forceFullNotify = YES;  // Rows / favorite tiles that are not "refreshed".
-  [self scheduleIncrementalUpdate];
+  [self scheduleUpdate:kPagesChanged];
 }
 
 - (void)tabStripModelDestroyed {
@@ -862,6 +836,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 - (void)profileStateChanged:(NSNotification*)note {
+  [self syncFoldersFromState];
   [self syncArchive];
   [self rebuildAndNotify];
 }
@@ -871,6 +846,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 - (void)profileStateLoaded:(NSNotification*)note {
   [self syncSpaceFromState];
   const NSUInteger adopted = [self adoptUnownedItems];
+  [self syncFoldersFromState];
   [self syncArchive];
   // A profile with saved tabs and no active one (a profile switch, a start):
   // Chromium's startup New Tab page is not shown; the rows fill the sidebar
@@ -894,23 +870,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   [self rebuildAndNotify];
 }
 
-// Ownership changes are announced after the current rebuild, so the other
-// window drops the row (never re-entrantly).
-- (void)scheduleStateChanged {
-  if (_stateChangePending) {
-    return;
-  }
-  _stateChangePending = YES;
-  __weak XNChromiumBrowserModel* weakSelf = self;
-  dispatch_async(dispatch_get_main_queue(), ^{
-    XNChromiumBrowserModel* strongSelf = weakSelf;
-    if (strongSelf) {
-      strongSelf->_stateChangePending = NO;
-      [strongSelf->_state changed];
-    }
-  });
-}
-
 - (void)tabContentsClosed:(content::WebContents*)contents wasActive:(BOOL)wasActive {
   if ([self stateFrozen]) {
     return;  // Window closing / quitting: see -windowGone.
@@ -929,7 +888,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       } else {
         // A delayed approval arrived after the original batch returned.
         [_state.archive insertObject:data->pending_archive atIndex:0];
-        [self scheduleStateChanged];
+        [self scheduleUpdate:kOwnershipChanged];
       }
       data->pending_archive = nil;
     }
@@ -968,24 +927,34 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   return out;
 }
 
-// Puts |item| at position |k| of its pinned / unpinned section in this window.
-- (void)placeItem:(XNStoredItem*)item pinned:(BOOL)pinned atIndex:(NSInteger)k {
-  NSArray<XNStoredItem*>* section = [self itemsPinned:pinned excluding:item];
-  [_state.tabs removeObjectIdenticalTo:item];
-  item.pinned = pinned;
-  if (!pinned || ![_state folderWithID:item.folderID]) item.folderID = nil;
-  item.owner = self;
-  k = std::min(std::max(k, (NSInteger)0), (NSInteger)section.count);
-  NSUInteger at;
-  if (k < (NSInteger)section.count) {
-    at = [_state.tabs indexOfObjectIdenticalTo:section[k]];
-  } else if (section.count) {
-    at = [_state.tabs indexOfObjectIdenticalTo:section.lastObject] + 1;
-  } else {
-    at = _state.tabs.count;
+// The index counts this window's remaining rows in the destination section.
+- (void)placeItems:(NSArray<XNStoredItem*>*)items pinned:(BOOL)pinned atIndex:(NSInteger)index {
+  [_state.tabs removeObjectsInArray:items];
+  NSUInteger at = _state.tabs.count;
+  NSUInteger pos = 0;
+  for (XNStoredItem* row in _state.tabs) {
+    ++pos;
+    if (row.owner != self || row.pinned != pinned) continue;
+    at = pos;
+    if (index-- <= 0) {
+      --at;
+      break;
+    }
   }
-  [_state.tabs insertObject:item atIndex:std::min(at, _state.tabs.count)];
+  for (XNStoredItem* item in items) {
+    item.pinned = pinned;
+    item.owner = self;
+  }
+  NSIndexSet* positions = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(at, items.count)];
+  [_state.tabs insertObjects:items atIndexes:positions];
   [_state setNeedsSave];
+}
+
+- (void)placeItem:(XNStoredItem*)item pinned:(BOOL)pinned atIndex:(NSInteger)index {
+  if (item.folderID && (!pinned || ![_pinnedFolderIDs containsObject:item.folderID])) {
+    item.folderID = nil;
+  }
+  [self placeItems:@[ item ] pinned:pinned atIndex:index];
 }
 
 - (XNStoredItem*)itemForTab:(XNTab*)tab {
@@ -1157,9 +1126,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   tab.loadProgress = tab.loading ? contents->GetLoadProgress() : 0;
   tab.canGoBack = contents->GetController().CanGoBack();
   tab.canGoForward = contents->GetController().CanGoForward();
-  // Media buttons: audio alert state and the media session (watched from now
-  // on; changes come back through -tabMediaChanged:).
-  const xenon::TabMediaState media = xenon::GetTabMediaState(contents);
+  const xenon::TabMediaState media = xenon::GetTabMediaState(contents, self);
   tab.audible = media.audible;
   tab.muted = media.muted;
   tab.mediaPlaybackState = media.playback;
@@ -1295,6 +1262,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
           continue;
         }
         item = [self newItemForContents:contents atStripIndex:i];
+        records[item.identifier] = item;
         data->item_id = base::SysNSStringToUTF8(item.identifier);
       } else if (item.owner != self) {
         // Moved here from another window (or adopted).
@@ -1343,7 +1311,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       item.active = contents && contents == active;
     }
     tab.pinned = item.pinned;
-    tab.folderID = item.pinned && [_state folderWithID:item.folderID] ? item.folderID : nil;
+    tab.folderID = item.pinned && item.folderID && [_pinnedFolderIDs containsObject:item.folderID]
+                       ? item.folderID : nil;
     itemTabs[item.identifier] = tab;
     [(item.pinned ? rows : unpinned) addObject:tab];
   }
@@ -1367,7 +1336,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   auto shownIt = active ? _tabs.find(active) : _tabs.end();
   XNTab* activeTab = shownIt == _tabs.end() ? nil : shownIt->second;
   [rows addObjectsFromArray:unpinned];
-  [self syncFoldersFromState];
   [_space.tabs setArray:rows];
   [_space.favorites setArray:favorites];
   _space.selectedFavorite = activeTab.isFavorite ? activeTab : nil;
@@ -1381,7 +1349,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   NSDate* now = [self trackActiveTab:activeTab];
   if (now && !frozen) {
     for (XNTab* tab : {previous, activeTab}) {
-      if (XNStoredItem* item = [self itemForTab:tab]) {
+      if (!tab.itemID || tab.isFavorite) continue;
+      if (XNStoredItem* item = records[tab.itemID]) {
         item.lastActive = now;
         dirty = YES;
       }
@@ -1393,9 +1362,19 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       [_state setNeedsSave];
     }
     if (ownershipChanged) {
-      [self scheduleStateChanged];
+      [self scheduleUpdate:kOwnershipChanged];
     }
-    [self scheduleStripSync];
+    // Reuse the loaded-page index while it is live. Most rebuilds already
+    // match the hidden strip and need no deferred work or new reverse map.
+    int slot = 0;
+    for (XNTab* row in rows) {
+      NSValue* page = loaded[row.itemID];
+      if (!page) continue;
+      if (slot >= _tabStrip->count() || _tabStrip->GetWebContentsAt(slot++) != page.pointerValue) {
+        [self scheduleUpdate:kStripOrderChanged];
+        break;
+      }
+    }
   }
 }
 
@@ -1405,7 +1384,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // update = only tab contents changed.
 - (std::vector<uintptr_t>)structureSignature {
   std::vector<uintptr_t> sig;
-  sig.reserve(_tabs.size() * 2 + 24);
+  sig.reserve(24 + 3 * _space.tabs.count + 4 * _space.folders.count + _space.favorites.count);
   sig.push_back((uintptr_t)(__bridge void*)_trackedActive);
   sig.push_back((uintptr_t)_space.identifier);
   sig.push_back([_space.name hash]);
@@ -1443,7 +1422,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // dirty tabs, then tells the UI the narrowest thing that changed.
 - (void)incrementalUpdateAndNotify {
   const BOOL full = _fullDirty;
-  const std::vector<uintptr_t> before = _structureSignature;
+  auto before = std::move(_structureSignature);
   [self rebuildIncrementally];
   _structureSignature = [self structureSignature];
   [self watchActiveProgress];
@@ -1551,24 +1530,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   return @"different";
 }
 
-// Keeps the (hidden) tab strip in sidebar order: Chromium's own tab logic
-// (next tab after a close, Cmd+Shift+T positions) then matches what the user
-// sees. Deferred: the strip cannot change inside its observer callbacks.
-- (void)scheduleStripSync {
-  if (_stripSyncPending) {
-    return;
-  }
-  _stripSyncPending = YES;
-  __weak XNChromiumBrowserModel* weakSelf = self;
-  dispatch_async(dispatch_get_main_queue(), ^{
-    XNChromiumBrowserModel* strongSelf = weakSelf;
-    if (strongSelf) {
-      strongSelf->_stripSyncPending = NO;
-      [strongSelf syncStripOrder];
-    }
-  });
-}
-
+// The hidden strip drives Chromium's next-tab and reopen behavior. Re-read
+// the current order outside strip observers, since another move may have run.
 - (void)syncStripOrder {
   if ([self stateFrozen]) {
     return;
@@ -1585,17 +1548,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       order.push_back(it->second);
     }
   }
-  // Already in order (the common case): nothing to move.
-  if (_tabStrip) {
-    bool inOrder = true;
-    for (int i = 0; inOrder && i < (int)order.size(); ++i) {
-      inOrder = i < _tabStrip->count() && _tabStrip->GetWebContentsAt(i) == order[i];
-    }
-    if (inOrder) {
-      return;
-    }
-  }
   for (int i = 0; i < (int)order.size() && _tabStrip; ++i) {
+    if (i < _tabStrip->count() && _tabStrip->GetWebContentsAt(i) == order[i]) continue;
     int from = _tabStrip->GetIndexOfWebContents(order[i]);
     if (from != TabStripModel::kNoTab && from != i) {
       _tabStrip->MoveWebContentsAt(from, i, /*select_after_move=*/false);
@@ -1619,7 +1573,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   return tab;
 }
 
-// A favorite with no open page shows its saved page and favicon.
 - (NSString*)favoriteIDForTab:(XNTab*)tab {
   return tab.itemID.length && _favoriteTabs[tab.itemID] == tab ? tab.itemID : nil;
 }
@@ -1641,57 +1594,50 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 #pragma mark Folders
 
-// |_space.folders| from the profile's pinned-area folders, reusing the
-// XNFolder objects (views diff rows by identity).
+// Each window owns its row order. Only profile changes can replace the
+// folder list, so ordinary page and media updates need no tree rebuild.
 - (void)syncFoldersFromState {
-  NSMutableDictionary<NSString*, XNFolder*>* existing = [NSMutableDictionary dictionary];
-  for (XNFolder* f in _space.folders) existing[f.identifier] = f;
-  NSMutableArray<XNFolder*>* folders = [NSMutableArray array];
-  for (XNStoredFolder* stored in _state.folders) {
-    if (stored.inFavorites) continue;
-    XNFolder* f = existing[stored.identifier] ?: [[XNFolder alloc] init];
-    f.identifier = stored.identifier;
-    f.name = stored.name;
-    f.parentID = stored.parentID;
-    f.collapsed = stored.collapsed;
-    [folders addObject:f];
+  NSMutableArray* pinned = [NSMutableArray array];
+  NSMutableSet* ids = [NSMutableSet set];
+  for (XNFolder* folder in _state.folders) {
+    if (folder.inFavorites) continue;
+    [pinned addObject:folder];
+    [ids addObject:folder.identifier];
   }
-  if (![folders isEqualToArray:_space.folders]) [_space.folders setArray:folders];
+  _pinnedFolderIDs = ids;
+  if (![_space.folders isEqualToArray:pinned]) [_space.folders setArray:pinned];
 }
 
-// The model changed |_space.folders| / a tab's folder: write them to the
-// profile state (shared by its windows) and let every window rebuild.
 - (void)foldersChanged {
-  NSMutableDictionary<NSString*, XNStoredFolder*>* existing = [NSMutableDictionary dictionary];
-  for (XNStoredFolder* f in _state.folders) existing[f.identifier] = f;
-  NSMutableArray<XNStoredFolder*>* folders = [NSMutableArray array];
-  for (XNStoredFolder* f in _state.folders) {
-    if (f.inFavorites) [folders addObject:f];
+  NSMutableArray* folders = [NSMutableArray array];
+  for (XNFolder* folder in _state.folders) {
+    if (folder.inFavorites) [folders addObject:folder];
   }
-  for (XNFolder* f in _space.folders) {
-    XNStoredFolder* stored = existing[f.identifier] ?: [[XNStoredFolder alloc] init];
-    stored.identifier = f.identifier;
-    stored.name = f.name;
-    stored.parentID = f.parentID;
-    stored.collapsed = f.collapsed;
-    stored.inFavorites = NO;
-    [folders addObject:stored];
-  }
+  [folders addObjectsFromArray:_space.folders];
   [_state.folders setArray:folders];
-  for (XNStoredItem* item in _state.tabs) {
-    if (item.folderID.length && ![_state folderWithID:item.folderID]) item.folderID = nil;
-  }
   [_state changed];
 }
 
-- (void)setFolderID:(NSString*)folderID forTab:(XNTab*)tab {
-  XNStoredItem* item = [self itemForTab:tab];
-  item.folderID = folderID;
-  tab.folderID = folderID;
+- (void)pinTabs:(NSArray<XNTab*>*)tabs folderID:(NSString*)folderID atIndex:(NSInteger)index {
+  if ([self stateFrozen]) return;
+  NSMutableDictionary* owned = [NSMutableDictionary dictionary];
+  for (XNStoredItem* item in _state.tabs) {
+    if (item.owner == self) owned[item.identifier] = item;
+  }
+  NSMutableArray<XNStoredItem*>* items = [NSMutableArray arrayWithCapacity:tabs.count];
+  for (XNTab* tab in tabs) {
+    XNStoredItem* item = owned[tab.itemID];
+    if (!item) return;
+    [items addObject:item];
+  }
+  for (XNStoredItem* item in items) item.folderID = folderID;
+  [self placeItems:items pinned:YES atIndex:index];
+  [self incrementalUpdateAndNotify];
 }
 
 // Contents of the folder (any window's items) move up into its parent.
 - (void)deleteFolder:(XNFolder*)folder {
+  if (![_space.folders containsObject:folder]) return;
   for (XNStoredItem* item in _state.tabs) {
     if ([item.folderID isEqualToString:folder.identifier]) item.folderID = folder.parentID;
   }
@@ -1983,7 +1929,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // Space changed, a profile name synced): only a change of this Space's look
 // reloads (a reload would cancel a running slide).
 - (void)registryChanged:(NSNotification*)note {
-  const std::vector<uintptr_t> before = _structureSignature;
+  auto before = std::move(_structureSignature);
   [self rebuild];
   _structureSignature = [self structureSignature];
   [self watchActiveProgress];
@@ -2809,7 +2755,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 #pragma mark Media controls
 
 - (void)toggleMuteForTab:(XNTab*)tab {
-  // The mute change comes back through -tabMediaChanged:.
   xenon::ToggleTabMute([self contentsForTab:tab]);
 }
 
@@ -3152,14 +3097,17 @@ static XNDefaultBrowserState MapDefaultState(shell_integration::DefaultWebClient
   return _commandLog ?: @[];
 }
 
-- (NSString*)keyEquivalentForBrowserCommand:(XNBrowserCommand)command
-                                  modifiers:(NSEventModifierFlags*)modifiers {
-  NSMenuItem* item = FindMainMenuItem(NSApp.mainMenu, CommandFor(command));
-  if (!item) {
-    return nil;
+- (NSDictionary<NSNumber*, NSMenuItem*>*)browserMenuItems {
+  NSMutableDictionary* byTag = [NSMutableDictionary dictionary];
+  CollectAccelerators(NSApp.mainMenu, byTag);
+  NSMutableDictionary* result = [NSMutableDictionary dictionary];
+  for (NSInteger cmd = XNBrowserCommandNewTab; cmd <= XNBrowserCommandQuit; ++cmd) {
+    NSMenuItem* item = byTag[@(CommandFor(static_cast<XNBrowserCommand>(cmd)))];
+    if (item) {
+      result[@(cmd)] = item;
+    }
   }
-  *modifiers = item.keyEquivalentModifierMask;
-  return item.keyEquivalent;
+  return result;
 }
 
 - (NSInteger)activeZoomPercent {

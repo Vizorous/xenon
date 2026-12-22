@@ -342,7 +342,8 @@ const char kZoomLabelKey = 0;
 namespace {
 
 NSMenuItem* BrowserItem(XNAppMenuHandler* handler,
-                        id<XNBrowserModelProtocol> model, NSString* title,
+                        NSDictionary<NSNumber*, NSMenuItem*>* accelerators,
+                        NSString* title,
                         XNBrowserCommand command) {
   NSMenuItem* item = [[NSMenuItem alloc]
       initWithTitle:title
@@ -350,8 +351,9 @@ NSMenuItem* BrowserItem(XNAppMenuHandler* handler,
       keyEquivalent:@""];
   item.target = handler;
   item.tag = command;
-  NSEventModifierFlags modifiers = 0;
-  NSString* key = [model keyEquivalentForBrowserCommand:command modifiers:&modifiers];
+  NSMenuItem* source = accelerators[@(command)];
+  NSEventModifierFlags modifiers = source.keyEquivalentModifierMask;
+  NSString* key = source.keyEquivalent;
   XNShortcutCommand* shortcut = [XNShortcutRegistry commandForBrowserCommand:command];
   if (shortcut.editable && [XNShortcutStore.shared isCustomized:shortcut.identifier]) {
     XNKeyCombo* combo = [XNShortcutStore.shared comboForCommand:shortcut.identifier];
@@ -443,11 +445,12 @@ NSMenuItem* ZoomItem(XNAppMenuHandler* handler,
 NSMenu* XNCreateBrowserAppMenu(id<XNBrowserModelProtocol> model,
                                id xenonTarget) {
   NSMenu* menu = [[NSMenu alloc] initWithTitle:@"More"];
+  NSDictionary* accelerators = model.browserMenuItems;
   XNAppMenuHandler* handler = [[XNAppMenuHandler alloc] initWithModel:model];
   objc_setAssociatedObject(menu, &kHandlerKey, handler,
                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   auto add = ^(NSString* title, XNBrowserCommand command) {
-    [menu addItem:BrowserItem(handler, model, title, command)];
+    [menu addItem:BrowserItem(handler, accelerators, title, command)];
   };
   add(@"New Tab", XNBrowserCommandNewTab);
   add(@"New Window", XNBrowserCommandNewWindow);
@@ -464,7 +467,7 @@ NSMenu* XNCreateBrowserAppMenu(id<XNBrowserModelProtocol> model,
   add(@"Save Page As…", XNBrowserCommandSavePage);
   NSMenu* tools = [[NSMenu alloc] initWithTitle:@"More Tools"];
   auto addTool = ^(NSString* title, XNBrowserCommand command) {
-    [tools addItem:BrowserItem(handler, model, title, command)];
+    [tools addItem:BrowserItem(handler, accelerators, title, command)];
   };
   addTool(@"Extensions", XNBrowserCommandShowExtensions);
   addTool(@"Task Manager", XNBrowserCommandTaskManager);
@@ -483,8 +486,8 @@ NSMenu* XNCreateBrowserAppMenu(id<XNBrowserModelProtocol> model,
   [menu addItem:toggle];
   [menu addItem:NSMenuItem.separatorItem];
   NSMenu* help = [[NSMenu alloc] initWithTitle:@"Help"];
-  [help addItem:BrowserItem(handler, model, @"About", XNBrowserCommandAbout)];
-  [help addItem:BrowserItem(handler, model, @"Help Center", XNBrowserCommandHelp)];
+  [help addItem:BrowserItem(handler, accelerators, @"About", XNBrowserCommandAbout)];
+  [help addItem:BrowserItem(handler, accelerators, @"Help Center", XNBrowserCommandHelp)];
   [menu addItem:Submenu(@"Help", help)];
   [menu addItem:NSMenuItem.separatorItem];
   add(@"Quit", XNBrowserCommandQuit);

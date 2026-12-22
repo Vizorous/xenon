@@ -154,7 +154,10 @@ class LinkPeek : public content::WebContentsDelegate,
   LinkPeek(BrowserWindowInterface* browser,
            std::unique_ptr<content::WebContents> contents);
 
-  static void Register(std::unique_ptr<LinkPeek> peek);
+  static LinkPeek* Create(BrowserWindowInterface* browser,
+                          std::unique_ptr<content::WebContents> contents);
+  static LinkPeek* Reusable(BrowserWindowInterface* browser);
+  void DeleteAfterClose(bool animated);
   // |browser|'s live peek whichever tab is active (a hidden one too).
   static LinkPeek* Existing(const BrowserWindowInterface* browser);
   // The tab it was opened from is the active tab.
@@ -163,8 +166,6 @@ class LinkPeek : public content::WebContentsDelegate,
   void Hide();
   void Show(bool animated);
   void UpdateView();
-  void PlacePageView();
-  void SchedulePlacePageView();
   void DetachPageView();
   // Find bar: on the peek while it is open, back to the active tab after.
   void RouteFindBar(bool to_peek);
@@ -179,7 +180,6 @@ class LinkPeek : public content::WebContentsDelegate,
   // Frosted glass under the page until it has painted, then the page fades in.
   NSView* __strong glass_ = nil;
   void RevealPage();
-  NSView* __strong clip_ = nil;  // Rounded container of the page NSView.
   bool closing_ = false;
   bool find_routed_ = false;
   base::WeakPtrFactory<LinkPeek> weak_factory_{this};

@@ -196,10 +196,10 @@ Run `pkill -f standalone/out/Xenon.app` before running the standalone suite (nev
   `moveFolder:toParent:beforeFolder:` (refuses a folder into itself or its own
   folders), `moveTabs:toFolder:beforeTab:` (pins; favorites are skipped).
   Unpinning a tab clears its folder.
-  Storage is the existing `XNStoredFolder` / `XNStoredItem.folderID` in
-  `<profile>/Xenon State` (so collapsed state, nesting, membership and order
-  persist; folders are per profile and shared by its windows; Chromium model:
-  `-foldersChanged` writes the state and every window rebuilds).
+  Each profile shares its `XNFolder` objects across windows. Each window
+  keeps its own list of pinned rows. `-foldersChanged` saves the ordered
+  folders and notifies the windows. The existing `<profile>/Xenon State`
+  format preserves nesting, collapse state, order and `XNStoredItem.folderID`.
 - **Delete Folder** removes only the folder: its tabs and subfolders move up
   into its parent (nothing is closed). It asks first when the folder has
   contents.
@@ -577,8 +577,8 @@ tab is audible (Chromium: `RecentlyAudibleHelper`, the source of the
 AUDIO_PLAYING / AUDIO_MUTING tab alerts; muted state = "Unmute Tab") and a
 pause button while its media session plays; pausing from it
 (`MediaSession::Suspend(kUI)`) shows "play" until the media plays again or
-the tab navigates. `chromium/xn_tab_media.mm` watches each WebContents and
-posts `XNTabMediaDidChangeNotification`; the model re-reads that tab. Views:
+the tab navigates. Each WebContents has one media watcher. Row refreshes bind
+it weakly to the current model, so only that model receives media changes.
 `XNTabMediaControlsView` (xn_sidebar_view.h): its own click targets, fade /
 scale in and out, instant with Reduce Motion. Tests: standalone
 `TestMediaControls`, selftest phase `media`. Decisions: docs/xenon-decisions.md (I5).

@@ -436,6 +436,13 @@ void TestGapsCloseBelow(void) {
   Check(space.tabs.count == (NSUInteger)space.pinnedCount && pinnedKept == space.tabs.count,
         @"close below: from a pinned tab only the pinned tabs remain, favorites untouched");
   Check(model.store.favorites.count > 0, @"close below: favorites are not closed");
+  [model addNewTabWithURL:@"https://example.test/closing"];
+  [model selectTabAtIndex:0];
+  NSArray* unloaded = [space.tabs valueForKey:@"unloaded"];
+  [c closeTabsToTheRightOfActive];
+  Check((NSInteger)space.tabs.count == firstUnpinned &&
+            [[space.tabs valueForKey:@"unloaded"] isEqual:[unloaded subarrayWithRange:NSMakeRange(0, firstUnpinned)]],
+        @"main-menu Close Tabs to the Right leaves pinned pages loaded, like Close Tabs Below");
   XNSidebarView.reduceMotionOverride = 0;
   Dispose(c);
 }

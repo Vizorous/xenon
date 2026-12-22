@@ -86,8 +86,9 @@ extern "C" void XNRunUITests(void);
     }
   }
   if ([self hasArg:@"--uitest"]) {
-    // Headless self-test: never activate, never show a window on screen.
-    dispatch_async(dispatch_get_main_queue(), ^{
+    // Tests spin nested run loops. Keep the main queue free to deliver
+    // animation completions and other asynchronous UI work.
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
       XNRunUITests();
     });
     return;

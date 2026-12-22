@@ -47,15 +47,10 @@ class DayHandler(xn_slow_server.Handler):
             self.send_header('Content-Length', str(TOTAL))
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
-            sent = 0
-            try:
-                while sent < TOTAL:
-                    self.wfile.write(b'x' * CHUNK)
-                    self.wfile.flush()
-                    sent += CHUNK
-                    time.sleep(0.2)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+            for offset in range(0, TOTAL, CHUNK):
+                self.wfile.write(b'x' * min(CHUNK, TOTAL - offset))
+                self.wfile.flush()
+                time.sleep(0.2)
         else:
             super().do_GET()
 

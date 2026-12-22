@@ -118,29 +118,63 @@ bool IsOneTimePermission(permissions::PermissionPrompt::Delegate* delegate) {
   return !delegate->Requests().empty();
 }
 
-class XenonPermissionPrompt : public permissions::PermissionPrompt {
+// Both prompts follow the requesting tab. A window can disappear during a
+// transfer, so remember its Space's model weakly and rebind on a move.
+class XenonPromptBase : public permissions::PermissionPrompt {
  public:
-  XenonPermissionPrompt(content::WebContents* web_contents,
-                        permissions::PermissionPrompt::Delegate* delegate)
-      : web_contents_(web_contents), delegate_(delegate) {
-    Show();
-  }
-  XenonPermissionPrompt(const XenonPermissionPrompt&) = delete;
-  XenonPermissionPrompt& operator=(const XenonPermissionPrompt&) = delete;
+  XenonPromptBase(content::WebContents* contents, Delegate* delegate)
+      : web_contents_(contents), delegate_(delegate) {}
+  XenonPromptBase(const XenonPromptBase&) = delete;
+  XenonPromptBase& operator=(const XenonPromptBase&) = delete;
+  ~XenonPromptBase() override { Hide(); }
 
-  ~XenonPermissionPrompt() override { Hide(); }
-
-  // permissions::PermissionPrompt:
-  bool UpdateAnchor() override {
+  bool UpdateAnchor() final {
     XenonWindow* window = WindowFor(web_contents_);
-    if (window != shown_in_) {
-      // The tab moved to another window: show it there.
-      Hide();
-      Show();
-    } else if (window) {
+    XNChromiumBrowserModel* model = window ? window->model() : nil;
+    if (model && model == owner_) {
       [window->controller() repositionPermissionPrompt];
+      return true;
     }
+    Hide();
+    if (!model) return true;
+    owner_ = model;
+    prompt_ = [[XNPermissionPrompt alloc] init];
+    const std::u16string origin = url_formatter::FormatUrlForSecurityDisplay(
+        delegate_->GetRequestingOrigin(), url_formatter::SchemeDisplay::OMIT_CRYPTOGRAPHIC);
+    prompt_.origin = base::SysUTF16ToNSString(origin);
+    Configure(window, prompt_, origin);
+    [model showPermissionPrompt:prompt_];
     return true;
+  }
+
+ protected:
+  raw_ptr<content::WebContents> web_contents_;
+  raw_ptr<Delegate> delegate_;
+  XNPermissionPrompt* __strong prompt_ = nil;
+  id __strong key_observer_ = nil;
+
+ private:
+  virtual void Configure(XenonWindow*, XNPermissionPrompt*, const std::u16string&) = 0;
+
+  void Hide() {
+    if (key_observer_) {
+      [NSNotificationCenter.defaultCenter removeObserver:key_observer_];
+      key_observer_ = nil;
+    }
+    // The model keeps a newer prompt that has replaced ours.
+    if (prompt_) [owner_ hidePermissionPrompt:prompt_];
+    owner_ = nil;
+    prompt_ = nil;
+  }
+
+  XNChromiumBrowserModel* __weak owner_ = nil;
+};
+
+class XenonPermissionPrompt final : public XenonPromptBase {
+ public:
+  XenonPermissionPrompt(content::WebContents* contents, Delegate* delegate)
+      : XenonPromptBase(contents, delegate) {
+    UpdateAnchor();
   }
 
   TabSwitchingBehavior GetTabSwitchingBehavior() override {
@@ -160,7 +194,8 @@ class XenonPermissionPrompt : public permissions::PermissionPrompt {
   bool IsAskPrompt() const override { return true; }
 
   std::optional<gfx::Rect> GetViewBoundsInScreen() const override {
-    XNBrowserWindowController* controller = shown_in_ ? shown_in_->controller() : nil;
+    XenonWindow* window = WindowFor(web_contents_);
+    XNBrowserWindowController* controller = window ? window->controller() : nil;
     XNPermissionPromptView* view =
         controller.permissionPrompt == prompt_ ? controller.permissionPromptView : nil;
     if (!view || !view.window) {
@@ -181,25 +216,12 @@ class XenonPermissionPrompt : public permissions::PermissionPrompt {
   }
 
  private:
-  // Into the Space's store: the window's shell shows it whenever it shows
-  // that Space, also when the request came while the shell was bound to
-  // another one (xn_space_store.h).
-  void Show() {
-    XenonWindow* window = WindowFor(web_contents_);
-    if (!window || !window->model()) {
-      return;
-    }
-    shown_in_ = window;
+  void Configure(XenonWindow*, XNPermissionPrompt* prompt, const std::u16string& origin) override {
     base::WeakPtr<permissions::PermissionPrompt::Delegate> weak =
         delegate_->GetWeakPtr();
     const bool quiet = delegate_->ShouldCurrentRequestUseQuietUI();
     const bool one_time = !quiet && IsOneTimePermission(delegate_);
 
-    XNPermissionPrompt* prompt = [[XNPermissionPrompt alloc] init];
-    const std::u16string origin = url_formatter::FormatUrlForSecurityDisplay(
-        delegate_->GetRequestingOrigin(),
-        url_formatter::SchemeDisplay::OMIT_CRYPTOGRAPHIC);
-    prompt.origin = base::SysUTF16ToNSString(origin);
     prompt.title = base::SysUTF16ToNSString(
         l10n_util::GetStringFUTF16(IDS_PERMISSIONS_BUBBLE_PROMPT, origin));
     NSMutableArray<XNPermissionLine*>* lines = [NSMutableArray array];
@@ -267,24 +289,7 @@ class XenonPermissionPrompt : public permissions::PermissionPrompt {
         weak->Dismiss(std::monostate());
       }
     };
-    prompt_ = prompt;
-    [window->model() showPermissionPrompt:prompt];
   }
-
-  // Another prompt may have replaced ours (tab switch); the model keeps that.
-  void Hide() {
-    if (shown_in_) {
-      [shown_in_->model() hidePermissionPrompt:prompt_];
-    }
-    shown_in_ = nullptr;
-    prompt_ = nil;
-  }
-
-  raw_ptr<content::WebContents> web_contents_;
-  raw_ptr<permissions::PermissionPrompt::Delegate> delegate_;
-  // The window whose Space's store holds the prompt.
-  raw_ptr<XenonWindow> shown_in_ = nullptr;
-  XNPermissionPrompt* __strong prompt_ = nil;
 };
 
 // The page embedded permission element's prompt (<usermedia>, <geolocation>):
@@ -293,14 +298,13 @@ class XenonPermissionPrompt : public permissions::PermissionPrompt {
 // the flow (EmbeddedPermissionPromptFlowModel::Variant); the request manager
 // recreates it through the factory when the flow advances (e.g. Allow, then
 // the macOS prompt). Same delegate calls, metrics and texts as Chromium.
-class XenonEmbeddedPermissionPrompt : public permissions::PermissionPrompt {
+class XenonEmbeddedPermissionPrompt final : public XenonPromptBase {
  public:
   using Variant = permissions::EmbeddedPermissionPromptFlowModel::Variant;
 
   XenonEmbeddedPermissionPrompt(content::WebContents* web_contents,
                                 permissions::PermissionPrompt::Delegate* delegate)
-      : web_contents_(web_contents),
-        delegate_(delegate),
+      : XenonPromptBase(web_contents, delegate),
         model_(delegate->GetEmbeddedPromptFlowModel()) {
     CHECK(model_);
     ComputeElementRect();
@@ -316,29 +320,7 @@ class XenonEmbeddedPermissionPrompt : public permissions::PermissionPrompt {
         break;
     }
     model_->RecordElementAnchoredBubbleVariantUMA(variant());
-    Show();
-  }
-  XenonEmbeddedPermissionPrompt(const XenonEmbeddedPermissionPrompt&) = delete;
-  XenonEmbeddedPermissionPrompt& operator=(const XenonEmbeddedPermissionPrompt&) =
-      delete;
-
-  ~XenonEmbeddedPermissionPrompt() override {
-    if (key_observer_) {
-      [NSNotificationCenter.defaultCenter removeObserver:key_observer_];
-    }
-    Hide();
-  }
-
-  // permissions::PermissionPrompt:
-  bool UpdateAnchor() override {
-    XenonWindow* window = WindowFor(web_contents_);
-    if (window != shown_in_) {
-      Hide();
-      Show();
-    } else if (window) {
-      [window->controller() repositionPermissionPrompt];
-    }
-    return true;
+    UpdateAnchor();
   }
 
   TabSwitchingBehavior GetTabSwitchingBehavior() override {
@@ -415,22 +397,13 @@ class XenonEmbeddedPermissionPrompt : public permissions::PermissionPrompt {
     };
   }
 
-  void Show() {
-    XenonWindow* window = WindowFor(web_contents_);
-    if (!window || !window->model()) {
-      return;
-    }
-    shown_in_ = window;
+  void Configure(XenonWindow* window, XNPermissionPrompt* prompt,
+                 const std::u16string& origin) override {
     const auto& requests = delegate_->Requests();
-    const std::u16string origin = url_formatter::FormatUrlForSecurityDisplay(
-        delegate_->GetRequestingOrigin(),
-        url_formatter::SchemeDisplay::OMIT_CRYPTOGRAPHIC);
     const std::u16string name = PermissionName();
     NSString* symbol = SymbolFor(requests[0]->request_type());
 
-    XNPermissionPrompt* prompt = [[XNPermissionPrompt alloc] init];
     prompt.elementAnchored = YES;
-    prompt.origin = base::SysUTF16ToNSString(origin);
     prompt.lines = @[];
     prompt.chipText = @"";
     prompt.chipSymbol = symbol;
@@ -537,16 +510,6 @@ class XenonEmbeddedPermissionPrompt : public permissions::PermissionPrompt {
         return gfx::ScreenRectToNSRect(r);
       };
     }
-    prompt_ = prompt;
-    [window->model() showPermissionPrompt:prompt];
-  }
-
-  void Hide() {
-    if (shown_in_) {
-      [shown_in_->model() hidePermissionPrompt:prompt_];
-    }
-    shown_in_ = nullptr;
-    prompt_ = nil;
   }
 
   // EmbeddedPermissionPromptViewDelegate, as EmbeddedPermissionPrompt. Each
@@ -617,10 +580,8 @@ class XenonEmbeddedPermissionPrompt : public permissions::PermissionPrompt {
   // the browser window becomes key again (back from System Settings), check
   // afresh and move on once nothing is denied any more.
   void ObserveWindowActivation(XenonWindow* window) {
-    if (key_observer_) {
-      return;
-    }
     NSWindow* ns_window = [window->controller() window];
+    if (!ns_window) return;
     base::WeakPtr<XenonEmbeddedPermissionPrompt> weak = weak_factory_.GetWeakPtr();
     key_observer_ = [NSNotificationCenter.defaultCenter
         addObserverForName:NSWindowDidBecomeKeyNotification
@@ -689,13 +650,8 @@ class XenonEmbeddedPermissionPrompt : public permissions::PermissionPrompt {
     delegate_->AdvanceOrFinalizeEmbeddedPromptFlow();
   }
 
-  raw_ptr<content::WebContents> web_contents_;
-  raw_ptr<permissions::PermissionPrompt::Delegate> delegate_;
   raw_ptr<permissions::EmbeddedPermissionPromptFlowModel> model_;
   gfx::Rect element_rect_;
-  raw_ptr<XenonWindow> shown_in_ = nullptr;
-  XNPermissionPrompt* __strong prompt_ = nil;
-  id __strong key_observer_ = nil;
   bool system_settings_resolved_ = false;
   base::WeakPtrFactory<XenonEmbeddedPermissionPrompt> weak_factory_{this};
 };

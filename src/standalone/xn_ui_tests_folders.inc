@@ -88,6 +88,8 @@ void TestFoldersModel(void) {
             !a.parentID && !a.collapsed && [blank.name isEqualToString:@"New Folder"],
         @"folders: create (blank name becomes New Folder)");
   [model deleteFolder:blank];
+  [model moveTabs:@[ liquid ] toFolder:blank beforeTab:nil];
+  Check(!liquid.pinned, @"folders: a stale destination cannot pin a tab at the root");
   Check(work.folders.count == 1, @"folders: an empty folder deletes");
   [model renameFolder:a to:@"Reading"];
   [model renameFolder:a to:@"   "];
@@ -105,7 +107,15 @@ void TestFoldersModel(void) {
   Check(liquid.pinned && [liquid.folderID isEqualToString:a.identifier] &&
             [FolderTabNames(work, a) isEqualToString:@"Liquid"],
         @"folders: moving an unpinned tab into a folder pins it");
-  [model moveTabs:@[ chromium, hn ] toFolder:b beforeTab:nil];
+  __block NSUInteger changes = 0;
+  NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+  id observer = [center addObserverForName:XNSpaceStoreDidChangeNotification object:model
+                                    queue:nil usingBlock:^(NSNotification*) { ++changes; }];
+  XNTab* active = model.store.activeTab;
+  [model moveTabs:@[ chromium, hn, chromium, [XNTab new] ] toFolder:b beforeTab:nil];
+  [center removeObserver:observer];
+  Check(changes == 1 && model.store.activeTab == active,
+        @"folders: group move notifies once, skips stale and duplicate tabs and keeps selection");
   Check([FolderTabNames(work, b) isEqualToString:@"Source,Hacker"] || [FolderTabNames(work, b) isEqualToString:@"Chromium,Hacker"],
         @"folders: several tabs keep their order");
   NSString* bOrder = FolderTabNames(work, b);
@@ -115,14 +125,14 @@ void TestFoldersModel(void) {
   Check(work.pinnedCount == 6 && [work pinnedTabsInFolder:nil].count == 2,
         @"folders: loose pinned tabs are the ones outside folders");
 
-  NSArray* rows = [work pinnedRowItems];
+  NSMutableArray* depths = [NSMutableArray array];
+  NSArray* rows = [work pinnedItemsWithDepths:depths foldersOnly:NO];
   NSArray* expected = @[ a, b, c3, yt, chromium, hn, liquid, github, figma ];
   // c3 (Deep) is a child folder of Sub: rows are A, Sub, Deep, Sub's tabs, A's tabs, loose.
   BOOL rowsOk = rows.count == expected.count;
   for (NSUInteger i = 0; rowsOk && i < rows.count; ++i) rowsOk = rows[i] == expected[i];
   Check(rowsOk, @"folders: pinned rows = folders (open ones with contents) then loose pinned tabs");
-  Check([work depthOfRowItem:yt] == 2 && [work depthOfRowItem:liquid] == 1 && [work depthOfRowItem:github] == 0 &&
-            [work depthOfRowItem:c3] == 2,
+  Check([depths isEqualToArray:@[ @0, @1, @2, @2, @2, @2, @1, @0, @0 ]],
         @"folders: row depths");
 
   [model setFolder:b collapsed:YES];
@@ -162,6 +172,15 @@ void TestFoldersModel(void) {
   [model deleteFolder:a];
   Check(![yt.folderID length] && yt.pinned && [work pinnedTabsInFolder:nil].count >= 3,
         @"folders: deleting a top-level folder leaves its tabs as loose pinned tabs");
+
+  XNFolder* root = [model createFolderNamed:@"Root" parent:nil];
+  XNFolder* deep = root;
+  for (int i = 0; i < 66; ++i) deep = [model createFolderNamed:@"Nested" parent:deep];
+  Check([work depthOfFolder:deep] == 66 && ![model moveFolder:root toParent:deep beforeFolder:nil] &&
+            [work.pinnedRowItems containsObject:deep],
+        @"folders: a deeply nested destination cannot turn its ancestor into a cycle");
+  root.parentID = @"missing";
+  Check([work.pinnedRowItems containsObject:root], @"folders: missing parents become roots");
 }
 
 void TestFoldersView(void) {
@@ -466,6 +485,21 @@ void TestFoldersMenus(void) {
   [sb clickTab:liquid modifiers:0];
   tm = [sb contextMenuForTab:liquid];
   Check(MenuItemTitled(tm, @"New Folder with Tab") != nil, @"tab menu: one tab says Tab");
+
+  // An open native menu may outlast a tab reorder or removal.
+  XNTab* target = [model addNewTabWithURL:nil];
+  NSMenu* pending = [sb contextMenuForTab:target];
+  XNTab* neighbor = [model addNewTabWithURL:nil];
+  [model moveTabAtIndex:work.tabs.count - 1 toIndex:work.tabs.count - 2];
+  NSMenuItem* close = MenuItemTitled(pending, @"Close Tab");
+  [NSApp sendAction:close.action to:close.target from:close];
+  Check(![work.tabs containsObject:target] && [work.tabs containsObject:neighbor],
+        @"tab menu: after a reorder Close Tab follows the original tab");
+  NSArray* remaining = [work.tabs copy];
+  NSMenuItem* others = MenuItemTitled(pending, @"Close Other Tabs");
+  [NSApp sendAction:others.action to:others.target from:others];
+  Check(others && [work.tabs isEqualToArray:remaining],
+        @"tab menu: after a close the old menu cannot close the remaining tabs");
 
   // Private windows have no space menu.
   {

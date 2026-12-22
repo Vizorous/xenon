@@ -133,6 +133,7 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 // with XNTab.folderID. The model keeps one object per folder id, so views can
 // diff by identity.
 @interface XNFolder : NSObject
+@property(nonatomic) BOOL inFavorites;  // Stored with the profile, outside the pinned tree.
 @property(nonatomic, copy) NSString* identifier;  // uuid.
 @property(nonatomic, copy) NSString* name;
 @property(nonatomic, copy, nullable) NSString* parentID;  // Nil = top level.
@@ -252,8 +253,6 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 - (NSArray<XNTab*>*)pinnedTabsInFolder:(nullable XNFolder*)folder;
 // 0 for a top-level folder.
 - (NSInteger)depthOfFolder:(XNFolder*)folder;
-// Depth of a pinned tab's row: 0 loose, else folder depth + 1.
-- (NSInteger)depthOfTab:(XNTab*)tab;
 // YES when |folder| is |ancestor| or inside it.
 - (BOOL)folder:(XNFolder*)folder isWithin:(XNFolder*)ancestor;
 // Tabs inside |folder|, nested folders included.
@@ -263,8 +262,9 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 // then its contents when it is open (child folders, then tabs); loose pinned
 // tabs last. Elements are XNFolder or XNTab.
 - (NSArray*)pinnedRowItems;
-// Same, the visible folder / tab rows' depth for |item|.
-- (NSInteger)depthOfRowItem:(id)item;
+// Append depths in row order. Folder menus include descendants of closed folders.
+- (NSArray*)pinnedItemsWithDepths:(nullable NSMutableArray<NSNumber*>*)depths
+                      foldersOnly:(BOOL)foldersOnly;
 @end
 
 // Starter palette (the Customize sheet's swatches). Index 0 (and any
@@ -477,10 +477,9 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // The toolbar's "more" menu (XNCreateBrowserAppMenu).
 - (BOOL)isBrowserCommandEnabled:(XNBrowserCommand)command;
 - (void)executeBrowserCommand:(XNBrowserCommand)command;
-// The key equivalent of |command| (Chromium: its Mac menu's accelerator), or
-// nil.
-- (nullable NSString*)keyEquivalentForBrowserCommand:(XNBrowserCommand)command
-                                           modifiers:(NSEventModifierFlags*)modifiers;
+// Current host menu accelerators keyed by XNBrowserCommand. Read once
+// when building the toolbar menu so host shortcut changes are reflected.
+- (NSDictionary<NSNumber*, NSMenuItem*>*)browserMenuItems;
 // Zoom of the active page in percent.
 @property(nonatomic, readonly) NSInteger activeZoomPercent;
 
@@ -532,7 +531,8 @@ NSColor* XNFaviconColorForURL(NSString* url);
 // Folder persistence: |_space.folders| changed (the provider saves it and
 // announces the change), and a pinned tab's folder membership.
 - (void)foldersChanged;
-- (void)setFolderID:(nullable NSString*)folderID forTab:(XNTab*)tab;
+// Insert the whole group at an index in the remaining pins, then notify once.
+- (void)pinTabs:(NSArray<XNTab*>*)tabs folderID:(nullable NSString*)folderID atIndex:(NSInteger)index;
 - (NSMutableArray*)favoriteRecords;
 - (nullable id)convertTabToFavorite:(XNTab*)tab;
 - (void)favoritesChanged;

@@ -1034,23 +1034,14 @@ OKLCH OKLCHFromColor(NSColor* color) {
   _animFrom = from;
   _animStart = CACurrentMediaTime();
   [_animTimer invalidate];
-  __weak XNColorDiscView* weak = self;
-  _animTimer = [NSTimer timerWithTimeInterval:1.0 / 60
-                                      repeats:YES
-                                        block:^(NSTimer* t) {
-    XNColorDiscView* me = weak;
-    if (!me || CACurrentMediaTime() - me->_animStart >= kSchemeGlide) {
+  _animTimer = XNCommonTimer(self, 1.0 / 60, YES, ^(XNColorDiscView* me, NSTimer* t) {
+    if (CACurrentMediaTime() - me->_animStart >= kSchemeGlide) {
       [t invalidate];
-      if (me) {
-        me->_animFrom.clear();
-        me->_animTimer = nil;
-        me.needsDisplay = YES;
-      }
-      return;
+      me->_animFrom.clear();
+      me->_animTimer = nil;
     }
     me.needsDisplay = YES;
-  }];
-  [[NSRunLoop mainRunLoop] addTimer:_animTimer forMode:NSRunLoopCommonModes];
+  });
 }
 
 - (NSPoint)drawUnitPointAtIndex:(NSInteger)i {
@@ -1986,18 +1977,9 @@ constexpr NSInteger kSchemeCount = 5;
   }
   self.needsDisplay = YES;
   if (moving && !_scaleTimer) {
-    __weak XNSwatchGridView* weak = self;
-    _scaleTimer = [NSTimer timerWithTimeInterval:1.0 / 60
-                                         repeats:YES
-                                           block:^(NSTimer* t) {
-      XNSwatchGridView* me = weak;
-      if (!me) {
-        [t invalidate];
-        return;
-      }
+    _scaleTimer = XNCommonTimer(self, 1.0 / 60, YES, ^(XNSwatchGridView* me, NSTimer*) {
       [me animateScales];
-    }];
-    [[NSRunLoop mainRunLoop] addTimer:_scaleTimer forMode:NSRunLoopCommonModes];
+    });
   } else if (!moving && _scaleTimer) {
     [_scaleTimer invalidate];
     _scaleTimer = nil;
@@ -2465,7 +2447,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
     __weak XNCustomizeSpacePanel* weak = self;
     _presetGrid.onPick = ^(NSInteger i) {
       XNCustomizeSpacePanel* me = weak;
-      [me->_disc applyPreset:presets[i]];
+      if (me) [me->_disc applyPreset:presets[i]];
     };
   }
 
@@ -2504,44 +2486,26 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   _patternButtons = patternButtons;
   y += ((ids.count + 3) / 4) * (kCellH + 8) + 4;
 
-  NSTextField* intensityLabel = XNLabel(
-      @"Intensity", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
-      XNSecondaryTextColor());
-  intensityLabel.frame = NSMakeRect(kPanelPad, y + 2, 64, 16);
-  [self addSubview:intensityLabel];
-  _intensitySlider = XNCreateSlider(space.patternOpacity);
-  _intensitySlider.frame = NSMakeRect(kPanelPad + 70, y, contentWidth - 70, 20);
-  _intensitySlider.target = self;
-  _intensitySlider.action = @selector(intensityChanged:);
-  _intensitySlider.accessibilityLabel = @"Pattern intensity";
-  [self addSubview:_intensitySlider];
-  y += 20 + 10;
-
-  NSTextField* glassLabel = XNLabel(
-      @"Glass", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
-      XNSecondaryTextColor());
-  glassLabel.frame = NSMakeRect(kPanelPad, y + 2, 64, 16);
-  [self addSubview:glassLabel];
-  _glassSlider = XNCreateSlider(space.glassLevel);
-  _glassSlider.frame = NSMakeRect(kPanelPad + 70, y, contentWidth - 70, 20);
-  _glassSlider.target = self;
-  _glassSlider.action = @selector(lookChanged:);
-  _glassSlider.accessibilityLabel = @"Glass level";
-  [self addSubview:_glassSlider];
-  y += 20 + 10;
-
-  NSTextField* blurLabel = XNLabel(
-      @"Blur", [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
-      XNSecondaryTextColor());
-  blurLabel.frame = NSMakeRect(kPanelPad, y + 2, 64, 16);
-  [self addSubview:blurLabel];
-  _blurSlider = XNCreateSlider(space.panelBlur);
-  _blurSlider.frame = NSMakeRect(kPanelPad + 70, y, contentWidth - 70, 20);
-  _blurSlider.target = self;
-  _blurSlider.action = @selector(lookChanged:);
-  _blurSlider.accessibilityLabel = @"Panel blur";
-  [self addSubview:_blurSlider];
-  y += 20;
+  auto addSlider = [&](NSString* title, NSString* label, CGFloat value, SEL action) {
+    NSTextField* text = XNLabel(title, [XNTheme fontOfSize:12 weight:NSFontWeightSemibold],
+                                XNSecondaryTextColor());
+    text.frame = NSMakeRect(kPanelPad, y + 2, 64, 16);
+    [self addSubview:text];
+    NSSlider* slider = XNCreateSlider(value);
+    slider.frame = NSMakeRect(kPanelPad + 70, y, contentWidth - 70, 20);
+    slider.target = self;
+    slider.action = action;
+    slider.accessibilityLabel = label;
+    [self addSubview:slider];
+    y += 20;
+    return slider;
+  };
+  _intensitySlider = addSlider(@"Intensity", @"Pattern intensity", space.patternOpacity,
+                               @selector(intensityChanged:));
+  y += 10;
+  _glassSlider = addSlider(@"Glass", @"Glass level", space.glassLevel, @selector(lookChanged:));
+  y += 10;
+  _blurSlider = addSlider(@"Blur", @"Panel blur", space.panelBlur, @selector(lookChanged:));
   // No button row: every edit applies as it is made; the popover closes by
   // an outside click, Esc, Return in the name field or the Customize button.
   y += kPanelPad;

@@ -10,46 +10,22 @@ XENON="$(dirname "$HERE")"
 SRC_ROOT="$(cd "$XENON/../../../../.." && pwd)"   # build/src
 # Run from the repo's src/ (not through the link in the tree): use build/src.
 [ -d "$SRC_ROOT/chrome" ] || SRC_ROOT="$(cd "$XENON/../build/src" && pwd)"
-OUT="${OUT_DIR:-$HERE/out}"
-APP="$OUT/Xenon.app"
-
+NAME=Xenon
+SOURCES=("$XENON"/xn_*.mm "$HERE/xn_mock_engine.mm")
+HEADERS=("$XENON"/*.{h,inc} "$HERE"/*.h)
+if [[ "${1:-}" == --gallery ]]; then
+  shift
+  NAME=XenonGallery
+  SOURCES+=("$HERE/gallery/xn_gallery.mm")
+  OUT="${OUT_DIR:-$HERE/gallery/out}"
+else
+  SOURCES+=("$HERE/xn_ui_tests.mm" "$HERE/main.mm")
+  HEADERS+=("$HERE"/*.inc)
+  OUT="${OUT_DIR:-$HERE/out}"
+fi
+APP="$OUT/$NAME.app"
+BIN="$APP/Contents/MacOS/$NAME"
 mkdir -p "$OUT/obj" "$APP/Contents/MacOS"
-
-SOURCES=(
-  "$XENON"/xn_theme.mm
-  "$XENON"/xn_space_pattern.mm
-  "$XENON"/xn_space_icon.mm
-  "$XENON"/xn_icon_picker.mm
-  "$XENON"/xn_space_generator.mm
-  "$XENON"/xn_views.mm
-  "$XENON"/xn_controls.mm
-  "$XENON"/xn_pathfinder.mm
-  "$XENON"/xn_pathfinder_popup.mm
-  "$XENON"/xn_space_store.mm
-  "$XENON"/xn_shell_state.mm
-  "$XENON"/xn_browser_model.mm
-  "$XENON"/xn_shortcuts.mm
-  "$XENON"/xn_commands.mm
-  "$XENON"/xn_sidebar_view.mm
-  "$XENON"/xn_toolbar_bubble_view.mm
-  "$XENON"/xn_mock_page_view.mm
-  "$XENON"/xn_dialogs.mm
-  "$XENON"/xn_settings_pane.mm
-  "$XENON"/xn_settings_panes.mm
-  "$XENON"/xn_settings_pathfinder_view.mm
-  "$XENON"/xn_settings_profiles.mm
-  "$XENON"/xn_settings_shortcuts.mm
-  "$XENON"/xn_settings_window.mm
-  "$XENON"/xn_find_bar_view.mm
-  "$XENON"/xn_permission_prompt_view.mm
-  "$XENON"/xn_link_peek_view.mm
-  "$XENON"/xn_command_bar.mm
-  "$XENON"/xn_tab_switcher.mm
-  "$XENON"/xn_browser_window_controller.mm
-  "$HERE"/xn_mock_engine.mm
-  "$HERE"/xn_ui_tests.mm
-  "$HERE"/main.mm
-)
 
 CFLAGS=(
   -x objective-c++ -std=c++20 -fobjc-arc -fmodules -fcxx-modules
@@ -59,27 +35,52 @@ CFLAGS=(
   -g -O1
 )
 
+# Compare shared headers once, outside the object loop. Keep separate
+# app manifests so a removed source or header also triggers a rebuild.
+inputs="$OUT/obj/$NAME.inputs"
+if ! printf '%s\n' "${SOURCES[@]}" "${HEADERS[@]}" | cmp -s - "$inputs"; then
+  printf '%s\n' "${SOURCES[@]}" "${HEADERS[@]}" > "$inputs"
+fi
+latest="$0"
+for path in "$inputs" "${HEADERS[@]}"; do
+  if [[ "$path" -nt "$latest" ]]; then latest="$path"; fi
+done
+
 OBJS=()
+link=0
 for src in "${SOURCES[@]}"; do
-  obj="$OUT/obj/$(basename "${src%.*}").o"
-  if [[ ! -f "$obj" || "$src" -nt "$obj" || -n "$(find "$XENON" \( -name '*.h' -o -name '*.inc' \) -newer "$obj" -print -quit)" ]]; then
-    echo "  CXX $(basename "$src")"
+  file=${src##*/}
+  obj="$OUT/obj/${file%.*}.o"
+  if [[ ! -f "$obj" || "$src" -nt "$obj" || "$latest" -nt "$obj" ]]; then
+    echo "  CXX $file"
     xcrun clang++ "${CFLAGS[@]}" -c "$src" -o "$obj"
   fi
   OBJS+=("$obj")
+  if [[ "$obj" -nt "$BIN" ]]; then link=1; fi
 done
 
-echo "  LINK Xenon"
-xcrun clang++ -fobjc-arc -mmacosx-version-min=14.0 "${OBJS[@]}" \
-  -framework AppKit -framework CoreText -framework Carbon -framework QuartzCore -framework Symbols \
-  -framework UniformTypeIdentifiers \
-  -o "$APP/Contents/MacOS/Xenon"
-cp "$HERE/Info.plist" "$APP/Contents/Info.plist"
-codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+plist="$APP/Contents/Info.plist"
+if [[ "$link" == 1 || ! -f "$BIN" || ! -f "$plist" || "$HERE/Info.plist" -nt "$plist" ]]; then
+  echo "  LINK $NAME"
+  xcrun clang++ -fobjc-arc -mmacosx-version-min=14.0 "${OBJS[@]}" \
+    -framework AppKit -framework CoreText -framework Carbon -framework QuartzCore -framework Symbols \
+    -framework UniformTypeIdentifiers -o "$BIN"
+  if [[ "$NAME" == XenonGallery ]]; then
+    sed -e 's|<string>Xenon</string>|<string>XenonGallery</string>|g' \
+        -e 's|net.lithium.xenon-ui|net.lithium.xenon-gallery|' "$HERE/Info.plist" > "$plist"
+  else
+    cp "$HERE/Info.plist" "$plist"
+  fi
+  codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+fi
 echo "Built $APP"
 
 if [[ "${1:-}" == "run" ]]; then
   shift
-  pkill -f "$HERE/out/Xenon.app/Contents/MacOS/Xenon" 2>/dev/null || true
-  open -n "$APP" --args "$@"
+  pkill -f "$BIN" 2>/dev/null || true
+  if [[ "$NAME" == XenonGallery && "${XN_GALLERY_TESTING_DISPLAY:-}" == 1 ]]; then
+    open -g -n --env XN_GALLERY_TESTING_DISPLAY=1 "$APP" --args "$@"
+  else
+    open -n "$APP" --args "$@"
+  fi
 fi

@@ -122,7 +122,8 @@ NSHashTable<XNShellState*>* LiveStates() {
   if (visible == _sidebarVisible && peeking == _peeking) {
     return;
   }
-  if (visible != _sidebarVisible) {
+  // Settings saves once before broadcasting the change to every window.
+  if (visible != _sidebarVisible && visible != SavedValues().sidebar_visible) {
     SavedValues().sidebar_visible = visible;
     Save();
   }
@@ -146,8 +147,10 @@ NSHashTable<XNShellState*>* LiveStates() {
     return;
   }
   _peekEnabled = enabled;
-  SavedValues().peek_enabled = enabled;
-  Save();
+  if (SavedValues().peek_enabled != enabled) {
+    SavedValues().peek_enabled = enabled;
+    Save();
+  }
   [NSNotificationCenter.defaultCenter postNotificationName:XNShellStateDidChangeNotification
                                                     object:self];
 }

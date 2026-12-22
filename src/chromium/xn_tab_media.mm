@@ -22,10 +22,6 @@
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "services/media_session/public/mojom/media_session.mojom.h"
 
-NSNotificationName const XNTabMediaDidChangeNotification =
-    @"XNTabMediaDidChangeNotification";
-NSString* const XNTabMediaContentsKey = @"contents";
-
 namespace xenon {
 namespace {
 
@@ -42,14 +38,19 @@ class TabMediaWatcher
  public:
   ~TabMediaWatcher() override = default;
 
-  TabMediaState State() {
-    SubscribeAudible();
+  TabMediaState State(id<XNTabMediaObserver> owner) {
+    if (owner_ != owner) owner_ = owner;
     content::WebContents* contents = web_contents();
     TabMediaState state;
     if (!contents) {
       return state;
     }
     RecentlyAudibleHelper* helper = RecentlyAudibleHelper::FromWebContents(contents);
+    // RecentlyAudibleHelper may arrive after the contents.
+    if (helper && !audible_subscription_) {
+      audible_subscription_ = helper->RegisterRecentlyAudibleChangedCallback(
+          base::BindRepeating(&TabMediaWatcher::OnRecentlyAudibleChanged, base::Unretained(this)));
+    }
     state.audible = helper ? helper->WasRecentlyAudible() : contents->IsCurrentlyAudible();
     state.muted = contents->IsAudioMuted();
     if (paused_by_user_) {
@@ -134,7 +135,6 @@ class TabMediaWatcher
       ObserveSession(session);
       ApplyInfo(session->GetMediaSessionInfoSync());
     }
-    SubscribeAudible();
   }
 
   void ObserveSession(content::MediaSession* session) {
@@ -144,36 +144,12 @@ class TabMediaWatcher
     session->AddObserver(receiver_.BindNewPipeAndPassRemote());
   }
 
-  // RecentlyAudibleHelper is a tab feature: it may come after the contents.
-  void SubscribeAudible() {
-    if (audible_subscription_) {
-      return;
-    }
-    RecentlyAudibleHelper* helper =
-        web_contents() ? RecentlyAudibleHelper::FromWebContents(web_contents())
-                       : nullptr;
-    if (!helper) {
-      return;
-    }
-    audible_subscription_ = helper->RegisterRecentlyAudibleChangedCallback(
-        base::BindRepeating(&TabMediaWatcher::OnRecentlyAudibleChanged,
-                            base::Unretained(this)));
-  }
-
   void OnRecentlyAudibleChanged(bool was_audible) { Notify(); }
 
   void ApplyInfo(const media_session::mojom::MediaSessionInfoPtr& info) {
-    const bool playing =
-        info &&
-        info->state != MediaSessionInfo::SessionState::kInactive &&
-        info->playback_state == MediaPlaybackState::kPlaying;
-    bool paused_by_user = paused_by_user_;
-    if (playing) {
-      paused_by_user = false;  // Resumed (by the button or the page).
-    } else if (!info ||
-               info->state == MediaSessionInfo::SessionState::kInactive) {
-      paused_by_user = false;  // The media is gone: nothing to resume.
-    }
+    const bool active = info && info->state != MediaSessionInfo::SessionState::kInactive;
+    const bool playing = active && info->playback_state == MediaPlaybackState::kPlaying;
+    const bool paused_by_user = paused_by_user_ && active && !playing;
     if (playing == playing_ && paused_by_user == paused_by_user_) {
       return;
     }
@@ -183,19 +159,10 @@ class TabMediaWatcher
   }
 
   void Notify() {
-    content::WebContents* contents = web_contents();
-    if (!contents) {
-      return;
-    }
-    [NSNotificationCenter.defaultCenter
-        postNotificationName:XNTabMediaDidChangeNotification
-                      object:nil
-                    userInfo:@{
-                      XNTabMediaContentsKey :
-                          [NSValue valueWithPointer:contents]
-                    }];
+    if (auto* contents = web_contents()) [owner_ tabChangedForContents:contents];
   }
 
+  __weak id<XNTabMediaObserver> owner_ = nil;
   bool playing_ = false;
   bool paused_by_user_ = false;
   base::OneShotTimer verify_timer_;
@@ -209,11 +176,11 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(TabMediaWatcher);
 
 }  // namespace
 
-TabMediaState GetTabMediaState(content::WebContents* contents) {
+TabMediaState GetTabMediaState(content::WebContents* contents, id<XNTabMediaObserver> owner) {
   if (!contents) {
     return {};
   }
-  return TabMediaWatcher::GetOrCreateForWebContents(contents)->State();
+  return TabMediaWatcher::GetOrCreateForWebContents(contents)->State(owner);
 }
 
 void ToggleTabMute(content::WebContents* contents) {

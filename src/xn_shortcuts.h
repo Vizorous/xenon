@@ -205,10 +205,8 @@ typedef NS_ENUM(NSInteger, XNShortcutCheckResult) {
 // The editable command bound to |event|'s combo (nil when none).
 - (nullable XNShortcutCommand*)commandForKeyEvent:(NSEvent*)event;
 
-// Host hooks (Chromium). A menu item that carries |command| although its
-// action is the host's (Chromium's commandDispatch: with the IDC tag).
-@property(nonatomic, copy, nullable) BOOL (^hostMenuItemMatcher)
-    (NSMenuItem* item, XNShortcutCommand* command);
+// Translate a host action and tag into the corresponding Xenon command.
+@property(nonatomic, copy, nullable) XNShortcutCommand* _Nullable (^hostMenuCommand)(NSMenuItem*);
 // Commands whose default binding the host already dispatches itself
 // (Chromium's own accelerators): window key handling leaves them alone while
 // they are not customized.
@@ -223,7 +221,7 @@ typedef NS_ENUM(NSInteger, XNShortcutCheckResult) {
 
 // Sets the key equivalent of every item of |menu| (recursively) that carries
 // an editable command: matched by action (+ tag), or by the shared store's
-// hostMenuItemMatcher. Items of commands at their default are written only
+// hostMenuCommand. Items of commands at their default are written only
 // when Xenon changed them before (so the host's own state is left alone).
 void XNShortcutApplyToMenu(NSMenu* menu);
 // NSApp.mainMenu; cheap when nothing changed (cached items are re-checked

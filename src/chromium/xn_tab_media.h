@@ -5,8 +5,7 @@
 // tab alert state (audible / muted) and the media session's playback state,
 // plus "paused by the user" (Xenon's pause button) until the media plays
 // again or the tab navigates. One watcher per WebContents (user data), so
-// the state follows a tab into another window; models are told about changes
-// through XNTabMediaDidChangeNotification.
+// the state follows a tab into another window. Row refreshes bind the new owner.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_TAB_MEDIA_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XN_TAB_MEDIA_H_
@@ -19,11 +18,9 @@ namespace content {
 class WebContents;
 }
 
-// Posted (object nil) when a WebContents' audible / muted / playback state
-// changed. userInfo[XNTabMediaContentsKey]: NSValue (pointer) of the
-// WebContents; compare it only, never dereference a stale one.
-extern NSNotificationName const XNTabMediaDidChangeNotification;
-extern NSString* const XNTabMediaContentsKey;
+@protocol XNTabMediaObserver <NSObject>
+- (void)tabChangedForContents:(content::WebContents*)contents;
+@end
 
 namespace xenon {
 
@@ -35,7 +32,7 @@ struct TabMediaState {
 };
 
 // Starts watching |contents| (idempotent) and returns its current state.
-TabMediaState GetTabMediaState(content::WebContents* contents);
+TabMediaState GetTabMediaState(content::WebContents* contents, id<XNTabMediaObserver> owner);
 // Mutes / unmutes |contents| as the tab strip's speaker does.
 void ToggleTabMute(content::WebContents* contents);
 // Playing: suspends the media session (kUI) and marks it paused by the

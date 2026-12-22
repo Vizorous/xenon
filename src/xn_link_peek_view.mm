@@ -42,8 +42,8 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
   NSProgressIndicator* _spinner;
   XNGlassView* _closeGlass;  // Round frosted backs of the side buttons.
   XNGlassView* _expandGlass;
-  NSView* _contentClip;  // Standalone: hosts |contentView| in the hole.
-  NSRect _lastPageWindowRect;
+  NSView* _contentClip;
+  NSUInteger _animationGeneration;
 }
 
 + (CGFloat)widthFraction {
@@ -70,7 +70,6 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
     _host = @"";
     _title = @"";
     _url = @"";
-    _lastPageWindowRect = NSZeroRect;
     _originPoint = NSMakePoint(NAN, NAN);
     _cardInsets = NSEdgeInsetsMake(kEdgeGap, 0, kEdgeGap, 0);
 
@@ -304,22 +303,7 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
     _expand.frame = _expandGlass.frame = NSMakeRect(x, y + d + 6, d, d);
   }
 
-  if (_contentClip) {
-    _contentClip.frame = page;
-  }
-  const NSRect inWindow = self.pageRectInWindow;
-  if (!NSEqualRects(inWindow, _lastPageWindowRect)) {
-    _lastPageWindowRect = inWindow;
-    if (_onPageFrameChange && self.window) {
-      _onPageFrameChange(inWindow);
-    }
-  }
-}
-
-- (void)viewDidMoveToWindow {
-  [super viewDidMoveToWindow];
-  _lastPageWindowRect = NSZeroRect;
-  self.needsLayout = YES;
+  _contentClip.frame = page;
 }
 
 - (void)setFrameSize:(NSSize)size {
@@ -330,12 +314,22 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
 #pragma mark Content
 
 - (void)setHost:(NSString*)host {
+  if ([_host isEqualToString:host]) {
+    return;
+  }
   _host = [host copy] ?: @"";
+  [self updateTitleLabel];
   _hostLabel.stringValue = _host;
 }
 
 - (void)setTitle:(NSString*)title {
-  _title = [title copy] ?: @"";
+  if (![_title isEqualToString:title]) {
+    _title = [title copy] ?: @"";
+    [self updateTitleLabel];
+  }
+}
+
+- (void)updateTitleLabel {
   // The host alone when the title only repeats it.
   _titleLabel.stringValue = [_title isEqualToString:_host] ? @"" : _title;
   _titleLabel.hidden = _titleLabel.stringValue.length == 0;
@@ -369,6 +363,9 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
 }
 
 - (void)setContentView:(NSView*)contentView {
+  if (_contentView == contentView) {
+    return;
+  }
   [_contentView removeFromSuperview];
   _contentView = contentView;
   if (!contentView) {
@@ -519,6 +516,7 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
 }
 
 - (void)resetAnimations {
+  ++_animationGeneration;  // Removing a CA animation still runs its completion.
   [self.layer removeAnimationForKey:@"xnPeekFade"];
   for (NSView* v in self.cardViews) {
     [v.layer removeAnimationForKey:@"xnPeekGrow"];
@@ -527,65 +525,60 @@ CGPathRef CreateRoundedRectPath(NSRect r, CGFloat radius) {
 }
 
 - (void)animateInFromPoint:(NSPoint)point {
-  [self layoutSubtreeIfNeeded];
-  [self resetAnimations];
-  _animating = YES;
   _originPoint = point;
-  [CATransaction begin];
-  [CATransaction setCompletionBlock:^{
-    self->_animating = NO;
-    if (self->_onAnimationEnd) {
-      self->_onAnimationEnd();
-    }
-  }];
-  CAMediaTimingFunction* easeOut = [CAMediaTimingFunction functionWithControlPoints:0.2:0.9:0.3:1];
-  CABasicAnimation* fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
-  fade.fromValue = @0;
-  fade.toValue = @1;
-  fade.duration = kOpenDuration * 0.6;
-  fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-  [self.layer addAnimation:fade forKey:@"xnPeekFade"];
-  for (NSView* v in self.cardViews) {
-    CABasicAnimation* grow = [CABasicAnimation animationWithKeyPath:@"transform"];
-    grow.fromValue = [NSValue valueWithCATransform3D:[self originTransformFor:v]];
-    grow.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
-    grow.duration = kOpenDuration;
-    grow.timingFunction = easeOut;
-    [v.layer addAnimation:grow forKey:@"xnPeekGrow"];
-  }
-  [CATransaction commit];
+  [self animateOpening:YES completion:nil];
 }
 
 - (void)animateOutWithCompletion:(void (^)(void))completion {
+  [self animateOpening:NO completion:completion];
+}
+
+- (void)animateOpening:(BOOL)opening completion:(void (^)(void))completion {
   [self layoutSubtreeIfNeeded];
   [self resetAnimations];
+  _animating = opening;
+  const NSUInteger generation = _animationGeneration;
+  __weak XNLinkPeekView* weakSelf = self;
   [CATransaction begin];
   [CATransaction setCompletionBlock:^{
-    if (completion) {
-      completion();
+    XNLinkPeekView* me = weakSelf;
+    if (!me || me->_animationGeneration != generation) {
+      return;
+    }
+    me->_animating = NO;
+    void (^done)(void) = opening ? me->_onAnimationEnd : completion;
+    if (done) {
+      done();
     }
   }];
-  CAMediaTimingFunction* easeIn = [CAMediaTimingFunction functionWithControlPoints:0.4:0:0.8:0.6];
-  // Held at the end (shrunk, transparent) until the view is removed;
-  // -resetAnimations drops it when shown again.
+
+  CAMediaTimingFunction* curve =
+      opening ? [CAMediaTimingFunction functionWithControlPoints:0.2:0.9:0.3:1]
+              : [CAMediaTimingFunction functionWithControlPoints:0.4:0:0.8:0.6];
   CABasicAnimation* fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
-  fade.fromValue = @1;
-  fade.toValue = @0;
-  fade.beginTime = CACurrentMediaTime() + kCloseDuration * 0.35;
-  fade.duration = kCloseDuration * 0.65;
-  fade.timingFunction = easeIn;
-  fade.fillMode = kCAFillModeBoth;
-  fade.removedOnCompletion = NO;
+  fade.fromValue = opening ? @0 : @1;
+  fade.toValue = opening ? @1 : @0;
+  fade.duration = opening ? kOpenDuration * 0.6 : kCloseDuration * 0.65;
+  fade.timingFunction = opening
+      ? [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut] : curve;
+  if (!opening) {
+    // Stay shrunk and transparent until removed or shown again.
+    fade.beginTime = CACurrentMediaTime() + kCloseDuration * 0.35;
+    fade.fillMode = kCAFillModeBoth;
+    fade.removedOnCompletion = NO;
+  }
   [self.layer addAnimation:fade forKey:@"xnPeekFade"];
+  NSValue* identity = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+  CABasicAnimation* grow = [CABasicAnimation animationWithKeyPath:@"transform"];
+  grow.duration = opening ? kOpenDuration : kCloseDuration;
+  grow.timingFunction = curve;
+  grow.fillMode = kCAFillModeForwards;
+  grow.removedOnCompletion = opening;
   for (NSView* v in self.cardViews) {
-    CABasicAnimation* shrink = [CABasicAnimation animationWithKeyPath:@"transform"];
-    shrink.fromValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
-    shrink.toValue = [NSValue valueWithCATransform3D:[self originTransformFor:v]];
-    shrink.duration = kCloseDuration;
-    shrink.timingFunction = easeIn;
-    shrink.fillMode = kCAFillModeForwards;
-    shrink.removedOnCompletion = NO;
-    [v.layer addAnimation:shrink forKey:@"xnPeekGrow"];
+    NSValue* origin = [NSValue valueWithCATransform3D:[self originTransformFor:v]];
+    grow.fromValue = opening ? origin : identity;
+    grow.toValue = opening ? identity : origin;
+    [v.layer addAnimation:grow forKey:@"xnPeekGrow"];
   }
   [CATransaction commit];
 }

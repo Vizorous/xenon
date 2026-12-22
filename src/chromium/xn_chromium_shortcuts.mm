@@ -87,17 +87,17 @@ void EnsureShortcuts() {
   [dispatched minusSet:replaced];
   store.hostDispatchedCommandIDs = dispatched;
   store.hostReplacedCommandIDs = replaced;
-  store.hostMenuItemMatcher = ^BOOL(NSMenuItem* item, XNShortcutCommand* command) {
-    NSNumber* idc = CommandMap()[command.identifier];
-    if (!idc || item.tag != idc.integerValue || item.separatorItem) {
-      return NO;
-    }
+  NSMutableDictionary* byTag = [NSMutableDictionary dictionary];
+  for (NSString* identifier in CommandMap()) {
+    byTag[CommandMap()[identifier]] = [XNShortcutRegistry commandWithIdentifier:identifier];
+  }
+  store.hostMenuCommand = ^XNShortcutCommand*(NSMenuItem* item) {
     SEL action = item.action;
-    if (idc.intValue == IDC_OPTIONS) {
-      return action == NSSelectorFromString(@"showPreferences:");
-    }
-    return action == NSSelectorFromString(@"commandDispatch:") ||
-           action == NSSelectorFromString(@"commandDispatchUsingKeyModifiers:");
+    bool matches = item.tag == IDC_OPTIONS
+        ? action == NSSelectorFromString(@"showPreferences:")
+        : action == NSSelectorFromString(@"commandDispatch:") ||
+          action == NSSelectorFromString(@"commandDispatchUsingKeyModifiers:");
+    return matches ? byTag[@(item.tag)] : nil;
   };
   XNShortcutStore.shared = store;
   // Helium rewrites the accelerators of its menu items when a browser window

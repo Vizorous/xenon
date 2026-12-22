@@ -347,8 +347,16 @@ NSString* Trimmed(NSString* s) {
   [self notify];
 }
 
-- (void)setFolderID:(NSString*)folderID forTab:(XNTab*)tab {
-  tab.folderID = folderID;
+- (void)pinTabs:(NSArray<XNTab*>*)tabs folderID:(NSString*)folderID atIndex:(NSInteger)index {
+  XNTab* active = [self rowActiveTab];
+  [_space.tabs removeObjectsInArray:tabs];
+  for (XNTab* tab in tabs) {
+    tab.pinned = YES;
+    tab.folderID = folderID;
+  }
+  [_space.tabs insertObjects:tabs atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(index, tabs.count)]];
+  _space.activeIndex = active ? (NSInteger)[_space.tabs indexOfObjectIdenticalTo:active] : -1;
+  [self notify];
 }
 
 // The Space's look changed: its store and the window's list.
@@ -851,25 +859,20 @@ NSString* Trimmed(NSString* s) {
 }
 
 - (void)goBack {
-  XNTab* tab = self.activeTab;
-  if (!tab.backStack.count) {
-    return;
-  }
-  [tab.forwardStack addObject:tab.url];
-  NSString* url = tab.backStack.lastObject;
-  [tab.backStack removeLastObject];
-  [self loadURL:url intoTab:tab];
-  [self notify];
+  [self navigateHistoryForward:NO];
 }
 
 - (void)goForward {
+  [self navigateHistoryForward:YES];
+}
+
+- (void)navigateHistoryForward:(BOOL)forward {
   XNTab* tab = self.activeTab;
-  if (!tab.forwardStack.count) {
-    return;
-  }
-  [tab.backStack addObject:tab.url];
-  NSString* url = tab.forwardStack.lastObject;
-  [tab.forwardStack removeLastObject];
+  NSMutableArray* from = forward ? tab.forwardStack : tab.backStack;
+  if (!from.count) return;
+  [forward ? tab.backStack : tab.forwardStack addObject:tab.url];
+  NSString* url = from.lastObject;
+  [from removeLastObject];
   [self loadURL:url intoTab:tab];
   [self notify];
 }
@@ -1161,9 +1164,8 @@ static NSMutableDictionary<XNBrowserSettingKey, id>* MockBrowserSettings() {
   }
 }
 
-- (NSString*)keyEquivalentForBrowserCommand:(XNBrowserCommand)command
-                                  modifiers:(NSEventModifierFlags*)modifiers {
-  return nil;
+- (NSDictionary<NSNumber*, NSMenuItem*>*)browserMenuItems {
+  return @{};
 }
 
 - (id<XNAutocompleteSession>)makeAutocompleteSession {

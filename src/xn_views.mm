@@ -12,6 +12,33 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 
+void XNLayoutOuterShadow(CALayer* shadow, CGRect bounds, CGFloat pad, CGFloat corner,
+                         CGFloat blur, CGSize offset, NSColor* color) {
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  shadow.frame = CGRectInset(bounds, -pad, -pad);
+  shadow.shadowColor = color.CGColor;
+  shadow.shadowOpacity = 1;
+  shadow.shadowRadius = blur;
+  shadow.shadowOffset = offset;
+  CGRect local = CGRectMake(pad, pad, CGRectGetWidth(bounds), CGRectGetHeight(bounds));
+  CGPathRef round = CGPathCreateWithRoundedRect(local, corner, corner, nullptr);
+  if (!shadow.shadowPath || !CGPathEqualToPath(shadow.shadowPath, round)) {
+    CAShapeLayer* mask = (CAShapeLayer*)shadow.mask ?: [CAShapeLayer layer];
+    CGMutablePathRef outside = CGPathCreateMutable();
+    CGPathAddRect(outside, nullptr, shadow.bounds);
+    CGPathAddPath(outside, nullptr, round);
+    mask.frame = shadow.bounds;
+    mask.path = outside;
+    mask.fillRule = kCAFillRuleEvenOdd;
+    shadow.mask = mask;
+    shadow.shadowPath = round;
+    CGPathRelease(outside);
+  }
+  CGPathRelease(round);
+  [CATransaction commit];
+}
+
 void XNActivate(NSArray<NSLayoutConstraint*>* constraints) {
   [NSLayoutConstraint activateConstraints:constraints];
 }
@@ -649,14 +676,14 @@ static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4
   _tintTimer = nil;
   strength = std::min<CGFloat>(1, std::max<CGFloat>(0, strength));
   blur = std::min<CGFloat>(1, std::max<CGFloat>(0, blur));
-  void (^finish)(void) = ^{
-    self.tintColor = tint;
-    self.strength = strength;
-    self.blur = blur;
+  void (^finish)(XNGlassView*) = ^(XNGlassView* view) {
+    view.tintColor = tint;
+    view.strength = strength;
+    view.blur = blur;
   };
   if (duration <= 0 || !self.window ||
       NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-    finish();
+    finish(self);
     return;
   }
   NSAppearance* appearance = self.effectiveAppearance;
@@ -672,20 +699,12 @@ static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4
   }
   const CGFloat fromStrength = _strength, fromBlur = _blur;
   const CFTimeInterval start = CACurrentMediaTime();
-  __weak XNGlassView* weakSelf = self;
-  _tintTimer = [NSTimer timerWithTimeInterval:1.0 / 60
-                                      repeats:YES
-                                        block:^(NSTimer* timer) {
-    XNGlassView* me = weakSelf;
-    if (!me) {
-      [timer invalidate];
-      return;
-    }
+  _tintTimer = XNCommonTimer(self, 1.0 / 60, YES, ^(XNGlassView* me, NSTimer* timer) {
     CGFloat t = std::min<CGFloat>(1, (CACurrentMediaTime() - start) / duration);
     if (t >= 1) {
       [timer invalidate];
       me->_tintTimer = nil;
-      finish();
+      finish(me);
       return;
     }
     CGFloat e = t * t * (3 - 2 * t);  // Ease in-out.
@@ -696,8 +715,7 @@ static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4
                                        alpha:mix(from[3], to[3])];
     me.strength = mix(fromStrength, strength);
     me.blur = mix(fromBlur, blur);
-  }];
-  [NSRunLoop.mainRunLoop addTimer:_tintTimer forMode:NSRunLoopCommonModes];
+  });
 }
 
 - (void)dealloc {
@@ -1868,21 +1886,12 @@ constexpr double kMinShownProgress = 0.05;
     return;
   }
   _lastTick = CACurrentMediaTime();
-  __weak XNLoadingBarView* weakSelf = self;
-  _timer = [NSTimer timerWithTimeInterval:1.0 / 60
-                                  repeats:YES
-                                    block:^(NSTimer* timer) {
-    XNLoadingBarView* strong = weakSelf;
-    if (!strong) {
-      [timer invalidate];
-      return;
-    }
+  _timer = XNCommonTimer(self, 1.0 / 60, YES, ^(XNLoadingBarView* strong, NSTimer*) {
     CFTimeInterval now = CACurrentMediaTime();
     CFTimeInterval dt = MIN(now - strong->_lastTick, 0.1);
     strong->_lastTick = now;
     [strong stepBy:dt];
-  }];
-  [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
+  });
 }
 
 - (void)showLoading:(BOOL)loading progress:(double)progress forKey:(id)key {

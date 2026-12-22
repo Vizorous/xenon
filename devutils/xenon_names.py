@@ -39,6 +39,7 @@ Usage (tree = Chromium source tree):
 """
 
 from concurrent.futures import ProcessPoolExecutor
+from itertools import repeat
 from pathlib import Path
 import argparse
 import copy
@@ -236,15 +237,10 @@ def rewrite_message(message, name):
     return flags, changed, note
 
 
-def process_grit_file(args):
-    """
-    Renames the product in one .grd/.grdp. Returns None when nothing changed, else
-    a dict with the new file content, the original text and the fingerprint map.
-    """
-    path, tree, dry_run = args
+def process_grit_file(path, tree, dry_run):
+    """Rename one .grd/.grdp and return its fingerprint changes and original text."""
     arcname = str(path.relative_to(tree))
-    with open(path, 'r', encoding='utf-8') as file:
-        original = file.read()
+    original = path.read_text(encoding='utf-8')
     if 'Helium' not in original and 'helium://' not in original:
         return {'arcname': arcname, 'changed': {}, 'unchanged': [], 'kept': [], 'notes': [],
                 'original': None}
@@ -278,8 +274,7 @@ def process_grit_file(args):
     out = xml.tostring(root, encoding='unicode', xml_declaration=True)
     out = out.replace('!!dollar-sign-literal!!', '&#36;')
     if not dry_run:
-        with open(path, 'w', encoding='utf-8') as file:
-            file.write(out)
+        path.write_text(out, encoding='utf-8')
     print(f'Xenon names in {arcname}')
     return {'arcname': arcname, 'changed': changed, 'unchanged': unchanged, 'kept': kept,
             'notes': notes, 'original': original}
@@ -289,25 +284,26 @@ def process_grit_file(args):
 # .xtb
 # ----------------------------------------------------------------------------
 
-def process_xtb_file(args):
-    """
-    Moves the translations of renamed messages to their new fingerprints and renames
-    the product in them. Returns None when nothing changed.
-    """
-    path, tree, fp_map, dry_run = args
+def init_xtb(fp_map):
+    # Spawned workers receive the shared lookup once, not with every batch.
+    global _fingerprints
+    _fingerprints = fp_map
+
+
+def process_xtb_file(path, tree, dry_run):
+    """Move translations to their new fingerprints and rename the product."""
+    fp_map = _fingerprints
     arcname = str(path.relative_to(tree))
-    with open(path, 'r', encoding='utf-8') as file:
-        original = file.read()
-    ids = set(re.findall(r'<translation id="(-?\d+)"', original))
-    hits = ids & fp_map.keys()
-    if not hits:
+    original = path.read_text(encoding='utf-8')
+    ids = re.finditer(r'<translation id="(-?\d+)"', original)
+    if not any(match[1] in fp_map for match in ids):
         return None
 
     text = original.replace('&#36;', '!!dollar-sign-literal!!')
     root = xml.fromstring(text, util.get_parser())
     lang = root.get('lang')
     left = []  # translations that kept Helium's text
-    ops = []   # (element, new id, copy?)
+    ops = []   # (source element, target element, new id)
     for translation in root.findall('.//translation'):
         old_id = translation.get('id')
         entry = fp_map.get(old_id)
@@ -371,9 +367,8 @@ def process_xtb_file(args):
 
     out = xml.tostring(root, encoding='unicode', xml_declaration=True)
     out = out.replace('!!dollar-sign-literal!!', '&#36;')
-    if not dry_run:
-        with open(path, 'w', encoding='utf-8') as file:
-            file.write(out)
+    if not dry_run and out != original:
+        path.write_text(out, encoding='utf-8')
     return {'arcname': arcname, 'original': original, 'left': left}
 
 
@@ -408,64 +403,62 @@ def write_report(path, notes, kept, left, overrides_applied, state):
 
 def run_sub(tree, tarpath, state_path, report_path, workers, dry_run, xtb_only):
     util.add_grit_to_path(tree)
-    state = {}
-    if state_path and Path(state_path).exists():
-        state = json.loads(Path(state_path).read_text(encoding='utf-8'))
-    if xtb_only and not state:
+    fp_map = {}
+    if state_path and state_path.exists():
+        fp_map = json.loads(state_path.read_text(encoding='utf-8'))
+    if xtb_only and not fp_map:
         raise ValueError('--xtb-only needs a --state file from an earlier --sub')
 
     saved = read_backup(tarpath)
     notes, kept = [], []
-    fp_map = dict(state)
+    extensions = ['xtb'] if xtb_only else ['grd', 'grdp', 'xtb']
+    files, translations = [], []
+    for path in helium_sub.get_substitutable_files(tree, extensions):
+        (translations if path.suffix.lower() == '.xtb' else files).append(path)
 
     if not xtb_only:
-        files = list(helium_sub.get_substitutable_files(tree, ['grd', 'grdp']))
         print(f'Found {len(files)} .grd files to process')
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(process_grit_file,
-                                    [(p, tree, dry_run) for p in files], chunksize=8))
         unchanged = set()
-        for res in results:
-            unchanged.update(res['unchanged'])
-            notes += res['notes']
-            kept += res['kept']
-            if res['original'] is not None:
-                saved.setdefault(res['arcname'], res['original'])
-            for old, entry in res['changed'].items():
-                if old in fp_map and fp_map[old]['new'] != entry['new']:
-                    notes.append((entry['names'][0], f'two new fingerprints for {old}'))
-                if old in fp_map:
-                    fp_map[old]['names'] = sorted(set(fp_map[old]['names'] + entry['names']))
-                else:
-                    fp_map[old] = entry
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            results = pool.map(process_grit_file, files, repeat(tree), repeat(dry_run), chunksize=8)
+            for res in results:
+                unchanged.update(res['unchanged'])
+                notes += res['notes']
+                kept += res['kept']
+                if res['original'] is not None:
+                    saved.setdefault(res['arcname'], res['original'])
+                for old, entry in res['changed'].items():
+                    if old in fp_map and fp_map[old]['new'] != entry['new']:
+                        notes.append((entry['names'][0], f'two new fingerprints for {old}'))
+                    if old in fp_map:
+                        fp_map[old]['names'] = sorted(set(fp_map[old]['names'] + entry['names']))
+                    else:
+                        fp_map[old] = entry
         # An old fingerprint some message still uses keeps its translation too.
         for old, entry in fp_map.items():
             if old in unchanged:
                 entry['keep_old'] = True
 
+    left = []
     if fp_map:
-        files = list(helium_sub.get_substitutable_files(tree, ['xtb']))
-        print(f'Found {len(files)} .xtb files to process')
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            results = [r for r in pool.map(
-                process_xtb_file, [(p, tree, fp_map, dry_run) for p in files], chunksize=8) if r]
-        left = []
-        for res in results:
-            saved.setdefault(res['arcname'], res['original'])
-            left += res['left']
-        print(f'Renamed translations in {len(results)} .xtb files, '
-              f'{len(left)} translations keep Helium\'s text')
-    else:
-        left = []
+        print(f'Found {len(translations)} .xtb files to process')
+        count = 0
+        with ProcessPoolExecutor(max_workers=workers, initializer=init_xtb, initargs=(fp_map,)) as pool:
+            for res in pool.map(process_xtb_file, translations, repeat(tree), repeat(dry_run), chunksize=8):
+                if res:
+                    count += 1
+                    saved.setdefault(res['arcname'], res['original'])
+                    left += res['left']
+        print(f'Renamed translations in {count} .xtb files, '
+              f"{len(left)} translations keep Helium's text")
 
-    overrides_applied = [n for n in OVERRIDES if n in
-                         {name for e in fp_map.values() for name in e['names']}]
     if not dry_run:
         if state_path:
-            Path(state_path).write_text(json.dumps(fp_map), encoding='utf-8')
-        helium_sub.maybe_make_tarball(tarpath, [(a, c) for a, c in saved.items()])
+            state_path.write_text(json.dumps(fp_map), encoding='utf-8')
+        helium_sub.maybe_make_tarball(tarpath, saved.items())
         if report_path:
-            write_report(report_path, notes, kept, left, overrides_applied, fp_map)
+            names = {name for entry in fp_map.values() for name in entry['names']}
+            write_report(report_path, notes, kept, left, names.intersection(OVERRIDES), fp_map)
     print(f'Modified {len(saved)} files')
 
 

@@ -255,20 +255,15 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   NSImage* _sourceIcon;
 }
 
-// The action's icon (identity: ChromiumServices hands out the same NSImage
-// while the pixels are unchanged). Only a different icon touches the button.
-- (void)setSourceIcon:(NSImage*)source sized:(NSImage* (^)(void))make {
-  if (self.image && source && source == _sourceIcon) {
-    return;
-  }
-  _sourceIcon = source;
-  self.image = make();
-}
-
-// Same badge (text and colours): the view stays as it is; extensions such as
-// Bitwarden re-set their badge on every tab update, and recreating the view
-// each time made it blink.
 - (void)configureWithAction:(XNExtensionAction*)action {
+  // Chromium reuses the same icon while its pixels are unchanged.
+  if (!action.icon || _sourceIcon != action.icon) {
+    _sourceIcon = action.icon;
+    NSImage* image = [ExtensionImage(action, kExtensionIconSize) copy];
+    image.size = NSMakeSize(kExtensionIconSize, kExtensionIconSize);
+    self.image = image;
+  }
+  if (!_badgeView && !action.badgeText.length) return;
   NSColor* fill = action.badgeBackgroundColor ?: XNHex(0x1a73e8, 1);
   NSColor* text = action.badgeTextColor ?: XNHex(0xffffff, 1);
   if (_badgeView && action.badgeText.length && [_badgeView.text isEqualToString:action.badgeText] &&
@@ -382,12 +377,13 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 // The downloads button: a progress ring around the glyph while downloading,
 // a small dot once something finished (until the popover is opened).
 @interface XNDownloadsButton : XNIconButton
-@property(nonatomic) double progress;  // < 0 indeterminate.
-@property(nonatomic) BOOL ringShown;
-@property(nonatomic) BOOL badgeShown;
+@property(nonatomic, readonly) BOOL ringShown;
+@property(nonatomic, readonly) BOOL badgeShown;
+- (void)showRing:(BOOL)ring progress:(double)progress badge:(BOOL)badge;
 @end
 
 @implementation XNDownloadsButton {
+  double _progress;  // < 0 indeterminate.
   CAShapeLayer* _track;
   CAShapeLayer* _ring;
   CALayer* _badge;
@@ -422,20 +418,14 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   [self updateIndicators];
 }
 
-- (void)setProgress:(double)progress {
+- (void)showRing:(BOOL)ring progress:(double)progress badge:(BOOL)badge {
+  if (_ringShown == ring && _progress == progress && _badgeShown == badge) return;
+  if (_ringShown != ring) {
+    _ringShown = ring;
+    [self setSymbol:ring ? @"arrow.down" : @"arrow.down.circle" pointSize:ring ? 10 : 13];
+  }
   _progress = progress;
-  [self updateIndicators];
-}
-
-- (void)setRingShown:(BOOL)shown {
-  _ringShown = shown;
-  [self setSymbol:shown ? @"arrow.down" : @"arrow.down.circle"
-        pointSize:shown ? 10 : 13];
-  [self updateIndicators];
-}
-
-- (void)setBadgeShown:(BOOL)shown {
-  _badgeShown = shown;
+  _badgeShown = badge;
   [self updateIndicators];
 }
 
@@ -1039,10 +1029,6 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   NSUInteger _reloadExtensionsCount;
   NSPopover* _popover;
   XNPopoverContent* _popoverContent;
-  // Downloads already reported as finished (badge cleared on open).
-  NSMutableSet<NSString*>* _seenCompleted;
-  NSMutableSet<NSString*>* _knownCompleted;
-  BOOL _downloadsPrimed;
 }
 
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model {
@@ -1053,8 +1039,6 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   if ((self = [super initWithFrame:NSMakeRect(0, 0, 800, kXNToolbarHeight)])) {
     _model = model;
     _contentsOnly = contentsOnly;
-    _seenCompleted = [NSMutableSet set];
-    _knownCompleted = [NSMutableSet set];
     self.translatesAutoresizingMaskIntoConstraints = NO;
 
     NSView* content = self;
@@ -1383,9 +1367,8 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
 - (NSArray<XNExtensionAction*>*)toolbarExtensions {
   NSMutableArray* shown = [NSMutableArray array];
   for (XNExtensionAction* a in _model.store.extensionActions) {
-    if (a.pinned && shown.count < kXNMaxToolbarExtensions) {
-      [shown addObject:a];
-    }
+    if (a.pinned) [shown addObject:a];
+    if (shown.count == kXNMaxToolbarExtensions) break;
   }
   return shown;
 }
@@ -1437,27 +1420,20 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   }
   NSUInteger position = 0;
   for (XNExtensionAction* action in actions) {
-    NSImage* source = ExtensionImage(action, kExtensionIconSize);
-    NSImage* (^sized)(void) = ^NSImage* {
-      NSImage* icon = [source copy];
-      icon.size = NSMakeSize(kExtensionIconSize, kExtensionIconSize);
-      return icon;
-    };
     XNExtensionButton* b = action.identifier ? existing[action.identifier] : nil;
     if (b) {
       [existing removeObjectForKey:action.identifier];
     } else {
-      b = [XNExtensionButton buttonWithImage:sized()
-                                      target:self
-                                      action:@selector(extensionClicked:)];
+      b = [[XNExtensionButton alloc] initWithFrame:NSZeroRect];
+      b.target = self;
+      b.action = @selector(extensionClicked:);
+      b.imageScaling = NSImageScaleProportionallyDown;
+      b.diameter = kExtensionButtonWidth;
+      b.pillHeight = kExtensionButtonHeight;
+      b.identifier = action.identifier;
     }
-    [b setSourceIcon:action.icon ? source : nil sized:sized];
-    b.imageScaling = NSImageScaleProportionallyDown;
-    b.diameter = kExtensionButtonWidth;
-    b.pillHeight = kExtensionButtonHeight;
     [b configureWithAction:action];
     b.toolTip = action.name;
-    b.identifier = action.identifier;
     // Disabled on this tab: greyed out.
     b.alphaValue = action.disabled ? 0.4 : 1.0;
     if ([_extensionStack.arrangedSubviews indexOfObjectIdenticalTo:b] != position) {
@@ -1607,46 +1583,25 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
 }
 
 - (void)reloadDownloads {
-  NSArray<XNDownloadItem*>* items = _model.store.downloads;
+  XNSpaceStore* store = _model.store;
+  if (_popoverKind == XNToolbarPopoverDownloads) [store markDownloadsSeen];
   int64_t received = 0, total = 0;
   BOOL running = NO, unknown = NO;
-  for (XNDownloadItem* item in items) {
-    if (item.state == XNDownloadStateInProgress) {
-      running = YES;
-      received += item.receivedBytes;
-      if (item.totalBytes > 0) {
-        total += item.totalBytes;
-      } else {
-        unknown = YES;
-      }
-    } else if (item.state == XNDownloadStateComplete) {
-      if (!_downloadsPrimed) {
-        [_seenCompleted addObject:item.identifier];
-      }
-      [_knownCompleted addObject:item.identifier];
-    }
+  for (XNDownloadItem* item in store.downloads) {
+    if (item.state != XNDownloadStateInProgress) continue;
+    running = YES;
+    received += item.receivedBytes;
+    if (item.totalBytes > 0) total += item.totalBytes;
+    else unknown = YES;
   }
-  _downloadsPrimed = YES;
-  BOOL unseen = NO;
-  for (NSString* identifier in _knownCompleted) {
-    unseen |= ![_seenCompleted containsObject:identifier];
-  }
-  if (_popoverKind == XNToolbarPopoverDownloads) {
-    [_seenCompleted unionSet:_knownCompleted];
-    unseen = NO;
-  }
-  if (_downloads.ringShown != running) {
-    _downloads.ringShown = running;
-  }
-  _downloads.progress =
-      (unknown || total <= 0) ? -1 : (double)received / (double)total;
-  _downloads.badgeShown = unseen;
+  double progress = unknown || total <= 0 ? -1 : (double)received / total;
+  [_downloads showRing:running progress:progress badge:store.hasUnseenDownloads];
   _downloads.toolTip =
       running ? [NSString stringWithFormat:@"Downloads — %@",
-                                           unknown || total <= 0
+                                           progress < 0
                                                ? FormatBytes(received)
                                                : [NSString stringWithFormat:@"%.0f%%",
-                                                      100.0 * received / total]]
+                                                      100.0 * progress]]
               : @"Downloads";
 }
 

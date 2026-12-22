@@ -169,6 +169,10 @@
 
 // Private routing of the attached controller (its local event monitor);
 // [NSWindow sendEvent:] bypasses monitors, so the test offers events itself.
+@interface XNWindowHost (XNSelfTest)
+- (void)coverPageUntilReady:(NSInteger)sid force:(BOOL)force;
+@end
+
 @interface XNBrowserWindowController (XNSelfTest)
 - (BOOL)interceptEvent:(NSEvent*)event;
 @end
@@ -3595,7 +3599,7 @@ void RunPersist1() {
   SessionStartupPref::SetStartupPref(e.b->GetProfile(),
                                      SessionStartupPref(SessionStartupPref::LAST));
   ResetXenon(e);
-  id<XNBrowserModelProtocol> model = e.model;
+  XNChromiumBrowserModel* model = e.model;
   TabStripModel* strip = e.strip;
   [model navigateActiveTabTo:PageURL(@"P1", @"lavender")];
   WaitFor(^{ return ActiveTitle(strip) == "P1"; }, 10);
@@ -3689,7 +3693,7 @@ void RunPersist1() {
   [e.model archiveTab:w3];
   Spin(0.3);
   // A folder (no UI yet): F2 lives in it.
-  XNStoredFolder* folder = [[XNStoredFolder alloc] init];
+  XNFolder* folder = [[XNFolder alloc] init];
   folder.identifier = @"folder-reading";
   folder.name = @"Reading";
   folder.inFavorites = YES;
@@ -3706,11 +3710,20 @@ void RunPersist1() {
     Check(docs && specs && misc && [work folderWithID:docs.identifier] == docs &&
               [specs.parentID isEqualToString:docs.identifier],
           @"folders: created through the Chromium model");
-    [model moveTabs:@[ TabTitled(work, @"W2") ] toFolder:specs beforeTab:nil];
+    XNTab* first = TabTitled(work, @"W1");
+    XNTab* second = TabTitled(work, @"W2");
+    NSUInteger updates = model.incrementalUpdateCount;
+    [model moveTabs:@[ second, first, second ] toFolder:specs beforeTab:nil];
+    Check(model.incrementalUpdateCount == updates + 1 &&
+              [[work pinnedTabsInFolder:specs] isEqualToArray:@[ second, first ]] &&
+              model.store.selectedFavorite == work.favorites.lastObject,
+          @"folders: a group move preserves order and favorite selection in one update");
+    [model togglePinAtIndex:[work.tabs indexOfObjectIdenticalTo:first]];
     [model setFolder:specs collapsed:YES];
     Spin(0.3);
     XNFolder* docs2 = [work folderWithID:docs.identifier];
-    Check(docs2 == docs && [[work pinnedTabsInFolder:specs].firstObject.title isEqualToString:@"W2"] &&
+    Check(docs2 == docs && [e.state folderWithID:docs.identifier] == docs &&
+              [[work pinnedTabsInFolder:specs].firstObject.title isEqualToString:@"W2"] &&
               specs.collapsed && !docs.collapsed && [SpaceSummary(work) isEqualToString:@"W2*,W1"],
           @"folders: W2 in Specs (closed) in Docs; the folder objects keep their identity");
     // The space menu and the tab menu on the real model.
@@ -3884,7 +3897,7 @@ void RunPersist2() {
   Check(model.store.archivedTabs.count == 1 &&
             [model.store.archivedTabs.firstObject.title isEqualToString:@"W3"],
         @"Recently Archived back (W3)");
-  XNStoredFolder* folder = [e.state folderWithID:@"folder-reading"];
+  XNFolder* folder = [e.state folderWithID:@"folder-reading"];
   Check(folder && [folder.name isEqualToString:@"Reading"] &&
             [e.state.favorites.lastObject.folderID isEqualToString:@"folder-reading"] &&
             !e.state.favorites.firstObject.folderID,
@@ -6411,6 +6424,15 @@ void RunCrossWindowScenario(Env& e) {
             sideB.tabDragOverlay == nil && RowTitled(cb, @"Bravo").alphaValue == 1,
         @"crosswindow: drag state cleared in both windows");
   Snapshot(wb, @"crosswindow-01-dropped");
+  if (bravo && sb->GetActiveWebContents() == bravo) {
+    XNTab* moved = TabTitled(mb.store.space, @"Bravo");
+    [mb toggleMuteForTab:moved];
+    Check(WaitFor(^{ return moved.muted && bravo->IsAudioMuted(); }, 3),
+          @"crosswindow: transferred tab reports mute to the destination model");
+    [mb toggleMuteForTab:moved];
+    Check(WaitFor(^{ return !moved.muted && !bravo->IsAudioMuted(); }, 3),
+          @"crosswindow: transferred tab reports unmute to the destination model");
+  }
 
   // 2. A's active tab to the end of B: A shows its loaded neighbour.
   NSPoint endB = GapBelowRow(TabRows(cb).lastObject);
@@ -8445,10 +8467,10 @@ void RunSettingsScenarios() {
   [model setLogsBrowserCommandsOnly:NO];
 
   // Key equivalents are Chromium's (its main menu), when it has them.
-  NSString* key = nil;
-  NSEventModifierFlags mods = 0;
-  key = [model keyEquivalentForBrowserCommand:XNBrowserCommandNewTab modifiers:&mods];
-  Check(!key || [[menu itemWithTitle:@"New Tab"].keyEquivalent isEqualToString:key],
+  NSMenuItem* native = model.browserMenuItems[@(XNBrowserCommandNewTab)];
+  NSMenuItem* newTab = [menu itemWithTitle:@"New Tab"];
+  Check(!native || ([newTab.keyEquivalent isEqualToString:native.keyEquivalent] &&
+                    newTab.keyEquivalentModifierMask == native.keyEquivalentModifierMask),
         @"menu: New Tab shows Chromium's accelerator");
 
   // Zoom for real: + zooms the page, reset restores.
@@ -12286,6 +12308,15 @@ void RunSharedSlide() {
   Check(!base.empty(), @"shared slide: page base given");
   [e.model renameSpace:e.model.store.space to:@"Home"];
   OpenURLTab(e, [@(base.c_str()) stringByAppendingString:@"xn-red.html"], "xn-red.html");
+  // Rebinding the same Space while waiting for compositor frames must
+  // not strand its cover until the four-second safety timeout.
+  const NSInteger covered = host.shownSpaceID;
+  [host coverPageUntilReady:covered force:YES];
+  Check(e.c.pageHoleClosed && WaitFor(^{
+    if (!e.c.pageHoleClosed) return true;
+    [host coverPageUntilReady:covered force:YES];
+    return false;
+  }, 2), @"shared slide: repeated reveals finish the original page cover");
   BrowserWindowInterface* homeB = e.b;
   BrowserWindowInterface* isoB = AddSharedSpace(e, host, @"Iso");
   Check(isoB && WindowOnTestDisplay(hw), @"shared slide: two Spaces in one window on the test display");

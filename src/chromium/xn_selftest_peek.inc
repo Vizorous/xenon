@@ -342,5 +342,17 @@ void RunPeek() {
     WaitFor(^{ return !own_weak; }, 5);
     Check(!own_weak && !c.linkPeek, @"peek: Cmd+W on its tab closes it");
   }
+
+  // Expand synchronously before the page has painted or started its fade.
+  auto blank = content::WebContents::Create(content::WebContents::CreateParams(b->GetProfile()));
+  NSView* native = blank->GetNativeView().GetNativeNSView();
+  LinkPeek* loading = LinkPeek::Adopt(b, std::move(blank), GURL());
+  Check(loading && native && native.alphaValue == 0, @"peek: waiting for first paint");
+  if (loading) {
+    loading->Promote();
+    Check(native.alphaValue == 1 && !c.linkPeek &&
+              strip->GetActiveWebContents()->GetNativeView().GetNativeNSView() == native,
+          @"peek: expansion before first paint restores the tab's opacity");
+  }
   ResetXenon(e);
 }

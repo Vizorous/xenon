@@ -23,6 +23,7 @@ NSNotificationName const XNSpaceListDidChangeNotification = @"XNSpaceListDidChan
 
 @implementation XNSpaceStore {
   __weak id _engine;
+  NSMutableSet<NSString*>* _completedDownloads;
   NSMutableOrderedSet<NSString*>* _previous;
   NSMutableArray<XNHistoryEntry*>* _visits;
   NSMutableArray<XNTab*>* _recent;  // Most recent first; may hold closed tabs.
@@ -39,6 +40,10 @@ NSNotificationName const XNSpaceListDidChangeNotification = @"XNSpaceListDidChan
     _downloads = @[];
   }
   return self;
+}
+
+- (void)markDownloadsSeen {
+  _hasUnseenDownloads = NO;
 }
 
 - (NSArray<XNHistoryEntry*>*)history {
@@ -157,6 +162,7 @@ NSNotificationName const XNSpaceListDidChangeNotification = @"XNSpaceListDidChan
       info = @{@"tabs" : event.tabs ?: @[]};
       break;
     case XNSpaceEventLoadProgress:
+      if (!event.tabs.count) return;
       name = XNSpaceStoreLoadProgressDidChangeNotification;
       info = @{@"tab" : event.tabs.firstObject};
       break;
@@ -164,10 +170,20 @@ NSNotificationName const XNSpaceListDidChangeNotification = @"XNSpaceListDidChan
       name = XNSpaceStoreExtensionsDidChangeNotification;
       _extensionActions = event.extensionActions ?: @[];
       break;
-    case XNSpaceEventDownloads:
+    case XNSpaceEventDownloads: {
       name = XNSpaceStoreDownloadsDidChangeNotification;
       _downloads = event.downloads ?: @[];
+      // Initial history is already seen. Subsequent completions belong to this
+      // space even while another space owns the toolbar.
+      BOOL primed = _completedDownloads != nil;
+      if (!primed) _completedDownloads = [NSMutableSet set];
+      NSUInteger previous = _completedDownloads.count;
+      for (XNDownloadItem* item in _downloads) {
+        if (item.state == XNDownloadStateComplete) [_completedDownloads addObject:item.identifier];
+      }
+      if (primed && _completedDownloads.count > previous) _hasUnseenDownloads = YES;
       break;
+    }
     case XNSpaceEventPermissionPrompt:
       name = XNSpaceStorePermissionPromptDidChangeNotification;
       _permissionPrompt = event.permissionPrompt;

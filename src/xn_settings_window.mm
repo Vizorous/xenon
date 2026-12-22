@@ -832,11 +832,9 @@ static void CollectKeyViews(NSView* view, NSMutableArray<NSView*>* out) {
   _resizeFrom = self.window.frame;
   _resizeTo = f;
   _resizeStart = CACurrentMediaTime();
-  __weak XNSettingsWindowController* weakSelf = self;
-  _resizeTimer = [NSTimer timerWithTimeInterval:1.0 / 60
-                                        repeats:YES
-                                          block:^(NSTimer* t) { [weakSelf resizeTick]; }];
-  [NSRunLoop.currentRunLoop addTimer:_resizeTimer forMode:NSRunLoopCommonModes];
+  _resizeTimer = XNCommonTimer(self, 1.0 / 60, YES, ^(XNSettingsWindowController* me, NSTimer*) {
+    [me resizeTick];
+  });
 }
 
 - (void)stopResizeTimer {

@@ -76,7 +76,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 @interface XNCommandBarRow : XNSelectableBoxView
 // The Space colour the selected row takes (nil: the neutral selection).
 @property(nonatomic, strong, nullable) NSColor* spaceColor;
-- (void)configureWith:(nullable XNSuggestion*)s
+- (void)configureWith:(nullable XNSuggestion*)s selected:(BOOL)selected
                 model:(nullable id<XNBrowserModelProtocol>)model;
 @end
 
@@ -205,13 +205,11 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
             color:[XNTheme textWithAlpha:self.selected ? 0.62 : 0.5]];
 }
 
-- (void)configureWith:(XNSuggestion*)s model:(id<XNBrowserModelProtocol>)model {
+- (void)configureWith:(XNSuggestion*)s selected:(BOOL)selected model:(id<XNBrowserModelProtocol>)model {
   _current = s;
   self.hidden = s == nil;
-  if (!s) {
-    return;
-  }
-  [self applyText];
+  self.selected = selected;  // Applies text once, with the final selection color.
+  if (!s) return;
   if (!XNTheme.symbolPlaceholders) {
     // Mock look (standalone).
     if (s.swatch) {
@@ -488,29 +486,10 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 
 // Soft shadow outside the glass only, so it never shows through the glass.
 - (void)updateShadow {
-  NSRect b = _panel.bounds;
-  CGFloat pad = 120;
-  _shadowLayer.frame = NSInsetRect(b, -pad, -pad);
-  CGRect local = CGRectMake(pad, pad, NSWidth(b), NSHeight(b));
-  CGPathRef round = CGPathCreateWithRoundedRect(local, kPanelRadius, kPanelRadius, nullptr);
-  CGMutablePathRef outside = CGPathCreateMutable();
-  CGPathAddRect(outside, nullptr, _shadowLayer.bounds);
-  CGPathAddPath(outside, nullptr, round);
-  CAShapeLayer* mask = [CAShapeLayer layer];
-  mask.frame = _shadowLayer.bounds;
-  mask.path = outside;
-  mask.fillRule = kCAFillRuleEvenOdd;
-  _shadowLayer.mask = mask;
-  _shadowLayer.shadowPath = round;
   [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
-    self->_shadowLayer.shadowColor =
-        XNDynamicColor(XNRGBA(0, 0, 0, 0.28), XNRGBA(0, 0, 0, 0.55)).CGColor;
+    XNLayoutOuterShadow(self->_shadowLayer, self->_panel.bounds, 120, kPanelRadius, 28,
+                        CGSizeMake(0, -12), XNDynamicColor(XNRGBA(0, 0, 0, 0.28), XNRGBA(0, 0, 0, 0.55)));
   }];
-  _shadowLayer.shadowOpacity = 1;
-  _shadowLayer.shadowRadius = 28;
-  _shadowLayer.shadowOffset = CGSizeMake(0, -12);
-  CGPathRelease(round);
-  CGPathRelease(outside);
 }
 
 #pragma mark Events
@@ -621,12 +600,12 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 - (void)showSessionSuggestions:(NSArray<XNSuggestion*>*)list
           inlineAutocompletion:(NSString*)inlineText {
   if (_closing) return;
-  NSMutableArray<XNSuggestion*>* merged = [list mutableCopy];
-  NSArray<XNSuggestion*>* commands = [self commandSuggestionsForText:_userText ?: @""];
-  for (XNSuggestion* command in commands) {
+  if (XNSuggestion* command = [self commandSuggestionForText:_userText ?: @""]) {
+    NSMutableArray* merged = [list mutableCopy];
     [merged insertObject:command atIndex:MIN((NSUInteger)1, merged.count)];
+    list = merged;
   }
-  [self presentSuggestions:merged];
+  [self presentSuggestions:list];
   // Inline autocompletion: the rest of the default match, selected, after
   // what the user typed (only while the field still holds exactly that,
   // possibly plus a previous completion).
@@ -658,22 +637,18 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 }
 
 // Actions that match what was typed (Delete Space… for "delete", "space", ...).
-- (NSArray<XNSuggestion*>*)commandSuggestionsForText:(NSString*)text {
+- (XNSuggestion*)commandSuggestionForText:(NSString*)text {
   NSString* needle = [text stringByTrimmingCharactersInSet:
                                NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
-  NSMutableArray<XNSuggestion*>* out = [NSMutableArray array];
-  if (needle.length >= 3 && [_model canDeleteSpace:_model.store.space] &&
-      ([@"delete space" containsString:needle] || [needle hasPrefix:@"delete"])) {
-    XNSuggestion* s = [[XNSuggestion alloc] init];
-    s.kind = XNSuggestionKindCommand;
-    s.title = @"Delete Space…";
-    s.subtitle = [NSString stringWithFormat:@"Delete “%@” and everything in it",
-                                            _model.store.space.name];
-    s.symbol = @"trash";
-    s.commandName = @"deleteSpace";
-    [out addObject:s];
-  }
-  return out;
+  if (needle.length < 3 || (![@"delete space" containsString:needle] && ![needle hasPrefix:@"delete"]) ||
+      ![_model canDeleteSpace:_model.store.space]) return nil;
+  XNSuggestion* s = [[XNSuggestion alloc] init];
+  s.kind = XNSuggestionKindCommand;
+  s.title = @"Delete Space…";
+  s.subtitle = [NSString stringWithFormat:@"Delete “%@” and everything in it", _model.store.space.name];
+  s.symbol = @"trash";
+  s.commandName = @"deleteSpace";
+  return s;
 }
 
 - (NSArray<XNSuggestion*>*)computeSuggestions {
@@ -687,8 +662,9 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
                  NSString* dedupe) {
     if (full()) return;
     if (dedupe) {
-      if ([seen containsObject:Key(dedupe)]) return;
-      [seen addObject:Key(dedupe)];
+      NSString* key = Key(dedupe);
+      if ([seen containsObject:key]) return;
+      [seen addObject:key];
     }
     XNSuggestion* s = [[XNSuggestion alloc] init];
     s.kind = kind;
@@ -701,83 +677,64 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     [out addObject:s];
   };
 
-  // Open tabs: the current space first, then the others; favorites last.
-  NSMutableArray<XNTab*>* tabs = [NSMutableArray array];
-  NSArray<XNSpace*>* spaces = _model.spaceList.spaces;
-  NSMutableArray<XNSpace*>* order = [NSMutableArray arrayWithObject:_model.store.space];
-  for (XNSpace* s in spaces) {
-    if (s != _model.store.space) [order addObject:s];
-  }
-  for (XNSpace* s in order) {
-    for (XNTab* t in s.tabs) {
-      if (!t.isNewTabPage) [tabs addObject:t];
-    }
-  }
-  for (XNTab* t in _model.store.favorites) {
-    if (!t.isNewTabPage) [tabs addObject:t];
-  }
-  auto addTab = [&](XNTab* t) {
-    add(XNSuggestionKindSwitchTab, t.title, @"Switch to Tab", nil, t, nil,
-        t.faviconColor, t.url);
-  };
   auto addHistory = [&](XNHistoryEntry* e) {
     add(XNSuggestionKindHistory, e.title, e.url, e.url, nil, nil,
         e.faviconColor ?: XNFaviconColorForURL(e.url), e.url);
   };
-  auto addSite = [&](const Site& s) {
-    add(XNSuggestionKindSite, s.title, s.url, s.url, nil, nil, XNFaviconColorForURL(s.url),
-        s.url);
-  };
-
-  if (text.length == 0) {
-    // Recent history, then open tabs, then popular sites.
+  if (text.length) {
+    BOOL isURL = XNInputLooksLikeURL(text);
+    add(XNSuggestionKindTyped, text, isURL ? (XNURLForInput(text) ?: text) : @"Search",
+        text, nil, isURL ? @"globe" : @"magnifyingglass", nil, nil);
+    if (XNSuggestion* command = [self commandSuggestionForText:text]) [out addObject:command];
+  } else {
     NSInteger n = 0;
     for (XNHistoryEntry* e in _model.history) {
       if (n++ >= 3) break;
       addHistory(e);
     }
-    for (XNTab* t in tabs) {
-      if (t != _model.store.activeTab) addTab(t);
-    }
-    for (XNHistoryEntry* e in _model.history) addHistory(e);
-    for (const Site& s : kSites) addSite(s);
-    return out;
   }
 
-  // 1. The typed text itself.
-  BOOL isURL = XNInputLooksLikeURL(text);
-  add(XNSuggestionKindTyped, text,
-      isURL ? (XNURLForInput(text) ?: text) : @"Search", text, nil,
-      isURL ? @"globe" : @"magnifyingglass", nil, nil);
-
-  // Matching actions (Delete Space…).
-  for (XNSuggestion* command in [self commandSuggestionsForText:text]) {
-    if (!full()) [out addObject:command];
-  }
-
-  // 2. Matches (at most 4, so at least one search suggestion remains).
+  // Current space first, then other spaces, favorites, history and sites.
+  // Reserve one search row when typing. Stop walking as soon as the list fills.
+  const NSUInteger limit = kXNCommandBarRowCount - (text.length ? 1 : 0);
   NSString* needle = text.lowercaseString;
   auto matches = [&](NSString* title, NSString* url) {
-    return [title.lowercaseString containsString:needle] ||
+    return !needle.length || [title.lowercaseString containsString:needle] ||
            [url.lowercaseString containsString:needle];
   };
-  NSInteger limit = kXNCommandBarRowCount - 2;  // Typed row + 1 search.
-  auto room = [&] { return (NSInteger)out.count <= limit; };
-  for (XNTab* t in tabs) {
-    if (room() && matches(t.title, t.url)) addTab(t);
+  XNTab* skip = text.length ? nil : _model.store.activeTab;
+  auto addTabs = [&](NSArray<XNTab*>* tabs) {
+    for (XNTab* t in tabs) {
+      if (out.count >= limit) break;
+      if (t == skip || t.isNewTabPage || !matches(t.title, t.url)) continue;
+      add(XNSuggestionKindSwitchTab, t.title, @"Switch to Tab", nil, t, nil, t.faviconColor, t.url);
+    }
+  };
+  XNSpace* current = _model.store.space;
+  addTabs(current.tabs);
+  for (XNSpace* space in _model.spaceList.spaces) {
+    if (out.count >= limit) break;
+    if (space != current) addTabs(space.tabs);
   }
+  addTabs(_model.store.favorites);
   for (XNHistoryEntry* e in _model.history) {
-    if (room() && matches(e.title, e.url)) addHistory(e);
+    if (out.count >= limit) break;
+    if (matches(e.title, e.url)) addHistory(e);
   }
   for (const Site& s : kSites) {
-    if (room() && matches(s.title, s.url)) addSite(s);
+    if (out.count >= limit) break;
+    if (matches(s.title, s.url)) {
+      add(XNSuggestionKindSite, s.title, s.url, s.url, nil, nil, XNFaviconColorForURL(s.url), s.url);
+    }
   }
+  if (!text.length) return out;
 
-  // 3. Search suggestions fill the rest.
+  // Search suggestions fill the rest.
   for (NSString* suffix in @[
          @"wikipedia", @"reviews", @"news", @"meaning", @"youtube", @"price",
          @"images", @"tutorial"
        ]) {
+    if (full()) break;
     NSString* q = [NSString stringWithFormat:@"%@ %@", text, suffix];
     add(XNSuggestionKindSearch, q, @"Search", q, nil, @"magnifyingglass", nil,
         [@"search:" stringByAppendingString:q]);
@@ -800,33 +757,21 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
       : [suggestions copy];
   for (NSInteger i = 0; i < kXNCommandBarRowCount; ++i) {
     XNSuggestion* s = i < (NSInteger)_suggestions.count ? _suggestions[i] : nil;
-    [_rows[i] configureWith:s model:_model];
+    [_rows[i] configureWith:s selected:i == 0 model:_model];
   }
   _selectedIndex = 0;
-  [self applySelection];
-}
-
-- (void)applySelection {
-  for (NSInteger i = 0; i < (NSInteger)_rows.count; ++i) {
-    _rows[i].selected = i == _selectedIndex;
-  }
 }
 
 - (void)selectSuggestionAtIndex:(NSInteger)index {
-  if (index < 0 || index >= (NSInteger)_suggestions.count ||
-      index == _selectedIndex) {
-    return;
-  }
+  if (index < 0 || index >= (NSInteger)_suggestions.count || index == _selectedIndex) return;
+  _rows[_selectedIndex].selected = NO;
   _selectedIndex = index;
-  [self applySelection];
+  _rows[index].selected = YES;
 }
 
 - (void)moveSelectionBy:(NSInteger)delta {
   NSInteger n = _suggestions.count;
-  if (n == 0) return;
-  NSInteger next = ((_selectedIndex + delta) % n + n) % n;
-  _selectedIndex = -1;  // Force the change through selectSuggestionAtIndex:.
-  [self selectSuggestionAtIndex:next];
+  if (n) [self selectSuggestionAtIndex:((_selectedIndex + delta) % n + n) % n];
 }
 
 - (void)activateSelection {
@@ -834,51 +779,30 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 }
 
 - (void)activateSuggestionAtIndex:(NSInteger)index {
-  if (_closing) {
-    return;
-  }
-  if (index >= 0 && index < (NSInteger)_suggestions.count &&
-      _suggestions[index].kind == XNSuggestionKindCommand) {
-    NSString* name = _suggestions[index].commandName;
+  if (_closing || index < 0) return;
+  XNSuggestion* s = index < (NSInteger)_suggestions.count ? _suggestions[index] : nil;
+  BOOL newTab = _mode == XNCommandBarModeNewTab;
+  if (s && s.kind == XNSuggestionKindCommand) {
+    NSString* name = s.commandName;
     [self stopSession];
     [self requestDismiss];
-    if (_onCommand && name) {
-      _onCommand(name);
-    }
+    if (_onCommand && name) _onCommand(name);
     return;
   }
-  if (_autocompleteSession) {
-    BOOL newTab = _mode == XNCommandBarModeNewTab;
-    if (index >= 0 && index < (NSInteger)_suggestions.count) {
-      [_autocompleteSession openSuggestion:_suggestions[index] newTab:newTab];
-    } else if (index == 0 && _field.stringValue.length) {
-      // Nothing came back (e.g. no search engine): plain navigation.
-      if (newTab) {
-        [_model openNewTabWithInput:_field.stringValue];
-      } else {
-        [_model navigateActiveTabTo:_field.stringValue];
-      }
-    } else {
-      return;
-    }
-    [self stopSession];
-    [self requestDismiss];
-    return;
-  }
-  if (index < 0 || index >= (NSInteger)_suggestions.count) {
-    return;
-  }
-  XNSuggestion* s = _suggestions[index];
-  id<XNBrowserModelProtocol> model = _model;
-  if (s.kind == XNSuggestionKindSwitchTab && s.tab) {
-    [model selectTab:s.tab];
-  } else if (s.input.length) {
-    if (_mode == XNCommandBarModeNewTab) {
-      [model openNewTabWithInput:s.input];
-    } else {
-      [model navigateActiveTabTo:s.input];
+  if (s && _autocompleteSession) {
+    [_autocompleteSession openSuggestion:s newTab:newTab];
+  } else if (s && s.kind == XNSuggestionKindSwitchTab && s.tab) {
+    [_model selectTab:s.tab];
+  } else {
+    // A session without a default result can still navigate plain input.
+    NSString* input = s ? s.input : (_autocompleteSession && index == 0 ? _field.stringValue : nil);
+    if (!s && !input.length) return;
+    if (input.length) {
+      if (newTab) [_model openNewTabWithInput:input];
+      else [_model navigateActiveTabTo:input];
     }
   }
+  [self stopSession];
   [self requestDismiss];
 }
 

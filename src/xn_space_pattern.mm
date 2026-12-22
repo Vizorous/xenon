@@ -479,8 +479,7 @@ NSColor* XNColorFromHexString(NSString* hex) {
 @property(nonatomic) BOOL dark;
 @property(nonatomic) CGSize imageSize;  // Points.
 @property(nonatomic) CGFloat imageScale;
-@property(nonatomic, copy, nullable) NSString* pendingKey;  // A render on the way.
-@property(nonatomic) NSUInteger resizeToken;  // Debounced re-render.
+@property(nonatomic) CGFloat pendingScale;  // For specKey, zero when idle.
 @property(nonatomic) BOOL resizeScheduled;
 @end
 
@@ -816,13 +815,13 @@ static CGFloat GlassTintAlphaForLevel(CGFloat level) {
 
 - (void)viewDidChangeBackingProperties {
   [super viewDidChangeBackingProperties];
-  CGFloat s = self.window.backingScaleFactor ?: 2;
+  CGFloat s = [self patternScale];
   _colorLayer.contentsScale = s;
   for (XNTiledPatternLayer* l in @[ _patternLayer, _patternLayerB ]) {
     if (l.generated) {
       // Keeps the image it has (framed in points) until the new scale's is
       // ready.
-      if (!l.hidden && l.imageScale != s) {
+      if (!l.hidden && (l.imageScale != s || l.pendingScale)) {
         [self loadPatternImageForLayer:l];
       }
     } else {
@@ -865,7 +864,7 @@ static CGFloat GlassTintAlphaForLevel(CGFloat level) {
   const CGRect b = _patternHost.bounds;
   if (!layer.generated || !layer.contents || layer.imageSize.width <= 0) {
     layer.frame = b;
-    if (layer.generated && !layer.hidden && !layer.contents && !layer.pendingKey &&
+    if (layer.generated && !layer.hidden && !layer.contents && !layer.pendingScale &&
         b.size.width > 0 && b.size.height > 0) {
       [self loadPatternImageForLayer:layer];
     }
@@ -881,26 +880,18 @@ static CGFloat GlassTintAlphaForLevel(CGFloat level) {
   layer.frame = CGRectMake(0, h - ih * k, iw * k, ih * k);
   if (!covers && !layer.hidden && !layer.resizeScheduled) {
     layer.resizeScheduled = YES;
-    const NSUInteger token = ++layer.resizeToken;
-    __weak XNSpaceBackgroundView* weakSelf = self;
     __weak XNTiledPatternLayer* weakLayer = layer;
     // A timer (common modes): also fires during live resize.
-    NSTimer* timer = [NSTimer
-        timerWithTimeInterval:0.15
-                      repeats:NO
-                        block:^(NSTimer*) {
-                          XNSpaceBackgroundView* me = weakSelf;
-                          XNTiledPatternLayer* l = weakLayer;
-                          if (!me || !l || l.resizeToken != token) {
-                            return;
-                          }
-                          l.resizeScheduled = NO;
-                          if (l.generated && !l.hidden) {
-                            ++me->_resizeRenderCount;
-                            [me loadPatternImageForLayer:l];
-                          }
-                        }];
-    [NSRunLoop.currentRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+    XNCommonTimer(self, 0.15, NO, ^(XNSpaceBackgroundView* me, NSTimer*) {
+      XNTiledPatternLayer* l = weakLayer;
+      l.resizeScheduled = NO;
+      const CGSize need = me->_patternHost.bounds.size;
+      if (l.generated && !l.hidden &&
+          (l.imageSize.width + 0.5 < need.width || l.imageSize.height + 0.5 < need.height)) {
+        ++me->_resizeRenderCount;
+        [me loadPatternImageForLayer:l];
+      }
+    });
   }
 }
 
@@ -938,12 +929,18 @@ static CGFloat GlassTintAlphaForLevel(CGFloat level) {
     return;
   }
   const CGFloat scale = [self patternScale];
+  if (layer.imageScale == scale && [layer.imageSpecKey isEqualToString:key] &&
+      layer.imageSize.width + 0.5 >= need.width && layer.imageSize.height + 0.5 >= need.height) {
+    layer.pendingScale = 0;
+    return;
+  }
   CGSize size = CGSizeZero;
   CGImageRef image = [XNSpaceGenerator cachedImageForSpecKey:key
                                                     covering:need
                                                        scale:scale
                                                    imageSize:&size];
   if (image) {
+    layer.pendingScale = 0;
     if (image != (__bridge CGImageRef)layer.contents) {
       [self setImage:image size:size scale:scale specKey:key onLayer:layer fade:NO];
     }
@@ -958,10 +955,10 @@ static CGFloat GlassTintAlphaForLevel(CGFloat level) {
       [self setImage:image size:size scale:otherScale specKey:key onLayer:layer fade:NO];
     }
   }
-  if ([layer.pendingKey isEqualToString:key]) {
+  if (layer.pendingScale == scale) {
     return;
   }
-  layer.pendingKey = key;
+  layer.pendingScale = scale;
   __weak XNSpaceBackgroundView* weakSelf = self;
   __weak XNTiledPatternLayer* weakLayer = layer;
   [XNSpaceGenerator
@@ -974,11 +971,11 @@ static CGFloat GlassTintAlphaForLevel(CGFloat level) {
                 completion:^(CGImageRef img, CGSize imgSize, CGFloat imgScale) {
                   XNSpaceBackgroundView* me = weakSelf;
                   XNTiledPatternLayer* l = weakLayer;
-                  if (!me || !l || ![l.pendingKey isEqualToString:key]) {
+                  if (!me || l.pendingScale != imgScale || ![l.specKey isEqualToString:key]) {
                     return;
                   }
-                  l.pendingKey = nil;
-                  if (!img || !l.generated || ![l.specKey isEqualToString:key]) {
+                  l.pendingScale = 0;
+                  if (!img) {
                     return;
                   }
                   // A new picture (another seed / colours, or nothing yet)
@@ -1175,7 +1172,7 @@ static void FadeLayer(CALayer* layer, NSString* key, float from, float to,
       layer.contents = nil;
       layer.specKey = nil;
       layer.imageSpecKey = nil;
-      layer.pendingKey = nil;
+      layer.pendingScale = 0;
       layer.patternID = XNPatternNone;
       layer.frame = _patternHost.bounds;
     }
@@ -1206,7 +1203,10 @@ static void FadeLayer(CALayer* layer, NSString* key, float from, float to,
   layer.seed = seed;
   layer.points = points ?: @[];
   layer.dark = dark;
-  layer.specKey = key;
+  if (![layer.specKey isEqualToString:key]) {
+    layer.pendingScale = 0;
+    layer.specKey = key;
+  }
   layer.hidden = NO;
   [self loadPatternImageForLayer:layer];
   [self layoutPatternLayer:layer];

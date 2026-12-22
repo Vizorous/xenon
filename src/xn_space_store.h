@@ -87,6 +87,8 @@ typedef NS_ENUM(NSInteger, XNSpaceEventKind) {
 @property(nonatomic, readonly) NSArray<XNExtensionAction*>* extensionActions;
 // Recent downloads, newest first.
 @property(nonatomic, readonly) NSArray<XNDownloadItem*>* downloads;
+@property(nonatomic, readonly) BOOL hasUnseenDownloads;
+- (void)markDownloadsSeen;
 // The shown page's permission request, kept while the Space is hidden or not
 // bound yet: the shell shows it whenever it shows this store.
 @property(nonatomic, readonly, nullable) XNPermissionPrompt* permissionPrompt;

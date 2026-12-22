@@ -89,15 +89,6 @@ static NSString* WithoutScheme(NSString* url) {
   return r.location == NSNotFound ? url : [url substringFromIndex:NSMaxRange(r)];
 }
 
-+ (BOOL)text:(NSString*)pattern matchesURL:(NSString*)url {
-  NSString* p = Trimmed(pattern ?: @"");
-  if (p.length == 0 || url.length == 0) {
-    return NO;
-  }
-  return [[self normalizedURL:url] rangeOfString:p options:NSCaseInsensitiveSearch].location !=
-         NSNotFound;
-}
-
 static NSCache<NSString*, NSRegularExpression*>* RegexCache() {
   static NSCache* cache;
   static dispatch_once_t once;
@@ -128,55 +119,49 @@ static NSString* RegexSourceForWildcard(NSString* pattern) {
   return out;
 }
 
-static NSRegularExpression* CachedRegex(NSString* source,
-                                        NSRegularExpressionOptions options,
-                                        NSString* kind) {
-  NSString* key = [NSString stringWithFormat:@"%@:%lu:%@", kind, (unsigned long)options, source];
+// Cache by the original pattern so wildcard translation only runs on a miss.
+static NSRegularExpression* CachedRegex(NSString* pattern, BOOL wildcard) {
+  NSString* key = [(wildcard ? @"w" : @"r") stringByAppendingString:pattern];
   NSRegularExpression* re = [RegexCache() objectForKey:key];
-  if (!re) {
-    re = [NSRegularExpression regularExpressionWithPattern:source options:options error:nil];
-    if (re) {
-      [RegexCache() setObject:re forKey:key];
-    }
-  }
+  if (re) return re;
+  NSRegularExpressionOptions options = NSRegularExpressionCaseInsensitive;
+  if (wildcard) options |= NSRegularExpressionDotMatchesLineSeparators;
+  re = [NSRegularExpression regularExpressionWithPattern:wildcard ? RegexSourceForWildcard(pattern) : pattern
+                                                options:options error:nil];
+  if (re) [RegexCache() setObject:re forKey:key];
   return re;
 }
 
-static BOOL FullMatch(NSRegularExpression* re, NSString* s) {
-  return re && [re firstMatchInString:s options:0 range:NSMakeRange(0, s.length)] != nil;
+static BOOL Matches(NSString* pattern, XNPathfinderMatchMode mode, NSString* full) {
+  NSString* p = Trimmed(pattern ?: @"");
+  if (!p.length) return NO;
+  if (mode == XNPathfinderMatchModeText) {
+    return [full rangeOfString:p options:NSCaseInsensitiveSearch].location != NSNotFound;
+  }
+  BOOL wildcard = mode == XNPathfinderMatchModeWildcard;
+  if (!wildcard && mode != XNPathfinderMatchModeRegex) return NO;
+  // Whitespace is significant in raw regexes. Globs also try the bare host/path.
+  NSRegularExpression* re = CachedRegex(wildcard ? p : pattern, wildcard);
+  auto matches = [&](NSString* s) {
+    return [re firstMatchInString:s options:0 range:NSMakeRange(0, s.length)] != nil;
+  };
+  return matches(full) || (wildcard && matches(WithoutScheme(full)));
+}
+
++ (BOOL)text:(NSString*)pattern matchesURL:(NSString*)url {
+  return [self pattern:pattern mode:XNPathfinderMatchModeText matchesURL:url];
 }
 
 + (BOOL)wildcard:(NSString*)pattern matchesURL:(NSString*)url {
-  NSString* p = Trimmed(pattern ?: @"");
-  if (p.length == 0 || url.length == 0) {
-    return NO;
-  }
-  NSRegularExpression* re = CachedRegex(
-      RegexSourceForWildcard(p),
-      NSRegularExpressionCaseInsensitive | NSRegularExpressionDotMatchesLineSeparators, @"w");
-  NSString* full = [self normalizedURL:url];
-  return FullMatch(re, full) || FullMatch(re, WithoutScheme(full));
+  return [self pattern:pattern mode:XNPathfinderMatchModeWildcard matchesURL:url];
 }
 
 + (BOOL)regex:(NSString*)pattern matchesURL:(NSString*)url {
-  if (Trimmed(pattern ?: @"").length == 0 || url.length == 0) {
-    return NO;
-  }
-  NSRegularExpression* re = CachedRegex(pattern, NSRegularExpressionCaseInsensitive, @"r");
-  if (!re) {
-    return NO;
-  }
-  NSString* full = [self normalizedURL:url];
-  return [re firstMatchInString:full options:0 range:NSMakeRange(0, full.length)] != nil;
+  return [self pattern:pattern mode:XNPathfinderMatchModeRegex matchesURL:url];
 }
 
 + (BOOL)pattern:(NSString*)pattern mode:(XNPathfinderMatchMode)mode matchesURL:(NSString*)url {
-  switch (mode) {
-    case XNPathfinderMatchModeText: return [self text:pattern matchesURL:url];
-    case XNPathfinderMatchModeWildcard: return [self wildcard:pattern matchesURL:url];
-    case XNPathfinderMatchModeRegex: return [self regex:pattern matchesURL:url];
-  }
-  return NO;
+  return url.length && Matches(pattern, mode, [self normalizedURL:url]);
 }
 
 + (NSString*)errorForPattern:(NSString*)pattern mode:(XNPathfinderMatchMode)mode {
@@ -184,16 +169,18 @@ static BOOL FullMatch(NSRegularExpression* re, NSString* s) {
     return @"Enter a pattern";
   }
   if (mode == XNPathfinderMatchModeRegex &&
-      !CachedRegex(pattern, NSRegularExpressionCaseInsensitive, @"r")) {
+      !CachedRegex(pattern, NO)) {
     return @"Invalid regular expression";
   }
   return nil;
 }
 
 + (NSInteger)indexOfFirstRuleIn:(NSArray<XNPathfinderRule*>*)rules forURL:(NSString*)url {
+  if (!rules.count || !url.length) return NSNotFound;
+  NSString* full = [self normalizedURL:url];
   for (NSUInteger i = 0; i < rules.count; ++i) {
     XNPathfinderRule* rule = rules[i];
-    if (rule.enabled && !rule.validityError && [rule matchesURL:url]) {
+    if (rule.enabled && Matches(rule.pattern, rule.mode, full)) {
       return (NSInteger)i;
     }
   }
@@ -352,6 +339,10 @@ static NSString* ActionName(XNPathfinderAction a) {
   }
   return [XNPathfinderSmartCheck titleLooksLikeAccessError:_title];
 }
+@end
+
+@interface XNPathfinderDecision ()
+@property(nonatomic) BOOL noMatchingRule;
 @end
 
 @implementation XNPathfinderDecision
@@ -631,7 +622,10 @@ static XNPathfinderStore* gSharedStore;
   if (![XNPathfinderMatcher isRoutableURL:nav.url]) return none(@"not a web URL");
   if (nav.openedByRoute || [self wasRecentlyRouted:nav.url]) return none(@"opened by a route");
   NSInteger i = [XNPathfinderMatcher indexOfFirstRuleIn:_rules forURL:nav.url];
-  if (i == NSNotFound) return none(@"no rule");
+  if (i == NSNotFound) {
+    d.noMatchingRule = YES;
+    return none(@"no rule");
+  }
   XNPathfinderRule* rule = _rules[(NSUInteger)i];
   d.rule = rule;
   if (rule.action == XNPathfinderActionIgnore) return none(@"ignored by rule");
@@ -1040,7 +1034,7 @@ static NSString* HostForSuggestion(NSString* url) {
     [_host pathfinder:self
         showSuggestion:[self suggestionKind:XNPathfinderSuggestionKindAsk url:nav.url target:d.target context:context]
             forContext:context];
-  } else if (_store.smartCheckEnabled && [d.reason isEqualToString:@"no rule"]) {
+  } else if (_store.smartCheckEnabled && d.noMatchingRule) {
     [self smartCheckNavigation:nav context:context includeUnloaded:NO];
   }
   return d;

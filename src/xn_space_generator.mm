@@ -602,7 +602,7 @@ constexpr size_t kCacheCostLimit = 192u * 1024 * 1024;
 
 NSUInteger g_hits = 0, g_misses = 0, g_renders = 0;
 double g_last_ms = 0;
-uint64_t g_tick = 0;
+size_t g_cacheCost = 0;
 
 }  // namespace
 
@@ -612,7 +612,6 @@ uint64_t g_tick = 0;
 @property(nonatomic) CGSize size;
 @property(nonatomic) CGFloat scale;
 @property(nonatomic) size_t cost;
-@property(nonatomic) uint64_t lastUse;
 @end
 
 @implementation XNPatternCacheEntry
@@ -639,12 +638,21 @@ dispatch_queue_t RenderQueue() {
   return q;
 }
 
+// Oldest first. Touch only on a real hit, not a temporary placeholder.
+void Touch(XNPatternCacheEntry* entry) {
+  NSMutableArray* cache = Cache();
+  if (entry != cache.lastObject) {
+    [cache removeObjectIdenticalTo:entry];
+    [cache addObject:entry];
+  }
+}
+
 void Insert(NSString* specKey, CGImageRef image, CGSize size, CGFloat scale) {
   NSMutableArray<XNPatternCacheEntry*>* cache = Cache();
   for (XNPatternCacheEntry* e in cache) {
     if ([e.specKey isEqualToString:specKey] && CGSizeEqualToSize(e.size, size) &&
         e.scale == scale) {
-      e.lastUse = ++g_tick;
+      Touch(e);
       return;
     }
   }
@@ -654,24 +662,11 @@ void Insert(NSString* specKey, CGImageRef image, CGSize size, CGFloat scale) {
   e.size = size;
   e.scale = scale;
   e.cost = CGImageGetBytesPerRow(image) * CGImageGetHeight(image);
-  e.lastUse = ++g_tick;
   [cache addObject:e];
-  size_t total = 0;
-  for (XNPatternCacheEntry* x in cache) {
-    total += x.cost;
-  }
-  while (total > kCacheCostLimit && cache.count > 1) {
-    XNPatternCacheEntry* oldest = nil;
-    for (XNPatternCacheEntry* x in cache) {
-      if (x != e && (!oldest || x.lastUse < oldest.lastUse)) {
-        oldest = x;
-      }
-    }
-    if (!oldest) {
-      break;
-    }
-    total -= oldest.cost;
-    [cache removeObject:oldest];
+  g_cacheCost += e.cost;
+  while (g_cacheCost > kCacheCostLimit && cache.count > 1) {
+    g_cacheCost -= cache.firstObject.cost;
+    [cache removeObjectAtIndex:0];
   }
 }
 
@@ -750,7 +745,7 @@ void Insert(NSString* specKey, CGImageRef image, CGSize size, CGFloat scale) {
     return nil;
   }
   ++g_hits;
-  best.lastUse = ++g_tick;
+  Touch(best);
   if (outSize) {
     *outSize = best.size;
   }
@@ -843,6 +838,7 @@ void Insert(NSString* specKey, CGImageRef image, CGSize size, CGFloat scale) {
 
 + (void)resetCacheForTesting {
   [Cache() removeAllObjects];
+  g_cacheCost = 0;
   g_hits = g_misses = 0;
 }
 

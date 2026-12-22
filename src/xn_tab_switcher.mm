@@ -214,13 +214,9 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
       [self commit];
       return;
     }
-    __weak XNTabSwitcher* weakSelf = self;
-    _showTimer = [NSTimer timerWithTimeInterval:gShowDelay
-                                        repeats:NO
-                                          block:^(NSTimer*) {
-                                            [weakSelf showPanel];
-                                          }];
-    [NSRunLoop.currentRunLoop addTimer:_showTimer forMode:NSRunLoopCommonModes];
+    _showTimer = XNCommonTimer(self, gShowDelay, NO, ^(XNTabSwitcher* me, NSTimer*) {
+      [me showPanel];
+    });
     return;
   }
   const NSInteger n = (NSInteger)_tabs.count;
@@ -384,29 +380,12 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 
 // A soft shadow outside the glass only (it would show through the glass).
 - (void)addShadowToPanel:(NSView*)panel {
-  const CGFloat pad = 80;
   CALayer* shadow = [CALayer layer];
-  shadow.frame = NSInsetRect(panel.bounds, -pad, -pad);
-  CGPathRef round = CGPathCreateWithRoundedRect(CGRectMake(pad, pad, NSWidth(panel.bounds), NSHeight(panel.bounds)),
-                                                kPanelRadius, kPanelRadius, nullptr);
-  CGMutablePathRef outside = CGPathCreateMutable();
-  CGPathAddRect(outside, nullptr, shadow.bounds);
-  CGPathAddPath(outside, nullptr, round);
-  CAShapeLayer* mask = [CAShapeLayer layer];
-  mask.frame = shadow.bounds;
-  mask.path = outside;
-  mask.fillRule = kCAFillRuleEvenOdd;
-  shadow.mask = mask;
-  shadow.shadowPath = round;
   [panel.effectiveAppearance performAsCurrentDrawingAppearance:^{
-    shadow.shadowColor = XNDynamicColor(XNRGBA(0, 0, 0, 0.25), XNRGBA(0, 0, 0, 0.5)).CGColor;
+    XNLayoutOuterShadow(shadow, panel.bounds, 80, kPanelRadius, 24,
+                        CGSizeMake(0, -10), XNDynamicColor(XNRGBA(0, 0, 0, 0.25), XNRGBA(0, 0, 0, 0.5)));
   }];
-  shadow.shadowOpacity = 1;
-  shadow.shadowRadius = 24;
-  shadow.shadowOffset = CGSizeMake(0, -10);
   [panel.layer addSublayer:shadow];
-  CGPathRelease(round);
-  CGPathRelease(outside);
 }
 
 - (void)updateSelection {

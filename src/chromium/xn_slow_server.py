@@ -8,7 +8,8 @@
 #                matchMedia('(prefers-color-scheme: dark)') and keeps it updated
 #   anything else: a static file from <root> when a root dir is given
 # Usage: xn_slow_server.py [port [root]]   (default 8799, no root)
-import mimetypes, os, sys, time
+import mimetypes, sys, time
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SCHEME = b"""<!doctype html><title>init</title><body>scheme<script>
@@ -24,11 +25,20 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def _send(self, body, ctype):
-        self.send_response(200)
+    def handle(self):
+        # Navigation, cancellation and closing a tab can all end a slow response.
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _send(self, body, ctype, code=200, headers=None):
+        self.send_response(code)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -53,14 +63,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             code, title = 404, 'Not found'
         body = ('<!doctype html><title>%s</title><body>%s' % (title, title)).encode()
-        self.send_response(code)
-        self.send_header('Content-Type', 'text/html')
-        self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
-        for k, v in extra.items():
-            self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body)
+        self._send(body, 'text/html', code, extra)
 
     def do_GET(self):
         path, _, query = self.path.partition('?')
@@ -85,10 +88,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(SCHEME, 'text/html')
         elif path.startswith('/pf/'):
             self._pf(path[4:])
-        elif ROOT and os.path.isfile(os.path.join(ROOT, os.path.basename(path))):
-            f = os.path.join(ROOT, os.path.basename(path))
-            self._send(open(f, 'rb').read(),
-                       mimetypes.guess_type(f)[0] or 'application/octet-stream')
+        elif ROOT and (file := Path(ROOT) / path.rsplit('/', 1)[-1]).is_file():
+            self._send(file.read_bytes(),
+                       mimetypes.guess_type(str(file))[0] or 'application/octet-stream')
         else:
             self.send_error(404)
 

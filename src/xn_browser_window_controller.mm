@@ -189,30 +189,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 }
 - (void)layout {
   [super layout];
-  NSRect b = self.bounds;
-  CGFloat pad = 60;
-  [CATransaction begin];
-  [CATransaction setDisableActions:YES];
-  _shadow.frame = NSInsetRect(b, -pad, -pad);
-  CGRect local = CGRectMake(pad, pad, NSWidth(b), NSHeight(b));
-  CGPathRef round =
-      CGPathCreateWithRoundedRect(local, _cornerRadius, _cornerRadius, nullptr);
-  CGMutablePathRef outside = CGPathCreateMutable();
-  CGPathAddRect(outside, nullptr, _shadow.bounds);
-  CGPathAddPath(outside, nullptr, round);
-  CAShapeLayer* mask = [CAShapeLayer layer];
-  mask.frame = _shadow.bounds;
-  mask.path = outside;
-  mask.fillRule = kCAFillRuleEvenOdd;
-  _shadow.mask = mask;
-  _shadow.shadowPath = round;
-  _shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.28].CGColor;
-  _shadow.shadowOpacity = 1;
-  _shadow.shadowRadius = 18;
-  _shadow.shadowOffset = CGSizeMake(4, 0);
-  [CATransaction commit];
-  CGPathRelease(round);
-  CGPathRelease(outside);
+  XNLayoutOuterShadow(_shadow, self.bounds, 60, _cornerRadius, 18, CGSizeMake(4, 0),
+                      [NSColor colorWithWhite:0 alpha:0.28]);
 }
 @end
 
@@ -1454,14 +1432,6 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   return _wash;
 }
 
-// The loading bar takes the first colour of a Space (nil: default accent).
-- (NSColor*)loadingBarColorOfSpaceAtIndex:(NSInteger)index {
-  if (self.privateWindow || index < 0 || index >= (NSInteger)_model.spaceList.spaces.count) {
-    return nil;
-  }
-  return XNCleanBackgroundPoints(_model.spaceList.spaces[index].backgroundPoints).firstObject;
-}
-
 - (void)updateLoadingBarColor {
   XNSpace* space = _model.store.space;
   _loadingBar.barColor = (space && !self.privateWindow)
@@ -1573,18 +1543,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _driveTo = to;
   _spaceDriverStart = CACurrentMediaTime();
   [self blendSpaceColorsFrom:from to:to progress:0];
-  __weak XNBrowserWindowController* weakSelf = self;
-  _spaceDriver = [NSTimer timerWithTimeInterval:1.0 / 60
-                                        repeats:YES
-                                          block:^(NSTimer* timer) {
-                                            XNBrowserWindowController* me = weakSelf;
-                                            if (!me || me->_spaceDriver != timer) {
-                                              [timer invalidate];
-                                              return;
-                                            }
-                                            [me tickSpaceDriver];
-                                          }];
-  [NSRunLoop.mainRunLoop addTimer:_spaceDriver forMode:NSRunLoopCommonModes];
+  _spaceDriver = XNCommonTimer(self, 1.0 / 60, YES, ^(XNBrowserWindowController* me, NSTimer* timer) {
+    if (me->_spaceDriver == timer) [me tickSpaceDriver];
+    else [timer invalidate];
+  });
 }
 
 - (void)tickSpaceDriver {
@@ -2022,18 +1984,13 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
     self->_emptyState.animator.alphaValue = empty ? 1 : 0;
   }];
   // Hidden (no longer swallowing the pointer) only once fully faded out.
-  __weak XNBrowserWindowController* weakSelf = self;
-  NSTimer* done = [NSTimer timerWithTimeInterval:kSidebarToggleDuration + 0.05
-                                         repeats:NO
-                                           block:^(NSTimer*) {
-                                             XNBrowserWindowController* me = weakSelf;
-                                             if (me && generation == me->_emptyFadeGeneration &&
-                                                 !me->_emptyShown) {
-                                               me->_emptyState.hidden = YES;
-                                               me->_emptyState.alphaValue = 1;
-                                             }
-                                           }];
-  [NSRunLoop.mainRunLoop addTimer:done forMode:NSRunLoopCommonModes];
+  XNCommonTimer(self, kSidebarToggleDuration + 0.05, NO, ^(XNBrowserWindowController* me, NSTimer*) {
+    if (generation == me->_emptyFadeGeneration &&
+        !me->_emptyShown) {
+      me->_emptyState.hidden = YES;
+      me->_emptyState.alphaValue = 1;
+    }
+  });
 }
 
 #pragma mark Space slide: top bar and empty state
@@ -2399,10 +2356,9 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   [alert beginSheetModalForWindow:self.window
                 completionHandler:^(NSModalResponse response) {
                   XNBrowserWindowController* me = weakSelf;
-                  if (me) {
-                    me->_spaceCreationAlert = nil;
-                    me->_spaceCreationForm = nil;
-                  }
+                  if (!me) return;
+                  me->_spaceCreationAlert = nil;
+                  me->_spaceCreationForm = nil;
                   if (response != NSAlertFirstButtonReturn) {
                     return;
                   }
@@ -2675,6 +2631,7 @@ NSString* const XNDeleteSpaceWarning =
   [alert beginSheetModalForWindow:self.window
                 completionHandler:^(NSModalResponse response) {
                   XNBrowserWindowController* me = weakSelf;
+                  if (!me) return;
                   me->_deleteSpaceAlert = nil;
                   if (response == NSAlertFirstButtonReturn) {
                     [me performDeleteSpace:space];
@@ -2782,22 +2739,11 @@ static NSRect ScreenRectOf(NSView* view) {
 }
 
 - (void)closeTabsToTheRightOfActive {
-  XNSpace* space = _model.store.space;
-  if (_model.store.selectedFavorite || space.activeIndex < 0) {
-    return;
-  }
-  for (NSInteger i = (NSInteger)space.tabs.count - 1; i > space.activeIndex;
-       --i) {
-    [_model closeTabAtIndex:i];
-  }
+  if (!_model.store.selectedFavorite) [_model closeTabsBelowIndex:_model.store.space.activeIndex];
 }
 
 - (void)closeOtherTabsInSpace {
-  XNSpace* space = _model.store.space;
-  if (_model.store.selectedFavorite || space.activeIndex < 0) {
-    return;
-  }
-  [_model closeOtherTabsExceptIndex:space.activeIndex];
+  if (!_model.store.selectedFavorite) [_model closeOtherTabsExceptIndex:_model.store.space.activeIndex];
 }
 
 - (NSView*)floatingToggle {
@@ -2875,17 +2821,12 @@ static NSRect ScreenRectOf(NSView* view) {
   // the animation group's completion: it can fire early or never when the
   // layout animates implicitly).
   if (_sidebarSliding) {
-    __weak XNBrowserWindowController* weakSelf = self;
-    NSTimer* done = [NSTimer timerWithTimeInterval:duration + 0.05
-                                           repeats:NO
-                                             block:^(NSTimer*) {
-                                               XNBrowserWindowController* me = weakSelf;
-                                               if (me && generation == me->_slideGeneration) {
-                                                 me->_sidebarSliding = NO;
-                                                 [me updateClickThrough];
-                                               }
-                                             }];
-    [NSRunLoop.mainRunLoop addTimer:done forMode:NSRunLoopCommonModes];
+    XNCommonTimer(self, duration + 0.05, NO, ^(XNBrowserWindowController* me, NSTimer*) {
+      if (generation == me->_slideGeneration) {
+        me->_sidebarSliding = NO;
+        [me updateClickThrough];
+      }
+    });
   }
 }
 
@@ -3546,17 +3487,13 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
                        duration:animated && peek.window ? XNLinkPeekView.closeDuration : 0];
   }
   if (!animated || !peek.window) {
+    [peek resetAnimations];
     [peek removeFromSuperview];
     return;
   }
   __weak XNLinkPeekView* weakPeek = peek;
   [peek animateOutWithCompletion:^{
-    XNLinkPeekView* strongPeek = weakPeek;
-    // Shown again meanwhile: leave it.
-    if (strongPeek && strongPeek != self->_linkPeek) {
-      [strongPeek removeFromSuperview];
-      strongPeek.alphaValue = 1;
-    }
+    [weakPeek removeFromSuperview];
   }];
 }
 

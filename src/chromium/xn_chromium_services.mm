@@ -660,21 +660,16 @@ NSArray<XNDownloadItem*>* ChromiumServices::Downloads() {
   if (!manager) {
     return out;
   }
-  content::DownloadManager::DownloadVector all;
-  manager->GetAllDownloads(&all);
-  std::vector<download::DownloadItem*> items;
-  for (download::DownloadItem* item : all) {
-    if (item && !item->IsTemporary() && !item->IsTransient()) {
-      items.push_back(item);
-    }
-  }
-  std::sort(items.begin(), items.end(),
-            [](download::DownloadItem* a, download::DownloadItem* b) {
-              return a->GetStartTime() > b->GetStartTime();
-            });
-  if (items.size() > kMaxDownloads) {
-    items.resize(kMaxDownloads);
-  }
+  content::DownloadManager::DownloadVector items;
+  manager->GetAllDownloads(&items);
+  std::erase_if(items, [](const auto& item) {
+    return !item || item->IsTemporary() || item->IsTransient();
+  });
+  // Only the newest downloads are shown. Don't copy or sort the entire history.
+  const size_t count = std::min(items.size(), kMaxDownloads);
+  std::partial_sort(items.begin(), items.begin() + count, items.end(),
+                    [](const auto& a, const auto& b) { return a->GetStartTime() > b->GetStartTime(); });
+  items.resize(count);
   for (download::DownloadItem* item : items) {
     XNDownloadItem* d = [[XNDownloadItem alloc] init];
     d.identifier = base::SysUTF8ToNSString(item->GetGuid());

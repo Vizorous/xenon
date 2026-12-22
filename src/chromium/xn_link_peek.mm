@@ -197,17 +197,26 @@ bool LinkPeek::IsPinnedOrFavorite(content::WebContents* contents) {
 }
 
 // static
-void LinkPeek::Register(std::unique_ptr<LinkPeek> peek) {
-  const BrowserWindowInterface* browser = peek->browser_;
-  auto it = Peeks().find(browser);
-  if (it != Peeks().end()) {
-    // A closing one waiting for its posted deletion: delete it later.
-    std::unique_ptr<LinkPeek> old = std::move(it->second);
-    Peeks().erase(it);
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce([](std::unique_ptr<LinkPeek>) {}, std::move(old)));
+LinkPeek* LinkPeek::Create(BrowserWindowInterface* browser,
+                            std::unique_ptr<content::WebContents> contents) {
+  std::unique_ptr<LinkPeek> peek(new LinkPeek(browser, std::move(contents)));
+  auto& slot = Peeks()[browser];
+  if (slot) {
+    // A reentrant open can replace a peek still inside a page callback.
+    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(slot));
   }
-  Peeks()[browser] = std::move(peek);
+  slot = std::move(peek);
+  return slot.get();
+}
+
+// static
+LinkPeek* LinkPeek::Reusable(BrowserWindowInterface* browser) {
+  LinkPeek* peek = Existing(browser);
+  if (peek && !peek->OnOpenerTab()) {
+    peek->Close();
+    return nullptr;
+  }
+  return peek;
 }
 
 // static
@@ -216,24 +225,16 @@ LinkPeek* LinkPeek::OpenURL(BrowserWindowInterface* browser,
   if (!XenonWindowOf(browser)) {
     return nullptr;
   }
-  if (LinkPeek* hidden = Existing(browser); hidden && !hidden->OnOpenerTab()) {
-    hidden->Close();  // Another tab's peek: this tab gets its own.
+  LinkPeek* peek = Reusable(browser);
+  const bool opening = !peek;
+  if (opening) {
+    content::WebContents::CreateParams create(browser->GetProfile());
+    peek = Create(browser, content::WebContents::Create(create));
   }
-  if (LinkPeek* open = ForBrowser(browser)) {
-    content::NavigationController::LoadURLParams load(params);
-    open->contents_->GetController().LoadURLWithParams(load);
-    open->Show(false);
-    return open;
-  }
-  content::WebContents::CreateParams create(browser->GetProfile());
-  std::unique_ptr<LinkPeek> peek(
-      new LinkPeek(browser, content::WebContents::Create(create)));
-  LinkPeek* raw = peek.get();
-  Register(std::move(peek));
   content::NavigationController::LoadURLParams load(params);
-  raw->contents_->GetController().LoadURLWithParams(load);
-  raw->Show(true);
-  return raw;
+  peek->contents_->GetController().LoadURLWithParams(load);
+  peek->Show(opening);
+  return peek;
 }
 
 // static
@@ -243,10 +244,7 @@ LinkPeek* LinkPeek::Adopt(BrowserWindowInterface* browser,
   if (!XenonWindowOf(browser)) {
     return nullptr;
   }
-  if (LinkPeek* hidden = Existing(browser); hidden && !hidden->OnOpenerTab()) {
-    hidden->Close();  // Another tab's peek: this tab gets its own.
-  }
-  if (LinkPeek* open = ForBrowser(browser)) {
+  if (LinkPeek* open = Reusable(browser)) {
     if (target_url.is_valid() && !target_url.IsAboutBlank()) {
       open->Navigate(target_url, ui::PAGE_TRANSITION_LINK);
       open->Show(false);
@@ -254,22 +252,15 @@ LinkPeek* LinkPeek::Adopt(BrowserWindowInterface* browser,
     }
     open->Close();
   }
-  std::unique_ptr<LinkPeek> peek(new LinkPeek(browser, std::move(contents)));
-  LinkPeek* raw = peek.get();
-  Register(std::move(peek));
-  raw->Show(true);
-  return raw;
+  LinkPeek* peek = Create(browser, std::move(contents));
+  peek->Show(true);
+  return peek;
 }
 
 // static
 void LinkPeek::DestroyFor(const BrowserWindowInterface* browser) {
-  auto it = Peeks().find(browser);
-  if (it == Peeks().end()) {
-    return;
-  }
-  std::unique_ptr<LinkPeek> peek = std::move(it->second);
-  Peeks().erase(it);
-  peek.reset();
+  // Remove the entry before destruction, which can call back into Peeks().
+  (void)Peeks().extract(browser);
 }
 
 LinkPeek::LinkPeek(BrowserWindowInterface* browser,
@@ -303,12 +294,10 @@ LinkPeek::~LinkPeek() {
     view_.onExpand = nil;
     view_.onBack = nil;
     view_.onForward = nil;
-    view_.onPageFrameChange = nil;
     view_.onAnimationEnd = nil;
+    DetachPageView();
     [view_ removeFromSuperview];
-    view_ = nil;
   }
-  DetachPageView();
   Observe(nullptr);
   if (tab_) {
     if (contents_->GetDelegate() == this) {
@@ -318,9 +307,9 @@ LinkPeek::~LinkPeek() {
             web_modal::WebContentsModalDialogManager::FromWebContents(contents_)) {
       modal->SetDelegate(nullptr);
     }
+    contents_ = nullptr;
     tab_.reset();
   }
-  contents_ = nullptr;
 }
 
 content::WebContentsDelegate* LinkPeek::BrowserDelegate() const {
@@ -398,18 +387,13 @@ void LinkPeek::Show(bool animated) {
       }
     };
     view_.onBack = ^{
-      if (weak && weak->contents_->GetController().CanGoBack()) {
-        weak->contents_->GetController().GoBack();
+      if (weak) {
+        weak->HandleCommand(IDC_BACK);
       }
     };
     view_.onForward = ^{
-      if (weak && weak->contents_->GetController().CanGoForward()) {
-        weak->contents_->GetController().GoForward();
-      }
-    };
-    view_.onPageFrameChange = ^(NSRect) {
       if (weak) {
-        weak->PlacePageView();
+        weak->HandleCommand(IDC_FORWARD);
       }
     };
   }
@@ -421,38 +405,30 @@ void LinkPeek::Show(bool animated) {
   if (!OnOpenerTab()) {
     return;  // Shown when its tab is active again (OnTabStripModelChanged).
   }
-  if (!clip_) {
-    clip_ = [[NSView alloc] initWithFrame:NSZeroRect];
-    clip_.wantsLayer = YES;
-    clip_.layer.masksToBounds = YES;
-    clip_.layer.cornerRadius = 12;
-    // The card's bottom corners (the strip is above); not flipped.
-    clip_.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
-    clip_.autoresizesSubviews = YES;
-    // Glass first; the page fades in over it once it has painted.
-    XNGlassView* glass = [[XNGlassView alloc] initWithFrame:NSZeroRect];
+  // The card already provides a rounded, autoresizing host. Mark that
+  // host with the Chromium widget owner so page input reaches its widget.
+  NSView* page = contents_->GetNativeView().GetNativeNSView();
+  const bool attach = view_.contentView != page;
+  if (attach) {
+    [page removeFromSuperview];
+    view_.contentView = page;
+  }
+  views::Widget* widget = window->browser_view() ? window->browser_view()->GetWidget() : nullptr;
+  NSWindow* proxy = widget ? widget->GetNativeWindow().GetNativeNSWindow() : nil;
+  SharedWindowSetViewOwner(page.superview, proxy);
+  view_.backgroundPageView = widget ? widget->GetNativeView().GetNativeNSView() : nil;
+  if (attach) {
+    XNGlassView* glass = [[XNGlassView alloc] initWithFrame:page.frame];
     glass.strength = 1;
     glass.blur = 1;
-    glass.frame = clip_.bounds;
     glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [clip_ addSubview:glass];
+    [page.superview addSubview:glass positioned:NSWindowBelow relativeTo:page];
     glass_ = glass;
-  }
-  NSView* page = contents_->GetNativeView().GetNativeNSView();
-  if (page.superview != clip_) {
-    [page removeFromSuperview];
-    page.frame = clip_.bounds;
-    page.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [clip_ addSubview:page];
-    if (glass_) {
-      page.alphaValue = 0;
-    }
+    page.alphaValue = 0;
     if (!contents_->IsLoading() && !contents_->GetController().IsInitialNavigation()) {
       RevealPage();
     }
   }
-  // In the card before it animates in: the page grows with it.
-  PlacePageView();
   const bool was_shown = controller.linkPeek == view_ && view_.superview;
   const bool animate_in = animated && !was_shown;
   [controller showLinkPeek:view_
@@ -492,44 +468,10 @@ void LinkPeek::Hide() {
   DetachPageView();
 }
 
-// The page lives in the card (its page hole), above the Xenon chrome: the
-// chrome (backdrop, top bar) is drawn above the Browser's own content view,
-// so a page there only showed where the chrome has its page hole (the normal
-// page's rect), never in the card's taller hole. Chromium still finds its
-// widget through the owner mark (SharedWindowSetViewOwner), and its mouse
-// hit test ([window.contentView hitTest:]) reaches it in the chrome.
-void LinkPeek::PlacePageView() {
-  XenonWindow* window = XenonWindowOf(browser_);
-  if (!window || !clip_ || closing_ || !view_ || !window->browser_view()) {
-    return;
-  }
-  views::Widget* widget = window->browser_view()->GetWidget();
-  NSWindow* proxy = widget ? widget->GetNativeWindow().GetNativeNSWindow() : nil;
-  xenon::SharedWindowSetViewOwner(clip_, proxy);
-  // The page behind (Browser's content view): contracts with the top bar.
-  view_.backgroundPageView = widget ? widget->GetNativeView().GetNativeNSView() : nil;
-  if (view_.contentView != clip_) {
-    view_.contentView = clip_;
-  }
-}
-
-void LinkPeek::SchedulePlacePageView() {
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&LinkPeek::PlacePageView, weak_factory_.GetWeakPtr()));
-}
-
 void LinkPeek::DetachPageView() {
-  if (view_ && view_.contentView == clip_) {
-    view_.contentView = nil;
-  }
-  if (contents_) {
-    NSView* page = contents_->GetNativeView().GetNativeNSView();
-    if (page.superview == clip_) {
-      [page removeFromSuperview];
-    }
-  }
-  [clip_ removeFromSuperview];
-  clip_ = nil;
+  // Promotion can happen before first paint. Never transfer a hidden page.
+  view_.contentView.alphaValue = 1;
+  view_.contentView = nil;
   glass_ = nil;
 }
 
@@ -580,6 +522,10 @@ void LinkPeek::Close() {
   if (!animated) {
     DetachPageView();
   }
+  DeleteAfterClose(animated);
+}
+
+void LinkPeek::DeleteAfterClose(bool animated) {
   auto it = Peeks().find(browser_);
   if (it == Peeks().end() || it->second.get() != this) {
     if (animated) {
@@ -618,19 +564,15 @@ void LinkPeek::Promote() {
   TabStripModel* strip = browser_->GetTabStripModel();
   strip->RemoveObserver(this);
   contents_->SetDelegate(nullptr);
+  DeleteAfterClose(false);
+  // No observer remains to tell us when the tab or browser goes away.
+  contents_ = nullptr;
+  browser_ = nullptr;
   // The same WebContents (and every tab feature) becomes the active tab:
   // nothing reloads. The Xenon model files it in the Space like any tab
   // Chromium opened.
   strip->InsertDetachedTabAt(strip->count(), std::move(tab_),
                              AddTabTypes::ADD_ACTIVE);
-  auto it = Peeks().find(browser_);
-  if (it == Peeks().end() || it->second.get() != this) {
-    return;
-  }
-  std::unique_ptr<LinkPeek> self = std::move(it->second);
-  Peeks().erase(it);
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce([](std::unique_ptr<LinkPeek>) {}, std::move(self)));
 }
 
 void LinkPeek::RouteFindBar(bool to_peek) {
@@ -873,9 +815,6 @@ void LinkPeek::OnTabStripModelChanged(TabStripModel* tab_strip_model,
     }
     Show(false);
   }
-  // A newly shown tab's page view is added on top of the content view:
-  // put the peek's back above it.
-  SchedulePlacePageView();
 }
 
 void LinkPeek::OnTabStripModelDestroyed(TabStripModel* tab_strip_model) {

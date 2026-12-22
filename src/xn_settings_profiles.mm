@@ -151,19 +151,24 @@ NSString* XNRemoveProfileText() {
   return self.model && !self.model.privateWindow;
 }
 
-- (XNProfileInfo*)selectedProfile {
-  for (XNProfileInfo* p in _profiles) {
-    if ([p.identifier isEqualToString:_selectedProfileID]) {
-      return p;
-    }
+- (NSUInteger)indexOfProfile:(NSString*)identifier {
+  for (NSUInteger i = 0; i < _profiles.count; ++i) {
+    if ([_profiles[i].identifier isEqualToString:identifier]) return i;
   }
-  return nil;
+  return NSNotFound;
+}
+
+- (XNProfileInfo*)selectedProfile {
+  NSUInteger row = [self indexOfProfile:_selectedProfileID];
+  return row == NSNotFound ? nil : _profiles[row];
 }
 
 #pragma mark Building
 
 - (void)invalidate {
   ++_loadGeneration;
+  _loadingSettings = NO;
+  _shownSettings = nil;
   [super invalidate];
   _profileTable = nil;
   _dataRows = nil;
@@ -207,9 +212,6 @@ static void SoftenSecondaryText(NSView* v) {
   if (![self modelHasProfiles]) {
     return WrapPane(@[ intro, Note(@"Profiles cannot be managed from a private window.") ], @[]);
   }
-  _loadGeneration++;
-  _shownSettings = nil;
-  _loadingSettings = NO;
   NSView* list = [self buildListCard];
   NSView* column = [self buildSettingsColumn];
   NSStackView* main = XNHStack(@[ list, column ], kColumnGap);
@@ -407,51 +409,27 @@ static void SoftenSecondaryText(NSView* v) {
   id<XNBrowserModelProtocol> model = self.model;
   _profiles = [self modelHasProfiles] ? model.profiles : @[];
   [_profileTable reloadData];
-  NSInteger row = -1;
-  for (NSUInteger i = 0; i < _profiles.count; ++i) {
-    if ([_profiles[i].identifier isEqualToString:wanted]) {
-      row = (NSInteger)i;
-    }
-  }
-  if (row < 0) {
-    // The current Space's profile, else the first.
-    NSString* current = model.store.space.profileIdentifier;
-    for (NSUInteger i = 0; i < _profiles.count && row < 0; ++i) {
-      if ([_profiles[i].identifier isEqualToString:current]) {
-        row = (NSInteger)i;
-      }
-    }
-  }
-  if (row < 0 && _profiles.count) {
-    row = 0;
-  }
-  NSString* newID = row >= 0 ? _profiles[(NSUInteger)row].identifier : nil;
-  BOOL changed = !(newID == _selectedProfileID || [newID isEqualToString:_selectedProfileID]);
-  _selectedProfileID = newID;
-  if (row >= 0 && _profileTable) {
-    [_profileTable selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:NO];
-  }
-  [self updateButtons];
-  if (changed || !_shownSettings) {
-    [self loadSelectedSettings];
-  } else {
-    [self updateTitle];
-  }
+  NSUInteger row = [self indexOfProfile:wanted];
+  if (row == NSNotFound) row = [self indexOfProfile:model.store.space.profileIdentifier];
+  if (row == NSNotFound && _profiles.count) row = 0;
+  [self selectProfileRow:row];
 }
 
 - (void)selectProfileWithID:(NSString*)profileID {
-  if ([profileID isEqualToString:_selectedProfileID]) {
-    return;
+  NSUInteger row = [self indexOfProfile:profileID];
+  if (row != NSNotFound && ![profileID isEqualToString:_selectedProfileID]) [self selectProfileRow:row];
+}
+
+- (void)selectProfileRow:(NSUInteger)row {
+  NSString* pid = row == NSNotFound ? nil : _profiles[row].identifier;
+  BOOL changed = !(pid == _selectedProfileID || [pid isEqualToString:_selectedProfileID]);
+  _selectedProfileID = pid;
+  if (row != NSNotFound && _profileTable.selectedRow != (NSInteger)row) {
+    [_profileTable selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
   }
-  for (NSUInteger i = 0; i < _profiles.count; ++i) {
-    if ([_profiles[i].identifier isEqualToString:profileID]) {
-      _selectedProfileID = [profileID copy];
-      [_profileTable selectRowIndexes:[NSIndexSet indexSetWithIndex:i] byExtendingSelection:NO];
-      [self updateButtons];
-      [self loadSelectedSettings];
-      return;
-    }
-  }
+  [self updateButtons];
+  [self updateTitle];
+  if (changed || (!_shownSettings && !_loadingSettings)) [self loadSelectedSettings];
 }
 
 - (void)updateButtons {
@@ -487,15 +465,8 @@ static void SoftenSecondaryText(NSView* v) {
 
 - (void)tableViewSelectionDidChange:(NSNotification*)notification {
   NSInteger row = _profileTable.selectedRow;
-  if (row < 0 || row >= (NSInteger)_profiles.count) {
-    return;
-  }
-  NSString* pid = _profiles[(NSUInteger)row].identifier;
-  if (![pid isEqualToString:_selectedProfileID]) {
-    _selectedProfileID = pid;
-    [self updateButtons];
-    [self loadSelectedSettings];
-  }
+  if (row >= 0 && row < (NSInteger)_profiles.count &&
+      ![_profiles[row].identifier isEqualToString:_selectedProfileID]) [self selectProfileRow:row];
 }
 
 #pragma mark Settings column
@@ -537,27 +508,31 @@ static void SoftenSecondaryText(NSView* v) {
 }
 
 - (void)loadSelectedSettings {
-  [self updateTitle];
-  NSString* pid = _selectedProfileID;
-  NSInteger generation = ++_loadGeneration;
+  ++_loadGeneration;
   _shownSettings = nil;
+  _loadingSettings = _selectedProfileID && [self modelHasProfiles];
   [self showError:nil];
-  if (!pid || ![self modelHasProfiles]) {
-    [self setSettingsEnabled:NO];
-    return;
-  }
-  _loadingSettings = YES;
   [self setSettingsEnabled:NO];
+  if (_loadingSettings) {
+    [self.model loadSettingsForProfile:_selectedProfileID completion:[self settingsCompletion]];
+  }
+}
+
+// A selection change or a rebuilt pane invalidates outstanding reads and writes.
+- (XNProfileSettingsCompletion)settingsCompletion {
+  NSInteger generation = _loadGeneration;
   __weak XNProfilesPane* weakSelf = self;
-  [self.model loadSettingsForProfile:pid
-                          completion:^(XNProfileSettings* settings, NSString* error) {
-                            XNProfilesPane* me = weakSelf;
-                            if (!me || generation != me->_loadGeneration || ![pid isEqualToString:me->_selectedProfileID]) {
-                              return;  // Another profile was selected meanwhile.
-                            }
-                            me->_loadingSettings = NO;
-                            [me applySettings:settings error:error];
-                          }];
+  return ^(XNProfileSettings* settings, NSString* error) {
+    XNProfilesPane* pane = weakSelf;
+    if (!pane || generation != pane->_loadGeneration) return;
+    pane->_loadingSettings = NO;
+    if (!settings && pane->_shownSettings) {
+      [pane applySettings:pane->_shownSettings error:nil];
+      [pane showError:error ?: @"The setting could not be saved."];
+    } else {
+      [pane applySettings:settings error:error];
+    }
+  };
 }
 
 - (void)applySettings:(XNProfileSettings*)settings error:(NSString*)error {
@@ -569,17 +544,17 @@ static void SoftenSecondaryText(NSView* v) {
   }
   _shownSettings = settings;
   [self showError:nil];
+  // A popup deduplicates titles. Insert menu items directly so two providers
+  // with the same display name retain separate keywords and selection.
   [_searchEnginePopup removeAllItems];
-  NSInteger engineIndex = -1;
-  for (NSUInteger i = 0; i < settings.searchEngines.count; ++i) {
-    XNSearchEngineInfo* e = settings.searchEngines[i];
-    [_searchEnginePopup addItemWithTitle:e.name.length ? e.name : e.identifier];
-    _searchEnginePopup.lastItem.representedObject = e.identifier;
-    if ([e.identifier isEqualToString:settings.defaultSearchEngineID]) {
-      engineIndex = (NSInteger)i;
-    }
+  NSMenuItem* selected = nil;
+  for (XNSearchEngineInfo* e in settings.searchEngines) {
+    NSString* title = e.name.length ? e.name : e.identifier;
+    NSMenuItem* item = [_searchEnginePopup.menu addItemWithTitle:title action:NULL keyEquivalent:@""];
+    item.representedObject = e.identifier;
+    if ([e.identifier isEqualToString:settings.defaultSearchEngineID]) selected = item;
   }
-  [_searchEnginePopup selectItemAtIndex:engineIndex];
+  [_searchEnginePopup selectItem:selected];
   _searchEnginePopup.toolTip = settings.searchEngineManaged
                          ? @"Set by your administrator or an extension"
                          : nil;
@@ -594,31 +569,9 @@ static void SoftenSecondaryText(NSView* v) {
 // Writes one setting to the selected profile and shows what it holds now
 // (an error puts the controls back to the last known values).
 - (void)writeSetting:(XNProfileSettingKey)key value:(id)value {
-  NSString* pid = _selectedProfileID;
-  id<XNBrowserModelProtocol> model = self.model;
-  if (!pid || !model) {
-    return;
-  }
-  NSInteger generation = _loadGeneration;
-  __weak XNProfilesPane* weakSelf = self;
-  [model setProfileSetting:key
-                     value:value
-                forProfile:pid
-                completion:^(XNProfileSettings* settings, NSString* error) {
-                  XNProfilesPane* me = weakSelf;
-                  if (!me || generation != me->_loadGeneration || ![pid isEqualToString:me->_selectedProfileID]) {
-                    return;
-                  }
-                  if (settings) {
-                    [me applySettings:settings error:nil];
-                  } else {
-                    XNProfileSettings* last = me->_shownSettings;
-                    if (last) {
-                      [me applySettings:last error:nil];
-                    }
-                    [me showError:error ?: @"The setting could not be saved."];
-                  }
-                }];
+  if (!_selectedProfileID || !_shownSettings) return;
+  [self.model setProfileSetting:key value:value forProfile:_selectedProfileID
+                     completion:[self settingsCompletion]];
 }
 
 - (void)engineChanged:(NSPopUpButton*)sender {
@@ -641,11 +594,16 @@ static void SoftenSecondaryText(NSView* v) {
 }
 
 - (void)chooseDownloadFolder:(id)sender {
-  if (_chooseFolderHandler) {
-    NSString* path = _chooseFolderHandler();
-    if (path.length) {
-      [self writeSetting:XNProfileSettingDownloadDirectory value:path];
+  NSInteger generation = _loadGeneration;
+  __weak XNProfilesPane* weakSelf = self;
+  void (^choose)(NSString*) = ^(NSString* path) {
+    XNProfilesPane* pane = weakSelf;
+    if (pane && generation == pane->_loadGeneration && path.length) {
+      [pane writeSetting:XNProfileSettingDownloadDirectory value:path];
     }
+  };
+  if (_chooseFolderHandler) {
+    choose(_chooseFolderHandler());
     return;
   }
   NSOpenPanel* panel = [NSOpenPanel openPanel];
@@ -658,11 +616,8 @@ static void SoftenSecondaryText(NSView* v) {
   if (NSString* dir = _shownSettings.downloadDirectory) {
     panel.directoryURL = [NSURL fileURLWithPath:dir isDirectory:YES];
   }
-  __weak XNProfilesPane* weakSelf = self;
   void (^done)(NSModalResponse) = ^(NSModalResponse response) {
-    if (response == NSModalResponseOK && panel.URL.path.length) {
-      [weakSelf writeSetting:XNProfileSettingDownloadDirectory value:panel.URL.path];
-    }
+    if (response == NSModalResponseOK) choose(panel.URL.path);
   };
   if (NSWindow* window = self.hostWindow) {
     [panel beginSheetModalForWindow:window completionHandler:done];
@@ -691,25 +646,20 @@ static void SoftenSecondaryText(NSView* v) {
 
 #pragma mark Add, remove, rename
 
-- (void)beginAlert:(NSAlert*)alert then:(void (^)(NSModalResponse response))then {
+- (void)beginAlert:(NSAlert*)alert confirm:(void (^)(XNProfilesPane*))confirm {
   NSWindow* window = self.hostWindow;
-  if (!window) {
-    return;
-  }
+  if (!window) return;
   _activeAlert = alert;
+  NSInteger generation = _loadGeneration;
   __weak XNProfilesPane* weakSelf = self;
-  [alert beginSheetModalForWindow:window
-                completionHandler:^(NSModalResponse response) {
-                  XNProfilesPane* me = weakSelf;
-                  if (me) {
-                    me->_activeAlert = nil;
-                  }
-                  then(response);
-                  if (me) {
-                    me->_sheetNameField = nil;
-                    me->_sheetEmojiField = nil;
-                  }
-                }];
+  [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+    XNProfilesPane* pane = weakSelf;
+    if (!pane) return;
+    pane->_activeAlert = nil;
+    if (response == NSAlertFirstButtonReturn && generation == pane->_loadGeneration) confirm(pane);
+    pane->_sheetNameField = nil;
+    pane->_sheetEmojiField = nil;
+  }];
 }
 
 - (void)addClicked:(id)sender {
@@ -739,15 +689,9 @@ static void SoftenSecondaryText(NSView* v) {
   [alert addButtonWithTitle:@"Add Profile"];
   [alert addButtonWithTitle:@"Cancel"];
   alert.window.initialFirstResponder = _sheetNameField;
-  NSTextField* name = _sheetNameField;
-  NSTextField* emoji = _sheetEmojiField;
-  __weak XNProfilesPane* weakSelf = self;
-  [self beginAlert:alert
-              then:^(NSModalResponse response) {
-                if (response == NSAlertFirstButtonReturn) {
-                  [weakSelf addProfileNamed:name.stringValue emoji:FirstGlyph(emoji.stringValue)];
-                }
-              }];
+  [self beginAlert:alert confirm:^(XNProfilesPane* pane) {
+    [pane addProfileNamed:pane->_sheetNameField.stringValue emoji:FirstGlyph(pane->_sheetEmojiField.stringValue)];
+  }];
 }
 
 - (void)addProfileNamed:(NSString*)name emoji:(NSString*)emoji {
@@ -775,15 +719,7 @@ static void SoftenSecondaryText(NSView* v) {
   NSButton* remove = [alert addButtonWithTitle:@"Remove"];
   remove.hasDestructiveAction = YES;
   [alert addButtonWithTitle:@"Cancel"];
-  NSString* pid = p.identifier;
-  __weak XNProfilesPane* weakSelf = self;
-  [self beginAlert:alert
-              then:^(NSModalResponse response) {
-                XNProfilesPane* me = weakSelf;
-                if (response == NSAlertFirstButtonReturn && [me.selectedProfileID isEqualToString:pid]) {
-                  [me removeSelectedProfile];
-                }
-              }];
+  [self beginAlert:alert confirm:^(XNProfilesPane* pane) { [pane removeSelectedProfile]; }];
 }
 
 - (void)removeSelectedProfile {
@@ -792,12 +728,8 @@ static void SoftenSecondaryText(NSView* v) {
   if (!pid || ![model canRemoveProfile:pid]) {
     return;  // Never the last profile.
   }
-  NSUInteger index = 0;
-  for (NSUInteger i = 0; i < _profiles.count; ++i) {
-    if ([_profiles[i].identifier isEqualToString:pid]) {
-      index = i;
-    }
-  }
+  NSUInteger index = [self indexOfProfile:pid];
+  if (index == NSNotFound) return;
   id<XNBrowserModelProtocol> next = [model removeProfile:pid];
   // A neighbour is selected next (the previous profile, else the next).
   NSString* neighbour = nil;
@@ -836,16 +768,9 @@ static void SoftenSecondaryText(NSView* v) {
   [alert addButtonWithTitle:@"Rename"];
   [alert addButtonWithTitle:@"Cancel"];
   alert.window.initialFirstResponder = _sheetNameField;
-  NSTextField* name = _sheetNameField;
-  NSString* pid = p.identifier;
-  __weak XNProfilesPane* weakSelf = self;
-  [self beginAlert:alert
-              then:^(NSModalResponse response) {
-                XNProfilesPane* me = weakSelf;
-                if (response == NSAlertFirstButtonReturn && [me.selectedProfileID isEqualToString:pid]) {
-                  [me renameSelectedProfileTo:name.stringValue];
-                }
-              }];
+  [self beginAlert:alert confirm:^(XNProfilesPane* pane) {
+    [pane renameSelectedProfileTo:pane->_sheetNameField.stringValue];
+  }];
 }
 
 - (void)renameSelectedProfileTo:(NSString*)name {

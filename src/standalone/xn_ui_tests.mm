@@ -38,6 +38,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_generator.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_icon.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_link_peek_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_pattern.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_tab_switcher.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
@@ -61,6 +62,16 @@ static NSView* XNTestWindowHit(NSWindow* w, NSPoint pInWindow) {
 }
 
 // A stand-in for the page's NSView: counts mouse events it would act on.
+@interface XNScaleProbe : XNSpaceBackgroundView
+@property(nonatomic) CGFloat testScale;
+@end
+
+@implementation XNScaleProbe
+- (CGFloat)patternScale {
+  return self.testScale ?: 1;
+}
+@end
+
 @interface XNPageProbe : NSView
 @property(nonatomic) NSInteger moved, ignored, scrolled;
 @end
@@ -2114,6 +2125,21 @@ void TestToolbarStrip(void) {
         @"cancel stops the download; popover and ring update live");
   [c.toolbar closePopover];
 
+  XNMockEngine* other = [XNMockEngine sampleEngine];
+  other.store.downloads.firstObject.state = XNDownloadStateComplete;
+  [other emit:XNSpaceEventDownloads tabs:@[]];
+  Check(!c.toolbar.downloadsBadgeShown, @"a background completion leaves this space's badge alone");
+  c.toolbar.model = other;
+  Check(c.toolbar.downloadsBadgeShown, @"switching spaces shows its background completion");
+  c.toolbar.model = model;
+  Check(!c.toolbar.downloadsBadgeShown, @"an unseen completion stays in its own space");
+  c.toolbar.model = other;
+  Click(c.toolbar.downloadsButton);
+  [c.toolbar closePopover];
+  [other emit:XNSpaceEventDownloads tabs:@[]];
+  Check(!c.toolbar.downloadsBadgeShown, @"seen downloads stay cleared after another update");
+  c.toolbar.model = model;
+
   Note(@"scenario: pin toggle (no bookmark star in the top bar)");
   NSButton* pin = c.toolbar.omnibox.pinButton;
   {
@@ -2224,6 +2250,13 @@ void TestFavoriteIsOwnTab(void) {
   BOOL archivedFav = NO;
   for (XNTab* t in model.store.archivedTabs) archivedFav = archivedFav || t.isFavorite;
   Check(!archivedFav && model.store.favorites.count == 4, @"archive ignores favorites");
+  [model selectPreviousTab];
+  Check(model.store.activeTab == model.store.space.tabs.lastObject,
+        @"previous from a favorite selects the last row");
+  [model selectFavorite:fav];
+  [model selectNextTab];
+  Check(model.store.activeTab == model.store.space.tabs.firstObject,
+        @"next from a favorite selects the first row");
   [NSUserDefaults.standardUserDefaults removeObjectForKey:@"XNArchiveInterval"];
   Dispose(c);
 }
@@ -3559,6 +3592,45 @@ static CGImageRef CreateLegacyTiled(NSString* pid, size_t w, size_t h) CF_RETURN
   CGImageRef out = CGBitmapContextCreateImage(ctx);
   CGContextRelease(ctx);
   return out;
+}
+
+void TestPeekCancellation(void) {
+  XNBrowserWindowController* c = MakeBrowser([XNMockEngine sampleEngine]);
+  XNLinkPeekView* peek = [[XNLinkPeekView alloc] initWithFrame:NSZeroRect];
+  __block int opened = 0, closed = 0;
+  peek.onAnimationEnd = ^{ ++opened; };
+  const NSPoint point = NSMakePoint(300, 200);
+  [c showLinkPeek:peek fromWindowPoint:point animated:YES];
+  [peek animateOutWithCompletion:^{ ++closed; }];
+  [peek animateInFromPoint:point];
+  [CATransaction flush];
+  Spin(XNLinkPeekView.openDuration + 0.2);
+  Check(opened == 1 && closed == 0 && !peek.animating,
+        @"peek: reopening cancels both earlier completions");
+  [c removeLinkPeek:peek animated:YES];
+  [CATransaction flush];
+  Spin(XNLinkPeekView.closeDuration + 0.2);
+  Check(!peek.superview && !c.linkPeek, @"peek: completed close removes the view");
+  Dispose(c);
+}
+
+void TestPatternScale(void) {
+  XNScaleProbe* bg = [[XNScaleProbe alloc] initWithFrame:NSMakeRect(0, 0, 200, 120)];
+  [bg setPoints:@[NSColor.redColor] patternID:XNPatternNoise patternOpacity:0.7
+           seed:5643 animated:NO];
+  bg.needsLayout = YES;
+  [bg layoutSubtreeIfNeeded];
+  bg.testScale = 2;
+  [bg viewDidChangeBackingProperties];
+  Check([XNSpaceGenerator waitForRendersWithTimeout:3] && bg.generatedPatternImage &&
+            bg.patternLayer.contentsScale == 2,
+        @"pattern: backing scale changes before the first render completes");
+  bg.testScale = 1.5;
+  [bg viewDidChangeBackingProperties];
+  bg.testScale = 2;
+  [bg viewDidChangeBackingProperties];
+  Check([XNSpaceGenerator waitForRendersWithTimeout:3] && bg.patternLayer.contentsScale == 2,
+        @"pattern: returning to the original scale cancels a pending replacement");
 }
 
 void TestProceduralBackgrounds(void) {
@@ -6333,6 +6405,19 @@ void TestFavoritesEditing(void) {
 
 // Bar geometry and fade, on a bare view driven by hand (no timers).
 void TestLoadingBarUnit(void) {
+  __block NSUInteger ticks = 0;
+  NSTimer* timer;
+  @autoreleasepool {
+    __attribute__((objc_precise_lifetime)) NSObject* owner = [[NSObject alloc] init];
+    timer = XNCommonTimer(owner, 60, YES, ^(NSObject*, NSTimer*) { ++ticks; });
+    [timer fire];
+    Check(ticks == 1 && timer.valid, @"animation timer runs while its owner is alive");
+  }
+  [timer fire];
+  Check(ticks == 1 && !timer.valid,
+        [NSString stringWithFormat:@"animation timer stops after owner release (%lu ticks, valid %d)",
+                                   (unsigned long)ticks, timer.valid]);
+  [timer invalidate];
   Note(@"scenario: loading bar geometry and fade");
   XNLoadingBarView* bar =
       [[XNLoadingBarView alloc] initWithFrame:NSMakeRect(0, 0, 400, kXNLoadingBarHeight)];
@@ -6782,30 +6867,31 @@ void TestToolbarSettingsAndMenu(void) {
   Dispose(c);
 }
 
+// Let AppKit finish layout between a hide and a dock. A fixed delay can
+// expire while a previous window's work still occupies the main run loop.
+BOOL WaitForSidebarLayout(XNBrowserWindowController* c, BOOL docked) {
+  for (int i = 0; i < 30; ++i) {
+    Spin(0.05);
+    Layout(c.window);
+    CGFloat x = c.sidebar.frame.origin.x;
+    if (c.sidebarVisible == docked && (docked ? x >= 0 : x < -100 && c.sidebar.clickThrough)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
 // Settings are live: they apply to open windows at once.
 void TestSettingsApplyLive(void) {
   Note(@"scenario: settings apply live");
   XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
-  NSWindow* w = c.window;
   Check(c.sidebarVisible, @"sidebar docked by default");
 
   XNShellState.defaultSidebarVisible = NO;
-  // Both directions animate. Wait for the frame to land before checking it.
-  auto waitForSidebar = ^(BOOL docked) {
-    for (int i = 0; i < 30; ++i) {
-      Spin(0.1);
-      Layout(w);
-      CGFloat x = c.sidebar.frame.origin.x;
-      if (docked ? x >= 0 : x < -100) break;
-    }
-  };
-  waitForSidebar(NO);
-  Check(!c.sidebarVisible && c.sidebar.frame.origin.x < -100,
-        @"setting 'Show sidebar' off hides the sidebar live");
+  Check(WaitForSidebarLayout(c, NO), @"setting 'Show sidebar' off hides the sidebar live");
   XNShellState.defaultSidebarVisible = YES;
-  waitForSidebar(YES);
-  Check(c.sidebarVisible && c.sidebar.frame.origin.x >= 0, @"... and on docks it again");
+  Check(WaitForSidebarLayout(c, YES), @"... and on docks it again");
 
   // A window opened while the setting is off starts hidden.
   XNShellState.defaultSidebarVisible = NO;
@@ -8521,12 +8607,15 @@ void TestCustomizeSpaceColor(void) {
 
   // Hidden sidebar / fullscreen strip: the same lightly tinted glass.
   [c toggleSidebar:nil];
-  Spin(0.4);
-  Check(SurfacesAreGlass(c, YES), @"hidden sidebar: still tinted glass");
+  Check(WaitForSidebarLayout(c, NO) && SurfacesAreGlass(c, YES),
+        @"hidden sidebar: still tinted glass");
   [c toggleSidebar:nil];
-  Spin(0.4);
-  Check(SurfacesAreGlass(c, YES) && BackdropBehindGlass(c, YES),
-        @"docked again: glass over the background");
+  BOOL docked = WaitForSidebarLayout(c, YES);
+  BOOL glass = SurfacesAreGlass(c, YES);
+  BOOL backdrop = BackdropBehindGlass(c, YES);
+  Check(docked && glass && backdrop,
+        [NSString stringWithFormat:@"docked again: glass over the background (docked %d, glass %d, backdrop %d, frame %@)",
+                                   docked, glass, backdrop, NSStringFromRect(c.sidebar.frame)]);
   [c setTreatAsWindowFullscreenForTesting:YES];
   Spin(0.3);
   Check(SurfacesAreGlass(c, YES), @"fullscreen: the strip is tinted glass");
@@ -9291,6 +9380,13 @@ void TestPathfinderMatcher() {
   Check([M indexOfFirstRuleIn:@[ off, bad, a, b ] forURL:doc] == 2 && [M indexOfFirstRuleIn:@[ b, a ] forURL:doc] == 0 &&
             [M indexOfFirstRuleIn:@[ off, bad ] forURL:doc] == NSNotFound,
         @"ordering: first enabled valid match wins");
+  a.pattern = b.pattern = @"docs.google.com/*";
+  a.mode = XNPathfinderMatchModeWildcard;
+  b.mode = XNPathfinderMatchModeRegex;
+  Check([M indexOfFirstRuleIn:@[ bad, a, b ] forURL:@"https://docs.google.com#section"] == 1 &&
+            [M indexOfFirstRuleIn:@[ a, b ] forURL:@"https://other.test/docs.google.com/x"] == 1 &&
+            [M indexOfFirstRuleIn:@[ a, b ] forURL:@""] == NSNotFound,
+        @"glob and regex cache entries stay distinct and rules share URL normalization");
 }
 
 void TestPathfinderStoreAndGate() {
@@ -10129,6 +10225,9 @@ void TestProfilesPane() {
 
   // Inline error when a profile cannot be loaded, async loading.
   XNMockEngine* other = [XNMockEngine sampleEngine];
+  XNProfileSettings* sameNames = nil;
+  LoadedArchive(other, @"mock-profile-work", &sameNames);
+  sameNames.searchEngines.firstObject.name = @"DuckDuckGo";
   other.window.failingProfileIDs = [NSSet setWithObject:@"mock-profile-personal"];
   [wc showForModel:other section:XNSettingsSectionProfiles relativeToWindow:c.window];
   pane = (XNProfilesPane*)wc.currentPane;
@@ -10138,7 +10237,21 @@ void TestProfilesPane() {
         @"error: a profile that cannot be loaded shows an inline error, controls off");
   [pane selectProfileWithID:@"mock-profile-work"];
   Check(pane.errorLabel.hidden && pane.archivePopup.enabled, @"error: another profile clears it");
+  Check(pane.searchEnginePopup.numberOfItems == 5 &&
+            [pane.searchEnginePopup.selectedItem.representedObject isEqual:@"duckduckgo.com"] &&
+            [pane.searchEnginePopup.itemArray.firstObject.representedObject isEqual:@"google.com"],
+        @"profiles: identically named engines keep distinct keywords and default selection");
   other.window.failingProfileIDs = nil;
+  __weak XNProfilesPane* choosing = pane;
+  pane.chooseFolderHandler = ^NSString* {
+    [choosing selectProfileWithID:@"mock-profile-personal"];
+    return @"/tmp/xenon-stale-folder";
+  };
+  [pane.downloadChooseButton performClick:nil];
+  Check([pane.selectedProfileID isEqual:@"mock-profile-personal"] &&
+            ![pane.shownSettings.downloadDirectory isEqual:@"/tmp/xenon-stale-folder"],
+        @"profiles: late folder choice cannot modify the newly selected profile");
+  pane.chooseFolderHandler = nil;
   other.window.asyncProfileLoading = YES;
   [pane selectProfileWithID:@"mock-profile-research"];
   Check(pane.loadingSettings && !pane.archivePopup.enabled, @"async: controls wait while the profile loads");
@@ -10616,6 +10729,12 @@ void TestShortcutsModel() {
   Check([c importJSON:[a exportJSON] error:&err] && [c.customizedCommandIDs isEqualToArray:a.customizedCommandIDs] &&
             [[c dictionaryRepresentation] isEqualToDictionary:[a dictionaryRepresentation]],
         @"shortcuts: export / import round trip");
+  for (NSString* invalid in @[ @"{\"version\":null,\"shortcuts\":{}}",
+                              @"{\"shortcuts\":{\"tab.new\":{\"key\":[]}}}" ]) {
+    Check(![c importJSON:[invalid dataUsingEncoding:NSUTF8StringEncoding] error:nil] &&
+              [[c dictionaryRepresentation] isEqualToDictionary:[a dictionaryRepresentation]],
+          @"malformed version or key rejected without changing shortcuts");
+  }
   NSData* bad = [@"{\"version\":1,\"shortcuts\":{\"tab.new\":{\"key\":\"⌘C\"}}}" dataUsingEncoding:NSUTF8StringEncoding];
   NSData* dupData = [@"{\"version\":1,\"shortcuts\":{\"tab.new\":{\"key\":\"⌘K\"},\"tab.search\":{\"key\":\"cmd k\"}}}" dataUsingEncoding:NSUTF8StringEncoding];
   NSData* takesDefault = [@"{\"version\":1,\"shortcuts\":{\"tab.search\":{\"key\":\"⌘T\"}}}" dataUsingEncoding:NSUTF8StringEncoding];
@@ -10938,6 +11057,12 @@ void TestShortcutsPane() {
         @"shortcuts pane: \"No shortcuts match\"");
   [pane setSearchText:@"" mode:XNShortcutSearchModeBoth];
   Check(pane.emptyLabel.hidden && pane.tableView.numberOfRows > 40, @"shortcuts pane: clearing the search shows everything");
+
+  [pane setSearchText:@"zzzz" mode:XNShortcutSearchModeBoth];
+  [pane beginRecordingSearch];
+  [pane cancelRecording];
+  Check(!pane.searchField.stringValue.length && pane.tableView.numberOfRows > 40 && pane.emptyLabel.hidden,
+        @"cancelling a shortcut search leaves the list in sync with its empty field");
 
   // Record a combo into the search field.
   [pane beginRecordingSearch];
@@ -11905,6 +12030,8 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSpaceColorInterpolation);
   XN_RUN(TestSpaceSwipeBlend);
   XN_RUN(TestPatternBlend);
+  XN_RUN(TestPeekCancellation);
+  XN_RUN(TestPatternScale);
   XN_RUN(TestProceduralBackgrounds);
   XN_RUN(TestSpaceSwipe);
   XN_RUN(TestSidebarTopmostDuringSwipe);

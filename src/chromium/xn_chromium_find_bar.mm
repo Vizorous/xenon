@@ -27,6 +27,15 @@ XNBrowserWindowController* ControllerOf(BrowserWindowInterface* browser) {
   return window && window->ShellShowsThis() ? window->controller() : nil;
 }
 
+find_in_page::FindTabHelper* HelperFor(FindBarController* controller) {
+  auto* contents = controller ? controller->web_contents() : nullptr;
+  return contents ? find_in_page::FindTabHelper::FromWebContents(contents) : nullptr;
+}
+
+NSTextView* EditorOf(BrowserWindowInterface* browser) {
+  return (NSTextView*)ControllerOf(browser).findBarView.textField.currentEditor;
+}
+
 }  // namespace
 
 std::unique_ptr<FindBar> MaybeCreateFindBar(BrowserWindowInterface* browser) {
@@ -140,15 +149,9 @@ void XenonFindBar::MoveWindowIfNecessary() {
   // The capsule sits at the page's top right; the match rect (below) moves it
   // away from the active match.
   XNBrowserWindowController* c = ControllerOf(browser_);
-  if (!c || !visible_ || !find_bar_controller_ ||
-      !find_bar_controller_->web_contents()) {
-    return;
-  }
-  auto* helper = find_in_page::FindTabHelper::FromWebContents(
-      find_bar_controller_->web_contents());
-  if (!helper || !helper->find_ui_active()) {
-    return;
-  }
+  if (!c || !visible_) return;
+  auto* helper = HelperFor(find_bar_controller_);
+  if (!helper || !helper->find_ui_active()) return;
   const gfx::Rect rect = helper->find_result().selection_rect();
   [c setFindBarAvoidRect:NSMakeRect(rect.x(), rect.y(), rect.width(),
                                     rect.height())];
@@ -159,16 +162,13 @@ void XenonFindBar::SetFindTextAndSelectedRange(
     const gfx::Range& selected_range) {
   find_text_ = find_text;
   selected_range_ = selected_range;
-  if (XNBrowserWindowController* c = ControllerOf(browser_)) {
-    if (XNFindBarView* view = c.findBarView) {
-      view.text = base::SysUTF16ToNSString(find_text);
-      if (NSTextView* editor = (NSTextView*)view.textField.currentEditor) {
-        const NSUInteger length = editor.string.length;
-        const NSUInteger start = MIN(selected_range.GetMin(), length);
-        const NSUInteger end = MIN(selected_range.GetMax(), length);
-        editor.selectedRange = NSMakeRange(start, end - start);
-      }
-    }
+  XNFindBarView* view = ControllerOf(browser_).findBarView;
+  if (!view) return;
+  view.text = base::SysUTF16ToNSString(find_text);
+  if (NSTextView* editor = (NSTextView*)view.textField.currentEditor) {
+    const NSUInteger length = editor.string.length;
+    const NSUInteger start = MIN(selected_range.GetMin(), length);
+    editor.selectedRange = NSMakeRange(start, MIN(selected_range.GetMax(), length) - start);
   }
 }
 
@@ -177,11 +177,9 @@ std::u16string_view XenonFindBar::GetFindText() const {
 }
 
 gfx::Range XenonFindBar::GetSelectedRange() const {
-  if (XNBrowserWindowController* c = ControllerOf(browser_)) {
-    if (NSTextView* editor = (NSTextView*)c.findBarView.textField.currentEditor) {
-      const NSRange range = editor.selectedRange;
-      return gfx::Range(range.location, NSMaxRange(range));
-    }
+  if (NSTextView* editor = EditorOf(browser_)) {
+    const NSRange range = editor.selectedRange;
+    return gfx::Range(range.location, NSMaxRange(range));
   }
   return selected_range_;
 }
@@ -284,11 +282,8 @@ bool XenonFindBar::GetFindBarWindowInfo(gfx::Point* position,
 
 std::u16string_view XenonFindBar::GetFindSelectedText() const {
   selected_text_.clear();
-  if (XNBrowserWindowController* c = ControllerOf(browser_)) {
-    if (NSTextView* editor = (NSTextView*)c.findBarView.textField.currentEditor) {
-      selected_text_ = base::SysNSStringToUTF16(
-          [editor.string substringWithRange:editor.selectedRange]);
-    }
+  if (NSTextView* editor = EditorOf(browser_)) {
+    selected_text_ = base::SysNSStringToUTF16([editor.string substringWithRange:editor.selectedRange]);
   }
   return selected_text_;
 }
@@ -311,30 +306,21 @@ size_t XenonFindBar::GetAudibleAlertCount() const {
 }
 
 void XenonFindBar::OnTextChanged(const std::u16string& text) {
-  if (!find_bar_controller_) {
-    return;
-  }
+  if (!find_bar_controller_) return;
   find_text_ = text;
-  content::WebContents* contents = find_bar_controller_->web_contents();
-  if (!contents) {
-    return;
-  }
+  if (!find_bar_controller_->web_contents()) return;
   find_bar_controller_->OnUserChangedFindText(text);
-  find_in_page::FindTabHelper::FromWebContents(contents)->StartFinding(
-      text, /*forward_direction=*/true, /*case_sensitive=*/false,
-      /*find_match=*/true);
+  if (auto* helper = HelperFor(find_bar_controller_)) {
+    helper->StartFinding(text, /*forward_direction=*/true, /*case_sensitive=*/false,
+                         /*find_match=*/true);
+  }
 }
 
 void XenonFindBar::OnNext(bool forward) {
-  if (!find_bar_controller_ || find_text_.empty()) {
-    return;
+  if (find_text_.empty()) return;
+  if (auto* helper = HelperFor(find_bar_controller_)) {
+    helper->StartFinding(find_text_, forward, /*case_sensitive=*/false, /*find_match=*/true);
   }
-  content::WebContents* contents = find_bar_controller_->web_contents();
-  if (!contents) {
-    return;
-  }
-  find_in_page::FindTabHelper::FromWebContents(contents)->StartFinding(
-      find_text_, forward, /*case_sensitive=*/false, /*find_match=*/true);
 }
 
 void XenonFindBar::OnClose() {
@@ -345,11 +331,7 @@ void XenonFindBar::OnClose() {
 }
 
 void XenonFindBar::SetFindBarIsFocusedOnCurrentTab(bool focused) {
-  if (find_bar_controller_ && find_bar_controller_->web_contents()) {
-    find_in_page::FindTabHelper::FromWebContents(
-        find_bar_controller_->web_contents())
-        ->set_find_ui_focused(focused);
-  }
+  if (auto* helper = HelperFor(find_bar_controller_)) helper->set_find_ui_focused(focused);
 }
 
 }  // namespace xenon

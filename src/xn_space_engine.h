@@ -35,6 +35,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)selectPreviousTab;
 - (void)closeTabAtIndex:(NSInteger)index;
 - (void)closeOtherTabsExceptIndex:(NSInteger)index;
+- (void)closeTabs:(NSArray<XNTab*>*)tabs;
+- (void)closeTabsBelowIndex:(NSInteger)index;
 - (void)duplicateTabAtIndex:(NSInteger)index;
 - (void)moveTabAtIndex:(NSInteger)from toIndex:(NSInteger)to;
 // Pins / unpins and moves the tab to the end of the pinned section / the

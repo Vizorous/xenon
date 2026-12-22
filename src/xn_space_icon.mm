@@ -193,9 +193,12 @@ constexpr NSUInteger kMaxRecents = 24;
 
 }  // namespace
 
-@implementation XNIconEntry {
-  NSString* _search;  // lowercased name + keywords
-}
+@interface XNIconEntry ()
+@property(nonatomic, readonly) NSString* searchText;
+@property(nonatomic, readonly) NSUInteger nameLength;
+@end
+
+@implementation XNIconEntry
 - (instancetype)initWithIcon:(NSString*)icon
                         name:(NSString*)name
                        group:(NSString*)group
@@ -208,17 +211,12 @@ constexpr NSUInteger kMaxRecents = 24;
     _group = [group copy];
     _variants = [variants copy];
     _categoryMask = mask;
-    _search = [[NSString stringWithFormat:@"%@ %@", name, keywords] lowercaseString];
+    NSString* lower = name.lowercaseString;
+    _nameLength = lower.length;
+    _searchText = [NSString stringWithFormat:@"%@ %@", lower, keywords.lowercaseString];
   }
   return self;
 }
-- (NSString*)searchText {
-  return _search;
-}
-@end
-
-@interface XNIconEntry (Private)
-- (NSString*)searchText;
 @end
 
 @implementation XNIconCatalog
@@ -288,45 +286,30 @@ constexpr NSUInteger kMaxRecents = 24;
 }
 
 + (NSArray<NSString*>*)emojiGroups {
-  static NSArray<NSString*>* g;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    NSMutableArray* out = [NSMutableArray array];
-    for (const EmojiRow& r : kEmojiRows) {
-      NSString* name = S(r.group);
-      if (![out containsObject:name]) {
-        [out addObject:name];
-      }
-    }
-    g = out;
-  });
-  return g;
+  static NSArray* groups = ^{
+    NSMutableOrderedSet* names = [NSMutableOrderedSet orderedSet];
+    for (const EmojiRow& row : kEmojiRows) [names addObject:S(row.group)];
+    return names.array;
+  }();
+  return groups;
 }
 
 + (NSArray<NSString*>*)symbolCategories {
-  static NSArray<NSString*>* g;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    NSMutableArray* out = [NSMutableArray array];
-    for (const SymbolCategoryRow& r : kSymbolCategoryRows) {
-      [out addObject:S(r.label)];
-    }
-    g = out;
-  });
-  return g;
+  static NSArray* labels = ^{
+    NSMutableArray* names = [NSMutableArray array];
+    for (const SymbolCategoryRow& row : kSymbolCategoryRows) [names addObject:S(row.label)];
+    return [names copy];
+  }();
+  return labels;
 }
 
 + (NSArray<NSString*>*)symbolCategorySymbols {
-  static NSArray<NSString*>* g;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    NSMutableArray* out = [NSMutableArray array];
-    for (const SymbolCategoryRow& r : kSymbolCategoryRows) {
-      [out addObject:S(r.symbol)];
-    }
-    g = out;
-  });
-  return g;
+  static NSArray* symbols = ^{
+    NSMutableArray* names = [NSMutableArray array];
+    for (const SymbolCategoryRow& row : kSymbolCategoryRows) [names addObject:S(row.symbol)];
+    return [names copy];
+  }();
+  return symbols;
 }
 
 + (NSArray<XNIconEntry*>*)search:(NSString*)query in:(NSArray<XNIconEntry*>*)pool {
@@ -341,24 +324,20 @@ constexpr NSUInteger kMaxRecents = 24;
   NSMutableArray<XNIconEntry*>* nameHits = [NSMutableArray array];
   NSMutableArray<XNIconEntry*>* otherHits = [NSMutableArray array];
   for (XNIconEntry* e in pool) {
-    NSString* text = [e searchText];
-    BOOL all = YES, inName = YES;
-    NSString* lname = e.name.lowercaseString;
+    // The name comes first in searchText. The first hit tells us both
+    // whether a word matched and whether it ranked as a name match.
+    NSString* text = e.searchText;
+    NSMutableArray* hits = nameHits;
     for (NSString* w in words) {
-      if (!w.length) {
-        continue;
-      }
-      if ([text rangeOfString:w].location == NSNotFound) {
-        all = NO;
+      if (!w.length) continue;
+      NSRange hit = [text rangeOfString:w];
+      if (hit.location == NSNotFound) {
+        hits = nil;
         break;
       }
-      if ([lname rangeOfString:w].location == NSNotFound) {
-        inName = NO;
-      }
+      if (NSMaxRange(hit) > e.nameLength) hits = otherHits;
     }
-    if (all) {
-      [(inName ? nameHits : otherHits) addObject:e];
-    }
+    [hits addObject:e];
   }
   [nameHits addObjectsFromArray:otherHits];
   return nameHits;

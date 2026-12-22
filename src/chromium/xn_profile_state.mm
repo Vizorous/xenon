@@ -187,9 +187,6 @@ XNProfileStateLoadHook g_load_hook = nil;
 }
 @end
 
-@implementation XNStoredFolder
-@end
-
 @implementation XNStoredItem {
   NSImage* _faviconImage;
   BOOL _decoded;
@@ -383,8 +380,8 @@ const char kStateUserDataKey[] = "XenonProfileState";
   _holder = nullptr;
 }
 
-- (XNStoredFolder*)folderWithID:(NSString*)identifier {
-  return FindRecord<XNStoredFolder>(_folders, identifier);
+- (XNFolder*)folderWithID:(NSString*)identifier {
+  return FindRecord<XNFolder>(_folders, identifier);
 }
 
 - (XNStoredItem*)favoriteWithID:(NSString*)identifier {
@@ -468,7 +465,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
   root.Set("version", kVersion);
   root.Set("spaces", base::ListValue().Append(xenon::SpaceToDict(_space)));
   base::ListValue folders;
-  for (XNStoredFolder* folder in _folders) {
+  for (XNFolder* folder in _folders) {
     base::DictValue d;
     d.Set("id", Str(folder.identifier));
     d.Set("name", Str(folder.name));
@@ -604,21 +601,24 @@ const char kStateUserDataKey[] = "XenonProfileState";
     BOOL (^mine)(NSInteger) = ^BOOL(NSInteger sid) {
       return !bound || (fileID && sid == fileID);
     };
-    // Folders (space 0: the favorites area).
+    // Folders (space 0: the favorites area). Include records made during startup.
+    NSMutableSet<NSString*>* folderIDs = [NSMutableSet set];
+    for (XNFolder* folder in _folders) [folderIDs addObject:folder.identifier];
     if (const base::ListValue* list = root->FindList("folders")) {
       for (const base::Value& v : *list) {
         const base::DictValue* d = v.GetIfDict();
         NSString* fid = d ? NS(d->FindString("id")) : nil;
         const NSInteger sid = d ? d->FindInt("space").value_or(0) : 0;
-        if (!fid.length || [self folderWithID:fid] || (sid && !mine(sid))) {
+        if (!fid.length || [folderIDs containsObject:fid] || (sid && !mine(sid))) {
           continue;
         }
-        XNStoredFolder* folder = [[XNStoredFolder alloc] init];
+        XNFolder* folder = [[XNFolder alloc] init];
         folder.identifier = fid;
         folder.name = NS(d->FindString("name")) ?: @"Folder";
         folder.inFavorites = sid == 0;
         folder.parentID = NS(d->FindString("parent"));
         folder.collapsed = d->FindBool("collapsed").value_or(false);
+        [folderIDs addObject:fid];
         [_folders addObject:folder];
       }
     }
@@ -669,7 +669,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
     // Folder references that went away.
     for (NSArray<XNStoredItem*>* list in @[ _favorites, _tabs ]) {
       for (XNStoredItem* item in list) {
-        if (item.folderID && ![self folderWithID:item.folderID]) {
+        if (item.folderID && ![folderIDs containsObject:item.folderID]) {
           item.folderID = nil;
         }
       }

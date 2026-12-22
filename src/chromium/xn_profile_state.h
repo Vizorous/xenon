@@ -82,15 +82,8 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic) BOOL provisional;
 @end
 
-// A folder of favorites or of pinned tabs. Saved and loaded; no UI yet.
-// Items point at it with |folderID|.
-@interface XNStoredFolder : NSObject
-@property(nonatomic, copy) NSString* identifier;  // uuid.
-@property(nonatomic, copy) NSString* name;
-@property(nonatomic) BOOL inFavorites;  // Else among the pinned tabs.
-@property(nonatomic, copy, nullable) NSString* parentID;  // Nested folders.
-@property(nonatomic) BOOL collapsed;
-@end
+// Folder identities are shared with the sidebar across windows of this profile.
+@class XNFolder;
 
 // A favorite, pinned tab or unpinned tab.
 @interface XNStoredItem : NSObject
@@ -142,8 +135,8 @@ typedef void (^XNProfileStateLoadHook)(XNProfileState* state);
 // when there is no registry); private ones are "Private" / "Guest".
 @property(nonatomic, readonly) XNStoredSpace* space;
 
-@property(nonatomic, readonly) NSMutableArray<XNStoredFolder*>* folders;
-- (nullable XNStoredFolder*)folderWithID:(nullable NSString*)identifier;
+@property(nonatomic, readonly) NSMutableArray<XNFolder*>* folders;
+- (nullable XNFolder*)folderWithID:(nullable NSString*)identifier;
 // Favorites, in tile order.
 @property(nonatomic, readonly) NSMutableArray<XNStoredItem*>* favorites;
 - (nullable XNStoredItem*)favoriteWithID:(nullable NSString*)identifier;

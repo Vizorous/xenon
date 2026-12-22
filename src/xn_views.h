@@ -11,6 +11,27 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+#ifdef __cplusplus
+// UI timers must also run during tracking and live resize. A run loop retains
+// its timers, so stop repeating when the view or controller goes away.
+template <typename Owner>
+NSTimer* XNCommonTimer(Owner* _Nonnull owner, NSTimeInterval interval, BOOL repeats,
+                       void (^tick)(Owner* _Nonnull, NSTimer*)) {
+  __weak id weak = owner;
+  NSTimer* timer = [NSTimer timerWithTimeInterval:interval repeats:repeats block:^(NSTimer* t) {
+    Owner* live = weak;
+    if (live) tick(live, t);
+    else [t invalidate];
+  }];
+  [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+  return timer;
+}
+#endif
+
+// Shadow on a dedicated layer outside a rounded glass surface.
+void XNLayoutOuterShadow(CALayer* shadow, CGRect bounds, CGFloat pad, CGFloat corner,
+                         CGFloat blur, CGSize offset, NSColor* color);
+
 // Opacity of the resting (unselected) glass behind favorite tiles.
 static const CGFloat kXNRestGlassAlpha = 0.3;
 

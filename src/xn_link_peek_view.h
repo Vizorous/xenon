@@ -44,9 +44,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy, nullable) void (^onForward)(void);
 // After copy link put |url| on the general pasteboard.
 @property(nonatomic, copy, nullable) void (^onCopyLink)(void);
-// The page hole moved or resized (window coordinates). Chromium places the
-// peek's web contents view there.
-@property(nonatomic, copy, nullable) void (^onPageFrameChange)(NSRect windowRect);
 // The page hole was clicked / scrolled in the dim area: never called with a
 // handler that closes (tests count it).
 @property(nonatomic, readonly) NSUInteger swallowedEventCount;

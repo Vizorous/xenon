@@ -730,18 +730,17 @@ NSString* PriorityString(XNShortcutPriority p) {
 @implementation XNShortcutStore {
   NSDictionary* _Nullable (^_loader)(void);
   void (^_saver)(NSDictionary*);
-  // id -> {"key"?: canonical | "", "priority"?: "xenon" | "website"}.
+  // Missing key inherits the default, NSNull explicitly clears it.
   NSMutableDictionary<NSString*, NSDictionary*>* _custom;
-  // canonical -> command id (effective editable bindings).
-  NSDictionary<NSString*, NSString*>* _byCombo;
+  NSDictionary<XNKeyCombo*, XNShortcutCommand*>* _byCombo;
 }
 
 - (instancetype)initWithLoader:(NSDictionary* (^)(void))loader saver:(void (^)(NSDictionary*))saver {
   if ((self = [super init])) {
     _loader = [loader copy];
     _saver = [saver copy];
-    _custom = [NSMutableDictionary dictionary];
     [self loadFrom:_loader ? _loader() : nil];
+    [self rebuildIndex];
   }
   return self;
 }
@@ -782,34 +781,36 @@ NSString* PriorityString(XNShortcutPriority p) {
   }
 }
 
-- (void)loadFrom:(NSDictionary*)dict {
-  [_custom removeAllObjects];
-  NSDictionary* shortcuts = [dict isKindOfClass:NSDictionary.class] ? dict[@"shortcuts"] : nil;
-  if ([shortcuts isKindOfClass:NSDictionary.class]) {
-    for (NSString* identifier in shortcuts) {
-      XNShortcutCommand* c = [XNShortcutRegistry commandWithIdentifier:identifier];
-      NSDictionary* entry = shortcuts[identifier];
-      if (!c.editable || ![entry isKindOfClass:NSDictionary.class]) {
-        continue;
-      }
-      NSMutableDictionary* clean = [NSMutableDictionary dictionary];
-      id key = entry[@"key"];
-      if ([key isKindOfClass:NSString.class]) {
-        XNKeyCombo* combo = [key length] ? [XNKeyCombo comboFromString:key] : nil;
-        if ([key length] && !combo) {
-          continue;  // Unreadable: keep the default.
-        }
-        clean[@"key"] = combo ? combo.canonicalString : @"";
-      }
-      id priority = entry[@"priority"];
-      if ([priority isEqual:@"website"] || [priority isEqual:@"xenon"]) {
-        clean[@"priority"] = priority;
-      }
-      _custom[identifier] = clean;
-      [self normalize:identifier];
+// Preferences tolerate stale entries. An explicit import fails atomically.
+static NSMutableDictionary* ReadShortcuts(NSDictionary* entries, BOOL importing, NSString** error) {
+  NSMutableDictionary* result = [NSMutableDictionary dictionary];
+  if (![entries isKindOfClass:NSDictionary.class]) return result;
+  for (NSString* identifier in entries) {
+    XNShortcutCommand* c = [XNShortcutRegistry commandWithIdentifier:identifier];
+    if (!c.editable) continue;
+    NSDictionary* entry = entries[identifier];
+    BOOL valid = [entry isKindOfClass:NSDictionary.class];
+    id key = valid ? entry[@"key"] : nil;
+    id priority = valid ? entry[@"priority"] : nil;
+    XNKeyCombo* combo = [key isKindOfClass:NSString.class] && [key length]
+                            ? [XNKeyCombo comboFromString:key] : nil;
+    if (!valid || (key && !combo && ![key isEqual:@""])) {
+      if (!importing) continue;
+      if (error) *error = [NSString stringWithFormat:@"“%@”: “%@” is not a shortcut.", c.name, key];
+      return nil;
     }
+    NSMutableDictionary* clean = [NSMutableDictionary dictionary];
+    if (key) clean[@"key"] = combo ?: (id)NSNull.null;
+    if ([priority isEqual:@"website"] || [priority isEqual:@"xenon"]) clean[@"priority"] = priority;
+    result[identifier] = clean;
   }
-  [self rebuildIndex];
+  return result;
+}
+
+- (void)loadFrom:(NSDictionary*)dict {
+  NSDictionary* entries = [dict isKindOfClass:NSDictionary.class] ? dict[@"shortcuts"] : nil;
+  _custom = ReadShortcuts(entries, NO, nullptr);
+  for (NSString* identifier in _custom.allKeys) [self normalize:identifier];
 }
 
 - (void)reload {
@@ -824,9 +825,7 @@ NSString* PriorityString(XNShortcutPriority p) {
   NSMutableDictionary* by = [NSMutableDictionary dictionary];
   for (XNShortcutCommand* c in XNShortcutRegistry.commands) {
     XNKeyCombo* combo = [self comboForCommand:c.identifier];
-    if (combo && !by[combo.canonicalString]) {
-      by[combo.canonicalString] = c.identifier;
-    }
+    if (combo && !by[combo]) by[combo] = c;
   }
   _byCombo = [by copy];
 }
@@ -847,34 +846,17 @@ NSString* PriorityString(XNShortcutPriority p) {
     [_custom removeObjectForKey:identifier];
     return;
   }
-  NSString* key = e[@"key"];
-  if (key && [key isEqualToString:c.defaultCombo.canonicalString ?: @""]) {
-    [e removeObjectForKey:@"key"];
-  }
-  [_custom setObject:e forKey:identifier];
-  XNKeyCombo* combo = [self comboForCommand:identifier];
-  XNShortcutPriority def =
-      combo.commonlyUsedByWebsites ? XNShortcutPriorityWebsite : XNShortcutPriorityXenon;
-  if (e[@"priority"] && [e[@"priority"] isEqualToString:PriorityString(def)]) {
-    [e removeObjectForKey:@"priority"];
-  }
-  if (e.count) {
-    _custom[identifier] = e;
-  } else {
-    [_custom removeObjectForKey:identifier];
-  }
+  id key = e[@"key"];
+  if ([key isEqual:c.defaultCombo ?: (id)NSNull.null]) [e removeObjectForKey:@"key"];
+  XNKeyCombo* combo = key == NSNull.null ? nil : (key ?: c.defaultCombo);
+  XNShortcutPriority def = combo.commonlyUsedByWebsites ? XNShortcutPriorityWebsite : XNShortcutPriorityXenon;
+  if ([e[@"priority"] isEqual:PriorityString(def)]) [e removeObjectForKey:@"priority"];
+  _custom[identifier] = e.count ? e : nil;
 }
 
 - (XNKeyCombo*)comboForCommand:(NSString*)commandID {
-  XNShortcutCommand* c = [XNShortcutRegistry commandWithIdentifier:commandID];
-  if (!c) {
-    return nil;
-  }
-  NSString* key = c.editable ? _custom[commandID][@"key"] : nil;
-  if (key) {
-    return key.length ? [XNKeyCombo comboFromString:key] : nil;
-  }
-  return c.defaultCombo;
+  id key = _custom[commandID][@"key"];
+  return key == NSNull.null ? nil : (key ?: [XNShortcutRegistry commandWithIdentifier:commandID].defaultCombo);
 }
 
 - (XNShortcutPriority)priorityForCommand:(NSString*)commandID {
@@ -910,14 +892,12 @@ NSString* PriorityString(XNShortcutPriority p) {
     return [XNShortcutCheck result:XNShortcutCheckReadOnly
                            message:@"This shortcut belongs to Chromium and can't be changed here."];
   }
-  return [self checkCombo:combo forCommand:c bindings:nil];
+  return [self checkCombo:combo forCommand:c bindings:_byCombo];
 }
 
-// |bindings|: id -> combo (NSNull = none) to check against instead of the
-// current ones (import).
 - (XNShortcutCheck*)checkCombo:(XNKeyCombo*)combo
                     forCommand:(XNShortcutCommand*)c
-                      bindings:(NSDictionary<NSString*, id>*)bindings {
+                      bindings:(NSDictionary<XNKeyCombo*, XNShortcutCommand*>*)bindings {
   NSString* shown = combo.canonicalString ?: @"";
   if (!combo.usableAsShortcut) {
     return [XNShortcutCheck
@@ -937,18 +917,13 @@ NSString* PriorityString(XNShortcutPriority p) {
         result:XNShortcutCheckStandard
        message:[NSString stringWithFormat:@"%@ is the standard shortcut for “%@”.", shown, name]];
   }
-  for (XNShortcutCommand* other in XNShortcutRegistry.commands) {
-    if ([other.identifier isEqualToString:c.identifier]) {
-      continue;
-    }
-    id bound = bindings ? bindings[other.identifier] : [self comboForCommand:other.identifier];
-    if ([bound isKindOfClass:XNKeyCombo.class] && [bound isEqual:combo]) {
-      XNShortcutCheck* r = [XNShortcutCheck
-          result:XNShortcutCheckDuplicate
-         message:[NSString stringWithFormat:@"%@ is already used by “%@”.", shown, other.name]];
-      r.conflictingCommand = other;
-      return r;
-    }
+  XNShortcutCommand* other = bindings[combo];
+  if (other && other != c) {
+    XNShortcutCheck* r = [XNShortcutCheck
+        result:XNShortcutCheckDuplicate
+       message:[NSString stringWithFormat:@"%@ is already used by “%@”.", shown, other.name]];
+    r.conflictingCommand = other;
+    return r;
   }
   return [XNShortcutCheck result:XNShortcutCheckOK message:@""];
 }
@@ -959,7 +934,7 @@ NSString* PriorityString(XNShortcutPriority p) {
     return check;
   }
   // A new combo starts with its own default priority.
-  _custom[commandID] = @{@"key" : combo.canonicalString};
+  _custom[commandID] = @{@"key" : combo};
   [self normalize:commandID];
   [self changed:YES];
   return check;
@@ -969,7 +944,7 @@ NSString* PriorityString(XNShortcutPriority p) {
   if (![XNShortcutRegistry commandWithIdentifier:commandID].editable) {
     return;
   }
-  _custom[commandID] = @{@"key" : @""};
+  _custom[commandID] = @{@"key" : NSNull.null};
   [self normalize:commandID];
   [self changed:YES];
 }
@@ -988,17 +963,15 @@ NSString* PriorityString(XNShortcutPriority p) {
 // Clears any other customized command that now duplicates a restored default.
 - (NSArray<NSString*>*)resolveDuplicatesKeeping:(NSSet<NSString*>*)restored {
   NSMutableArray* cleared = [NSMutableArray array];
+  NSMutableSet* defaults = [NSMutableSet set];
   for (NSString* identifier in restored) {
-    XNKeyCombo* combo = [self comboForCommand:identifier];
-    if (!combo) continue;
-    for (NSString* other in [_custom.allKeys copy]) {
-      if ([restored containsObject:other]) continue;
-      if ([[self comboForCommand:other] isEqual:combo]) {
-        _custom[other] = @{@"key" : @""};
-        [self normalize:other];
-        [cleared addObject:other];
-      }
-    }
+    if (XNKeyCombo* combo = [self comboForCommand:identifier]) [defaults addObject:combo];
+  }
+  for (NSString* other in _custom.allKeys) {
+    if ([restored containsObject:other] || ![defaults containsObject:[self comboForCommand:other]]) continue;
+    _custom[other] = @{@"key" : NSNull.null};
+    [self normalize:other];
+    [cleared addObject:other];
   }
   return cleared;
 }
@@ -1030,7 +1003,10 @@ NSString* PriorityString(XNShortcutPriority p) {
 - (NSDictionary*)dictionaryRepresentation {
   NSMutableDictionary* shortcuts = [NSMutableDictionary dictionary];
   [_custom enumerateKeysAndObjectsUsingBlock:^(NSString* k, NSDictionary* v, BOOL*) {
-    shortcuts[k] = [v copy];
+    NSMutableDictionary* entry = [v mutableCopy];
+    id key = v[@"key"];
+    if (key) entry[@"key"] = key == NSNull.null ? @"" : [key canonicalString];
+    shortcuts[k] = entry;
   }];
   return @{@"version" : @(kFormatVersion), @"shortcuts" : shortcuts};
 }
@@ -1044,7 +1020,8 @@ NSString* PriorityString(XNShortcutPriority p) {
 - (BOOL)importJSON:(NSData*)data error:(NSString**)error {
   id obj = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
   if (![obj isKindOfClass:NSDictionary.class] ||
-      ![obj[@"shortcuts"] isKindOfClass:NSDictionary.class]) {
+      ![obj[@"shortcuts"] isKindOfClass:NSDictionary.class] ||
+      (obj[@"version"] && ![obj[@"version"] respondsToSelector:@selector(integerValue)])) {
     if (error) *error = @"This file is not a Xenon shortcuts file.";
     return NO;
   }
@@ -1052,71 +1029,33 @@ NSString* PriorityString(XNShortcutPriority p) {
     if (error) *error = @"These shortcuts were exported by a newer version of Xenon.";
     return NO;
   }
-  NSDictionary* incoming = obj[@"shortcuts"];
-  // Build the candidate bindings, then check every one against the others.
-  NSMutableDictionary<NSString*, NSDictionary*>* candidate = [NSMutableDictionary dictionary];
-  for (NSString* identifier in incoming) {
-    XNShortcutCommand* c = [XNShortcutRegistry commandWithIdentifier:identifier];
-    NSDictionary* entry = incoming[identifier];
-    if (!c.editable || ![entry isKindOfClass:NSDictionary.class]) {
-      continue;  // Unknown or read-only: ignored.
-    }
-    NSMutableDictionary* clean = [NSMutableDictionary dictionary];
-    id key = entry[@"key"];
-    if ([key isKindOfClass:NSString.class]) {
-      XNKeyCombo* combo = [key length] ? [XNKeyCombo comboFromString:key] : nil;
-      if ([key length] && !combo) {
-        if (error) *error = [NSString stringWithFormat:@"“%@”: “%@” is not a shortcut.", c.name, key];
-        return NO;
-      }
-      clean[@"key"] = combo ? combo.canonicalString : @"";
-    }
-    id priority = entry[@"priority"];
-    if ([priority isEqual:@"website"] || [priority isEqual:@"xenon"]) {
-      clean[@"priority"] = priority;
-    }
-    candidate[identifier] = clean;
-  }
-  NSMutableDictionary<NSString*, id>* bindings = [NSMutableDictionary dictionary];
+  NSMutableDictionary* candidate = ReadShortcuts(obj[@"shortcuts"], YES, error);
+  if (!candidate) return NO;
+  // Reserve unchanged defaults first. Keys explicitly cleared or reassigned
+  // don't participate, so swapping two shortcuts is legal.
+  NSMutableDictionary* bindings = [NSMutableDictionary dictionary];
   for (XNShortcutCommand* c in XNShortcutRegistry.commands) {
-    NSString* key = candidate[c.identifier][@"key"];
-    XNKeyCombo* combo = key ? (key.length ? [XNKeyCombo comboFromString:key] : nil) : c.defaultCombo;
-    bindings[c.identifier] = combo ?: (id)NSNull.null;
+    if (!candidate[c.identifier][@"key"] && c.defaultCombo) bindings[c.defaultCombo] = c;
   }
   for (XNShortcutCommand* c in XNShortcutRegistry.commands) {
-    id combo = bindings[c.identifier];
-    if (![combo isKindOfClass:XNKeyCombo.class] || !candidate[c.identifier][@"key"]) {
-      continue;  // Defaults never conflict with each other.
-    }
+    id combo = candidate[c.identifier][@"key"];
+    if (!combo || combo == NSNull.null) continue;
     XNShortcutCheck* check = [self checkCombo:combo forCommand:c bindings:bindings];
     if (!check.ok) {
       if (error) *error = [NSString stringWithFormat:@"“%@”: %@", c.name, check.message];
       return NO;
     }
+    bindings[combo] = c;
   }
-  // A default that an imported binding now duplicates.
-  for (XNShortcutCommand* c in XNShortcutRegistry.commands) {
-    id combo = bindings[c.identifier];
-    if (candidate[c.identifier][@"key"] || ![combo isKindOfClass:XNKeyCombo.class]) continue;
-    XNShortcutCheck* check = [self checkCombo:combo forCommand:c bindings:bindings];
-    if (check.result == XNShortcutCheckDuplicate) {
-      if (error) *error = [NSString stringWithFormat:@"“%@”: %@", check.conflictingCommand.name,
-                                                     check.message];
-      return NO;
-    }
-  }
-  [_custom setDictionary:candidate];
-  for (NSString* identifier in candidate.allKeys) {
-    [self normalize:identifier];
-  }
+  _custom = candidate;
+  for (NSString* identifier in _custom.allKeys) [self normalize:identifier];
   [self changed:YES];
   return YES;
 }
 
 - (XNShortcutCommand*)commandForKeyEvent:(NSEvent*)event {
   XNKeyCombo* combo = [XNKeyCombo comboWithEvent:event];
-  NSString* identifier = combo ? _byCombo[combo.canonicalString] : nil;
-  return identifier ? [XNShortcutRegistry commandWithIdentifier:identifier] : nil;
+  return combo ? _byCombo[combo] : nil;
 }
 
 @end
@@ -1145,19 +1084,20 @@ XNShortcutCommand* CommandForItem(NSMenuItem* item, XNShortcutStore* store) {
   if (item.separatorItem || !item.action) {
     return nil;
   }
-  for (XNShortcutCommand* c in XNShortcutRegistry.commands) {
-    if (c.action && item.action == c.action && (c.tag == 0 || item.tag == c.tag)) {
-      return c;
-    }
-  }
-  if (store.hostMenuItemMatcher) {
+  static NSDictionary* byAction = ^{
+    NSMutableDictionary* map = [NSMutableDictionary dictionary];
     for (XNShortcutCommand* c in XNShortcutRegistry.commands) {
-      if (store.hostMenuItemMatcher(item, c)) {
-        return c;
-      }
+      if (!c.action) continue;
+      NSString* key = NSStringFromSelector(c.action);
+      if (!map[key]) map[key] = [NSMutableArray array];
+      [map[key] addObject:c];
     }
+    return map;
+  }();
+  for (XNShortcutCommand* c in byAction[NSStringFromSelector(item.action)]) {
+    if (!c.tag || item.tag == c.tag) return c;
   }
-  return nil;
+  return store.hostMenuCommand ? store.hostMenuCommand(item) : nil;
 }
 
 void ApplyToItem(NSMenuItem* item, XNShortcutCommand* c, XNShortcutStore* store) {
@@ -1358,11 +1298,13 @@ NSString* Fold(NSString* s) {
 
 }  // namespace
 
-BOOL XNShortcutNameMatches(NSString* name, NSString* query) {
+static NSArray* QueryWords(NSString* query) {
+  return [Fold(query) componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+static BOOL NameMatches(NSString* name, NSArray* queryWords) {
   NSArray<NSString*>* nameWords =
       [Fold(name) componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet];
-  NSArray<NSString*>* queryWords =
-      [Fold(query) componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
   BOOL any = NO;
   for (NSString* q in queryWords) {
     if (!q.length) continue;
@@ -1379,10 +1321,15 @@ BOOL XNShortcutNameMatches(NSString* name, NSString* query) {
   return any;
 }
 
+BOOL XNShortcutNameMatches(NSString* name, NSString* query) {
+  return NameMatches(name, QueryWords(query));
+}
+
 NSArray<XNShortcutSection*>* XNShortcutSearch(XNShortcutStore* store, NSArray<NSString*>* spaceNames,
                                              NSString* query, XNShortcutSearchMode mode) {
   NSString* q = [query stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-  XNKeyCombo* comboQuery = q.length ? [XNKeyCombo queryFromString:q] : nil;
+  NSArray* words = q.length && mode != XNShortcutSearchModeShortcut ? QueryWords(q) : nil;
+  XNKeyCombo* comboQuery = q.length && mode != XNShortcutSearchModeName ? [XNKeyCombo queryFromString:q] : nil;
   NSMutableArray<XNShortcutRow*>* customized = [NSMutableArray array];
   NSMutableArray<NSMutableArray<XNShortcutRow*>*>* byCategory = [NSMutableArray array];
   for (NSInteger i = 0; i < XNShortcutCategoryCount; ++i) [byCategory addObject:[NSMutableArray array]];
@@ -1390,18 +1337,15 @@ NSArray<XNShortcutSection*>* XNShortcutSearch(XNShortcutStore* store, NSArray<NS
 
   // Returns nil when the row does not match.
   XNShortcutRow* (^row)(XNShortcutCommand*) = ^XNShortcutRow*(XNShortcutCommand* c) {
+    NSString* title = [XNShortcutRegistry displayNameForCommand:c spaceNames:spaceNames];
+    XNKeyCombo* combo = [store comboForCommand:c.identifier];
+    BOOL byName = !q.length || (words && NameMatches(title, words));
+    if (!byName && ![comboQuery queryMatchesCombo:combo]) return nil;
     XNShortcutRow* r = [[XNShortcutRow alloc] init];
     r.command = c;
-    r.title = [XNShortcutRegistry displayNameForCommand:c spaceNames:spaceNames];
-    r.combo = [store comboForCommand:c.identifier];
+    r.title = title;
+    r.combo = combo;
     r.customized = c.editable && [store isCustomized:c.identifier];
-    if (!q.length) {
-      r.nameMatch = YES;
-      return r;
-    }
-    BOOL byName = mode != XNShortcutSearchModeShortcut && XNShortcutNameMatches(r.title, q);
-    BOOL byKeys = mode != XNShortcutSearchModeName && [comboQuery queryMatchesCombo:r.combo];
-    if (!byName && !byKeys) return nil;
     r.nameMatch = byName;
     return r;
   };
@@ -1428,12 +1372,15 @@ NSArray<XNShortcutSection*>* XNShortcutSearch(XNShortcutStore* store, NSArray<NS
       ^(NSString* title, NSArray<XNShortcutRow*>* rows, BOOL ro) {
         if (!rows.count) return;
         // Name matches first, otherwise in registry order (stable).
-        NSMutableArray* names = [NSMutableArray array];
-        NSMutableArray* keys = [NSMutableArray array];
-        for (XNShortcutRow* r in rows) [(r.nameMatch ? names : keys) addObject:r];
+        if (words && comboQuery) {
+          NSMutableArray* sorted = [NSMutableArray arrayWithCapacity:rows.count];
+          for (XNShortcutRow* r in rows) if (r.nameMatch) [sorted addObject:r];
+          for (XNShortcutRow* r in rows) if (!r.nameMatch) [sorted addObject:r];
+          rows = sorted;
+        }
         XNShortcutSection* s = [[XNShortcutSection alloc] init];
         s.title = title;
-        s.rows = [names arrayByAddingObjectsFromArray:keys];
+        s.rows = rows;
         s.readOnly = ro;
         [sections addObject:s];
       };

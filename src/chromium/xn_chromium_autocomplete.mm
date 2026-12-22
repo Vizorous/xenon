@@ -91,9 +91,8 @@ bool IsTabSwitch(const AutocompleteMatch& m) {
   std::unique_ptr<Observer> _observer;
   AutocompleteInput _input;
   // The rows last published: autocomplete matches, or (empty input) recent
-  // history pages with an empty match.
+  // history pages with just a destination URL and no provider.
   std::vector<AutocompleteMatch> _shown;
-  std::vector<GURL> _shownURLs;
   // Recent history for empty input.
   std::vector<std::pair<GURL, std::u16string>> _recent;
   base::CancelableTaskTracker _historyTracker;
@@ -276,7 +275,7 @@ bool IsTabSwitch(const AutocompleteMatch& m) {
   if (_stopped || !_controller) return;
   const AutocompleteResult& result = _controller->result();
   std::vector<AutocompleteMatch> shown;
-  std::vector<GURL> urls;
+  shown.reserve(kXNCommandBarRowCount);
   NSMutableArray<XNSuggestion*>* rows = [NSMutableArray array];
   for (size_t i = 0; i < result.size() && rows.count < (NSUInteger)kXNCommandBarRowCount; ++i) {
     const AutocompleteMatch& m = result.match_at(i);
@@ -285,26 +284,23 @@ bool IsTabSwitch(const AutocompleteMatch& m) {
     XNSuggestion* s = [self suggestionForMatch:m];
     s.matchIndex = (NSInteger)shown.size();
     shown.push_back(m);
-    urls.push_back(m.destination_url);
     [rows addObject:s];
   }
   if (_input.text().empty()) {
     for (const auto& [url, title] : _recent) {
       if (rows.count >= (NSUInteger)kXNCommandBarRowCount) break;
-      if (std::find(urls.begin(), urls.end(), url) != urls.end()) continue;
+      if (std::ranges::find(shown, url, &AutocompleteMatch::destination_url) != shown.end()) continue;
       XNSuggestion* s = [[XNSuggestion alloc] init];
       s.kind = XNSuggestionKindHistory;
       s.input = base::SysUTF8ToNSString(url.spec());
       s.title = title.empty() ? s.input : base::SysUTF16ToNSString(title);
       s.subtitle = s.input;
       s.matchIndex = (NSInteger)shown.size();
-      shown.emplace_back();  // No match: opened as a plain URL.
-      urls.push_back(url);
+      shown.emplace_back().destination_url = url;
       [rows addObject:s];
     }
   }
   _shown = std::move(shown);
-  _shownURLs = std::move(urls);
   NSString* inlineText = nil;
   const AutocompleteMatch* def = result.default_match();
   if (def && def->allowed_to_be_default_match && !def->inline_autocompletion.empty() &&
@@ -324,12 +320,11 @@ bool IsTabSwitch(const AutocompleteMatch& m) {
     return;
   }
   AutocompleteMatch match = _shown[i];
-  GURL url = _shownURLs[i];
   AutocompleteProviderClient* client = _controller->autocomplete_provider_client();
   _controller->Stop(AutocompleteStopReason::kInteraction);
   if (!match.provider) {
     // Recent-history row (empty input).
-    [model openAutocompleteURL:url
+    [model openAutocompleteURL:match.destination_url
                     transition:ui::PAGE_TRANSITION_AUTO_BOOKMARK
                         newTab:newTab];
     return;

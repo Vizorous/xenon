@@ -127,9 +127,16 @@ void RunGaps() {
   Check([model canMoveSpace:two by:-1] && ![model canMoveSpace:two by:1],
         @"gaps spaces: the last Space can move left only");
   NSMenu* spaceMenu = [c.sidebar spaceMenu];
-  Check(MenuItemTitled(spaceMenu, @"Move Space Left") && MenuItemTitled(spaceMenu, @"Move Space Right"),
-        @"gaps spaces: the Space menu has Move Space Left / Right");
-  PerformMenuItem(spaceMenu, @"Move Space Left");
+  PerformMenuItem(spaceMenu, @"Manage Spaces…");
+  XNSettingsWindowController* settings = XNSettingsWindowController.sharedController;
+  XNAppearancePane* pane = [settings.currentPane isKindOfClass:XNAppearancePane.class]
+                               ? (XNAppearancePane*)settings.currentPane : nil;
+  Check(settings.window.isVisible && pane.spaceRows.count == 2 &&
+            !pane.spaceRows.firstObject.up.enabled && pane.spaceRows.firstObject.down.enabled &&
+            pane.spaceRows.lastObject.up.enabled && !pane.spaceRows.lastObject.down.enabled,
+        @"gaps spaces: Manage Spaces opens the reorder controls with the correct limits");
+  [pane.spaceRows.lastObject.up performClick:nil];
+  [settings.window orderOut:nil];
   WaitFor(^{ return [GapsRegistryNames().firstObject isEqual:@"GapTwo"]; }, 10);
   names = GapsRegistryNames();
   Check([names.firstObject isEqual:@"GapTwo"], [NSString stringWithFormat:@"gaps spaces: moved left in the registry (%@)", names]);

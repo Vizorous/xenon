@@ -80,8 +80,6 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 // The hover close button (an X; a minus on pinned rows: closes the page, the
 // tab stays pinned). Tests.
 @property(nonatomic, readonly) NSButton* closeButton;
-@property(nonatomic, copy, nullable) void (^onToggleMute)(void);
-@property(nonatomic, copy, nullable) void (^onTogglePlayPause)(void);
 @property(nonatomic, copy, nullable) void (^onSelect)(void);
 @property(nonatomic, copy, nullable) void (^onClose)(void);
 // A click with Cmd or Shift held (selection changes; the tab is not opened).

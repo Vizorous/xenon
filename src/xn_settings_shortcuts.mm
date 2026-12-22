@@ -580,6 +580,7 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   _recordingSearch = YES;
   _searchField.placeholderString = @"Press the keys now (Esc cancels)";
   _searchField.stringValue = @"";
+  [self reloadRows];
   [self showRecordSearchListening:YES];
   [self takeKeyboard];
 }
@@ -643,7 +644,6 @@ XNGlassView* Card(NSView* content, CGFloat width) {
       NSString* identifier = _recordingCommandID;
       [self endRecording];
       [self.shortcutStore clearCommand:identifier];
-      [self reloadRows];
     }
     return YES;
   }
@@ -657,7 +657,6 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   NSString* identifier = _recordingCommandID;
   [self endRecording];
   XNShortcutCheck* check = [self.shortcutStore setCombo:combo forCommand:identifier];
-  [self reloadRows];
   [self showWarning:check.ok ? @"" : check.message];
   return YES;
 }
@@ -679,7 +678,6 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   XNShortcutPriority p = [store priorityForCommand:commandID];
   [store setPriority:p == XNShortcutPriorityWebsite ? XNShortcutPriorityXenon : XNShortcutPriorityWebsite
           forCommand:commandID];
-  [self reloadRows];
 }
 
 #pragma mark Essentials
@@ -693,13 +691,14 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   NSTextField* title = XNLabel(@"Essential Shortcuts", [XNTheme fontOfSize:15 weight:NSFontWeightSemibold],
                                XNTheme.primaryText);
   [rows addObject:title];
+  NSArray* names = self.spaceNames;
   for (NSString* identifier in XNShortcutRegistry.essentialCommandIDs) {
     XNShortcutCommand* c = [XNShortcutRegistry commandWithIdentifier:identifier];
-    NSString* name = [XNShortcutRegistry displayNameForCommand:c spaceNames:[self spaceNames]];
-    NSString* keys = [store comboForCommand:identifier].canonicalString ?: @"---";
-    [lines addObject:[NSString stringWithFormat:@"%@\t%@", name, keys]];
+    NSString* name = [XNShortcutRegistry displayNameForCommand:c spaceNames:names];
+    NSString* keys = [store comboForCommand:identifier].canonicalString;
+    [lines addObject:[NSString stringWithFormat:@"%@\t%@", name, keys ?: @"---"]];
     XNKeyCapsuleButton* cap = [[XNKeyCapsuleButton alloc] initWithFrame:NSMakeRect(0, 0, 60, 22)];
-    cap.comboText = [store comboForCommand:identifier].canonicalString ?: @"";
+    cap.comboText = keys ?: @"";
     cap.readOnly = YES;
     NSStackView* row = XNHStack(@[ Body(name), XNFlexibleSpacer(), cap ], 12);
     [rows addObject:row];
@@ -764,7 +763,6 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   [self cancelRecording];
   [self.shortcutStore resetAll];
   [self showWarning:@""];
-  [self reloadRows];
 }
 
 - (void)restoreCategoryClicked:(NSMenuItem*)sender {
@@ -779,7 +777,6 @@ XNGlassView* Card(NSView* content, CGFloat width) {
     [names addObject:[NSString stringWithFormat:@"“%@”",
                                                 [XNShortcutRegistry commandWithIdentifier:identifier].name]];
   }
-  [self reloadRows];
   [self showWarning:names.count ? [NSString stringWithFormat:@"%@ lost its shortcut: a restored default "
                                                              @"uses it now.",
                                                              [names componentsJoinedByString:@", "]]
@@ -826,7 +823,6 @@ XNGlassView* Card(NSView* content, CGFloat width) {
   NSData* data = [NSData dataWithContentsOfURL:url];
   NSString* error = nil;
   BOOL ok = data && [self.shortcutStore importJSON:data error:&error];
-  [self reloadRows];
   [self showWarning:ok ? @"" : [NSString stringWithFormat:@"Couldn't import: %@",
                                                           error ?: @"the file could not be read."]];
   return ok;

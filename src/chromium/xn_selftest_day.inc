@@ -202,8 +202,9 @@ void RunDayTabs() {
         @"tabs: sidebar menu Duplicate adds a row and a real tab");
 
   // Context menu contents (unpinned, pinned, favorite).
-  NSArray* want = @[ @"New Tab Below", @"Pin Tab", @"Duplicate", @"Add to Favorites", @"Move Up",
-                     @"Move Down", @"Close Tab", @"Close Other Tabs", @"Close Tabs Below" ];
+  NSArray* want = @[ @"New Tab Below", @"Pin Tab", @"Duplicate", @"Add to Favorites",
+                     @"Add to Folder", @"New Folder with Tab", @"Move Up", @"Move Down",
+                     @"Close Tab", @"Close Other Tabs", @"Close Tabs Below" ];
   NSArray* got = DayMenuTitles([e.c.sidebar contextMenuForTabAtIndex:0]);
   Check([got isEqualToArray:want],
         [NSString stringWithFormat:@"context menu: unpinned tab items (%@)", [got componentsJoinedByString:@", "]]);
