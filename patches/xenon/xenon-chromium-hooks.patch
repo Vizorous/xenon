@@ -1272,3 +1272,13 @@
    }
  
    // <if expr="not is_chromeos">
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -1404,6 +1404,7 @@
+       ":chrome_framework_helpers",
+       ":chrome_framework_resources",
+       ":optimization_guide_library",
++      "//chrome/browser/ui/cocoa/xenon:welcome_resources",  # Xenon
+       ":swiftshader_binaries",
+       ":widevine_cdm_library",
+       "//chrome/browser/web_applications/isolated_web_apps/key_distribution/preload:component_bundle",

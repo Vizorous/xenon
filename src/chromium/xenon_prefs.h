@@ -32,6 +32,11 @@ inline constexpr char kSidebarPeek[] = "xenon.browser_sidebar_peek";
 // new Space never reverts the choice.
 inline constexpr char kAppearanceChoice[] = "xenon.appearance_choice";
 inline constexpr char kStartupChoice[] = "xenon.startup_choice";
+// The first-launch welcome (xn_welcome.h) was shown. LOCAL STATE: once per
+// user data dir, and only on a fresh install (Chromium's first run).
+// `--xenon-welcome` shows it again; `--no-first-run` and `--xenon-selftest`
+// never (xn_window_host.mm).
+inline constexpr char kWelcomeShown[] = "xenon.welcome_shown";
 
 // Pathfinder's rules and settings (a JSON string, schema in xn_pathfinder.h).
 // Local state: shared by every profile.

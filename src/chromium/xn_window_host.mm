@@ -21,11 +21,13 @@
 #include "base/logging.h"
 #include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
+#include "base/strings/sys_string_conversions.h"
 #include "base/location.h"
 #include "base/scoped_observation.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/first_run/first_run.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/profile.h"
@@ -62,6 +64,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_sidebar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"
 
 namespace {
 
@@ -1157,6 +1160,97 @@ void InstallOnce() {
   }
 }
 
+#pragma mark First-launch welcome
+
+// The welcome (xn_welcome.h) opens in its own window instead of the first
+// browser window, which comes on screen when it closes. Fresh installs only
+// (Chromium's first run, once per user data dir: xenon.welcome_shown);
+// `--xenon-welcome` forces it (`--xenon-welcome=quiet`: no sound, never key,
+// for tests); `--no-first-run` (unless forced) and `--xenon-selftest` skip it.
+namespace {
+
+enum class WelcomeState { kUnchecked, kShowing, kDone };
+WelcomeState g_welcome_state = WelcomeState::kUnchecked;
+
+XNWelcomeController* __strong& WelcomeController() {
+  static XNWelcomeController* __strong controller;
+  return controller;
+}
+
+// Hosts whose window waits for the welcome to close.
+NSHashTable<XNWindowHost*>* WelcomeWaiting() {
+  static NSHashTable<XNWindowHost*>* hosts = [NSHashTable weakObjectsHashTable];
+  return hosts;
+}
+
+bool ShouldShowWelcome() {
+  base::CommandLine* cl = base::CommandLine::ForCurrentProcess();
+  PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local || cl->HasSwitch("xenon-selftest")) {
+    return false;
+  }
+  if (cl->HasSwitch("xenon-welcome")) {
+    return true;
+  }
+  return !cl->HasSwitch("no-first-run") && !local->GetBoolean(xenon::xprefs::kWelcomeShown) &&
+         first_run::IsChromeFirstRun();
+}
+
+// The screen the window would open on.
+NSScreen* ScreenForFrame(NSRect frame) {
+  const NSPoint center = NSMakePoint(NSMidX(frame), NSMidY(frame));
+  for (NSScreen* screen in NSScreen.screens) {
+    if (NSPointInRect(center, screen.frame)) {
+      return screen;
+    }
+  }
+  return NSScreen.mainScreen;
+}
+
+}  // namespace
+
+// YES while the welcome holds this window off screen.
+- (BOOL)holdForWelcome {
+  if (g_welcome_state == WelcomeState::kUnchecked) {
+    g_welcome_state = WelcomeState::kDone;
+    if (!ShouldShowWelcome()) {
+      return NO;
+    }
+    // Marked at show time: a quit halfway never shows it again.
+    g_browser_process->local_state()->SetBoolean(xenon::xprefs::kWelcomeShown, true);
+    g_welcome_state = WelcomeState::kShowing;
+    const bool quiet = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("xenon-welcome") == "quiet";
+    XNWelcomeController* welcome = [[XNWelcomeController alloc] initWithScreen:ScreenForFrame(_hostWindow.frame)
+                                                                         quiet:quiet];
+    WelcomeController() = welcome;
+    [WelcomeWaiting() addObject:self];
+    [welcome showWithCompletion:^(XNWelcomeChoices* choices) {
+      g_welcome_state = WelcomeState::kDone;
+      WelcomeController() = nil;
+      NSArray<XNWindowHost*>* hosts = WelcomeWaiting().allObjects;
+      [WelcomeWaiting() removeAllObjects];
+      [XNWindowHost welcomeFinished:choices hosts:hosts];
+    }];
+    return g_welcome_state == WelcomeState::kShowing;
+  }
+  if (g_welcome_state == WelcomeState::kShowing) {
+    [WelcomeWaiting() addObject:self];
+    return YES;
+  }
+  return NO;
+}
+
+// The welcome closed: the waiting windows come on screen.
+// Phase 3 applies |choices| here; for now they are only logged.
++ (void)welcomeFinished:(XNWelcomeChoices*)choices hosts:(NSArray<XNWindowHost*>*)hosts {
+  LOG(WARNING) << "Xenon welcome finished: " << base::SysNSStringToUTF8(choices.description);
+  for (XNWindowHost* host in hosts) {
+    if (!host->_closing && !Quitting()) {
+      [host orderHostFront:YES];
+    }
+  }
+}
+
 #pragma mark Showing the window
 
 // Chromium asked a member's proxy to come on screen (Show(), Activate(), a
@@ -1187,6 +1281,9 @@ void InstallOnce() {
 }
 
 - (void)orderHostFront:(BOOL)key {
+  if ([self holdForWelcome]) {
+    return;  // It comes on screen when the welcome closes.
+  }
   NSWindow* window = _hostWindow;
   if (window.miniaturized) {
     [window deminiaturize:nil];

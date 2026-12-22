@@ -116,6 +116,7 @@ source_set("chromium") {
     "//components/content_settings/core/common",
     "//chrome/browser/download",
     "//chrome/browser/extensions",
+    "//chrome/browser/first_run",
     "//chrome/browser/ssl",
     "//chrome/browser/themes",
     "//chrome/browser/ui/extensions",
