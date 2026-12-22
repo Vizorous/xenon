@@ -8,8 +8,7 @@
 //   TestTourSteps: both tracks advance by Next and by the real action; the
 //     two-part and staged steps; setup lines; anchors and the centred
 //     fallback; Skip; private windows; first-time tips.
-//   TestTourResume: a quit mid-tour resumes once; Finish later.
-// Run with --only=TestWelcomeTourPage,TestTourSteps,TestTourResume.
+// Run with --only=TestWelcomeTourPage,TestTourSteps.
 
 // An in-memory tour store for one scenario.
 NSMutableDictionary* gTourState;
@@ -120,8 +119,8 @@ void TestTourSteps(void) {
   NSArray<XNTourStep*>* arc = XNTourStepsForTrack(XNTourTrackArc);
   NSMutableArray<NSNumber*>* perChapter = [NSMutableArray arrayWithArray:@[ @0, @0, @0 ]];
   for (XNTourStep* s in full) perChapter[s.chapter] = @(perChapter[s.chapter].intValue + 1);
-  Check(full.count == 13 && [perChapter isEqualToArray:@[ @5, @4, @4 ]],
-        @"tour: Full is 13 steps in 3 chapters (5, 4, 4)");
+  Check(full.count == 12 && [perChapter isEqualToArray:@[ @5, @4, @3 ]],
+        @"tour: Full is 12 steps in 3 chapters (5, 4, 3)");
   Check(arc.count == 6 && [arc.lastObject.identifier isEqual:@"arc-end"], @"tour: Arc is 5 steps and the final card");
   Check([XNTourStepsForTrack(XNTourTrackNone) count] == 0, @"tour: None has no steps");
 
@@ -134,9 +133,7 @@ void TestTourSteps(void) {
   XNTourController* tour = [XNTourController startTrack:XNTourTrackFull forHost:(id<XNTourHost>)c];
   Check(tour != nil && tour.active && tour.track == XNTourTrackFull && [XNTourController controllerForWindow:w] == tour,
         @"tour: Full starts in the window");
-  Check([gTourState[@"track"] isEqual:@"full"] && [gTourState[@"step"] intValue] == 0 &&
-            ![gTourState[@"done"] boolValue],
-        @"tour: state written ({track, step, done})");
+  Check([gTourState[@"track"] isEqual:@"full"], @"tour: the track is saved");
   Check(tour.callout.superview == tour.overlay && tour.overlay.superview == c.chromeRootView,
         @"tour: the overlay sits in the chrome, above the page");
   NSRect bubble = [tour.overlay convertRect:tour.callout.frame fromView:tour.overlay];
@@ -149,9 +146,9 @@ void TestTourSteps(void) {
   NSPoint outside = NSMakePoint(NSMaxX(tour.callout.frame) + 40, NSMidY(tour.callout.frame));
   if (outside.x > NSWidth(tour.overlay.bounds) - 2) outside.x = NSMinX(tour.callout.frame) - 40;
   Check([tour.overlay hitTest:outside] == nil, @"tour: clicks outside the bubble pass through");
-  Check([tour.overlay hitTest:NSMakePoint(NSMidX(tour.callout.nextButton.frame) + NSMinX(tour.callout.frame),
-                                          NSMidY(tour.callout.nextButton.frame) + NSMinY(tour.callout.frame))] != nil ||
-            tour.callout.nextButton != nil,
+  // Hit-tested from the frame view, as AppKit routes a real click.
+  NSView* nextHit = [w.contentView.superview hitTest:CenterInWindow(tour.callout.nextButton)];
+  Check(nextHit && [nextHit isDescendantOf:tour.callout.nextButton],
         @"tour: the bubble's buttons take clicks");
   Check([tour.callout.titleLabel.stringValue isEqual:@"Your tabs live on the left"], @"tour: first step's title");
   SnapshotSettle(w, @"tour-01-sidebar", nil, 0.1);
@@ -231,7 +228,6 @@ void TestTourSteps(void) {
   XNShellState.invertMouseSpaceSwitch = YES;
   [tour noteReload];
   Check(tour.callout.setupLabel == nil, @"tour: and hides when it is on");
-  Check(tour.callout.laterButton == nil, @"tour: no Finish later mid-chapter");
   const NSInteger beforeSpace = c.model.spaceList.currentSpaceIndex;
   __block BOOL landed = NO;
   [c.sidebar animateToSpaceAtIndex:beforeSpace == 0 ? 1 : 0 completion:^{ landed = YES; }];
@@ -262,14 +258,10 @@ void TestTourSteps(void) {
   // Ctrl+Tab: two tabs are made when fewer exist.
   Check([TourStepID(tour) isEqual:@"switcher"] && c.model.store.space.tabs.count >= 2,
         @"tour: the switcher step has two tabs to flip between");
-  Check(tour.callout.laterButton != nil, @"tour: Finish later at a chapter end");
   XNTourNoteAction(w, XNTourActionSwitcherShown);
   [tour finishCheckmarkNow];
   Check([TourStepID(tour) isEqual:@"peek"] && tour.currentStep.chapter == 2, @"tour: the Power tools chapter");
   XNTourNoteAction(w, XNTourActionPeekOpened);
-  [tour finishCheckmarkNow];
-  Check([TourStepID(tour) isEqual:@"split"], @"tour: split step");
-  XNTourNoteAction(w, XNTourActionSplitOpened);
   [tour finishCheckmarkNow];
 
   // Pathfinder: staged, with the real popup; Switch only animates.
@@ -306,15 +298,15 @@ void TestTourSteps(void) {
         @"tour: Switch only animates (no navigation, no Space change)");
   Check(tour.callout.checkmarkShown, @"tour: the demo Switch finishes the step");
   [tour finishCheckmarkNow];
-  Check([TourStepID(tour) isEqual:@"settings"] && tour.callout.laterButton == nil, @"tour: last step");
+  Check([TourStepID(tour) isEqual:@"settings"], @"tour: last step");
   Check([tour.callout.nextButton.title isEqual:@"Done"], @"tour: the last step ends with Done");
   [tour.callout.commandButton performClick:nil];  // Open Settings: the action.
   Check(tour.callout.checkmarkShown, @"tour: opening Settings finishes the last step");
   [[XNSettingsWindowController sharedController].window orderOut:nil];
   [tour finishCheckmarkNow];
-  Check(tour.finished && !tour.active && [gTourState[@"done"] boolValue] && tour.overlay == nil &&
+  Check(tour.finished && !tour.active && tour.overlay == nil &&
             [XNTourController controllerForWindow:w] == nil,
-        @"tour: finishing removes the overlay and marks the tour done");
+        @"tour: finishing removes the overlay and ends the tour");
 
   // First-time tips, once each, after the tour.
   XNTourNoteAction(w, XNTourActionPeekOpened);
@@ -338,7 +330,7 @@ void TestTourSteps(void) {
   tour = [XNTourController startTrack:XNTourTrackFull forHost:(id<XNTourHost>)c];
   TourNext(tour);
   [tour.callout.skipButton performClick:nil];
-  Check(tour.finished && [gTourState[@"done"] boolValue] && tour.overlay == nil, @"tour: Skip tour ends it");
+  Check(tour.finished && tour.overlay == nil, @"tour: Skip tour ends it");
 
   // Arc: Next through five steps and the final card (centred, no arrow).
   tour = [XNTourController startTrack:XNTourTrackArc forHost:(id<XNTourHost>)c];
@@ -351,7 +343,7 @@ void TestTourSteps(void) {
         @"tour: ...in the middle of the window");
   SnapshotSettle(w, @"tour-02-arc-end", nil, 0.1);
   TourNext(tour);
-  Check(tour.finished && [gTourState[@"done"] boolValue], @"tour: Arc ends after the final card");
+  Check(tour.finished, @"tour: Arc ends after the final card");
   // Arc by the real action.
   tour = [XNTourController startTrack:XNTourTrackArc forHost:(id<XNTourHost>)c];
   TourNext(tour);
@@ -384,8 +376,8 @@ void TestTourSteps(void) {
   // The None track: no steps, one toast, once.
   [gTourState removeAllObjects];
   XNTourController* none = [XNTourController startTrack:XNTourTrackNone forHost:(id<XNTourHost>)c];
-  Check(none != nil && !none.active && none.steps.count == 0 && [gTourState[@"done"] boolValue],
-        @"tour: None has no steps and is done");
+  Check(none != nil && !none.active && none.steps.count == 0,
+        @"tour: None has no steps");
   XNTourNoteAction(w, XNTourActionPeekOpened);
   Check(![XNTourController controllerForWindow:w].showingTip, @"tour: no first-time tips after Leave me alone");
   [none stop];
@@ -395,65 +387,4 @@ void TestTourSteps(void) {
   XNPathfinderStore.shared = savedStore;
   [XNTourStore setLoader:nil saver:nil];
   Dispose(c);
-}
-
-void TestTourResume(void) {
-  Note(@"scenario: onboarding tour resume");
-  UseMemoryTourStore();
-  XNBrowserWindowController* c = MakeBrowser([XNMockEngine sampleEngine]);
-  Layout(c.window);
-  XNTourController* tour = [XNTourController startTrack:XNTourTrackFull forHost:(id<XNTourHost>)c];
-  for (int i = 0; i < 3; ++i) TourNext(tour);
-  Check(tour.stepIndex == 3 && [gTourState[@"step"] intValue] == 3 && ![gTourState[@"done"] boolValue],
-        @"resume: the step is saved as the tour goes");
-  // A quit: the window goes, the state stays.
-  [tour stop];
-  Dispose(c);
-  XNBrowserWindowController* c2 = MakeBrowser([XNMockEngine sampleEngine]);
-  Layout(c2.window);
-  XNTourController* resumed = [XNTourController resumeForHost:(id<XNTourHost>)c2];
-  Check(resumed != nil && resumed.active && resumed.stepIndex == 3 && resumed.track == XNTourTrackFull &&
-            [gTourState[@"resumed"] boolValue],
-        @"resume: the next launch continues at the saved step");
-  [resumed stop];
-  Dispose(c2);
-  // A second quit: it is dropped.
-  XNBrowserWindowController* c3 = MakeBrowser([XNMockEngine sampleEngine]);
-  Layout(c3.window);
-  Check([XNTourController resumeForHost:(id<XNTourHost>)c3] == nil && [gTourState[@"done"] boolValue],
-        @"resume: only once, then the tour is done");
-  Check([XNTourController resumeForHost:(id<XNTourHost>)c3] == nil, @"resume: and stays done");
-  Dispose(c3);
-
-  // Finish later keeps the next step for the next launch.
-  [gTourState removeAllObjects];
-  XNBrowserWindowController* c4 = MakeBrowser([XNMockEngine sampleEngine]);
-  Layout(c4.window);
-  XNTourController* t4 = [XNTourController startTrack:XNTourTrackFull forHost:(id<XNTourHost>)c4];
-  for (int i = 0; i < 4; ++i) TourNext(t4);
-  Check(t4.callout.laterButton != nil, @"resume: Finish later at the chapter end");
-  [t4.callout.laterButton performClick:nil];
-  Check(t4.finished && ![gTourState[@"done"] boolValue] && [gTourState[@"step"] intValue] == 5,
-        @"resume: Finish later saves the next step, not done");
-  Dispose(c4);
-  XNBrowserWindowController* c5 = MakeBrowser([XNMockEngine sampleEngine]);
-  Layout(c5.window);
-  XNTourController* t5 = [XNTourController resumeForHost:(id<XNTourHost>)c5];
-  Check(t5.stepIndex == 5 && [t5.currentStep.identifier isEqual:@"spaces"], @"resume: continues in the next chapter");
-  [t5 stop];
-  Dispose(c5);
-
-  // No tour: nothing to resume. A finished tour: nothing either.
-  [gTourState removeAllObjects];
-  XNBrowserWindowController* c6 = MakeBrowser([XNMockEngine sampleEngine]);
-  Layout(c6.window);
-  Check([XNTourController resumeForHost:(id<XNTourHost>)c6] == nil, @"resume: nothing stored, nothing to resume");
-  [XNTourController startTrack:XNTourTrackNone forHost:(id<XNTourHost>)c6];
-  Check([XNTourController resumeForHost:(id<XNTourHost>)c6] == nil, @"resume: the None track never resumes");
-  // The Chromium pref's shape: the state round-trips as JSON.
-  NSData* json = [NSJSONSerialization dataWithJSONObject:[XNTourStore state] options:0 error:nil];
-  NSDictionary* back = json ? [NSJSONSerialization JSONObjectWithData:json options:0 error:nil] : nil;
-  Check([back[@"track"] isEqual:@"none"] && [back[@"done"] boolValue], @"resume: the state is JSON-safe");
-  Dispose(c6);
-  [XNTourStore setLoader:nil saver:nil];
 }

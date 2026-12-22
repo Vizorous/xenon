@@ -1321,3 +1321,21 @@
    if (bubble_delegate_ || pending_bubble_) {
      return;
    }
+--- a/chrome/browser/ui/extensions/extension_install_ui_desktop.cc
++++ b/chrome/browser/ui/extensions/extension_install_ui_desktop.cc
+@@ -121,6 +121,15 @@
+     return;
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  // Xenon: no "extension added" dialog. It has no button and belongs to
++  // Chromium's toolbar, which is hidden: it hung over the window and could not
++  // be moved. Xenon's own toolbar shows the new extension.
++  if (!extension->is_app()) {
++    return;
++  }
++#endif
++
+   if (!profile()) {
+     // TODO(zelidrag): Figure out what exact conditions cause crash
+     // http://crbug.com/40293301 and write browser test to cover it.

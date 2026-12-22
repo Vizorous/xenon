@@ -61,7 +61,10 @@ NSTextField* Wrapping(NSString* text, CGFloat size, NSFontWeight weight, CGFloat
   return f;
 }
 
+// The callout lays its buttons out by frame: without this the window's layout
+// engine, which has no constraints for them, puts them somewhere else.
 NSButton* Quiet(NSButton* b) {
+  b.translatesAutoresizingMaskIntoConstraints = YES;
   b.refusesFirstResponder = YES;
   return b;
 }
@@ -168,9 +171,6 @@ NSArray<XNTourStep*>* XNTourStepsForTrack(XNTourTrack track) {
         @"belongs to that tab.",
         @"Try it", XNTourTargetFavorites, @[ A(XNTourActionPeekOpened) ]);
     peek.clip = @"peek";
-    XNTourStep* split = Step(@"split", 2, @"Split view",
-        @"Press Opt+Cmd+N to open a second tab beside this one.", @"Try it", XNTourTargetPage,
-        @[ A(XNTourActionSplitOpened) ]);
     XNTourStep* pathfinder = Step(@"pathfinder", 2, @"Pathfinder",
         @"Open a link this profile cannot see and Pathfinder offers the Space that can. This is an example: "
         @"nothing is opened.",
@@ -183,7 +183,7 @@ NSArray<XNTourStep*>* XNTourStepsForTrack(XNTourTrack track) {
         XNTourTargetSidebar, @[ A(XNTourActionSettingsOpened) ]);
     settings.commandTitle = @"Open Settings";
     settings.command = XNTourCommandOpenSettings;
-    return @[ sidebar, command, favorites, pinned, folders, spaces, edge, customize, switcher, peek, split,
+    return @[ sidebar, command, favorites, pinned, folders, spaces, edge, customize, switcher, peek,
               pathfinder, settings ];
   }
   if (track == XNTourTrackArc) {
@@ -204,8 +204,8 @@ NSArray<XNTourStep*>* XNTourStepsForTrack(XNTourTrack track) {
         @"Try it", XNTourTargetTabList, @[ A(XNTourActionTabPinned) ]);
     pinned.setup = XNTourSetupArchive;
     XNTourStep* command = Step(@"arc-command", -1, @"The command bar and shortcuts",
-        @"Cmd+T and Cmd+L both open the command bar. Ctrl+Tab flips through recent tabs and Opt+Cmd+N opens "
-        @"a split. Every key can be remapped in Settings > Shortcuts.",
+        @"Cmd+T and Cmd+L both open the command bar. Ctrl+Tab flips through recent tabs. "
+        @"Every key can be remapped in Settings > Shortcuts.",
         @"Try it", XNTourTargetToolbar, @[ A(XNTourActionCommandBarOpened) ]);
     XNTourStep* where = Step(@"arc-where", -1, @"Where things are",
         @"Settings is Cmd+,. Archived tabs are under Recently Archived in the menu.", @"Try it",
@@ -387,21 +387,19 @@ typedef NS_ENUM(NSInteger, XNTourSide) { XNTourSideLeft, XNTourSideRight, XNTour
 }
 
 // Lays the bubble out for |step| at the fixed width; returns its height.
-// |buttonTitle| the Next button, |later|: show "Finish later".
+// |nextTitle|: the Next button.
 - (CGFloat)configureWithStep:(XNTourStep*)step
                         body:(NSString*)body
                          tag:(NSString*)tag
                   dotsCount:(NSInteger)count
                  dotsCurrent:(NSInteger)current
                  nextTitle:(NSString*)nextTitle
-                      later:(BOOL)later
                        skip:(BOOL)skip
                  setupText:(nullable NSString*)setup {
-  for (NSView* v in @[ _laterButton ?: NSNull.null, _commandButton ?: NSNull.null, _setupLabel ?: NSNull.null,
+  for (NSView* v in @[ _commandButton ?: NSNull.null, _setupLabel ?: NSNull.null,
                        _setupButton ?: NSNull.null, _clip ?: NSNull.null ]) {
     if ([v isKindOfClass:NSView.class]) [v removeFromSuperview];
   }
-  _laterButton = nil;
   _commandButton = nil;
   _setupLabel = nil;
   _setupButton = nil;
@@ -475,18 +473,11 @@ typedef NS_ENUM(NSInteger, XNTourSide) { XNTourSideLeft, XNTourSideRight, XNTour
   if (skip) {
     [_skipButton sizeToFit];
     _skipButton.frame = NSMakeRect(x - NSWidth(_skipButton.frame), y, NSWidth(_skipButton.frame), 30);
-    x = NSMinX(_skipButton.frame) - 4;
-  }
-  if (later) {
-    _laterButton = Quiet(XNCreateTextButton(@"Finish later", nil, nil));
-    _laterButton.accessibilityLabel = @"Finish later";
-    [_laterButton sizeToFit];
-    _laterButton.frame = NSMakeRect(x - NSWidth(_laterButton.frame), y, NSWidth(_laterButton.frame), 30);
-    [self addSubview:_laterButton];
   }
   _dots.count = count;
   _dots.current = current;
-  _dots.frame = NSMakeRect(kPad, y + 8, MAX(1, count) * 12, 14);
+  _dots.frame = NSMakeRect(kPad + 2, y + 8,  // In line with the text's inset.
+                           MAX(1, count) * 12, 14);
   _dots.hidden = count <= 1;
   [_dots setNeedsDisplay:YES];
   const CGFloat height = y + 30 + kPad;
@@ -604,7 +595,9 @@ typedef NS_ENUM(NSInteger, XNTourSide) { XNTourSideLeft, XNTourSideRight, XNTour
   if (!bubble || bubble.hidden) return nil;
   NSPoint local = [bubble convertPoint:point fromView:self.superview];
   if (!NSPointInRect(local, bubble.bounds)) return nil;
-  return [bubble hitTest:point];
+  // -hitTest: takes the receiver's superview's coordinates: the overlay's, not
+  // those of the (flipped) chrome root |point| came in.
+  return [bubble hitTest:[self convertPoint:point fromView:self.superview]];
 }
 @end
 
@@ -643,7 +636,6 @@ NSInteger SnapshotInt(NSDictionary* s, NSString* key) { return [s[key] integerVa
   NSDictionary* _snapshot;
   id _resizeObserver;
   id _shellObserver;
-  id _keyMonitor;
   XNTourStep* _tipStep;
   NSString* _tipID;
   NSString* _shownBody;
@@ -685,9 +677,6 @@ NSInteger SnapshotInt(NSDictionary* s, NSString* key) { return [s[key] integerVa
   [[Controllers() objectForKey:window] stop];
   [XNTourStore updateState:^(NSMutableDictionary* s) {
     s[@"track"] = TrackName(track);
-    s[@"step"] = @0;
-    s[@"done"] = @(track == XNTourTrackNone);
-    s[@"resumed"] = @NO;
   }];
   XNTourController* c = [[XNTourController alloc] initWithHost:host track:track];
   [Controllers() setObject:c forKey:window];
@@ -721,25 +710,6 @@ NSInteger SnapshotInt(NSDictionary* s, NSString* key) { return [s[key] integerVa
   return [self startTrack:track forHost:host];
 }
 
-+ (XNTourController*)resumeForHost:(id<XNTourHost>)host {
-  NSWindow* window = host.window;
-  if (!window || [host tourIsPrivate]) return nil;
-  NSDictionary* state = [XNTourStore state];
-  XNTourTrack track = TrackFromName(state[@"track"]);
-  if (track == XNTourTrackNone || [state[@"done"] boolValue]) return nil;
-  if ([state[@"resumed"] boolValue]) {
-    [XNTourStore updateState:^(NSMutableDictionary* s) { s[@"done"] = @YES; }];
-    return nil;
-  }
-  [XNTourStore updateState:^(NSMutableDictionary* s) { s[@"resumed"] = @YES; }];
-  [[Controllers() objectForKey:window] stop];
-  XNTourController* c = [[XNTourController alloc] initWithHost:host track:track];
-  c->_index = MAX(0, MIN((NSInteger)[state[@"step"] integerValue], (NSInteger)c->_steps.count - 1));
-  [Controllers() setObject:c forKey:window];
-  [c begin];
-  return c;
-}
-
 #pragma mark Overlay
 
 - (void)installOverlay {
@@ -767,17 +737,6 @@ NSInteger SnapshotInt(NSDictionary* s, NSString* key) { return [s[key] integerVa
   _pollTimer = [NSTimer scheduledTimerWithTimeInterval:0.4
                                                repeats:YES
                                                  block:^(NSTimer*) { [weakSelf noteReload]; }];
-  // Split view is a Chromium command: its key is watched, never consumed.
-  _keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
-                                                      handler:^NSEvent*(NSEvent* e) {
-    const NSEventModifierFlags f = e.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
-    if ((f & (NSEventModifierFlagOption | NSEventModifierFlagCommand)) ==
-            (NSEventModifierFlagOption | NSEventModifierFlagCommand) &&
-        e.keyCode == 45 /* N */ && e.window == [weakSelf window]) {
-      [weakSelf noteAction:XNTourActionSplitOpened];
-    }
-    return e;
-  }];
 }
 
 - (NSWindow*)window { return _host.window; }
@@ -791,8 +750,7 @@ NSInteger SnapshotInt(NSDictionary* s, NSString* key) { return [s[key] integerVa
   _tipTimer = nil;
   if (_resizeObserver) [NSNotificationCenter.defaultCenter removeObserver:_resizeObserver];
   if (_shellObserver) [NSNotificationCenter.defaultCenter removeObserver:_shellObserver];
-  if (_keyMonitor) [NSEvent removeMonitor:_keyMonitor];
-  _resizeObserver = _shellObserver = _keyMonitor = nil;
+  _resizeObserver = _shellObserver = nil;
   [_overlay removeFromSuperview];
   _overlay = nil;
   _spot = nil;
@@ -822,7 +780,6 @@ static BOOL NeedsKeyboard(XNTourStep* step) {
       case XNTourActionSidebarHidden:
       case XNTourActionCommandBarOpened:
       case XNTourActionSwitcherShown:
-      case XNTourActionSplitOpened:
         return YES;
       default:
         break;
@@ -857,7 +814,6 @@ static BOOL NeedsKeyboard(XNTourStep* step) {
   XNTourStep* step = _steps[_index];
   _phase = 0;
   _checking = NO;
-  [XNTourStore updateState:^(NSMutableDictionary* s) { s[@"step"] = @(self->_index); }];
   if (NeedsKeyboard(step) && [self typing] && !_waitingForFocus) {
     // Not over somebody typing: wait until the field lets go.
     _waitingForFocus = YES;
@@ -969,7 +925,6 @@ static BOOL NeedsKeyboard(XNTourStep* step) {
   NSString* body = _tip ? step.body : [self bodyOf:step];
   NSString* tag = @"";
   NSInteger dots = 0, current = 0;
-  BOOL later = NO;
   NSString* nextTitle = @"Next";
   BOOL skip = YES;
   if (_tip) {
@@ -985,7 +940,6 @@ static BOOL NeedsKeyboard(XNTourStep* step) {
       last = first;
       while (last + 1 < (NSInteger)_steps.count && _steps[last + 1].chapter == step.chapter) ++last;
       chapterName = XNTourChapterTitles()[step.chapter];
-      later = _index == last && last + 1 < (NSInteger)_steps.count;
     }
     dots = last - first + 1;
     current = _index - first;
@@ -1008,7 +962,6 @@ static BOOL NeedsKeyboard(XNTourStep* step) {
                                            dotsCount:dots
                                          dotsCurrent:current
                                            nextTitle:nextTitle
-                                               later:later
                                                 skip:skip
                                            setupText:setup];
   (void)height;
@@ -1017,8 +970,6 @@ static BOOL NeedsKeyboard(XNTourStep* step) {
   _callout.nextButton.action = @selector(nextClicked:);
   _callout.skipButton.target = self;
   _callout.skipButton.action = @selector(skipClicked:);
-  _callout.laterButton.target = self;
-  _callout.laterButton.action = @selector(laterClicked:);
   _callout.commandButton.target = self;
   _callout.commandButton.action = @selector(commandClicked:);
   _callout.setupButton.target = self;
@@ -1052,6 +1003,7 @@ static BOOL NeedsKeyboard(XNTourStep* step) {
     // there is room, else left, below or above; its arrow sits on the side
     // that faces the anchor.
     XNTourSide side = XNTourSideLeft;
+    BOOL inside = NO;
     const CGFloat room = kArrow + margin;
     if (NSMaxX(target) + room + size.width <= NSMaxX(bounds)) {
       origin = NSMakePoint(NSMaxX(target) + room, NSMidY(target) - size.height / 2);
@@ -1062,9 +1014,14 @@ static BOOL NeedsKeyboard(XNTourStep* step) {
     } else if (NSMinY(target) - room - size.height >= NSMinY(bounds)) {
       origin = NSMakePoint(NSMidX(target) - size.width / 2, NSMinY(target) - room - size.height);
       side = XNTourSideTop;
-    } else {
+    } else if (NSMaxY(target) + room + size.height <= NSMaxY(bounds)) {
       origin = NSMakePoint(NSMidX(target) - size.width / 2, NSMaxY(target) + room);
       side = XNTourSideBottom;
+    } else {
+      // An anchor as big as the window (the page): in its middle, no arrow,
+      // instead of over the toolbar.
+      origin = NSMakePoint(NSMidX(target) - size.width / 2, NSMidY(target) - size.height / 2);
+      inside = YES;
     }
     origin.x = MAX(NSMinX(bounds) + margin, MIN(origin.x, NSMaxX(bounds) - size.width - margin));
     origin.y = MAX(NSMinY(bounds) + margin, MIN(origin.y, NSMaxY(bounds) - size.height - margin));
@@ -1077,7 +1034,7 @@ static BOOL NeedsKeyboard(XNTourStep* step) {
       offset = NSMidX(target) - NSMinX(frame);
       offset = MAX(26, MIN(size.width - 26, offset));
     }
-    [_callout pointArrowSide:side offset:offset hidden:NO];
+    [_callout pointArrowSide:side offset:offset hidden:inside];
   }
   _callout.frame = NSMakeRect(round(origin.x), round(origin.y), size.width, size.height);
 }
@@ -1091,7 +1048,6 @@ static BOOL NeedsKeyboard(XNTourStep* step) {
 
 - (void)nextClicked:(id)sender { [self next]; }
 - (void)skipClicked:(id)sender { [self skip]; }
-- (void)laterClicked:(id)sender { [self finishLater]; }
 
 - (void)commandClicked:(id)sender {
   XNTourStep* step = self.currentStep;
@@ -1120,7 +1076,6 @@ static BOOL NeedsKeyboard(XNTourStep* step) {
 }
 
 - (void)finishTour {
-  [XNTourStore updateState:^(NSMutableDictionary* s) { s[@"done"] = @YES; }];
   _finished = YES;
   [self stop];
 }
@@ -1131,15 +1086,6 @@ static BOOL NeedsKeyboard(XNTourStep* step) {
     return;
   }
   [self finishTour];
-}
-
-- (void)finishLater {
-  // Keeps the step, not done: the next launch resumes once.
-  [XNTourStore updateState:^(NSMutableDictionary* s) {
-    s[@"step"] = @(MIN(self->_index + 1, (NSInteger)self->_steps.count - 1));
-  }];
-  _finished = YES;
-  [self stop];
 }
 
 - (void)finishCheckmarkNow {

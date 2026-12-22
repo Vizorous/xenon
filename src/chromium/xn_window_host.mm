@@ -1223,10 +1223,9 @@ NSScreen* ScreenForFrame(NSRect frame) {
       if (!xenon::PendingWelcomePasswordManager().empty()) {
         [self installWelcomePasswordManager:40];
       }
-      // A tour left half done is resumed once (not under selftests).
+      // For Help > Take the Tour and the first-time tips (not under selftests).
       if (!base::CommandLine::ForCurrentProcess()->HasSwitch("xenon-selftest")) {
         InstallTourStore();
-        [XNWindowHost startTourTrack:XNTourTrackNone resume:YES triesLeft:40];
       }
       return NO;
     }
@@ -1304,17 +1303,12 @@ static void InstallTourStore() {
   }];
 }
 
-// Starts |track| (or, with |resume|, the saved tour) in the first host whose
-// shell is attached; waits for one up to 10 s.
-+ (void)startTourTrack:(XNTourTrack)track resume:(BOOL)resume triesLeft:(int)tries {
+// Starts |track| in the first host whose shell is attached; waits for one up
+// to 10 s.
++ (void)startTourTrack:(XNTourTrack)track triesLeft:(int)tries {
   for (XNWindowHost* host in XNWindowHost.allHosts) {
     if (!host->_closing && !Quitting() && host.shell && host.shownWindow) {
-      id<XNTourHost> shell = (id<XNTourHost>)host.shell;
-      if (resume) {
-        [XNTourController resumeForHost:shell];
-      } else {
-        [XNTourController startTrack:track forHost:shell];
-      }
+      [XNTourController startTrack:track forHost:(id<XNTourHost>)host.shell];
       return;
     }
   }
@@ -1322,7 +1316,7 @@ static void InstallTourStore() {
     return;
   }
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-    [XNWindowHost startTourTrack:track resume:resume triesLeft:tries - 1];
+    [XNWindowHost startTourTrack:track triesLeft:tries - 1];
   });
 }
 
@@ -1339,7 +1333,7 @@ static void InstallTourStore() {
   }
   // The tour: the track from the last page (an early close picked none).
   InstallTourStore();
-  [self startTourTrack:choices.completed ? choices.tour : XNTourTrackNone resume:NO triesLeft:40];
+  [self startTourTrack:choices.completed ? choices.tour : XNTourTrackNone triesLeft:40];
 }
 
 // Into the first window whose Space engine is bound (normally at once; a

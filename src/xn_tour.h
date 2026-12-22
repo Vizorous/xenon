@@ -4,7 +4,7 @@
 // Xenon's onboarding tour (docs/xenon-onboarding-plan.md): coach marks in the
 // real browser window, run after the welcome's last page picked a track.
 //
-//   XNTourTrackFull  "Teach me everything": 13 steps in 3 chapters.
+//   XNTourTrackFull  "Teach me everything": 12 steps in 3 chapters.
 //   XNTourTrackArc   "I've used Arc": 5 steps, only what differs.
 //   XNTourTrackNone  "Leave me alone": no steps, one quiet toast.
 //
@@ -15,7 +15,7 @@
 // standalone app). The overlay never takes first responder and passes every
 // click outside the bubble through to the page.
 //
-// State: XNTourStore, {track, step, done, resumed, tips}. Standalone: the
+// State: XNTourStore, {track, tips}. Standalone: the
 // NSUserDefaults key XNOnboarding. Chromium: the local state pref
 // xenon.onboarding (a JSON string), installed with -setLoader:saver:.
 
@@ -60,7 +60,6 @@ typedef NS_ENUM(NSInteger, XNTourAction) {
   XNTourActionTabMovedToSpace,  // Dragged to the sidebar edge and dropped.
   XNTourActionSwitcherShown,    // Ctrl+Tab.
   XNTourActionPeekOpened,
-  XNTourActionSplitOpened,
   XNTourActionSettingsOpened,
   XNTourActionCustomizeOpened,
   XNTourActionDemoSwitched,     // The staged Pathfinder popup's Switch.
@@ -160,7 +159,6 @@ typedef NS_ENUM(NSInteger, XNTourSetup) {
 @property(nonatomic, readonly) NSTextField* bodyLabel;
 @property(nonatomic, readonly) NSButton* nextButton;
 @property(nonatomic, readonly) NSButton* skipButton;
-@property(nonatomic, readonly, nullable) NSButton* laterButton;
 @property(nonatomic, readonly, nullable) NSButton* commandButton;
 // The setup line and its "Open Settings" button (nil when hidden).
 @property(nonatomic, readonly, nullable) NSTextField* setupLabel;
@@ -176,11 +174,9 @@ typedef NS_ENUM(NSInteger, XNTourSetup) {
 // The controller of |window|'s tour, nil when none runs there.
 + (nullable XNTourController*)controllerForWindow:(nullable NSWindow*)window;
 // Starts |track| in |host|'s window. None: no steps (only the quiet toast).
-// Replaces a tour already running there. Not in private windows.
+// Replaces a tour already running there. Not in private windows. A quit ends
+// it: a tour is never resumed.
 + (nullable XNTourController*)startTrack:(XNTourTrack)track forHost:(id<XNTourHost>)host;
-// After a quit mid-tour: continues once at the saved step; a second launch
-// marks it done. Returns the controller, nil when nothing to resume.
-+ (nullable XNTourController*)resumeForHost:(id<XNTourHost>)host;
 // Starts |track| in the frontmost browser window (None: the saved track, Full
 // when there is none). The Settings button and the menus use it. The default
 // host is the first visible window whose controller is an XNTourHost; Chromium
@@ -204,8 +200,6 @@ typedef NS_ENUM(NSInteger, XNTourSetup) {
 
 - (void)next;
 - (void)skip;
-// "Finish later" (at a chapter end): stops, keeps the step for the next launch.
-- (void)finishLater;
 // The person did |action|: finishes the awaited step, or shows a tip.
 - (void)noteAction:(XNTourAction)action;
 // The model changed: compares the snapshot, reports derived actions, moves

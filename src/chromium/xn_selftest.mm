@@ -64,6 +64,9 @@
 #include "components/web_modal/web_contents_modal_dialog_host.h"
 #include "chrome/browser/ui/views/location_bar/zoom_bubble_coordinator.h"
 #include "chrome/browser/ui/views/location_bar/zoom_bubble_view.h"
+#include "chrome/browser/extensions/extension_install_prompt.h"
+#include "ui/views/controls/button/md_text_button.h"
+#include "chrome/browser/ui/extensions/extension_install_ui.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/webstore_data_fetcher.h"
 #include "extensions/browser/load_error_reporter.h"
@@ -150,6 +153,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_tab_switcher.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_tour.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 #include "content/public/browser/media_session.h"
 #include "services/media_session/public/mojom/media_session.mojom.h"
@@ -9969,6 +9973,131 @@ void RunPopoverClick() {
 }
 
 // ---------------------------------------------------------------------------
+// `--xenon-selftest=tour`: every button of the walkthrough takes a real click
+// (hit-tested from the window's frame view, as AppKit routes it), sits in line
+// inside the bubble, and an installed extension opens no dialog.
+
+void CheckTourButtons(const Env& e, XNTourController* tour, NSString* step) {
+  XNTourCalloutView* callout = tour.callout;
+  [e.c.window.contentView layoutSubtreeIfNeeded];
+  NSMutableArray<NSButton*>* buttons = [NSMutableArray array];
+  for (NSButton* b in ViewsOfClass(callout, NSButton.class)) {
+    if (!b.hiddenOrHasHiddenAncestor) [buttons addObject:b];
+  }
+  Check([buttons containsObject:callout.nextButton],
+        [NSString stringWithFormat:@"tour %@: the Next button shows", step]);
+  for (NSButton* b in buttons) {
+    const NSPoint p = CenterInWindow(b);
+    NSView* hit = [FrameView(e.c.window) hitTest:p];
+    Check(hit && [hit isDescendantOf:b],
+          [NSString stringWithFormat:@"tour %@: a click on \"%@\" reaches it (%@)", step, b.title, hit.className]);
+    Check([e.c sidebarOwnsPointerAtWindowPoint:p],
+          [NSString stringWithFormat:@"tour %@: the page does not own the pointer over \"%@\"", step, b.title]);
+    Check(NSContainsRect(callout.bounds, b.frame),
+          [NSString stringWithFormat:@"tour %@: \"%@\" is inside the bubble (%@)", step, b.title,
+                                     NSStringFromRect(b.frame)]);
+    for (NSView* other in callout.subviews) {
+      const bool content = [other isKindOfClass:NSButton.class] || [other isKindOfClass:NSTextField.class];
+      if (other == b || other.hidden || !content) continue;
+      Check(!NSIntersectsRect(b.frame, other.frame),
+            [NSString stringWithFormat:@"tour %@: \"%@\" overlaps nothing", step, b.title]);
+    }
+  }
+  if (NSButton* skip = callout.skipButton; !skip.hidden) {
+    Check(fabs(NSMidY(skip.frame) - NSMidY(callout.nextButton.frame)) <= 0.5 &&
+              NSMaxX(skip.frame) <= NSMinX(callout.nextButton.frame),
+          [NSString stringWithFormat:@"tour %@: Skip tour is in line, left of Next", step]);
+  }
+}
+
+void RunTour() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: tour");
+  ResetXenon(e);
+  OpenPage(e, @"TourPage", @"white");
+  Spin(0.8);
+  __block NSDictionary* state = @{};
+  [XNTourStore setLoader:^NSDictionary* { return state; }
+                   saver:^(NSDictionary* s) { state = [s copy]; }];
+  id<XNTourHost> host = (id<XNTourHost>)e.c;
+  for (XNTourTrack track : {XNTourTrackFull, XNTourTrackArc}) {
+    XNTourController* tour = [XNTourController startTrack:track forHost:host];
+    Spin(0.4);
+    Check(tour.active && tour.callout.window == e.c.window, @"tour: starts in the window");
+    while (tour.active) {
+      const NSInteger i = tour.stepIndex;
+      NSString* step = tour.currentStep.identifier;
+      Spin(0.3);
+      CheckTourButtons(e, tour, step);
+      if ([step isEqualToString:@"switcher"]) {
+        NSView* page = e.c.webContentsContainer;
+        Check(NSContainsRect([page convertRect:page.bounds toView:nil],
+                             [tour.callout convertRect:tour.callout.bounds toView:nil]),
+              @"tour switcher: the bubble stays inside the page, off the toolbar");
+      }
+      Snapshot(e.c.window, [NSString stringWithFormat:@"tour-%ld-%02ld-%@", (long)track, (long)i, step]);
+      ClickAt(e.c, CenterInWindow(tour.callout.nextButton));
+      Spin(0.1);
+      // (A step that cannot work now, such as Pathfinder with one Space, is skipped.)
+      const bool moved = tour.finished || tour.stepIndex > i;
+      Check(moved, [NSString stringWithFormat:@"tour %@: a click on its Next button moves on", step]);
+      if (!moved) break;
+    }
+  }
+  XNTourController* skipped = [XNTourController startTrack:XNTourTrackFull forHost:host];
+  Spin(0.4);
+  ClickAt(e.c, CenterInWindow(skipped.callout.skipButton));
+  Spin(0.1);
+  Check(skipped.finished && !skipped.active, @"tour: a click on Skip tour ends it");
+
+  // Installing an extension: no dialog, whose sheet would block the window.
+  Profile* profile = e.b->GetProfile();
+  scoped_refptr<const extensions::Extension> extension;
+  for (const auto& it : extensions::ExtensionRegistry::Get(profile)->enabled_extensions()) {
+    if (it->is_extension()) extension = it;
+  }
+  Check(extension != nullptr, @"tour: a test extension is loaded");
+  if (extension) {
+    const NSUInteger children = e.c.window.childWindows.count;
+    std::unique_ptr<ExtensionInstallUI> ui = ExtensionInstallUI::Create(profile);
+    SkBitmap icon;
+    ui->OnInstallSuccess(extension, &icon);
+    Spin(1.5);
+    Check(!e.c.window.attachedSheet && e.c.window.childWindows.count == children,
+          @"tour: an installed extension opens no dialog over the window");
+
+    // The permission question before an install: a sheet whose buttons work.
+    __block bool answered = false;
+    ExtensionInstallPrompt prompt(
+        profile, gfx::NativeWindow(OwnNSWindow(e.b)),
+        std::make_unique<extensions::InstallPromptData>(extensions::InstallPromptData::INSTALL_PROMPT));
+    prompt.ShowDialog(base::BindOnce(^(ExtensionInstallPrompt::DoneCallbackPayload payload) {
+                        answered = payload.result == ExtensionInstallPrompt::Result::USER_CANCELED;
+                      }),
+                      extension.get(), &icon, ExtensionInstallPrompt::GetDefaultShowDialogCallback());
+    Check(WaitFor(^{ return e.c.window.attachedSheet != nil; }, 5), @"install prompt: a sheet of the window");
+    NSWindow* sheet = e.c.window.attachedSheet;
+    views::Widget* widget = sheet ? views::Widget::GetWidgetForNativeWindow(gfx::NativeWindow(sheet)) : nullptr;
+    views::DialogDelegate* dialog = widget ? widget->widget_delegate()->AsDialogDelegate() : nullptr;
+    Check(dialog && dialog->GetCancelButton(), @"install prompt: has a Cancel button");
+    if (dialog && dialog->GetCancelButton()) {
+      Spin(1);
+      views::View* cancel = dialog->GetCancelButton();
+      const NSRect r = ScreenNSRect(cancel->GetBoundsInScreen());
+      const NSPoint p = [sheet convertPointFromScreen:NSMakePoint(NSMidX(r), NSMidY(r))];
+      [sheet sendEvent:MouseEvent(sheet, NSEventTypeLeftMouseDown, p)];
+      [sheet sendEvent:MouseEvent(sheet, NSEventTypeLeftMouseUp, p)];
+      Check(WaitFor(^{ return answered && e.c.window.attachedSheet == nil; }, 5),
+            @"install prompt: a click on Cancel answers and closes it");
+    }
+  }
+  ResetXenon(e);
+}
+
+// ---------------------------------------------------------------------------
 // `--xenon-selftest=pepc`: the page embedded permission element
 // (<usermedia type=camera>, as Meet's "Use camera") gets Xenon's
 // element-anchored prompt, not Chromium's Views bubble, for every screen of
@@ -10364,6 +10493,8 @@ void RunScenario() {
     RunSpaces1();
   } else if (g_scenario == "spaces-2") {
     RunSpaces2();
+  } else if (g_scenario == "tour") {
+    RunTour();
   } else if (g_scenario == "popover-click") {
     RunPopoverClick();
   } else if (g_scenario == "shared") {
@@ -13753,7 +13884,7 @@ void MaybeStartSelfTest() {
       out == "spaces-2" || out == "spaces-migrate" || out == "spaces-migrate-2" ||
       out == "shared" || out == "shared-close" || out == "shared-fs" ||
       out == "shared-frames" || out == "shared-pointer" || out == "shared-slide" ||
-      out == "shell-1" || out == "popover-click" ||
+      out == "shell-1" || out == "popover-click" || out == "tour" ||
       out == "shell-2" || out == "shell-migrate" || out == "text" || out == "gaps" || out == "gaps-corrupt" || out == "helium-compat" || out == "helium-ui" ||  IsDayScenario(out)) {
     g_scenario = out;
     if (out == "bench") {

@@ -137,10 +137,6 @@ extern "C" void XNRunUITests(void);
     return;
   }
   XNBrowserWindowController* controller = [self openWindowWithModel:model];
-  // A tour left half done is resumed once.
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 600 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-    [XNTourController resumeForHost:(id<XNTourHost>)controller];
-  });
   if ([self hasArg:@"--gallery"]) {
     [self showControlsGallery:nil];
   }

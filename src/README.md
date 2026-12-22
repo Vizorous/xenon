@@ -645,7 +645,8 @@ sidebar's progress and following the finger, cancel blends back and puts the
 incoming page back to sleep, release rides the spring and swaps Chromium's
 state only on landing, a click slide blends the pages too; the window's
 first frame at launch and after Cmd+N has its chrome and a drawn or covered
-page area), `popover-click` (puzzle and downloads popovers: the window
+page area), `tour` (every walkthrough button takes a real click; installing an
+extension opens no dialog), `popover-click` (puzzle and downloads popovers: the window
 server's alpha-aware hit test finds the popover over all of its content,
 presses inside it never reach the page, a press or move that lands in the
 browser window under it stops at the pointer shield while the page beside it
@@ -1241,7 +1242,7 @@ item is now "Xenon Storage Key".)
 
 `xn_tour.{h,mm}` (controller, steps, callout, store), `xn_browser_window_controller_tour.mm` (the window
 controller as `XNTourHost`: anchors, snapshot, staging). The welcome's last page picks the track
-(`XNWelcomeChoices.tour`); the host starts it after the welcome and resumes a half-done tour once.
+(`XNWelcomeChoices.tour`); the host starts it after the welcome. A quit ends it: a tour is never resumed.
 Hooks: `XNTourNoteAction(window, action)` and `XNTourNoteReload(window)`. State: `XNOnboarding`
 (standalone) / `xenon.onboarding` (local state). Plan: docs/xenon-onboarding-plan.md. Tests:
-`--only=TestWelcomeTourPage,TestTourSteps,TestTourResume`. Clips go in `src/resources/tour/`.
+`--only=TestWelcomeTourPage,TestTourSteps`. Clips go in `src/resources/tour/`.

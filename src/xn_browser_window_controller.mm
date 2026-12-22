@@ -988,6 +988,12 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   if ([self toolbarPopoverCoversWindowPoint:p]) {
     return YES;
   }
+  // So does the tour's bubble.
+  NSView* callout = [XNTourController controllerForWindow:self.window].callout;
+  if (callout.superview && !callout.hidden &&
+      NSPointInRect([callout convertPoint:p fromView:nil], callout.bounds)) {
+    return YES;
+  }
   // Pathfinder's popup floats over the page: it owns the pointer too.
   if (_pathfinderPopup.superview && !_pathfinderPopup.hidden &&
       NSPointInRect([_pathfinderPopup convertPoint:p fromView:nil], _pathfinderPopup.bounds)) {

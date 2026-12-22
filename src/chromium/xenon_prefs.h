@@ -42,8 +42,8 @@ inline constexpr char kWelcomeShown[] = "xenon.welcome_shown";
 // first browser window is up (chromium/xn_welcome_install.h). Empty: none.
 inline constexpr char kWelcomePasswordManager[] = "xenon.welcome_password_manager";
 
-// The onboarding tour's state (a JSON string {track, step, done, resumed,
-// tips}, schema in xn_tour.h). Local state: browser-wide, not per profile.
+// The onboarding tour's state (a JSON string {track, tips}, schema in
+// xn_tour.h). Local state: browser-wide, not per profile.
 inline constexpr char kOnboarding[] = "xenon.onboarding";
 
 // Pathfinder's rules and settings (a JSON string, schema in xn_pathfinder.h).
