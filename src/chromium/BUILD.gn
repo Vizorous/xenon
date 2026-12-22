@@ -134,6 +134,7 @@ source_set("chromium") {
     "//chrome/browser/themes",
     "//chrome/browser/ui/extensions",
     "//chrome/browser/ui/toolbar",
+    "//chrome/browser/ui/views/download",
     "//chrome/browser/ui/views/extensions:extension_popup",
     "//chrome/browser/ui/views/page_info",
     "//chrome/common:constants",

@@ -587,10 +587,6 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSUInteger _findTransition;
   PopupAnchor _permissionAnchor;
   XNPermissionScrimView* _permissionScrim;  // element-anchored prompts only
-  // Darken / lighten backdrops behind the popups.
-  XNPopupScrimView* _permissionBackdrop;
-  XNPopupScrimView* _pathfinderBackdrop;
-  XNPopupScrimView* _customizeBackdrop;
   XNLinkPeekView* _linkPeek;  // Peek card over the page (one at a time).
   PopupAnchor _pathfinderAnchor;
   XNTab* _pfTab;
@@ -2724,7 +2720,6 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   _customizePopover = popover;
   _customizePanel = panel;
   _customizeSpace = space;
-  _customizeBackdrop = [XNPopupScrimView showInHost:_chromeRootView belowView:nil];
   NSView* anchor = _sidebar.customizeButton;
   [popover showRelativeToRect:anchor.bounds
                        ofView:anchor
@@ -2776,8 +2771,6 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
                      emoji:panel.resolvedEmoji];
   }
   [popover close];
-  [XNPopupScrimView hide:_customizeBackdrop];
-  _customizeBackdrop = nil;
   // The popover held a peek open; close it now if the pointer is outside.
   if (_shellState.peeking) {
     [self updatePeekFromPointer];
@@ -3712,9 +3705,8 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
       [[XNPermissionPromptView alloc] initWithPrompt:_permissionPrompt];
   NSView* root = _chromeRootView;
   _permissionAnchor.attach(_permissionPromptView, root, _sidebar);
-  _permissionBackdrop = [XNPopupScrimView showInHost:root belowView:_permissionPromptView];
   if (_permissionPrompt.elementAnchored && _webClip.superview) {
-    // As Chromium's content scrim: the page is dimmed and takes no input
+    // As Chromium's content scrim, but clear: the page takes no input
     // while the element's prompt is up; a click on it dismisses the prompt.
     _permissionScrim = [[XNPermissionScrimView alloc] init];
     _permissionScrim.wantsLayer = YES;
@@ -3747,8 +3739,6 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   _permissionPromptView = nil;
   [_permissionScrim removeFromSuperview];
   _permissionScrim = nil;
-  [XNPopupScrimView hide:_permissionBackdrop];
-  _permissionBackdrop = nil;
   _permissionAnchor = {};
 }
 
@@ -3824,7 +3814,6 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   _pfTabURL = _pfTab.url;
   NSView* root = _chromeRootView;
   _pathfinderAnchor.attach(popup, root, _sidebar);
-  _pathfinderBackdrop = [XNPopupScrimView showInHost:root belowView:popup];
   __weak XNBrowserWindowController* weakSelf = self;
   __weak XNPathfinderPopupView* weakPopup = popup;
   popup.onFinished = ^{
@@ -3852,8 +3841,6 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   _pathfinderAnchor = {};
   _pfTab = nil;
   _pfTabURL = nil;
-  [XNPopupScrimView hide:_pathfinderBackdrop];
-  _pathfinderBackdrop = nil;
   [popup removeFromSuperview];
   if (_shellState.chromeMode == XNChromeModeBrowserFullscreen) {
     [self updateToolbarRevealFromPointer];  // Conceals again unless the pointer is up there.

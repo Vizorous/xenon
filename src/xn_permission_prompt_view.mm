@@ -33,7 +33,7 @@
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
     self.wantsLayer = YES;
-    // Click catcher only: the popup backdrop (XNPopupScrimView) does the dimming.
+    // Click catcher only: the page behind a popup is not dimmed.
     self.layer.backgroundColor = NSColor.clearColor.CGColor;
     self.accessibilityElement = NO;
   }

@@ -23,6 +23,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/common/chrome_paths.h"
+#include "chrome/common/pref_names.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/prefs/pref_service.h"
 #include "chrome/browser/themes/theme_service.h"
@@ -641,6 +642,21 @@ views::View* ExtensionPopupAnchorView(BrowserWindowInterface* browser,
   XenonWindow* window = XenonWindow::FromBrowser(browser);
   ChromiumServices* services = window ? window->model().services : nullptr;
   return services ? services->ExtensionPopupAnchorViewFor(action_id) : nullptr;
+}
+
+bool MaybeShowFinishedDownloads(BrowserWindowInterface* browser) {
+  XenonWindow* window = XenonWindow::FromBrowser(browser);
+  XNBrowserWindowController* controller = window ? window->controller() : nil;
+  ChromiumServices* services = window ? window->model().services : nullptr;
+  if (!controller || !services || services->HasDownloadWarning()) {
+    return false;
+  }
+  // Chromium's own "show downloads when they're done" setting.
+  if (browser->GetProfile()->GetPrefs()->GetBoolean(
+          prefs::kDownloadBubblePartialViewEnabled)) {
+    [controller.toolbar showDownloadsAfterCompletion];
+  }
+  return true;
 }
 
 bool XenonWindow::HandleCommand(int command_id) {

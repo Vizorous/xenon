@@ -321,8 +321,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     self.wantsLayer = YES;
 
     _dim = [[XNBoxView alloc] init];
-    _dim.fillColor = XNPopupScrimColor();
-    // A click on the dim (outside the panel) dismisses. Being clickable also
+    // Clear: it only catches clicks. A click on it (outside the panel) dismisses. Being clickable also
     // makes it take the first click and never drag the window.
     __weak XNCommandBar* weakSelf = self;
     _dim.onClick = ^(NSEvent* e) {
@@ -341,6 +340,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     // directly on it.
     _glass = [[XNGlassView alloc] initWithFrame:_panel.bounds];
     _glass.cornerRadius = kPanelRadius;
+    _glass.popupShade = YES;
     _glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [_panel addSubview:_glass];
     XNFlippedView* content = [[XNFlippedView alloc] init];

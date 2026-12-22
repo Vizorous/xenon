@@ -59,6 +59,7 @@
 #include "chrome/browser/ui/page_info/page_info_dialog.h"
 #include "chrome/browser/ui/views/bookmarks/bookmark_bubble_view.h"
 #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
+#include "chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "components/web_modal/web_contents_modal_dialog_host.h"
 #include "chrome/browser/ui/views/location_bar/zoom_bubble_coordinator.h"
@@ -1790,7 +1791,8 @@ void RunToolbarScenarios(XenonWindow* xw) {
     Check(find().state == XNDownloadStateComplete && find().receivedBytes > 0,
           @"download completes (DownloadManager)");
     Spin(0.5);
-    Check(c.toolbar.downloadsBadgeShown, @"downloads button shows the finished dot");
+    Check(c.toolbar.popoverKind == XNToolbarPopoverDownloads || c.toolbar.downloadsBadgeShown,
+          @"a finished download opens the popover or leaves the dot");
     [c.toolbar showDownloads:nil];
     Spin(0.4);
     NSView* list = PopoverView(c);

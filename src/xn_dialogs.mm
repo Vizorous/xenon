@@ -77,6 +77,7 @@ NSButton* NativeButton(NSString* title, BOOL isDefault) {
     // The shared Xenon material: plain default glass (as the command bar).
     _glass = [[XNGlassView alloc] initWithFrame:self.bounds];
     _glass.cornerRadius = 20;
+    _glass.popupShade = YES;
     [self addSubview:_glass];
     XNPinEdges(_glass, self, NSEdgeInsetsZero);
 
@@ -243,11 +244,6 @@ NSButton* NativeButton(NSString* title, BOOL isDefault) {
   if ((self = [super initWithFrame:NSZeroRect])) {
     _bubble = bubble;
     self.translatesAutoresizingMaskIntoConstraints = NO;
-    // Darkens (dark) / lightens (light) the window behind the bubble.
-    XNPopupScrimView* scrim = [[XNPopupScrimView alloc] initWithFrame:NSZeroRect];
-    scrim.translatesAutoresizingMaskIntoConstraints = NO;
-    [self addSubview:scrim];
-    XNPinEdges(scrim, self, NSEdgeInsetsZero);
     [self addSubview:bubble];
     bubble.translatesAutoresizingMaskIntoConstraints = NO;
     _top = [bubble.topAnchor constraintEqualToAnchor:self.topAnchor];

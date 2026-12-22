@@ -114,6 +114,9 @@ typedef NS_ENUM(NSInteger, XNPressStyle) {
 @property(nonatomic, strong, nullable) NSView* contentView;
 // When YES the glass never receives mouse events (decorative highlight).
 @property(nonatomic) BOOL passthrough;
+// Popups: lays XNPopupShadeColor() over the glass, under |contentView|, so the
+// popup's background stands out from the window without dimming the window.
+@property(nonatomic) BOOL popupShade;
 // The NSGlassEffectView (macOS 26+) or fallback NSVisualEffectView.
 @property(nonatomic, readonly) NSView* effectView;
 // YES: Clear glass style instead of Regular (ignored once |strength| is set).
@@ -335,23 +338,10 @@ NSColor* XNPopupInkColor(CGFloat alpha);
 NSColor* XNPopupSecondaryTextColor(void);  // 0.8: subtitles, secondary labels, glyphs.
 NSColor* XNPopupTertiaryTextColor(void);   // 0.65: hints, placeholders, footers.
 
-// The backdrop behind every in-window popup: dark appearance darkens (black
-// 35%), light appearance lightens (white 35%).
-NSColor* XNPopupScrimColor(void);
-
-// Full-size scrim for a popup that is not already inside a full-size view of
-// its own. It never takes clicks: the popup's own outside-click handling
-// stays in charge. Fades in and out in 0.15s; resolves its colour against the
-// window's (system) appearance.
-@interface XNPopupScrimView : NSView
-// Adds a scrim over |host|, below |sibling| (a subview of |host|) or above
-// everything when nil, and fades it in.
-+ (XNPopupScrimView*)showInHost:(NSView*)host belowView:(nullable NSView*)sibling;
-// Fades in (0.15s); also called by the helper above.
-- (void)fadeIn;
-// Fades out (0.15s) and removes it. A nil scrim is fine.
-+ (void)hide:(nullable XNPopupScrimView*)scrim;
-@end
+// The shade on a popup's own glass (XNGlassView.popupShade): dark appearance
+// darkens (black 35%), light appearance lightens (white 35%). The window
+// behind a popup is never dimmed.
+NSColor* XNPopupShadeColor(void);
 
 // OKLab shared by gradients, the colour disc and Space appearance. Inputs
 // and outputs are encoded sRGB. Gamut fitting preserves hue and lightness.

@@ -116,6 +116,9 @@ class ChromiumServices : public ToolbarActionsModel::Observer,
   void OpenDownload(const std::string& guid);
   void ShowDownloadInFinder(const std::string& guid);
   void CancelDownload(const std::string& guid);
+  // An unfinished download waits for a keep / discard decision, which only
+  // Chromium's download bubble offers.
+  bool HasDownloadWarning();
 
   views::View* anchor_view();
 

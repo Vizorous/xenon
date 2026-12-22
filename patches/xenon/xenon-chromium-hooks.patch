@@ -1282,3 +1282,42 @@
        ":widevine_cdm_library",
        "//chrome/browser/web_applications/isolated_web_apps/key_distribution/preload:component_bundle",
      ]
+--- a/chrome/browser/ui/views/download/BUILD.gn
++++ b/chrome/browser/ui/views/download/BUILD.gn
+@@ -72,6 +72,7 @@
+       "download_ui_context_menu_view.h",
+     ]
+     deps += [
++      "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+       "//chrome/app:command_ids",
+       "//chrome/browser:browser_process",
+       "//chrome/browser:icon_manager",
+--- a/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
++++ b/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
+@@ -67,6 +67,12 @@
+ #include "chrome/browser/ui/fullscreen_util_mac.h"
+ #endif
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_anchor_hooks.h"
++#endif
++
+ namespace {
+ 
+ // Close the partial bubble after 5 seconds if the user doesn't interact with
+@@ -285,6 +291,13 @@
+ // we do not show the partial view. If the partial view is already showing,
+ // there is nothing to do here, the controller should update the partial view.
+ void DownloadToolbarUIController::ShowDetails() {
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: finished downloads open Xenon's own downloads popover.
++  if (!bubble_delegate_ && !pending_bubble_ &&
++      xenon::MaybeShowFinishedDownloads(browser_view_->browser())) {
++    return;
++  }
++#endif
+   if (bubble_delegate_ || pending_bubble_) {
+     return;
+   }

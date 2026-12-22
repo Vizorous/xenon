@@ -731,4 +731,18 @@ void ChromiumServices::CancelDownload(const std::string& guid) {
   }
 }
 
+bool ChromiumServices::HasDownloadWarning() {
+  content::DownloadManager* manager =
+      download_notifier_ ? download_notifier_->GetManager() : nullptr;
+  if (!manager) {
+    return false;
+  }
+  content::DownloadManager::DownloadVector items;
+  manager->GetAllDownloads(&items);
+  return std::ranges::any_of(items, [](download::DownloadItem* item) {
+    return item->GetState() == download::DownloadItem::IN_PROGRESS &&
+           (item->IsDangerous() || item->IsInsecure());
+  });
+}
+
 }  // namespace xenon

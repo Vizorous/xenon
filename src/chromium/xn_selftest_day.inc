@@ -587,8 +587,24 @@ void RunDayDownloads() {
     bool done = WaitFor(^{ return find().state == XNDownloadStateComplete; }, 30);
     Check(done && find().receivedBytes == 2 * 1024 * 1024,
           [NSString stringWithFormat:@"download: completes after resume (%lld bytes)", (long long)find().receivedBytes]);
-    Spin(0.5);
-    Check(e.c.toolbar.downloadsBadgeShown, @"download: the toolbar shows the finished dot");
+    XNToolbarBubbleView* bar = e.c.toolbar;
+    WaitFor(^{ return bar.popoverKind == XNToolbarPopoverDownloads; }, 3);
+    Check(bar.popoverKind == XNToolbarPopoverDownloads && bar.popover.shown,
+          @"download: finishing opens Xenon's downloads popover");
+    Check(WindowOnTestDisplay(bar.popover.contentViewController.view.window),
+          @"download: the popover is on the test display");
+    // The popup's own background is shaded; nothing is laid over the window.
+    NSView* material = nil;
+    for (NSView* v in bar.popover.contentViewController.view.superview.subviews) {
+      if ([v.identifier isEqualToString:@"xn.popoverMaterial"]) material = v;
+    }
+    Check([material isKindOfClass:XNGlassView.class] && ((XNGlassView*)material).popupShade,
+          @"download: the popover's own glass is shaded");
+    DownloadToolbarUIController* bubble = DownloadToolbarUIController::From(b);
+    Check(bubble && !bubble->IsShowingDetails(), @"download: Chromium's own bubble stays closed");
+    Check(!bar.downloadsBadgeShown, @"download: the open popover leaves no finished dot");
+    bool closed = WaitFor(^{ return bar.popoverKind == XNToolbarPopoverNone; }, 8);
+    Check(closed, @"download: the popover closes by itself");
   }
   ResetXenon(e);
 }

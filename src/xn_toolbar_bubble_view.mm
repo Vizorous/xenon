@@ -946,6 +946,8 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 
 static const CGFloat kPopoverPad = 20;
 static const CGFloat kPopoverRowHeight = 36;
+// A downloads popover that opened by itself closes after this (as Chromium's).
+static const NSTimeInterval kDownloadsAutoClose = 5;
 
 // A flat native macOS button (rounded bezel), full width of its column.
 static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
@@ -1028,7 +1030,6 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   NSArray* _extensionSignature;
   NSUInteger _reloadExtensionsCount;
   NSPopover* _popover;
-  XNPopupScrimView* _popoverBackdrop;  // Darkens / lightens the window behind it.
   XNPopoverContent* _popoverContent;
 }
 
@@ -1312,9 +1313,6 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   popover.contentViewController = _popoverContent;
   _popover = popover;
   _popoverKind = kind;
-  if (anchor.window.contentView) {
-    _popoverBackdrop = [XNPopupScrimView showInHost:anchor.window.contentView belowView:nil];
-  }
   [popover showRelativeToRect:anchor.bounds
                        ofView:anchor
                 preferredEdge:NSRectEdgeMaxY];
@@ -1327,12 +1325,6 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   _popoverContent = nil;
   _popoverKind = XNToolbarPopoverNone;
   [popover close];
-  [self hidePopoverBackdrop];
-}
-
-- (void)hidePopoverBackdrop {
-  [XNPopupScrimView hide:_popoverBackdrop];
-  _popoverBackdrop = nil;
 }
 
 - (void)popoverDidClose:(NSNotification*)note {
@@ -1340,7 +1332,6 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
     _popover = nil;
     _popoverContent = nil;
     _popoverKind = XNToolbarPopoverNone;
-    [self hidePopoverBackdrop];
   }
 }
 
@@ -1705,6 +1696,45 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
                  relativeTo:_downloads
                        kind:XNToolbarPopoverDownloads];
   [self reloadDownloads];  // Clears the "finished" dot.
+}
+
+- (void)showDownloadsAfterCompletion {
+  NSWindow* window = _downloads.window;
+  // Another popover is open, or the button is not on screen: the finished dot
+  // on the button is enough.
+  if (_popover || !window.visible || window.miniaturized || !window.onActiveSpace ||
+      _downloads.hiddenOrHasHiddenAncestor || NSIsEmptyRect(_downloads.visibleRect)) {
+    return;
+  }
+  NSWindow* key = NSApp.keyWindow;
+  NSResponder* focus = key.firstResponder;
+  [self showDownloads:nil];
+  // Not asked for by the user: typing stays where it was.
+  if (key && NSApp.keyWindow != key) {
+    [key makeKeyWindow];
+    [key makeFirstResponder:focus];
+  }
+  [self scheduleAutoCloseOfPopover:_popover];
+}
+
+// Closes |popover| after a while, but not while the pointer is over it.
+- (void)scheduleAutoCloseOfPopover:(NSPopover*)popover {
+  __weak XNToolbarBubbleView* weakSelf = self;
+  __weak NSPopover* weakPopover = popover;
+  dispatch_after(
+      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kDownloadsAutoClose * NSEC_PER_SEC)),
+      dispatch_get_main_queue(), ^{
+        XNToolbarBubbleView* me = weakSelf;
+        NSPopover* p = weakPopover;
+        if (!me || !p || me->_popover != p) {
+          return;
+        }
+        if (NSPointInRect(NSEvent.mouseLocation, p.contentViewController.view.window.frame)) {
+          [me scheduleAutoCloseOfPopover:p];
+        } else {
+          [me closePopover];
+        }
+      });
 }
 
 - (void)performDownloadAction:(SEL)action identifier:(NSString*)identifier {

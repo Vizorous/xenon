@@ -323,10 +323,6 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     [weakSelf cancel];
   };
   _overlay = overlay;
-  XNPopupScrimView* scrim = [[XNPopupScrimView alloc] initWithFrame:overlay.bounds];
-  scrim.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  [overlay addSubview:scrim];
-  [scrim fadeIn];
 
   const NSInteger n = (NSInteger)_tabs.count;
   const CGFloat room = NSWidth(host.bounds) - 48 - 2 * kPanelPadding - (n - 1) * kGap;
@@ -335,6 +331,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   panel.wantsLayer = YES;
   XNGlassView* glass = [[XNGlassView alloc] init];
   glass.cornerRadius = kPanelRadius;
+  glass.popupShade = YES;
   XNFlippedView* content = [[XNFlippedView alloc] init];
   glass.contentView = content;
   NSSize cardSize = NSZeroSize;

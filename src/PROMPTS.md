@@ -19,7 +19,7 @@ role was read programmatically (`NSView` accessibility, or the views
 | Print preview (Cmd+P) | Yes. Tab-modal print preview shows | Page area, centred, inside the window, below the strip (3pt overlap with the strip's rounded edge) | Cmd+P, Esc, Tab inside the web dialog | Web dialog: page accessibility | None found |
 | JS alert / confirm / prompt | Yes (three triggered) | Tab-modal dialog host: top centre, hangs from the strip bottom (dialog top y=41 against strip bottom 44) | Default button focused, Return = OK, Esc = Cancel (views dialog) | Views dialog: role dialog, title read from delegate | None |
 | HTTP auth | Yes. Dialog shown for a 401 | Same host as JS dialogs (dialog top y=41); no separate window | Tab between user / password / Log In / Cancel; Return / Esc | Views dialog | None |
-| Download bubble | Xenon popover (Cmd+Opt+L, button). Chromium's own bubble is not shown | NSPopover under the downloads button; its own window hangs up to ~120pt past the window's right edge (arrow on the button) | Cmd+Opt+L opens it; Esc closes | Read: button "Downloads", role button | Chromium's bubble auto-opening on a new download is not verified (needs a download in the run) |
+| Download bubble | Xenon popover (Cmd+Opt+L, button; opens by itself for 5s when downloads finish). Chromium's own bubble shows only for a dangerous / insecure download | NSPopover under the downloads button; its own window hangs up to ~120pt past the window's right edge (arrow on the button) | Cmd+Opt+L opens it; Esc closes | Read: button "Downloads", role button | Xenon's list has no keep / discard, so download warnings stay in Chromium's bubble |
 | Bookmark bubble (Cmd+D) | Partly. Cmd+D toggles the star; no edit bubble (no name / folder editing) | The star in the omnibox | Cmd+D | Read: star is a button, label "Add / Remove bookmark" | Add an edit popover (name, folder) anchored at the star; Cmd+D then focuses it |
 | Passwords bubble | Unknown. Not triggered (needs a real credential form submit). Code: Chromium's bubble anchors at the hidden passwords page action, i.e. the lock fallback only if the anchor hook covers it | Unverified | Chromium views | Chromium views | Trigger with a login form page and measure; Xenon's `XNSavePasswordBubbleView` is a demo, not wired |
 | Sharing | Xenon's share button exists (label "Share"); Chromium's sharing hub is not used | Button in the strip; picker not popped up in tests | Button only (no shortcut) | Read: button "Share" | Verify the `NSSharingServicePicker` anchor by hand |
@@ -34,7 +34,7 @@ role was read programmatically (`NSView` accessibility, or the views
 
 ## Not verified
 
-Page context menu, passwords bubble and Chromium's download bubble auto-open were
+Page context menu, passwords bubble and Chromium's download warning bubble were
 not triggered. Zoom bubble geometry was not measured in the background window.
 
 Keyboard behavior of the views dialogs (JS dialogs, HTTP auth, print) is Chromium's dialog default,

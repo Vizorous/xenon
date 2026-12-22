@@ -897,7 +897,7 @@ permission element (`<usermedia>`, e.g. Meet's "Use camera") gets
 the same view: one screen per `EmbeddedPermissionPromptFlowModel::Variant` (ask,
 previously allowed / not allowed, administrator, waiting for the macOS prompt,
 macOS has it off with a System Settings button), the same delegate calls, the
-page dimmed by an `XNPermissionScrimView` (a click dismisses), anchored under the
+page covered by a clear `XNPermissionScrimView` (a click dismisses), anchored under the
 element; a tab switch ignores the request. Pointer / keyboard lock and the
 geolocation accuracy chooser stay Chromium's. See `PROMPTS.md`
 for every other built-in bar and prompt. Selftests: `--xenon-selftest=find`,
@@ -973,6 +973,7 @@ Everything else is new files in xenon-ui.patch. Each hook is guarded by
 | `chrome/browser/ui/views/permissions/permission_prompt_factory.cc` (`CreatePermissionPrompt`) + include, `permissions/BUILD.gn` dep `:permission_hooks` | returns `xenon::MaybeCreatePermissionPrompt()` when non-null | native permission popover / quiet chip | low |
 | `chrome/browser/ui/views/location_bar/zoom_bubble_manager_views.cc` (`GetZoomBubbleAnchor`) + include, `location_bar/BUILD.gn` (`impl`) dep | same | the zoom bubble anchors at the (hidden) zoom page action | low |
 | `chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc` (`GetReferenceButtonForPopup`) + include, `extensions/BUILD.gn` (`extensions_toolbar_desktop`) dep | returns `xenon::ExtensionPopupAnchorView()` when non-null | a popup opened by a keyboard shortcut (`_execute_action`) goes through Chromium's hidden toolbar delegate (the shortcut stays registered there); it anchors at the action's Xenon button (the puzzle button if unpinned) | low |
+| `chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc` (`ShowDetails`) + include, `download/BUILD.gn` (`download`) dep `:feature_hooks` | returns when `xenon::MaybeShowFinishedDownloads()` is true | finished downloads open Xenon's downloads popover, not Chromium's bubble; Chromium's still shows for dangerous / insecure downloads (keep / discard) | low: top of a function |
 | `chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc` (`OpenURLFromTab`, `AddNewContents`) + include, `BUILD.gn` dep `:feature_hooks` | `xenon::MaybeOpenURLInPeek()` / `MaybeAddContentsToPeek()` first | Peek: shift+click and a pinned tab's new tabs open in the window's peek | low: top of functions |
 | `chrome/browser/chrome_content_browser_client_navigation_throttles.cc` (`CreateAndAddChromeThrottlesForNavigation`) + include | `xenon::MaybeAddPeekNavigationThrottle()` after the metrics throttle | Peek: a pinned tab's link to another site opens in the peek | low |
 

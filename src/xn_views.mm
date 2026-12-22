@@ -492,6 +492,7 @@ static NSPoint gTestPointer = {NAN, NAN};
   XNSpaceBackgroundView* _layoutTintBlend;
   BOOL _layoutTintBlending;
   NSMutableArray<NSView*>* _observedViews;
+  NSView* _shadeView;  // While |popupShade|: over the glass, under the content.
 }
 
 - (void)didAddSubview:(NSView*)subview {
@@ -535,6 +536,43 @@ static NSPoint gTestPointer = {NAN, NAN};
 
 - (NSView*)hitTest:(NSPoint)point {
   return _passthrough ? nil : [super hitTest:point];
+}
+
+- (void)setPopupShade:(BOOL)shade {
+  if (_popupShade == shade) {
+    return;
+  }
+  _popupShade = shade;
+  if (!shade) {
+    [_shadeView removeFromSuperview];
+    _shadeView = nil;
+    return;
+  }
+  _shadeView = [[NSView alloc] initWithFrame:self.bounds];
+  _shadeView.identifier = @"xn.popupShade";
+  _shadeView.accessibilityElement = NO;
+  _shadeView.wantsLayer = YES;
+  _shadeView.layer.cornerCurve = kCACornerCurveContinuous;
+  _shadeView.layer.cornerRadius = _cornerRadius;
+  _shadeView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [self addSubview:_shadeView
+        positioned:NSWindowAbove
+        relativeTo:_layoutTintClip ?: _effect];
+  [self applyPopupShadeColor];
+}
+
+- (void)applyPopupShadeColor {
+  if (!_shadeView) {
+    return;
+  }
+  [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    self->_shadeView.layer.backgroundColor = XNPopupShadeColor().CGColor;
+  }];
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self applyPopupShadeColor];
 }
 
 - (BOOL)glassStyleClear {
@@ -633,6 +671,7 @@ static NSPoint gTestPointer = {NAN, NAN};
   _cornerRadius = cornerRadius;
   _blurView.layer.cornerRadius = cornerRadius;
   _layoutTintClip.layer.cornerRadius = cornerRadius;
+  _shadeView.layer.cornerRadius = cornerRadius;
   if (@available(macOS 26.0, *)) {
     ((NSGlassEffectView*)_effect).cornerRadius = cornerRadius;
     ((NSGlassEffectView*)_clearEffect).cornerRadius = cornerRadius;
@@ -964,6 +1003,7 @@ static CGFloat ClampedTintAlpha(NSArray<NSColor*>* points, CGFloat alpha) {
   _effect.frame = self.bounds;
   _clearEffect.frame = self.bounds;
   _blurView.frame = self.bounds;
+  _shadeView.frame = self.bounds;
   _contentView.frame = _contentView.superview.bounds;
   [self updateLayoutTintGeometry];
 }
@@ -1090,7 +1130,7 @@ NSColor* XNSecondaryTextColor(void) {
   return XNPopupTertiaryTextColor();
 }
 
-NSColor* XNPopupScrimColor(void) {
+NSColor* XNPopupShadeColor(void) {
   static NSColor* color;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
@@ -1099,73 +1139,6 @@ NSColor* XNPopupScrimColor(void) {
   });
   return color;
 }
-
-@implementation XNPopupScrimView
-
-- (instancetype)initWithFrame:(NSRect)frame {
-  if ((self = [super initWithFrame:frame])) {
-    self.wantsLayer = YES;
-    self.accessibilityElement = NO;
-    [self applyColor];
-  }
-  return self;
-}
-
-- (void)applyColor {
-  [(self.window ? self.window.effectiveAppearance : NSApp.effectiveAppearance)
-      performAsCurrentDrawingAppearance:^{
-    self.layer.backgroundColor = XNPopupScrimColor().CGColor;
-  }];
-}
-
-- (void)viewDidChangeEffectiveAppearance {
-  [super viewDidChangeEffectiveAppearance];
-  [self applyColor];
-}
-
-- (void)viewDidMoveToWindow {
-  [super viewDidMoveToWindow];
-  [self applyColor];
-}
-
-- (NSView*)hitTest:(NSPoint)point {
-  return nil;
-}
-
-+ (XNPopupScrimView*)showInHost:(NSView*)host belowView:(NSView*)sibling {
-  XNPopupScrimView* scrim = [[XNPopupScrimView alloc] initWithFrame:host.bounds];
-  scrim.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  if (sibling.superview == host) {
-    [host addSubview:scrim positioned:NSWindowBelow relativeTo:sibling];
-  } else {
-    [host addSubview:scrim positioned:NSWindowAbove relativeTo:nil];
-  }
-  [scrim fadeIn];
-  return scrim;
-}
-
-- (void)fadeIn {
-  self.alphaValue = 0;
-  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-    context.duration = 0.15;
-    self.animator.alphaValue = 1;
-  }];
-}
-
-+ (void)hide:(XNPopupScrimView*)scrim {
-  if (!scrim.superview) {
-    return;
-  }
-  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-    context.duration = 0.15;
-    scrim.animator.alphaValue = 0;
-  }];
-  // A run-loop timer, not the animation's completion block (needs the render
-  // server, never the case off-screen).
-  [scrim performSelector:@selector(removeFromSuperview) withObject:nil afterDelay:0.15];
-}
-
-@end
 
 void XNApplyCommandBarMaterialToPopover(NSPopover* popover) {
   NSView* content = popover.contentViewController.view;
@@ -1204,6 +1177,7 @@ void XNApplyCommandBarMaterialToPopover(NSPopover* popover) {
   material.cornerRadius = radius;
   material.identifier = @"xn.popoverMaterial";
   material.passthrough = YES;
+  material.popupShade = YES;
   material.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   if (system) {
     [frameView addSubview:material positioned:NSWindowAbove relativeTo:system];

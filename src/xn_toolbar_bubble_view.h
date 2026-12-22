@@ -137,6 +137,10 @@ typedef NS_ENUM(NSInteger, XNToolbarPopoverKind) {
 @property(nonatomic, readonly) XNToolbarPopoverKind popoverKind;
 - (void)showExtensionsMenu:(nullable id)sender;
 - (void)showDownloads:(nullable id)sender;
+// All downloads finished: opens the downloads popover without taking the
+// keyboard, and closes it after 5s unless the pointer is over it. Does nothing
+// while another popover is open or the button is not on screen.
+- (void)showDownloadsAfterCompletion;
 - (void)closePopover;
 @end
 

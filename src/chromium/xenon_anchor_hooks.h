@@ -51,6 +51,12 @@ views::View* ExtensionPopupAnchorView(BrowserWindowInterface* browser,
 // with Xenon chrome, nullptr otherwise (Chromium's FindBarHost is used).
 std::unique_ptr<FindBar> MaybeCreateFindBar(BrowserWindowInterface* browser);
 
+// Hook in DownloadToolbarUIController::ShowDetails(), Chromium's bubble that
+// opens by itself when downloads finish: true when |browser| has a Xenon
+// window, which shows its own downloads popover instead. False (Chromium's
+// bubble) for other windows and while a download warning needs an answer.
+bool MaybeShowFinishedDownloads(BrowserWindowInterface* browser);
+
 }  // namespace xenon
 
 #endif  // CHROME_BROWSER_UI_COCOA_XENON_CHROMIUM_XENON_ANCHOR_HOOKS_H_
