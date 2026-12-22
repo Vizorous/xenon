@@ -1473,7 +1473,21 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 - (void)updateCaretColors {
   NSColor* color = _loadingBar.barColor;
   _toolbar.omnibox.caretColor = color;
-  _commandBar.field.caretColor = color;
+  // The command bar's caret and selection: a shade of the Space's colour,
+  // darker in light and lighter in dark, so they show on the glass.
+  _commandBar.field.caretColor =
+      color ? [NSColor colorWithName:nil
+                     dynamicProvider:^NSColor*(NSAppearance* appearance) {
+                       NSColor* base =
+                           [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace]
+                               ?: color;
+                       return XNIsDarkAppearance(appearance)
+                                  ? [base blendedColorWithFraction:0.45
+                                                           ofColor:NSColor.whiteColor]
+                                  : [base blendedColorWithFraction:0.4
+                                                           ofColor:NSColor.blackColor];
+                     }]
+            : nil;
   _commandBar.spaceColor = color;
 }
 
