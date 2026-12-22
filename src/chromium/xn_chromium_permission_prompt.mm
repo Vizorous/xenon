@@ -682,8 +682,11 @@ std::unique_ptr<permissions::PermissionPrompt> MaybeCreatePermissionPrompt(
     return r->GetContentSettingsType() ==
            ContentSettingsType::GEOLOCATION_WITH_OPTIONS;
   });
+  // GetGeolocationPromptType() CHECKs for exactly one request (camera + mic
+  // arrive as two); geolocation is never grouped.
   if (all_locks || with_options ||
-      delegate->GetGeolocationPromptType().has_value()) {
+      (requests.size() == 1 &&
+       delegate->GetGeolocationPromptType().has_value())) {
     return nullptr;
   }
   // The page embedded permission element: Xenon's element-anchored prompt.
