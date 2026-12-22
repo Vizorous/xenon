@@ -64,13 +64,21 @@ if [[ "$link" == 1 || ! -f "$BIN" || ! -f "$plist" || "$HERE/Info.plist" -nt "$p
   echo "  LINK $NAME"
   xcrun clang++ -fobjc-arc -mmacosx-version-min=14.0 "${OBJS[@]}" \
     -framework AppKit -framework CoreText -framework Carbon -framework QuartzCore -framework Symbols \
-    -framework UniformTypeIdentifiers -o "$BIN"
+    -framework UniformTypeIdentifiers -framework AVFAudio -o "$BIN"
   if [[ "$NAME" == XenonGallery ]]; then
     sed -e 's|<string>Xenon</string>|<string>XenonGallery</string>|g' \
         -e 's|net.lithium.xenon-ui|net.lithium.xenon-gallery|' "$HERE/Info.plist" > "$plist"
   else
     cp "$HERE/Info.plist" "$plist"
   fi
+  codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+fi
+# The welcome's resources (fonts, sound, logos), as Chromium bundles them.
+WELCOME_RES="$XENON/resources/welcome"
+if [[ "$NAME" == Xenon && ( ! -d "$APP/Contents/Resources/Welcome" || -n "$(find "$WELCOME_RES" -newer "$APP/Contents/Resources/Welcome" 2>/dev/null | head -1)" ) ]]; then
+  rm -rf "$APP/Contents/Resources/Welcome"
+  mkdir -p "$APP/Contents/Resources"
+  cp -R "$WELCOME_RES" "$APP/Contents/Resources/Welcome"
   codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 fi
 echo "Built $APP"

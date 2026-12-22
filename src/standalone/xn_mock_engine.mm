@@ -223,6 +223,8 @@ NSString* Trimmed(NSString* s) {
 #pragma mark - XNMockEngine
 
 @implementation XNMockEngine {
+  NSMutableArray<NSString*>* _recordedCalls;
+  NSArray<NSString*>* _prefetchedFavicons;
   // Strong: a window lives as long as any of its engines (tests hold one).
   XNMockWindow* _window;
   // Tabs paused by -togglePlayPauseForTab: that were audible (resuming makes
@@ -507,6 +509,7 @@ NSString* Trimmed(NSString* s) {
              patternOpacity:(CGFloat)opacity
                        seed:(uint32_t)seed
                    forSpace:(XNSpace*)space {
+  [self recordCall:[NSString stringWithFormat:@"setBackgroundPoints %lu", (unsigned long)points.count]];
   XNMockEngine* owner = _privateWindow ? nil : [_window engineForSpace:space];
   if (!owner) {
     return;
@@ -1066,6 +1069,7 @@ NSString* Trimmed(NSString* s) {
 }
 
 - (void)makeDefaultBrowser:(void (^)(XNDefaultBrowserState))completion {
+  [self recordCall:@"makeDefaultBrowser"];
   [_window recordMakeDefaultBrowser];
   completion(_window.mockDefaultBrowserState);
 }
@@ -1108,6 +1112,7 @@ static NSMutableDictionary<XNBrowserSettingKey, id>* MockBrowserSettings() {
 }
 
 - (void)setBrowserSetting:(XNBrowserSettingKey)key value:(id)value {
+  [self recordCall:[NSString stringWithFormat:@"setBrowserSetting %@=%@", key, value]];
   if (!MockBrowserSettings()[key] || !value || [MockBrowserSettings()[key] isEqual:value]) {
     return;
   }
@@ -1174,6 +1179,35 @@ static NSMutableDictionary<XNBrowserSettingKey, id>* MockBrowserSettings() {
 
 - (NSImage*)faviconForPageURL:(NSString*)url completion:(void (^)(NSImage* image))completion {
   return nil;
+}
+
+// Stub: no network in the standalone app.
+- (void)prefetchFaviconsForPageURLs:(NSArray<NSString*>*)urls
+                         completion:(void (^)(NSInteger stored))completion {
+  _prefetchedFavicons = [(_prefetchedFavicons ?: @[]) arrayByAddingObjectsFromArray:urls ?: @[]];
+  if (completion) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      completion(0);
+    });
+  }
+}
+
+- (void)recordCall:(NSString*)call {
+  if (!_recordedCalls) _recordedCalls = [NSMutableArray array];
+  [_recordedCalls addObject:call];
+}
+
+- (NSArray<NSString*>*)recordedCalls {
+  return [_recordedCalls copy] ?: @[];
+}
+
+- (BOOL)addTabToFavorites:(XNTab*)tab atIndex:(NSInteger)index {
+  [self recordCall:[NSString stringWithFormat:@"addTabToFavorites %@", tab.url]];
+  return [super addTabToFavorites:tab atIndex:index];
+}
+
+- (NSArray<NSString*>*)prefetchedFaviconURLs {
+  return _prefetchedFavicons ?: @[];
 }
 
 #pragma mark Profiles (one per Space)
@@ -1270,6 +1304,7 @@ static NSMutableDictionary<XNBrowserSettingKey, id>* MockBrowserSettings() {
                     value:(id)value
                forProfile:(NSString*)profileID
                completion:(XNProfileSettingsCompletion)completion {
+  [self recordCall:[NSString stringWithFormat:@"setProfileSetting %ld=%@", (long)key, value]];
   [self withProfile:profileID
                  do:^(XNMockEngine* engine, NSString* error) {
                    XNProfileSettings* record = engine.profileSettings;

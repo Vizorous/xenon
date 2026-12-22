@@ -44,6 +44,10 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome_apps.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome_search_menu.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome_style.h"
 
 // Mouse-downs a test window refused because they would land on the window
 // frame (title / resize area): AppKit answers those with a modal tracking
@@ -11972,6 +11976,7 @@ void TestMediaControls(void) {
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_day.inc"  // Xenon phase T
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_gaps.inc"  // Xenon phase G
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_folders.inc"  // Xenon folders
+#include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_welcome.inc"  // First-launch welcome
 
 }  // namespace
 
@@ -12078,6 +12083,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPinAnimation);
   XN_RUN(TestMediaControls);
   XN_RUN(TestIconPicker);
+  XN_RUN(TestWelcome);
   XN_RUN(TestGapsAccessibility); XN_RUN(TestGapsKeyboard); XN_RUN(TestGapsSpaces); XN_RUN(TestGapsCloseBelow);  // Xenon phase G
   XN_RUN(TestFoldersModel); XN_RUN(TestFoldersView); XN_RUN(TestFoldersMenus); XN_RUN(TestTabMultiSelect); XN_RUN(TestFoldersDrag);  // Xenon folders
   XN_RUN(TestTabDragAutoScrollAndPeek);

@@ -7,6 +7,9 @@
 // Flags (for screenshots / UI tests):
 //   --appearance=light|dark   force an appearance
 //   --gallery                 also open the native controls gallery
+//   --welcome                 the first-launch welcome first, then the window
+//                             (--welcome-preview: the lab's scripted demo;
+//                             --screen=<name>: on that display, quiet)
 //   --password-bubble         open the "Save password?" bubble
 //   --empty                   start with a single New Tab page
 //   --many-spaces             add ~10 spaces (space switcher dot collapse)
@@ -18,12 +21,15 @@
 
 #import <AppKit/AppKit.h>
 
+#include <cmath>
+
 #import "chrome/browser/ui/cocoa/xenon/standalone/xn_mock_engine.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_window.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"
 
 // Defined in xn_ui_tests.mm. Runs the in-process UI self-test and exits.
 extern "C" void XNRunUITests(void);
@@ -33,6 +39,7 @@ extern "C" void XNRunUITests(void);
 
 @implementation XNAppDelegate {
   NSMutableArray<XNBrowserWindowController*>* _windows;
+  XNWelcomeController* _welcome;
 }
 
 - (BOOL)hasArg:(NSString*)arg {
@@ -93,6 +100,36 @@ extern "C" void XNRunUITests(void);
     });
     return;
   }
+  if ([self hasArg:@"--welcome"]) {
+    // As on a fresh install: the welcome in its own window, then the browser.
+    NSScreen* screen = nil;
+    for (NSString* arg in NSProcessInfo.processInfo.arguments) {
+      if ([arg hasPrefix:@"--screen="]) {
+        for (NSScreen* s in NSScreen.screens) {
+          if ([s.localizedName isEqualToString:[arg substringFromIndex:9]]) screen = s;
+        }
+        if (!screen) {
+          NSLog(@"no screen named %@", [arg substringFromIndex:9]);
+          exit(1);
+        }
+      }
+    }
+    _welcome = [[XNWelcomeController alloc] initWithScreen:screen quiet:screen != nil];
+    _welcome.previewInteraction = [self hasArg:@"--welcome-preview"];
+    __weak XNMockEngine* weakModel = model;
+    _welcome.onAppsPicked = ^(NSArray<NSString*>* urls) {
+      [weakModel prefetchFaviconsForPageURLs:urls completion:nil];
+    };
+    __weak XNAppDelegate* weakSelf = self;
+    [_welcome showWithCompletion:^(XNWelcomeChoices* choices) {
+      NSLog(@"welcome finished: %@", choices);
+      XNAppDelegate* me = weakSelf;
+      me->_welcome = nil;
+      [me openWindowWithModel:model onScreen:screen];
+    }];
+    if (!screen) [NSApp activate];
+    return;
+  }
   XNBrowserWindowController* controller = [self openWindowWithModel:model];
   if ([self hasArg:@"--gallery"]) {
     [self showControlsGallery:nil];
@@ -104,6 +141,11 @@ extern "C" void XNRunUITests(void);
 }
 
 - (XNBrowserWindowController*)openWindowWithModel:(XNMockEngine*)model {
+  return [self openWindowWithModel:model onScreen:nil];
+}
+
+// |screen|: centred there and shown without activating (quiet runs).
+- (XNBrowserWindowController*)openWindowWithModel:(XNMockEngine*)model onScreen:(NSScreen*)screen {
   // No chrome://settings here: the gear and Cmd+, show the native window.
   __weak XNAppDelegate* weakSelf = self;
   model.window.onOpenSettings = ^(NSString* subpage) {
@@ -121,6 +163,13 @@ extern "C" void XNRunUITests(void);
   if (_windows.count > 1) {
     NSPoint origin = _windows[_windows.count - 2].window.frame.origin;
     [controller.window setFrameOrigin:NSMakePoint(origin.x + 30, origin.y - 30)];
+  }
+  if (screen) {
+    NSRect f = controller.window.frame;
+    [controller.window setFrameOrigin:NSMakePoint(std::round(NSMidX(screen.frame) - NSWidth(f) / 2),
+                                                  std::round(NSMidY(screen.frame) - NSHeight(f) / 2))];
+    [controller.window orderFrontRegardless];
+    return controller;
   }
   [controller showWindow:nil];
   return controller;

@@ -36,6 +36,8 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(kSidebarPeek, true);
   registry->RegisterIntegerPref(kAppearanceChoice, -1);
   registry->RegisterIntegerPref(kStartupChoice, -1);
+  registry->RegisterBooleanPref(kWelcomeShown, false);
+  registry->RegisterStringPref(kWelcomePasswordManager, std::string());
 }
 
 }  // namespace xenon::xprefs
