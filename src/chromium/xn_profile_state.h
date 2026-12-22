@@ -48,6 +48,8 @@
 #include <string>
 #include <vector>
 
+#import "chrome/browser/ui/cocoa/xenon/xn_space_engine.h"
+
 #include "base/files/file_path.h"
 #include "base/values.h"
 
@@ -73,6 +75,7 @@ extern NSNotificationName const XNProfileStateDidLoadNotification;
 @property(nonatomic) uint32_t backgroundSeed;
 @property(nonatomic) CGFloat glassLevel;      // 0...1, default 0.75.
 @property(nonatomic) CGFloat panelBlur;       // 0...1, default 0.75.
+@property(nonatomic) XNSpaceTextStyle textStyle;  // "text_style"; missing = auto.
 @property(nonatomic) BOOL pinnedCollapsed;
 // Registry only (xn_space_registry.h): the profile directory (base name in
 // the user data dir) that backs the space. Nil inside a profile's state.

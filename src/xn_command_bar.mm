@@ -100,7 +100,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     _title = XNLabel(@"", [XNTheme fontOfSize:14 weight:NSFontWeightMedium],
                      XNTheme.primaryText);
     _subtitle = XNLabel(@"", [XNTheme fontOfSize:12.5 weight:NSFontWeightRegular],
-                        [XNTheme textWithAlpha:0.5]);
+                        XNPopupSecondaryTextColor());
     for (NSTextField* t in @[ _title, _subtitle ]) {
       t.translatesAutoresizingMaskIntoConstraints = NO;
       t.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -141,7 +141,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
         suggestion:(XNSuggestion*)s {
   _icon.image = [XNTheme symbol:name pointSize:15 weight:NSFontWeightRegular];
   _icon.contentTintColor =
-      secondary ? NSColor.secondaryLabelColor : [XNTheme textWithAlpha:0.7];
+      secondary ? XNPopupTertiaryTextColor() : XNPopupSecondaryTextColor();
   s.iconKind = XNSuggestionIconSymbol;
   s.iconSymbol = name;
 }
@@ -299,6 +299,11 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   gSuppressDictation = v;
 }
 
+// Text and icons follow the system appearance, not the Space's text colour.
+- (BOOL)xn_followsSystemForeground {
+  return YES;
+}
+
 - (instancetype)initWithModel:(id<XNBrowserModelProtocol>)model {
   if ((self = [self initDeferringSessionWithModel:model])) {
     [self prepareSession];
@@ -316,7 +321,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     self.wantsLayer = YES;
 
     _dim = [[XNBoxView alloc] init];
-    _dim.fillColor = XNDynamicColor(XNRGBA(0, 0, 0, 0.10), XNRGBA(0, 0, 0, 0.22));
+    _dim.fillColor = XNPopupScrimColor();
     // A click on the dim (outside the panel) dismisses. Being clickable also
     // makes it take the first click and never drag the window.
     __weak XNCommandBar* weakSelf = self;
@@ -371,7 +376,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
                                pointSize:17
                                   weight:NSFontWeightMedium]];
   search.translatesAutoresizingMaskIntoConstraints = NO;
-  search.contentTintColor = [XNTheme textWithAlpha:0.5];
+  search.contentTintColor = XNPopupSecondaryTextColor();
   [content addSubview:search];
 
   // Single line: a long URL scrolls and fades at the edge, never wraps.
@@ -387,7 +392,7 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
       initWithString:@"Search or enter address"
           attributes:@{
             NSFontAttributeName : [XNTheme fontOfSize:18 weight:NSFontWeightRegular],
-            NSForegroundColorAttributeName : [XNTheme textWithAlpha:0.38],
+            NSForegroundColorAttributeName : XNPopupTertiaryTextColor(),
           }];
   _field.delegate = self;
   _field.usesSingleLineMode = YES;

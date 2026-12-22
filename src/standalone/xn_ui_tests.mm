@@ -3156,6 +3156,130 @@ void TestAutoContrast(void) {
   Dispose(c);
 }
 
+void TestSpaceTextStyle(void) {
+  Note(@"scenario: command bar stays system; per-Space text colour toggle");
+  NSAppearance* saved = NSApp.appearance;
+  XNCommandBar.suppressDictationForTesting = YES;
+  NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSpace* space = model.store.space;
+  [model setBackgroundPoints:@[ TC(1, 1, 0.9) ] patternID:@"none" patternOpacity:0 forSpace:space];
+  Spin(0.6);
+  Layout(w);
+  auto inkDark = ^BOOL {
+    return XNIsDarkAppearance(c.sidebar.xn_foregroundDrawingAppearance);
+  };
+  Check(!inkDark(), @"pale Space in system dark: chrome text is dark");
+  // Command bar: text and icons stay in the system appearance.
+  [c newTab:nil];
+  Spin(0.5);
+  Layout(w);
+  XNCommandBar* bar = c.commandBar;
+  Check(bar != nil, @"command bar open");
+  if (bar) {
+    BOOL allSystem = bar.field.appearance == nil &&
+                     XNIsDarkAppearance(bar.field.effectiveAppearance) &&
+                     XNIsDarkAppearance(bar.xn_foregroundDrawingAppearance);
+    for (NSTextField* tf in ViewsOfClass(bar, NSTextField.class)) {
+      allSystem = allSystem && tf.appearance == nil;
+    }
+    Check(allSystem, @"command bar text follows the system (dark), not the pale Space");
+    Check(!inkDark(), @"the chrome behind keeps the Space's dark text");
+  }
+  [c dismissCommandBar];
+  Spin(0.3);
+
+  // The toggle next to the scheme picker.
+  [(NSButton*)c.sidebar.customizeButton performClick:nil];
+  Spin(0.3);
+  XNCustomizeSpacePanel* panel = c.customizePanel;
+  Check(panel != nil, @"customize popover open");
+  if (!panel) {
+    NSApp.appearance = saved;
+    Dispose(c);
+    return;
+  }
+  XNSchemeSelector* sc = panel.schemeControl;
+  XNSchemeSelector* tg = panel.textStyleControl;
+  Check(tg && tg.superview == panel && tg.segmentCount == 2 &&
+            [[tg toolTipForSegment:0] isEqualToString:@"Dark text"] &&
+            [[tg toolTipForSegment:1] isEqualToString:@"Light text"] &&
+            [tg imageForSegment:0].isTemplate && tg.accessibilityLabel.length,
+        @"toggle: two template segments, Dark / Light text tooltips, accessibility label");
+  Check(NSMinX(tg.frame) >= NSMaxX(sc.frame) && NSMinX(tg.frame) - NSMaxX(sc.frame) < 14 &&
+            NSMinY(tg.frame) == NSMinY(sc.frame) && NSHeight(tg.frame) == NSHeight(sc.frame),
+        @"toggle sits right of the scheme selector, same row and height");
+  const CGFloat leftMargin = NSMinX(sc.frame), rightMargin = NSWidth(panel.bounds) - NSMaxX(tg.frame);
+  Check(fabs(leftMargin - rightMargin) <= 1,
+        ([NSString stringWithFormat:@"the group is centred (margins %.1f / %.1f)", leftMargin, rightMargin]));
+
+  // Recolouring sets the toggle to what auto picks.
+  [panel.disc setActiveLightness:0.97];
+  Spin(0.3);
+  Check(space.backgroundPoints.count > 0 && space.textStyle == XNSpaceTextStyleAuto &&
+            tg.selectedSegment == 0,
+        @"pale colour: toggle shows Dark text (auto)");
+  [panel.disc setActiveLightness:0.2];
+  Spin(0.3);
+  Check(space.textStyle == XNSpaceTextStyleAuto && tg.selectedSegment == 1,
+        @"dark colour: toggle switches to Light text");
+  Check(inkDark(), @"dark colour: chrome text is light");
+  [panel.disc setActiveLightness:0.97];
+  Spin(0.5);
+  Layout(w);
+  Check(tg.selectedSegment == 0 && !inkDark(), @"pale again: Dark text");
+  Snapshot(panel.window, @"space-panel-text-toggle", nil);
+
+  // Override: Light text on the pale Space.
+  tg.selectedSegment = 1;
+  [tg sendAction:tg.action to:tg.target];
+  Spin(0.5);
+  Layout(w);
+  Check(space.textStyle == XNSpaceTextStyleLight && inkDark() && panel.explicitTextStyle == XNSpaceTextStyleLight,
+        @"clicking Light text on a pale Space: chrome text becomes light");
+  // Persists (the standalone store's look dictionary through JSON).
+  {
+    NSData* json = [NSJSONSerialization dataWithJSONObject:XNSpaceLookDictionary(space) options:0 error:nil];
+    NSDictionary* back = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+    XNSpace* dst = [[XNSpace alloc] init];
+    XNApplySpaceLookDictionary(dst, back);
+    Check([back[@"text_style"] isEqual:@"light"] && dst.textStyle == XNSpaceTextStyleLight,
+          @"the override survives save and reload (text_style)");
+    NSMutableDictionary* legacy = [back mutableCopy];
+    [legacy removeObjectForKey:@"text_style"];
+    XNSpace* old = [[XNSpace alloc] init];
+    old.textStyle = XNSpaceTextStyleDark;
+    XNApplySpaceLookDictionary(old, legacy);
+    Check(old.textStyle == XNSpaceTextStyleAuto, @"old saved data loads as auto");
+  }
+  // A system appearance change keeps the explicit choice.
+  NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+  Spin(0.5);
+  Layout(w);
+  Check(inkDark(), @"explicit Light text survives a system appearance change");
+  NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  Spin(0.4);
+  // Recolouring returns to auto.
+  [panel.disc setActiveLightness:0.96];
+  Spin(0.5);
+  Layout(w);
+  Check(space.textStyle == XNSpaceTextStyleAuto && panel.explicitTextStyle == XNSpaceTextStyleAuto &&
+            tg.selectedSegment == 0 && !inkDark(),
+        @"recolouring after an override returns to auto");
+  // Explicit Dark on a dark colour.
+  [panel.disc setActiveLightness:0.2];
+  Spin(0.3);
+  tg.selectedSegment = 0;
+  [tg sendAction:tg.action to:tg.target];
+  Spin(0.5);
+  Layout(w);
+  Check(space.textStyle == XNSpaceTextStyleDark && !inkDark(), @"Dark text on a dark colour");
+  NSApp.appearance = saved;
+  Dispose(c);
+}
+
 void TestSpaceColorInterpolation(void) {
   Note(@"scenario: space switch interpolates colours");
   XNMockEngine* model = [XNMockEngine sampleEngine];
@@ -12138,6 +12262,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSidebarSwallowsPointer);
   XN_RUN(TestSpaceColorInterpolation);
   XN_RUN(TestAutoContrast);
+  XN_RUN(TestSpaceTextStyle);
   XN_RUN(TestSpaceSwipeBlend);
   XN_RUN(TestPatternBlend);
   XN_RUN(TestPeekCancellation);

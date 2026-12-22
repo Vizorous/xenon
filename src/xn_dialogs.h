@@ -160,6 +160,10 @@ typedef NS_ENUM(NSInteger, XNColorScheme) {
 @property(nonatomic, readonly) NSInteger segmentCount;
 // The Space colour the pill takes (nil: neutral).
 @property(nonatomic, strong, nullable) NSColor* tintColor;
+- (instancetype)initWithFrame:(NSRect)frame
+                        icons:(NSArray<NSImage*>*)icons
+                        names:(NSArray<NSString*>*)names
+                        label:(NSString*)label;
 - (NSImage*)imageForSegment:(NSInteger)i;
 - (NSString*)labelForSegment:(NSInteger)i;  // Always empty: icons only.
 - (NSString*)toolTipForSegment:(NSInteger)i;
@@ -213,6 +217,15 @@ typedef NS_ENUM(NSInteger, XNColorScheme) {
 @property(nonatomic, readonly) NSArray<NSButton*>* pointButtons;  // Per point.
 // Icon-only scheme selector (5 segments; none selected for a Custom set).
 @property(nonatomic, readonly) XNSchemeSelector* schemeControl;
+// "Dark text" / "Light text" toggle right of the scheme selector (the two
+// form one centred group). Shows the Space's explicit choice, else what auto
+// picks for the current colours (|autoTextStyle|); a click is an override.
+@property(nonatomic, readonly) XNSchemeSelector* textStyleControl;
+@property(nonatomic, readonly) XNSpaceTextStyle explicitTextStyle;
+@property(nonatomic, copy, nullable) XNSpaceTextStyle (^autoTextStyle)(
+    NSArray<NSColor*>* points, CGFloat glassLevel);
+// A click (dark / light) or a recolour (auto) changed the choice.
+@property(nonatomic, copy, nullable) void (^onTextStyleChanged)(XNSpaceTextStyle style);
 // Preset swatches: one carousel of 10 vivid colours, 10 gradients and 30 more colours (the one matching the
 // current colours is selected).
 @property(nonatomic, readonly) XNSwatchGridView* presetGrid;

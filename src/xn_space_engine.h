@@ -23,6 +23,17 @@
 @class XNTab;
 @protocol XNBrowserModelProtocol;
 
+// Text colour on the Space's chrome: Auto follows the surface luminance, Dark
+// and Light are the owner's override (the Customize panel's text toggle).
+typedef NS_ENUM(NSInteger, XNSpaceTextStyle) {
+  XNSpaceTextStyleAuto = 0,
+  XNSpaceTextStyleDark,   // Dark text (Aqua foreground).
+  XNSpaceTextStyleLight,  // Light text (DarkAqua foreground).
+};
+// "text_style" in persisted state: absent / unknown = auto.
+NSString* _Nullable XNSpaceTextStyleName(XNSpaceTextStyle style);
+XNSpaceTextStyle XNSpaceTextStyleFromName(id _Nullable name);
+
 NS_ASSUME_NONNULL_BEGIN
 
 // Commands with shared selection, ordering and eligibility rules. Each
@@ -149,6 +160,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setGlassLevel:(CGFloat)glassLevel
             panelBlur:(CGFloat)panelBlur
              forSpace:(XNSpace*)space;
+// Sets |space|'s text colour choice (auto / dark / light). Persisted by
+// Chromium (`text_style`); posts XNSpaceStoreDidChangeNotification.
+- (void)setTextStyle:(XNSpaceTextStyle)style forSpace:(XNSpace*)space;
 // A preview of |tab|'s page for the recent-tab switcher, nil when there is
 // none (|completion| runs on the main thread, maybe at once). Chromium: the
 // shown page is copied from its surface; any other tab gives the preview

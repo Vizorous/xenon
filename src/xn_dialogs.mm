@@ -243,6 +243,11 @@ NSButton* NativeButton(NSString* title, BOOL isDefault) {
   if ((self = [super initWithFrame:NSZeroRect])) {
     _bubble = bubble;
     self.translatesAutoresizingMaskIntoConstraints = NO;
+    // Darkens (dark) / lightens (light) the window behind the bubble.
+    XNPopupScrimView* scrim = [[XNPopupScrimView alloc] initWithFrame:NSZeroRect];
+    scrim.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:scrim];
+    XNPinEdges(scrim, self, NSEdgeInsetsZero);
     [self addSubview:bubble];
     bubble.translatesAutoresizingMaskIntoConstraints = NO;
     _top = [bubble.topAnchor constraintEqualToAnchor:self.topAnchor];
@@ -250,6 +255,11 @@ NSButton* NativeButton(NSString* title, BOOL isDefault) {
     XNActivate(@[ _top, _trailing ]);
   }
   return self;
+}
+
+// Popup text follows the system appearance (its glass), not the Space's text colour.
+- (BOOL)xn_followsSystemForeground {
+  return YES;
 }
 
 - (BOOL)isFlipped {
@@ -1642,6 +1652,47 @@ NSArray<NSImage*>* SchemeIcons() {
   return icons;
 }
 
+// Template glyphs of the text colour toggle: an "A" in a disc. Dark text: a
+// solid disc with the letter knocked out (ink); light text: a ring around a
+// solid letter.
+NSArray<NSImage*>* TextStyleIcons() {
+  NSMutableArray* icons = [NSMutableArray array];
+  for (NSInteger i = 0; i < 2; ++i) {
+    const BOOL dark = i == 0;
+    NSImage* img = [NSImage imageWithSize:NSMakeSize(20, 16)
+                                  flipped:NO
+                           drawingHandler:^BOOL(NSRect r) {
+      NSRect disc = NSMakeRect(NSMidX(r) - 7, NSMidY(r) - 7, 14, 14);
+      NSFont* font = [NSFont systemFontOfSize:9.5 weight:NSFontWeightBold];
+      NSDictionary* attrs = @{NSFontAttributeName : font, NSForegroundColorAttributeName : NSColor.blackColor};
+      NSSize ts = [@"A" sizeWithAttributes:attrs];
+      NSPoint at = NSMakePoint(NSMidX(disc) - ts.width / 2, NSMidY(disc) - ts.height / 2);
+      if (dark) {
+        [NSColor.blackColor setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:disc] fill];
+        [NSGraphicsContext.currentContext saveGraphicsState];
+        NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationDestinationOut;
+        [@"A" drawAtPoint:at withAttributes:attrs];
+        [NSGraphicsContext.currentContext restoreGraphicsState];
+      } else {
+        [NSColor.blackColor setStroke];
+        NSBezierPath* ring = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(disc, 0.6, 0.6)];
+        ring.lineWidth = 1.2;
+        [ring stroke];
+        [@"A" drawAtPoint:at withAttributes:attrs];
+      }
+      return YES;
+    }];
+    [img setTemplate:YES];
+    [icons addObject:img];
+  }
+  return icons;
+}
+
+NSArray<NSString*>* TextStyleNames() {
+  return @[ @"Dark text", @"Light text" ];
+}
+
 }  // namespace
 
 // ---- Scheme selector: rounded track, 5 icon buttons, a pill that glides.
@@ -1650,7 +1701,6 @@ namespace {
 constexpr CGFloat kSchemeCellW = 34;
 constexpr CGFloat kSchemeH = 28;
 constexpr CGFloat kSchemeInset = 2;
-constexpr NSInteger kSchemeCount = 5;
 }  // namespace
 
 @interface XNSchemeRadio : NSAccessibilityElement
@@ -1675,15 +1725,26 @@ constexpr NSInteger kSchemeCount = 5;
   NSArray<NSImage*>* _icons;
   NSArray<XNSchemeRadio*>* _radios;
   NSColor* _tint;
+  NSInteger _count;
+  NSArray<NSString*>* _names;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
-  frame.size = NSMakeSize(kSchemeCellW * kSchemeCount + 2 * kSchemeInset, kSchemeH);
+  return [self initWithFrame:frame icons:SchemeIcons() names:SchemeNames() label:@"Colour scheme"];
+}
+
+- (instancetype)initWithFrame:(NSRect)frame
+                        icons:(NSArray<NSImage*>*)icons
+                        names:(NSArray<NSString*>*)names
+                        label:(NSString*)label {
+  frame.size = NSMakeSize(kSchemeCellW * icons.count + 2 * kSchemeInset, kSchemeH);
   if ((self = [super initWithFrame:frame])) {
     _selected = 0;
     _hover = -1;
     _pressed = -1;
-    _icons = SchemeIcons();
+    _icons = icons;
+    _names = names;
+    _count = (NSInteger)icons.count;
     self.wantsLayer = YES;
     self.layer.cornerRadius = kSchemeH / 2;
     self.layer.cornerCurve = kCACornerCurveContinuous;
@@ -1696,7 +1757,7 @@ constexpr NSInteger kSchemeCount = 5;
     [self.layer addSublayer:_pill];
     _iconLayers = [NSMutableArray array];
     NSMutableArray* radios = [NSMutableArray array];
-    for (NSInteger i = 0; i < kSchemeCount; ++i) {
+    for (NSInteger i = 0; i < _count; ++i) {
       CALayer* icon = [CALayer layer];
       icon.frame = [self iconRectForIndex:i];
       CALayer* mask = [CALayer layer];
@@ -1711,7 +1772,7 @@ constexpr NSInteger kSchemeCount = 5;
       [self addToolTipRect:[self cellRectForIndex:i] owner:self userData:(void*)(intptr_t)i];
       XNSchemeRadio* radio = [[XNSchemeRadio alloc] init];
       radio.accessibilityRole = NSAccessibilityRadioButtonRole;
-      radio.accessibilityLabel = SchemeNames()[i];
+      radio.accessibilityLabel = _names[i];
       radio.accessibilityParent = self;
       radio.accessibilityFrameInParentSpace = [self cellRectForIndex:i];
       __weak XNSchemeSelector* weak = self;
@@ -1722,7 +1783,7 @@ constexpr NSInteger kSchemeCount = 5;
     }
     _radios = radios;
     self.accessibilityRole = NSAccessibilityRadioGroupRole;
-    self.accessibilityLabel = @"Colour scheme";
+    self.accessibilityLabel = label;
     self.focusRingType = NSFocusRingTypeDefault;
     [self layoutSelectionAnimated:NO];
     [self applyColors];
@@ -1748,7 +1809,7 @@ constexpr NSInteger kSchemeCount = 5;
 }
 
 - (NSInteger)segmentCount {
-  return kSchemeCount;
+  return _count;
 }
 
 - (NSImage*)imageForSegment:(NSInteger)i {
@@ -1760,14 +1821,14 @@ constexpr NSInteger kSchemeCount = 5;
 }
 
 - (NSString*)toolTipForSegment:(NSInteger)i {
-  return SchemeNames()[i];
+  return _names[i];
 }
 
 - (NSString*)view:(NSView*)view
     stringForToolTip:(NSToolTipTag)tag
                point:(NSPoint)point
             userData:(void*)data {
-  return SchemeNames()[(NSInteger)(intptr_t)data];
+  return _names[(NSInteger)(intptr_t)data];
 }
 
 - (NSArray*)accessibilityChildren {
@@ -1837,9 +1898,9 @@ constexpr NSInteger kSchemeCount = 5;
       onPill = t.brightnessComponent > 0.62 && t.saturationComponent < 0.8 ? NSColor.blackColor
                                                                               : NSColor.whiteColor;
     }
-    for (NSInteger i = 0; i < kSchemeCount; ++i) {
+    for (NSInteger i = 0; i < _count; ++i) {
       _iconLayers[i].backgroundColor =
-          (i == _selected ? onPill : NSColor.secondaryLabelColor).CGColor;
+          (i == _selected ? onPill : XNPopupSecondaryTextColor()).CGColor;
     }
   }];
 }
@@ -1860,8 +1921,8 @@ constexpr NSInteger kSchemeCount = 5;
   }
   [self applyColors];
   [CATransaction commit];
-  self.accessibilityValue = _selected >= 0 ? SchemeNames()[_selected] : nil;
-  for (NSInteger i = 0; i < kSchemeCount; ++i) {
+  self.accessibilityValue = _selected >= 0 ? _names[_selected] : nil;
+  for (NSInteger i = 0; i < _count; ++i) {
     _radios[i].accessibilityValue = @(i == _selected);
   }
   self.needsDisplay = YES;
@@ -1869,7 +1930,7 @@ constexpr NSInteger kSchemeCount = 5;
 
 - (NSInteger)indexForPoint:(NSPoint)p {
   NSInteger i = (NSInteger)floor((p.x - kSchemeInset) / kSchemeCellW);
-  return i >= 0 && i < kSchemeCount && p.y >= 0 && p.y <= kSchemeH ? i : -1;
+  return i >= 0 && i < _count && p.y >= 0 && p.y <= kSchemeH ? i : -1;
 }
 
 - (void)setHover:(NSInteger)i pressed:(BOOL)pressed {
@@ -1929,7 +1990,7 @@ constexpr NSInteger kSchemeCount = 5;
   if (k.length && [k characterAtIndex:0] == NSLeftArrowFunctionKey && cur > 0) {
     [self chooseSegment:cur - 1];
   } else if (k.length && [k characterAtIndex:0] == NSRightArrowFunctionKey &&
-             cur < kSchemeCount - 1) {
+             cur < _count - 1) {
     [self chooseSegment:cur + 1];
   } else if ([k isEqualToString:@" "] && _selected < 0) {
     [self chooseSegment:0];
@@ -2358,6 +2419,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
 @implementation XNCustomizeSpacePanel {
   NSMutableArray<NSButton*>* _pointButtons;
   BOOL _colorTouched;
+  XNSpaceTextStyle _explicitTextStyle;  // The owner's choice; Auto until clicked.
 }
 
 - (instancetype)initWithSpace:(XNSpace*)space {
@@ -2414,8 +2476,24 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
     [_pointButtons addObject:b];
   }
   y += 28 + 12;  // The selector sits below the chips row.
-  _schemeControl = [[XNSchemeSelector alloc]
-      initWithFrame:NSMakeRect((kPanelWidth - 174) / 2, y, 174, 28)];
+  // The scheme picker and the text colour toggle form one group, centred.
+  constexpr CGFloat kGroupGap = 8;
+  _schemeControl = [[XNSchemeSelector alloc] initWithFrame:NSMakeRect(0, y, 174, 28)];
+  _textStyleControl = [[XNSchemeSelector alloc] initWithFrame:NSMakeRect(0, y, 72, 28)
+                                                        icons:TextStyleIcons()
+                                                        names:TextStyleNames()
+                                                        label:@"Text colour"];
+  _explicitTextStyle = space.textStyle;
+  _textStyleControl.target = self;
+  _textStyleControl.action = @selector(textStyleChosen:);
+  {
+    const CGFloat groupW = NSWidth(_schemeControl.frame) + kGroupGap + NSWidth(_textStyleControl.frame);
+    const CGFloat x0 = std::round((kPanelWidth - groupW) / 2);
+    _schemeControl.frame = NSMakeRect(x0, y, NSWidth(_schemeControl.frame), 28);
+    _textStyleControl.frame = NSMakeRect(x0 + NSWidth(_schemeControl.frame) + kGroupGap, y,
+                                         NSWidth(_textStyleControl.frame), 28);
+  }
+  [self addSubview:_textStyleControl];
   _schemeControl.target = self;
   _schemeControl.action = @selector(schemeChanged:);
   [self addSubview:_schemeControl];
@@ -2538,6 +2616,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   NSColor* tint = _colorTouched ? _disc.points.firstObject : nil;
   ((XNGlassTextField*)_nameField).tintColor = tint;
   _schemeControl.tintColor = tint;
+  _textStyleControl.tintColor = tint;
   _emojiButton.tintColor = tint;
   for (NSSlider* sl in @[ _intensitySlider, _glassSlider, _blurSlider ]) {
     XNSetSliderTint(sl, tint);
@@ -2568,6 +2647,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   }
   _schemeControl.selectedSegment =
       _disc.scheme == XNColorSchemeCustom ? -1 : (NSInteger)_disc.scheme;
+  [self refreshTextStyleControl];
   NSInteger sel = _colorTouched ? [self matchingPresetIn:[XNColorDiscView orderedPresets]] : -1;
   BOOL selNew = sel != _presetGrid.selectedIndex;
   _presetGrid.selectedIndex = sel;
@@ -2583,6 +2663,37 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
     b.accessibilityValue = on ? @"selected" : @"";
   }
   _intensitySlider.enabled = ![_patternID isEqualToString:@"none"];
+}
+
+- (void)setAutoTextStyle:(XNSpaceTextStyle (^)(NSArray<NSColor*>*, CGFloat))block {
+  _autoTextStyle = [block copy];
+  [self refreshTextStyleControl];
+}
+
+- (XNSpaceTextStyle)shownTextStyle {
+  if (_explicitTextStyle != XNSpaceTextStyleAuto) {
+    return _explicitTextStyle;
+  }
+  return _autoTextStyle ? _autoTextStyle(self.points, _glassSlider.doubleValue)
+                        : XNSpaceTextStyleDark;
+}
+
+// The toggle shows the Space's explicit choice, else the one auto picks now.
+- (void)refreshTextStyleControl {
+  _textStyleControl.selectedSegment =
+      [self shownTextStyle] == XNSpaceTextStyleLight ? 1 : 0;
+}
+
+- (XNSpaceTextStyle)explicitTextStyle {
+  return _explicitTextStyle;
+}
+
+- (void)textStyleChosen:(XNSchemeSelector*)sender {
+  _explicitTextStyle =
+      sender.selectedSegment == 1 ? XNSpaceTextStyleLight : XNSpaceTextStyleDark;
+  if (_onTextStyleChanged) {
+    _onTextStyleChanged(_explicitTextStyle);
+  }
 }
 
 // Index of the preset whose colours equal the current ones, else -1.
@@ -2620,6 +2731,13 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
 
 - (void)discChanged {
   _colorTouched = YES;
+  // A new colour hands the text back to auto (the toggle shows what it picks).
+  if (_explicitTextStyle != XNSpaceTextStyleAuto) {
+    _explicitTextStyle = XNSpaceTextStyleAuto;
+    if (_onTextStyleChanged) {
+      _onTextStyleChanged(XNSpaceTextStyleAuto);
+    }
+  }
   [self refreshControls];
   [self notify];
 }
@@ -2654,6 +2772,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
 }
 
 - (void)lookChanged:(id)sender {
+  [self refreshTextStyleControl];  // Auto depends on the glass level.
   if (_onLookChanged) {
     _onLookChanged(_glassSlider.doubleValue, _blurSlider.doubleValue);
   }

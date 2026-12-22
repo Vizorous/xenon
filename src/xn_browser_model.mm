@@ -143,6 +143,16 @@ uint32_t XNCleanBackgroundSeed(long long seed) {
   return seed > 0 && seed <= 0x7fffffffLL ? static_cast<uint32_t>(seed) : 0;
 }
 
+NSString* XNSpaceTextStyleName(XNSpaceTextStyle style) {
+  return style == XNSpaceTextStyleDark ? @"dark" : style == XNSpaceTextStyleLight ? @"light" : nil;
+}
+
+XNSpaceTextStyle XNSpaceTextStyleFromName(id name) {
+  if ([name isEqual:@"dark"]) return XNSpaceTextStyleDark;
+  if ([name isEqual:@"light"]) return XNSpaceTextStyleLight;
+  return XNSpaceTextStyleAuto;
+}
+
 NSDictionary<NSString*, id>* XNSpaceLookDictionary(XNSpace* space) {
   NSMutableDictionary<NSString*, id>* d = [NSMutableDictionary dictionary];
   if (space.backgroundPoints.count) {
@@ -157,6 +167,9 @@ NSDictionary<NSString*, id>* XNSpaceLookDictionary(XNSpace* space) {
   }
   d[@"glass_level"] = @(space.glassLevel);
   d[@"panel_blur"] = @(space.panelBlur);
+  if (NSString* text = XNSpaceTextStyleName(space.textStyle)) {
+    d[@"text_style"] = text;
+  }
   return d;
 }
 
@@ -187,6 +200,7 @@ void XNApplySpaceLookDictionary(XNSpace* space, NSDictionary<NSString*, id>* d) 
   id blur = d[@"panel_blur"];
   space.panelBlur =
       XNCleanPanelBlur([blur isKindOfClass:NSNumber.class] ? [blur doubleValue] : 0.75);
+  space.textStyle = XNSpaceTextStyleFromName(d[@"text_style"]);  // Missing: auto.
 }
 
 CGFloat XNCleanGlassLevel(CGFloat level) {

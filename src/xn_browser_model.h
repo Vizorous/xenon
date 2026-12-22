@@ -224,6 +224,9 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 // 0...1: backdrop blur under the sidebar / strip glass (blurs the page and
 // the background behind them), default 0.75. Set with |glassLevel|.
 @property(nonatomic) CGFloat panelBlur;
+// The owner's text colour choice for this Space (default Auto). Set through
+// -setTextStyle:forSpace:.
+@property(nonatomic) XNSpaceTextStyle textStyle;
 @property(nonatomic, readonly) NSMutableArray<XNTab*>* tabs;
 // This space's favorite tiles (each space owns its own list, up to
 // kXNMaxFavorites) and the favorite it is showing (nil = its active tab).

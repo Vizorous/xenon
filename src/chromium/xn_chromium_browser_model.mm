@@ -380,6 +380,7 @@ void XNApplyStoredSpaceLook(XNStoredSpace* stored, XNSpace* space) {
   space.backgroundSeed = XNCleanBackgroundSeed(stored.backgroundSeed);
   space.glassLevel = XNCleanGlassLevel(stored.glassLevel);
   space.panelBlur = XNCleanPanelBlur(stored.panelBlur);
+  space.textStyle = stored.textStyle;
   space.pinnedCollapsed = stored.pinnedCollapsed;
   space.profileIdentifier = stored.profileDir;
 }
@@ -1396,6 +1397,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   sig.push_back((uintptr_t)_space.backgroundSeed);
   sig.push_back((uintptr_t)(_space.glassLevel * 1000));
   sig.push_back((uintptr_t)(_space.panelBlur * 1000));
+  sig.push_back((uintptr_t)_space.textStyle);
   sig.push_back((uintptr_t)_space.pinnedCollapsed);
   sig.push_back((uintptr_t)_space.activeIndex);
   sig.push_back(_space.tabs.count);
@@ -2391,6 +2393,15 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   stored.glassLevel = XNCleanGlassLevel(glassLevel);
   stored.panelBlur = XNCleanPanelBlur(panelBlur);
+  [self storedSpacesChanged];
+}
+
+- (void)setTextStyle:(XNSpaceTextStyle)style forSpace:(XNSpace*)space {
+  XNStoredSpace* stored = [self storedSpaceFor:space];
+  if (!stored || _privateWindow) {
+    return;
+  }
+  stored.textStyle = style;
   [self storedSpacesChanged];
 }
 

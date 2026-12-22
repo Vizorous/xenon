@@ -531,6 +531,15 @@ NSString* Trimmed(NSString* s) {
   [owner lookChanged];
 }
 
+- (void)setTextStyle:(XNSpaceTextStyle)style forSpace:(XNSpace*)space {
+  XNMockEngine* owner = _privateWindow ? nil : [_window engineForSpace:space];
+  if (!owner) {
+    return;
+  }
+  space.textStyle = style;
+  [owner lookChanged];
+}
+
 - (void)renameSpace:(XNSpace*)space to:(NSString*)name {
   XNMockEngine* owner = [_window engineForSpace:space];
   if (owner && Trimmed(name).length) {

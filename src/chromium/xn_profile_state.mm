@@ -763,6 +763,9 @@ base::DictValue SpaceToDict(XNStoredSpace* space) {
   }
   d.Set("glass_level", static_cast<double>(space.glassLevel));
   d.Set("panel_blur", static_cast<double>(space.panelBlur));
+  if (NSString* text = XNSpaceTextStyleName(space.textStyle)) {
+    d.Set("text_style", Str(text));
+  }
   d.Set("pinned_collapsed", static_cast<bool>(space.pinnedCollapsed));
   if (space.profileDir.length) {
     d.Set("profile", Str(space.profileDir));
@@ -805,6 +808,7 @@ XNStoredSpace* SpaceFromDict(const base::DictValue& d) {
   // "panel_blur", not the retired "bg_blur" (which blurred the background
   // itself and stays ignored).
   space.panelBlur = XNCleanPanelBlur(d.FindDouble("panel_blur").value_or(0.75));
+  space.textStyle = XNSpaceTextStyleFromName(NS(d.FindString("text_style")));
   space.pinnedCollapsed = d.FindBool("pinned_collapsed").value_or(false);
   NSString* profile = NS(d.FindString("profile"));
   space.profileDir = profile.length ? profile : nil;

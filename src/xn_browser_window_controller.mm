@@ -520,6 +520,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 @property(nonatomic) uint32_t seed;
 @property(nonatomic) CGFloat level;
 @property(nonatomic) CGFloat blur;
+@property(nonatomic) XNSpaceTextStyle textStyle;
 @property(nonatomic, strong, nullable) NSColor* loadingColor;
 @end
 @implementation XNSpaceVisuals
@@ -585,6 +586,10 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSUInteger _findTransition;
   PopupAnchor _permissionAnchor;
   XNPermissionScrimView* _permissionScrim;  // element-anchored prompts only
+  // Darken / lighten backdrops behind the popups.
+  XNPopupScrimView* _permissionBackdrop;
+  XNPopupScrimView* _pathfinderBackdrop;
+  XNPopupScrimView* _customizeBackdrop;
   XNLinkPeekView* _linkPeek;  // Peek card over the page (one at a time).
   PopupAnchor _pathfinderAnchor;
   XNTab* _pfTab;
@@ -1563,20 +1568,28 @@ static const CGFloat kXNLightBackgroundLuminance = 0.206;
   [_chromeRootView xn_setForegroundRoot:want];
 }
 
+// The value the chrome's text follows: the surface luminance (auto), or
+// the owner's choice as a luminance on its side of the threshold (dark text 1,
+// light text 0). -1: no background and no choice (the system's text).
+static CGFloat XNTextValue(NSArray<NSColor*>* points, CGFloat level, XNSpaceTextStyle style) {
+  if (style == XNSpaceTextStyleDark) return 1;
+  if (style == XNSpaceTextStyleLight) return 0;
+  return XNSurfaceLuminance(points, level, XNSystemIsDark());
+}
+
 - (void)updateChromeAppearance {
   XNSpace* space = _model.store.space;
   [self applyChromeAppearanceForLuminance:
       (space && !self.privateWindow)
-          ? XNSurfaceLuminance(space.backgroundPoints, space.glassLevel, XNSystemIsDark())
+          ? XNTextValue(space.backgroundPoints, space.glassLevel, space.textStyle)
           : -1];
 }
 
-// Appearance for a blend between two Spaces: the luminances mix while both
-// have a background, else the nearer Space decides.
+// Appearance for a blend between two Spaces: the values mix while both
+// have one, else the nearer Space decides.
 - (void)blendChromeAppearanceFrom:(XNSpaceVisuals*)a to:(XNSpaceVisuals*)b progress:(CGFloat)progress {
-  const BOOL dark = XNSystemIsDark();
-  const CGFloat la = XNSurfaceLuminance(a.points, a.level, dark);
-  const CGFloat lb = XNSurfaceLuminance(b.points, b.level, dark);
+  const CGFloat la = XNTextValue(a.points, a.level, a.textStyle);
+  const CGFloat lb = XNTextValue(b.points, b.level, b.textStyle);
   [self applyChromeAppearanceForLuminance:
       (la >= 0 && lb >= 0) ? la + (lb - la) * progress : (progress < 0.5 ? la : lb)];
 }
@@ -1654,6 +1667,7 @@ static const CGFloat kXNLightBackgroundLuminance = 0.206;
   v.seed = show ? space.backgroundSeed : 0;
   v.level = show ? space.glassLevel : 0.75;
   v.blur = show ? space.panelBlur : 0;
+  v.textStyle = show ? space.textStyle : XNSpaceTextStyleAuto;
   v.loadingColor = show ? XNCleanBackgroundPoints(space.backgroundPoints).firstObject : nil;
   return v;
 }
@@ -2662,6 +2676,16 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
                                    seed:seed
                                forSpace:space];
   };
+  panel.autoTextStyle = ^XNSpaceTextStyle(NSArray<NSColor*>* points, CGFloat glassLevel) {
+    const CGFloat lum = XNSurfaceLuminance(points, glassLevel, XNSystemIsDark());
+    if (lum < 0) {  // No colour: the system's text.
+      return XNSystemIsDark() ? XNSpaceTextStyleLight : XNSpaceTextStyleDark;
+    }
+    return lum <= kXNLightBackgroundLuminance ? XNSpaceTextStyleLight : XNSpaceTextStyleDark;
+  };
+  panel.onTextStyleChanged = ^(XNSpaceTextStyle style) {
+    [weakSelf.model setTextStyle:style forSpace:space];
+  };
   panel.onLookChanged = ^(CGFloat glassLevel, CGFloat panelBlur) {
     [weakSelf.model setGlassLevel:glassLevel
                         panelBlur:panelBlur
@@ -2680,6 +2704,7 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   _customizePopover = popover;
   _customizePanel = panel;
   _customizeSpace = space;
+  _customizeBackdrop = [XNPopupScrimView showInHost:_chromeRootView belowView:nil];
   NSView* anchor = _sidebar.customizeButton;
   [popover showRelativeToRect:anchor.bounds
                        ofView:anchor
@@ -2731,6 +2756,8 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
                      emoji:panel.resolvedEmoji];
   }
   [popover close];
+  [XNPopupScrimView hide:_customizeBackdrop];
+  _customizeBackdrop = nil;
   // The popover held a peek open; close it now if the pointer is outside.
   if (_shellState.peeking) {
     [self updatePeekFromPointer];
@@ -3664,6 +3691,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
       [[XNPermissionPromptView alloc] initWithPrompt:_permissionPrompt];
   NSView* root = _chromeRootView;
   _permissionAnchor.attach(_permissionPromptView, root, _sidebar);
+  _permissionBackdrop = [XNPopupScrimView showInHost:root belowView:_permissionPromptView];
   if (_permissionPrompt.elementAnchored && _webClip.superview) {
     // As Chromium's content scrim: the page is dimmed and takes no input
     // while the element's prompt is up; a click on it dismisses the prompt.
@@ -3698,6 +3726,8 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   _permissionPromptView = nil;
   [_permissionScrim removeFromSuperview];
   _permissionScrim = nil;
+  [XNPopupScrimView hide:_permissionBackdrop];
+  _permissionBackdrop = nil;
   _permissionAnchor = {};
 }
 
@@ -3773,6 +3803,7 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   _pfTabURL = _pfTab.url;
   NSView* root = _chromeRootView;
   _pathfinderAnchor.attach(popup, root, _sidebar);
+  _pathfinderBackdrop = [XNPopupScrimView showInHost:root belowView:popup];
   __weak XNBrowserWindowController* weakSelf = self;
   __weak XNPathfinderPopupView* weakPopup = popup;
   popup.onFinished = ^{
@@ -3799,6 +3830,8 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   _pathfinderAnchor = {};
   _pfTab = nil;
   _pfTabURL = nil;
+  [XNPopupScrimView hide:_pathfinderBackdrop];
+  _pathfinderBackdrop = nil;
   [popup removeFromSuperview];
   if (_shellState.chromeMode == XNChromeModeBrowserFullscreen) {
     [self updateToolbarRevealFromPointer];  // Conceals again unless the pointer is up there.

@@ -220,6 +220,7 @@ void NameProfile(const base::FilePath& path, NSString* name) {
   space.backgroundSeed = own.backgroundSeed;
   space.glassLevel = own.glassLevel;
   space.panelBlur = own.panelBlur;
+  space.textStyle = own.textStyle;
   space.pinnedCollapsed = own.pinnedCollapsed;
   space.provisional = NO;
 }
