@@ -80,7 +80,6 @@ NSString* SymbolFor(RequestType type) {
     case RequestType::kDiskQuota:
       return @"folder";
     case RequestType::kStorageAccess:
-    case RequestType::kTopLevelStorageAccess:
       return @"externaldrive";
     case RequestType::kRegisterProtocolHandler:
       return @"link";
@@ -665,9 +664,16 @@ std::unique_ptr<permissions::PermissionPrompt> MaybeCreatePermissionPrompt(
     return nullptr;
   }
   // Left to Chromium's own prompts (anchored at Xenon's lock): pointer /
-  // keyboard lock (exclusive access UI) and the geolocation accuracy chooser
-  // (also from a <geolocation> element: GEOLOCATION_WITH_OPTIONS).
+  // keyboard lock (exclusive access UI), the geolocation accuracy chooser
+  // (also from a <geolocation> element: GEOLOCATION_WITH_OPTIONS) and
+  // Helium's Widevine prompt (install progress, "block on other sites").
   const auto& requests = delegate->Requests();
+  if (std::ranges::any_of(requests, [](const auto& r) {
+        return r->request_type() == RequestType::kWidevineInstall ||
+               r->request_type() == RequestType::kWidevinePlayback;
+      })) {
+    return nullptr;
+  }
   const bool all_locks = std::ranges::all_of(requests, [](const auto& r) {
     return r->request_type() == RequestType::kPointerLock ||
            r->request_type() == RequestType::kKeyboardLock;

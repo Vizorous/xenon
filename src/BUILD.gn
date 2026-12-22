@@ -36,10 +36,24 @@ group("permission_hooks") {
   }
 }
 
+# Xenon builds with the warnings it was written against, not Chromium's own
+# code checks (-Werror, chrome plugins, unsafe buffers): Helium's GN flags no
+# longer switch those off for the whole tree. Targets use it as:
+#   configs -= xenon_remove_configs
+#   configs += xenon_add_configs
+config("warnings") {
+  cflags = [ "-Wno-error" ]
+  cflags_objc = [ "-Wno-nullability-completeness" ]
+  cflags_objcc = [ "-Wno-nullability-completeness" ]
+}
+
 if (is_mac) {
   # Native AppKit UI. No Chromium dependencies: the same sources build the
   # standalone app (standalone/build.sh). ARC is on by default for .mm files.
   source_set("xenon") {
+    configs -= xenon_remove_configs
+    configs += xenon_add_configs
+
     sources = [
       "xn_browser_model.h",
       "xn_browser_model.mm",

@@ -28,13 +28,13 @@
 +base::Lock& PairedDevicesLock() {
 +  static base::NoDestructor<base::Lock> lock;
 +  return *lock;
- }
- 
++}
++
 +NSArray* PairedDevices() {
 +  base::AutoLock auto_lock(PairedDevicesLock());
 +  return [IOBluetoothDevice pairedDevices];
-+}
-+
+ }
+ 
 +}  // namespace
 +}  // namespace device
 +
@@ -50,9 +50,9 @@
  }
  
  void BluetoothAdapterMac::LazyInitialize() {
-@@ -603,7 +624,7 @@
+@@ -613,7 +634,7 @@
+   }
  
- void BluetoothAdapterMac::AddPairedDevices() {
    uint32_t count = 0;
 -  for (IOBluetoothDevice* device in [IOBluetoothDevice pairedDevices]) {
 +  for (IOBluetoothDevice* device in PairedDevices()) {

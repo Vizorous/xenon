@@ -271,7 +271,8 @@ def process_grit_file(path, tree, dry_run):
         return {'arcname': arcname, 'changed': {}, 'unchanged': unchanged, 'kept': kept,
                 'notes': notes, 'original': None}
 
-    out = xml.tostring(root, encoding='unicode', xml_declaration=True)
+    out = xml.tostring(root, encoding='unicode',
+                       xml_declaration=original.startswith('<?xml'))
     out = out.replace('!!dollar-sign-literal!!', '&#36;')
     if not dry_run:
         path.write_text(out, encoding='utf-8')
@@ -365,7 +366,8 @@ def process_xtb_file(path, tree, dry_run):
     for translation in root.findall('.//translation'):
         util.dedup_translations_in_place(translation, seen)
 
-    out = xml.tostring(root, encoding='unicode', xml_declaration=True)
+    out = xml.tostring(root, encoding='unicode',
+                       xml_declaration=original.startswith('<?xml'))
     out = out.replace('!!dollar-sign-literal!!', '&#36;')
     if not dry_run and out != original:
         path.write_text(out, encoding='utf-8')

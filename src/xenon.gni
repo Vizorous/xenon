@@ -6,3 +6,14 @@ declare_args() {
   # browser window UI on macOS. The runtime switch is the "XenonUI" feature.
   enable_xenon_ui = is_mac
 }
+
+# See config("warnings") in BUILD.gn.
+xenon_remove_configs = [
+  "//build/config/compiler:chromium_code",
+  "//build/config/clang:find_bad_constructs",
+  "//build/config/clang:unsafe_buffers",
+]
+xenon_add_configs = [
+  "//build/config/compiler:no_chromium_code",
+  "//chrome/browser/ui/cocoa/xenon:warnings",
+]

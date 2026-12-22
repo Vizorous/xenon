@@ -25,11 +25,11 @@
 # Every Helium command (`he`) still works; the ones below are replaced or
 # added. Helium's own dev.sh is loaded first.
 
-if [ -n "${BASH_VERSION:-}" ]; then
-    _xenon_self="${BASH_SOURCE[0]}"
-else
-    _xenon_self="$0"   # zsh sets $0 to the sourced file
+if [ -z "${ZSH_VERSION:-}" ]; then   # Helium's dev.sh is zsh only
+    echo "dev.sh requires zsh; run 'source dev.sh' from zsh." >&2
+    return 1 2>/dev/null || exit 1
 fi
+_xenon_self="$0"   # zsh sets $0 to the sourced file
 _xenon_root="$(cd "$(dirname "$_xenon_self")" && pwd)"
 _xenon_helium="$_xenon_root/helium"
 
@@ -49,7 +49,7 @@ if [ ! -f "$_xenon_helium/dev.sh" ]; then
 fi
 
 # Helium's dev.sh finds its root from $0; load it from inside helium/ so the
-# root resolves there in both bash and zsh.
+# root resolves there.
 _xenon_pwd="$PWD"
 cd "$_xenon_helium" && source ./dev.sh
 cd "$_xenon_pwd"
@@ -164,9 +164,10 @@ ___helium_link_xenon() {
 }
 
 ___helium_setup() {
+    ___xenon_prepare || return   # first: presetup copies the icons into the tree
     ___helium_setup_presetup "$@" || return
-    ___xenon_prepare || return
-    "$_root_dir/devutils/update_patches.sh" merge
+    "$_root_dir/devutils/update_patches.sh" merge || return
+    ___helium_mount || return
     ___helium_link_xenon || return
     cd "$_src_dir"
     quilt push -a --refresh
@@ -189,7 +190,8 @@ ___helium_pull() {
     git -C "$_xenon_helium" submodule update --init --recursive || return
     rm -f "$_xenon_root/helium-chromium.rev"
     ___xenon_prepare || return
-    "$_root_dir/devutils/update_patches.sh" merge
+    "$_root_dir/devutils/update_patches.sh" merge || return
+    ___helium_mount || return
     ___helium_link_xenon || return
     cd "$_src_dir" && quilt push -a --refresh
     echo "xenon: Helium is now $(git -C "$_xenon_helium" describe --tags --always)."
@@ -283,6 +285,7 @@ ___xenon_release() {
     fi
     ___xenon_prepare || return
     prepare_sources true || return
+    ___helium_link_xenon || return
     configure_build "$arch" release || return
     helium_build chrome/installer/mac || return
     "$_root_dir/sign_and_package_app.sh"
@@ -316,7 +319,7 @@ he() {
         release) shift; (___xenon_release "$@") ;;
         pull|update-helium) shift; (___helium_pull "$@") ;;
         "")
-            (__helium_menu)
+            (___helium_menu)
             echo "\nxenon:" >&2
             echo "\tlink - links src/ into the Chromium tree" >&2
             echo "\tprepare - puts Xenon's patches and icons on helium/" >&2
@@ -324,6 +327,6 @@ he() {
             echo "\trelease [arm64|x86_64] - Helium's release build with Xenon's patches, icons and name pass" >&2
             echo "\tpull | update-helium [rev] - updates Helium (default origin/main) and re-applies Xenon" >&2
             ;;
-        *) (__helium_menu "$@") ;;
+        *) (___helium_menu "$@") ;;
     esac
 }

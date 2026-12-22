@@ -1724,7 +1724,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   const BOOL replace = previousItem && !previousItem.pinned &&
                        previousItem.owner == self && IsUntouchedNewTab(previous);
   NavigateParams params(_browser, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
-  params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
   _pendingItemID = item.identifier;
   _emptyState = NO;
   Navigate(&params);
@@ -1748,7 +1748,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 // Navigates |params| in a new foreground tab. Returns its row.
 - (XNTab*)openTab:(NavigateParams*)params {
-  params->disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
+  params->disposition = WindowOpenDisposition::kNewForegroundTab;
   _openingTab = YES;
   _emptyState = NO;
   Navigate(params);
@@ -1800,7 +1800,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     [self openTab:&params];
     return;
   }
-  params.disposition = WindowOpenDisposition::CURRENT_TAB;
+  params.disposition = WindowOpenDisposition::kCurrentTab;
   Navigate(&params);
 }
 
@@ -2766,7 +2766,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     return;
   }
   NavigateParams params(_browser, url, ui::PAGE_TRANSITION_TYPED);
-  params.disposition = WindowOpenDisposition::CURRENT_TAB;
+  params.disposition = WindowOpenDisposition::kCurrentTab;
   Navigate(&params);
 }
 

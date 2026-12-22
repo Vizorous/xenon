@@ -41,6 +41,9 @@ source_set("permission_hooks") {
 }
 
 source_set("chromium") {
+  configs -= xenon_remove_configs
+  configs += xenon_add_configs
+
   public = [ "xenon_hooks.h" ]
   sources = [
     "xn_browser_view_layout.h",
@@ -151,7 +154,10 @@ source_set("chromium") {
     "//extensions/common",
     "//ui/base",
     "//ui/base/metadata",
-    "//chrome/browser:browser_public_dependencies",
+    "//chrome/app:generated_resources",
+    "//chrome/browser:browser_features",
+    "//chrome/browser:shell_integration",
+    "//chrome/browser/ui:ui_features",
     "//chrome/browser/autocomplete",
     "//chrome/browser/ui:browser_commands",
     "//chrome/browser/ui:fullscreen_util_mac",

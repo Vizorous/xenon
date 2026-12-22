@@ -128,6 +128,14 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
   [self layoutButtons];
 }
 
+// The choices layer covers the whole page, Back (in the intro layer) included:
+// a click that lands on a bare layer goes on to Back.
+- (NSView*)hitTest:(NSPoint)point {
+  NSView* hit = [super hitTest:point];
+  if (hit != _choices && hit != _intro) return hit;
+  return [_back hitTest:[self convertPoint:point fromView:self.superview]] ?: hit;
+}
+
 - (BOOL)acceptsFirstResponder { return YES; }
 
 - (void)setPreselectedIndex:(NSInteger)index {

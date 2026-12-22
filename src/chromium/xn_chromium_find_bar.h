@@ -52,6 +52,8 @@ class XenonFindBar : public FindBar, public FindBarTesting {
   const FindBarTesting* GetFindBarTesting() const override;
   bool HasFocus() const override;
   void CloseOverlappingBubbles() override;
+  bool IsMatchCase() const override;
+  void SetMatchCase(bool match_case) override;
   views::Widget* GetHostWidget() override;
 
   // FindBarTesting:
@@ -81,6 +83,7 @@ class XenonFindBar : public FindBar, public FindBarTesting {
   mutable std::u16string selected_text_;
   mutable std::u16string match_count_text_;
   bool visible_ = false;
+  bool match_case_ = false;  // No control in Xenon's bar: stays false.
   size_t audible_alerts_ = 0;
   base::WeakPtrFactory<XenonFindBar> weak_factory_{this};
 };

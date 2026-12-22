@@ -136,6 +136,7 @@ class LinkPeek : public content::WebContentsDelegate,
                          bool* proceed_to_fire_unload) override;
 
   // content::WebContentsObserver:
+  using content::WebContentsObserver::BeforeUnloadFired;
   void TitleWasSet(content::NavigationEntry* entry) override;
   void DidFinishNavigation(content::NavigationHandle* handle) override;
   void DidFirstVisuallyNonEmptyPaint() override;

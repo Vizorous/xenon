@@ -248,6 +248,14 @@ bool XenonFindBar::HasFocus() const {
   return c && c.findBarView.fieldFocused;
 }
 
+bool XenonFindBar::IsMatchCase() const {
+  return match_case_;
+}
+
+void XenonFindBar::SetMatchCase(bool match_case) {
+  match_case_ = match_case;
+}
+
 void XenonFindBar::CloseOverlappingBubbles() {
   // Xenon's bubbles (permission, page info) do not overlap the page's top
   // right corner.

@@ -11,9 +11,10 @@
 
 #include <memory>
 
+#include "ui/base/window_open_disposition.h"
+
 class BrowserWindowInterface;
 class GURL;
-enum class WindowOpenDisposition;
 
 namespace content {
 class NavigationThrottleRegistry;

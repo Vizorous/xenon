@@ -276,7 +276,7 @@ void CloseTab(content::WebContents* contents) {
               return;
             }
             NavigateParams params(target, gurl, ui::PAGE_TRANSITION_LINK);
-            params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
+            params.disposition = WindowOpenDisposition::kNewForegroundTab;
             params.window_action = NavigateParams::WindowAction::kShowWindow;
             Navigate(&params);
             content::WebContents* opened = params.navigated_or_inserted_contents;

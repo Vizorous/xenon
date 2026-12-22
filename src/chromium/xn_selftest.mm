@@ -80,6 +80,7 @@
 #include "chrome/browser/permissions/system/platform_handle.h"
 #include "chrome/browser/permissions/system/system_permission_settings.h"
 #include "chrome/browser/ui/find_bar/find_bar.h"
+#include "chrome/browser/infobars/confirm_infobar_creation_allowlist.h"
 #include "chrome/browser/infobars/simple_alert_infobar_creator.h"
 #include "components/infobars/content/content_infobar_manager.h"
 #include "components/javascript_dialogs/tab_modal_dialog_manager.h"
@@ -1495,7 +1496,7 @@ void RunToolbarScenarios(XenonWindow* xw) {
     Check(PageInfoBubbleViewBase::IsShowing(contents),
           @"lock click opens Chromium's page info bubble");
     if (views::BubbleDialogDelegateView* bubble =
-            PageInfoBubbleViewBase::GetPageInfoBubbleForTesting()) {
+            PageInfoBubbleViewBase::GetPageInfoBubbleForTesting(contents)) {
       NSRect icon = [w convertRectToScreen:RectInWindow(c.toolbar.omnibox.securityButton)];
       gfx::Rect anchor = bubble->GetAnchorRect();
       gfx::Rect expected = gfx::ScreenRectFromNSRect(icon);
@@ -3847,7 +3848,9 @@ void RunBrowserImport() {
   }
   Check(explained, @"password manager page explains Helium's policy above the install status");
   Check(press(@"Skip for now") && atPage(6) &&
-            press(@"I'm juggling a few right now") && WaitFor(^{ return completed && !pane.visible; }, 4),
+            press(@"I'm juggling a few right now") && atPage(7) &&
+            press(@"Leave me alone, I know what I'm doing") &&
+            WaitFor(^{ return completed && !pane.visible; }, 4),
         @"remaining welcome pages complete without a second import prompt");
   Check([requested isEqual:uiPlan.extensions], @"one Web Store prompt requested per extension in order");
   xenon::SetWelcomeInstallHookForTesting(xenon::WelcomeInstallHook());
@@ -5501,9 +5504,9 @@ void RunShortcutScenarios() {
     OpenPage(e, @"PageInfoPage", @"azure");
     ShowPageInfoDialog(strip->GetActiveWebContents(), base::DoNothing(),
                        bubble_anchor_util::Anchor::kLocationBar);
-    WaitFor(^{ return PageInfoBubbleViewBase::GetPageInfoBubbleForTesting() != nullptr; }, 5);
+    WaitFor(^{ return PageInfoBubbleViewBase::GetPageInfoBubbleForTesting(strip->GetActiveWebContents()) != nullptr; }, 5);
     if (views::BubbleDialogDelegateView* bubbleView =
-            PageInfoBubbleViewBase::GetPageInfoBubbleForTesting()) {
+            PageInfoBubbleViewBase::GetPageInfoBubbleForTesting(strip->GetActiveWebContents())) {
       gfx::Rect anchor = bubbleView->GetAnchorRect();
       lock = ScreenRectOfNSView(c.toolbar.omnibox.securityButton);  // Layout moved.
       Check(anchor == lock && toolbar.Contains(anchor),
@@ -6160,7 +6163,8 @@ void RunPromptsScenarios() {
   {
     infobars::ContentInfoBarManager* manager =
         infobars::ContentInfoBarManager::FromWebContents(page);
-    CreateSimpleAlertInfoBar(manager, infobars::InfoBarDelegate::BAD_FLAGS_INFOBAR_DELEGATE,
+    CreateSimpleAlertInfoBar(
+        ConfirmInfoBarCreationAllowlist::GetPassKeyForTesting(), manager, infobars::InfoBarDelegate::BAD_FLAGS_INFOBAR_DELEGATE,
                              nullptr, u"Xenon test infobar", false, false);
     Spin(0.8);
     BrowserView* bv = BrowserView::GetBrowserViewForBrowser(b);
@@ -6575,10 +6579,10 @@ void RunDevToolsAndPipScenario(Env& e) {
         @"innerHTML='<h1>pip</h1>'})",
         true);
   WaitFor(^{
-    return BrowserOfType(BrowserWindowInterface::TYPE_PICTURE_IN_PICTURE) != nullptr;
+    return BrowserOfType(BrowserWindowInterface::TYPE_FLOATING) != nullptr;
   }, 6);
   BrowserWindowInterface* pip =
-      BrowserOfType(BrowserWindowInterface::TYPE_PICTURE_IN_PICTURE);
+      BrowserOfType(BrowserWindowInterface::TYPE_FLOATING);
   if (!pip) {
     Note(@"document picture-in-picture unavailable here; PiP check skipped");
   } else {
@@ -6590,7 +6594,7 @@ void RunDevToolsAndPipScenario(Env& e) {
     Snapshot(WindowOf(pip), @"win-04-pip");
     pip->GetWindow()->Close();
     WaitFor(^{
-      return BrowserOfType(BrowserWindowInterface::TYPE_PICTURE_IN_PICTURE) ==
+      return BrowserOfType(BrowserWindowInterface::TYPE_FLOATING) ==
              nullptr;
     }, 10);
   }
@@ -9980,6 +9984,9 @@ class FakeSystemPermissions : public system_permission_settings::PlatformHandle 
   bool CanPrompt(ContentSettingsType) override { return can_prompt; }
   bool IsDenied(ContentSettingsType) override { return denied; }
   bool IsAllowed(ContentSettingsType) override { return !denied && !can_prompt; }
+  bool HasInitializedPermissionState(ContentSettingsType) const override {
+    return true;
+  }
   void IsDeniedFresh(
       ContentSettingsType,
       system_permission_settings::SystemPermissionDeniedCallback callback) override {
@@ -10475,6 +10482,13 @@ bool HeliumAllowed(NSString* line) {
 // the service endpoint) or a flag / setting identifier (#helium-update-channel),
 // which are technical names, not product text.
 bool HeliumInVisibleWords(NSString* line) {
+  // The services, servers and project stay Helium by design (the Xenon name
+  // pass, devutils/xenon_names.py, KEEP_AFTER): only the browser is renamed.
+  line = [line stringByReplacingOccurrencesOfString:
+                   @"Helium(['\u2019]s)?( (services?|servers?|partners?|projects?|authors?)\\b|-based)"
+                                        withString:@""
+                                           options:NSRegularExpressionSearch | NSCaseInsensitiveSearch
+                                             range:NSMakeRange(0, line.length)];
   for (NSString* token in [line componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
     if ([token rangeOfString:@"helium" options:NSCaseInsensitiveSearch].location == NSNotFound) {
       continue;
@@ -10623,7 +10637,7 @@ void RunPathfinder() {
 
   // Profile 2 signs in (its own cookie jar) by visiting the login page.
   NavigateParams login(p2, GURL(base + "pf/login"), ui::PAGE_TRANSITION_LINK);
-  login.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
+  login.disposition = WindowOpenDisposition::kNewForegroundTab;
   login.window_action = NavigateParams::WindowAction::kShowWindowInactive;
   Navigate(&login);
   WaitFor(^{ return BrowserOfProfile(p2) != nullptr && ActiveURLOf(BrowserOfProfile(p2)).find("pf/login") != std::string::npos; }, 10);
@@ -11613,9 +11627,12 @@ BrowserWindowInterface* AddSharedSpace(Env& e, XNWindowHost* host, NSString* nam
   XNStoredSpace* space = RegisteredSpaceNamed(name);
   Spin(0.05);
   // While its Browser is made, the shell stays on the previous Space's own
-  // engine: nothing stands in for the new one.
+  // engine: nothing stands in for the new one. Once that engine is ready the
+  // shell binds to it, ahead of the page (shownSpaceID waits for its frame).
   Check(host.shownSpaceID == space.identifier ||
-            (host.shell.model == before && before.store.space.identifier == before.spaceID),
+            (host.shell.model == before && before.store.space.identifier == before.spaceID) ||
+            ([host isSpaceReady:space.identifier] &&
+             host.shell.model == [host modelForSpace:space.identifier]),
         [NSString stringWithFormat:@"shared: New Space %@: the shell waits on its own engine "
                                    @"(shown %ld, new %ld, shell on previous model %d, previous "
                                    @"store space %ld / spaceID %ld)",

@@ -1,17 +1,6 @@
---- a/chrome/app/chrome_crash_reporter_client.cc
-+++ b/chrome/app/chrome_crash_reporter_client.cc
-@@ -137,7 +137,7 @@
- void ChromeCrashReporterClient::GetProductInfo(ProductInfo* product_info) {
-   CHECK(product_info);
- 
--  const char* product_name = "Helium";
-+  const char* product_name = "Xenon";
- 
- #if BUILDFLAG(IS_ANDROID)
-   std::string_view version = version_info::GetVersionNumber();
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
-@@ -12063,7 +12063,7 @@
+@@ -11393,7 +11393,7 @@ Check your passwords anytime in <ph name
              Full Disk Access required
            </message>
            <message name="IDS_IMPORT_FULL_DISK_ACCESS_DIALOG_MESSAGE" desc="Message for the dialog shown when Full Disk Access is needed to import bookmarks from Safari.">
@@ -20,7 +9,7 @@
            </message>
            <message name="IDS_IMPORT_FULL_DISK_ACCESS_DIALOG_LINK" desc="Help link text in the dialog shown when Full Disk Access is needed to import from Safari.">
              Learn how to grant Full Disk Access from your System Preferences.
-@@ -14277,7 +14277,7 @@
+@@ -13442,7 +13442,7 @@ Check your passwords anytime in <ph name
            Installed because of dependent extension(s).
          </message>
          <message name="IDS_EXTENSIONS_INSTALL_LOCATION_HELIUM" desc="The text explaining the the installation location is a Helium component.">
@@ -31,7 +20,7 @@
          <!-- Extension blocklist state -->
 --- a/chrome/app/settings_chromium_strings.grdp
 +++ b/chrome/app/settings_chromium_strings.grdp
-@@ -262,7 +262,7 @@
+@@ -271,7 +271,7 @@
      When you type in the address bar or search box, Chromium sends what you type to your default search engine to get better suggestions. This is off in Incognito.
    </message>
    <message name="IDS_SETTINGS_SUGGEST_PREF_DESC_HELIUM" desc="The description of the checkbox to enable/disable sending omnibox input to the user's default search engine to get additional suggestions.">
@@ -42,7 +31,7 @@
      When you type in the address bar or search box, Chromium sends what you type to your organization's search, AI, and agent tools to get suggestions.
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -1712,7 +1712,7 @@
+@@ -1785,7 +1785,7 @@
        Crash reporting
      </message>
      <message name="IDS_SETTINGS_HELIUM_CRASH_REPORTING_DESCRIPTION" desc="Description of the setting that controls crash reporting">
@@ -51,7 +40,7 @@
      </message>
      <message name="IDS_SETTINGS_HELIUM_CRASH_REPORTING_DISABLED" desc="Crash reporting option that disables prompts and submissions">
        Disabled
-@@ -1742,32 +1742,32 @@
+@@ -1815,32 +1815,32 @@
        Allow connecting to Helium services
      </message>
      <message name="IDS_SETTINGS_HELIUM_SERVICES_TOGGLE_DESCRIPTION" desc="Description of the toggle for enabling/disabling of all Helium services">
@@ -89,7 +78,7 @@
        </message>
      </if>
      <if expr="is_linux">
-@@ -1775,14 +1775,14 @@
+@@ -1848,14 +1848,14 @@
          Allow automatic component updates
        </message>
        <message name="IDS_SETTINGS_HELIUM_SERVICES_UPDATE_DESCRIPTION" desc="Description of the toggle for automatic update downloads">
@@ -104,9 +93,9 @@
 -      Helium will fetch fresh filter lists for uBlock Origin. All requests to lists are proxied to protect your privacy. When disabled, default filter lists will be loaded from local storage, which are only updated along with Helium. Optional filter lists will be requested without proxying.
 +      Xenon will fetch fresh filter lists for uBlock Origin. All requests to lists are proxied to protect your privacy. When disabled, default filter lists will be loaded from local storage, which are only updated along with Xenon. Optional filter lists will be requested without proxying.
      </message>
-     <message name="IDS_SETTINGS_HELIUM_SERVICES_OVERRIDE" desc="Text input for overriding the Helium services server">
-       Use your own instance of Helium services
-@@ -2016,7 +2016,7 @@
+     <message name="IDS_SETTINGS_HELIUM_SERVICES_WEB_PUSH" desc="Toggle for receiving web push notifications">
+       Allow receiving push notifications
+@@ -2065,7 +2065,7 @@
        Network and security
      </message>
      <message name="IDS_SETTINGS_NETWORK_AND_SECURITY_DESCRIPTION" desc="Description of the settings row that opens the security settings page">
@@ -115,7 +104,7 @@
      </message>
      <message name="IDS_SETTINGS_NETWORK_SECTION_TITLE" desc="Title of the network section on the network and security settings page">
        Network
-@@ -2321,16 +2321,16 @@
+@@ -2331,16 +2331,16 @@
        Fingerprinting protection
      </message>
      <message name="IDS_SETTINGS_NOISE_LINK_DESCRIPTION" desc="Description of the fingerprinting protection link on the Privacy and security settings page.">
@@ -135,30 +124,9 @@
      </message>
      <message name="IDS_SETTINGS_NOISE_CUSTOM_DESCRIPTION" desc="General explanation of fingerprinting protection site rules and wildcard behavior.">
        When the general fingerprinting protection feature is enabled, sites listed below follow a custom setting. Inserting "[*.]" before a domain name applies it to the entire domain.
---- a/chrome/app/theme/chromium/BRANDING
-+++ b/chrome/app/theme/chromium/BRANDING
-@@ -1,10 +1,10 @@
--COMPANY_FULLNAME=The Helium Authors
--COMPANY_SHORTNAME=The Helium Authors
--PRODUCT_FULLNAME=Helium
--PRODUCT_SHORTNAME=Helium
--PRODUCT_INSTALLER_FULLNAME=Helium Installer
--PRODUCT_INSTALLER_SHORTNAME=Helium Installer
--COPYRIGHT=Copyright @LASTCHANGE_YEAR@ The Helium Authors. All rights reserved.
--MAC_BUNDLE_ID=net.imput.helium
-+COMPANY_FULLNAME=Xenon Browser
-+COMPANY_SHORTNAME=Xenon Browser
-+PRODUCT_FULLNAME=Xenon
-+PRODUCT_SHORTNAME=Xenon
-+PRODUCT_INSTALLER_FULLNAME=Xenon Installer
-+PRODUCT_INSTALLER_SHORTNAME=Xenon Installer
-+COPYRIGHT=Copyright @LASTCHANGE_YEAR@ Xenon Browser. All rights reserved.
-+MAC_BUNDLE_ID=com.vizorous.xenon
- MAC_CREATOR_CODE=Cr24
- MAC_TEAM_ID=S4Q33XPHB4
 --- a/chrome/browser/helium_flag_entries.h
 +++ b/chrome/browser/helium_flag_entries.h
-@@ -10,55 +10,55 @@
+@@ -10,25 +10,25 @@
      {helium::kEnergySaverFrameRateCommandLine,
       "Maximum frame rate for Energy Saver",
       "Configures the frame rate the browser is throttled to when Energy Saver "
@@ -180,11 +148,26 @@
 -     "testing. Helium flag.",
 +     "testing. Xenon flag.",
       kOsDesktop, STRING_VALUE_TYPE(helium::kUpdateServerUrlCommandLine, "")},
+     {helium::kComponentServerUrlCommandLine, "Component update server URL",
+      "Overrides the default URL for fetching component updates, such as "
+-     "opencrlset. Should be used only for testing. Helium flag.",
++     "opencrlset. Should be used only for testing. Xenon flag.",
+      kOsDesktop, STRING_VALUE_TYPE(helium::kComponentServerUrlCommandLine, "")},
      {helium::kMiddleClickAutoscrollCommandLine, "Middle Click Autoscroll",
 -     "Enables autoscroll on middle click. Helium flag, Chromium feature.",
 +     "Enables autoscroll on middle click. Xenon flag, Chromium feature.",
       kOsDesktop,
       FEATURE_VALUE_TYPE(blink::features::kHeliumMiddleClickAutoscroll)},
+ #if BUILDFLAG(ENTERPRISE_CACHE_ENCRYPTION)
+@@ -37,46 +37,46 @@
+      "Encrypts the HTTP cache on disk via a key stored by the operating "
+      "system. On Linux, falls back to a plain key if no secure keystore is "
+      "available. Beware, toggling this feature will clear the cache. "
+-     "Helium flag, Chromium feature.",
++     "Xenon flag, Chromium feature.",
+      kOsAll,
+      SINGLE_VALUE_TYPE(helium::kEnableCacheEncryptionCommandLine)},
+ #endif
 -    {helium::kHeliumNoiseCommandLine, "Helium Noise",
 -     "Helium's anti-fingerprinting functionality. Adds insignificant noise to "
 +    {helium::kHeliumNoiseCommandLine, "Xenon Noise",
@@ -215,6 +198,11 @@
 -     "`navigator.hardwareConcurrency` in a reasonable range. Helium flag.",
 +     "`navigator.hardwareConcurrency` in a reasonable range. Xenon flag.",
       kOsAll, FEATURE_VALUE_TYPE(blink::features::kHeliumNoiseCpuCores)},
+     {"helium-containers", "Container tabs",
+      "Lets tabs be opened in containers, which keep cookies and other site "
+-     "data separate from each other and from regular tabs. Helium flag.",
++     "data separate from each other and from regular tabs. Xenon flag.",
+      kOsDesktop, FEATURE_VALUE_TYPE(containers::features::kContainers)},
      // core/network
      {helium::kDisableEchCommandLine, "Disable Encrypted Client Hello (ECH)",
       "Disables TLS Encrypted Client Hello, reducing traffic privacy when "
@@ -231,7 +219,7 @@
       kOsAll, SINGLE_VALUE_TYPE_AND_VALUE(switches::kQuicVersion, "RFCv2")},
      {helium::kHeliumSplitClientHelloCommandLine,
       "Random TLS ClientHello splitting",
-@@ -68,21 +68,21 @@
+@@ -86,32 +86,32 @@
       "filtering, but it does not hide DNS queries or destination IP addresses "
       "and makes TLS traffic unusual and potentially recognizable. Some "
       "middleboxes and TLS endpoints mishandle this behavior and may become "
@@ -255,7 +243,20 @@
 -     "Important actions and indicators will be missing. Helium flag.",
 +     "Important actions and indicators will be missing. Xenon flag.",
       kOsDesktop, FEATURE_VALUE_TYPE(features::kHeliumHidePageActions)},
+     {helium::kHeliumUnifiedTabStripCommandLine,
+      "Scrollable horizontal tab strip",
+      "Enables the unified tab strip, which scrolls horizontal tabs when they "
+      "overflow instead of shrinking them further. Also lets you pin and unpin "
+-     "tabs by dragging them. Helium flag.",
++     "tabs by dragging them. Xenon flag.",
+      kOsDesktop, FEATURE_VALUE_TYPE(tabs::kTabStripUnification)},
      // platform
+ #if BUILDFLAG(IS_LINUX)
+     {helium::kMiddleClickPasteEnabledCommandLine, "Middle Click Paste",
+-     "Controls middle click paste functionality. Helium flag.", kOsLinux,
++     "Controls middle click paste functionality. Xenon flag.", kOsLinux,
+      FEATURE_VALUE_TYPE(features::kMiddleClickPasteEnabled)},
+ #endif
  #endif  // CHROME_BROWSER_HELIUM_FLAG_ENTRIES_H_
 --- a/components/components_chromium_strings.grd
 +++ b/components/components_chromium_strings.grd
@@ -315,7 +316,7 @@
  </message>
  <message name="IDS_HELIUM_ONBOARDING_SERVICES_SUBTITLE" desc="Subtitle explaining when Helium services consent choices take effect.">
    Services are not active until you consent to using them. Changes will be applied after you go to the next page.
-@@ -57,49 +57,49 @@
+@@ -57,7 +57,7 @@
    Allow connecting to Helium services
  </message>
  <message name="IDS_HELIUM_ONBOARDING_SERVICES_CONNECTION_DESC" desc="Description of the global Helium services toggle.">
@@ -324,56 +325,7 @@
  </message>
  <message name="IDS_HELIUM_ONBOARDING_SERVICES_BANGS_TITLE" desc="Title of the toggle for downloading the Helium bangs list.">
    Allow downloading the !bangs list
- </message>
- <message name="IDS_HELIUM_ONBOARDING_SERVICES_BANGS_DESC" desc="Description of the toggle for downloading the Helium bangs list.">
--  Helium will fetch a list of bangs that help you browse the Internet faster, such as !w or !gh. When disabled, bangs will not work.
-+  Xenon will fetch a list of bangs that help you browse the Internet faster, such as !w or !gh. When disabled, bangs will not work.
- </message>
- <message name="IDS_HELIUM_ONBOARDING_SERVICES_EXTENSIONS_TITLE" desc="Title of the toggle for proxying extension downloads and updates.">
-   Proxy extension downloads and updates
- </message>
- <message name="IDS_HELIUM_ONBOARDING_SERVICES_EXTENSIONS_DESC" desc="Description of the toggle for proxying extension downloads and updates.">
--  When enabled, Helium will proxy extension downloads and updates to protect your privacy. When disabled, downloading and updating extensions will not work.
-+  When enabled, Xenon will proxy extension downloads and updates to protect your privacy. When disabled, downloading and updating extensions will not work.
- </message>
- <message name="IDS_HELIUM_ONBOARDING_SERVICES_UBLOCK_TITLE" desc="Title of the toggle for downloading uBlock Origin filter lists.">
-   Allow downloading filter lists for uBlock Origin
- </message>
- <message name="IDS_HELIUM_ONBOARDING_SERVICES_UBLOCK_DESC" desc="Description of the toggle for downloading uBlock Origin filter lists.">
--  Helium will fetch fresh filter lists for uBlock Origin. All requests to lists are proxied to protect your privacy. When disabled, default filter lists will be loaded from local storage, which are only updated along with Helium. Optional filter lists will be requested without proxying.
-+  Xenon will fetch fresh filter lists for uBlock Origin. All requests to lists are proxied to protect your privacy. When disabled, default filter lists will be loaded from local storage, which are only updated along with Xenon. Optional filter lists will be requested without proxying.
- </message>
- <message name="IDS_HELIUM_ONBOARDING_SERVICES_AUTOUPDATES_TITLE" desc="Title of the toggle for automatic browser updates on platforms where Helium updates the browser.">
-   Allow automatic browser updates
- </message>
- <message name="IDS_HELIUM_ONBOARDING_SERVICES_AUTOUPDATES_DESC" desc="Description of the toggle for automatic browser updates on platforms where Helium updates the browser.">
--  Helium will automatically check for updates and install them. This includes browser and component updates. We recommend keeping this setting enabled to ensure you get the latest features and security updates.
-+  Xenon will automatically check for updates and install them. This includes browser and component updates. We recommend keeping this setting enabled to ensure you get the latest features and security updates.
- </message>
- <message name="IDS_HELIUM_ONBOARDING_SERVICES_AUTOUPDATES_TITLE_LINUX" desc="Title of the toggle for automatic component updates on Linux.">
-   Allow automatic component updates
- </message>
- <message name="IDS_HELIUM_ONBOARDING_SERVICES_AUTOUPDATES_DESC_LINUX" desc="Description of the toggle for automatic component updates on Linux.">
--  Helium will automatically check for component updates and install them. We recommend keeping this setting enabled. On Linux, browser updates are handled by your distro's package manager. Please check for Helium package updates at least every week.
-+  Xenon will automatically check for component updates and install them. We recommend keeping this setting enabled. On Linux, browser updates are handled by your distro's package manager. Please check for Xenon package updates at least every week.
- </message>
- <message name="IDS_HELIUM_ONBOARDING_SERVICES_SPELLCHECK_TITLE" desc="Title of the toggle for downloading spell check dictionary files.">
-   Allow downloading dictionary files for spell checking
- </message>
- <message name="IDS_HELIUM_ONBOARDING_SERVICES_SPELLCHECK_DESC" desc="Description of the toggle for downloading spell check dictionary files.">
--  Helium will fetch dictionary files used for spell checking when requested. When disabled, spell checking will not work.
-+  Xenon will fetch dictionary files used for spell checking when requested. When disabled, spell checking will not work.
- </message>
- <message name="IDS_HELIUM_ONBOARDING_SERVICES_INSTANCE_TITLE" desc="Title of the option describing custom Helium services instances.">
-   Use your own instance of Helium services
- </message>
- <message name="IDS_HELIUM_ONBOARDING_SERVICES_INSTANCE_DESC" desc="Description of the option describing custom Helium services instances.">
--  You can host your own instance of Helium services and use it in your browser instead of the pre-hosted server. If you have one, you can set it in Helium settings.
-+  You can host your own instance of Helium services and use it in Xenon instead of the pre-hosted server. If you have one, you can set it in Xenon settings.
- </message>
- 
- <message name="IDS_HELIUM_ONBOARDING_SEARCH_TITLE" desc="Title of the onboarding screen for selecting a default search engine.">
-@@ -118,7 +118,7 @@
+@@ -130,7 +130,7 @@
    A mainstream search engine which collects extensive personal data.
  </message>
  <message name="IDS_HELIUM_ONBOARDING_SEARCH_CATEGORIES_CUSTOM" desc="Description for a custom search engine in onboarding.">
@@ -382,7 +334,7 @@
  </message>
  <message name="IDS_HELIUM_ONBOARDING_SEARCH_ENGINES_DUCKDUCKGO" desc="Onboarding description of DuckDuckGo as a search engine option.">
    Privacy-focused. Relies on Bing for results. Promises not to track or profile you.
-@@ -146,10 +146,10 @@
+@@ -158,10 +158,10 @@
  </message>
  
  <message name="IDS_HELIUM_ONBOARDING_DEFAULT_BROWSER_TITLE" desc="Title of the onboarding screen asking whether Helium should be the default browser.">
@@ -395,7 +347,7 @@
  </message>
  <message name="IDS_HELIUM_ONBOARDING_DEFAULT_BROWSER_YES" desc="Label for the option to make Helium the default browser.">
    Yes
-@@ -158,10 +158,10 @@
+@@ -170,10 +170,10 @@
    No
  </message>
  <message name="IDS_HELIUM_ONBOARDING_DEFAULT_BROWSER_YES_DESC" desc="Description for the option to make Helium the default browser.">
@@ -408,7 +360,7 @@
  </message>
  
  <message name="IDS_HELIUM_ONBOARDING_DATA_IMPORT_TITLE" desc="Title of the onboarding screen for importing browser data.">
-@@ -174,7 +174,7 @@
+@@ -186,7 +186,7 @@
    Find browsers to import from
  </message>
  <message name="IDS_HELIUM_ONBOARDING_DATA_IMPORT_PROMPT_PERMISSION" desc="Explanation asking for permission to look for other browsers before choosing data to import.">
@@ -417,7 +369,7 @@
  </message>
  <message name="IDS_HELIUM_ONBOARDING_DATA_IMPORT_ALLOW" desc="Button that allows Helium to look for browsers to import data from.">
    Allow
-@@ -192,7 +192,7 @@
+@@ -204,7 +204,7 @@
    Don't see your previous browser?
  </message>
  <message name="IDS_HELIUM_ONBOARDING_DATA_IMPORT_MAC_NOTICE_BODY" desc="Explanation of macOS browser detection permissions. Keep the BEGIN/END placeholder pair around the System Settings link, but move it as needed for a natural translation.">
@@ -426,7 +378,7 @@
  </message>
  <message name="IDS_HELIUM_ONBOARDING_DATA_IMPORT_BOOKMARKS" desc="Label for bookmarks as an importable data type.">
    Bookmarks
-@@ -208,7 +208,7 @@
+@@ -220,7 +220,7 @@
    Password manager
  </message>
  <message name="IDS_HELIUM_ONBOARDING_PASSWORD_SUBTITLE" desc="Subtitle of the onboarding screen for choosing a password manager.">
@@ -435,7 +387,7 @@
  </message>
  <message name="IDS_HELIUM_ONBOARDING_PASSWORD_IMPORT_GUIDE" desc="Link label linking to a password manager import guide. Short title for a guide.">
    Import
-@@ -236,7 +236,7 @@
+@@ -248,7 +248,7 @@
    Secure and the most popular open-source password manager. Offers data storage in Europe or US. Free with an optional paid plan. Can be self-hosted.
  </message>
  <message name="IDS_HELIUM_ONBOARDING_PASSWORD_MANAGERS_ONE_PASSWORD" desc="Onboarding description of 1Password as a password manager option.">
@@ -470,7 +422,7 @@
          Others who use this device won’t see your activity, so you can browse more privately. This won't change how data is collected by websites you visit and the services they use, including Google. Downloads, bookmarks and reading list items will be saved.
 --- a/components/page_info_strings.grdp
 +++ b/components/page_info_strings.grdp
-@@ -1071,13 +1071,13 @@
+@@ -1076,13 +1076,13 @@
      Manage fingerprinting protection for this site
    </message>
    <message name="IDS_PAGE_INFO_HELIUM_NOISE_DESCRIPTION" desc="Explanation of how Helium fingerprinting protection works.">

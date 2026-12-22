@@ -122,7 +122,7 @@ class PeekNavigationThrottle : public content::NavigationThrottle {
     content::OpenURLParams params(handle->GetURL(),
                                   content::Referrer(handle->GetReferrer().url,
                                                     handle->GetReferrer().policy),
-                                  WindowOpenDisposition::CURRENT_TAB,
+                                  WindowOpenDisposition::kCurrentTab,
                                   ui::PAGE_TRANSITION_LINK,
                                   /*is_renderer_initiated=*/false);
     params.initiator_origin = handle->GetInitiatorOrigin();
@@ -662,8 +662,8 @@ content::WebContents* LinkPeek::OpenURLFromTab(
     return nullptr;
   }
   // In-page navigation, and a shift+click in the peek, stay in the peek.
-  if (params.disposition == WindowOpenDisposition::CURRENT_TAB ||
-      (params.disposition == WindowOpenDisposition::NEW_WINDOW &&
+  if (params.disposition == WindowOpenDisposition::kCurrentTab ||
+      (params.disposition == WindowOpenDisposition::kNewWindow &&
        params.is_renderer_initiated)) {
     content::NavigationController::LoadURLParams load(params);
     base::WeakPtr<content::NavigationHandle> handle =
@@ -839,9 +839,9 @@ content::WebContents* MaybeOpenURLInPeek(BrowserWindowInterface* browser,
   }
   // Shift+click on a link (the page asks for a new window), or a pinned /
   // favorite page opening a new foreground tab (target=_blank).
-  const bool shift_click = params.disposition == WindowOpenDisposition::NEW_WINDOW;
+  const bool shift_click = params.disposition == WindowOpenDisposition::kNewWindow;
   const bool pinned_new_tab =
-      params.disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB &&
+      params.disposition == WindowOpenDisposition::kNewForegroundTab &&
       LinkPeek::IsPinnedOrFavorite(source);
   if (!shift_click && !pinned_new_tab) {
     return nullptr;
@@ -861,9 +861,9 @@ bool MaybeAddContentsToPeek(BrowserWindowInterface* browser,
     return false;
   }
   // window.open() with features (a popup: sign-in flows) stays a popup.
-  const bool shift_click = disposition == WindowOpenDisposition::NEW_WINDOW;
+  const bool shift_click = disposition == WindowOpenDisposition::kNewWindow;
   const bool pinned_new_tab =
-      disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB &&
+      disposition == WindowOpenDisposition::kNewForegroundTab &&
       LinkPeek::IsPinnedOrFavorite(source);
   if (!shift_click && !pinned_new_tab) {
     return false;
