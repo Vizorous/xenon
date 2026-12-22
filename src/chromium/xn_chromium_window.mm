@@ -414,6 +414,13 @@ void InstallMainMenuItems() {
     [view.submenu insertItem:XNCreateToggleSidebarMenuItem() atIndex:0];
     [view.submenu insertItem:NSMenuItem.separatorItem atIndex:1];
   }
+  if (NSMenuItem* help = TopLevelItemWithTag(bar, IDC_HELP_MENU)) {
+    // Help > Take the Tour, What's Different from Arc (nil-targeted takeTour:).
+    [help.submenu addItem:NSMenuItem.separatorItem];
+    for (NSMenuItem* item in XNCreateTourMenuItems()) {
+      [help.submenu addItem:item];
+    }
+  }
   if (NSMenuItem* history = TopLevelItemWithTag(bar, IDC_HISTORY_MENU)) {
     NSMenu* menu = history.submenu;
     // Right after Forward, before Chromium's Recently Closed section (which

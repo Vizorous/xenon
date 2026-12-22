@@ -16,6 +16,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_space_icon.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_tour.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 const CGFloat kXNSidebarWidth = 248;
@@ -3283,6 +3284,7 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   XNTab* _dragTab;
   // |_dragTab|'s Space: an edge switch rebinds |_model| to the destination.
   __weak id<XNBrowserModelProtocol> _dragModel;
+  NSInteger _dragStartSpaceIndex;  // The tour notices a drop in another Space.
   XNSidebarTabRow* _dragGhost;
   XNSidebarTabRow* _landRow;
   XNDragOverlayView* _dragOverlay;
@@ -4807,6 +4809,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
     _dragGhost.ghost = YES;
   }
   _dragModel = _model;
+  _dragStartSpaceIndex = _model.spaceList.currentSpaceIndex;
   _dragRowFrame = [_dragOverlay convertRect:row.bounds fromView:row];
   NSPoint s = [_dragOverlay convertPoint:start fromView:nil];
   _dragGrab = NSMakePoint(s.x - NSMinX(_dragRowFrame), s.y - NSMinY(_dragRowFrame));
@@ -5561,6 +5564,9 @@ struct XNDropGap {
                     toSpace:_model.spaceList.currentSpaceIndex
                       index:index
                      pinned:_dropPinned];
+      }
+      if (_dragModel != _model || _dragStartSpaceIndex != _model.spaceList.currentSpaceIndex) {
+        XNTourNoteAction(self.window, XNTourActionTabMovedToSpace);
       }
     }
     [self xn_flushModelChanges];

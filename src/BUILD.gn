@@ -45,6 +45,7 @@ if (is_mac) {
       "xn_browser_model.mm",
       "xn_browser_window_controller.h",
       "xn_browser_window_controller.mm",
+      "xn_browser_window_controller_tour.mm",
       "xn_command_bar.h",
       "xn_command_bar.mm",
       "xn_commands.h",
@@ -98,6 +99,8 @@ if (is_mac) {
       "xn_theme.mm",
       "xn_toolbar_bubble_view.h",
       "xn_toolbar_bubble_view.mm",
+      "xn_tour.h",
+      "xn_tour.mm",
       "xn_views.h",
       "xn_views.mm",
       "xn_welcome.h",
@@ -124,6 +127,7 @@ if (is_mac) {
     ]
     frameworks = [
       "AVFAudio.framework",
+      "AVFoundation.framework",
       "AppKit.framework",
       "Carbon.framework",
       "CoreText.framework",
@@ -145,11 +149,17 @@ if (is_mac) {
         ":welcome_password_icons",
         ":welcome_search_icons",
         ":welcome_sound",
+        ":welcome_tour",
       ]
     }
   }
 
   if (enable_xenon_ui) {
+    # The tour's page (and its clips once recorded: add them to |sources|).
+    bundle_data("welcome_tour") {
+      sources = [ "resources/tour/you-need-access.html" ]
+      outputs = [ "{{bundle_resources_dir}}/Welcome/Tour/{{source_file_part}}" ]
+    }
     bundle_data("welcome_sound") {
       sources = [ "resources/welcome/WaterDrop.wav" ]
       outputs = [ "{{bundle_resources_dir}}/Welcome/{{source_file_part}}" ]

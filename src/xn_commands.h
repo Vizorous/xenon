@@ -78,6 +78,8 @@ typedef NS_ENUM(NSInteger, XNAppearanceChoice) {
 - (void)showSettings:(nullable id)sender;        // ⌘,
 - (void)showProfilesSettings:(nullable id)sender;  // Settings > Profiles
 - (void)showLinksSettings:(nullable id)sender;     // Settings > Links
+// Help > Take the Tour (tag: an XNTourTrack; 0 = the track picked in the welcome).
+- (void)takeTour:(nullable id)sender;
 // Pathfinder's suggestion popup: Switch / Not now (no-op when none is up).
 - (void)pathfinderSwitchProfile:(nullable id)sender;
 - (void)pathfinderDismissSuggestion:(nullable id)sender;
@@ -137,6 +139,9 @@ NSMenuItem* XNCreateSpacesMenuItem(void);
 NSMenuItem* XNCreateToggleSidebarMenuItem(void);
 NSMenuItem* XNCreateRecentlyArchivedMenuItem(void);
 NSMenuItem* XNCreateArchiveTabMenuItem(void);
+// "Take the Tour" and "What's Different from Arc" for a Help menu (nil-targeted,
+// takeTour:; tag = XNTourTrack).
+NSArray<NSMenuItem*>* XNCreateTourMenuItems(void);
 
 // Applies |choice| to NSApp.appearance (and every window's appearance),
 // remembers it and calls the handler below. The Settings window and the gear

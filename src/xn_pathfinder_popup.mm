@@ -238,7 +238,35 @@ static NSInteger gReduceOverride = -1;
 
 - (void)dismiss { [self finish]; }
 
+- (void)setDemo:(BOOL)demo {
+  _demo = demo;
+  if (!demo) return;
+  _autoDismissInterval = 0;
+  [_timer invalidate];
+  _timer = nil;
+  _titleLabel.stringValue = [_titleLabel.stringValue stringByAppendingString:@" · Example"];
+}
+
+// The demo's Switch: a short press animation, then the tour hears about it.
+- (void)performDemoSwitch {
+  if (![XNPathfinderPopupView reduceMotion] && self.layer) {
+    CASpringAnimation* spring = [CASpringAnimation animationWithKeyPath:@"transform.scale"];
+    spring.fromValue = @1.0;
+    spring.toValue = @0.94;
+    spring.autoreverses = YES;
+    spring.duration = 0.25;
+    [self.layer addAnimation:spring forKey:@"xn.pathfinder.demo"];
+  }
+  void (^done)(void) = _onDemoSwitch;
+  [self finish];
+  if (done) done();
+}
+
 - (void)performSwitch {
+  if (_demo) {
+    [self performDemoSwitch];
+    return;
+  }
   void (^cb)(XNPathfinderProfile*) = _suggestion.onSwitch;
   XNPathfinderProfile* t = _suggestion.target;
   [self finish];
@@ -246,6 +274,10 @@ static NSInteger gReduceOverride = -1;
 }
 
 - (void)performNotNow {
+  if (_demo) {
+    [self finish];
+    return;
+  }
   void (^cb)(void) = _suggestion.onNotNow;
   [self finish];
   if (cb) cb();

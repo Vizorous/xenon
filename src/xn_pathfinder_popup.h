@@ -47,6 +47,11 @@ extern const NSTimeInterval kXNPathfinderToastAutoDismiss;        // 6
 - (void)autoDismissFired;
 - (void)performSwitch;
 - (void)performNotNow;
+// The onboarding tour's staged popup (xn_tour.h): labelled "Example", never
+// hides itself, Switch only plays a short animation and calls |onDemoSwitch|
+// (no navigation, no callbacks of the suggestion).
+@property(nonatomic, getter=isDemo) BOOL demo;
+@property(nonatomic, copy, nullable) void (^onDemoSwitch)(void);
 // Dismiss without a user decision (navigation away, outside click, Esc).
 - (void)dismiss;
 // Spring / fade in (0.25s); immediate under Reduce Motion.

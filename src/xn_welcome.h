@@ -23,6 +23,7 @@
 #import <AppKit/AppKit.h>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_tour.h"
 
 @protocol XNBrowserModelProtocol;
 
@@ -48,6 +49,9 @@ NS_ASSUME_NONNULL_BEGIN
 // Web Store id of the password manager to install, or nil.
 @property(nonatomic, copy, nullable) NSString* passwordManagerExtensionID;
 @property(nonatomic) BOOL makeDefaultBrowser;
+// How much of a tour (the last page). None unless a track was picked: an early
+// close skipped the tour too. The host starts it after the welcome.
+@property(nonatomic) XNTourTrack tour;
 // The defaults (what a person who presses Continue throughout gets, minus
 // apps / password manager / default browser).
 + (instancetype)defaultChoices;
@@ -64,7 +68,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL finished;
 
 // Tests: the page shown (0 the welcome, 1 style, 2 privacy, 3 apps,
-// 4 password manager, 5 default browser) and, once the drop settled, the
+// 4 password manager, 5 default browser, 6 the tour) and, once the drop settled, the
 // "Get Started" button. -[NSView accessibilityPerformPress] on the page
 // buttons drives the flow.
 @property(nonatomic, readonly) int page;
