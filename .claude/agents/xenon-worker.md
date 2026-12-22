@@ -30,7 +30,7 @@ Quilt is only for edits to Chromium's own files (the hooks patch): `quilt add` a
 cd ~/git/xenon && bash -c 'source ./dev.sh >/dev/null 2>&1; helium_build -j 6 -k 0' ./dev.sh
 ```
 - dev.sh sets DEVELOPER_DIR, the tool shims (greadlink, timeout) and the venv. Never edit out/Default/args.gn.
-- Release builds: only the incremental tree `build/release-tree` (output `build/release-tree/build/src/out/Default/Xenon.app`), never `build/src/out/Release`. Steps: "Build locations" in CLAUDE.md.
+- Release builds: only the incremental tree `build/release-tree` (output `build/release-tree/build/src/out/Default/Xenon.app`), never `build/src/out/Release`. This location is fixed: never move, delete or replace it. Steps: "Build locations" in CLAUDE.md.
 - Standalone app: `src/standalone/build.sh`.
 - Standalone tests: `standalone/run_ui_tests.sh`.
 

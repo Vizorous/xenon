@@ -42,6 +42,7 @@ Design: `docs/xenon-test-suite.md`.
 | Dev (component, tests) | `build/src` | `build/src/out/Default/Xenon.app` |
 | Release (install, DMG) | `build/release-tree/build/src` | `build/release-tree/build/src/out/Default/Xenon.app` |
 
+- These locations are fixed. Always use exactly these; never move, rename, delete or replace them, or start a build tree elsewhere, unless the owner says so in chat.
 - `build/release-tree` is a git worktree with its own Chromium tree. Its output folder is named `Default`, but its `args.gn` is official Release.
 - Never create `build/src/out/Release`: that starts a full Chromium build (about 80,000 steps, hours). `build/src-157` is the old version 157; do not build there.
 - Release build, always incremental:
