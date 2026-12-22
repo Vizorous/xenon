@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <vector>
 
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_command_bar.h"
@@ -49,6 +50,17 @@ struct PopupAnchor {
     XNSetConstantIfChanged(leading, x);
     XNSetConstantIfChanged(top, y);
   }
+};
+
+// One tab-modal card over its page: the scrim covers the page's rect.
+struct PageModal {
+  XNPermissionPromptView* view;
+  XNPermissionScrimView* scrim;
+  PopupAnchor anchor;
+  NSLayoutConstraint* scrimLeading;
+  NSLayoutConstraint* scrimTop;
+  NSLayoutConstraint* scrimWidth;
+  NSLayoutConstraint* scrimHeight;
 };
 
 void FadeIn(NSView* view) {
@@ -587,6 +599,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   NSUInteger _findTransition;
   PopupAnchor _permissionAnchor;
   XNPermissionScrimView* _permissionScrim;  // element-anchored prompts only
+  std::vector<PageModal> _pageModals;
+  BOOL _permissionUnfocused;  // Reopened after a page modal.
   XNLinkPeekView* _linkPeek;  // Peek card over the page (one at a time).
   PopupAnchor _pathfinderAnchor;
   XNTab* _pfTab;
@@ -1064,6 +1078,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   [self dismissCommandBar];
   [self dismissBubble];
   [self hidePermissionPrompt];
+  while (!_pageModals.empty()) {
+    [self hidePageModal:_pageModals.back().view];
+  }
   [self hidePathfinderSuggestion];
   [self removeLinkPeek:_linkPeek animated:NO];
   _findBarVisible = NO;
@@ -3704,7 +3721,8 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
 }
 
 - (void)openPermissionBubble {
-  if (!_permissionPrompt || _permissionPromptView) {
+  // A tab-modal card first: the popover returns when it is gone.
+  if (!_permissionPrompt || _permissionPromptView || !_pageModals.empty()) {
     return;
   }
   _permissionPromptView =
@@ -3730,6 +3748,9 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   [self repositionPermissionPrompt];
   [root layoutSubtreeIfNeeded];
   FadeIn(_permissionPromptView);
+  if (_permissionUnfocused) {
+    return;
+  }
   [self.window makeFirstResponder:_permissionPromptView.allowButton ?: (NSView*)_permissionPromptView];
 }
 
@@ -3754,7 +3775,99 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   _permissionPrompt = nil;
 }
 
+#pragma mark Page modals
+
+- (XNPermissionPromptView*)showPageModal:(XNPermissionPrompt*)prompt focus:(BOOL)focus {
+  NSView* root = _chromeRootView;
+  if (!root) {
+    return nil;
+  }
+  [self closePermissionBubble];
+  PageModal modal;
+  modal.view = [[XNPermissionPromptView alloc] initWithPrompt:prompt];
+  modal.anchor.attach(modal.view, root, _sidebar);
+  modal.scrim = [[XNPermissionScrimView alloc] init];
+  modal.scrim.translatesAutoresizingMaskIntoConstraints = NO;
+  modal.scrim.layer.cornerRadius = _webClip.cornerRadius;
+  modal.scrim.layer.maskedCorners = _webClip.layer.maskedCorners;
+  [root addSubview:modal.scrim positioned:NSWindowBelow relativeTo:modal.view];
+  modal.scrimLeading = [modal.scrim.leadingAnchor constraintEqualToAnchor:root.leadingAnchor];
+  modal.scrimTop = [modal.scrim.topAnchor constraintEqualToAnchor:root.topAnchor];
+  modal.scrimWidth = [modal.scrim.widthAnchor constraintEqualToConstant:0];
+  modal.scrimHeight = [modal.scrim.heightAnchor constraintEqualToConstant:0];
+  XNActivate(@[ modal.scrimLeading, modal.scrimTop, modal.scrimWidth, modal.scrimHeight ]);
+  _pageModals.push_back(modal);
+  [self repositionPageModals];
+  [root layoutSubtreeIfNeeded];
+  [self repositionPageModals];  // Now with the card's height.
+  [root layoutSubtreeIfNeeded];
+  FadeIn(modal.view);
+  if (focus) {
+    [self.window makeFirstResponder:modal.view.blockButton ?: (NSView*)modal.view];
+  }
+  return modal.view;
+}
+
+- (void)hidePageModal:(XNPermissionPromptView*)view {
+  for (auto it = _pageModals.begin(); it != _pageModals.end(); ++it) {
+    if (it->view != view) {
+      continue;
+    }
+    NSResponder* focus = view.window.firstResponder;
+    if ([focus isKindOfClass:NSView.class] && [(NSView*)focus isDescendantOf:view]) {
+      [view.window makeFirstResponder:nil];
+    }
+    [view removeFromSuperview];
+    [it->scrim removeFromSuperview];
+    _pageModals.erase(it);
+    break;
+  }
+  if (_pageModals.empty() && _permissionPrompt && !_permissionPrompt.quiet) {
+    // Without the keyboard: the Return that just cancelled must not allow.
+    _permissionUnfocused = YES;
+    [self openPermissionBubble];
+    _permissionUnfocused = NO;
+  }
+}
+
+- (NSArray<XNPermissionPromptView*>*)pageModalViews {
+  NSMutableArray<XNPermissionPromptView*>* views = [NSMutableArray array];
+  for (const PageModal& modal : _pageModals) {
+    [views addObject:modal.view];
+  }
+  return views;
+}
+
+// Centred at the top of its page, inside the window.
+- (void)repositionPageModals {
+  NSView* root = _chromeRootView;
+  if (!root || !self.window) {
+    return;
+  }
+  for (PageModal& modal : _pageModals) {
+    NSRect screen = modal.view.prompt.anchorRectInScreen
+                        ? modal.view.prompt.anchorRectInScreen()
+                        : NSZeroRect;
+    NSRect page = NSIsEmptyRect(screen)
+                      ? [root convertRect:_webClip.bounds fromView:_webClip]
+                      : [root convertRect:[self.window convertRectFromScreen:screen]
+                                 fromView:nil];
+    const CGFloat top =
+        root.isFlipped ? NSMinY(page) : NSHeight(root.bounds) - NSMaxY(page);
+    XNSetConstantIfChanged(modal.scrimLeading, NSMinX(page));
+    XNSetConstantIfChanged(modal.scrimTop, top);
+    XNSetConstantIfChanged(modal.scrimWidth, NSWidth(page));
+    XNSetConstantIfChanged(modal.scrimHeight, NSHeight(page));
+    const NSSize size = NSHeight(modal.view.frame) > 0 ? modal.view.frame.size
+                                                       : modal.view.fittingSize;
+    const CGFloat x = NSMidX(page) - size.width / 2;
+    const CGFloat y = MIN(top + 12, NSHeight(root.bounds) - size.height - 8);
+    modal.anchor.move(MAX(8, MIN(x, NSWidth(root.bounds) - size.width - 8)), MAX(8, y));
+  }
+}
+
 - (void)repositionPermissionPrompt {
+  [self repositionPageModals];
   if (!_permissionPromptView || !_permissionAnchor.top) {
     return;
   }

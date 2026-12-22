@@ -270,6 +270,15 @@ CGFloat XNWindowCornerRadius(NSWindow* window);
 - (void)hidePermissionPrompt;
 // Re-anchors the popover under the lock (window resized, fullscreen).
 - (void)repositionPermissionPrompt;
+// Tab-modal cards, each over its own page (|prompt.pageModal|; the page's
+// rect is prompt.anchorRectInScreen), with the page's clicks swallowed. The
+// permission popover steps aside while one is up. The caller owns the request:
+// it hides the card when its tab goes away. |focus|: take the keyboard (Cancel).
+- (nullable XNPermissionPromptView*)showPageModal:(XNPermissionPrompt*)prompt
+                                           focus:(BOOL)focus;
+- (void)hidePageModal:(XNPermissionPromptView*)view;
+- (void)repositionPageModals;
+@property(nonatomic, readonly) NSArray<XNPermissionPromptView*>* pageModalViews;
 @property(nonatomic, readonly, nullable) XNPermissionPromptView* permissionPromptView;
 @property(nonatomic, readonly, nullable) XNPermissionPrompt* permissionPrompt;
 

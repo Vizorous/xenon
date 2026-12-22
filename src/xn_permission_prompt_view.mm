@@ -154,14 +154,16 @@ NSStackView* Stack(NSArray<NSView*>* views,
 
 - (instancetype)initWithPrompt:(XNPermissionPrompt*)prompt {
   const CGFloat inner = kPromptWidth - 2 * kPromptInset;
-  const CGFloat textWidth = inner - kBadgeSize - 12 - 24 - 4;
+  const BOOL modal = prompt.pageModal;
+  // Without the close X the text gets its room.
+  const CGFloat textWidth = inner - kBadgeSize - 12 - (modal ? 0 : 24 + 4);
   const BOOL single = prompt.lines.count == 1;
 
   NSTextField* title =
       XNLabel(prompt.title, [XNTheme fontOfSize:15 weight:NSFontWeightSemibold],
               XNTheme.primaryText);
   title.lineBreakMode = NSLineBreakByWordWrapping;
-  title.maximumNumberOfLines = prompt.lines.count ? 2 : 3;
+  title.maximumNumberOfLines = prompt.lines.count && !modal ? 2 : 3;
   title.preferredMaxLayoutWidth = textWidth;
   title.accessibilityRole = NSAccessibilityStaticTextRole;
   [title setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
@@ -180,11 +182,13 @@ NSStackView* Stack(NSArray<NSView*>* views,
   NSMutableArray<NSView*>* headerText = [NSMutableArray arrayWithObject:title];
   NSMutableArray<NSView*>* listRows = [NSMutableArray array];
   for (XNPermissionLine* line in prompt.lines) {
-    NSTextField* label = XNLabel(Capitalized(line.text),
+    // A page modal's message starts with the origin: as it is.
+    NSTextField* label = XNLabel(modal ? line.text : Capitalized(line.text),
                                  [XNTheme fontOfSize:single ? 12 : 13 weight:NSFontWeightRegular],
                                  single ? XNSecondaryTextColor() : XNTheme.primaryText);
     label.lineBreakMode = NSLineBreakByWordWrapping;
-    label.maximumNumberOfLines = 3;
+    // Never cut a security message (the origin is in it).
+    label.maximumNumberOfLines = modal ? 0 : 3;
     [labels addObject:label];
     if (single) {
       // One request: its text is the subtitle under the title.
@@ -215,7 +219,22 @@ NSStackView* Stack(NSArray<NSView*>* views,
     [spinner startAnimation:nil];
   }
   NSStackView* text = Stack(headerText, NSUserInterfaceLayoutOrientationVertical, 4);
-  NSStackView* header = Stack(@[ Badge(badgeSymbol ?: @"hand.raised", spinner), text, XNFlexibleSpacer(), close ],
+  NSView* badge = nil;
+  if (prompt.badgeImage) {
+    NSImageView* picture = [NSImageView imageViewWithImage:prompt.badgeImage];
+    picture.translatesAutoresizingMaskIntoConstraints = NO;
+    picture.imageScaling = NSImageScaleProportionallyUpOrDown;
+    picture.accessibilityElement = NO;
+    XNActivate(@[
+      [picture.widthAnchor constraintEqualToConstant:kBadgeSize],
+      [picture.heightAnchor constraintEqualToConstant:kBadgeSize],
+    ]);
+    badge = picture;
+  } else {
+    badge = Badge(badgeSymbol ?: @"hand.raised", spinner);
+  }
+  NSStackView* header = Stack(modal ? @[ badge, text, XNFlexibleSpacer() ]
+                                    : @[ badge, text, XNFlexibleSpacer(), close ],
                               NSUserInterfaceLayoutOrientationHorizontal, 12);
   header.alignment = NSLayoutAttributeTop;
   [header setCustomSpacing:4 afterView:text];
@@ -236,6 +255,18 @@ NSStackView* Stack(NSArray<NSView*>* views,
     [panel addSubview:list];
     XNPinEdges(list, panel, NSEdgeInsetsZero);
     [views addObject:panel];
+  }
+
+  NSButton* checkbox = nil;
+  if (prompt.checkboxTitle) {
+    checkbox = [NSButton checkboxWithTitle:prompt.checkboxTitle target:nil action:nil];
+    checkbox.translatesAutoresizingMaskIntoConstraints = NO;
+    checkbox.font = [XNTheme fontOfSize:12 weight:NSFontWeightRegular];
+    checkbox.state = prompt.checkboxChecked ? NSControlStateValueOn : NSControlStateValueOff;
+    checkbox.lineBreakMode = NSLineBreakByWordWrapping;
+    [checkbox setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                       forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [views addObject:checkbox];
   }
 
   NSButton* allow = nil;
@@ -263,12 +294,25 @@ NSStackView* Stack(NSArray<NSView*>* views,
     buttons = @[ allow, once, block ];
     buttonStack = Stack(buttons, NSUserInterfaceLayoutOrientationVertical, 8);
   } else {
-    allow = ChoiceButton(prompt.allowTitle, YES);
-    block = ChoiceButton(prompt.blockTitle, NO);
+    // A page modal's Return cancels: it must not open anything.
+    allow = ChoiceButton(prompt.allowTitle, !modal);
+    block = ChoiceButton(prompt.blockTitle, modal);
     // Two: side by side, equal widths filling the row, Allow trailing.
     buttons = @[ block, allow ];
     buttonStack = Stack(buttons, NSUserInterfaceLayoutOrientationHorizontal, 8);
     buttonStack.distribution = NSStackViewDistributionFillEqually;
+    // A long app name: full-width rows instead of a cut title.
+    if (MAX(allow.fittingSize.width, block.fittingSize.width) > (inner - 8) / 2) {
+      // The default on top.
+      buttons = modal ? @[ block, allow ] : @[ allow, block ];
+      buttonStack = Stack(buttons, NSUserInterfaceLayoutOrientationVertical, 8);
+      for (NSButton* b in buttons) {
+        [b setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                    forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [b.widthAnchor constraintEqualToConstant:inner].active = YES;
+        ((NSButtonCell*)b.cell).lineBreakMode = NSLineBreakByTruncatingMiddle;
+      }
+    }
   }
   if (buttonStack) {
     [views addObject:buttonStack];
@@ -282,6 +326,9 @@ NSStackView* Stack(NSArray<NSView*>* views,
     _allowOnceButton = once;
     _blockButton = block;
     _closeButton = close;
+    _checkbox = checkbox;
+    checkbox.target = self;
+    checkbox.action = @selector(checkboxClicked:);
     _choiceButtons = choiceButtons;
     _progressIndicator = spinner;
     self.stack.edgeInsets =
@@ -316,12 +363,14 @@ NSStackView* Stack(NSArray<NSView*>* views,
       // Tab order: the lasting grant, then the others.
       allow.nextKeyView = once ?: block;
       once.nextKeyView = block;
-      block.nextKeyView = allow;
+      block.nextKeyView = checkbox ?: allow;
+      checkbox.nextKeyView = allow;
     }
     self.accessibilityElement = YES;  // a plain NSView is otherwise skipped by AX
     self.accessibilityRole = NSAccessibilityGroupRole;
     self.accessibilityLabel =
-        [NSString stringWithFormat:@"Permission request: %@", prompt.title];
+        modal ? prompt.title
+              : [NSString stringWithFormat:@"Permission request: %@", prompt.title];
   }
   return self;
 }
@@ -334,7 +383,14 @@ NSStackView* Stack(NSArray<NSView*>* views,
   return YES;
 }
 
+- (void)checkboxClicked:(NSButton*)sender {
+  _prompt.checkboxChecked = sender.state == NSControlStateValueOn;
+}
+
 - (void)allowClicked:(id)sender {
+  if (_prompt.canAllow && !_prompt.canAllow()) {
+    return;
+  }
   if (_prompt.onAllow) {
     _prompt.onAllow();
   }
@@ -367,6 +423,15 @@ NSStackView* Stack(NSArray<NSView*>* views,
 }
 
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
+  // A page modal's Return is Cancel only while the focus is its own or
+  // nowhere: not while the user types elsewhere (the other split page).
+  if (_prompt.pageModal) {
+    NSResponder* focus = self.window.firstResponder;
+    if (focus && focus != self.window &&
+        !([focus isKindOfClass:NSView.class] && [(NSView*)focus isDescendantOf:self])) {
+      return NO;
+    }
+  }
   // Esc while a button in the prompt has focus.
   if (event.keyCode == 53 && !(event.modifierFlags & NSEventModifierFlagCommand)) {
     NSResponder* first = self.window.firstResponder;

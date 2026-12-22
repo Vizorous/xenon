@@ -906,6 +906,18 @@ for every other built-in bar and prompt. Selftests: `--xenon-selftest=find`,
 `=permissions`, `=pepc` (fixture server, fake macOS permissions), `=prompts`
 (all also run in the default self-test except prompts and pepc).
 
+**External protocol ("Open <App>?").** `chromium/xn_chromium_external_protocol.mm`
+takes `ExternalProtocolHandler::RunExternalProtocolDialog` in windows with Xenon
+chrome (the hook falls through to Chromium's `ExternalProtocolDialog` elsewhere)
+and shows the permission card as a page modal (`-showPageModal:focus:`): centred
+over its own page (split view), Cancel the Return default, no close X, the
+permission popover stepping aside meanwhile. It is one of
+`WebContentsModalDialogManager`'s dialogs, so tab switches, tab close, cross-site
+navigation, queueing and input blocking are Chromium's. Open is input protected
+(double click interval after it appears or the window is activated again, no
+rapid repeats or held keys) and ignored under a floating (Picture-in-Picture)
+window. `--xenon-selftest=external-protocol` (fake scheme, launches intercepted).
+
 ### Peek
 
 Arc-style Peek, with one change from Arc (owner's choice): only the card's X

@@ -40,6 +40,16 @@ source_set("permission_hooks") {
   ]
 }
 
+# Declaration of the external protocol dialog hook.
+source_set("external_protocol_hooks") {
+  sources = [ "xenon_external_protocol_hooks.h" ]
+  public_deps = [
+    "//base",
+    "//content/public/browser",
+    "//url",
+  ]
+}
+
 source_set("chromium") {
   configs -= xenon_remove_configs
   configs += xenon_add_configs
@@ -66,6 +76,8 @@ source_set("chromium") {
     "xn_chromium_shortcuts.h",
     "xn_chromium_shortcuts.mm",
     "xn_chromium_permission_prompt.mm",
+    "xn_chromium_external_protocol.mm",
+    "xenon_external_protocol_hooks.h",
     "xenon_permission_hooks.h",
     "xn_chromium_services.h",
     "xn_chromium_services.mm",
@@ -91,6 +103,7 @@ source_set("chromium") {
     "xn_selftest_compat.inc",
     "xn_selftest_switcher.inc",
     "xn_selftest_peek.inc",
+    "xn_selftest_external.inc",
     "xn_selftest_welcome.inc",
     "xn_shared_window.h",
     "xn_shared_window.mm",
@@ -102,6 +115,7 @@ source_set("chromium") {
     "xn_window_host.mm",
   ]
   public_deps = [
+    ":external_protocol_hooks",
     ":feature",
     ":permission_hooks",
   ]
@@ -129,6 +143,7 @@ source_set("chromium") {
     "//components/content_settings/core/common",
     "//chrome/browser/download",
     "//chrome/browser/extensions",
+    "//chrome/browser/external_protocol",
     "//chrome/browser/first_run",
     "//chrome/browser/ssl",
     "//chrome/browser/themes",

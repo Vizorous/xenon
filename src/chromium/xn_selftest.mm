@@ -75,6 +75,14 @@
 #include "chrome/browser/ui/views/extensions/extension_popup.h"
 #include "chrome/browser/ui/views/page_info/page_info_bubble_view_base.h"
 #include "chrome/common/pref_names.h"
+#include "base/metrics/histogram_base.h"
+#include "base/metrics/histogram_samples.h"
+#include "base/metrics/statistics_recorder.h"
+#include "chrome/browser/external_protocol/external_protocol_handler.h"
+#include "chrome/browser/shell_integration.h"
+#include "chrome/browser/ui/tabs/split_tab_metrics.h"
+#include "components/split_tabs/split_tab_visual_data.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "components/prefs/pref_service.h"
 #include "components/helium_services/pref_names.h"
 #include "components/helium_services/schema.h"
@@ -6069,6 +6077,8 @@ void CheckPromptRect(Env& e, NSString* feature, NSRect rect, CGFloat overlap,
                                    feature, NSHeight(inter)]);
 }
 
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_external.inc"
+
 NSString* A11yOf(views::Widget* widget) {
   if (!widget || !widget->GetRootView()) {
     return @"(no widget)";
@@ -10489,6 +10499,8 @@ void RunScenario() {
     RunPathfinder();
   } else if (g_scenario == "profiles") {
     RunProfiles();
+  } else if (g_scenario == "external-protocol") {
+    RunExternalProtocolScenarios();
   } else if (g_scenario == "spaces-1") {
     RunSpaces1();
   } else if (g_scenario == "spaces-2") {
@@ -13877,7 +13889,7 @@ void MaybeStartSelfTest() {
       out == "favorites" || out == "windows" || out == "app" ||
       out == "fullscreen" || out == "ubo" || out == "archive" ||
       out == "loading" || out == "appearance" || out == "bench" ||
-      out == "find" || out == "permissions" || out == "pepc" || out == "peek" || out == "welcome" || out == "prompts" ||
+      out == "find" || out == "permissions" || out == "external-protocol" || out == "pepc" || out == "peek" || out == "welcome" || out == "prompts" ||
       out == "settings" || out == "shortcuts" || out == "tab-switcher" || out == "media" || out == "crosswindow" ||
       out == "customize" || out == "cmdbar-look" || out == "onscreen" || out == "empty" ||
       out == "delspace" || out == "pathfinder" || out == "profiles" || out == "spaces-1" ||

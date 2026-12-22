@@ -86,6 +86,36 @@
    command_updater_->UpdateCommandEnabled(IDC_CARET_BROWSING_TOGGLE, true);
    // Navigation commands
    command_updater_->UpdateCommandEnabled(
+--- a/chrome/browser/ui/views/external_protocol_dialog.cc
++++ b/chrome/browser/ui/views/external_protocol_dialog.cc
+@@ -36,6 +36,12 @@
+ #include "ui/views/widget/widget.h"
+ #include "ui/views/window/dialog_client_view.h"
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_external_protocol_hooks.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_external_protocol_hooks.h"
++#endif
++
+ using content::WebContents;
+ 
+ namespace {
+@@ -108,6 +114,14 @@
+     return;
+   }
+ 
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: in a window with Xenon chrome the question is Xenon's card.
++  if (xenon::MaybeRunExternalProtocolDialog(url, web_contents, initiating_origin,
++                                            initiator_document, program_name)) {
++    return;
++  }
++#endif
++
+   // Windowing system takes ownership.
+   new ExternalProtocolDialog(web_contents, url, program_name, initiating_origin,
+                              std::move(initiator_document));
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -765,6 +765,7 @@ source_set("browser_view") {
@@ -217,6 +247,14 @@
      "//base",
      "//base:i18n",
      "//build:buildflag_header_h",
+@@ -844,6 +845,7 @@
+     "//url",
+   ]
+   deps = [
++    "//chrome/browser/ui/cocoa/xenon:external_protocol_hooks",  # Xenon
+     ":layout_provider",
+     "//chrome/app:generated_resources",
+     "//chrome/browser/external_protocol",
 --- a/chrome/browser/ui/views/bubble_anchor_util_views.cc
 +++ b/chrome/browser/ui/views/bubble_anchor_util_views.cc
 @@ -36,6 +36,12 @@

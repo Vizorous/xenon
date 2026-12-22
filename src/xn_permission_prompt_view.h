@@ -57,6 +57,20 @@ NS_ASSUME_NONNULL_BEGIN
 // NSZeroRect (or no block): Xenon's usual place under the lock.
 @property(nonatomic, copy, nullable) NSRect (^anchorRectInScreen)(void);
 @property(nonatomic, copy, nullable) void (^onScrimClick)(void);
+
+// A tab-modal question over its page (external protocol "Open <App>?"),
+// shown with -showPageModal:: |blockTitle| is Cancel and the Return default,
+// |allowTitle| is not; no close X (Esc is Cancel); the one line's text is the
+// message, shown whole. anchorRectInScreen is the page's rect.
+@property(nonatomic) BOOL pageModal;
+// A checkbox above the buttons (nil: none); its state lands in
+// |checkboxChecked|, unchecked unless set.
+@property(nonatomic, copy, nullable) NSString* checkboxTitle;
+@property(nonatomic) BOOL checkboxChecked;
+// The badge as a picture (the app's icon) instead of a symbol.
+@property(nonatomic, strong, nullable) NSImage* badgeImage;
+// Asked before onAllow: NO ignores the click or key (input protection).
+@property(nonatomic, copy, nullable) BOOL (^canAllow)(void);
 @end
 
 // The dimmed layer over the page while an element-anchored prompt is up. It
@@ -79,6 +93,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSArray<NSButton*>* choiceButtons;
 @property(nonatomic, readonly, nullable) NSProgressIndicator* progressIndicator;
 @property(nonatomic, readonly) NSButton* closeButton;
+@property(nonatomic, readonly, nullable) NSButton* checkbox;
 @property(nonatomic, readonly) NSTextField* titleLabel;
 @property(nonatomic, readonly) NSArray<NSTextField*>* lineLabels;
 @end

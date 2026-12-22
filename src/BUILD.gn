@@ -36,6 +36,16 @@ group("permission_hooks") {
   }
 }
 
+# For the hook in the external protocol dialog: the buildflag and the one
+# declaration.
+group("external_protocol_hooks") {
+  public_deps = [ ":buildflags" ]
+  if (enable_xenon_ui) {
+    public_deps +=
+        [ "//chrome/browser/ui/cocoa/xenon/chromium:external_protocol_hooks" ]
+  }
+}
+
 # Xenon builds with the warnings it was written against, not Chromium's own
 # code checks (-Werror, chrome plugins, unsafe buffers): Helium's GN flags no
 # longer switch those off for the whole tree. Targets use it as:
