@@ -35,6 +35,22 @@ Design: `docs/xenon-test-suite.md`.
   - Still Testing Display only: windows on it, every input point inside it (the driver refuses any other point and any event while another app is frontmost). Throwaway user-data-dirs, `--use-mock-keychain`, local fixture server only, no real accounts, no other app driven or quit, no files touched outside the project and the throwaway folders.
   - Report: `docs/xenon-verify/fullmode-<date>.md`. If the owner comes back mid-run, stop it (Ctrl+C or kill the runner; the trap and watchdog kill the test browser and restore appearance).
 
+## Build locations
+
+| Build | Chromium tree | Output |
+| --- | --- | --- |
+| Dev (component, tests) | `build/src` | `build/src/out/Default/Xenon.app` |
+| Release (install, DMG) | `build/release-tree/build/src` | `build/release-tree/build/src/out/Default/Xenon.app` |
+
+- `build/release-tree` is a git worktree with its own Chromium tree. Its output folder is named `Default`, but its `args.gn` is official Release.
+- Never create `build/src/out/Release`: that starts a full Chromium build (about 80,000 steps, hours). `build/src-157` is the old version 157; do not build there.
+- Release build, always incremental:
+  1. Sync the code: `rsync -rc --exclude standalone/out src/ build/release-tree/src/`, and copy `patches/xenon/`.
+  2. Copy each Chromium file changed in `build/src` to the same path in `build/release-tree/build/src`. Copy only files whose sole difference is the Xenon change: the release tree is domain-substituted, `build/src` is not. For other files, apply just the changed hunk.
+  3. Run `zsh build/release_build.zsh`.
+- If a Release build plans tens of thousands of steps, stop it and find out why before going on.
+- DMGs go in `build/`, named `Xenon_<version>_arm64_<date>.dmg`.
+
 ## Builds (M5 Pro, 15 cores, 24 GB)
 
 - Use `-j 6`, e.g. `helium_build -j 6 -k 0`, under `renice -n 10`. This replaces the old `-j 3` from the previous Mac.

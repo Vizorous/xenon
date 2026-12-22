@@ -153,6 +153,8 @@ Findings (no questions were asked). Constraints changed during the run: the user
 
 ## Production build (out/Release)
 
+Outdated location: since 2026-12-22 the Release build lives in `build/release-tree`. See "Build locations" in `CLAUDE.md`.
+
 - Separate output dir `build/src/out/Release` (gn gen; `out/Default` stays the component dev build). Same source tree, so Xenon (`enable_xenon_ui = is_mac`) and every patch are in it.
 - `args.gn` = `helium-chromium/flags.gn` + `flags.macos.gn` (what `build.sh` / `write_gn_args release` write: `is_official_build=true`, non-component, `ffmpeg_branding="Chrome"`, proprietary codecs, `enable_updater=false`, ...) + `target_cpu="arm64"`, plus three overrides chosen for build time and memory on a 10-core / 16 GB Mac: `chrome_pgo_phase=2` (the PGO profile `chrome-mac-arm-*.profdata` is present, so Helium's PGO is kept), `use_thin_lto=false` (official builds default to ThinLTO; its link needs far more RAM and time; ~5-10% runtime cost, not needed for a local production build), `symbol_level=0` (CI uses 1). No `cc_wrapper` (no sccache / ccache installed). Official CI additionally signs / packages (`build.sh`: `chrome/installer/mac`, `sign_and_package_app.sh`): not done here.
 - Command (never touches Default): `gn gen out/Release` after writing the args, then `nice -n 10 python3 third_party/depot_tools/autoninja.py -C out/Release chrome` with `SISO_PATH` set as `helium_build` does (`chromedriver` is not built).
