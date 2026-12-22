@@ -1494,6 +1494,9 @@ static const CGFloat kXNLightBackgroundLuminance = 0.206;
   _webClip.appearance = system;
   _spaceBackgroundView.appearance = system;
   _blendOverlay.appearance = system;
+  for (XNGlassView* glass in [self chromeGlassViews]) {
+    glass.layoutTintView.appearance = system;
+  }
 }
 
 - (void)updateChromeAppearance {

@@ -745,6 +745,7 @@ static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4
   }
   [self ensureLayoutTintClip];
   _layoutTintClip.layer.cornerRadius = _cornerRadius;
+  [self syncLayoutTintAppearance];
   if (points.count) {
     [_layoutTint setPoints:points patternID:@"none" patternOpacity:0 animated:animated && self.window != nil];
   }
@@ -778,6 +779,13 @@ static void ResolvedRGBA(NSColor* color, NSAppearance* appearance, CGFloat out[4
   }
 }
 
+// The tint copies the reference background, so it resolves its colours in
+// the reference's appearance, not the chrome's (which may follow the
+// background's luminance instead of the system).
+- (void)syncLayoutTintAppearance {
+  _layoutTintClip.appearance = _layoutTintReference.appearance;
+}
+
 static CGFloat ClampedTintAlpha(NSArray<NSColor*>* points, CGFloat alpha) {
   return points.count ? std::min<CGFloat>(1, std::max<CGFloat>(0, alpha)) : 0;
 }
@@ -793,6 +801,7 @@ static CGFloat ClampedTintAlpha(NSArray<NSColor*>* points, CGFloat alpha) {
     return;
   }
   [self ensureLayoutTintClip];
+  [self syncLayoutTintAppearance];
   progress = std::min<CGFloat>(1, std::max<CGFloat>(0, progress));
   // A fade from -setLayoutTintPoints: still running gives way to the blend.
   [_layoutTintClip.layer removeAllAnimations];
