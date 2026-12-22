@@ -388,6 +388,9 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   _field.focusRingType = NSFocusRingTypeNone;
   _field.font = [XNTheme fontOfSize:18 weight:NSFontWeightRegular];
   _field.textColor = XNTheme.primaryText;
+  // Caret and selection in solid ink (black in light, white in dark): the
+  // system accent caret barely shows on the glass.
+  _field.caretColor = XNPopupInkColor(1.0);
   _field.placeholderAttributedString = [[NSAttributedString alloc]
       initWithString:@"Search or enter address"
           attributes:@{
