@@ -6253,6 +6253,8 @@ void RunPermissionScenarios() {
   ResetXenon(e);
 }
 
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_external.inc"
+
 // ---------------------------------------------------------------------------
 // `--xenon-selftest=prompts`: Chromium's built-in bars and prompts under
 // Xenon (see PROMPTS.md): triggers what can be triggered in-process, asserts
@@ -6293,8 +6295,6 @@ void CheckPromptRect(Env& e, NSString* feature, NSRect rect, CGFloat overlap,
         [NSString stringWithFormat:@"prompts: %@ is not under the toolbar strip (overlap %.0fpt)",
                                    feature, NSHeight(inter)]);
 }
-
-#include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_external.inc"
 
 NSString* A11yOf(views::Widget* widget) {
   if (!widget || !widget->GetRootView()) {
@@ -10676,6 +10676,8 @@ void RunScenario() {
     RunFindBarScenarios();
   } else if (g_scenario == "permissions") {
     RunPermissionScenarios();
+  } else if (g_scenario == "external-protocol") {
+    RunExternalProtocolScenarios();
   } else if (g_scenario == "pepc") {
     RunPepcScenarios();
   } else if (g_scenario == "peek") {
@@ -10717,8 +10719,6 @@ void RunScenario() {
     RunPathfinder();
   } else if (g_scenario == "profiles") {
     RunProfiles();
-  } else if (g_scenario == "external-protocol") {
-    RunExternalProtocolScenarios();
   } else if (g_scenario == "spaces-1") {
     RunSpaces1();
   } else if (g_scenario == "spaces-2") {
