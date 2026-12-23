@@ -3798,6 +3798,9 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   modal.scrim = [[XNPermissionScrimView alloc] init];
   modal.scrim.translatesAutoresizingMaskIntoConstraints = NO;
   modal.scrim.layer.cornerRadius = _webClip.cornerRadius;
+  if (prompt.installCard) {
+    modal.scrim.layer.backgroundColor = XNRGBA(0, 0, 0, 0.45).CGColor;
+  }
   modal.scrim.layer.maskedCorners = _webClip.layer.maskedCorners;
   [root addSubview:modal.scrim positioned:NSWindowBelow relativeTo:modal.view];
   modal.scrimLeading = [modal.scrim.leadingAnchor constraintEqualToAnchor:root.leadingAnchor];
@@ -3847,7 +3850,8 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
   return views;
 }
 
-// Centred at the top of its page, inside the window.
+// Centred at the top of its page (the install card: in its middle), inside
+// the window.
 - (void)repositionPageModals {
   NSView* root = _chromeRootView;
   if (!root || !self.window) {
@@ -3870,7 +3874,9 @@ static CATransform3D XNScaleAbout(CALayer* layer, CALayer* reference, CGPoint ce
     const NSSize size = NSHeight(modal.view.frame) > 0 ? modal.view.frame.size
                                                        : modal.view.fittingSize;
     const CGFloat x = NSMidX(page) - size.width / 2;
-    const CGFloat y = MIN(top + 12, NSHeight(root.bounds) - size.height - 8);
+    const CGFloat offset =
+        modal.view.prompt.installCard ? MAX(12, (NSHeight(page) - size.height) / 2) : 12;
+    const CGFloat y = MIN(top + offset, NSHeight(root.bounds) - size.height - 8);
     modal.anchor.move(MAX(8, MIN(x, NSWidth(root.bounds) - size.width - 8)), MAX(8, y));
   }
 }

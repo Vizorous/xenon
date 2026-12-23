@@ -1,0 +1,16 @@
+Xenon: new extensions are not pinned to the toolbar by default. The toggle on
+chrome://extensions still turns it on.
+
+--- a/chrome/browser/ui/webui/extensions/extensions_ui_prefs.cc
++++ b/chrome/browser/ui/webui/extensions/extensions_ui_prefs.cc
+@@ -13,8 +13,9 @@
+   registry->RegisterBooleanPref(
+       prefs::kExtensionsUIDeveloperMode, false,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
++  // Xenon: new extensions are not pinned to the toolbar.
+   registry->RegisterBooleanPref(
+-      prefs::kExtensionsPinnedByDefault, true,
++      prefs::kExtensionsPinnedByDefault, false,
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+ }
+ 

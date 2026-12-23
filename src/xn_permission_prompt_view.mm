@@ -28,6 +28,93 @@
 @implementation XNPermissionPrompt
 @end
 
+// A filled button that shows the key that presses it.
+@interface XNKeyHintButton : NSButton
+- (instancetype)initWithTitle:(NSString*)title hint:(NSString*)hint primary:(BOOL)primary;
+@end
+
+@implementation XNKeyHintButton {
+  NSString* _hint;
+  BOOL _primary;
+}
+
+- (instancetype)initWithTitle:(NSString*)title hint:(NSString*)hint primary:(BOOL)primary {
+  if ((self = [super initWithFrame:NSZeroRect])) {
+    _hint = [hint copy];
+    _primary = primary;
+    self.title = title;
+    self.bordered = NO;
+    self.buttonType = NSButtonTypeMomentaryPushIn;
+    self.font = [XNTheme fontOfSize:14 weight:NSFontWeightSemibold];
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    [self setContentHuggingPriority:NSLayoutPriorityRequired
+                     forOrientation:NSLayoutConstraintOrientationHorizontal];
+  }
+  return self;
+}
+
+- (NSDictionary*)attributesWithFont:(NSFont*)font color:(NSColor*)color {
+  return @{NSFontAttributeName : font, NSForegroundColorAttributeName : color};
+}
+
+- (NSFont*)hintFont {
+  return [XNTheme fontOfSize:11 weight:NSFontWeightBold];
+}
+
+- (CGFloat)hintWidth {
+  return MAX(28, ceil([_hint sizeWithAttributes:@{NSFontAttributeName : self.hintFont}].width) + 12);
+}
+
+- (NSSize)intrinsicContentSize {
+  const CGFloat text = ceil([self.title sizeWithAttributes:@{NSFontAttributeName : self.font}].width);
+  return NSMakeSize(12 + text + 10 + self.hintWidth + 12, 37);
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  const NSRect r = NSInsetRect(self.bounds, 0.5, 0.5);
+  NSColor* ink = _primary ? XNTheme.inkOnAccent : XNPopupInkColor(1);
+  NSBezierPath* shape = [NSBezierPath bezierPathWithRoundedRect:r xRadius:9 yRadius:9];
+  [_primary ? XNTheme.accent : XNPopupInkColor(0.08) setFill];
+  [shape fill];
+  [[ink colorWithAlphaComponent:_primary ? 0.25 : 0.18] setStroke];
+  [shape stroke];
+  if (self.highlighted) {
+    [XNRGBA(0, 0, 0, 0.15) setFill];
+    [shape fill];
+  }
+
+  const CGFloat hintWidth = self.hintWidth;
+  const NSRect chip = NSMakeRect(NSMaxX(self.bounds) - 12 - hintWidth,
+                                 NSMidY(self.bounds) - 10, hintWidth, 20);
+  [[ink colorWithAlphaComponent:0.14] setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:chip xRadius:5 yRadius:5] fill];
+
+  NSDictionary* hint = [self attributesWithFont:self.hintFont
+                                          color:[ink colorWithAlphaComponent:0.8]];
+  const NSSize hintSize = [_hint sizeWithAttributes:hint];
+  [_hint drawAtPoint:NSMakePoint(NSMidX(chip) - hintSize.width / 2,
+                                 NSMidY(chip) - hintSize.height / 2)
+      withAttributes:hint];
+  NSMutableParagraphStyle* style = [[NSMutableParagraphStyle alloc] init];
+  style.lineBreakMode = NSLineBreakByTruncatingTail;
+  NSMutableDictionary* title = [[self attributesWithFont:self.font color:ink] mutableCopy];
+  title[NSParagraphStyleAttributeName] = style;
+  const CGFloat height = ceil([self.title sizeWithAttributes:title].height);
+  [self.title drawInRect:NSMakeRect(12, NSMidY(self.bounds) - height / 2,
+                                    NSMinX(chip) - 10 - 12 + 1, height)
+          withAttributes:title];
+}
+
+- (void)drawFocusRingMask {
+  [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:9 yRadius:9] fill];
+}
+
+- (NSRect)focusRingMaskBounds {
+  return self.bounds;
+}
+
+@end
+
 @implementation XNPermissionScrimView
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -75,6 +162,11 @@ namespace {
 constexpr CGFloat kPromptWidth = 340;
 constexpr CGFloat kPromptInset = 20;
 constexpr CGFloat kBadgeSize = 36;
+constexpr CGFloat kInstallWidth = 450;
+constexpr CGFloat kInstallInset = 32;
+constexpr CGFloat kInstallIconSize = 60;
+// Taller permission lists scroll.
+constexpr CGFloat kInstallListMaxHeight = 220;
 
 // Same family as the save-password bubble and the toolbar popovers: Liquid
 // Glass, 20pt insets, a 15pt semibold title with a secondary subtitle (4pt
@@ -141,6 +233,23 @@ NSStackView* Stack(NSArray<NSView*>* views,
   s.translatesAutoresizingMaskIntoConstraints = NO;
   return s;
 }
+
+NSTextField* WrappingLabel(NSString* text, NSFont* font, NSColor* color, CGFloat width) {
+  NSTextField* label = XNLabel(text, font, color);
+  label.lineBreakMode = NSLineBreakByWordWrapping;
+  label.maximumNumberOfLines = 0;
+  label.preferredMaxLayoutWidth = width;
+  return label;
+}
+
+NSImageView* PictureView(NSImage* image, CGFloat size) {
+  NSImageView* view = [NSImageView imageViewWithImage:image];
+  view.translatesAutoresizingMaskIntoConstraints = NO;
+  view.imageScaling = NSImageScaleProportionallyUpOrDown;
+  view.accessibilityElement = NO;
+  XNSetSize(view, size, size);
+  return view;
+}
 }  // namespace
 
 @implementation XNPermissionPromptView {
@@ -152,7 +261,124 @@ NSStackView* Stack(NSArray<NSView*>* views,
   return YES;
 }
 
+- (instancetype)initWithInstallPrompt:(XNPermissionPrompt*)prompt {
+  const CGFloat inner = kInstallWidth - 2 * kInstallInset;
+  NSImageView* arrow = [NSImageView
+      imageViewWithImage:[XNTheme symbol:@"arrow.left" pointSize:22 weight:NSFontWeightMedium]];
+  arrow.contentTintColor = XNPopupInkColor(0.35);
+  arrow.accessibilityElement = NO;
+  NSStackView* icons =
+      Stack(@[ PictureView(NSApp.applicationIconImage, kInstallIconSize + 8), arrow,
+               PictureView(prompt.badgeImage ?: [XNTheme puzzlePlaceholderWithSize:kInstallIconSize],
+                       kInstallIconSize) ],
+            NSUserInterfaceLayoutOrientationHorizontal, 16);
+  NSTextField* title =
+      WrappingLabel(prompt.title, [XNTheme fontOfSize:18 weight:NSFontWeightSemibold],
+                    XNPopupInkColor(1), inner);
+  title.accessibilityRole = NSAccessibilityStaticTextRole;
+  NSMutableArray<NSView*>* views = [NSMutableArray arrayWithObjects:icons, title, nil];
+
+  NSMutableArray<NSTextField*>* labels = [NSMutableArray array];
+  XNBoxView* panel = nil;
+  if (prompt.lines.count) {
+    NSFont* font = [XNTheme fontOfSize:14 weight:NSFontWeightRegular];
+    NSColor* color = XNPopupSecondaryTextColor();
+    const CGFloat width = inner - 24;
+    NSMutableArray<NSView*>* rows = [NSMutableArray array];
+    if (prompt.listHeading.length) {
+      [rows addObject:WrappingLabel(prompt.listHeading, font, color, width)];
+    }
+    for (XNPermissionLine* line in prompt.lines) {
+      NSTextField* bullet = XNLabel(@"•", font, color);
+      bullet.accessibilityElement = NO;
+      NSTextField* label = WrappingLabel(line.text, font, color, width - 24);
+      [labels addObject:label];
+      NSMutableArray<NSView*>* texts = [NSMutableArray arrayWithObject:label];
+      if (line.detail.length) {
+        [texts addObject:WrappingLabel(line.detail,
+                                       [XNTheme fontOfSize:12 weight:NSFontWeightRegular],
+                                       XNPopupTertiaryTextColor(), width - 24)];
+      }
+      NSStackView* row =
+          Stack(@[ bullet, Stack(texts, NSUserInterfaceLayoutOrientationVertical, 2) ],
+                NSUserInterfaceLayoutOrientationHorizontal, 8);
+      row.alignment = NSLayoutAttributeFirstBaseline;
+      row.edgeInsets = NSEdgeInsetsMake(0, 6, 0, 0);
+      [rows addObject:row];
+    }
+    NSStackView* list = Stack(rows, NSUserInterfaceLayoutOrientationVertical, 6);
+    list.edgeInsets = NSEdgeInsetsMake(12, 12, 12, 12);
+    [list.widthAnchor constraintEqualToConstant:inner].active = YES;
+    panel = [[XNBoxView alloc] init];
+    panel.translatesAutoresizingMaskIntoConstraints = NO;
+    panel.cornerRadius = 10;
+    panel.fillColor = XNPopupInkColor(0.07);
+    const CGFloat height = list.fittingSize.height;
+    if (height > kInstallListMaxHeight) {
+      NSScrollView* scroll = [[NSScrollView alloc] init];
+      scroll.translatesAutoresizingMaskIntoConstraints = NO;
+      scroll.drawsBackground = NO;
+      scroll.hasVerticalScroller = YES;
+      XNFlippedView* document = [[XNFlippedView alloc] init];
+      document.translatesAutoresizingMaskIntoConstraints = NO;
+      [document addSubview:list];
+      XNPinEdges(list, document, NSEdgeInsetsZero);
+      scroll.documentView = document;
+      XNActivate(@[
+        [document.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor],
+        [document.leadingAnchor constraintEqualToAnchor:scroll.contentView.leadingAnchor],
+        [scroll.heightAnchor constraintEqualToConstant:kInstallListMaxHeight],
+      ]);
+      [panel addSubview:scroll];
+      XNPinEdges(scroll, panel, NSEdgeInsetsZero);
+    } else {
+      [panel addSubview:list];
+      XNPinEdges(list, panel, NSEdgeInsetsZero);
+    }
+    [views addObject:panel];
+  }
+
+  XNKeyHintButton* block = [[XNKeyHintButton alloc] initWithTitle:prompt.blockTitle
+                                                             hint:@"ESC"
+                                                          primary:NO];
+  XNKeyHintButton* allow = [[XNKeyHintButton alloc] initWithTitle:prompt.allowTitle
+                                                             hint:@"↩"
+                                                          primary:YES];
+  allow.keyEquivalent = @"\r";
+  NSStackView* buttons = Stack(@[ XNFlexibleSpacer(), block, allow ],
+                               NSUserInterfaceLayoutOrientationHorizontal, 8);
+  [views addObject:buttons];
+
+  if ((self = [super initWithArrangedViews:views width:kInstallWidth])) {
+    _prompt = prompt;
+    _titleLabel = title;
+    _lineLabels = labels;
+    _allowButton = allow;
+    _blockButton = block;
+    _choiceButtons = @[];
+    self.stack.edgeInsets =
+        NSEdgeInsetsMake(kInstallInset, kInstallInset, kInstallInset - 4, kInstallInset);
+    self.stack.spacing = 14;
+    [self.stack setCustomSpacing:24 afterView:panel ?: title];
+    for (NSView* v in @[ title, panel ?: title, buttons ]) {
+      [v.widthAnchor constraintEqualToConstant:inner].active = YES;
+    }
+    allow.target = block.target = self;
+    allow.action = @selector(allowClicked:);
+    block.action = @selector(blockClicked:);
+    allow.nextKeyView = block;
+    block.nextKeyView = allow;
+    self.accessibilityElement = YES;
+    self.accessibilityRole = NSAccessibilityGroupRole;
+    self.accessibilityLabel = prompt.title;
+  }
+  return self;
+}
+
 - (instancetype)initWithPrompt:(XNPermissionPrompt*)prompt {
+  if (prompt.installCard) {
+    return [self initWithInstallPrompt:prompt];
+  }
   const CGFloat inner = kPromptWidth - 2 * kPromptInset;
   const BOOL modal = prompt.pageModal;
   // Without the close X the text gets its room.
@@ -423,7 +649,7 @@ NSStackView* Stack(NSArray<NSView*>* views,
 }
 
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
-  // A page modal's Return is Cancel only while the focus is its own or
+  // A page modal's Return is its own only while the focus is its own or
   // nowhere: not while the user types elsewhere (the other split page).
   if (_prompt.pageModal) {
     NSResponder* focus = self.window.firstResponder;

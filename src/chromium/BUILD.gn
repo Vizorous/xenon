@@ -50,6 +50,15 @@ source_set("external_protocol_hooks") {
   ]
 }
 
+# Declaration of the extension install dialog hook.
+source_set("extension_install_hooks") {
+  sources = [ "xenon_extension_install_hooks.h" ]
+  public_deps = [
+    "//chrome/browser/extensions",
+    "//extensions/browser",
+  ]
+}
+
 source_set("chromium") {
   configs -= xenon_remove_configs
   configs += xenon_add_configs
@@ -77,6 +86,10 @@ source_set("chromium") {
     "xn_chromium_shortcuts.mm",
     "xn_chromium_permission_prompt.mm",
     "xn_chromium_external_protocol.mm",
+    "xn_chromium_extension_install.mm",
+    "xn_page_modal.h",
+    "xn_page_modal.mm",
+    "xenon_extension_install_hooks.h",
     "xenon_external_protocol_hooks.h",
     "xenon_permission_hooks.h",
     "xn_chromium_services.h",
@@ -101,6 +114,7 @@ source_set("chromium") {
     "xn_test_hooks.mm",  # Xenon phase T
     "xn_selftest_gaps.inc",
     "xn_selftest_compat.inc",
+    "xn_selftest_extensions.inc",
     "xn_selftest_switcher.inc",
     "xn_selftest_peek.inc",
     "xn_selftest_external.inc",
@@ -115,6 +129,7 @@ source_set("chromium") {
     "xn_window_host.mm",
   ]
   public_deps = [
+    ":extension_install_hooks",
     ":external_protocol_hooks",
     ":feature",
     ":permission_hooks",

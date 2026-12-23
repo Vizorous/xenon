@@ -1,0 +1,42 @@
+Xenon: extension install prompts are Xenon's card in windows with Xenon chrome.
+
+--- a/chrome/browser/ui/views/extensions/BUILD.gn
++++ b/chrome/browser/ui/views/extensions/BUILD.gn
+@@ -743,6 +743,7 @@
+   sources = [ "extension_install_dialog_view.cc" ]
+   public_deps = [ ":extension_install_dialog_view" ]
+   deps = [
++    "//chrome/browser/ui/cocoa/xenon:extension_install_hooks",  # Xenon
+     ":extensions_views_utils",
+     "//base",
+     "//chrome/app:generated_resources",
+--- a/chrome/browser/ui/views/extensions/extension_install_dialog_view.cc
++++ b/chrome/browser/ui/views/extensions/extension_install_dialog_view.cc
+@@ -60,6 +60,12 @@
+ #include "ui/views/widget/widget_delegate.h"
+ #include "ui/views/window/dialog_delegate.h"
+ 
++// Xenon: see chrome/browser/ui/cocoa/xenon/chromium/xenon_extension_install_hooks.h.
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_extension_install_hooks.h"
++#endif
++
+ using content::OpenURLParams;
+ using content::Referrer;
+ using extensions::InstallPromptData;
+@@ -88,6 +94,14 @@
+     std::unique_ptr<InstallPromptData> prompt) {
+   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M162);
+ 
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // Xenon: in a window with Xenon chrome the question is Xenon's card.
++  if (xenon::MaybeShowExtensionInstallDialog(*show_params, done_callback,
++                                             prompt)) {
++    return;
++  }
++#endif
++
+   // If the dialog has to be parented to WebContents, force activate the
+   // contents. See crbug.com/40059470.
+   content::WebContents* web_contents = show_params->GetParentWebContents();

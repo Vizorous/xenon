@@ -46,6 +46,15 @@ group("external_protocol_hooks") {
   }
 }
 
+# For the hook in the extension install dialog.
+group("extension_install_hooks") {
+  public_deps = [ ":buildflags" ]
+  if (enable_xenon_ui) {
+    public_deps +=
+        [ "//chrome/browser/ui/cocoa/xenon/chromium:extension_install_hooks" ]
+  }
+}
+
 # Xenon builds with the warnings it was written against, not Chromium's own
 # code checks (-Werror, chrome plugins, unsafe buffers): Helium's GN flags no
 # longer switch those off for the whole tree. Targets use it as:

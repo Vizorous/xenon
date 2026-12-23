@@ -96,14 +96,29 @@ class XenonIconFactoryHolder
                          base::RepeatingClosure on_update)
       : extension_(extension),
         action_(action),
-        factory_(extension, action, this),
+        factory_(std::make_unique<extensions::ExtensionActionIconFactory>(
+            extension, action, this)),
         on_update_(std::move(on_update)) {}
   ~XenonIconFactoryHolder() override = default;
 
   // extensions::ExtensionActionIconFactory::Observer:
-  void OnIconUpdated() override { on_update_.Run(); }
+  void OnIconUpdated() override {
+    icon_loaded_ = true;
+    on_update_.Run();
+  }
 
-  gfx::Image GetIcon(int tab_id) { return factory_.GetIcon(tab_id); }
+  // The factory keeps the first default icon it returns. The icon loads
+  // asynchronously, so that first one can be the blank image (or, for a packed
+  // extension, the placeholder that replaces a blank image). A new factory
+  // after each load picks up the real icon. Call only after Matches().
+  gfx::Image GetIcon(int tab_id) {
+    if (icon_loaded_) {
+      icon_loaded_ = false;
+      factory_ = std::make_unique<extensions::ExtensionActionIconFactory>(
+          extension_, action_, this);
+    }
+    return factory_->GetIcon(tab_id);
+  }
   bool Matches(const extensions::Extension* extension,
                const extensions::ExtensionAction* action) const {
     return extension_ == extension && action_ == action;
@@ -111,8 +126,9 @@ class XenonIconFactoryHolder
 
  private:
   raw_ptr<const extensions::Extension, DanglingUntriaged> extension_;
-  raw_ptr<const extensions::ExtensionAction, DanglingUntriaged> action_;
-  extensions::ExtensionActionIconFactory factory_;
+  raw_ptr<extensions::ExtensionAction, DanglingUntriaged> action_;
+  std::unique_ptr<extensions::ExtensionActionIconFactory> factory_;
+  bool icon_loaded_ = false;
   base::RepeatingClosure on_update_;
 };
 
@@ -452,9 +468,6 @@ void ChromiumServices::OnToolbarActionsModelShutdown() {
 namespace {
 // Whether two icons have the same pixels at every scale either has.
 bool SameIconPixels(const gfx::ImageSkia& a, const gfx::ImageSkia& b) {
-  if (a.BackedBySameObjectAs(b)) {
-    return true;
-  }
   const std::vector<gfx::ImageSkiaRep> ra = a.image_reps();
   const std::vector<gfx::ImageSkiaRep> rb = b.image_reps();
   if (ra.empty() || ra.size() != rb.size() || a.size() != b.size()) {
@@ -479,7 +492,9 @@ NSImage* ChromiumServices::CachedExtensionIconFor(const std::string& id,
   if (cached.image && SameIconPixels(cached.skia, skia)) {
     return cached.image;
   }
-  cached.skia = skia;
+  // A copy with its own storage: Chromium puts the loaded icon into the same
+  // storage that held the blank one, which would make the two look equal.
+  cached.skia = skia.DeepCopy();
   cached.image = gfx::Image(skia).ToNSImage();
   return cached.image;
 }

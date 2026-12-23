@@ -15,6 +15,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)lineWithSymbol:(NSString*)symbol text:(NSString*)text;
 @property(nonatomic, copy) NSString* symbol;
 @property(nonatomic, copy) NSString* text;
+// Install card: more about this permission (a list of sites), under it.
+@property(nonatomic, copy, nullable) NSString* detail;
 @end
 
 // One button of a page-embedded (permission element) prompt.
@@ -71,6 +73,12 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, strong, nullable) NSImage* badgeImage;
 // Asked before onAllow: NO ignores the click or key (input protection).
 @property(nonatomic, copy, nullable) BOOL (^canAllow)(void);
+
+// The extension install card (a page modal, centred over a dimmed page): the
+// app's icon <- |badgeImage|, the title, the permissions as a bulleted list
+// under |listHeading|, and Cancel (esc) / |allowTitle| (Return).
+@property(nonatomic) BOOL installCard;
+@property(nonatomic, copy, nullable) NSString* listHeading;
 @end
 
 // The dimmed layer over the page while an element-anchored prompt is up. It

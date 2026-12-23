@@ -70,6 +70,9 @@
 #include "chrome/browser/extensions/extension_install_prompt.h"
 #include "ui/views/controls/button/md_text_button.h"
 #include "chrome/browser/ui/extensions/extension_install_ui.h"
+#include "extensions/browser/crx_file_info.h"
+#include "extensions/browser/crx_installer.h"
+#include "extensions/browser/extension_creator.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/webstore_data_fetcher.h"
 #include "extensions/browser/load_error_reporter.h"
@@ -136,6 +139,8 @@
 #import "xn_import_reader.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
 #include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
+#include "components/crx_file/crx_verifier.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "content/public/browser/storage_partition.h"
 #include "net/cookies/canonical_cookie.h"
@@ -10044,6 +10049,7 @@ void RunText();
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_compat.inc"  // Helium compat
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_switcher.inc"  // Recent-tab switcher
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_peek.inc"  // Peek
+#include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_extensions.inc"  // Extension install
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_selftest_welcome.inc"  // First-launch welcome
 
 // popover-click: a press inside a toolbar popover (puzzle, downloads) stays
@@ -10732,6 +10738,8 @@ void RunScenario() {
     RunPepcScenarios();
   } else if (g_scenario == "peek") {
     RunPeek();
+  } else if (g_scenario == "extension-install") {
+    RunExtensionInstall();
   } else if (g_scenario == "welcome") {
     RunWelcome();
   } else if (g_scenario == "prompts") {
@@ -14438,7 +14446,7 @@ void MaybeStartSelfTest() {
       out == "favorites" || out == "windows" || out == "app" ||
       out == "fullscreen" || out == "ubo" || out == "archive" ||
       out == "loading" || out == "appearance" || out == "bench" ||
-      out == "find" || out == "permissions" || out == "external-protocol" || out == "pepc" || out == "peek" || out == "welcome" || out == "prompts" ||
+      out == "find" || out == "permissions" || out == "external-protocol" || out == "pepc" || out == "peek" || out == "extension-install" || out == "welcome" || out == "prompts" ||
       out == "settings" || out == "shortcuts" || out == "tab-switcher" || out == "media" || out == "crosswindow" ||
       out == "customize" || out == "cmdbar-look" || out == "onscreen" || out == "empty" ||
       out == "delspace" || out == "pathfinder" || out == "profiles" || out == "spaces-1" ||

@@ -835,6 +835,16 @@ activation, so the bindings are re-synced on every modified key-down and on
 ⌘P, ⌘F...) are a read-only list and count as conflicts. Selftest:
 `--xenon-selftest=shortcuts`.
 
+Extension install (`chromium/xn_chromium_extension_install.mm`): Chromium's
+"Add extension?" dialog is Xenon's card (`XNPermissionPrompt.installCard`),
+centred over the dimmed page of the tab that asked. Return adds, Esc cancels;
+adding is ignored for a double click interval after the card appears. The card
+and the "Open App?" prompt share `PageModalDialog` (`xn_page_modal.{h,mm}`).
+Chromium's dialog stays for windows without Xenon chrome and for administrator
+and parent requests. New extensions are not pinned
+(`patches/xenon/xenon-no-auto-pin.patch`). Selftest:
+`--xenon-selftest=extension-install`.
+
 Recent-tab switcher (`xn_tab_switcher.{h,mm}`): each Space's store records
 the order tabs were shown in (`XNSpaceStore.recentTabs`, from every event's
 active tab; seeded once from the saved `lastActiveDate`). The commands Next /
