@@ -603,14 +603,22 @@ NSString* Trimmed(NSString* s) {
 
 - (XNTab*)addNewTabWithURL:(NSString*)url {
   XNTab* tab = Tab(url);
-  [_space.tabs addObject:tab];
-  _space.activeIndex = _space.tabs.count - 1;
+  const NSInteger top = _space.pinnedCount;  // The first unpinned row.
+  [_space.tabs insertObject:tab atIndex:top];
+  _space.activeIndex = top;
   _space.selectedFavorite = nil;
   [self notify];
   return tab;
 }
 
 - (void)openNewTabWithInput:(NSString*)input {
+- (XNTab*)appendBackgroundTabWithURL:(NSString*)url {
+  XNTab* tab = Tab(url);
+  [_space.tabs addObject:tab];
+  [self notify];
+  return tab;
+}
+
   [self addNewTabWithURL:nil];
   [self navigateActiveTabTo:input];
 }

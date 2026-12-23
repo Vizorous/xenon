@@ -3979,6 +3979,15 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   }
 }
 
+// Scrolls to the row of a tab that was just opened, with the "+ New Tab" row
+// when that is right above it.
+- (void)xn_revealOpenedTab:(XNTab*)tab {
+  const NSInteger row = [_list rowForItem:tab];
+  if (row < 0) return;
+  if (row == [_list rowForItem:kNewTabRowID] + 1) [_list.table scrollRowToVisible:row - 1];
+  [_list.table scrollRowToVisible:row];
+}
+
 // A reload under a swipe or its spring: the shown Space and the one sliding in
 // are still where they were, so the pages stay under the finger.
 - (BOOL)xn_swipeSurvivesReload {
@@ -4077,8 +4086,13 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   // table, diffed by row identity (selection only toggles |active|).
   BOOL animate = _animateNextListUpdate;
   _animateNextListUpdate = NO;
+  // A tab that was just opened and is shown: the list scrolls to its row.
+  XNTab* shown = selectedFavorite ? nil : model.store.activeTab;
+  const BOOL opened = !otherSpace && !_dragging && shown && !shown.pinned &&
+                      !shown.isFavorite && [_list rowForItem:shown] < 0;
   [_list updateWithSpace:space selectedFavorite:selectedFavorite animated:animate];
   if (otherSpace) [self xn_restoreScrollOfList:_list spaceID:space.identifier];
+  if (opened) [self xn_revealOpenedTab:shown];
   [self xn_pruneSelection];
 
   [(XNSpaceHeaderView*)_spaceHeader configureForSpace:space];

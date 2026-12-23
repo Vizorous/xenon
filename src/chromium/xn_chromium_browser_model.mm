@@ -476,9 +476,11 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   NSMutableDictionary<NSString*, XNTab*>* _favoriteTabs;
   // The registry id of this engine's Space (0: private window, no registry).
   NSInteger _spaceID;
-  // One of our own commands is opening a tab: it goes to the end of the
+  // One of our own commands is opening a tab: it goes to the top of the
   // unpinned section, not after its opener.
   BOOL _openingTab;
+  // The last item the running rebuild put at the top of the unpinned section.
+  XNStoredItem* _lastTopItem;
   // Item a WebContents opened by our own command shows (loading a row or a
   // favorite).
   NSString* _pendingItemID;
@@ -967,9 +969,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 // A WebContents that maps to no item (a new tab, a removed favorite's page,
-// after a reset): a new unpinned tab item of this window. Our own commands
-// append it; a tab Chromium opened from a page goes after the nearest
-// earlier unpinned tab in the strip (link order).
+// after a reset): a new unpinned tab item of this window. It goes to the top
+// of the unpinned section; a tab Chromium opened from a page goes after the
+// nearest earlier unpinned tab in the strip (link order). Several new ones in
+// one rebuild keep their strip order.
 - (XNStoredItem*)newItemForContents:(content::WebContents*)contents
                        atStripIndex:(int)index {
   XNStoredItem* item = [[XNStoredItem alloc] init];
@@ -980,7 +983,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
     item.url = IsNewTabURL(url) ? XNNewTabURL : NS(url.spec());
     item.title = IsNewTabURL(url) ? @"New Tab" : item.url;
   }
-  NSUInteger at = _state.tabs.count;
+  NSUInteger at = NSNotFound;
+  BOOL atTop = NO;
   if (!_openingTab && _tabStrip->GetOpenerOfTabAt(index)) {
     for (int j = index - 1; j >= 0; --j) {
       XenonTabData* data =
@@ -1013,7 +1017,19 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   if (!contents->IsLoading()) {
     NSString* title = base::SysUTF16ToNSString(contents->GetTitle());
+  if (at == NSNotFound) {
+    atTop = YES;
+    at = _lastTopItem ? [_state.tabs indexOfObjectIdenticalTo:_lastTopItem] : NSNotFound;
+    if (at != NSNotFound) {
+      ++at;
+    } else {
+      at = [_state.tabs indexOfObjectPassingTest:^BOOL(XNStoredItem* row, NSUInteger, BOOL*) {
+        return row.owner == self && !row.pinned;
+      }];
+    }
+  }
     if (!title.length) {
+  if (atTop) _lastTopItem = item;
       title = [url isEqualToString:XNNewTabURL]
                   ? @"New Tab"
                   : (gurl.has_host() ? NS(gurl.host()) : url);
@@ -1211,6 +1227,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       _services->SetActiveWebContents(stripActive);
     }
     for (int i = 0; i < _tabStrip->count(); ++i) {
+  _lastTopItem = nil;
       content::WebContents* contents = _tabStrip->GetWebContentsAt(i);
       if (!contents) {
         continue;

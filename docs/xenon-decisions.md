@@ -1034,3 +1034,10 @@ Owner request: Arc's recent-tab switcher. Files: `xn_tab_switcher.{h,mm}` (sessi
 - **windows phase:** its Ctrl+Tab / Ctrl+Shift+Tab sidebar-cycling checks now use Ctrl+PgDn / Ctrl+PgUp (Chromium's same commands); ⌃⇥ is the switcher's.
 
 Tests: Helium `tab-switcher` (Home: 8 tabs visited out of order, MRU order, six cards, ⌃⇥ shows the panel at once on MRU[1], Esc cancels and the page's keydown listener saw no Tab / Escape, held panel centred with previews for the shown and previous tab, ⇥ / ⇧⇥ wrap, release switches, quick taps toggle, a card click switches; Iso Space: only its tabs, its own order, a Space switch closes the panel, Home's history unchanged and used again; rebinding to ⌃⌥⇥: ⌃⇥ dead, ⌃⌥⇥ opens and advances, releasing ⌥ with ⌃ still down switches; Chromium's Next Tab menu item has no ⌃⇥). Standalone `TestTabSwitcher` (same flow on the mock; compiled, not run: owner present).
+
+## New tabs open on top (2026-12-23)
+
+- Owner request: a new tab (⌘T, New Tab, any opened address or restored archive entry) becomes the first row of the unpinned section, right under "+ New Tab", not the last. `-newItemForContents:atStripIndex:` in the Chromium engine; `addNewTabWithURL:` in the mock.
+- Unchanged: a link opened from a page goes right after its opener's row, a duplicate right after its source. A link from a page with no unpinned row before it (a pinned tab or a favorite) goes on top too.
+- The sidebar scrolls to a tab that was just opened and is shown (`-xn_revealOpenedTab:`), with "+ New Tab" above it. A background tab, or selecting a tab already in the list, does not scroll it.
+- Tests: standalone `TestNewTabOnTop`; selftests' `OpenPage` checks the row, then moves the page to the end so scenarios keep their page order.

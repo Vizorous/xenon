@@ -168,8 +168,8 @@ NS_ASSUME_NONNULL_BEGIN
 // shown page is copied from its surface; any other tab gives the preview
 // Chromium took when it was last left (ThumbnailTabHelper).
 - (void)thumbnailForTab:(XNTab*)tab completion:(void (^)(NSImage* _Nullable image))completion;
-// Opens a tab (New Tab page when |url| is nil) and selects it. Returns the
-// new tab (nil if it could not be opened).
+// Opens a tab (New Tab page when |url| is nil) at the top of the unpinned
+// section and selects it. Returns the new tab (nil if it could not be opened).
 - (nullable XNTab*)addNewTabWithURL:(nullable NSString*)url;
 // Command bar Enter in new-tab mode: a new foreground tab navigated to
 // |input| (URL or search terms) in one step.

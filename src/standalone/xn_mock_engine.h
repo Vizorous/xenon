@@ -68,6 +68,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSArray<NSString*>* prefetchedFaviconURLs;
 
 @property(nonatomic, readonly) XNMockWindow* window;
+// Adds a tab below every other one without showing it, as a link opened in
+// the background from the last tab.
+- (XNTab*)appendBackgroundTabWithURL:(NSString*)url;
 // The stand-in profile's cookie jar of |space|'s engine (empty for none).
 - (NSDictionary<NSString*, NSString*>*)cookiesForSpace:(XNSpace*)space;
 - (void)setCookie:(NSString*)name value:(NSString*)value inSpace:(XNSpace*)space;

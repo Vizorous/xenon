@@ -2413,7 +2413,8 @@ void RunSelfTest() {
 
   CommandBarOpen(c, b, IDC_NEW_TAB, PageURL(@"Bravo", @"lightyellow"));
   WaitFor(^{ return ActiveTitle(strip) == "Bravo"; }, 10);
-  Check(strip->count() == 2 && strip->active_index() == 1 &&
+  WaitFor(^{ return strip->active_index() == 0; }, 3);
+  Check(strip->count() == 2 && strip->active_index() == 0 &&
             ActiveTitle(strip) == "Bravo",
         [NSString stringWithFormat:@"Enter opens a real tab and navigates (count %d, "
                                    @"active %d, title %s)",
@@ -2424,9 +2425,12 @@ void RunSelfTest() {
   CommandBarOpen(c, b, IDC_NEW_TAB, @"example.com");
   WaitFor(^{ return ActiveURL(strip).find("example.com") != std::string::npos &&
                     ActiveDoneLoading(strip); }, 15);
-  Check(strip->count() == 3 && strip->active_index() == 2 &&
+  Check(strip->count() == 3 && strip->active_index() == 0 &&
             ActiveURL(strip).find("example.com") != std::string::npos,
-        [NSString stringWithFormat:@"typed host opens a third tab (%s)",
+  Check(TabRows(c).firstObject.active, @"the new tab is the first row");
+  // To the end: the next scenarios list the pages in the order they opened.
+  [model moveTabAtIndex:0 toIndex:1];
+        [NSString stringWithFormat:@"typed host opens a third tab on top (%s)",
                                    ActiveURL(strip).c_str()]);
   Spin(0.5);
   Check([OmniboxText(c) containsString:@"example.com"],
@@ -2434,6 +2438,7 @@ void RunSelfTest() {
   Check(g_saw_loading, @"loading state reached the model");
   WaitFor(^{ return [RowTitles(c) isEqualToString:StripTitles(strip)]; }, 3);
   Check([RowTitles(c) isEqualToString:StripTitles(strip)],
+  [model moveTabAtIndex:0 toIndex:2];
         [NSString stringWithFormat:@"sidebar rows = real tabs with real titles (%@ / %@)",
                                    RowTitles(c), StripTitles(strip)]);
   {
@@ -3037,13 +3042,32 @@ XNTab* OpenPage(Env& e, NSString* title, NSString* color) {
   TabStripModel* strip = e.strip;
   std::string want = base::SysNSStringToUTF8(title);
   WaitFor(^{ return ActiveTitle(strip) == want && ActiveDoneLoading(strip); }, 10);
+// Moves |tab| below every other row of its Space.
+void MoveToEnd(id<XNBrowserModelProtocol> model, XNTab* tab) {
+  NSArray<XNTab*>* tabs = model.store.space.tabs;
+  const NSUInteger at = [tabs indexOfObjectIdenticalTo:tab];
+  if (at != NSNotFound && at + 1 < tabs.count) {
+    [model moveTabAtIndex:(NSInteger)at toIndex:(NSInteger)tabs.count - 1];
+    Spin(0.1);
+  }
+}
+
   Spin(0.2);
+// A new tab opens on top of the unpinned section (checked here); it is then
+// moved to the end, so scenarios list their pages in the order they open them.
   return tab;
 }
 
 void PinTab(Env& e, XNTab* tab) {
   NSUInteger i = [e.model.store.space.tabs indexOfObjectIdenticalTo:tab];
   if (i != NSNotFound && !tab.pinned) {
+  XNSpace* space = e.model.store.space;
+  const NSUInteger at = [space.tabs indexOfObjectIdenticalTo:tab];
+  if (tab && (NSInteger)at != space.pinnedCount) {
+    Check(false, [NSString stringWithFormat:@"new tab %@ opens on top of the unpinned tabs (row %lu)",
+                                            title, (unsigned long)at]);
+  }
+  MoveToEnd(e.model, tab);
     [e.model togglePinAtIndex:(NSInteger)i];
   }
   Spin(0.1);
@@ -4238,6 +4262,7 @@ void RunPersist2() {
             home.backgroundSeed == 0 &&
             home.backgroundPoints.count == 1 && [home.patternID isEqualToString:@"none"],
         [NSString stringWithFormat:@"space backgrounds persisted incl. bg_seed (Home %lu, "
+    MoveToEnd(model, model.store.activeTab);
                                    @"Work %lu %@ seed %u)",
                                    (unsigned long)home.backgroundPoints.count,
                                    (unsigned long)work.backgroundPoints.count,
@@ -6738,7 +6763,7 @@ void RunCrossWindowScenario(Env& e) {
   NSWindow* wb = cb.window;
   [mb navigateActiveTabTo:PageURL(@"Delta", @"lightgreen")];
   WaitFor(^{ return ActiveTitle(sb) == "Delta" && ActiveDoneLoading(sb); }, 10);
-  [mb addNewTabWithURL:PageURL(@"Echo", @"khaki")];
+  XNTab* echo = [mb addNewTabWithURL:PageURL(@"Echo", @"khaki")];
   WaitFor(^{ return ActiveTitle(sb) == "Echo" && ActiveDoneLoading(sb); }, 10);
 
   // Side by side, not overlapping (A's frame is always A's own).
@@ -6989,6 +7014,7 @@ void CheckPageOnly(XenonWindow* xw, NSString* label) {
   Spin(0.4);
   Check(!c.sidebarPeeking && !c.toolbarRevealed,
         [NSString stringWithFormat:@"%@: no peek, no strip reveal", label]);
+  MoveToEnd(mb, echo);
   XNBoxView.testPointerLocationInWindow = NSMakePoint(NSMidX(root), NSMidY(root));
 }
 

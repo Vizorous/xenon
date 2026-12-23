@@ -4710,8 +4710,8 @@ void TestEmptyStateHistoryAndPinnedClose(void) {
         @"creating a tab from the empty state works");
   XNTab* b = [model addNewTabWithURL:@"https://b.example.com"];
   XNTab* t3 = [model addNewTabWithURL:@"https://c.example.com"];
-  [model selectTabAtIndex:0];  // A shown, history C, B.
-  [model closeTabAtIndex:0];
+  [model selectTab:a];  // A shown, history C, B.
+  [model closeTabAtIndex:(NSInteger)[model.store.space.tabs indexOfObject:a]];
   Check(model.store.activeTab == t3, @"history: closing A goes back to C (most recent)");
   [model closeTabAtIndex:(NSInteger)[model.store.space.tabs indexOfObject:t3]];
   Check(model.store.activeTab == b, @"history: closing C goes back to B");
@@ -5197,7 +5197,7 @@ void TestSpaceSwipeKeepsScroll(void) {
   scrollTo(300);
   swipe(-width * 0.4, 150, @"keeps scroll, second Space");
   swipe(width * 0.4, 300, @"keeps scroll, first Space");
-  [Shown(model) addNewTabWithURL:@"https://example.com/more"];
+  [Shown(model) appendBackgroundTabWithURL:@"https://example.com/more"];
   Spin(0.3);
   Check(at(scroll, 300), @"keeps scroll: a model change does not move the list");
   Dispose(c);
@@ -5980,6 +5980,50 @@ void TestTabDragSpaces(void) {
   Note(@"scenario: tab drag across spaces (edge dwell)");
   XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
+// A new tab opens at the top of the unpinned section, and the list scrolls there.
+void TestNewTabOnTop(void) {
+  Note(@"scenario: a new tab opens on top and is scrolled to");
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSpace* space = model.store.space;
+  for (int i = 0; i < 60; ++i) {
+    [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/top%d", i]];
+  }
+  [XNBrowserWindowController flushAllPendingReloads];
+  Layout(w);
+  NSScrollView* scroll = TabScroll(c);
+  auto scrollToEnd = ^{
+    NSClipView* clip = scroll.contentView;
+    [clip scrollToPoint:NSMakePoint(0, NSHeight(scroll.documentView.frame) - NSHeight(clip.bounds))];
+    [scroll reflectScrolledClipView:clip];
+    Layout(w);
+  };
+  auto shown = ^BOOL(XNTab* tab) {
+    XNSidebarTabRow* row = RowForTab(c, tab);
+    return row && NSContainsRect(NSInsetRect(scroll.contentView.bounds, -1, -1),
+                                 [row convertRect:row.bounds toView:scroll.contentView]);
+  };
+  scrollToEnd();
+  const CGFloat end = NSMinY(scroll.contentView.bounds);
+  Check(end > 100 && !shown(space.tabs[space.pinnedCount]), @"new on top: the list is scrolled to its end");
+  [model openNewTabWithInput:@"example.com"];
+  [XNBrowserWindowController flushAllPendingReloads];
+  Layout(w);
+  XNTab* added = model.store.activeTab;
+  Check(space.tabs[space.pinnedCount] == added && !added.pinned, @"new on top: first unpinned row");
+  Check(shown(added), @"new on top: the list scrolled to the new tab");
+
+  // Only an opened tab scrolls the list, not a change of a tab already there.
+  scrollToEnd();
+  added.title = @"Renamed";
+  [model selectTab:space.tabs[space.pinnedCount + 1]];
+  [XNBrowserWindowController flushAllPendingReloads];
+  Layout(w);
+  Check(fabs(NSMinY(scroll.contentView.bounds) - end) < 60, @"new on top: selecting a tab does not scroll the list");
+  Dispose(c);
+}
+
   NSWindow* w = c.window;
   XNSidebarView* sb = c.sidebar;
   XNSpace* work = model.spaceList.spaces[0];
@@ -6056,7 +6100,7 @@ void TestTabDragAutoScrollAndPeek(void) {
   Note(@"scenario: tab drag auto-scroll and peek");
   XNMockEngine* model = [XNMockEngine sampleEngine];
   for (int i = 0; i < 20; ++i) {
-    [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/%d", i]];
+    [model appendBackgroundTabWithURL:[NSString stringWithFormat:@"https://example.com/%d", i]];
   }
   [model selectTabAtIndex:0];
   XNBrowserWindowController* c = MakeBrowser(model);
@@ -6128,8 +6172,9 @@ void TestTabDragAcrossWindows(void) {
   XNMockEngine* mb = [XNMockEngine emptyEngine];
   XNTab* bNew = mb.store.space.tabs[0];
   XNTab* bravo = [mb addNewTabWithURL:@"https://bravo.example.com"];
-  XNTab* delta = [mb addNewTabWithURL:@"https://delta.example.com"];
-  [mb togglePinAtIndex:1];  // Bravo pinned: *bravo, New Tab, delta.
+  XNTab* delta = [mb appendBackgroundTabWithURL:@"https://delta.example.com"];
+  [mb selectTab:delta];
+  [mb togglePinAtIndex:0];  // Bravo pinned: *bravo, New Tab, delta.
   XNBrowserWindowController* ca = MakeBrowser(ma);
   XNBrowserWindowController* cb = MakeBrowser(mb);
   // Side by side far off-screen, never overlapping (A's frame stays A's).
@@ -7929,8 +7974,9 @@ void TestCoalescedReloads(void) {
   // reloadTabs: with both tabs.
   {
     NSArray<XNTab*>* tabs = model.store.space.tabs;
-    XNTab* a = tabs[1];
-    XNTab* b = tabs[2];
+    XNTab* a = tabs[0];  // Not the shown tab: that one reloads the toolbar.
+    XNTab* b = tabs[1];
+    Check(a != model.store.activeTab && b != model.store.activeTab, @"fixture: two tabs not shown");
     a.title = @"Coalesced A";
     b.title = @"Coalesced B";
     BeginCountingIn(c.window.contentView);  // Every live window hears every store's tabs.
@@ -8019,7 +8065,7 @@ void TestNoNeedlessRedrawOrLayout(void) {
   NSView* table = c.sidebar.tabListTable;
   BeginCountingIn(table);
   for (int i = 0; i < kAdds; ++i) {
-    [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/n%d", i]];
+    [model appendBackgroundTabWithURL:[NSString stringWithFormat:@"https://example.com/n%d", i]];
     Layout(c.window);
   }
   EndCounting();
@@ -8133,6 +8179,15 @@ void TestFindBar(void) {
   XNFindBarView* bar = [c showFindBarAnimated:NO];
   Layout(w);
   Check(c.findBarVisible && bar.superview != nil && !bar.hidden, @"find bar: shown");
+  // Constants: adds below the visible rows (AppKit re-sets its own ones in
+  // every visible row that an add on top moves).
+  BeginCounting();
+  for (int i = 0; i < kAdds; ++i) {
+    [model appendBackgroundTabWithURL:[NSString stringWithFormat:@"https://example.com/q%d", i]];
+    [c flushPendingReload];
+    [c.window.contentView layoutSubtreeIfNeeded];
+  }
+  EndCounting();
   NSRect barRect = [bar convertRect:bar.bounds toView:nil];
   NSRect toolbarRect = [c.toolbar convertRect:c.toolbar.bounds toView:nil];
   NSRect webRect = [c.webContentsContainer convertRect:c.webContentsContainer.bounds
@@ -12739,6 +12794,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestShortcutsPane);
   XN_RUN(TestReviewFixes);
   XN_RUN(TestSettingsAccessibility);
+  XN_RUN(TestNewTabOnTop);
   XN_RUN(TestDayBrowserAccessibility); XN_RUN(TestDayAccessibilityDisplay); XN_RUN(TestDaySettingsGoldens); XN_RUN(TestDaySummary);  // Xenon phase T
 #undef XN_RUN
   Check(gStrayClicks == 0, [NSString stringWithFormat:@"no synthetic click landed on a window "
