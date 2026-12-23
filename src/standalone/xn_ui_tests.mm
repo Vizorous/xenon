@@ -1983,6 +1983,43 @@ BOOL SameColor(NSColor* a, NSColor* b, NSView* inView) {
 void TestToolbarStrip(void) {
   Note(@"scenario: toolbar strip attached to the browsing area");
   XNMockEngine* model = [XNMockEngine sampleEngine];
+// The popover footer buttons light up under the pointer and still take clicks.
+void CheckFooterHover(NSView* list, NSString* title) {
+  NSButton* button = nil;
+  NSMutableArray<NSView*>* queue = [NSMutableArray arrayWithObject:list];
+  while (queue.count && !button) {
+    NSView* v = queue.firstObject;
+    [queue removeObjectAtIndex:0];
+    if ([v isKindOfClass:NSButton.class] && [((NSButton*)v).title isEqualToString:title]) button = (NSButton*)v;
+    [queue addObjectsFromArray:v.subviews];
+  }
+  XNBoxView* wash = nil;
+  for (NSView* v in button.subviews) {
+    if ([v isKindOfClass:NSClassFromString(@"XNButtonHoverView")]) wash = (XNBoxView*)v;
+  }
+  Check(wash && !wash.hovered && NSWidth(wash.frame) > 100,
+        [NSString stringWithFormat:@"%@: a hover wash, off at rest", title]);
+  if (!wash) return;
+  const NSPoint center = NSMakePoint(NSMidX(button.bounds), NSMidY(button.bounds));
+  NSEvent* event = [NSEvent mouseEventWithType:NSEventTypeMouseMoved
+                                      location:[button convertPoint:center toView:nil]
+                                 modifierFlags:0
+                                     timestamp:0
+                                  windowNumber:button.window.windowNumber
+                                       context:nil
+                                   eventNumber:0
+                                    clickCount:0
+                                      pressure:0];
+  [wash mouseEntered:event];
+  Check(wash.hovered, [NSString stringWithFormat:@"%@: lights up under the pointer", title]);
+  Check([button hitTest:[button.superview convertPoint:center fromView:button]] == button,
+        [NSString stringWithFormat:@"%@: the wash leaves clicks to the button", title]);
+  Spin(0.05);
+  Snapshot(list.window, [@"footer-hover-" stringByAppendingString:[title componentsSeparatedByString:@" "].firstObject], nil);
+  [wash mouseExited:event];
+  Check(!wash.hovered, [NSString stringWithFormat:@"%@: back to rest", title]);
+}
+
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -2093,6 +2130,7 @@ void TestToolbarStrip(void) {
   NSArray<NSButton*>* before = [c.toolbar.extensionButtons copy];
   [(NSButton*)ButtonWithToolTipIn(menu, @"Unpin from toolbar") performClick:nil];
   Spin(0.05);
+  CheckFooterHover(menu, @"Manage Extensions");
   Check(c.toolbar.extensionButtons.count == 2, @"unpin removes a toolbar button (live)");
   {
     int kept = 0;
@@ -2129,6 +2167,7 @@ void TestToolbarStrip(void) {
   [ButtonWithToolTipIn(list, @"Cancel") performClick:nil];
   Spin(0.05);
   list = c.toolbar.popover.contentViewController.view;
+  CheckFooterHover(list, @"Show all downloads");
   Check(model.store.downloads[0].state == XNDownloadStateCancelled && ContainsLabel(list, @"Cancelled") &&
             !c.toolbar.downloadsProgressShown,
         @"cancel stops the download; popover and ring update live");

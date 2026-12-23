@@ -949,7 +949,18 @@ static const CGFloat kPopoverRowHeight = 36;
 // A downloads popover that opened by itself closes after this (as Chromium's).
 static const NSTimeInterval kDownloadsAutoClose = 5;
 
-// A flat native macOS button (rounded bezel), full width of its column.
+// The hover wash over a native button, which has no hover look of its own.
+// Never takes the clicks.
+@interface XNButtonHoverView : XNBoxView
+@end
+@implementation XNButtonHoverView
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;
+}
+@end
+
+// A flat native macOS button (rounded bezel), full width of its column, lighter
+// (darker in light mode) under the pointer.
 static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   NSButton* b = [NSButton buttonWithTitle:title target:target action:action];
   b.translatesAutoresizingMaskIntoConstraints = NO;
@@ -957,6 +968,14 @@ static NSButton* FlatNativeButton(NSString* title, id target, SEL action) {
   b.controlSize = NSControlSizeLarge;
   b.font = [XNTheme fontOfSize:13 weight:NSFontWeightMedium];
   b.accessibilityLabel = title;
+  XNButtonHoverView* hover = [[XNButtonHoverView alloc] init];
+  hover.translatesAutoresizingMaskIntoConstraints = NO;
+  hover.capsule = XNLiquidGlassAvailable();
+  hover.cornerRadius = 6;
+  hover.hoverFillColor = XNDynamicColor(XNRGBA(0, 0, 0, 0.07), XNRGBA(255, 255, 255, 0.12));
+  hover.accessibilityElement = NO;
+  [b addSubview:hover];
+  XNPinEdges(hover, b, NSEdgeInsetsZero);
   return b;
 }
 
