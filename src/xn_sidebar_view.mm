@@ -3266,6 +3266,8 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   // What the last reload showed: a reload of the same Space keeps a swipe.
   NSInteger _reloadedSpaceID;
   NSInteger _reloadedSpaceIndex;
+  // Where each Space's tab list was scrolled to when it was left (by id).
+  NSMutableDictionary<NSNumber*, NSNumber*>* _listScroll;
   NSString* _neighbourFingerprint;
   NSTimer* _pagePrebuildTimer;
   CGFloat _swipeRaw;
@@ -3866,6 +3868,21 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   }
 }
 
+// One table shows every Space in turn: |list| goes back to where Space
+// |spaceID| was left (the top when it was not shown yet).
+- (void)xn_restoreScrollOfList:(XNTabList*)list spaceID:(NSInteger)spaceID {
+  NSScrollView* scroll = list.scroll;
+  [scroll layoutSubtreeIfNeeded];  // The rows' new height bounds the position.
+  NSClipView* clip = scroll.contentView;
+  NSRect to = clip.bounds;
+  to.origin.y = _listScroll[@(spaceID)].doubleValue;
+  to = [clip constrainBoundsRect:to];
+  if (NSMinY(to) != NSMinY(clip.bounds)) {
+    [clip scrollToPoint:to.origin];
+    [scroll reflectScrolledClipView:clip];
+  }
+}
+
 // A reload under a swipe or its spring: the shown Space and the one sliding in
 // are still where they were, so the pages stay under the finger.
 - (BOOL)xn_swipeSurvivesReload {
@@ -3895,6 +3912,11 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   }
   if (!keepSwipe && !_committing) {
     [self xn_cancelSwipeImmediately];
+  }
+  const BOOL otherSpace = _model.store.space.identifier != _reloadedSpaceID;
+  if (otherSpace && _reloadedSpaceID) {
+    if (!_listScroll) _listScroll = [NSMutableDictionary dictionary];
+    _listScroll[@(_reloadedSpaceID)] = @(NSMinY(_tabListScrollView.contentView.bounds));
   }
   _reloadedSpaceID = _model.store.space.identifier;
   _reloadedSpaceIndex = _model.spaceList.currentSpaceIndex;
@@ -3958,6 +3980,7 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   BOOL animate = _animateNextListUpdate;
   _animateNextListUpdate = NO;
   [_list updateWithSpace:space selectedFavorite:selectedFavorite animated:animate];
+  if (otherSpace) [self xn_restoreScrollOfList:_list spaceID:space.identifier];
   [self xn_pruneSelection];
 
   [(XNSpaceHeaderView*)_spaceHeader configureForSpace:space];
@@ -4139,7 +4162,8 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   _pageHost.edgeFadeActive = disp != 0 || neighbour >= 0;
   if (neighbour >= 0 && neighbour < (NSInteger)_model.spaceList.spaces.count &&
       neighbour != _model.spaceList.currentSpaceIndex) {
-    if (!_spaceSwipeNeighbourPage || _neighbourIndex != neighbour) {
+    const BOOL attach = !_spaceSwipeNeighbourPage || _neighbourIndex != neighbour;
+    if (attach) {
       [self xn_removeNeighbour];
       XNSpace* space = _model.spaceList.spaces[neighbour];
       XNNeighbourPage* kept = [self xn_takeKeptPageForSpace:space];
@@ -4168,6 +4192,7 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
     _neighbourSlot.frame = _pageMover.bounds;
     _spaceSwipeNeighbourPage.frame = _neighbourSlot.bounds;
     [_spaceSwipeNeighbourPage layoutSubtreeIfNeeded];
+    if (attach) [self xn_restoreScrollOfList:_neighbourList spaceID:_neighbourSpaceID];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _neighbourSlot.layer.sublayerTransform =

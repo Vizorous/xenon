@@ -5099,6 +5099,67 @@ void TestSidebarBackgroundFade(void) {
   Dispose(c);
 }
 
+// Each Space's tab list keeps its own scroll position over a swipe, and the page
+// sliding in shows it already.
+void TestSpaceSwipeKeepsScroll(void) {
+  Note(@"scenario: each Space keeps its tab list's scroll position");
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  auto fill = ^{
+    for (int i = 0; i < 40; ++i) {
+      [Shown(model) addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/%d", i]];
+    }
+    Spin(0.3);
+  };
+  fill();
+  [model selectSpaceAtIndex:1];
+  Spin(0.3);
+  fill();
+  [model selectSpaceAtIndex:0];
+  Spin(0.8);
+  Layout(w);
+  XNSidebarView* sb = c.sidebar;
+  NSScrollView* scroll = TabScroll(c);
+  const CGFloat width = NSWidth(sb.spacePageClipView.bounds);
+  auto scrollTo = ^(CGFloat y) {
+    [scroll.contentView scrollToPoint:NSMakePoint(0, y)];
+    [scroll reflectScrolledClipView:scroll.contentView];
+    Spin(0.1);
+  };
+  auto at = ^BOOL(NSScrollView* s, CGFloat y) { return s && fabs(NSMinY(s.contentView.bounds) - y) < 1; };
+  // Swipes to the other Space; |y|: where its list was left.
+  auto swipe = ^(CGFloat raw, CGFloat y, NSString* what) {
+    [sb testSwipeToRaw:raw];
+    Layout(w);
+    NSScrollView* next = ViewsOfClass(sb.spaceSwipeNeighbourPage, NSScrollView.class).firstObject;
+    Check(at(next, y), [what stringByAppendingString:@": slides in where it was"]);
+    NSUInteger rows = 0;
+    for (XNSidebarTabRow* row in ViewsOfClass(next, XNSidebarTabRow.class)) {
+      rows += NSIntersectsRect([row convertRect:row.bounds toView:next], next.bounds);
+    }
+    Check(rows > 5, [what stringByAppendingString:@": with its rows drawn"]);
+    [sb testReleaseSwipe];
+    Spin(0.8);
+    Layout(w);
+    Check(at(scroll, y), ([NSString stringWithFormat:@"%@: lands where it was (y %.0f, want %.0f)", what,
+                                                     NSMinY(scroll.contentView.bounds), y]));
+  };
+  scrollTo(0);
+  [sb testSwipeToRaw:-width * 0.4];
+  [sb testReleaseSwipe];
+  Spin(0.8);
+  scrollTo(150);
+  swipe(width * 0.4, 0, @"keeps scroll, first Space at the top");
+  scrollTo(300);
+  swipe(-width * 0.4, 150, @"keeps scroll, second Space");
+  swipe(width * 0.4, 300, @"keeps scroll, first Space");
+  [Shown(model) addNewTabWithURL:@"https://example.com/more"];
+  Spin(0.3);
+  Check(at(scroll, 300), @"keeps scroll: a model change does not move the list");
+  Dispose(c);
+}
+
 // A swipe follows the finger to its end: model changes, a pointer that leaves
 // the sidebar and a lost end event never leave it dead or stuck.
 void TestSpaceSwipeNeverSticks(void) {
@@ -12423,6 +12484,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestProceduralBackgrounds);
   XN_RUN(TestSpaceSwipe);
   XN_RUN(TestSpaceSwipeNeverSticks);
+  XN_RUN(TestSpaceSwipeKeepsScroll);
   XN_RUN(TestSidebarTopmostDuringSwipe);
   XN_RUN(TestPeekSurvivesSwipe);
   XN_RUN(TestLoadingBarSpaceColor);
