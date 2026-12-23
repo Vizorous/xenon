@@ -48,9 +48,9 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_tour.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_apps.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome_privacy.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_search_menu.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_style.h"
-#import "chrome/browser/ui/cocoa/xenon/xn_welcome_privacy.h"
 
 // Mouse-downs a test window refused because they would land on the window
 // frame (title / resize area): AppKit answers those with a modal tracking

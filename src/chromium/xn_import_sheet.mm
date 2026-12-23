@@ -9,10 +9,10 @@
 #import "../xn_browser_model.h"
 #import "../xn_space_icon.h"
 #import "../xn_theme.h"
-#import "xn_import.h"
 #import "../xn_welcome.h"
 #import "../xn_welcome_apps.h"
 #import "../xn_welcome_search_menu.h"
+#import "xn_import.h"
 #import "xn_import_reader.h"
 #import "xn_space_registry.h"
 
@@ -107,9 +107,6 @@ NSImage* AppIcon(NSString* name) {
     return YES;
   }];
 }
-}  // namespace
-
-// MARK: Views
 
 // A switch at its real size (it varies by macOS version), its right edge at
 // |right| and centred on |midY|.
@@ -119,6 +116,9 @@ NSSwitch* SwitchAt(CGFloat right, CGFloat midY) {
   sw.frame = NSMakeRect(right - size.width, round(midY - size.height / 2), size.width, size.height);
   return sw;
 }
+}  // namespace
+
+// MARK: Views
 
 @interface XNImportFlipView : NSView
 @end
@@ -188,28 +188,28 @@ NSSwitch* SwitchAt(CGFloat right, CGFloat midY) {
       bottom = MAX(bottom, y);
     }
   }
-}
-@end
-
   NSPoint centre = NSMakePoint(pad + size.width / 2, pad + size.height / 2);
   if (right >= 0)
     centre = NSMakePoint((left + right + 1) / 2.0 / kScale, (h - (top + bottom + 1) / 2.0) / kScale);
   _origin = NSMakePoint(NSMidX(self.bounds) + pad - centre.x, NSMidY(self.bounds) + pad - centre.y);
   self.needsDisplay = YES;
-// Browser card: icon, name, caption. Dimmed when the browser has no data.
+}
 - (void)drawRect:(NSRect)dirty { [_text drawAtPoint:_origin]; }
+@end
+
+// Browser card: icon, name, caption. Dimmed when the browser has no data.
 @interface XNImportChoice : NSButton
 @property(strong) NSImage* icon;
 @property(copy) NSString* caption;
 @property BOOL chosen;
 @property BOOL dimmed;
 @property BOOL hovered;
-@end
-@implementation XNImportChoice
-- (BOOL)isFlipped { return YES; }
 @property BOOL focusable;                // Embedded: Tab reaches the cards.
 @property(strong) NSColor* captionColor;
 @property(strong) NSColor* markColor;  // The chosen card's ring and check; nil: the accent.
+@end
+@implementation XNImportChoice
+- (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return _focusable; }
 - (NSRect)focusRingMaskBounds { return self.bounds; }
 - (void)drawFocusRingMask {
@@ -379,9 +379,6 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
   return self;
 }
 
-#pragma mark Shell
-
-- (void)buildShell {
 - (instancetype)initEmbeddedWithWindow:(NSWindow*)window host:(NSView*)host {
   if ((self = [super init])) {
     _parent = window;
@@ -392,8 +389,8 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
   return self;
 }
 
-  XNImportSheetWindow* w = [[XNImportSheetWindow alloc] initWithContentRect:NSMakeRect(0, 0, kW, kH)
-                                                                  styleMask:NSWindowStyleMaskBorderless
+#pragma mark Shell
+
 // The pane's text is white on glass: brighter than the sheet's secondary grey.
 - (NSColor*)secondaryColor {
   return _embedded ? [XNTheme textWithAlpha:0.76] : XNTheme.secondaryText;
@@ -420,6 +417,9 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
   return b;
 }
 
+- (void)buildShell {
+  XNImportSheetWindow* w = [[XNImportSheetWindow alloc] initWithContentRect:NSMakeRect(0, 0, kW, kH)
+                                                                  styleMask:NSWindowStyleMaskBorderless
                                                                     backing:NSBackingStoreBuffered
                                                                       defer:NO];
   w.opaque = NO;
@@ -469,9 +469,6 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
   return b;
 }
 
-- (void)configureSecondary:(NSString*)secondary primary:(NSString*)primary primaryEnabled:(BOOL)enabled {
-  CGFloat x = kW - kMargin;
-  CGFloat y = (kFooter - 32) / 2;
 // Embedded: Back / Cancel at the top left and the step's action centred at the
 // foot, as on the Welcome's other pages.
 - (void)configureWelcomeSecondary:(NSString*)secondary primary:(NSString*)primary primaryEnabled:(BOOL)enabled {
@@ -512,7 +509,7 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
   NSAccessibilityPostNotification(_canvas, NSAccessibilityLayoutChangedNotification);
 }
 
-  if (primary) {
+- (void)configureSecondary:(NSString*)secondary primary:(NSString*)primary primaryEnabled:(BOOL)enabled {
   if (_embedded) {
     [self configureWelcomeSecondary:secondary primary:primary primaryEnabled:enabled];
     [self linkKeyViews];
@@ -520,6 +517,9 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
   }
   XNImportButton* primaryButton = (XNImportButton*)_primary;
   XNImportButton* secondaryButton = (XNImportButton*)_secondary;
+  CGFloat x = kW - kMargin;
+  CGFloat y = (kFooter - 32) / 2;
+  if (primary) {
     CGFloat w = MAX(96, ceil([primary sizeWithAttributes:@{NSFontAttributeName : Font(13, NSFontWeightMedium)}].width) + 40);
     primaryButton.title = primary;
     _primary.accessibilityLabel = primary;
@@ -640,13 +640,13 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
   scroll.autohidesScrollers = YES;
   scroll.borderType = NSNoBorder;
   scroll.documentView = doc;
-  return scroll;
-}
-
   if (_embedded && scroll.hasVerticalScroller) {
     scroll.scrollerStyle = NSScrollerStyleOverlay;
     XNWelcomeInstallEdgeFade(scroll, 24);
   }
+  return scroll;
+}
+
 #pragma mark Choose
 
 - (void)detectSources {
@@ -693,14 +693,14 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
   return _sourceIndex >= 0 && _sourceIndex < static_cast<NSInteger>(_sources.count) ? _sources[_sourceIndex] : nil;
 }
 
-- (void)showChoose {
-  _hasChoose = YES;
-  if (!_sources)
 // The first step's way out: the Welcome calls it Back, like its other pages.
 - (NSString*)leaveTitle {
   return _embedded ? @"Back" : @"Cancel";
 }
 
+- (void)showChoose {
+  _hasChoose = YES;
+  if (!_sources)
     [self detectSources];
   [self show:XNImportStepChoose view:[self buildChooseView]];
   [self configureSecondary:self.leaveTitle primary:@"Continue" primaryEnabled:[self selected] != nil];
@@ -730,13 +730,13 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
     c.dimmed = !s.found;
     c.chosen = static_cast<NSInteger>(i) == _sourceIndex;
     c.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", s.name, s.caption];
-    [doc addSubview:c];
-  }
-  [root addSubview:[self scrollWithDocument:doc top:_contentTop bottom:0]];
     c.focusable = _embedded;
     c.captionColor = self.secondaryColor;
     // The accent can vanish into the pane's own colour.
     c.markColor = _embedded ? XNTheme.primaryText : nil;
+    [doc addSubview:c];
+  }
+  [root addSubview:[self scrollWithDocument:doc top:_contentTop bottom:0]];
   return root;
 }
 
@@ -1213,9 +1213,6 @@ void XNImportSheetShowStepForTesting(NSWindow* sheet, NSString* step) {
     [((XNImportSheetWindow*)sheet).controller testStep:step];
 }
 
-void XNPreviewBrowserImport(NSWindow* window,
-                            NSArray<XNImportSpace*>* spaces,
-                            BOOL routes,
 void XNImportStepsShowForTesting(NSView* steps, NSString* step) {
   if ([steps isKindOfClass:XNImportEmbeddedView.class])
     [((XNImportEmbeddedView*)steps).controller testStep:step];
@@ -1246,18 +1243,21 @@ XNImportEmbeddedView* EmbeddedImport(NSWindow* window, NSString* searchFallback,
 }
 }  // namespace
 
+void XNPreviewBrowserImport(NSWindow* window,
+                            NSArray<XNImportSpace*>* spaces,
+                            BOOL routes,
+                            NSString* searchFallback,
                             void (^finished)(void)) {
   XNPreviewBrowserImportWithNote(window, spaces, routes, nil, searchFallback, finished);
 }
-                            NSString* searchFallback,
 
 void XNPreviewBrowserImportWithNote(NSWindow* window,
                                     NSArray<XNImportSpace*>* spaces,
                                     BOOL routes,
                                     NSString* note,
+                                    NSString* searchFallback,
                                     void (^finished)(void)) {
   XNImportController* c = SheetImport(window, searchFallback, finished);
-                                    NSString* searchFallback,
   [c present];
   [c showReviewWithSpaces:spaces routes:routes note:note];
 }

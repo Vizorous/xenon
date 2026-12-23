@@ -565,12 +565,12 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   NSView* _glass;
   XNWelcomeNavigationButton* _startButton;
   XNWelcomeChoicePicker* _importPicker;
+  NSView<XNWelcomeImportSteps>* _importSteps;  // Shown in _importPicker's place.
   XNWelcomeStylePicker* _style;
   XNWelcomePrivacyPicker* _privacy;
   XNWelcomeAppPicker* _picker;
   XNWelcomePasswordPicker* _passwords;
   XNWelcomeChoicePicker* _default;
-  NSView<XNWelcomeImportSteps>* _importSteps;  // Shown in _importPicker's place.
   XNWelcomeChoicePicker* _tourPage;  // The last page: how much of a tour.
   NSArray<NSView*>* _pages;
   // Page zero is the greeting. _page eases towards _target and
@@ -889,6 +889,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 
 - (void)goToPage:(int)page {
   if (_finishAt || !_clickedAt || page == _target || page < 0 || page > (int)_pages.count) return;
+  if (_importSteps.importing) return;
   const double age = CACurrentMediaTime() - _start;
   // Forward presses finish their downstroke first; Back moves at once.
   _moveAfter = std::max(_moveAfter, page > _target ? age + kPressDelay : age);
@@ -896,7 +897,6 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   _lastAge = age;
   [_window makeFirstResponder:_window];
   _window.ignoresMouseEvents = YES;
-  if (_importSteps.importing) return;
   _link.paused = NO;
 }
 
@@ -994,15 +994,6 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   NSView<XNWelcomeImportSteps>* steps = self.onImport(_window, _choices.searchEngine, ^(BOOL imported) {
     [weakSelf closeImport:imported];
   });
-}
-
-- (void)saveStyle {
-  if (self.pageView != _style) return;
-  _choices.spaceColors = _style.points;
-  NSString* name = _style.appearanceName;
-  _choices.appearance = [name isEqualToString:@"light"]  ? XNAppearanceChoiceLight
-                        : [name isEqualToString:@"dark"] ? XNAppearanceChoiceDark
-                                                         : XNAppearanceChoiceSystem;
   if (!steps) return;
   _importSteps = steps;
   [_importPicker setContent:steps];
@@ -1022,6 +1013,15 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   if (!imported) return;
   [_importPicker showImportComplete];
   if (self.pageView == _importPicker) [self goToPage:_target + 1];
+}
+
+- (void)saveStyle {
+  if (self.pageView != _style) return;
+  _choices.spaceColors = _style.points;
+  NSString* name = _style.appearanceName;
+  _choices.appearance = [name isEqualToString:@"light"]  ? XNAppearanceChoiceLight
+                        : [name isEqualToString:@"dark"] ? XNAppearanceChoiceDark
+                                                         : XNAppearanceChoiceSystem;
   [self goToPage:_target + 1];
 }
 

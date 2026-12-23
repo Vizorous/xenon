@@ -112,11 +112,11 @@
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_welcome_favicons.h"  // Xenon welcome
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_welcome_install.h"  // Xenon welcome
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"  // Xenon welcome
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome_apps.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome_search_menu.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_helium_settings.h"
-#import "chrome/browser/ui/cocoa/xenon/xn_welcome_apps.h"
-#import "chrome/browser/ui/cocoa/xenon/xn_welcome_search_menu.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
@@ -3649,10 +3649,6 @@ bool PressImportButton(NSWindow* sheet, NSString* label) {
   NSButton* b = ImportSheetButton(sheet, label);
   return b && b.enabled && [b accessibilityPerformPress];
 }
-// Renders the sheet's content offscreen over a plain backdrop (vibrancy does
-// not render in a cached display) and writes a PNG.
-void SnapshotImportSheet(NSWindow* sheet, NSWindow* parent, NSString* name) {
-  NSString* dir = @"~/git/xenon/docs/xenon-verify/import-ui";
 // The import steps inside the welcome pane, or nil.
 NSView* EmbeddedImportSteps(NSView* page) {
   return ViewsOfClass(page, NSClassFromString(@"XNImportEmbeddedView")).firstObject;
@@ -3709,6 +3705,10 @@ void SnapshotWelcomeImport(NSWindow* pane, NSString* name) {
   pane.appearance = nil;
 }
 
+// Renders the sheet's content offscreen over a plain backdrop (vibrancy does
+// not render in a cached display) and writes a PNG.
+void SnapshotImportSheet(NSWindow* sheet, NSWindow* parent, NSString* name) {
+  NSString* dir = @"~/git/xenon/docs/xenon-verify/import-ui";
   [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
   for (NSString* mode in @[@"light", @"dark"]) {
     NSAppearance* appearance = [NSAppearance appearanceNamed:[mode isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
@@ -3757,12 +3757,6 @@ void RunBrowserImport() {
     [plan.history addObject:@{@"title":@"Visit", @"url":@"https://example.test/visit", @"date":NSDate.date, @"count":@2}];
     if (!plans.count)
       [plan.rules addObject:@{@"pattern":@"example.test", @"exact":@NO}];
-    [plans addObject:plan];
-  }
-  NSWindow* window = e.c.window;
-  __block bool accepted = false;
-  NSMenu* application = [NSApp.mainMenu itemAtIndex:0].submenu;
-  xenon::InstallChromiumSettingsMenuItem();
     // One engine every profile has, one Xenon does not include.
     if (!plans.count) {
       plan.searchKeyword = @"bing.com";
@@ -3770,6 +3764,12 @@ void RunBrowserImport() {
     } else {
       plan.searchName = @"Example Search";
     }
+    [plans addObject:plan];
+  }
+  NSWindow* window = e.c.window;
+  __block bool accepted = false;
+  NSMenu* application = [NSApp.mainMenu itemAtIndex:0].submenu;
+  xenon::InstallChromiumSettingsMenuItem();
   NSString* importTitle = @"Import from Another Browser…";
   NSMenuItem* command = [application itemWithTitle:importTitle];
   NSUInteger importCount = 0;
@@ -4100,12 +4100,6 @@ void RunBrowserImport() {
         link.action == XNPathfinderActionAsk && [link matchesURL:@"https://example.test/path"] &&
         ![link matchesURL:@"https://exampleXtest/path"], @"Arc rule targets new profile and escapes literal dots");
   Check(![added[0].profileDir isEqual:added[1].profileDir], @"shared favorites, separate profiles");
-  for (XNStoredSpace* space in added) {
-    Profile* profile = [registry loadedProfileForSpace:space];
-    Check(profile && profile != e.b->GetProfile(), @"new Chromium profile");
-    if (!profile) continue;
-    XNProfileState* state = [XNProfileState stateForProfile:profile];
-    Check([space.backgroundHexes.firstObject isEqual:@"#558833"] && [space.emoji isEqual:@"🌳"], @"space look");
   {
     auto engineOf = ^std::u16string(Profile* profile) {
       TemplateURLService* turls =
@@ -4118,6 +4112,12 @@ void RunBrowserImport() {
     Check(known == u"bing.com", @"the old engine wins over the Welcome pick");
     Check(fallback == u"google.com", @"an engine Xenon lacks falls back to the Welcome pick");
   }
+  for (XNStoredSpace* space in added) {
+    Profile* profile = [registry loadedProfileForSpace:space];
+    Check(profile && profile != e.b->GetProfile(), @"new Chromium profile");
+    if (!profile) continue;
+    XNProfileState* state = [XNProfileState stateForProfile:profile];
+    Check([space.backgroundHexes.firstObject isEqual:@"#558833"] && [space.emoji isEqual:@"🌳"], @"space look");
     Check(state.favorites.count == 1 && state.archive.count == 1, @"favorites and archive");
     Check(state.tabs.count == 3 && state.tabs.firstObject.pinned &&
           [state.tabs.firstObject.folderID isEqual:@"folder"] && !state.tabs.lastObject.pinned,

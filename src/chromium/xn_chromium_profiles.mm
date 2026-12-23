@@ -109,7 +109,6 @@ void WhenTemplateURLsLoaded(const base::FilePath& path,
       base::Milliseconds(100));
 }
 
-}  // namespace
 // Makes the engine with |keyword| the default: nil, or why it could not.
 NSString* SetDefaultSearchEngine(Profile* profile, NSString* keyword) {
   TemplateURLService* turls = TemplateURLsOf(profile);
@@ -126,8 +125,8 @@ NSString* SetDefaultSearchEngine(Profile* profile, NSString* keyword) {
   return nil;
 }
 
+}  // namespace
 
-@implementation XNChromiumBrowserModel (XNProfiles)
 void XNSetImportedSearchEngine(Profile* profile,
                                NSString* source,
                                NSString* fallback,
@@ -153,6 +152,7 @@ void XNSetImportedSearchEngine(Profile* profile,
   });
 }
 
+@implementation XNChromiumBrowserModel (XNProfiles)
 
 #pragma mark Profiles
 
