@@ -1536,10 +1536,10 @@ wpage() { # text that only this page has
   shot "nopage" >/dev/null; fail "welcome page with \"$1\" did not show"
 }
 PG_IMPORT="Import data or start fresh?"; PG_STYLE="AXRadioButton Auto"; PG_PRIVACY="AXStaticText Search engine"
-PG_GOODIES="Enable Pathfinder"; PG_APPS="AXCheckBox Gmail"; PG_PASS="Pick a password manager"; PG_DEFAULT="Am I your favorite?"
-wstart() { wc_ "Get Started"; wpage "$PG_PRIVACY"; }
-# Leave the search page, pass Xenon goodies and skip the import: on to Style.
-wfresh() { wc_ "Continue"; wpage "$PG_GOODIES"; wc_ "Continue"; wpage "$PG_IMPORT"; wc_ "Start fresh"; wpage "$PG_STYLE"; }
+PG_APPS="AXCheckBox Gmail"; PG_PASS="Pick a password manager"; PG_DEFAULT="Am I your favorite?"
+wstart() { wc_ "Get Started"; wpage "$PG_IMPORT"; }
+# Skip the import: the start-fresh order, on to Style.
+wfresh() { wc_ "Start fresh"; wpage "$PG_STYLE"; }
 # Scroll the right-hand list of the privacy / password page down.
 wscroll_down() {
   [ -n "${DRY:-}" ] && { say "[dry] scroll the list"; return 0; }
@@ -1614,19 +1614,8 @@ sc_welcome_full() { # natural first run, every page and control, Google, Bitward
   wlaunch wfull natural
   shot 0-hello >/dev/null
   wstart
-  wc_ "Allow downloading the !bangs list" AXButton
-  wc_ "Proxy extension downloads and updates" AXButton
-  wscroll_down
-  wc_ "Allow downloading filter lists for uBlock Origin" AXButton
-  wc_ "Allow automatic browser updates" AXButton
-  shot 1-toggles-off >/dev/null
-  local e
-  for e in Kagi Startpage Brave Ecosia Qwant Bing DuckDuckGo Google; do wengine "$e"; done
-  shot 1-privacy >/dev/null
   wfresh
   wc_ "Back"; wpage "$PG_IMPORT"; softv "Back from Style returns to the import choice" 0
-  wc_ "Back"; wpage "$PG_GOODIES"; softv "Back from the import choice returns to Xenon goodies" 0
-  wc_ "Back"; wpage "$PG_PRIVACY"; softv "Back from Xenon goodies returns to the search page" 0
   wfresh
   wc_ "Light" AXRadioButton; wc_ "Dark" AXRadioButton
   wc_ "Triadic" AXRadioButton; wc_ "Colour 14" AXRadioButton
@@ -1638,10 +1627,20 @@ sc_welcome_full() { # natural first run, every page and control, Google, Bitward
   wc_ "Gmail" AXCheckBox
   has "Add 2 apps"; softv "deselect reads Add 2 apps" $?
   shot 3-apps >/dev/null
-  wc_ "Add 2 apps"; wpage "$PG_PASS"
+  wc_ "Add 2 apps"; wpage "$PG_PRIVACY"
   wc_ "Back"; wpage "$PG_APPS"
   has "Add 2 apps"; softv "Back keeps the app picks" $?
-  wc_ "Add 2 apps"; wpage "$PG_PASS"
+  wc_ "Add 2 apps"; wpage "$PG_PRIVACY"
+  wc_ "Allow downloading the !bangs list" AXButton
+  wc_ "Proxy extension downloads and updates" AXButton
+  wscroll_down
+  wc_ "Allow downloading filter lists for uBlock Origin" AXButton
+  wc_ "Allow automatic browser updates" AXButton
+  shot 1-toggles-off >/dev/null
+  local e
+  for e in Kagi Startpage Brave Ecosia Qwant Bing DuckDuckGo Google; do wengine "$e"; done
+  shot 1-privacy >/dev/null
+  wc_ "Continue"; wpage "$PG_PASS"
   wc_ "Add Proton Pass"; wc_ "Add Bitwarden"
   has "Remove Bitwarden" && ! has "Remove Proton Pass"; softv "one password manager at a time" $?
   wc_ "Remove Bitwarden"
@@ -1677,24 +1676,25 @@ sc_welcome_full() { # natural first run, every page and control, Google, Bitward
 sc_welcome_services_off() { # connection off, Light, Kagi, all 12 apps, password Skip
   wlaunch wsvc natural
   wstart
+  wfresh; wc_ "Light" AXRadioButton
+  wc_ "Continue"; wpage "$PG_APPS"
+  local a
+  for a in Gmail Calendar Drive YouTube Slack Notion Figma GitHub Instagram ChatGPT Claude WhatsApp; do wc_ "$a" AXCheckBox; done
+  has "Add 12 apps"; softv "twelve picks read Add 12 apps" $?
+  shot 12-apps >/dev/null
+  wc_ "Add 12 apps"; wpage "$PG_PRIVACY"
   wc_ "Allow connecting to Helium services" AXButton
   wc_ "Allow downloading the !bangs list" AXButton
   shot connection-off >/dev/null
   wengine Kagi
-  wfresh; wc_ "Light" AXRadioButton
-  wc_ "Continue"; wpage "$PG_APPS"
-  local a
-  for a in Gmail Calendar Drive YouTube Slack Notion Figma GitHub Instagram ChatGPT Claude Spotify; do wc_ "$a" AXCheckBox; done
-  has "Add 12 apps"; softv "twelve picks read Add 12 apps" $?
-  shot 12-apps >/dev/null
-  wc_ "Add 12 apps"; wpage "$PG_PASS"
+  wc_ "Continue"; wpage "$PG_PASS"
   wc_ "Skip for now"; wfinish
   wquit
   chk "toggle: services connection off" 'svc("enabled") is False'
   chk "disabled toggle ignores clicks (!bangs still on)" 'svc("bangs") is True'
   chk "appearance Light" 'X.get("appearance_choice") == 1'
   chk "search engine Kagi" 'ENGINE == "kagi.com"'
-  chk "all 12 apps pinned" 'len(FAV) == 12 and FAV[0] == "https://mail.google.com/" and FAV[-1] == "https://open.spotify.com/"'
+  chk "all 12 apps pinned" 'len(FAV) == 12 and FAV[0] == "https://mail.google.com/" and FAV[-1] == "https://web.whatsapp.com/"'
   chk "no password manager pending" 'not X.get("welcome_password_manager")'
   chk "no store tab when skipped" '"chromewebstore" not in json.dumps(F)'
   wagain wsvc
@@ -1705,10 +1705,11 @@ sc_welcome_services_off() { # connection off, Light, Kagi, all 12 apps, password
 sc_welcome_install() { # untouched Style, connection off and on again, Brave, apps Skip, 1Password install route
   wlaunch winst natural
   wstart
+  wfresh; wc_ "Continue"; wpage "$PG_APPS"
+  wc_ "Skip for now"; wpage "$PG_PRIVACY"
   wc_ "Allow connecting to Helium services" AXButton; wc_ "Allow connecting to Helium services" AXButton
   wengine Brave
-  wfresh; wc_ "Continue"; wpage "$PG_APPS"
-  wc_ "Skip for now"; wpage "$PG_PASS"
+  wc_ "Continue"; wpage "$PG_PASS"
   wscroll_down; wc_ "Add iCloud Passwords"
   has "Remove iCloud Passwords"; softv "the last password manager in the scrolled list can be picked" $?
   wc_ "Continue"; wfinish
@@ -1731,9 +1732,10 @@ sc_welcome_existing() { # existing profile with 2 favorites: apps appended, no d
   seed_favs wexist https://github.com/ https://example.invalid/
   wlaunch wexist forced
   wstart
-  wengine Startpage
   wfresh; wc_ "Continue"; wpage "$PG_APPS"
-  wc_ "GitHub" AXCheckBox; wc_ "Gmail" AXCheckBox; wc_ "Add 2 apps"; wpage "$PG_PASS"
+  wc_ "GitHub" AXCheckBox; wc_ "Gmail" AXCheckBox; wc_ "Add 2 apps"; wpage "$PG_PRIVACY"
+  wengine Startpage
+  wc_ "Continue"; wpage "$PG_PASS"
   wc_ "Skip for now"; wfinish
   wquit
   chk "apps appended after existing favorites, no duplicate" 'FAV == ["https://github.com/", "https://example.invalid/", "https://mail.google.com/"]'
@@ -1748,9 +1750,10 @@ sc_welcome_favfull() { # 12 favorites already: picks replace nothing; Ecosia, th
   seed_favs wfavfull "${urls[@]}"
   wlaunch wfavfull forced
   wstart
-  wengine Qwant
   wfresh; wc_ "Continue"; wpage "$PG_APPS"
-  wc_ "Slack" AXCheckBox; wc_ "Notion" AXCheckBox; wc_ "Add 2 apps"; wpage "$PG_PASS"
+  wc_ "Slack" AXCheckBox; wc_ "Notion" AXCheckBox; wc_ "Add 2 apps"; wpage "$PG_PRIVACY"
+  wengine Qwant
+  wc_ "Continue"; wpage "$PG_PASS"
   wc_ "Skip for now"; wfinish
   wquit
   chk "full favorites are never replaced" 'FAV == ["https://seed%d.invalid/" % i for i in range(1, 13)]'
@@ -1785,12 +1788,13 @@ sc_welcome_cmdw() { # Cmd+N swallowed, Esc goes back a page, Bing then DuckDuckG
   drv key cmd+n; sleep 1
   if [ -z "${DRY:-}" ]; then [ "$(drv windows | grep -c .)" -eq 1 ]; softv "Cmd+N does nothing while the welcome is up" $?; fi
   wstart
+  wfresh; wc_ "Dark" AXRadioButton
+  wc_ "Continue"; wpage "$PG_APPS"; wc_ "Skip for now"; wpage "$PG_PRIVACY"
   wengine Bing
   wc_ "Search engine" AXPopUpButton
   drv key escape; sleep 1
   has "AXMenuItem Bing"; [ $? -ne 0 ] && has "$PG_PRIVACY"; softv "Esc closes the search menu only" $?
-  wfresh; wc_ "Dark" AXRadioButton
-  drv key escape; wpage "$PG_IMPORT"; softv "Esc goes back one page" 0
+  drv key escape; wpage "$PG_APPS"; softv "Esc goes back one page" 0
   drv key cmd+w; wbrowser
   wquit
   chk "Cmd+W: defaults only (Dark and Bing dropped)" 'X.get("appearance_choice", 0) == 0 and ENGINE in (None, "duckduckgo.com") and FAV == []'

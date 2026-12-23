@@ -150,6 +150,7 @@ NSImageView* ManagerLogo(NSString* icon) {
   XNWelcomeNavigationButton* _back;
   XNWelcomeNavigationButton* _continue;
   NSTextField* _status;
+  NSTextField* _explanation;
   NSMutableArray<XNWelcomePasswordAddPill*>* _pills;
   NSMutableArray<NSView*>* _cards;
   NSInteger _picked;
@@ -183,12 +184,9 @@ NSImageView* ManagerLogo(NSString* icon) {
   NSFont* body = [NSFont systemFontOfSize:16];
   Label(_intro, @"I don't keep", heading, 1, NSMakeRect(48, 356, 370, 54));
   Label(_intro, @"your secrets.", heading, 1, NSMakeRect(48, 313, 370, 54));
-  NSTextField* explanation = Wrapping(
-      @"Xenon is based on Helium, which disables Chromium’s built-in password saving. "
-      @"For security, we recommend a third-party password manager to save and autofill your passwords.",
-      body, 0.76, 360);
-  [explanation setFrameOrigin:NSMakePoint(49, 307 - NSHeight(explanation.frame))];
-  [_intro addSubview:explanation];
+  _explanation = Wrapping(@"", body, 0.76, 360);
+  [_intro addSubview:_explanation];
+  self.passwordsNotImported = NO;
 
   // What happens next, in one line under the text.
   _status = Wrapping(@"", [NSFont systemFontOfSize:12.5], 0.6, 340);
@@ -270,6 +268,18 @@ NSImageView* ManagerLogo(NSString* icon) {
 }
 
 - (BOOL)acceptsFirstResponder { return YES; }
+
+- (void)setPasswordsNotImported:(BOOL)notImported {
+  _passwordsNotImported = notImported;
+  _explanation.stringValue = notImported
+      ? @"Your passwords weren’t imported. Xenon is based on Helium, which disables Chromium’s "
+        @"built-in password saving, so bring them over with a third-party password manager."
+      : @"Xenon is based on Helium, which disables Chromium’s built-in password saving. "
+        @"For security, we recommend a third-party password manager to save and autofill your passwords.";
+  [_explanation setFrameSize:NSMakeSize(360, std::ceil([_explanation.cell cellSizeForBounds:
+      NSMakeRect(0, 0, 360, CGFLOAT_MAX)].height))];
+  [_explanation setFrameOrigin:NSMakePoint(49, 307 - NSHeight(_explanation.frame))];
+}
 
 - (void)back:(id)sender { self.onBack(); }
 - (void)next:(id)sender { self.onContinue(); }

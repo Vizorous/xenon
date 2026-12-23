@@ -7,8 +7,6 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"
 
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
-#import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
-#import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 
 NSString* XNWelcomeSearchEngineID(NSString* keyword, NSArray<NSString*>* engineIDs) {
   if (!keyword.length) {
@@ -56,90 +54,11 @@ NSArray<XNSearchEngineInfo*>* XNSortedSearchEngines(NSArray<XNSearchEngineInfo*>
   return sorted;
 }
 
-@implementation XNWelcomeRedirect
-+ (instancetype)redirectWithHost:(NSString*)host profileID:(NSString*)profileID {
-  XNWelcomeRedirect* redirect = [[XNWelcomeRedirect alloc] init];
-  redirect->_host = [host copy];
-  redirect->_profileID = [profileID copy];
-  return redirect;
-}
-- (NSString*)description {
-  return [NSString stringWithFormat:@"%@>%@", _host, _profileID];
-}
-@end
-
-NSString* XNWelcomeRedirectHost(NSString* input) {
-  NSString* text = [input stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-  if (!text.length || [text rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) {
-    return nil;
-  }
-  if (![text containsString:@"://"]) {
-    // "mailto:someone@example.com" is not a site.
-    if ([text containsString:@"@"]) return nil;
-    text = [@"https://" stringByAppendingString:text];
-  }
-  NSURLComponents* parts = [NSURLComponents componentsWithString:text];
-  NSString* scheme = parts.scheme.lowercaseString;
-  if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) {
-    return nil;
-  }
-  NSString* host = parts.host;
-  if (@available(macOS 13.0, *)) {
-    host = parts.encodedHost;  // Punycode, as a navigation's URL has it.
-  }
-  host = host.lowercaseString;
-  if ([host hasSuffix:@"."]) host = [host substringToIndex:host.length - 1];
-  if ([host hasPrefix:@"www."] && [[host substringFromIndex:4] containsString:@"."]) {
-    host = [host substringFromIndex:4];
-  }
-  NSString* const kSite = @"([a-z0-9_]([a-z0-9_-]*[a-z0-9_])?\\.)+[a-z][a-z0-9-]*[a-z0-9]";
-  return [[NSPredicate predicateWithFormat:@"SELF MATCHES %@", kSite] evaluateWithObject:host ?: @""] ? host : nil;
-}
-
-NSString* XNWelcomeRedirectPattern(NSString* host) {
-  return [NSString stringWithFormat:@"^https?://([^/?#@]*@)?([^/?#@:]*\\.)?%@\\.?(:[0-9]+)?([/?#]|$)",
-                                    [NSRegularExpression escapedPatternForString:host]];
-}
-
-static void ApplyPathfinder(XNWelcomeChoices* choices, XNPathfinderStore* store) {
-  if (choices.pathfinderEnabled) store.enabled = choices.pathfinderEnabled.boolValue;
-  if (choices.checkAccessAcrossProfiles) store.smartCheckEnabled = choices.checkAccessAcrossProfiles.boolValue;
-  // Each goes on top, the more specific host last, so it matches first.
-  NSArray<XNWelcomeRedirect*>* redirects = [choices.redirects
-      sortedArrayWithOptions:NSSortStable
-             usingComparator:^NSComparisonResult(XNWelcomeRedirect* a, XNWelcomeRedirect* b) {
-               return [@([a.host componentsSeparatedByString:@"."].count)
-                   compare:@([b.host componentsSeparatedByString:@"."].count)];
-             }];
-  for (XNWelcomeRedirect* redirect in redirects) {
-    if (![store profileWithID:redirect.profileID]) continue;
-    NSString* pattern = XNWelcomeRedirectPattern(redirect.host);
-    BOOL present = NO;
-    for (XNPathfinderRule* rule in store.rules) {
-      present |= rule.mode == XNPathfinderMatchModeRegex && rule.action == XNPathfinderActionAuto &&
-                 [rule.pattern isEqualToString:pattern] &&
-                 [rule.targetProfileID isEqualToString:redirect.profileID];
-    }
-    if (present) continue;
-    [store insertRule:[XNPathfinderRule ruleWithPattern:pattern
-                                                   mode:XNPathfinderMatchModeRegex
-                                          targetProfile:redirect.profileID
-                                                 action:XNPathfinderActionAuto]
-              atIndex:0];
-  }
-}
-
 void XNApplyWelcomeChoices(XNWelcomeChoices* choices, id<XNBrowserModelProtocol> model) {
   if (!choices || !model) {
     return;
   }
   XNApplyAppearance(choices.appearance);
-
-  // The same store, shell state and profile setting Settings writes.
-  ApplyPathfinder(choices, XNPathfinderStore.shared);
-  if (choices.sidebarPeek) {
-    XNShellState.defaultPeekEnabled = choices.sidebarPeek.boolValue;
-  }
 
   XNSpace* space = model.store.space;
   if (space && choices.spaceColors.count) {
@@ -163,12 +82,6 @@ void XNApplyWelcomeChoices(XNWelcomeChoices* choices, id<XNBrowserModelProtocol>
 
   NSString* profileID = space.profileIdentifier;
   if (profileID.length && !model.privateWindow) {
-    if (choices.archiveInterval) {
-      [model setProfileSetting:XNProfileSettingArchiveInterval
-                         value:choices.archiveInterval
-                    forProfile:profileID
-                    completion:nil];
-    }
     NSString* keyword = choices.searchEngine.length ? choices.searchEngine : @"duckduckgo";
     __weak id<XNBrowserModelProtocol> weakModel = model;
     [model loadSettingsForProfile:profileID

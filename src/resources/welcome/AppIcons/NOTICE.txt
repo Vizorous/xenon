@@ -1,10 +1,15 @@
 App marks identify their respective services and belong to their owners.
 
 Gmail, Calendar and Drive (2020), YouTube, Slack, Notion, Figma, GitHub,
-OpenAI (ChatGPT), Claude and Spotify come from Gil Barbara's SVG Logos
+OpenAI (ChatGPT) and Claude come from Gil Barbara's SVG Logos
 collection (CC0-1.0) via Iconify. GitHub and OpenAI use white for dark glass.
 https://github.com/gilbarbara/logos
 https://github.com/iconify/icon-sets/blob/master/json/logos.json
+
+WhatsApp is the WhatsAppOutlined mark from Ant Design Icons
+(@ant-design/icons-svg, MIT, Copyright (c) 2018-present Ant Design), coloured
+#25D366. The MIT terms below apply to it too.
+https://github.com/ant-design/ant-design-icons
 
 Instagram comes from Skill Icons via Iconify.
 https://github.com/tandpfun/skill-icons

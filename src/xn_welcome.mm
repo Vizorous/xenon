@@ -35,7 +35,6 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_apps.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_default.h"
-#import "chrome/browser/ui/cocoa/xenon/xn_welcome_goodies.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_passwords.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_privacy.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_style.h"
@@ -536,7 +535,6 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   }
   choices.heliumServices = services;
   choices.searchEngine = @"duckduckgo";
-  choices.redirects = @[];
   choices.appURLs = @[];
   choices.tour = XNTourTrackNone;
   return choices;
@@ -544,12 +542,11 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 
 - (NSString*)description {
   return [NSString stringWithFormat:@"<XNWelcomeChoices completed=%d appearance=%ld colors=%lu "
-                                    @"services=%@ search=%@ pathfinder=%@ accessCheck=%@ redirects=%@ archive=%@ peek=%@ "
+                                    @"services=%@ search=%@ "
                                     @"apps=%@ passwords=%@ default=%d tour=%ld>",
                                     _completed, (long)_appearance, (unsigned long)_spaceColors.count,
                                     _heliumServices, _searchEngine,
-                                    _pathfinderEnabled, _checkAccessAcrossProfiles, _redirects,
-                                    _archiveInterval, _sidebarPeek, _appURLs,
+                                    _appURLs,
                                     _passwordManagerExtensionID, _makeDefaultBrowser, (long)_tour];
 }
 
@@ -573,12 +570,15 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   NSView<XNWelcomeImportSteps>* _importSteps;  // Shown in _importPicker's place.
   XNWelcomeStylePicker* _style;
   XNWelcomePrivacyPicker* _privacy;
-  XNWelcomeGoodiesPicker* _goodies;
   XNWelcomeAppPicker* _picker;
   XNWelcomePasswordPicker* _passwords;
   XNWelcomeChoicePicker* _default;
   XNWelcomeChoicePicker* _tourPage;  // The last page: how much of a tour.
   NSArray<NSView*>* _pages;
+  // The import in the steps shown runs (in the background).
+  BOOL _importStarted;
+  // What has been imported so far, and what it was before the running import.
+  BOOL _imported, _sidebarImported, _wasImported, _wasSidebarImported;
   // Page zero is the greeting. _page eases towards _target and
   // starts moving at _moveAfter (age), after a forward press settles.
   double _page, _lastAge, _moveAfter;
@@ -875,8 +875,8 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 - (void)escape {
   if (_window.attachedSheet) return;
   if (self.pageView == _privacy && [_privacy closeMenu]) return;
-  if (self.pageView == _goodies && [_goodies endEditing]) return;
-  if (_importSteps) {
+  // Once the import runs, Esc goes back a page like anywhere else.
+  if (_importSteps && !_importStarted && self.pageView == _importPicker) {
     [_importSteps escape];
     return;
   }
@@ -960,8 +960,6 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
     _style.onColorsChanged = ^(NSArray<NSColor*>* points) { [weakSelf tintPane:points]; };
     _privacy = [[XNWelcomePrivacyPicker alloc] initWithFrame:_glass.frame services:nil searchEngine:nil];
     _privacy.onContinue = ^{ [weakSelf savePrivacy]; };
-    _goodies = [[XNWelcomeGoodiesPicker alloc] initWithFrame:_glass.frame];
-    _goodies.onContinue = ^{ [weakSelf saveGoodies]; };
     _picker = [[XNWelcomeAppPicker alloc] initWithFrame:_glass.frame pinnedApps:@[]];
     _picker.onFinish = ^(NSArray<NSString*>* ids) { [weakSelf finishWithApps:ids]; };
     _passwords = [[XNWelcomePasswordPicker alloc] initWithFrame:_glass.frame extensionId:nil];
@@ -978,14 +976,20 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
                                                                 @"Leave me alone, I know what I'm doing" ]];
     _tourPage.onChoose = ^(NSInteger index) { [weakSelf finishWithTour:index]; };
 
-    // Search first: the import falls back to the engine picked there.
-    _pages = _importPicker ? @[_privacy, _goodies, _importPicker, _style, _picker, _passwords, _default, _tourPage]
-                           : @[_privacy, _goodies, _style, _picker, _passwords, _default, _tourPage];
-    for (NSView* page in _pages) {
+    NSMutableArray<NSView*>* all = [NSMutableArray arrayWithObjects:_style, _picker, _privacy, _passwords,
+                                                                     _default, _tourPage, nil];
+    if (_importPicker) [all insertObject:_importPicker atIndex:0];
+    for (NSView* page in all) {
       ClipToPane(page.layer);
       [(id)page setOnBack:^{ [weakSelf goToPage:weakSelf.page - 1]; }];
       page.hidden = YES;
       [_window.contentView addSubview:page];
+    }
+    // With the import page, the rest follows from the choice made there.
+    if (_importPicker) {
+      _pages = @[ _importPicker ];
+    } else {
+      [self orderPages];
     }
   }
   _page = 0;
@@ -993,9 +997,31 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   [self goToPage:1];
 }
 
+// The pages for what was imported so far (see xn_welcome.h). Only pages after
+// the import page change, and only while it is the one shown.
+- (void)orderPages {
+  NSMutableArray<NSView*>* pages = [NSMutableArray array];
+  if (_importPicker) [pages addObject:_importPicker];
+  if (!_imported) {
+    [pages addObjectsFromArray:@[ _style, _picker, _privacy, _passwords ]];
+  } else if (_sidebarImported) {
+    [pages addObjectsFromArray:@[ _passwords, _privacy ]];
+  } else {
+    [pages addObjectsFromArray:@[ _passwords, _style, _picker, _privacy ]];
+  }
+  [pages addObjectsFromArray:@[ _default, _tourPage ]];
+  _passwords.passwordsNotImported = _imported;
+  for (NSView* page in _pages) {
+    if (![pages containsObject:page]) page.hidden = YES;
+  }
+  _pages = pages;
+}
+
 - (void)chooseImport:(BOOL)shouldImport {
   if (_finishAt || self.pageView != _importPicker || _window.attachedSheet || _importSteps) return;
   if (!shouldImport) {
+    // After an import this button reads "Continue".
+    if (!_imported) [self orderPages];
     [self goToPage:_target + 1];
     return;
   }
@@ -1004,18 +1030,48 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
     [weakSelf closeImport:imported];
   });
   if (!steps) return;
+  steps.started = ^(NSString* browser) { [weakSelf importStarted:browser]; };
+  steps.failed = ^BOOL { return [weakSelf importFailed]; };
   _importSteps = steps;
   [_importPicker setContent:steps];
+}
+
+- (void)importStarted:(NSString*)browser {
+  if (!_importSteps || _finishAt) return;
+  if (!_importStarted) {
+    _importStarted = YES;
+    _wasImported = _imported;
+    _wasSidebarImported = _sidebarImported;
+    _imported = YES;
+    // Browsers with a sidebar of their own: their people need no Style or Apps.
+    _sidebarImported |= [@[ @"Arc", @"Zen", @"Dia" ] containsObject:browser ?: @""];
+    [self orderPages];
+  }
+  if (self.pageView == _importPicker) [self goToPage:_target + 1];
+}
+
+// Back to the import page, where the steps show what went wrong. From the
+// greeting, "Get Started" leads there anyway.
+- (BOOL)importFailed {
+  if (_finishAt || _finished || !_window || !_importSteps) return NO;
+  if (_clickedAt) [self goToPage:1];
+  return YES;
 }
 
 - (void)removeImportSteps {
   if (!_importSteps) return;
   _importSteps = nil;
+  _importStarted = NO;
   [_importPicker setContent:nil];
 }
 
 - (void)closeImport:(BOOL)imported {
   if (!_importSteps) return;
+  // A started import that created nothing counts for nothing.
+  if (_importStarted && !imported) {
+    _imported = _wasImported;
+    _sidebarImported = _wasSidebarImported;
+  }
   [self removeImportSteps];
   [_window makeFirstResponder:self.pageView];
   NSAccessibilityPostNotification(_importPicker, NSAccessibilityLayoutChangedNotification);
@@ -1044,16 +1100,6 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   }];
   _choices.heliumServices = services;
   _choices.searchEngine = _privacy.searchEngine ?: @"duckduckgo";
-  [self goToPage:_target + 1];
-}
-
-- (void)saveGoodies {
-  if (self.pageView != _goodies || ![_goodies commit]) return;
-  _choices.pathfinderEnabled = @(_goodies.pathfinderEnabled);
-  _choices.checkAccessAcrossProfiles = @(_goodies.checkAccessAcrossProfiles);
-  _choices.redirects = _goodies.redirects;
-  _choices.archiveInterval = _goodies.archiveInterval;
-  _choices.sidebarPeek = _goodies.sidebarPeek;
   [self goToPage:_target + 1];
 }
 
@@ -1134,26 +1180,26 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
       [self updateStartButton:age];
     } else if (!_previewInteraction) {
       // Input is event-driven. No display-link work while choosing.
-      [_window makeFirstResponder:self.pageView];
+      const BOOL steps = _importSteps && self.pageView == _importPicker;
+      [_window makeFirstResponder:steps ? _importSteps : self.pageView];
       _link.paused = YES;
     }
   }
   if (_previewInteraction && _target > 0) {
-    // Privacy steps, goodies, style steps (each ending on Continue), app picks,
-    // then a password manager.
-    static const double kSteps[] = {1.2, 1.9, 2.6, 4.0, 4.9, 6.3, 7.0, 7.7, 8.4, 9.8, 10.3, 10.8, 13.5, 14.5};
+    // Style steps (ending on Continue), app picks, privacy steps (ending on
+    // Continue), then a password manager.
+    static const double kSteps[] = {1.2, 1.9, 2.6, 3.3, 4.7, 5.2, 5.7, 8.4, 9.1, 9.8, 11.2, 12.2};
     const double elapsed = age - _clickedAt;
-    if (_previewSteps < 14 && elapsed >= kSteps[_previewSteps]) {
+    if (_previewSteps < 12 && elapsed >= kSteps[_previewSteps]) {
       const int n = _previewSteps++;
-      if (n < 3) [_privacy previewStep:n];
-      else if (n < 5) [_goodies previewStep:n - 3];
-      else if (n < 9) [_style previewStep:n - 5];
-      else if (n < 12) [_picker previewSelection];
-      else [_passwords previewStep:n - 12];
+      if (n < 4) [_style previewStep:n];
+      else if (n < 7) [_picker previewSelection];
+      else if (n < 10) [_privacy previewStep:n - 7];
+      else [_passwords previewStep:n - 10];
     }
-    if (elapsed >= 12.2) [self finishWithApps:nil];
-    if (elapsed >= 16.2 && self.pageView == _default) [_default previewStep:0];
-    if (elapsed >= 18.8 && self.pageView == _tourPage) [_tourPage previewStep:0];  // Picks "Teach me everything".
+    if (elapsed >= 7.1 && self.pageView == _picker) [self finishWithApps:nil];
+    if (elapsed >= 14.0 && self.pageView == _default) [_default previewStep:0];
+    if (elapsed >= 16.6 && self.pageView == _tourPage) [_tourPage previewStep:0];  // Picks "Teach me everything".
   }
 }
 

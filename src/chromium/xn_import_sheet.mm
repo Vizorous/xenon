@@ -14,6 +14,7 @@
 #import "../xn_welcome_apps.h"
 #import "../xn_welcome_search_menu.h"
 #import "xn_import.h"
+#import "xn_window_host.h"
 #import "xn_import_reader.h"
 #import "xn_space_registry.h"
 
@@ -313,8 +314,14 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
 @property(copy) void (^closed)(BOOL created);
 // The Welcome's search engine pick, or nil.
 @property(copy) NSString* searchFallback;
-// Reading or importing: the steps must not be taken away.
+// Reading, or importing in the sheet: the steps must not be taken away. In the
+// Welcome the import runs on in the background.
 @property(nonatomic, readonly) BOOL busy;
+// XNWelcomeImportSteps' callbacks (embedded only).
+@property(copy) void (^started)(NSString* browser);
+@property(copy) BOOL (^failed)(void);
+// Tests: the browser a preview's spaces came from.
+@property(copy) NSString* previewBrowser;
 - (void)showChoose;
 - (void)showReviewWithSpaces:(NSArray<XNImportSpace*>*)spaces routes:(BOOL)routes note:(NSString*)note;
 - (void)layoutForHost;
@@ -345,8 +352,35 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
 }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)importing { return _controller.busy; }
+- (void (^)(NSString*))started { return _controller.started; }
+- (void)setStarted:(void (^)(NSString*))started { _controller.started = started; }
+- (BOOL (^)(void))failed { return _controller.failed; }
+- (void)setFailed:(BOOL (^)(void))failed { _controller.failed = failed; }
 - (void)escape { [_controller escape]; }
 @end
+
+// The Welcome is gone: the person is told over a browser window, once one is on
+// screen (|tries| times 250 ms).
+static void AlertImportFailed(NSString* browser, NSArray<NSString*>* lines, int tries) {
+  for (XNWindowHost* host in XNWindowHost.allHosts) {
+    NSWindow* window = host.hostWindow;
+    if (!window.isVisible || window.attachedSheet) continue;
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.alertStyle = NSAlertStyleWarning;
+    alert.messageText = browser ? [NSString stringWithFormat:@"The import from %@ didn’t finish completely", browser]
+                                : @"The import didn’t finish completely";
+    alert.informativeText = [lines componentsJoinedByString:@"\n"];
+    [alert beginSheetModalForWindow:window completionHandler:nil];
+    return;
+  }
+  if (tries <= 0) {
+    NSLog(@"Xenon import failed: %@", [lines componentsJoinedByString:@" "]);
+    return;
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    AlertImportFailed(browser, lines, tries - 1);
+  });
+}
 
 @implementation XNImportController {
   __weak NSView* _canvas;  // The sheet's content, or the embedded view.
@@ -371,6 +405,7 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
   BOOL _previewRoutes;
   NSUInteger _token;
   NSUInteger _resultCreated;
+  NSString* _importedFrom;
 }
 
 - (instancetype)initWithParent:(NSWindow*)parent {
@@ -508,7 +543,9 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
   if (!_primary.hidden) [chain addObject:_primary];
   for (NSUInteger i = 0; i < chain.count; ++i) chain[i].nextKeyView = chain[(i + 1) % chain.count];
   _canvas.nextKeyView = chain.firstObject;
-  if (!_canvas.window.attachedSheet) [_canvas.window makeFirstResponder:_canvas];
+  // Hidden: the import finished while the Welcome shows a later page.
+  if (!_canvas.window.attachedSheet && !_canvas.hiddenOrHasHiddenAncestor)
+    [_canvas.window makeFirstResponder:_canvas];
   NSAccessibilityPostNotification(_canvas, NSAccessibilityLayoutChangedNotification);
 }
 
@@ -576,7 +613,7 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
 }
 
 - (BOOL)busy {
-  return _step == XNImportStepReading || _step == XNImportStepImporting;
+  return _step == XNImportStepReading || (_step == XNImportStepImporting && !_embedded);
 }
 
 // Esc in the Welcome: what the sheet's Esc (its secondary button) does.
@@ -870,6 +907,9 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
     case XNImportStepChoose: [self continueFromChoose]; break;
     case XNImportStepInclude: [self readAll]; break;
     case XNImportStepReview: [self importPressed]; break;
+    case XNImportStepImporting:
+      if (_started) _started(_importedFrom);
+      break;
     case XNImportStepDone:
       [self close];
       break;
@@ -1121,12 +1161,14 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
   for (XNImportSpace* s in selected) if (s.extensions.count) needsPrompts = YES;
   NSWindow* parent = _parent;
   BOOL routes = _previewRoutes;
+  _importedFrom = [self selected].name ?: _previewBrowser;
   [self show:XNImportStepImporting
         view:[self busyPageWithTitle:[NSString stringWithFormat:@"Importing %@…", Plural(selected.count, @"space", @"spaces")]
-                            subtitle:@"This can take a moment."
+                            subtitle:_embedded ? @"It keeps going while you set up the rest." : @"This can take a moment."
                                 icon:nil
                                lines:@[]]];
-  [self configureSecondary:nil primary:nil primaryEnabled:NO];
+  [self configureSecondary:nil primary:_embedded ? @"Continue" : nil primaryEnabled:_embedded];
+  NSString* source = _importedFrom;
   // Extension prompts attach to the window, so step aside while they can appear.
   // Embedded, they attach to the Welcome window over the steps.
   if (needsPrompts && _sheet) {
@@ -1143,8 +1185,17 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
                              : @"Open your new spaces in the sidebar. Sign in again where a site doesn’t accept the imported cookies."];
     if (needsPrompts && self->_sheet && parent.isVisible)
       [parent beginSheet:self->_sheet completionHandler:nil];
-    [self showDoneCreated:created.count lines:details];
+    // Detached: the Welcome closed meanwhile.
+    if (!self->_ended) [self showDoneCreated:created.count lines:details];
+    const BOOL wrong = created.count < selected.count ||
+                       [errors indexOfObjectPassingTest:^BOOL(NSString* line, NSUInteger i, BOOL* stop) {
+                         return [line hasPrefix:@"History unavailable"];
+                       }] != NSNotFound;
+    if (self->_embedded && wrong && !(self.failed && self.failed()))
+      AlertImportFailed(source, details, 40);
   });
+  // Last: the Welcome moves on, the import stays behind it.
+  if (_started) _started(source);
 }
 
 - (void)showDoneCreated:(NSUInteger)created lines:(NSArray<NSString*>*)lines {
@@ -1193,8 +1244,11 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
     if (_spaces) [self showReviewWithSpaces:_spaces routes:_previewRoutes note:_note];
   } else if ([step isEqual:@"importing"]) {
     [self show:XNImportStepImporting
-          view:[self busyPageWithTitle:@"Importing 2 spaces…" subtitle:@"This can take a moment." icon:nil lines:@[]]];
-    [self configureSecondary:nil primary:nil primaryEnabled:NO];
+          view:[self busyPageWithTitle:@"Importing 2 spaces…"
+                            subtitle:_embedded ? @"It keeps going while you set up the rest." : @"This can take a moment."
+                                icon:nil
+                               lines:@[]]];
+    [self configureSecondary:nil primary:_embedded ? @"Continue" : nil primaryEnabled:_embedded];
   } else if ([step isEqual:@"done"]) {
     [self showDoneCreated:2
                     lines:@[ @"Personal received 412 of 420 cookies.",
@@ -1214,6 +1268,11 @@ typedef NS_ENUM(NSInteger, XNImportStep) {
 void XNImportSheetShowStepForTesting(NSWindow* sheet, NSString* step) {
   if ([sheet isKindOfClass:XNImportSheetWindow.class])
     [((XNImportSheetWindow*)sheet).controller testStep:step];
+}
+
+void XNImportStepsSetSourceForTesting(NSView* steps, NSString* browser) {
+  if ([steps isKindOfClass:XNImportEmbeddedView.class])
+    ((XNImportEmbeddedView*)steps).controller.previewBrowser = browser;
 }
 
 void XNImportStepsShowForTesting(NSView* steps, NSString* step) {

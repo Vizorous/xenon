@@ -232,7 +232,8 @@ void ReviewExtension(NSWindow* window,
     return;
   }
   xenon::RequestWebStoreInstall(profile, gfx::NativeWindow(window), extension, ^(bool needs_store_page) {
-    if (needs_store_page) [fallback addObject:key];
+    // A window closed meanwhile (the Welcome) aborts the prompt: keep the link.
+    if (needs_store_page || !window.isVisible) [fallback addObject:key];
     advance();
   });
 }

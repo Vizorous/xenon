@@ -55,6 +55,8 @@ BOOL WelcomeWait(BOOL (^done)(void), double limit) {
 @property(nonatomic) BOOL importing;
 @property(nonatomic) NSInteger escapes;
 @property(nonatomic, copy) void (^closed)(BOOL imported);
+@property(nonatomic, copy) void (^started)(NSString* browser);
+@property(nonatomic, copy) BOOL (^failed)(void);
 @end
 @implementation XNTestImportSteps
 - (void)escape {
@@ -68,6 +70,13 @@ namespace {
 void WelcomeSnapshot(XNWelcomeController* welcome, NSString* name) {
   // The pane: the window keeps a 32pt margin for the glass to sample.
   SnapshotSettle(welcome.window, name, nil, 0.1);
+}
+
+BOOL WelcomeSaysNotImported(NSView* page) {
+  for (NSTextField* field in ViewsOfClass(page, NSTextField.class)) {
+    if ([field.stringValue containsString:@"weren’t imported"]) return !field.hiddenOrHasHiddenAncestor;
+  }
+  return NO;
 }
 
 void TestWelcome(void) {
@@ -120,11 +129,42 @@ void TestWelcome(void) {
         @"welcome: Get Started shown");
   WelcomeSnapshot(welcome, @"welcome-0-hello");
 
-  // Search and privacy, first: the import falls back to the pick made here.
+  // No importer: Get Started opens Style.
+  auto on = ^BOOL(int page, Class type) {
+    return WelcomeWait(^BOOL { return welcome.page == page && [welcome.pageView isKindOfClass:type] &&
+                                      !welcome.window.ignoresMouseEvents; }, 3);
+  };
   [welcome.startButton accessibilityPerformPress];
-  Check(WelcomeWait(^BOOL { return welcome.page == 1 && [welcome.pageView isKindOfClass:XNWelcomePrivacyPicker.class] &&
-                                   !welcome.window.ignoresMouseEvents; }, 3),
-        @"welcome: Get Started opens Privacy");
+  Check(on(1, XNWelcomeStylePicker.class), @"welcome: Get Started opens Style");
+  Spin(0.3);
+  WelcomeSnapshot(welcome, @"welcome-2-style");
+  Check(WelcomePress(welcome, @"Dark"), @"welcome: pick Dark");
+  XNSwatchGridView* presets = ViewsOfClass(welcome.pageView, XNSwatchGridView.class).firstObject;
+  [presets pickItemAtIndex:12];
+  Spin(0.6);
+  NSArray<NSColor*>* picked = ((XNWelcomeStylePicker*)welcome.pageView).points;
+  Check(picked.count >= 1, @"welcome: preset applied");
+  WelcomeSnapshot(welcome, @"welcome-2b-style-picked");
+  Check(WelcomePress(welcome, @"Continue"), @"welcome: Style Continue");
+
+  // Apps: in pick order.
+  Check(on(2, XNWelcomeAppPicker.class), @"welcome: Apps");
+  Check(WelcomeControl(welcome.pageView, @"WhatsApp") && !WelcomeControl(welcome.pageView, @"Spotify"),
+        @"welcome: WhatsApp is offered, not Spotify");
+  for (NSString* app in @[ @"GitHub", @"Gmail", @"Claude" ]) {
+    Check(WelcomePress(welcome, app), [NSString stringWithFormat:@"welcome: pick %@", app]);
+  }
+  Spin(0.4);
+  Check(WelcomeControl(welcome.pageView, @"Add 3 apps") != nil, @"welcome: \"Add 3 apps\"");
+  WelcomeSnapshot(welcome, @"welcome-3-apps");
+  Check(model.prefetchedFaviconURLs.count == 0, @"welcome: no icon fetch while picking");
+  Check(WelcomePress(welcome, @"Add 3 apps"), @"welcome: Add 3 apps");
+  Check([model.prefetchedFaviconURLs
+            isEqualToArray:@[ @"https://github.com/", @"https://mail.google.com/", @"https://claude.ai/" ]],
+        @"welcome: leaving Apps prefetches the picked apps' icons only");
+
+  // Search and privacy, before the passwords when starting fresh.
+  Check(on(3, XNWelcomePrivacyPicker.class), @"welcome: Privacy");
   Spin(1.0);
   WelcomeSnapshot(welcome, @"welcome-1-privacy");
   NSSwitch* bangs = nil;
@@ -138,72 +178,28 @@ void TestWelcome(void) {
   engines.selectedKeyword = @"kagi";
   Spin(0.3);
   WelcomeSnapshot(welcome, @"welcome-1b-privacy-picked");
+  // Back and forth once.
+  Check(WelcomePress(welcome, @"Back") && on(2, XNWelcomeAppPicker.class) &&
+            WelcomeControl(welcome.pageView, @"Add 3 apps") != nil && WelcomePress(welcome, @"Add 3 apps") &&
+            on(3, XNWelcomePrivacyPicker.class) && [engines.selectedKeyword isEqualToString:@"kagi"],
+        @"welcome: Back and forth keeps the picks");
   Check(WelcomePress(welcome, @"Continue"), @"welcome: Privacy Continue");
 
-  // Xenon goodies (TestWelcomeGoodies covers its controls).
-  Check(WelcomeWait(^BOOL { return welcome.page == 2 && !welcome.window.ignoresMouseEvents; }, 3) &&
-            WelcomePress(welcome, @"Continue"),
-        @"welcome: Xenon goodies follow Privacy");
-
-  // Style.
-  Check(WelcomeWait(^BOOL { return welcome.page == 3 && [welcome.pageView isKindOfClass:XNWelcomeStylePicker.class] &&
-                                   !welcome.window.ignoresMouseEvents; }, 3),
-        @"welcome: without an importer Style follows the goodies");
-  Spin(0.3);
-  // Back and forth once.
-  Check(WelcomePress(welcome, @"Back"), @"welcome: Style Back");
-  Check(WelcomeWait(^BOOL { return welcome.page == 2 && !welcome.window.ignoresMouseEvents; }, 3) &&
-            WelcomePress(welcome, @"Back"),
-        @"welcome: Back returns to the goodies");
-  Check(WelcomeWait(^BOOL { return welcome.page == 1 && !welcome.window.ignoresMouseEvents; }, 3) &&
-            [engines.selectedKeyword isEqualToString:@"kagi"],
-        @"welcome: Back returns to Privacy with the pick");
-  Check(WelcomePress(welcome, @"Continue"), @"welcome: Privacy Continue again");
-  Check(WelcomeWait(^BOOL { return welcome.page == 2 && !welcome.window.ignoresMouseEvents; }, 3) &&
-            WelcomePress(welcome, @"Continue"),
-        @"welcome: goodies again");
-  Check(WelcomeWait(^BOOL { return welcome.page == 3 && !welcome.window.ignoresMouseEvents; }, 3),
-        @"welcome: Style again");
-  WelcomeSnapshot(welcome, @"welcome-2-style");
-  Check(WelcomePress(welcome, @"Dark"), @"welcome: pick Dark");
-  XNSwatchGridView* presets = ViewsOfClass(welcome.pageView, XNSwatchGridView.class).firstObject;
-  [presets pickItemAtIndex:12];
-  Spin(0.6);
-  NSArray<NSColor*>* picked = ((XNWelcomeStylePicker*)welcome.pageView).points;
-  Check(picked.count >= 1, @"welcome: preset applied");
-  WelcomeSnapshot(welcome, @"welcome-2b-style-picked");
-  Check(WelcomePress(welcome, @"Continue"), @"welcome: Style Continue");
-
-  // Apps: in pick order.
-  Check(WelcomeWait(^BOOL { return welcome.page == 4 && !welcome.window.ignoresMouseEvents; }, 3),
-        @"welcome: Apps");
-  for (NSString* app in @[ @"GitHub", @"Gmail", @"Claude" ]) {
-    Check(WelcomePress(welcome, app), [NSString stringWithFormat:@"welcome: pick %@", app]);
-  }
-  Spin(0.4);
-  Check(WelcomeControl(welcome.pageView, @"Add 3 apps") != nil, @"welcome: \"Add 3 apps\"");
-  WelcomeSnapshot(welcome, @"welcome-3-apps");
-  Check(model.prefetchedFaviconURLs.count == 0, @"welcome: no icon fetch while picking");
-  Check(WelcomePress(welcome, @"Add 3 apps"), @"welcome: Add 3 apps");
-  Check([model.prefetchedFaviconURLs
-            isEqualToArray:@[ @"https://github.com/", @"https://mail.google.com/", @"https://claude.ai/" ]],
-        @"welcome: leaving Apps prefetches the picked apps' icons only");
-
-  // Password manager.
-  Check(WelcomeWait(^BOOL { return welcome.page == 5 && !welcome.window.ignoresMouseEvents; }, 3),
-        @"welcome: Password manager");
+  // Password manager: nothing was imported, so no note about it.
+  Check(on(4, XNWelcomePasswordPicker.class) && !WelcomeSaysNotImported(welcome.pageView),
+        @"welcome: Password manager, without the import note");
   Check(WelcomePress(welcome, @"Add Bitwarden"), @"welcome: pick Bitwarden");
   Spin(0.4);
   WelcomeSnapshot(welcome, @"welcome-4-passwords");
   Check(WelcomePress(welcome, @"Continue"), @"welcome: Password Continue");
 
   // Default browser: either answer goes on to the tour page.
-  Check(WelcomeWait(^BOOL { return welcome.page == 6 && !welcome.window.ignoresMouseEvents; }, 3),
+  Check(WelcomeWait(^BOOL { return welcome.page == 5 && !welcome.window.ignoresMouseEvents; }, 3),
         @"welcome: Default browser");
   WelcomeSnapshot(welcome, @"welcome-5-default");
   Check(calls == 0, @"welcome: not finished before the last answer");
   Check(WelcomePress(welcome, @"You are my favorite"), @"welcome: You are my favorite");
-  Check(WelcomeWait(^BOOL { return welcome.page == 7 && !welcome.window.ignoresMouseEvents; }, 3) && calls == 0,
+  Check(WelcomeWait(^BOOL { return welcome.page == 6 && !welcome.window.ignoresMouseEvents; }, 3) && calls == 0,
         @"welcome: the default answer opens the tour page");
   Check(WelcomePress(welcome, @"Teach me everything"), @"welcome: Teach me everything");
   Check(WelcomeWait(^BOOL { return calls > 0; }, 3), @"welcome: completion after the fade");
@@ -236,15 +232,12 @@ void TestWelcome(void) {
             earlyResult.appURLs.count == 0 && earlyResult.tour == XNTourTrackNone && !early.window.visible,
         @"welcome: an early close keeps the defaults");
 
-  // With an importer the import page sits between Privacy and Style, and gets
-  // the pick as it stands.
+  // With an importer the choice comes first and orders the rest.
   XNWelcomeController* importer = [[XNWelcomeController alloc] initWithScreen:screen quiet:YES];
   __block NSString* handed = nil;
-  __block void (^closeImport)(BOOL) = nil;
   __block XNTestImportSteps* steps = nil;
   importer.onImport = ^(NSWindow* parent, NSString* searchEngine, void (^close)(BOOL)) {
     handed = searchEngine;
-    closeImport = close;
     steps = [[XNTestImportSteps alloc] initWithFrame:NSZeroRect];
     steps.closed = close;
     return steps;
@@ -254,20 +247,12 @@ void TestWelcome(void) {
   auto at = ^BOOL(int page) {
     return WelcomeWait(^BOOL { return importer.page == page && !importer.window.ignoresMouseEvents; }, 4);
   };
-  auto menu = ^XNWelcomeSearchMenu*() {
-    return (XNWelcomeSearchMenu*)ViewsOfClass(importer.pageView, XNWelcomeSearchMenu.class).firstObject;
-  };
+  auto shows = ^BOOL(int page, Class type) { return at(page) && [importer.pageView isKindOfClass:type]; };
+  auto back = ^BOOL(int to) { return WelcomePress(importer, @"Back") && at(to); };
   WelcomeWait(^BOOL { return importer.introComplete && importer.startButton.alphaValue > 0.99; }, 15);
   [importer.startButton accessibilityPerformPress];
-  Check(at(1) && [importer.pageView isKindOfClass:XNWelcomePrivacyPicker.class], @"welcome import: Privacy first");
-  menu().selectedKeyword = @"kagi";
-  Check(WelcomePress(importer, @"Continue") && at(2) && WelcomePress(importer, @"Continue") && at(3) &&
-            WelcomeControl(importer.pageView, @"Import from another browser") != nil,
-        @"welcome import: the import page follows");
-  Check(WelcomePress(importer, @"Back") && at(2) && WelcomePress(importer, @"Back") && at(1) &&
-            [menu().selectedKeyword isEqualToString:@"kagi"],
-        @"welcome import: Back keeps the pick");
-  menu().selectedKeyword = @"bing";
+  Check(at(1) && WelcomeControl(importer.pageView, @"Import from another browser") != nil,
+        @"welcome import: the import page comes first");
   auto key = ^(NSString* characters, unsigned short code, NSEventModifierFlags flags) {
     [importer.window performKeyEquivalent:[NSEvent keyEventWithType:NSEventTypeKeyDown
                                                            location:NSZeroPoint
@@ -286,38 +271,97 @@ void TestWelcome(void) {
     NSView* start = WelcomeControl(importer.pageView, @"Start fresh");
     return start && !start.hiddenOrHasHiddenAncestor;
   };
-  Check(WelcomePress(importer, @"Continue") && at(2) && WelcomePress(importer, @"Continue") && at(3) &&
-            WelcomePress(importer, @"Import from another browser") &&
-            [handed isEqualToString:@"bing"],
-        @"welcome import: the latest pick reaches the import");
+  auto open = ^BOOL {
+    BOOL pressed = WelcomePress(importer, @"Import from another browser");
+    Spin(0.3);
+    return pressed;
+  };
+  Check(open() && [handed isEqualToString:@"duckduckgo"], @"welcome import: the default engine reaches the import");
   Check([steps isDescendantOf:importer.pageView] && NSEqualRects(steps.frame, importer.pageView.bounds) &&
             !importer.window.attachedSheet && !choices(),
         @"welcome import: the steps take the page's place, no sheet");
   key(@"\x1b", 53, 0);
-  Check(!steps.superview && choices() && importer.page == 3, @"welcome import: Esc returns to the two choices");
+  Check(!steps.superview && choices() && importer.page == 1, @"welcome import: Esc returns to the two choices");
   Spin(0.3);
-  Check(WelcomePress(importer, @"Import from another browser"), @"welcome import: the steps open again");
+  Check(open(), @"welcome import: the steps open again");
+  steps.closed(NO);  // Back / Cancel on the first step.
+  Check(!steps.superview && choices() && importer.page == 1, @"welcome import: Cancel returns to the two choices");
   Spin(0.3);
-  closeImport(NO);  // Back / Cancel on the first step.
-  Check(!steps.superview && choices() && importer.page == 3, @"welcome import: Cancel returns to the two choices");
-  Spin(0.3);
-  Check(WelcomePress(importer, @"Import from another browser"), @"welcome import: and a third time");
-  Spin(0.3);
-  steps.importing = YES;
+  Check(open(), @"welcome import: and a third time");
+  steps.importing = YES;  // Reading.
   key(@"\x1b", 53, 0);
   key(@"w", 13, NSEventModifierFlagCommand);
   Spin(0.5);
-  Check(steps.escapes == 0 && steps.superview && importer.page == 3 && !closed && !importer.finished &&
+  Check(steps.escapes == 0 && steps.superview && importer.page == 1 && !closed && !importer.finished &&
             importer.window.visible,
-        @"welcome import: Esc and Cmd+W do nothing while importing");
+        @"welcome import: Esc and Cmd+W do nothing while reading");
   steps.importing = NO;
-  closeImport(YES);  // Done.
-  Check(at(4) && [importer.pageView isKindOfClass:XNWelcomeStylePicker.class], @"welcome import: then Style");
-  Check(WelcomePress(importer, @"Back") && at(3) && !WelcomeControl(importer.pageView, @"Start fresh") &&
-            WelcomeControl(importer.pageView, @"Continue") != nil,
+
+  // Another browser, the import running on behind the later pages.
+  steps.started(@"Chrome");
+  Check(shows(2, XNWelcomePasswordPicker.class) && WelcomeSaysNotImported(importer.pageView),
+        @"welcome import: the password page follows and says passwords were not imported");
+  WelcomeSnapshot(importer, @"welcome-7-passwords-imported");
+  Check(WelcomePress(importer, @"Skip for now") && shows(3, XNWelcomeStylePicker.class) &&
+            WelcomePress(importer, @"Continue") && shows(4, XNWelcomeAppPicker.class) &&
+            WelcomePress(importer, @"Skip for now") && shows(5, XNWelcomePrivacyPicker.class) &&
+            WelcomePress(importer, @"Continue") && shows(6, XNWelcomeChoicePicker.class),
+        @"welcome import, other browser: passwords, Style, Apps, search, default");
+  Check(steps.failed() && at(1) && [steps isDescendantOf:importer.pageView],
+        @"welcome import: a failure brings back the result");
+  key(@"\x1b", 53, 0);
+  Spin(1.5);  // Back at the greeting, settled.
+  Check(importer.page == 0 && importer.startButton.alphaValue > 0.99 && steps.escapes == 0,
+        @"welcome import: Esc goes back once the import runs");
+  [importer.startButton accessibilityPerformPress];
+  Check(at(1), @"welcome import: and forward again");
+  steps.closed(YES);  // Done.
+  Check(shows(2, XNWelcomePasswordPicker.class), @"welcome import: Done moves on");
+  Check(back(1) && !WelcomeControl(importer.pageView, @"Start fresh") &&
+            WelcomePress(importer, @"Continue") && shows(2, XNWelcomePasswordPicker.class),
         @"welcome import: going back offers Continue, not a second import");
+
+  // Importing again from a sidebar browser: no Style, no Apps.
+  Check(back(1) && open(), @"welcome import: import again");
+  steps.started(@"Arc");
+  Check(shows(2, XNWelcomePasswordPicker.class) && WelcomePress(importer, @"Skip for now") &&
+            shows(3, XNWelcomePrivacyPicker.class) && WelcomePress(importer, @"Continue") &&
+            shows(4, XNWelcomeChoicePicker.class) && WelcomePress(importer, @"I'm juggling a few right now") &&
+            shows(5, XNWelcomeChoicePicker.class) && WelcomeControl(importer.pageView, @"I've used Arc") != nil,
+        @"welcome import, sidebar browser: passwords, search, default, tour");
+  Check(back(4) && back(3) && back(2) && back(1), @"welcome import: Back all the way");
   key(@"w", 13, NSEventModifierFlagCommand);
   Check(WelcomeWait(^BOOL { return closed; }, 3), @"welcome import: closed");
+  Check(!steps.failed(), @"welcome import: a failure after the close is left to the host");
+
+  // Start fresh with an importer: the choice page, then Style; a failed import
+  // that created nothing leaves that choice open.
+  XNWelcomeController* fresh = [[XNWelcomeController alloc] initWithScreen:screen quiet:YES];
+  fresh.onImport = importer.onImport;
+  [fresh showWithCompletion:^(XNWelcomeChoices*) {}];
+  auto freshAt = ^BOOL(int page, Class type) {
+    return WelcomeWait(^BOOL { return fresh.page == page && [fresh.pageView isKindOfClass:type] &&
+                                      !fresh.window.ignoresMouseEvents; }, 4);
+  };
+  WelcomeWait(^BOOL { return fresh.introComplete && fresh.startButton.alphaValue > 0.99; }, 15);
+  [fresh.startButton accessibilityPerformPress];
+  Check(freshAt(1, XNWelcomeChoicePicker.class) && WelcomePress(fresh, @"Import from another browser"),
+        @"welcome fresh: import first");
+  steps.started(@"Zen");
+  Check(freshAt(2, XNWelcomePasswordPicker.class), @"welcome fresh: the import starts");
+  steps.failed();
+  Check(freshAt(1, XNWelcomeChoicePicker.class), @"welcome fresh: it fails");
+  Spin(0.3);
+  steps.closed(NO);  // Done on a result with nothing created.
+  Spin(0.3);
+  Check(WelcomePress(fresh, @"Start fresh") && freshAt(2, XNWelcomeStylePicker.class) &&
+            WelcomePress(fresh, @"Continue") && freshAt(3, XNWelcomeAppPicker.class) &&
+            WelcomePress(fresh, @"Skip for now") && freshAt(4, XNWelcomePrivacyPicker.class) &&
+            WelcomePress(fresh, @"Continue") && freshAt(5, XNWelcomePasswordPicker.class) &&
+            !WelcomeSaysNotImported(fresh.pageView),
+        @"welcome fresh: Style, Apps, search, passwords");
+  [fresh.window performKeyEquivalent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:fresh.window.windowNumber context:nil characters:@"w" charactersIgnoringModifiers:@"w" isARepeat:NO keyCode:13]];
+  Spin(0.5);
 
   // Applying the choices through the model (the mock records each call).
   Check([XNWelcomeSearchEngineID(@"duckduckgo", @[ @"google.com", @"duckduckgo.com" ])

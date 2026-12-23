@@ -155,4 +155,28 @@ void RunWelcome() {
             isEqualToString:@"https://chromewebstore.google.com/detail/abcdefghijklmnopabcdefghijklmnop"],
         @"welcome: store page URL");
   xenon::SetWelcomeInstallHookForTesting(xenon::WelcomeInstallHook());
+
+  // 4. The host gives the choices to the FIRST Space, whatever Space is shown
+  // (an import may have added Spaces and switched to one).
+  XNSpaceRegistry* registry = XNSpaceRegistry.shared;
+  XNStoredSpace* first = registry.spaces.firstObject;
+  XNStoredSpace* other = [registry addSpaceNamed:@"Imported" emoji:@"" withProfile:NO];
+  XNWindowHost* host = [XNWindowHost hostOfModel:model];
+  Check(WaitFor(^{ return [host isSpaceReady:other.identifier]; }, 15), @"welcome: the second Space is ready");
+  [host showSpace:other.identifier];
+  Check(WaitFor(^{ return host.shownSpaceID == other.identifier; }, 10), @"welcome: the second Space is shown");
+  NSArray<NSString*>* otherColours = [other.backgroundHexes copy];
+  NSString* green = [base stringByAppendingString:@"xn-welcome-app.html"];
+  XNWelcomeChoices* later = [XNWelcomeChoices defaultChoices];
+  later.spaceColors = @[ [NSColor colorWithSRGBRed:0.1 green:0.8 blue:0.3 alpha:1] ];
+  later.appURLs = @[ green ];
+  [XNWindowHost applyWelcomeChoices:later hosts:@[ host ] triesLeft:40];
+  Spin(1.0);
+  Check([[model.store.favorites valueForKey:@"url"] containsObject:green] && first.backgroundHexes.count == 1,
+        [NSString stringWithFormat:@"welcome: apps and colours go to the first Space (%@, %@)",
+                                   [model.store.favorites valueForKey:@"url"], first.backgroundHexes]);
+  XNChromiumBrowserModel* shown = [host modelForSpace:other.identifier];
+  Check(![[shown.store.favorites valueForKey:@"url"] containsObject:green] &&
+            [other.backgroundHexes isEqualToArray:otherColours] && host.shownSpaceID == other.identifier,
+        @"welcome: the shown Space is left alone");
 }

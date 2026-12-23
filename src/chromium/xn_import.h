@@ -11,7 +11,7 @@
 @protocol XNWelcomeImportSteps;
 
 // Called after the result sheet closes if at least one space was created.
-// searchFallback is the Welcome's search engine keyword ("duckduckgo"), for
+// searchFallback is the Welcome's default search engine keyword ("duckduckgo"), for
 // profiles whose old engine cannot be kept; nil outside the Welcome.
 void XNShowBrowserImport(NSWindow* window, NSString* _Nullable searchFallback, void (^finished)(void));
 void XNPreviewBrowserImport(NSWindow* window,
@@ -47,4 +47,5 @@ void XNImportSpaces(NSWindow* window,
 // importing, done, empty). Buttons are reachable by accessibility label.
 void XNImportSheetShowStepForTesting(NSWindow* sheet, NSString* step);
 void XNImportStepsShowForTesting(NSView* steps, NSString* step);  // Embedded.
+void XNImportStepsSetSourceForTesting(NSView* steps, NSString* browser);
 #endif

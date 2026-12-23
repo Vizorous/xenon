@@ -6,7 +6,7 @@
 
 #import <AppKit/AppKit.h>
 
-// Style welcome view (after Privacy, Xenon goodies and the import choice): the window colours (Xenon's colour disc, scheme
+// Style welcome view (order: xn_welcome.h): the window colours (Xenon's colour disc, scheme
 // selector and presets: one to three points, solid to mesh) and the
 // appearance (automatic, light or dark).
 @interface XNWelcomeStylePicker : NSView

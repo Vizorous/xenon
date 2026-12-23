@@ -3,10 +3,16 @@
 //
 // The first-launch welcome: a borderless glass pane in its own window. A
 // water drop lands on the screen, the pane forms from its ripples, "Hello
-// there!" and the Xenon mark appear, then "Get Started" leads through Privacy
-// (with the search engine), Xenon goodies, Import, Style, Apps, Password
-// manager, Default browser and the tour. The browser
-// window is not on screen meanwhile; the host shows it from |completion|.
+// there!" and the Xenon mark appear, then "Get Started" leads to "Import data or
+// start fresh?" and from there one of three page orders:
+//   imported from Arc, Zen or Dia: import, Password manager, Privacy (with the
+//     search engine), Default browser, tour;
+//   imported from another browser: import, Password manager, Style, Apps,
+//     Privacy, Default browser, tour;
+//   start fresh: Style, Apps, Privacy, Password manager, Default browser, tour.
+// The import itself runs while the later pages are shown. Without an importer
+// the start-fresh order follows "Get Started" directly. The browser window is
+// not on screen meanwhile; the host shows it from |completion|.
 //
 // No Chromium dependencies. Glass and ripples read what is behind the window
 // through Core Animation's private backdrop layer and filters
@@ -14,8 +20,7 @@
 // variableBlur / gaussianBlur); see xn_welcome.mm.
 //
 // The pages: xn_welcome_style.h, xn_welcome_privacy.h, xn_welcome_apps.h,
-// xn_welcome_passwords.h, xn_welcome_default.h, xn_welcome_goodies.h
-// (+ xn_welcome_search_menu.h).
+// xn_welcome_passwords.h, xn_welcome_default.h (+ xn_welcome_search_menu.h).
 // Resources (Poppins, the drop sound, logos) come from Welcome/ in the app's
 // resources (XNWelcomeResourcePath).
 
@@ -28,7 +33,6 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_tour.h"
 
 @class XNSearchEngineInfo;
-@class XNWelcomeRedirect;
 @protocol XNBrowserModelProtocol;
 
 NS_ASSUME_NONNULL_BEGIN
@@ -48,15 +52,6 @@ NS_ASSUME_NONNULL_BEGIN
 // The welcome's search engine keyword: duckduckgo, google, kagi, startpage,
 // brave, ecosia, qwant or bing.
 @property(nonatomic, copy) NSString* searchEngine;
-// The "Xenon goodies" page. Nil (or empty) until it was passed: the stored
-// settings are then left alone. |archiveInterval| and |sidebarPeek| stay nil
-// unless the person changed the control.
-@property(nonatomic, strong, nullable) NSNumber* pathfinderEnabled;
-// Pathfinder's "Check access across profiles" (off by default).
-@property(nonatomic, strong, nullable) NSNumber* checkAccessAcrossProfiles;
-@property(nonatomic, copy) NSArray<XNWelcomeRedirect*>* redirects;
-@property(nonatomic, strong, nullable) NSNumber* archiveInterval;
-@property(nonatomic, strong, nullable) NSNumber* sidebarPeek;
 // Sites to pin as favorites, in pick order (at most kXNMaxFavorites).
 @property(nonatomic, copy) NSArray<NSString*>* appURLs;
 // Web Store id of the password manager to install, or nil.
@@ -70,18 +65,20 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)defaultChoices;
 @end
 
-// "Open this site in that Space": what the person typed on the goodies page.
-@interface XNWelcomeRedirect : NSObject
-+ (instancetype)redirectWithHost:(NSString*)host profileID:(NSString*)profileID;
-@property(nonatomic, readonly, copy) NSString* host;  // XNWelcomeRedirectHost.
-@property(nonatomic, readonly, copy) NSString* profileID;
-@end
-
 // The import steps the host puts in the Welcome's pane (XNWelcomeController's
 // onImport). The Welcome sets the view's frame before adding it.
 @protocol XNWelcomeImportSteps <NSObject>
-// Reading or importing: Esc, Cmd+W and page changes are ignored meanwhile.
+// Reading the other browser: Esc, Cmd+W and page changes are ignored meanwhile.
 @property(nonatomic, readonly) BOOL importing;
+// Set by the Welcome. Called when the import starts from |browser| ("Arc",
+// "Chrome"...), and again for "Continue" on the progress page: the import runs
+// on while the later pages are shown, and the steps show its progress, then its
+// result.
+@property(nonatomic, copy, nullable) void (^started)(NSString* _Nullable browser);
+// Set by the Welcome. The import went wrong, in part or in whole. YES: the
+// Welcome shows the steps' result page. NO: it is closed or closing, the steps
+// tell the person themselves.
+@property(nonatomic, copy, nullable) BOOL (^failed)(void);
 // Esc: back one step, or out of the steps from the first one.
 - (void)escape;
 @end
@@ -97,12 +94,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL finished;
 
 // The browser supplies its importer before showing the welcome. Hosts without
-// one skip the import page, which follows the goodies page: it returns the view
+// one skip the import page, the first after the greeting: it returns the view
 // with the import steps, shown in the page's place (nil: nothing to show).
-// |searchEngine| is the keyword picked on the search page ("duckduckgo"...), the
-// import's fallback for a profile whose old engine cannot be kept. |window| is
-// for prompts. Call |closed| when the person leaves the steps: YES after a
-// successful result (the Welcome moves on), NO to show the two choices again.
+// |searchEngine| is the search page's keyword as it stands (normally still
+// "duckduckgo": the page comes later), the import's fallback for a profile whose
+// old engine cannot be kept. |window| is for prompts. Call |closed| when the
+// person leaves the steps: YES after a successful result (the Welcome moves on),
+// NO to show the two choices again.
 @property(nonatomic, copy, nullable) NSView<XNWelcomeImportSteps>* _Nullable (^onImport)
     (NSWindow* window, NSString* searchEngine, void (^closed)(BOOL imported));
 
@@ -123,15 +121,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy, nullable) void (^onAppsPicked)(NSArray<NSString*>* urls);
 @end
 
-// The host of "github.com", "www.github.com" or a pasted http(s) URL, lower
-// case and without "www."; nil for anything else.
-NSString* _Nullable XNWelcomeRedirectHost(NSString* input);
-
-// A redirect's Pathfinder pattern (regular expression mode): |host| and its
-// subdomains, judged on the URL's host only. The wildcard form Pathfinder's
-// "Always for this site" uses also matches text in a path or query.
-NSString* XNWelcomeRedirectPattern(NSString* host);
-
 // The welcome's search engine keywords, in the order every engine list uses.
 NSArray<NSString*>* XNSearchEngineKeywords(void);
 
@@ -147,11 +136,9 @@ NSArray<XNSearchEngineInfo*>* XNSortedSearchEngines(NSArray<XNSearchEngineInfo*>
 // pick, DuckDuckGo when the page was skipped), the apps as favorites
 // (appended after any there are, never replacing one, while slots are free;
 // the shown page stays the shown page) and, when chosen, the default browser
-// prompt. The goodies choices are written only when not nil: Pathfinder's
-// switches and redirects (Auto rules on top of the list, existing ones kept,
-// none added twice, a missing target skipped), the archive time of that
-// Space's profile and the sidebar peek. The password manager is left to the host: it needs the extension
-// system (chromium/xn_welcome_install.h). xn_welcome_apply.mm.
+// prompt. The host passes the FIRST Space's model. The password manager is left
+// to the host: it needs the extension system (chromium/xn_welcome_install.h).
+// xn_welcome_apply.mm.
 void XNApplyWelcomeChoices(XNWelcomeChoices* choices, id<XNBrowserModelProtocol> model);
 
 // The engine among |engineIDs| (a profile's XNSearchEngineInfo identifiers,

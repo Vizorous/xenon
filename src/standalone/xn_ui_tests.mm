@@ -46,11 +46,11 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_default.h"
-#import "chrome/browser/ui/cocoa/xenon/xn_welcome_goodies.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_tour.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_apps.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_privacy.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome_passwords.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_search_menu.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_style.h"
 
@@ -12802,7 +12802,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestMediaControls);
   XN_RUN(TestIconPicker);
   XN_RUN(TestWelcome);
-  XN_RUN(TestWelcomeGoodiesRules); XN_RUN(TestWelcomeGoodies); XN_RUN(TestSearchEngineOrder); XN_RUN(TestInkOnAccent); XN_RUN(TestImportBrowserLogos);
+  XN_RUN(TestSearchEngineOrder); XN_RUN(TestInkOnAccent); XN_RUN(TestImportBrowserLogos);
   XN_RUN(TestWelcomeTourPage); XN_RUN(TestTourSteps);  // Onboarding tour
   XN_RUN(TestGapsAccessibility); XN_RUN(TestGapsKeyboard); XN_RUN(TestGapsSpaces); XN_RUN(TestGapsCloseBelow);  // Xenon phase G
   XN_RUN(TestFoldersModel); XN_RUN(TestFoldersView); XN_RUN(TestFoldersMenus); XN_RUN(TestTabMultiSelect); XN_RUN(TestFoldersDrag);  // Xenon folders

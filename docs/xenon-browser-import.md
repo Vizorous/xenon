@@ -1,9 +1,9 @@
 # Importing browser data on macOS
 
-**Get Started** opens the privacy page, where you pick a search engine, then
-**Xenon goodies**, then **Import data or start fresh?**. **Import from another
+**Get Started** opens **Import data or start fresh?**. **Import from another
 browser** runs the import inside the Welcome pane, in that page's place; **Start
-fresh** skips it and continues to Style. To import later, open a regular browser
+fresh** skips it and continues to Style. The choice and the source browser order
+the later pages (see `src/xn_welcome.h`). To import later, open a regular browser
 window and choose **Xenon → Import from Another Browser…** in the macOS menu
 bar, which opens the same steps in a sheet.
 
@@ -15,11 +15,15 @@ rules for Arc), **3. Spaces** (reads every profile of the browser and lists its
 spaces under a header per profile, each with count chips and a switch), followed
 by progress and the result. Return is the primary button. Esc is Back / Cancel:
 on the first step of the sheet it closes it, and in the Welcome it returns to the
-two choices. While an import runs, the Welcome ignores Esc and Cmd+W. Cancel
-before **Import** to leave existing profiles alone. During setup, **Done** on the
-result continues to Style; going back after an import keeps the new spaces and
-offers Continue instead of a second import. Extension install prompts and folder
-pickers attach to the Welcome window.
+two choices. While the other browser is read, the Welcome ignores Esc and Cmd+W.
+Cancel before **Import** to leave existing profiles alone. In the Welcome,
+**Import** moves straight on to the next page and the import runs behind it; the
+import page keeps its progress (**Continue**) and then its result (**Done**).
+A failure brings the Welcome back to that result, or shows an alert over the
+browser window when the Welcome has closed. Going back after an import offers
+Continue instead of a second import. Extension install prompts and folder
+pickers attach to the Welcome window; closing the Welcome turns the remaining
+extensions into Web Store links.
 
 Each selected space gets a **new Chromium profile**, even if two source spaces
 shared a profile. Repeating an import creates another copy. Pages load when

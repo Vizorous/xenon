@@ -179,6 +179,7 @@ class FrameWaiter : public ui::CompositorObserver {
 @interface XNWindowHost ()
 - (instancetype)initWithFrame:(NSRect)frame NS_DESIGNATED_INITIALIZER;
 - (void)installWelcomePasswordManager:(int)tries;
+- (XNChromiumBrowserModel*)welcomeModel;
 - (nullable NSWindow*)shownProxy;
 + (void)rememberShownProfiles;
 + (nullable XNWindowHost*)hostOfProxy:(NSWindow*)proxy sid:(NSInteger*)sid;
@@ -1347,7 +1348,7 @@ NSScreen* ScreenForFrame(NSRect frame) {
       };
     }
     welcome.onAppsPicked = ^(NSArray<NSString*>* urls) {
-      [[weakHost boundModel] prefetchFaviconsForPageURLs:urls completion:nil];
+      [[weakHost welcomeModel] prefetchFaviconsForPageURLs:urls completion:nil];
     };
     WelcomeController() = welcome;
     [WelcomeWaiting() addObject:self];
@@ -1439,14 +1440,24 @@ static void InstallTourStore() {
   [self startTourTrack:choices.completed ? choices.tour : XNTourTrackNone triesLeft:40];
 }
 
-// Into the first window whose Space engine is bound (normally at once; a
+// The first Space's engine in this window, whatever Space is shown (an import
+// adds Spaces): the welcome's choices are for it. A private window's own.
+- (XNChromiumBrowserModel*)welcomeModel {
+  XNChromiumBrowserModel* shown = [self boundModel];
+  if (!shown || shown.isPrivateWindow) {
+    return shown;
+  }
+  return [self modelForSpace:XNSpaceRegistry.shared.spaces.firstObject.identifier];
+}
+
+// Into the first window whose first Space has an engine (normally at once; a
 // window still making its Browser is waited for, up to 10 s).
 + (void)applyWelcomeChoices:(XNWelcomeChoices*)choices
                       hosts:(NSArray<XNWindowHost*>*)hosts
                   triesLeft:(int)tries {
   for (XNWindowHost* host in hosts) {
-    if (!host->_closing && !Quitting() && [host boundModel]) {
-      XNApplyWelcomeChoices(choices, [host boundModel]);
+    if (!host->_closing && !Quitting() && [host welcomeModel]) {
+      XNApplyWelcomeChoices(choices, [host welcomeModel]);
       [host installWelcomePasswordManager:1];
       return;
     }

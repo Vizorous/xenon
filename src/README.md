@@ -1253,19 +1253,16 @@ Xenon not running:
 (Encrypted data such as saved passwords/cookies will not decrypt: the keychain
 item is now "Xenon Storage Key".)
 
-## Welcome: Xenon goodies
+## Welcome: pages and import
 
-`xn_welcome_goodies.{h,mm}`: the welcome view after the search page, a list of feature cards
-(Pathfinder, redirects, auto-archive, sidebar peek). It only collects `XNWelcomeChoices`;
-`XNApplyWelcomeChoices` writes them, and only what the page set. A redirect is an Auto rule with a
-host-only regular expression (`XNWelcomeRedirectPattern`). Cards are listed once, in
-`-initWithFrame:`; the page's position is one line in `_pages` (xn_welcome.mm).
-
-## Welcome: import
+"Get Started" leads to "Import data or start fresh?"; the choice orders the rest (`-orderPages`,
+xn_welcome.mm; the three orders are listed in xn_welcome.h). The choices go to the first Space.
 
 The import page runs the import in its own pane: `onImport` returns a view (`XNWelcomeImportSteps`)
 that replaces the page's content until it reports closed. The steps are the sheet's
-(`chromium/xn_import_sheet.mm`, one controller, two shells). See docs/xenon-browser-import.md.
+(`chromium/xn_import_sheet.mm`, one controller, two shells). Once the import starts, the welcome
+moves on and the import runs behind it; a failure brings the welcome back to the result, or shows
+an alert when the welcome has closed. See docs/xenon-browser-import.md.
 
 ## Onboarding tour
 

@@ -22,13 +22,13 @@ void UseMemoryTourStore(void) {
 
 void TourWelcomeToDefaultPage(XNWelcomeController* welcome) {
   [welcome.startButton accessibilityPerformPress];
-  // Privacy, Xenon goodies, Style, Apps, Password manager.
-  NSArray<NSString*>* buttons = @[ @"Continue", @"Continue", @"Continue", @"Skip for now", @"Skip for now" ];
-  for (int page = 1; page <= 5; ++page) {
+  // No importer: Style, Apps, Privacy, Password manager.
+  NSArray<NSString*>* buttons = @[ @"Continue", @"Skip for now", @"Continue", @"Skip for now" ];
+  for (int page = 1; page <= 4; ++page) {
     WelcomeWait(^BOOL { return welcome.page == page && !welcome.window.ignoresMouseEvents; }, 4);
     WelcomePress(welcome, buttons[page - 1]);
   }
-  WelcomeWait(^BOOL { return welcome.page == 6 && !welcome.window.ignoresMouseEvents; }, 4);
+  WelcomeWait(^BOOL { return welcome.page == 5 && !welcome.window.ignoresMouseEvents; }, 4);
 }
 
 void TestWelcomeTourPage(void) {
@@ -49,10 +49,10 @@ void TestWelcomeTourPage(void) {
   WelcomeWait(^BOOL { return welcome.introComplete; }, 14);
   WelcomeWait(^BOOL { return welcome.startButton.alphaValue > 0.99; }, 3);
   TourWelcomeToDefaultPage(welcome);
-  Check(welcome.page == 6, @"tour page: the default-browser page comes first");
+  Check(welcome.page == 5, @"tour page: the default-browser page comes first");
   // Two answers still: "later" goes on to the tour page, no finish.
   Check(WelcomePress(welcome, @"I'm juggling a few right now"), @"tour page: the second default answer");
-  Check(WelcomeWait(^BOOL { return welcome.page == 7 && !welcome.window.ignoresMouseEvents; }, 4) &&
+  Check(WelcomeWait(^BOOL { return welcome.page == 6 && !welcome.window.ignoresMouseEvents; }, 4) &&
             result == nil,
         @"tour page: an answer on the default page opens the tour page, not the end");
   Spin(0.8);
@@ -66,10 +66,10 @@ void TestWelcomeTourPage(void) {
   WelcomeSnapshot(welcome, @"welcome-6-tour");
   // Back returns to the default page; the favorite answer then makes it default.
   Check(WelcomePress(welcome, @"Back"), @"tour page: Back");
-  Check(WelcomeWait(^BOOL { return welcome.page == 6 && !welcome.window.ignoresMouseEvents; }, 4),
+  Check(WelcomeWait(^BOOL { return welcome.page == 5 && !welcome.window.ignoresMouseEvents; }, 4),
         @"tour page: Back returns to the default page");
   Check(WelcomePress(welcome, @"You are my favorite"), @"tour page: favorite");
-  Check(WelcomeWait(^BOOL { return welcome.page == 7 && !welcome.window.ignoresMouseEvents; }, 4),
+  Check(WelcomeWait(^BOOL { return welcome.page == 6 && !welcome.window.ignoresMouseEvents; }, 4),
         @"tour page: again");
   Check(WelcomePress(welcome, @"I've used Arc"), @"tour page: pick Arc");
   Check(WelcomeWait(^BOOL { return result != nil; }, 4), @"tour page: the choice finishes the welcome");

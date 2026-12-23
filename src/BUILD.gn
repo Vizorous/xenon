@@ -136,8 +136,6 @@ if (is_mac) {
     "xn_welcome_apply.mm",
       "xn_welcome_default.h",
       "xn_welcome_default.mm",
-      "xn_welcome_goodies.h",
-      "xn_welcome_goodies.mm",
       "xn_welcome_passwords.h",
       "xn_welcome_passwords.mm",
       "xn_welcome_privacy.h",
@@ -215,7 +213,7 @@ if (is_mac) {
         "resources/welcome/AppIcons/instagram.svg",
         "resources/welcome/AppIcons/notion.svg",
         "resources/welcome/AppIcons/slack.svg",
-        "resources/welcome/AppIcons/spotify.svg",
+        "resources/welcome/AppIcons/whatsapp.svg",
         "resources/welcome/AppIcons/youtube.svg",
       ]
       outputs = [ "{{bundle_resources_dir}}/Welcome/AppIcons/{{source_file_part}}" ]

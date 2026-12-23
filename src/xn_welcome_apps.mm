@@ -34,7 +34,7 @@ struct App {
     {@"instagram", @"Instagram", 38, @"https://www.instagram.com/"},
     {@"chatgpt", @"ChatGPT", 40, @"https://chatgpt.com/"},
     {@"claude", @"Claude", 41, @"https://claude.ai/"},
-    {@"spotify", @"Spotify", 40, @"https://open.spotify.com/"},
+    {@"whatsapp", @"WhatsApp", 40, @"https://web.whatsapp.com/"},
 };
 
 NSColor* White(CGFloat opacity) {

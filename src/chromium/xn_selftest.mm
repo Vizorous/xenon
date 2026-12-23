@@ -200,6 +200,9 @@
 // [NSWindow sendEvent:] bypasses monitors, so the test offers events itself.
 @interface XNWindowHost (XNSelfTest)
 - (void)coverPageUntilReady:(NSInteger)sid force:(BOOL)force;
++ (void)applyWelcomeChoices:(XNWelcomeChoices*)choices
+                      hosts:(NSArray<XNWindowHost*>*)hosts
+                  triesLeft:(int)tries;
 @end
 
 @interface XNBrowserWindowController (XNSelfTest)
@@ -3918,17 +3921,7 @@ void RunBrowserImport() {
   };
   Check(WaitFor(^{ return welcome.introComplete && welcome.startButton.alphaValue > 0.99; }, 15) &&
             [welcome.startButton accessibilityPerformPress] && atPage(1),
-        @"Get Started opens the search page");
-  auto searchMenu = ^XNWelcomeSearchMenu*() {
-    return (XNWelcomeSearchMenu*)ViewsOfClass(welcome.pageView, XNWelcomeSearchMenu.class).firstObject;
-  };
-  searchMenu().selectedKeyword = @"kagi";
-  Check(press(@"Continue") && atPage(2) && press(@"Back") && atPage(1) &&
-            [searchMenu().selectedKeyword isEqual:@"kagi"],
-        @"Xenon goodies follow the search page, and Back keeps the pick");
-  searchMenu().selectedKeyword = @"bing";
-  Check(press(@"Continue") && atPage(2) && press(@"Continue") && atPage(3),
-        @"the import choice follows Xenon goodies");
+        @"Get Started opens the import choice");
   for (NSString* label in @[@"Back", @"Import from another browser", @"Start fresh"]) {
     NSView* button = navigationButton(label);
     NSPoint center = NSMakePoint(NSMidX(button.bounds), NSMidY(button.bounds));
@@ -3937,7 +3930,7 @@ void RunBrowserImport() {
   }
   auto steps = ^NSView*() { return EmbeddedImportSteps(welcome.pageView); };
   auto importStep = ^bool(NSString* title) { return PressEmbedded(welcome.pageView, title); };
-  auto choicesBack = ^bool() { return !steps() && navigationButton(@"Start fresh") != nil && atPage(3); };
+  auto choicesBack = ^bool() { return !steps() && navigationButton(@"Start fresh") != nil && atPage(1); };
   Check(press(@"Import from another browser") && WaitFor(^{ return steps() != nil; }, 3) && !pane.attachedSheet &&
             !navigationButton(@"Start fresh"),
         @"welcome import shows the browser step in the pane, with no sheet");
@@ -3956,7 +3949,7 @@ void RunBrowserImport() {
   SnapshotWelcomeImport(pane, @"1-choose");
   WelcomeKey(pane, @"\x1b", 53);
   Check(choicesBack() && registry.spaces.count == before, @"Esc on the browser step returns to the two choices");
-  Check([handedOver isEqual:@"bing"], @"the latest search pick reaches the import");
+  Check([handedOver isEqual:@"duckduckgo"], @"the default engine reaches the import");
   Check(press(@"Import from another browser") && WaitFor(^{ return steps() != nil; }, 3), @"the steps open again");
   Spin(0.5);
   Check(importStep(@"Back") && choicesBack(), @"Back on the browser step returns to the two choices");
@@ -3971,7 +3964,7 @@ void RunBrowserImport() {
   Spin(0.4);
   SnapshotWelcomeImport(pane, @"3-reading");
   WelcomeKey(pane, @"w", 13, NSEventModifierFlagCommand);
-  Check(steps() && pane.visible && welcome.page == 3 && !welcome.finished, @"Cmd+W while reading does nothing");
+  Check(steps() && pane.visible && welcome.page == 1 && !welcome.finished, @"Cmd+W while reading does nothing");
   WelcomeKey(pane, @"\x1b", 53);
   Check(steps() && EmbeddedImportButton(welcome.pageView, @"Continue").enabled,
         @"Esc while reading is Cancel: back to Include");
@@ -3981,10 +3974,10 @@ void RunBrowserImport() {
   SnapshotWelcomeImport(pane, @"1-choose-picked");
   WelcomeKey(pane, @"\x1b", 53);
   Check(choicesBack() && registry.spaces.count == before, @"then out to the two choices, nothing imported");
-  Check(press(@"Start fresh") && atPage(4) &&
+  Check(press(@"Start fresh") && atPage(2) &&
             [welcome.pageView isKindOfClass:NSClassFromString(@"XNWelcomeStylePicker")] &&
             registry.spaces.count == before, @"Start fresh goes directly to Style");
-  Check(press(@"Back") && atPage(3), @"Style returns to the import choice");
+  Check(press(@"Back") && atPage(1), @"Style returns to the import choice");
   // Every later step, with synthetic spaces.
   {
     NSMutableArray* shots = [NSMutableArray array];
@@ -4012,11 +4005,9 @@ void RunBrowserImport() {
       Spin(0.4);
       SnapshotWelcomeImport(pane, shot[1]);
       if ([shot[0] isEqual:@"importing"]) {
-        WelcomeKey(pane, @"\x1b", 53);
-        WelcomeKey(pane, @"w", 13, NSEventModifierFlagCommand);
-        Check(steps() && welcome.page == 3 && pane.visible && !welcome.finished &&
+        Check(steps() && welcome.page == 1 && EmbeddedImportButton(welcome.pageView, @"Continue") &&
                   !EmbeddedImportButton(welcome.pageView, @"Cancel"),
-              @"the progress step ignores Esc and Cmd+W");
+              @"the progress step offers Continue, not Cancel");
       }
     }
     XNImportStepsShowForTesting(steps(), @"review");
@@ -4032,40 +4023,44 @@ void RunBrowserImport() {
   Spin(0.5);
   SnapshotWelcomeImport(pane, @"4-spaces-one");
   WelcomeKey(pane, @"\r", 36, 0, 0);
-  Check(steps() && !EmbeddedImportButton(welcome.pageView, @"Import 1 space"), @"Return starts the import");
-  WelcomeKey(pane, @"\x1b", 53, 0, 0);
-  WelcomeKey(pane, @"w", 13, NSEventModifierFlagCommand, 0);
-  Check(steps() && welcome.page == 3 && pane.visible && !welcome.finished,
-        @"Esc and Cmd+W do nothing while the import runs");
-  Check(WaitFor(^{ return EmbeddedImportButton(welcome.pageView, @"Done") != nil; }, 15) &&
-            welcome.page == 3 && !pane.attachedSheet && registry.spaces.count == before+1 &&
+  Check(welcome.page == 2 && !welcome.finished, @"Return starts the import; the welcome moves on at once");
+  auto says = ^bool(NSString* text) {
+    for (NSTextField* field in ViewsOfClass(welcome.pageView, NSTextField.class)) {
+      if ([field.stringValue containsString:text] && !field.hiddenOrHasHiddenAncestor) return true;
+    }
+    return false;
+  };
+  Check(atPage(2) && says(@"weren’t imported") && says(@"Helium") &&
+            says(@"Chromium’s built-in password saving") && says(@"third-party password manager"),
+        @"the welcome moves on while the import runs; the password page says passwords were not imported");
+  SnapshotWelcomeImport(pane, @"8-passwords-imported");
+  // Another browser: Style and Apps follow. A Space shown meanwhile does not
+  // take them: see RunWelcome for the first Space.
+  Check(press(@"Skip for now") && atPage(3) &&
+            [welcome.pageView isKindOfClass:NSClassFromString(@"XNWelcomeStylePicker")],
+        @"another browser: Style follows the passwords");
+  Check(WaitFor(^{ return registry.spaces.count == before+1; }, 15) &&
             [registry.spaces.lastObject.name isEqual:@"UI import"],
-        @"accepting preview creates one space and shows the result in the pane before advancing");
+        @"the import creates one space behind the later pages");
+  Check(press(@"Back") && atPage(2) && press(@"Back") && atPage(1) &&
+            WaitFor(^{ return EmbeddedImportButton(welcome.pageView, @"Done") != nil; }, 15),
+        @"the result waits on the import page");
   Spin(0.4);
   SnapshotWelcomeImport(pane, @"6-done-one");
   Check(importStep(@"Done"), @"result has Done");
-  Check(atPage(4) && !EmbeddedImportSteps(pane.contentView), @"dismissing import results advances to Style");
+  Check(atPage(2) && !EmbeddedImportSteps(pane.contentView), @"dismissing import results moves on");
   {
     Profile* made = [registry loadedProfileForSpace:registry.spaces.lastObject];
     TemplateURLService* turls = made ? ChromeAutocompleteProviderClient(made).GetTemplateURLService() : nullptr;
     const TemplateURL* dsp = turls ? turls->GetDefaultSearchProvider() : nullptr;
-    Check(dsp && dsp->keyword() == u"bing.com", @"a space without an old engine gets the Welcome pick");
+    Check(dsp && dsp->keyword() == u"duckduckgo.com", @"a space without an old engine gets the default");
   }
-  Check(press(@"Back") && atPage(3) && !navigationButton(@"Start fresh") &&
-            press(@"Continue") && atPage(4) && registry.spaces.count == before+1,
+  Check(press(@"Back") && atPage(1) && !navigationButton(@"Start fresh") &&
+            press(@"Continue") && atPage(2) && registry.spaces.count == before+1,
         @"going back after import offers Continue without duplicating the import");
-  Check(press(@"Continue") && atPage(5) &&
-            press(@"Skip for now") && atPage(6), @"setup reaches the password manager page");
-  bool explained = false;
-  for (NSTextField* field in ViewsOfClass(welcome.pageView, NSTextField.class)) {
-    if ([field.stringValue containsString:@"Helium"] &&
-        [field.stringValue containsString:@"Chromium’s built-in password saving"] &&
-        [field.stringValue containsString:@"third-party password manager"])
-      explained = !field.hiddenOrHasHiddenAncestor && NSMinY(field.frame) > 200;
-  }
-  Check(explained, @"password manager page explains Helium's policy above the install status");
-  Check(press(@"Skip for now") && atPage(7) &&
-            press(@"I'm juggling a few right now") && atPage(8) &&
+  Check(press(@"Skip for now") && atPage(3) && press(@"Continue") && atPage(4) &&
+            press(@"Skip for now") && atPage(5) && press(@"Continue") && atPage(6) &&
+            press(@"I'm juggling a few right now") && atPage(7) &&
             press(@"Leave me alone, I know what I'm doing") &&
             WaitFor(^{ return completed && !pane.visible; }, 4),
         @"remaining welcome pages complete without a second import prompt");
