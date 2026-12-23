@@ -1445,6 +1445,359 @@ PY
   quit_app
 }
 
+# ---------------------------------------------------------------- first-launch welcome
+# Real clicks through every welcome page (import excluded). Effects are read
+# from the throwaway profile after Cmd+Q. The default-browser page only ever
+# presses the answer that asks macOS nothing.
+SOFT=0
+chk() { # description python-expression over P S L F (Preferences, Secure Preferences, Local State, Xenon State)
+  [ -n "${DRY:-}" ] && { say "[dry] check $1"; return 0; }
+  if python3 - "$PROF" "$2" <<'PY'
+import json, os, sys
+def j(p):
+    try: return json.load(open(os.path.join(sys.argv[1], p)))
+    except Exception: return {}
+P, S, L, F = j("Default/Preferences"), j("Default/Secure Preferences"), j("Local State"), j("Default/Xenon State")
+def g(d, path, dflt=None):
+    for k in path.split("/"):
+        if not isinstance(d, dict) or k not in d: return dflt
+        d = d[k]
+    return d
+def svc(k): return g(P, "helium/services/" + k, True)
+X = L.get("xenon", {})
+SP = json.loads(X.get("spaces", '{"spaces":[{}]}'))["spaces"][0]
+FAV = [f.get("url") for f in F.get("favorites", [])]
+ENGINE = g(S, "default_search_provider_data/template_url_data/keyword") or \
+         g(P, "default_search_provider_data/template_url_data/keyword")
+ok = eval(sys.argv[2])
+if not ok:
+    print("  got: svc=%s engine=%s appearance=%s colours=%s favorites=%s shown=%s pending_pm=%r" % (
+        g(P, "helium/services"), ENGINE, X.get("appearance_choice"), SP.get("bg_points"), FAV,
+        X.get("welcome_shown"), X.get("welcome_password_manager")), file=sys.stderr)
+sys.exit(0 if ok else 1)
+PY
+  then say "OK: $1"; else say "BROKEN: $1"; SOFT=$((SOFT + 1)); echo "BROKEN $1" >> "$RUN/scen-$SCEN.result"; fi
+}
+softv() { # description status(0 ok)
+  [ -n "${DRY:-}" ] && { say "[dry] check $1"; return 0; }
+  if [ "$2" -eq 0 ]; then say "OK: $1"; else say "BROKEN: $1"; SOFT=$((SOFT + 1)); echo "BROKEN $1" >> "$RUN/scen-$SCEN.result"; fi
+}
+soft_end() { [ "$SOFT" -eq 0 ] || fail "$SOFT check(s) broken: $(sed -n 's/^BROKEN //p' "$RUN/scen-$SCEN.result" | tr '\n' ';')"; }
+dump() { [ -n "${DRY:-}" ] && return 0; drv ax-dump 2>/dev/null; }
+has() { [ -n "${DRY:-}" ] && return 0; dump | grep -qF -- "$1"; }
+welcome_up() { has "AXWindow Welcome to Xenon"; }
+
+# wlaunch <profile> natural|forced|again: natural = a real first run (no
+# --no-first-run, no --xenon-welcome); forced = an existing profile with
+# --xenon-welcome; again = natural args on a used profile (must not show).
+wlaunch() {
+  local name="$1" mode="$2"; PROF="$TMPROOT/prof-$name"
+  mkdir -p "$PROF"
+  [ -f "$PROF/Local State" ] || echo '{"browser":{"confirm_to_quit":false}}' > "$PROF/Local State"
+  local args=(--user-data-dir="$PROF" --use-mock-keychain --no-default-browser-check
+    --disable-background-networking --disable-component-update --remote-debugging-port="$CDP_PORT"
+    "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"
+    --window-position="$WIN_X,$WIN_Y" --window-size="$WIN_W,$WIN_H")
+  [ "$mode" = forced ] && args+=(--no-first-run --xenon-welcome)
+  logrun launch "$name $mode ${args[*]}"
+  if [ -n "${DRY:-}" ]; then say "[dry] open -g -n $APP --args ${args[*]}"; APP_PID=0; return 0; fi
+  open -g -n "$APP" --args "${args[@]}" || fail "open failed"
+  local i pid=""
+  for i in $(seq 1 200); do
+    pid=$(pgrep -f -- "--user-data-dir=$PROF" | while read -r p; do
+      ps -o command= -p "$p" | grep -q -- '--type=' || echo "$p"; done | head -1)
+    [ -n "$pid" ] && break; sleep 0.05
+  done
+  [ -n "$pid" ] || fail "browser process did not start"
+  APP_PID=$pid; echo "$APP_PID" >> "$RUN/pids"
+  drv wait-window 60 >/dev/null || fail "no window on the Testing Display"
+  sleep 2
+  drv windows | grep -q OFF-TEST-DISPLAY && fail "a window is off the Testing Display"
+  XN_ACTIVATE_DY=70 drv activate || fail "could not activate the test browser"
+}
+# Click a welcome control: wait for it, rest the pointer on it (the pane takes
+# clicks only once the pointer is inside), then click.
+wc_() { # label [role]
+  [ -n "${DRY:-}" ] && { say "[dry] welcome click \"$1\""; drv click $((DISP_X + DISP_W / 2)) $((DISP_Y + DISP_H / 2)); return 0; }
+  local i xy=""
+  for i in $(seq 1 40); do xy=$(drv ax-find "$1" ${2:+"$2"} 2>/dev/null) && break; xy=""; sleep 0.2; done
+  [ -n "$xy" ] || fail "no welcome control \"$1\""
+  sleep 0.3
+  xy=$(drv ax-find "$1" ${2:+"$2"}) || fail "welcome control \"$1\" vanished"
+  # shellcheck disable=SC2086
+  drv move $xy; sleep 0.25
+  # shellcheck disable=SC2086
+  drv click $xy || fail "click on \"$1\" refused"
+  sleep 0.4
+}
+wpage() { # text that only this page has
+  [ -n "${DRY:-}" ] && { say "[dry] expect page \"$1\""; return 0; }
+  local i; for i in $(seq 1 50); do has "$1" && { sleep 1.1; return 0; }; sleep 0.2; done
+  shot "nopage" >/dev/null; fail "welcome page with \"$1\" did not show"
+}
+PG_IMPORT="Import data or start fresh?"; PG_STYLE="AXRadioButton Auto"; PG_PRIVACY="AXStaticText Search engine"
+PG_GOODIES="Enable Pathfinder"; PG_APPS="AXCheckBox Gmail"; PG_PASS="Pick a password manager"; PG_DEFAULT="Am I your favorite?"
+wstart() { wc_ "Get Started"; wpage "$PG_PRIVACY"; }
+# Leave the search page, pass Xenon goodies and skip the import: on to Style.
+wfresh() { wc_ "Continue"; wpage "$PG_GOODIES"; wc_ "Continue"; wpage "$PG_IMPORT"; wc_ "Start fresh"; wpage "$PG_STYLE"; }
+# Scroll the right-hand list of the privacy / password page down.
+wscroll_down() {
+  [ -n "${DRY:-}" ] && { say "[dry] scroll the list"; return 0; }
+  local r x y w h
+  r=$(drv windows | head -1 | cut -f2); x=${r%%,*}; y=${r#*,}; y=${y%% *}; w=${r##* }; h=${w#*x}; w=${w%x*}
+  drv scroll $((x + w * 3 / 4)) $((y + h / 2 + 40)) 0 -900; sleep 1
+}
+wengine() { # name: pick it in the search menu, check the menu button shows it
+  wc_ "Search engine" AXPopUpButton
+  local dy=900 xy; case "$1" in Ecosia|Qwant|Bing) dy=-900 ;; esac
+  if [ -z "${DRY:-}" ]; then
+    sleep 0.6; xy=$(drv ax-find "Search engine" AXPopUpButton) || fail "no search menu button"
+    # shellcheck disable=SC2086
+    drv scroll $xy 0 $dy; sleep 0.8
+  fi
+  wc_ "^$1." AXMenuItem
+  sleep 0.4
+  has "Search engine | $1"; softv "menu: $1 becomes the shown engine" $?
+}
+wfinish() { # default-browser page: the answer that asks macOS nothing
+  wpage "$PG_DEFAULT"
+  wc_ "I'm juggling a few right now"
+  # Last page: the tour choice. Take none, so no coach marks cover the browser.
+  wpage "How should we show you around?"
+  wc_ "Leave me alone, I know what I'm doing"
+  wbrowser
+}
+wbrowser() { # the welcome is gone and a browser window is up
+  [ -n "${DRY:-}" ] && { say "[dry] expect the browser window"; return 0; }
+  local i
+  for i in $(seq 1 60); do
+    welcome_up || { drv windows | grep -q . && break; }; sleep 0.25
+  done
+  welcome_up && fail "the welcome is still up"
+  drv windows | grep -q . || fail "no browser window after the welcome"
+  drv windows | grep -q OFF-TEST-DISPLAY && fail "a window is off the Testing Display"
+  sleep 3; shot browser >/dev/null
+}
+wquit() { sleep 4; quit_app; sleep 1; }
+# Natural relaunch of a used profile: no welcome, choices kept.
+wagain() { # profile
+  wlaunch "$1" again; sleep 3
+  local rc=0; { welcome_up || has "Get Started"; } && rc=1
+  [ -n "${DRY:-}" ] && rc=0
+  softv "welcome does not reappear after relaunch" $rc
+  shot relaunched >/dev/null
+  wquit
+}
+
+# Existing-profile seed: one Home space with these favorites.
+seed_favs() { # profile url...
+  local d="$TMPROOT/prof-$1"; shift; mkdir -p "$d/Default"
+  python3 - "$d" "$@" <<'PY'
+import json, sys
+d, urls = sys.argv[1], sys.argv[2:]
+space = {"id": 1, "name": "Home", "emoji": "H", "profile": "Default"}
+json.dump({"browser": {"confirm_to_quit": False},
+           "xenon": {"spaces": json.dumps({"version": 1, "next_id": 2, "spaces": [space]})}},
+          open(d + "/Local State", "w"))
+json.dump({"version": 3, "bound": True,
+           "spaces": [{"id": 1, "name": "Home", "emoji": "H", "glass_level": 0.75, "panel_blur": 0.75, "pinned_collapsed": False}],
+           "folders": [], "tabs": [], "archive": [],
+           "favorites": [{"id": "seed-%d" % i, "url": u, "title": "Seed %d" % i, "space": 1, "last_active": 1900000000}
+                         for i, u in enumerate(urls)]},
+          open(d + "/Default/Xenon State", "w"))
+PY
+}
+DEFAULT_COLOURS='["#C393F9","#FD866E","#00C1E4"]'
+STORE=https://chromewebstore.google.com/detail/
+
+sc_welcome_full() { # natural first run, every page and control, Google, Bitwarden
+  wlaunch wfull natural
+  shot 0-hello >/dev/null
+  wstart
+  wc_ "Allow downloading the !bangs list" AXButton
+  wc_ "Proxy extension downloads and updates" AXButton
+  wscroll_down
+  wc_ "Allow downloading filter lists for uBlock Origin" AXButton
+  wc_ "Allow automatic browser updates" AXButton
+  shot 1-toggles-off >/dev/null
+  local e
+  for e in Kagi Startpage Brave Ecosia Qwant Bing DuckDuckGo Google; do wengine "$e"; done
+  shot 1-privacy >/dev/null
+  wfresh
+  wc_ "Back"; wpage "$PG_IMPORT"; softv "Back from Style returns to the import choice" 0
+  wc_ "Back"; wpage "$PG_GOODIES"; softv "Back from the import choice returns to Xenon goodies" 0
+  wc_ "Back"; wpage "$PG_PRIVACY"; softv "Back from Xenon goodies returns to the search page" 0
+  wfresh
+  wc_ "Light" AXRadioButton; wc_ "Dark" AXRadioButton
+  wc_ "Triadic" AXRadioButton; wc_ "Colour 14" AXRadioButton
+  wc_ "Next presets"; wc_ "Previous presets"
+  sleep 0.6; shot 2-style >/dev/null
+  wc_ "Continue"; wpage "$PG_APPS"
+  wc_ "GitHub" AXCheckBox; wc_ "Gmail" AXCheckBox; wc_ "Claude" AXCheckBox
+  has "Add 3 apps"; softv "three picks read Add 3 apps" $?
+  wc_ "Gmail" AXCheckBox
+  has "Add 2 apps"; softv "deselect reads Add 2 apps" $?
+  shot 3-apps >/dev/null
+  wc_ "Add 2 apps"; wpage "$PG_PASS"
+  wc_ "Back"; wpage "$PG_APPS"
+  has "Add 2 apps"; softv "Back keeps the app picks" $?
+  wc_ "Add 2 apps"; wpage "$PG_PASS"
+  wc_ "Add Proton Pass"; wc_ "Add Bitwarden"
+  has "Remove Bitwarden" && ! has "Remove Proton Pass"; softv "one password manager at a time" $?
+  wc_ "Remove Bitwarden"
+  has "Skip for now"; softv "removing the pick offers Skip for now" $?
+  wc_ "Add Bitwarden"; shot 4-passwords >/dev/null
+  wc_ "Continue"; wpage "$PG_DEFAULT"
+  wc_ "Back"; wpage "$PG_PASS"; wc_ "Continue"
+  wpage "$PG_DEFAULT"; shot 5-default >/dev/null
+  wfinish
+  wait_url "${STORE}nngceckbapebfimnlniiiahkandclblb" 20 >/dev/null
+  softv "password manager pick opens its store page (extension proxy off)" 0
+  # The pick really drives the omnibox.
+  drv key cmd+t; sleep 0.8; drv type "xnwelcomequery"; drv key return
+  wait_url "google.com/search?q=xnwelcomequery" 15 >/dev/null
+  softv "a typed query goes to Google" 0
+  sleep 6; wquit
+  chk "welcome marked shown" 'X.get("welcome_shown") is True'
+  chk "appearance Dark" 'X.get("appearance_choice") == 2'
+  chk "Space colours changed to the pick" "SP.get('bg_points') and SP['bg_points'] != $DEFAULT_COLOURS"
+  chk "toggle: !bangs off" 'svc("bangs") is False'
+  chk "toggle: extension proxy off" 'svc("ext_proxy") is False'
+  chk "toggle: uBlock filter lists off" 'svc("ublock_assets") is False'
+  chk "toggle: automatic browser updates off" 'svc("browser_updates") is False'
+  chk "toggle: services connection stays on" 'svc("enabled") is True'
+  chk "search engine Google" 'ENGINE == "google.com"'
+  chk "apps pinned in pick order, deselected one left out" 'FAV == ["https://github.com/", "https://claude.ai/"]'
+  chk "password manager pick consumed" 'not X.get("welcome_password_manager")'
+  wagain wfull
+  chk "after relaunch: favorites, engine, appearance kept" 'FAV == ["https://github.com/", "https://claude.ai/"] and ENGINE == "google.com" and X.get("appearance_choice") == 2 and svc("bangs") is False'
+  soft_end
+}
+
+sc_welcome_services_off() { # connection off, Light, Kagi, all 12 apps, password Skip
+  wlaunch wsvc natural
+  wstart
+  wc_ "Allow connecting to Helium services" AXButton
+  wc_ "Allow downloading the !bangs list" AXButton
+  shot connection-off >/dev/null
+  wengine Kagi
+  wfresh; wc_ "Light" AXRadioButton
+  wc_ "Continue"; wpage "$PG_APPS"
+  local a
+  for a in Gmail Calendar Drive YouTube Slack Notion Figma GitHub Instagram ChatGPT Claude Spotify; do wc_ "$a" AXCheckBox; done
+  has "Add 12 apps"; softv "twelve picks read Add 12 apps" $?
+  shot 12-apps >/dev/null
+  wc_ "Add 12 apps"; wpage "$PG_PASS"
+  wc_ "Skip for now"; wfinish
+  wquit
+  chk "toggle: services connection off" 'svc("enabled") is False'
+  chk "disabled toggle ignores clicks (!bangs still on)" 'svc("bangs") is True'
+  chk "appearance Light" 'X.get("appearance_choice") == 1'
+  chk "search engine Kagi" 'ENGINE == "kagi.com"'
+  chk "all 12 apps pinned" 'len(FAV) == 12 and FAV[0] == "https://mail.google.com/" and FAV[-1] == "https://open.spotify.com/"'
+  chk "no password manager pending" 'not X.get("welcome_password_manager")'
+  chk "no store tab when skipped" '"chromewebstore" not in json.dumps(F)'
+  wagain wsvc
+  chk "after relaunch: 12 favorites and services off kept" 'len(FAV) == 12 and svc("enabled") is False and ENGINE == "kagi.com"'
+  soft_end
+}
+
+sc_welcome_install() { # untouched Style, connection off and on again, Brave, apps Skip, 1Password install route
+  wlaunch winst natural
+  wstart
+  wc_ "Allow connecting to Helium services" AXButton; wc_ "Allow connecting to Helium services" AXButton
+  wengine Brave
+  wfresh; wc_ "Continue"; wpage "$PG_APPS"
+  wc_ "Skip for now"; wpage "$PG_PASS"
+  wscroll_down; wc_ "Add iCloud Passwords"
+  has "Remove iCloud Passwords"; softv "the last password manager in the scrolled list can be picked" $?
+  wc_ "Continue"; wfinish
+  # Services and the proxy on: Chromium's installer runs; the network is
+  # blocked here, so it falls back to the store page. Nothing is installed.
+  wait_url "${STORE}pejdijmoenmkgeppbflobdenhhabjlaj" 40 >/dev/null
+  softv "install route ends at the store page when the download fails" 0
+  wquit
+  chk "services all on after off/on" 'all(svc(k) for k in ("enabled", "ext_proxy", "bangs", "ublock_assets"))'
+  chk "appearance Auto" 'X.get("appearance_choice", 0) == 0'
+  chk "default Space colours" "SP.get('bg_points') == $DEFAULT_COLOURS"
+  chk "search engine Brave" 'ENGINE == "search.brave.com"'
+  chk "apps skipped: no favorites" 'FAV == []'
+  chk "password manager pick consumed" 'not X.get("welcome_password_manager")'
+  wagain winst
+  soft_end
+}
+
+sc_welcome_existing() { # existing profile with 2 favorites: apps appended, no duplicate; Startpage
+  seed_favs wexist https://github.com/ https://example.invalid/
+  wlaunch wexist forced
+  wstart
+  wengine Startpage
+  wfresh; wc_ "Continue"; wpage "$PG_APPS"
+  wc_ "GitHub" AXCheckBox; wc_ "Gmail" AXCheckBox; wc_ "Add 2 apps"; wpage "$PG_PASS"
+  wc_ "Skip for now"; wfinish
+  wquit
+  chk "apps appended after existing favorites, no duplicate" 'FAV == ["https://github.com/", "https://example.invalid/", "https://mail.google.com/"]'
+  chk "search engine Startpage" 'ENGINE == "startpage.com"'
+  wagain wexist
+  soft_end
+}
+
+sc_welcome_favfull() { # 12 favorites already: picks replace nothing; Ecosia, then Qwant/Bing by launch
+  local urls=() i
+  for i in $(seq 1 12); do urls+=("https://seed$i.invalid/"); done
+  seed_favs wfavfull "${urls[@]}"
+  wlaunch wfavfull forced
+  wstart
+  wengine Qwant
+  wfresh; wc_ "Continue"; wpage "$PG_APPS"
+  wc_ "Slack" AXCheckBox; wc_ "Notion" AXCheckBox; wc_ "Add 2 apps"; wpage "$PG_PASS"
+  wc_ "Skip for now"; wfinish
+  wquit
+  chk "full favorites are never replaced" 'FAV == ["https://seed%d.invalid/" % i for i in range(1, 13)]'
+  chk "search engine Qwant" 'ENGINE == "qwant.com"'
+  wagain wfavfull
+  soft_end
+}
+
+wpoint() { # a neutral spot of the welcome pane: clicking it makes the window key
+  [ -n "${DRY:-}" ] && return 0
+  local r x y w h
+  r=$(drv windows | head -1 | cut -f2); x=${r%%,*}; y=${r#*,}; y=${y%% *}; w=${r##* }; w=${w%x*}
+  drv move $((x + w / 2)) $((y + 90)); sleep 0.3; drv click $((x + w / 2)) $((y + 90)); sleep 0.4
+}
+
+sc_welcome_esc() { # Esc on the first view: defaults only
+  wlaunch wesc natural
+  wpage "Get Started"; wpoint
+  drv key escape; wbrowser
+  wquit
+  chk "welcome marked shown" 'X.get("welcome_shown") is True'
+  chk "Esc: default search engine DuckDuckGo" 'ENGINE in (None, "duckduckgo.com")'
+  chk "Esc: Auto, default colours, no favorites" "X.get('appearance_choice', 0) == 0 and FAV == [] and SP.get('bg_points') == $DEFAULT_COLOURS"
+  chk "Esc: services on" 'all(svc(k) for k in ("enabled", "ext_proxy", "bangs", "ublock_assets", "browser_updates"))'
+  wagain wesc
+  soft_end
+}
+
+sc_welcome_cmdw() { # Cmd+N swallowed, Esc goes back a page, Bing then DuckDuckGo via skip; Cmd+W keeps defaults
+  wlaunch wcmdw natural
+  wpage "Get Started"; wpoint
+  drv key cmd+n; sleep 1
+  if [ -z "${DRY:-}" ]; then [ "$(drv windows | grep -c .)" -eq 1 ]; softv "Cmd+N does nothing while the welcome is up" $?; fi
+  wstart
+  wengine Bing
+  wc_ "Search engine" AXPopUpButton
+  drv key escape; sleep 1
+  has "AXMenuItem Bing"; [ $? -ne 0 ] && has "$PG_PRIVACY"; softv "Esc closes the search menu only" $?
+  wfresh; wc_ "Dark" AXRadioButton
+  drv key escape; wpage "$PG_IMPORT"; softv "Esc goes back one page" 0
+  drv key cmd+w; wbrowser
+  wquit
+  chk "Cmd+W: defaults only (Dark and Bing dropped)" 'X.get("appearance_choice", 0) == 0 and ENGINE in (None, "duckduckgo.com") and FAV == []'
+  wagain wcmdw
+  soft_end
+}
+
 # ---------------------------------------------------------------- table
 
 LIST='day-launch|day|first launch, window on Testing Display, cold startup time
@@ -1523,7 +1876,14 @@ media-other-space|tabs|audio row controls after a Space switch
 perf-startup|perf|3 cold + 3 warm launches, median startup
 perf-memory|perf|RSS with 1, 3 and 6 Spaces
 perf-space-frames|perf|frame times while switching Spaces (needs --xenon-perf-log)
-soak|perf|30 min loop: memory growth, windows, crashes'
+soak|perf|30 min loop: memory growth, windows, crashes
+welcome-full|welcome|natural first run, every page and control
+welcome-services-off|welcome|connection off, Light, Kagi, 12 apps
+welcome-install|welcome|Brave, apps skip, password manager install route
+welcome-existing|welcome|existing favorites: append, no duplicate
+welcome-favfull|welcome|12 favorites already: nothing replaced
+welcome-esc|welcome|Esc on the first view: defaults only
+welcome-cmdw|welcome|Cmd+N swallowed, Esc back, Cmd+W defaults only'
 
 case "${1:-}" in
   list) echo "$LIST" ;;
