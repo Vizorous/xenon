@@ -3,22 +3,15 @@
 //
 // The first-launch welcome (xn_welcome.h), included inside xn_ui_tests.mm's
 // anonymous namespace. It needs a real display behind its glass: it runs on
-// XN_TEST_SCREEN, else on a screen named "Testing Display..." (never another
-// one), and is skipped when there is none.
+// XN_TEST_SCREEN (never another one), and is skipped without it.
 //   TestWelcome: the drop, every page through the in-process accessibility
 //   presses, the choices handed back, Back / Esc, an early close.
 // Run with --only=TestWelcome.
 
+// nil (the scenario is skipped) without XN_TEST_SCREEN: the screen guard then
+// moves every window off-screen, where the welcome's intro never runs.
 NSScreen* WelcomeTestScreen() {
-  if (NSScreen* screen = TestScreen()) {
-    return screen;
-  }
-  for (NSScreen* screen in NSScreen.screens) {
-    if ([screen.localizedName hasPrefix:@"Testing Display"]) {
-      return screen;
-    }
-  }
-  return nil;
+  return TestScreen();
 }
 
 // The first welcome control under |root| whose accessibility label is |label|.
@@ -64,7 +57,7 @@ void TestWelcome(void) {
   Note(@"scenario: first-launch welcome");
   NSScreen* screen = WelcomeTestScreen();
   if (!screen) {
-    Note(@"welcome: skipped, no Testing Display");
+    Note(@"welcome: skipped, XN_TEST_SCREEN is not set");
     return;
   }
   const NSInteger savedMotion = XNSidebarView.reduceMotionOverride;

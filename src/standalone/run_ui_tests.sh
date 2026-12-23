@@ -5,6 +5,9 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${1:-/tmp/xenon-uitest}"
+# Windows go on this display (the run aborts when it is missing); set it empty
+# for a run off every screen, which skips the welcome scenarios.
+export XN_TEST_SCREEN="${XN_TEST_SCREEN-Testing Display}"
 
 bash "$HERE/build.sh" || exit 2  # quilt does not keep exec bits
 pkill -f "$HERE/out/Xenon.app/Contents/MacOS/Xenon" 2>/dev/null || true
