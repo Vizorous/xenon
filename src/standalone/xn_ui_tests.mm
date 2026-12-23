@@ -3126,6 +3126,26 @@ void TestAutoContrast(void) {
             ([NSString stringWithFormat:@"%@ %@: chrome surfaces follow the system", tag, cs.name]));
     }
   }
+  // The Glass and Blur sliders never pick the text; only the colours do.
+  NSUInteger flips = 0;
+  for (NSString* mode in @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]) {
+    NSApp.appearance = [NSAppearance appearanceNamed:mode];
+    for (const Case& cs : cases) {
+      [model setBackgroundPoints:@[ TC(cs.r, cs.g, cs.b) ] patternID:@"none" patternOpacity:0 forSpace:first];
+      [model setGlassLevel:0.75 panelBlur:0.75 forSpace:first];
+      Spin(0.05);
+      const BOOL ink = XNIsDarkAppearance(c.sidebar.spaceHeader.xn_foregroundDrawingAppearance);
+      for (NSNumber* level in @[ @0, @0.5, @1 ]) {
+        for (NSNumber* blur in @[ @0, @1 ]) {
+          [model setGlassLevel:level.doubleValue panelBlur:blur.doubleValue forSpace:first];
+          Spin(0.02);
+          flips += XNIsDarkAppearance(c.sidebar.spaceHeader.xn_foregroundDrawingAppearance) != ink;
+        }
+      }
+    }
+  }
+  Check(flips == 0, ([NSString stringWithFormat:@"no ink change from glass or blur (%lu flips)", (unsigned long)flips]));
+  [model setGlassLevel:0.75 panelBlur:0.75 forSpace:first];
   // Live: recolouring and Space switches flip the text; the system mode flips
   // it again (a dark Space: light text in dark mode, dark text in light mode).
   [model setBackgroundPoints:@[ TC(0.08, 0.1, 0.25) ] patternID:@"none" patternOpacity:0 forSpace:first];

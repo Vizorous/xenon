@@ -2661,7 +2661,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   _intensitySlider.enabled = ![_patternID isEqualToString:@"none"];
 }
 
-- (void)setAutoTextStyle:(XNSpaceTextStyle (^)(NSArray<NSColor*>*, CGFloat))block {
+- (void)setAutoTextStyle:(XNSpaceTextStyle (^)(NSArray<NSColor*>*))block {
   _autoTextStyle = [block copy];
   [self refreshTextStyleControl];
 }
@@ -2670,8 +2670,7 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
   if (_explicitTextStyle != XNSpaceTextStyleAuto) {
     return _explicitTextStyle;
   }
-  return _autoTextStyle ? _autoTextStyle(self.points, _glassSlider.doubleValue)
-                        : XNSpaceTextStyleDark;
+  return _autoTextStyle ? _autoTextStyle(self.points) : XNSpaceTextStyleDark;
 }
 
 // The toggle shows the Space's explicit choice, else the one auto picks now.
@@ -2768,7 +2767,6 @@ static void FillSwatch(NSBezierPath* shape, NSRect r, NSArray<NSColor*>* cs) {
 }
 
 - (void)lookChanged:(id)sender {
-  [self refreshTextStyleControl];  // Auto depends on the glass level.
   if (_onLookChanged) {
     _onLookChanged(_glassSlider.doubleValue, _blurSlider.doubleValue);
   }

@@ -222,8 +222,7 @@ typedef NS_ENUM(NSInteger, XNColorScheme) {
 // picks for the current colours (|autoTextStyle|); a click is an override.
 @property(nonatomic, readonly) XNSchemeSelector* textStyleControl;
 @property(nonatomic, readonly) XNSpaceTextStyle explicitTextStyle;
-@property(nonatomic, copy, nullable) XNSpaceTextStyle (^autoTextStyle)(
-    NSArray<NSColor*>* points, CGFloat glassLevel);
+@property(nonatomic, copy, nullable) XNSpaceTextStyle (^autoTextStyle)(NSArray<NSColor*>* points);
 // A click (dark / light) or a recolour (auto) changed the choice.
 @property(nonatomic, copy, nullable) void (^onTextStyleChanged)(XNSpaceTextStyle style);
 // Preset swatches: one carousel of 10 vivid colours, 10 gradients and 30 more colours (the one matching the

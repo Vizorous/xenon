@@ -544,7 +544,7 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 @end
 
 // Defined under "Chrome appearance from the background".
-static CGFloat XNTextValue(NSArray<NSColor*>* points, CGFloat level, XNSpaceTextStyle style);
+static CGFloat XNTextValue(NSArray<NSColor*>* points, XNSpaceTextStyle style);
 static NSAppearance* XNForegroundForLuminance(CGFloat luminance);
 
 @implementation XNBrowserWindowController {
@@ -1295,7 +1295,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     [weakSelf blendSpaceFrom:from to:to progress:progress];
   };
   _sidebar.foregroundForSpace = ^NSAppearance*(XNSpace* space) {
-    return XNForegroundForLuminance(XNTextValue(space.backgroundPoints, space.glassLevel, space.textStyle));
+    return XNForegroundForLuminance(XNTextValue(space.backgroundPoints, space.textStyle));
   };
   _sidebar.prepareSlidePreview = ^BOOL {
     return [weakSelf prepareSlidePreview];
@@ -1553,9 +1553,9 @@ static CGFloat XNBackgroundLuminance(NSArray<NSColor*>* points) {
 // title, standalone glass at the default 75% level), measured from pixels in
 // both appearances; the toolbar's glass is a little brighter (about +0.05 to
 // +0.1 in luminance), which moves the dark/light text flip by <0.05 in picked
-// luminance, so one value serves both. Other glass levels move the result
-// toward the picked colour by the extra tint cover.
-static CGFloat XNSurfaceLuminance(NSArray<NSColor*>* points, CGFloat level, BOOL dark) {
+// luminance, so one value serves both. The Glass and Blur sliders leave the
+// text alone on purpose: only the Space's colours pick it.
+static CGFloat XNSurfaceLuminance(NSArray<NSColor*>* points, BOOL dark) {
   const CGFloat in = XNBackgroundLuminance(points);
   if (in < 0) {
     return -1;
@@ -1573,16 +1573,6 @@ static CGFloat XNSurfaceLuminance(NSArray<NSColor*>* points, CGFloat level, BOOL
       out = table[i - 1][1] + (table[i][1] - table[i - 1][1]) * t;
       break;
     }
-  }
-  // Tint + layout tint cover at |level| vs the measured 75%.
-  auto cover = [&](CGFloat lv) {
-    CGFloat a = [XNSpaceBackgroundView glassTintForPoints:points glassLevel:lv].alphaComponent;
-    CGFloat b = [XNSpaceBackgroundView layoutTintAlphaForGlassLevel:lv];
-    return 1 - (1 - a) * (1 - b);
-  };
-  const CGFloat base = cover(0.75), now = cover(level);
-  if (now > base) {
-    out += (in - out) * (now - base) / (1 - base);
   }
   return out;
 }
@@ -1620,17 +1610,17 @@ static NSAppearance* XNForegroundForLuminance(CGFloat luminance) {
 // The value the chrome's text follows: the surface luminance (auto), or
 // the owner's choice as a luminance on its side of the threshold (dark text 1,
 // light text 0). -1: no background and no choice (the system's text).
-static CGFloat XNTextValue(NSArray<NSColor*>* points, CGFloat level, XNSpaceTextStyle style) {
+static CGFloat XNTextValue(NSArray<NSColor*>* points, XNSpaceTextStyle style) {
   if (style == XNSpaceTextStyleDark) return 1;
   if (style == XNSpaceTextStyleLight) return 0;
-  return XNSurfaceLuminance(points, level, XNSystemIsDark());
+  return XNSurfaceLuminance(points, XNSystemIsDark());
 }
 
 - (void)updateChromeAppearance {
   XNSpace* space = _model.store.space;
   [self applyChromeAppearanceForLuminance:
       (space && !self.privateWindow)
-          ? XNTextValue(space.backgroundPoints, space.glassLevel, space.textStyle)
+          ? XNTextValue(space.backgroundPoints, space.textStyle)
           : -1];
   [_sidebar syncPageForegrounds];
 }
@@ -1639,8 +1629,8 @@ static CGFloat XNTextValue(NSArray<NSColor*>* points, CGFloat level, XNSpaceText
 // Spaces: the values mix while both have one, else the nearer Space decides.
 // The Spaces' sidebar pages keep their own (-foregroundForSpace).
 - (void)blendChromeAppearanceFrom:(XNSpaceVisuals*)a to:(XNSpaceVisuals*)b progress:(CGFloat)progress {
-  const CGFloat la = XNTextValue(a.points, a.level, a.textStyle);
-  const CGFloat lb = XNTextValue(b.points, b.level, b.textStyle);
+  const CGFloat la = XNTextValue(a.points, a.textStyle);
+  const CGFloat lb = XNTextValue(b.points, b.textStyle);
   [self applyChromeAppearanceForLuminance:
       (la >= 0 && lb >= 0) ? la + (lb - la) * progress : (progress < 0.5 ? la : lb)];
 }
@@ -1886,7 +1876,7 @@ static CGFloat XNTextValue(NSArray<NSColor*>* points, CGFloat level, XNSpaceText
 
 // |v| on the chrome exactly, no animation.
 - (void)landVisuals:(XNSpaceVisuals*)v {
-  [self applyChromeAppearanceForLuminance:XNTextValue(v.points, v.level, v.textStyle)];
+  [self applyChromeAppearanceForLuminance:XNTextValue(v.points, v.textStyle)];
   _loadingBar.barColor = v.loadingColor;
   [self updateCaretColors];
   // The blend wrote the layer colours in place; progress 0 puts them back
@@ -2737,8 +2727,8 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
                                    seed:seed
                                forSpace:space];
   };
-  panel.autoTextStyle = ^XNSpaceTextStyle(NSArray<NSColor*>* points, CGFloat glassLevel) {
-    const CGFloat lum = XNSurfaceLuminance(points, glassLevel, XNSystemIsDark());
+  panel.autoTextStyle = ^XNSpaceTextStyle(NSArray<NSColor*>* points) {
+    const CGFloat lum = XNSurfaceLuminance(points, XNSystemIsDark());
     if (lum < 0) {  // No colour: the system's text.
       return XNSystemIsDark() ? XNSpaceTextStyleLight : XNSpaceTextStyleDark;
     }
