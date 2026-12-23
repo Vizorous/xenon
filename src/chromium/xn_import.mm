@@ -28,6 +28,7 @@
 #import "xn_import_reader.h"
 #import "xn_space_registry.h"
 #import "xn_welcome_install.h"
+#import "xn_window_host.h"
 
 namespace {
 void AddPage(XNProfileState* state, NSDictionary* page, bool favorite, bool pinned) {
@@ -96,7 +97,30 @@ NSUInteger WriteCookies(Profile* profile, NSArray<NSDictionary*>* cookies) {
   return written;
 }
 
-bool WriteSpace(XNImportSpace* plan,
+// Each host has its own tab rows, even though folders are profile-wide.
+// Keep the whole import (including later Web Store links) in the host that
+// opened the sheet. Welcome has no host, so use the first attached one.
+void PublishImport(NSWindow* window, XNProfileState* state) {
+  XNChromiumBrowserModel* first = nil;
+  for (XNWindowHost* host in XNWindowHost.allHosts) {
+    XNChromiumBrowserModel* member = [host modelForSpace:state.space.identifier];
+    if (!member || ![state.windowModels containsObject:member])
+      continue;
+    if (host.hostWindow == window || [host proxyForSpace:host.shownSpaceID] == window) {
+      first = member;
+      break;
+    }
+    if (!first)
+      first = member;
+  }
+  // With no window yet, the first model will adopt the saved rows on load.
+  [first adoptRestoredTabs];
+  [state changed];
+  [state flush];
+}
+
+bool WriteSpace(NSWindow* window,
+                XNImportSpace* plan,
                 XNStoredSpace* target,
                 XNProfileState* state,
                 Profile* profile,
@@ -139,9 +163,7 @@ bool WriteSpace(XNImportSpace* plan,
         [XNPathfinderStore.shared addRule:rule];
     }
   }
-  [(XNChromiumBrowserModel*)state.windowModels.anyObject adoptRestoredTabs];
-  [state changed];
-  [state flush];
+  PublishImport(window, state);
   if (!plan.history.count)
     return true;
   history::HistoryService* service =
@@ -163,7 +185,7 @@ bool WriteSpace(XNImportSpace* plan,
   return true;
 }
 
-void AddReviewLinks(XNProfileState* state, NSArray* fallback) {
+void AddReviewLinks(NSWindow* window, XNProfileState* state, NSArray* fallback) {
   if (fallback.count) {
     XNFolder* folder = [XNFolder new];
     folder.identifier = NSUUID.UUID.UUIDString;
@@ -177,9 +199,7 @@ void AddReviewLinks(XNProfileState* state, NSArray* fallback) {
       },
               false, true);
   }
-  [(XNChromiumBrowserModel*)state.windowModels.anyObject adoptRestoredTabs];
-  [state changed];
-  [state flush];
+  PublishImport(window, state);
 }
 
 // A profile can disappear while a prompt is open. Look it up again before
@@ -259,7 +279,7 @@ void Next(NSWindow* window,
                      return;
                    }
                    NSUInteger cookies = 0;
-                   if (!WriteSpace(plan, target, state, current, routes, &cookies))
+                   if (!WriteSpace(window, plan, target, state, current, routes, &cookies))
                      [errors addObject:[@"History unavailable for " stringByAppendingString:plan.name]];
                    if (plan.cookies.count)
                      [errors addObject:[NSString stringWithFormat:@"%@ received %lu of %lu cookies.",
@@ -270,7 +290,7 @@ void Next(NSWindow* window,
                    void (^review)(void) = ^{
                      ReviewExtension(window, target, plan.extensions, 0, fallback, ^{
                        if (fallback.count && [registry spaceWithID:target.identifier] == target) {
-                         AddReviewLinks(state, fallback);
+                         AddReviewLinks(window, state, fallback);
                          [errors
                              addObject:[NSString
                                            stringWithFormat:@"%@ has %lu Web Store links in Review extensions.",

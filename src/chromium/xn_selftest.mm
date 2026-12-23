@@ -3712,7 +3712,7 @@ void SnapshotWelcomeImport(NSWindow* pane, NSString* name) {
 // Renders the sheet's content offscreen over a plain backdrop (vibrancy does
 // not render in a cached display) and writes a PNG.
 void SnapshotImportSheet(NSWindow* sheet, NSWindow* parent, NSString* name) {
-  NSString* dir = @"~/git/xenon/docs/xenon-verify/import-ui";
+  NSString* dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/Xenon/ImportSelftest"];
   [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
   for (NSString* mode in @[@"light", @"dark"]) {
     NSAppearance* appearance = [NSAppearance appearanceNamed:[mode isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
@@ -3739,6 +3739,8 @@ void SnapshotImportSheet(NSWindow* sheet, NSWindow* parent, NSString* name) {
         writeToFile:[dir stringByAppendingFormat:@"/%@-%@.png", name, mode] atomically:YES];
   }
 }
+
+XenonWindow* OpenSecondWindow(Env& e, const std::vector<XenonWindow*>& existing);
 
 void RunBrowserImport() {
   Env e;
@@ -4129,6 +4131,57 @@ void RunBrowserImport() {
     Check(state.folders.count == 2 && [state.folders.lastObject.name isEqual:@"Review extensions"],
           @"imported folders and extension review");
   }
+  // A second host has its own tab rows but shares all folder records. Verify
+  // ownership in the importing host before a restart can hide a bad handoff.
+  XNWindowHost* original = [XNWindowHost hostOfModel:e.model];
+  XenonWindow* other = OpenSecondWindow(e, ShownWindows());
+  Check(other != nullptr, @"second window for import");
+  if (!other) return;
+  XNWindowHost* importing = [XNWindowHost hostOfModel:other->model()];
+  XNImportSpace* extra = [XNImportSpace new];
+  extra.name = @"Second window import";
+  extra.searchName = @"Example Search";  // From the menu: no Welcome pick.
+  [extra.folders addObject:@{@"id": @"nested", @"name": @"Nested"}];
+  [extra.pins addObject:@{@"title": @"Inside", @"url": @"https://example.test/in", @"parent": @"nested"}];
+  [extra.pins addObject:@{@"title": @"Loose", @"url": @"https://example.test/out"}];
+  __block XNStoredSpace* target = nil;
+  __block NSArray* engineLines = nil;
+  XNImportSpaces(importing.hostWindow, @[extra], NO, nil, ^(NSArray* created, NSArray* errors) {
+    engineLines = errors;
+    target = created.firstObject;
+  });
+  BOOL ready = WaitFor(^{
+    return target && [importing isSpaceReady:target.identifier] && [original isSpaceReady:target.identifier];
+  }, 15);
+  Check(ready, @"both windows attached to the imported profile");
+  if (!ready) return;
+  {
+    Profile* made = [registry loadedProfileForSpace:target];
+    TemplateURLService* turls = made ? ChromeAutocompleteProviderClient(made).GetTemplateURLService() : nullptr;
+    TemplateURLService* home = ChromeAutocompleteProviderClient(e.b->GetProfile()).GetTemplateURLService();
+    Check(engineLines.count == 1 && [engineLines.firstObject containsString:@"keeps Xenon’s default"] &&
+              turls && home && turls->GetDefaultSearchProvider() && home->GetDefaultSearchProvider() &&
+              turls->GetDefaultSearchProvider()->keyword() == home->GetDefaultSearchProvider()->keyword(),
+          @"without a Welcome pick the default stays, and the result says so");
+  }
+  XNChromiumBrowserModel* member = [importing modelForSpace:target.identifier];
+  XNChromiumBrowserModel* peer = [original modelForSpace:target.identifier];
+  XNTab* inside = TabTitled(member.store.space, @"Inside");
+  Check(inside.pinned && [inside.folderID isEqual:@"nested"] &&
+        TabTitled(member.store.space, @"Loose").pinned && !TabTitled(peer.store.space, @"Inside"),
+        @"importing window owns both pins before restart");
+  XNProfileState* state = [XNProfileState stateForProfile:[registry loadedProfileForSpace:target]];
+  XNStoredItem* loose = [state tabWithID:TabTitled(member.store.space, @"Loose").itemID];
+  loose.owner = nil;
+  [state changed];
+  [importing showSpace:target.identifier];
+  Check(WaitFor(^{
+    return importing.shownSpaceID == target.identifier && loose.owner == member &&
+           TabTitled(member.store.space, @"Loose").pinned;
+  }, 10), @"showing the space recovers an unowned pin");
+  [peer adoptPendingTabs];
+  Check(!TabTitled(peer.store.space, @"Inside") && !TabTitled(peer.store.space, @"Loose"),
+        @"another window cannot claim owned pins");
 }
 
 // Run only against the first phase's synthetic profiles and mock Keychain.

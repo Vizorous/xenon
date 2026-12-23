@@ -1190,6 +1190,7 @@ void InstallOnce() {
   if (!model || ([self boundModel] && ![self isSpaceReady:sid])) {
     return;
   }
+  [model adoptPendingTabs];
   if (!_shellState) {
     _shellState = [[XNShellState alloc] init];
   }
