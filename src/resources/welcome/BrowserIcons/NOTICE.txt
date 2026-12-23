@@ -1,0 +1,5 @@
+Browser marks identify their respective browsers and belong to their owners.
+
+Converted to PNG (sips) from Helium's onboarding (components/helium_onboarding,
+node_modules/nonfree-icons/browsers/*.avif), the same images Helium shows when
+importing from another browser.

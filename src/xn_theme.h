@@ -23,6 +23,10 @@ NSColor* XNHex(uint32_t hex, CGFloat alpha);
 NSColor* XNDynamicColor(NSColor* light, NSColor* dark);
 // YES if |appearance| (or the current drawing appearance when nil) is dark.
 BOOL XNIsDarkAppearance(NSAppearance* _Nullable appearance);
+// Text / glyph colour for an opaque |fill|: white where it reads (contrast 2.7
+// or better, as macOS does on blue, purple, pink, red and graphite), else dark.
+// A dynamic |fill| resolves in the current drawing appearance.
+NSColor* XNInkOnColor(NSColor* fill);
 
 @interface XNTheme : NSObject
 
@@ -62,6 +66,8 @@ BOOL XNIsDarkAppearance(NSAppearance* _Nullable appearance);
 
 // Controls.
 @property(class, readonly) NSColor* accent;       // macOS accent colour
+// Ink on a solid accent fill, resolved now: ask while drawing, not once.
+@property(class, readonly) NSColor* inkOnAccent;
 @property(class, readonly) NSColor* destructive;  // #ff3b30
 @property(class, readonly) NSColor* fieldFill;
 @property(class, readonly) NSColor* fieldBorder;

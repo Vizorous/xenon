@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license.
 
 #import <objc/runtime.h>
+#include <cmath>
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
 
 NSColor* XNRGBA(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
@@ -21,6 +22,17 @@ BOOL XNIsDarkAppearance(NSAppearance* appearance) {
     NSAppearanceNameAqua, NSAppearanceNameDarkAqua
   ]];
   return [match isEqualToString:NSAppearanceNameDarkAqua];
+}
+
+NSColor* XNInkOnColor(NSColor* fill) {
+  NSColor* c = [fill colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  if (!c) {
+    return NSColor.whiteColor;
+  }
+  auto linear = [](CGFloat v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+  const CGFloat luminance = 0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent) +
+                            0.0722 * linear(c.blueComponent);
+  return 1.05 / (luminance + 0.05) >= 2.7 ? NSColor.whiteColor : XNHex(0x1d1d1f, 1);
 }
 
 NSColor* XNDynamicColor(NSColor* light, NSColor* dark) {
@@ -230,6 +242,9 @@ static NSColor* Ink(CGFloat a) {
   // AppKit has been seen to hand back nil here (a crash in a drawRect that put
   // it in an attributes dictionary), so fall back to the system blue.
   return NSColor.controlAccentColor ?: NSColor.systemBlueColor;
+}
++ (NSColor*)inkOnAccent {
+  return XNInkOnColor(XNTheme.accent);
 }
 + (NSColor*)destructive {
   static NSColor* color;

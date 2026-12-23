@@ -7,6 +7,7 @@
 
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "../xn_browser_model.h"
+#import "../xn_import_art.h"
 #import "../xn_space_icon.h"
 #import "../xn_theme.h"
 #import "../xn_welcome.h"
@@ -93,7 +94,9 @@ NSImage* AppIcon(NSString* name) {
     icon.size = NSMakeSize(64, 64);
     return icon;
   }
-  // Not installed: a rounded tile with a globe, drawn in the current appearance.
+  // Not installed: the bundled logo, else a rounded tile with a globe, drawn
+  // in the current appearance.
+  if (NSImage* logo = XNImportBrowserLogo(name)) return logo;
   NSImage* glyph = Symbol(@"globe", 26, NSFontWeightLight);
   return [NSImage imageWithSize:NSMakeSize(64, 64) flipped:NO drawingHandler:^BOOL(NSRect r) {
     [[XNTheme textWithAlpha:0.10] setFill];

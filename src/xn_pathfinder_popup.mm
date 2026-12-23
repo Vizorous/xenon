@@ -91,7 +91,9 @@ static NSInteger gReduceOverride = -1;
   _avatar.translatesAutoresizingMaskIntoConstraints = NO;
   _avatar.fillColor = t.color;
   _avatar.capsule = YES;
-  NSTextField* glyph = XNLabel(@"", [XNTheme fontOfSize:13 weight:NSFontWeightSemibold], NSColor.whiteColor);
+  NSTextField* glyph = XNLabel(@"", [XNTheme fontOfSize:13 weight:NSFontWeightSemibold],
+                              // A Space without a colour of its own gets the accent.
+                              [t.color isEqual:XNTheme.accent] ? XNTheme.inkOnAccent : NSColor.whiteColor);
   XNSetIconLabel(glyph, t.glyph);
   glyph.translatesAutoresizingMaskIntoConstraints = NO;
   [_avatar addSubview:glyph];

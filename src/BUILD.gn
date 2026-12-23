@@ -80,6 +80,8 @@ if (is_mac) {
       "xn_dialogs.mm",
       "xn_find_bar_view.h",
       "xn_find_bar_view.mm",
+      "xn_import_art.h",
+      "xn_import_art.mm",
       "xn_link_peek_view.h",
       "xn_link_peek_view.mm",
       "xn_mock_page_view.h",
@@ -169,6 +171,7 @@ if (is_mac) {
     if (enable_xenon_ui) {
       public_deps = [
         ":welcome_app_icons",
+        ":welcome_browser_icons",
         ":welcome_fonts",
         ":welcome_password_icons",
         ":welcome_search_icons",
@@ -214,6 +217,24 @@ if (is_mac) {
         "resources/welcome/AppIcons/youtube.svg",
       ]
       outputs = [ "{{bundle_resources_dir}}/Welcome/AppIcons/{{source_file_part}}" ]
+    }
+    bundle_data("welcome_browser_icons") {
+      sources = [
+        "resources/welcome/BrowserIcons/NOTICE.txt",
+        "resources/welcome/BrowserIcons/arc.png",
+        "resources/welcome/BrowserIcons/brave.png",
+        "resources/welcome/BrowserIcons/chrome.png",
+        "resources/welcome/BrowserIcons/chromium.png",
+        "resources/welcome/BrowserIcons/dia.png",
+        "resources/welcome/BrowserIcons/edge.png",
+        "resources/welcome/BrowserIcons/firefox.png",
+        "resources/welcome/BrowserIcons/helium.png",
+        "resources/welcome/BrowserIcons/opera.png",
+        "resources/welcome/BrowserIcons/safari.png",
+        "resources/welcome/BrowserIcons/vivaldi.png",
+        "resources/welcome/BrowserIcons/zen.png",
+      ]
+      outputs = [ "{{bundle_resources_dir}}/Welcome/BrowserIcons/{{source_file_part}}" ]
     }
     bundle_data("welcome_password_icons") {
       sources = [
