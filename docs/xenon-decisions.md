@@ -1041,6 +1041,7 @@ Tests: Helium `tab-switcher` (Home: 8 tabs visited out of order, MRU order, six 
 - Copyright reads "The Xenon Authors" (`RENAME_ALL` in `devutils/xenon_names.py`, `BRANDING` in `xenon-rebrand-core.patch`). The credits line names and links Helium, Ungoogled Chromium and Chromium, and is a fixed English string in `xenon-about.patch`: the name passes would rename "Chromium" in a `.grd` message.
 - The open source link is `xenon://credits`. Credits list Ardia (GPL-3.0, `src/chromium/ARDIA_LICENSE`) and Cra (MIT, `src/chromium/CRA_LICENSE`). The full credits page exists in Release builds only; dev builds show a sample page.
 - The version is Xenon's own (`version.txt`, 0.1), not Helium's: `xenon-version.patch` and `___xenon_version` in `dev.sh`. After a change, run `he resources` and rebuild.
+- The store button text comes from Helium's `extstore_fixups` component extension (a page script, so the name pass does not reach it): `xenon-store-name.patch`.
 
 ## New tabs open on top (2026-12-23)
 
