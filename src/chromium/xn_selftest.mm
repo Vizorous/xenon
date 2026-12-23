@@ -2423,24 +2423,24 @@ void RunSelfTest() {
                                    strip->count(), strip->active_index(),
                                    ActiveTitle(strip).c_str()]);
   Check(c.commandBar == nil, @"bar closes after Enter");
+  Check(TabRows(c).firstObject.active, @"the new tab is the first row");
+  // To the end: the next scenarios list the pages in the order they opened.
+  [model moveTabAtIndex:0 toIndex:1];
 
   CommandBarOpen(c, b, IDC_NEW_TAB, @"example.com");
   WaitFor(^{ return ActiveURL(strip).find("example.com") != std::string::npos &&
                     ActiveDoneLoading(strip); }, 15);
   Check(strip->count() == 3 && strip->active_index() == 0 &&
             ActiveURL(strip).find("example.com") != std::string::npos,
-  Check(TabRows(c).firstObject.active, @"the new tab is the first row");
-  // To the end: the next scenarios list the pages in the order they opened.
-  [model moveTabAtIndex:0 toIndex:1];
         [NSString stringWithFormat:@"typed host opens a third tab on top (%s)",
                                    ActiveURL(strip).c_str()]);
+  [model moveTabAtIndex:0 toIndex:2];
   Spin(0.5);
   Check([OmniboxText(c) containsString:@"example.com"],
         [NSString stringWithFormat:@"toolbar shows the active URL (%@)", OmniboxText(c)]);
   Check(g_saw_loading, @"loading state reached the model");
   WaitFor(^{ return [RowTitles(c) isEqualToString:StripTitles(strip)]; }, 3);
   Check([RowTitles(c) isEqualToString:StripTitles(strip)],
-  [model moveTabAtIndex:0 toIndex:2];
         [NSString stringWithFormat:@"sidebar rows = real tabs with real titles (%@ / %@)",
                                    RowTitles(c), StripTitles(strip)]);
   {
@@ -3038,12 +3038,6 @@ NSString* FavoriteSummary(id<XNBrowserModelProtocol> model) {
   return [parts componentsJoinedByString:@","];
 }
 
-// Opens a titled test page in a new tab of the current space; waits for it.
-XNTab* OpenPage(Env& e, NSString* title, NSString* color) {
-  XNTab* tab = [e.model addNewTabWithURL:PageURL(title, color)];
-  TabStripModel* strip = e.strip;
-  std::string want = base::SysNSStringToUTF8(title);
-  WaitFor(^{ return ActiveTitle(strip) == want && ActiveDoneLoading(strip); }, 10);
 // Moves |tab| below every other row of its Space.
 void MoveToEnd(id<XNBrowserModelProtocol> model, XNTab* tab) {
   NSArray<XNTab*>* tabs = model.store.space.tabs;
@@ -3054,15 +3048,15 @@ void MoveToEnd(id<XNBrowserModelProtocol> model, XNTab* tab) {
   }
 }
 
-  Spin(0.2);
+// Opens a titled test page in a new tab of the current space; waits for it.
 // A new tab opens on top of the unpinned section (checked here); it is then
 // moved to the end, so scenarios list their pages in the order they open them.
-  return tab;
-}
-
-void PinTab(Env& e, XNTab* tab) {
-  NSUInteger i = [e.model.store.space.tabs indexOfObjectIdenticalTo:tab];
-  if (i != NSNotFound && !tab.pinned) {
+XNTab* OpenPage(Env& e, NSString* title, NSString* color) {
+  XNTab* tab = [e.model addNewTabWithURL:PageURL(title, color)];
+  TabStripModel* strip = e.strip;
+  std::string want = base::SysNSStringToUTF8(title);
+  WaitFor(^{ return ActiveTitle(strip) == want && ActiveDoneLoading(strip); }, 10);
+  Spin(0.2);
   XNSpace* space = e.model.store.space;
   const NSUInteger at = [space.tabs indexOfObjectIdenticalTo:tab];
   if (tab && (NSInteger)at != space.pinnedCount) {
@@ -3070,6 +3064,12 @@ void PinTab(Env& e, XNTab* tab) {
                                             title, (unsigned long)at]);
   }
   MoveToEnd(e.model, tab);
+  return tab;
+}
+
+void PinTab(Env& e, XNTab* tab) {
+  NSUInteger i = [e.model.store.space.tabs indexOfObjectIdenticalTo:tab];
+  if (i != NSNotFound && !tab.pinned) {
     [e.model togglePinAtIndex:(NSInteger)i];
   }
   Spin(0.1);
@@ -4205,6 +4205,7 @@ void RunPersist1() {
             15);
     Spin(1);
     Check(model.store.activeTab.favicon != nil, @"favicon page has its favicon");
+    MoveToEnd(model, model.store.activeTab);
   }
   XNSpace* home = model.store.space;
   [model setPinnedCollapsed:YES forSpace:home];
@@ -4454,7 +4455,6 @@ void RunPersist2() {
             home.backgroundSeed == 0 &&
             home.backgroundPoints.count == 1 && [home.patternID isEqualToString:@"none"],
         [NSString stringWithFormat:@"space backgrounds persisted incl. bg_seed (Home %lu, "
-    MoveToEnd(model, model.store.activeTab);
                                    @"Work %lu %@ seed %u)",
                                    (unsigned long)home.backgroundPoints.count,
                                    (unsigned long)work.backgroundPoints.count,
@@ -6957,6 +6957,7 @@ void RunCrossWindowScenario(Env& e) {
   WaitFor(^{ return ActiveTitle(sb) == "Delta" && ActiveDoneLoading(sb); }, 10);
   XNTab* echo = [mb addNewTabWithURL:PageURL(@"Echo", @"khaki")];
   WaitFor(^{ return ActiveTitle(sb) == "Echo" && ActiveDoneLoading(sb); }, 10);
+  MoveToEnd(mb, echo);
 
   // Side by side, not overlapping (A's frame is always A's own).
   const NSRect frameA = wa.frame;
@@ -7206,7 +7207,6 @@ void CheckPageOnly(XenonWindow* xw, NSString* label) {
   Spin(0.4);
   Check(!c.sidebarPeeking && !c.toolbarRevealed,
         [NSString stringWithFormat:@"%@: no peek, no strip reveal", label]);
-  MoveToEnd(mb, echo);
   XNBoxView.testPointerLocationInWindow = NSMakePoint(NSMidX(root), NSMidY(root));
 }
 

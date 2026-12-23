@@ -996,7 +996,19 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       }
     }
   }
+  if (at == NSNotFound) {
+    atTop = YES;
+    at = _lastTopItem ? [_state.tabs indexOfObjectIdenticalTo:_lastTopItem] : NSNotFound;
+    if (at != NSNotFound) {
+      ++at;
+    } else {
+      at = [_state.tabs indexOfObjectPassingTest:^BOOL(XNStoredItem* row, NSUInteger, BOOL*) {
+        return row.owner == self && !row.pinned;
+      }];
+    }
+  }
   [_state.tabs insertObject:item atIndex:std::min(at, _state.tabs.count)];
+  if (atTop) _lastTopItem = item;
   [_state setNeedsSave];
   return item;
 }
@@ -1017,19 +1029,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   if (!contents->IsLoading()) {
     NSString* title = base::SysUTF16ToNSString(contents->GetTitle());
-  if (at == NSNotFound) {
-    atTop = YES;
-    at = _lastTopItem ? [_state.tabs indexOfObjectIdenticalTo:_lastTopItem] : NSNotFound;
-    if (at != NSNotFound) {
-      ++at;
-    } else {
-      at = [_state.tabs indexOfObjectPassingTest:^BOOL(XNStoredItem* row, NSUInteger, BOOL*) {
-        return row.owner == self && !row.pinned;
-      }];
-    }
-  }
     if (!title.length) {
-  if (atTop) _lastTopItem = item;
       title = [url isEqualToString:XNNewTabURL]
                   ? @"New Tab"
                   : (gurl.has_host() ? NS(gurl.host()) : url);
@@ -1206,6 +1206,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   _fullDirty = NO;
   full ? _fullRebuildCount++ : _incrementalUpdateCount++;
   _refreshedTabs = [NSMutableArray array];
+  _lastTopItem = nil;
   _tabs.clear();
   [self syncSpaceFromState];
   const BOOL frozen = [self stateFrozen];
@@ -1227,7 +1228,6 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       _services->SetActiveWebContents(stripActive);
     }
     for (int i = 0; i < _tabStrip->count(); ++i) {
-  _lastTopItem = nil;
       content::WebContents* contents = _tabStrip->GetWebContentsAt(i);
       if (!contents) {
         continue;

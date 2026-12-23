@@ -611,7 +611,6 @@ NSString* Trimmed(NSString* s) {
   return tab;
 }
 
-- (void)openNewTabWithInput:(NSString*)input {
 - (XNTab*)appendBackgroundTabWithURL:(NSString*)url {
   XNTab* tab = Tab(url);
   [_space.tabs addObject:tab];
@@ -619,6 +618,7 @@ NSString* Trimmed(NSString* s) {
   return tab;
 }
 
+- (void)openNewTabWithInput:(NSString*)input {
   [self addNewTabWithURL:nil];
   [self navigateActiveTabTo:input];
 }

@@ -5940,47 +5940,6 @@ void TestCloseTabAnimation(void) {
   XNSidebarView.reduceMotionOverride = saved;
 }
 
-// A scroll whose end event got lost must not keep tabs from being dragged.
-void TestTabDragAfterLostScrollEnd(void) {
-  Note(@"scenario: tab drag after a scroll whose end was lost");
-  XNMockEngine* model = [XNMockEngine sampleEngine];
-  XNBrowserWindowController* c = MakeBrowser(model);
-  NSWindow* w = c.window;
-  XNSidebarView* sb = c.sidebar;
-  Layout(w);
-  Spin(0.3);
-  XNSpace* space = model.store.space;
-  auto drags = ^BOOL {
-    XNTab* tab = TabTitled(space, @"Liquid");
-    StartDrag(c, tab, GapBelow(RowForTab(c, TabTitled(space, @"Chromium"))));
-    Spin(0.1);
-    const BOOL active = sb.tabDragActive;
-    [w sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
-                              windowNumber:w.windowNumber context:nil characters:@"\033"
-                              charactersIgnoringModifiers:@"\033" isARepeat:NO keyCode:53]];
-    MouseTo(w, NSEventTypeLeftMouseUp, CenterInWindow(RowForTab(c, tab)));
-    Spin(0.5);
-    return active;
-  };
-  Check(drags(), @"lost end: a tab drags");
-  NSRect r = [TabScroll(c) convertRect:TabScroll(c).bounds toView:nil];
-  NSPoint p = NSMakePoint(NSMidX(r), NSMidY(r));
-  SwipeMove(w, p, 0, -30, 4, 0.1, 100, YES);  // Vertical, no end.
-  [model addNewTabWithURL:@"https://example.com/late"];
-  [XNBrowserWindowController flushAllPendingReloads];
-  Layout(w);
-  Check(drags(), @"lost end: a tab drags after a scroll and a model change");
-  SwipeMove(w, p, 0, -30, 4, 0.1, 110, YES);
-  Check(drags(), @"lost end: a tab drags right after the scroll");
-  SwipeMove(w, p, 0, -1, 1, 0.1, 120, YES);  // Too short to have a direction.
-  Check(drags(), @"lost end: a tab drags after a touch that never moved");
-  Dispose(c);
-}
-
-void TestTabDragSpaces(void) {
-  Note(@"scenario: tab drag across spaces (edge dwell)");
-  XNMockEngine* model = [XNMockEngine sampleEngine];
-  XNBrowserWindowController* c = MakeBrowser(model);
 // A new tab opens at the top of the unpinned section, and the list scrolls there.
 void TestNewTabOnTop(void) {
   Note(@"scenario: a new tab opens on top and is scrolled to");
@@ -6025,6 +5984,47 @@ void TestNewTabOnTop(void) {
   Dispose(c);
 }
 
+// A scroll whose end event got lost must not keep tabs from being dragged.
+void TestTabDragAfterLostScrollEnd(void) {
+  Note(@"scenario: tab drag after a scroll whose end was lost");
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSidebarView* sb = c.sidebar;
+  Layout(w);
+  Spin(0.3);
+  XNSpace* space = model.store.space;
+  auto drags = ^BOOL {
+    XNTab* tab = TabTitled(space, @"Liquid");
+    StartDrag(c, tab, GapBelow(RowForTab(c, TabTitled(space, @"Chromium"))));
+    Spin(0.1);
+    const BOOL active = sb.tabDragActive;
+    [w sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
+                              windowNumber:w.windowNumber context:nil characters:@"\033"
+                              charactersIgnoringModifiers:@"\033" isARepeat:NO keyCode:53]];
+    MouseTo(w, NSEventTypeLeftMouseUp, CenterInWindow(RowForTab(c, tab)));
+    Spin(0.5);
+    return active;
+  };
+  Check(drags(), @"lost end: a tab drags");
+  NSRect r = [TabScroll(c) convertRect:TabScroll(c).bounds toView:nil];
+  NSPoint p = NSMakePoint(NSMidX(r), NSMidY(r));
+  SwipeMove(w, p, 0, -30, 4, 0.1, 100, YES);  // Vertical, no end.
+  [model addNewTabWithURL:@"https://example.com/late"];
+  [XNBrowserWindowController flushAllPendingReloads];
+  Layout(w);
+  Check(drags(), @"lost end: a tab drags after a scroll and a model change");
+  SwipeMove(w, p, 0, -30, 4, 0.1, 110, YES);
+  Check(drags(), @"lost end: a tab drags right after the scroll");
+  SwipeMove(w, p, 0, -1, 1, 0.1, 120, YES);  // Too short to have a direction.
+  Check(drags(), @"lost end: a tab drags after a touch that never moved");
+  Dispose(c);
+}
+
+void TestTabDragSpaces(void) {
+  Note(@"scenario: tab drag across spaces (edge dwell)");
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   XNSidebarView* sb = c.sidebar;
   XNSpace* work = model.spaceList.spaces[0];
@@ -8139,6 +8139,15 @@ void TestNoNeedlessRedrawOrLayout(void) {
   Check(sidebarLayouts <= kAdds && tableLayouts <= kAdds,
         [NSString stringWithFormat:@"layout: <= 1 sidebar and 1 table layout pass per add (%ld / %ld for %d adds)",
                                    (long)sidebarLayouts, (long)tableLayouts, kAdds]);
+  // Constants: adds below the visible rows (AppKit re-sets its own ones in
+  // every visible row that an add on top moves).
+  BeginCounting();
+  for (int i = 0; i < kAdds; ++i) {
+    [model appendBackgroundTabWithURL:[NSString stringWithFormat:@"https://example.com/q%d", i]];
+    [c flushPendingReload];
+    [c.window.contentView layoutSubtreeIfNeeded];
+  }
+  EndCounting();
   NSInteger same = Counter(@"constantSetSame");
   Check(same <= 8 * kAdds,
         [NSString stringWithFormat:@"layout: Xenon sets no constraint constant to its current value (%ld left, AppKit-internal)",
@@ -8180,15 +8189,6 @@ void TestFindBar(void) {
   XNFindBarView* bar = [c showFindBarAnimated:NO];
   Layout(w);
   Check(c.findBarVisible && bar.superview != nil && !bar.hidden, @"find bar: shown");
-  // Constants: adds below the visible rows (AppKit re-sets its own ones in
-  // every visible row that an add on top moves).
-  BeginCounting();
-  for (int i = 0; i < kAdds; ++i) {
-    [model appendBackgroundTabWithURL:[NSString stringWithFormat:@"https://example.com/q%d", i]];
-    [c flushPendingReload];
-    [c.window.contentView layoutSubtreeIfNeeded];
-  }
-  EndCounting();
   NSRect barRect = [bar convertRect:bar.bounds toView:nil];
   NSRect toolbarRect = [c.toolbar convertRect:c.toolbar.bounds toView:nil];
   NSRect webRect = [c.webContentsContainer convertRect:c.webContentsContainer.bounds
@@ -12747,6 +12747,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestSidebarGlassActive);
   XN_RUN(TestSelectionShade);
   XN_RUN(TestCloseTabAnimation);
+  XN_RUN(TestNewTabOnTop);
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragAfterLostScrollEnd);
   XN_RUN(TestTabDragSpaces);
@@ -12795,7 +12796,6 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestShortcutsPane);
   XN_RUN(TestReviewFixes);
   XN_RUN(TestSettingsAccessibility);
-  XN_RUN(TestNewTabOnTop);
   XN_RUN(TestDayBrowserAccessibility); XN_RUN(TestDayAccessibilityDisplay); XN_RUN(TestDaySettingsGoldens); XN_RUN(TestDaySummary);  // Xenon phase T
 #undef XN_RUN
   Check(gStrayClicks == 0, [NSString stringWithFormat:@"no synthetic click landed on a window "
