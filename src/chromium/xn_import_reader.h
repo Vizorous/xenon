@@ -25,6 +25,11 @@
 // in Chromium time (microseconds since 1601, expires 0 for session cookies).
 @property(strong) NSMutableArray<NSDictionary*>* cookies;
 @property NSUInteger skipped;
+// The source profile's default search engine. searchKeyword is Xenon's keyword
+// for a recognized engine ("google.com", "duckduckgo.com"...), nil for any other
+// one. searchName is what to call it; nil when the source's engine is unknown.
+@property(copy) NSString* searchKeyword;
+@property(copy) NSString* searchName;
 @end
 
 // root is the Arc/Dia support directory, a Chrome/Firefox/Zen profile,

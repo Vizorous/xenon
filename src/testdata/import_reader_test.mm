@@ -13,7 +13,7 @@ NSString* File(NSString* name) {
 }
 void Write(NSString* name, NSDictionary* record) {
   NSData* data = [NSJSONSerialization dataWithJSONObject:record options:0 error:nil];
-  if ([name hasSuffix:@"jsonlz4"]) {
+  if ([name hasSuffix:@"lz4"]) {
     NSMutableData* compressed = [NSMutableData dataWithLength:data.length + 128];
     uint8_t* bytes = (uint8_t*)compressed.mutableBytes;
     memcpy(bytes, "mozLz40\0", 8);
@@ -230,6 +230,137 @@ void Others() {
   assert([XNReadBrowser(@"Safari", root, NO, NO).firstObject.favorites[0][@"title"] isEqual:@"A & B"]);
 }
 
+void SearchEngines() {
+  NSString* saved = root;
+  NSString* dir = File(@"engines");
+  NSFileManager* fm = NSFileManager.defaultManager;
+  __block int run = 0;
+  // Each case reads a fresh profile folder holding only the given files.
+  auto fresh = ^{
+    root = [dir stringByAppendingFormat:@"-%d", run++];
+    assert([fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:nil]);
+    Write(@"Bookmarks",
+          @{@"roots" : @{@"bookmark_bar" : @{@"children" : @[ @{@"url" : @"https://example.test/"} ]}}});
+  };
+  auto read = ^(NSString* browser) {
+    return XNReadBrowser(browser, root, NO, NO).firstObject;
+  };
+  auto provider = ^NSDictionary*(NSString* key, id value) {
+    return @{@"default_search_provider_data" : @{key : value}};
+  };
+  auto is = ^(XNImportSpace* s, NSString* keyword, NSString* name) {
+    return (bool)((keyword ? [s.searchKeyword isEqual:keyword] : !s.searchKeyword) &&
+                  (name ? [s.searchName isEqual:name] : !s.searchName));
+  };
+  NSDictionary* ddg = @{
+    @"keyword" : @"d",
+    @"short_name" : @"DuckDuckGo",
+    @"url" : @"https://duckduckgo.com/?q={searchTerms}",
+    @"prepopulate_id" : @1
+  };
+  // Secure Preferences wins, then Preferences, then the mirrored copy.
+  fresh();
+  Write(@"Secure Preferences", provider(@"template_url_data", ddg));
+  Write(@"Preferences", provider(@"template_url_data", @{@"url" : @"https://www.bing.com/search?q={searchTerms}"}));
+  assert(is(read(@"Chrome"), @"duckduckgo.com", @"DuckDuckGo"));
+  fresh();
+  Write(@"Preferences", provider(@"mirrored_template_url_data",
+                                 @{@"keyword" : @"google.com",
+                                   @"short_name" : @"Google",
+                                   @"url" : @"{google:baseURL}search?q={searchTerms}"}));
+  assert(is(read(@"Brave"), @"google.com", @"Google"));
+  // Country domains are Google; lookalikes and custom engines are not.
+  NSDictionary* hosts = @{
+    @"www.google.co.uk" : @"google.com",
+    @"google.de" : @"google.com",
+    @"google.com.au" : @"google.com",
+    @"search.brave.com" : @"search.brave.com",
+    @"google.evil.test" : @"",
+    @"notgoogle.com" : @"",
+    @"google.com.evil.test" : @"",
+    @"bing.com.evil.test" : @""
+  };
+  for (NSString* host in hosts) {
+    fresh();
+    Write(@"Preferences", provider(@"template_url_data",
+                                   @{@"keyword" : @"google.com",
+                                     @"short_name" : @"Custom",
+                                     @"url" : [NSString stringWithFormat:@"https://%@/s?q={searchTerms}", host]}));
+    assert(is(read(@"Chrome"), [hosts[host] length] ? hosts[host] : nil, @"Custom"));
+  }
+  // No entry, readable prefs: the browser's own default where it is certain.
+  for (NSString* browser in @[ @"Chrome", @"Chromium", @"Opera", @"Opera GX" ]) {
+    fresh();
+    Write(@"Preferences", @{});
+    assert(is(read(browser), @"google.com", @"Google"));
+  }
+  fresh();
+  Write(@"Secure Preferences", @{});
+  assert(is(read(@"Edge"), @"bing.com", @"Bing"));
+  for (NSString* browser in @[ @"Brave", @"Vivaldi", @"Helium" ])
+    assert(is(read(browser), nil, nil));
+  fresh();
+  assert(is(read(@"Chrome"), nil, nil));  // No prefs file at all.
+  // Wrong types are ignored, never guessed around.
+  for (id bad in @[ @"text", @7, @[ @1 ], NSNull.null, @{}, @{@"keyword" : @5, @"url" : @[]} ]) {
+    fresh();
+    Write(@"Preferences", provider(@"template_url_data", bad));
+    XNImportSpace* s = read(@"Chrome");
+    assert(!s.searchKeyword && !s.searchName);
+  }
+  fresh();
+  Write(@"Preferences", @{@"default_search_provider_data" : @"text"});
+  Write(@"Secure Preferences", @{@"default_search_provider_data" : @[]});
+  assert(is(read(@"Chrome"), @"google.com", @"Google"));
+  // Arc spaces sharing a profile folder all get its engine.
+  fresh();
+  assert([fm createDirectoryAtPath:File(@"User Data/Default")
+       withIntermediateDirectories:YES
+                        attributes:nil
+                             error:nil]);
+  NSDictionary* space = @{@"title" : @"Work", @"profile" : @{@"default" : @YES}};
+  Write(@"StorableSidebar.json",
+        @{@"sidebar" : @{@"containers" : @[ @{@"spaces" : @[ @"a", space, @"b", space ], @"items" : @[]} ]}});
+  Write(@"User Data/Default/Preferences", provider(@"template_url_data", ddg));
+  NSArray<XNImportSpace*>* arc = XNReadBrowser(@"Arc", root, NO, NO);
+  assert(arc.count == 2 && is(arc[0], @"duckduckgo.com", @"DuckDuckGo") &&
+         is(arc[1], @"duckduckgo.com", @"DuckDuckGo"));
+  // Firefox and Zen: by engine id, or by name in older files.
+  auto firefox = ^(NSDictionary* meta, NSArray* engines) {
+    fresh();
+    Write(@"search.json.mozlz4", @{@"metaData" : meta, @"engines" : engines});
+    Write(@"zen-sessions.jsonlz4", @{
+      @"spaces" : @[ @{@"uuid" : @"a", @"name" : @"A"}, @{@"uuid" : @"b", @"name" : @"B"} ],
+      @"tabs" : @[
+        @{@"entries" : @[ @{@"url" : @"https://a.test/"} ], @"zenWorkspace" : @"a"},
+        @{@"entries" : @[ @{@"url" : @"https://b.test/"} ], @"zenWorkspace" : @"b"}
+      ]
+    });
+    return XNReadBrowser(@"Zen", root, NO, NO);
+  };
+  NSArray* engines = @[
+    @{@"id" : @"g", @"_name" : @"Google"}, @{@"id" : @"d", @"_name" : @"DuckDuckGo"},
+    @{@"id" : @"c", @"_name" : @"Google",
+      @"_urls" : @[ @{@"template" : @"https://search.test/?q={searchTerms}"} ]}
+  ];
+  NSArray<XNImportSpace*>* zen = firefox(@{@"defaultEngineId" : @"d", @"appDefaultEngineId" : @"g"}, engines);
+  assert(zen.count == 2 && is(zen[0], @"duckduckgo.com", @"DuckDuckGo") &&
+         is(zen[1], @"duckduckgo.com", @"DuckDuckGo"));
+  assert(is(firefox(@{@"defaultEngineId" : @"", @"appDefaultEngineId" : @"g"}, engines)[0], @"google.com",
+            @"Google"));
+  // A user engine that only borrows a known name stays unknown.
+  assert(is(firefox(@{@"defaultEngineId" : @"c"}, engines)[0], nil, @"Google"));
+  assert(is(firefox(@{@"current" : @"Bing"}, @[])[0], @"bing.com", @"Bing"));
+  assert(is(firefox(@{@"current" : @"DuckDuckGo"}, engines)[0], @"duckduckgo.com", @"DuckDuckGo"));
+  assert(is(firefox(@{@"defaultEngineId" : @"gone"}, engines)[0], nil, nil));
+  assert(is(firefox(@{}, engines)[0], nil, nil));
+  assert(is(firefox(@{@"defaultEngineId" : @5, @"current" : @[]}, @[ @"x", @3 ])[0], nil, nil));
+  fresh();
+  Write(@"search.json.mozlz4", @{@"metaData" : @"not a dictionary", @"engines" : @"not a list, but long enough to compress"});
+  assert(is(read(@"Firefox"), nil, nil));
+  root = saved;
+}
+
 NSData* Encrypt(NSData* plain, NSString* secret) {
   uint8_t key[kCCKeySizeAES128], iv[kCCBlockSizeAES128];
   memset(iv, ' ', sizeof(iv));
@@ -328,8 +459,9 @@ int main() {
     ExtensionInventory();
     Others();
     DiaProfiles();
+    SearchEngines();
     Cookies();
     assert([NSFileManager.defaultManager removeItemAtPath:root error:nil]);
-    puts("PASS Arc, Chrome, Zen, Firefox, Dia, Safari, cookies");
+    puts("PASS Arc, Chrome, Zen, Firefox, Dia, Safari, search engines, cookies");
   }
 }

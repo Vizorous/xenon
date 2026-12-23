@@ -35,6 +35,8 @@
 @synthesize extensions = _extensions;
 @synthesize cookies = _cookies;
 @synthesize skipped = _skipped;
+@synthesize searchKeyword = _searchKeyword;
+@synthesize searchName = _searchName;
 - (instancetype)init {
   if ((self = [super init])) {
     _folders = [NSMutableArray array];
@@ -731,6 +733,114 @@ void Extensions(XNImportSpace* space, NSString* dir) {
     [space.extensions addObject:name];
   }
 }
+// Search engines. Only an exact, known domain counts: a custom engine must not
+// turn into a different one.
+NSString* SearchDomain(NSString* host) {
+  host = host.lowercaseString;
+  if (!host.length)
+    return nil;
+  if ([host hasPrefix:@"www."])
+    host = [host substringFromIndex:4];
+  if ([host rangeOfString:@"^google\\.(com|[a-z]{2}|com?\\.[a-z]{2})$" options:NSRegularExpressionSearch]
+          .location != NSNotFound)
+    return @"google.com";
+  if ([host isEqual:@"search.yahoo.com"])
+    return @"yahoo.com";
+  return [@[
+    @"bing.com", @"duckduckgo.com", @"search.brave.com", @"ecosia.org", @"qwant.com", @"startpage.com",
+    @"kagi.com", @"yahoo.com"
+  ] containsObject:host ?: @""]
+             ? host
+             : nil;
+}
+
+// The domain of a search URL template: "" when it has no plain http(s) host.
+NSString* TemplateDomain(NSString* url) {
+  if ([url hasPrefix:@"{google:baseURL}"])
+    return @"google.com";
+  NSRange scheme = [url rangeOfString:@"^https?://" options:NSRegularExpressionSearch | NSCaseInsensitiveSearch];
+  if (scheme.location == NSNotFound)
+    return @"";
+  NSString* rest = [url substringFromIndex:NSMaxRange(scheme)];
+  NSRange end = [rest rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"/?#"]];
+  NSString* host = end.location == NSNotFound ? rest : [rest substringToIndex:end.location];
+  return SearchDomain(host) ?: @"";
+}
+
+void SetEngine(XNImportSpace* space, NSString* domain, NSString* name) {
+  space.searchKeyword = domain.length ? domain : nil;
+  // The name ends up in a result line: one line, bounded.
+  name = [[name componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet]
+      componentsJoinedByString:@" "];
+  if (name.length > 60)
+    name = [name substringWithRange:[name rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 60)]];
+  space.searchName = name.length ? name : space.searchKeyword;
+}
+
+void ChromiumEngine(XNImportSpace* space, NSString* browser, NSString* dir) {
+  NSDictionary* secure = JSON(Path(dir, @"Secure Preferences"));
+  NSDictionary* prefs = JSON(Path(dir, @"Preferences"));
+  id entry = Field(secure, @"default_search_provider_data.template_url_data")
+                 ?: Field(prefs, @"default_search_provider_data.template_url_data")
+                 ?: Field(prefs, @"default_search_provider_data.mirrored_template_url_data");
+  if (!entry) {
+    // Nothing saved means the browser's own default, where that is certain.
+    if (!secure && !prefs)
+      return;
+    if ([browser isEqual:@"Edge"])
+      SetEngine(space, @"bing.com", @"Bing");
+    else if ([@[ @"Chrome", @"Chromium", @"Arc", @"Dia", @"Opera", @"Opera GX" ] containsObject:browser])
+      SetEngine(space, @"google.com", @"Google");
+    return;
+  }
+  NSDictionary* data = Dict(entry);
+  NSString* keyword = Str(data[@"keyword"]);
+  NSString* url = Str(data[@"url"]);
+  // prepopulate_id is not used: forks number their engines differently.
+  NSString* domain = url ? TemplateDomain(url) : SearchDomain(keyword);
+  SetEngine(space, domain, Str(data[@"short_name"]) ?: keyword);
+}
+
+void FirefoxEngine(XNImportSpace* space, NSString* root) {
+  NSDictionary* file = JSON(Path(root, @"search.json.mozlz4"));
+  NSDictionary* meta = Dict(file[@"metaData"]);
+  NSString* key = Str(meta[@"defaultEngineId"]) ?: Str(meta[@"appDefaultEngineId"]);
+  NSString* current = Str(meta[@"current"]);  // Older files name the engine.
+  NSDictionary* engine = nil;
+  for (id value in List(file[@"engines"])) {
+    NSDictionary* row = Dict(value);
+    if (key ? [Str(row[@"id"]) isEqual:key] : current && [Str(row[@"_name"]) isEqual:current]) {
+      engine = row;
+      break;
+    }
+  }
+  NSString* name = Str(engine[@"_name"]) ?: (key ? nil : current);
+  if (!name)
+    return;
+  // A user-added engine carries its URL, which outranks its name.
+  NSString* url = nil;
+  for (id value in List(engine[@"_urls"])) {
+    NSDictionary* row = Dict(value);
+    if (!row[@"type"] || [Str(row[@"type"]) isEqual:@"text/html"]) {
+      url = Str(row[@"template"]);
+      break;
+    }
+  }
+  NSDictionary* names = @{
+    @"google" : @"google.com",
+    @"bing" : @"bing.com",
+    @"duckduckgo" : @"duckduckgo.com",
+    @"brave" : @"search.brave.com",
+    @"brave search" : @"search.brave.com",
+    @"ecosia" : @"ecosia.org",
+    @"qwant" : @"qwant.com",
+    @"startpage" : @"startpage.com",
+    @"kagi" : @"kagi.com",
+    @"yahoo" : @"yahoo.com",
+    @"yahoo!" : @"yahoo.com"
+  };
+  SetEngine(space, url ? TemplateDomain(url) : names[name.lowercaseString], name);
+}
 }  // namespace
 
 NSArray<XNImportSpace*>* XNReadBrowser(NSString* browser, NSString* root, BOOL history, BOOL extensions) {
@@ -774,7 +884,13 @@ NSArray<XNImportSpace*>* XNReadBrowser(NSString* browser, NSString* root, BOOL h
         space.history = prior.history;
         space.extensions = prior.extensions;
         space.cookies = prior.cookies;
+        space.searchKeyword = prior.searchKeyword;
+        space.searchName = prior.searchName;
       } else if (dir) {
+        if (firefox)
+          FirefoxEngine(space, dir);
+        else
+          ChromiumEngine(space, browser, dir);
         if (history)
           History(space, dir, firefox);
         if (extensions && !firefox)
