@@ -95,6 +95,10 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   NSView* invertRow =
       FormRow(@"Invert Space switching with a mouse (tilt wheel or Shift+scroll)", _invertMouseSwitch);
   [cards addObject:GroupCard(@[ sidebarRow, peekRow, invertRow ])];
+  _closeWarningSwitch =
+      XNCreateToggle(XNShellState.warnsBeforeClosingWindow, self, @selector(closeWarningChanged:));
+  _closeWarningSwitch.accessibilityLabel = @"Ask before closing a window";
+  [cards addObject:GroupCard(@[ FormRow(@"Ask before closing a window with open tabs", _closeWarningSwitch) ])];
   NSButton* tourButton = XNCreateSecondaryButton(@"Show tour again", self, @selector(showTourAgain:));
   tourButton.accessibilityLabel = @"Show tour again";
   NSTextField* tourLabel = Body(@"Take the tour of Xenon again");
@@ -111,6 +115,10 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 
 - (void)peekChanged:(NSSwitch*)sender {
   XNShellState.defaultPeekEnabled = sender.state == NSControlStateValueOn;
+}
+
+- (void)closeWarningChanged:(NSSwitch*)sender {
+  XNShellState.warnsBeforeClosingWindow = sender.state == NSControlStateValueOn;
 }
 
 - (void)invertMouseChanged:(NSSwitch*)sender {
@@ -591,6 +599,7 @@ static NSTextField* SectionHeading(NSString* text) {
   id<XNBrowserModelProtocol> model = self.model;
   XNShellState.defaultSidebarVisible = YES;
   XNShellState.defaultPeekEnabled = YES;
+  XNShellState.warnsBeforeClosingWindow = YES;
   if (model) {
     model.archiveInterval = XNArchiveIntervalDefault;
   }

@@ -64,6 +64,14 @@ void XNApplyStoredSpaceLook(XNStoredSpace* stored, XNSpace* space);
 @interface XNChromiumBrowserModel : XNTabEngine <XNBrowserModelProtocol, XNSpaceList>
 // Claim newly imported lazy rows and remove the untouched startup tab.
 - (void)adoptRestoredTabs;
+// A previously hidden member may have acquired unowned rows since loading.
+- (void)adoptPendingTabs;
+// This window's unpinned tabs (a blank New Tab page does not count), loaded
+// or not: what closing the window removes.
+@property(nonatomic, readonly) NSUInteger unpinnedTabCount;
+// The user is closing the window: its unpinned tabs are removed for good when
+// it goes. Pinned tabs and favorites only close.
+@property(nonatomic) BOOL removesUnpinnedTabsOnClose;
 // |browserView| hosts the anchor view of Chromium bubbles (page info,
 // extension popups).
 - (instancetype)initWithBrowser:(BrowserWindowInterface*)browser

@@ -44,6 +44,8 @@ extern NSNotificationName const XNShellStateDidChangeNotification;
 // switches Spaces the other way. Read on every scroll; trackpad swipes keep
 // following the fingers.
 @property(class, nonatomic) BOOL invertMouseSpaceSwitch;
+// Closing a window first says how many tabs close with it.
+@property(class, nonatomic) BOOL warnsBeforeClosingWindow;
 
 // Docked. Fullscreen never docks, whatever this says.
 @property(nonatomic, readonly) BOOL sidebarVisible;

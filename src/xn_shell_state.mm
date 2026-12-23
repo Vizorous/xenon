@@ -10,6 +10,7 @@ namespace {
 NSString* const kSidebarVisibleKey = @"sidebar_visible";
 NSString* const kPeekEnabledKey = @"peek_enabled";
 NSString* const kInvertMouseSpaceSwitchKey = @"invert_mouse_space_switch";
+NSString* const kWarnBeforeClosingWindowKey = @"warn_before_closing_window";
 
 NSURL* g_file_url;
 
@@ -18,6 +19,7 @@ struct Saved {
   BOOL sidebar_visible = YES;
   BOOL peek_enabled = YES;
   BOOL invert_mouse_space_switch = NO;
+  BOOL warn_before_closing_window = YES;
 };
 
 // Read once per process: a few bytes, before the first window is drawn.
@@ -34,6 +36,8 @@ Saved& SavedValues() {
       saved.peek_enabled = [peek isKindOfClass:NSNumber.class] ? [peek boolValue] : YES;
       id invert = dict[kInvertMouseSpaceSwitchKey];
       saved.invert_mouse_space_switch = [invert isKindOfClass:NSNumber.class] ? [invert boolValue] : NO;
+      id warn = dict[kWarnBeforeClosingWindowKey];
+      saved.warn_before_closing_window = [warn isKindOfClass:NSNumber.class] ? [warn boolValue] : YES;
     }
   }
   return saved;
@@ -51,6 +55,7 @@ void Save() {
     kSidebarVisibleKey : @(saved.sidebar_visible),
     kPeekEnabledKey : @(saved.peek_enabled),
     kInvertMouseSpaceSwitchKey : @(saved.invert_mouse_space_switch),
+    kWarnBeforeClosingWindowKey : @(saved.warn_before_closing_window),
   };
   [[NSJSONSerialization dataWithJSONObject:dict options:NSJSONWritingSortedKeys error:nil]
       writeToURL:g_file_url
@@ -97,6 +102,15 @@ NSHashTable<XNShellState*>* LiveStates() {
   for (XNShellState* state in LiveStates()) {
     state.peekEnabled = enabled;
   }
+}
+
++ (BOOL)warnsBeforeClosingWindow {
+  return SavedValues().warn_before_closing_window;
+}
+
++ (void)setWarnsBeforeClosingWindow:(BOOL)warns {
+  SavedValues().warn_before_closing_window = warns;
+  Save();
 }
 
 + (BOOL)invertMouseSpaceSwitch {

@@ -751,10 +751,19 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
          browser_shutdown::HasShutdownStarted();
 }
 
+- (NSUInteger)unpinnedTabCount {
+  NSUInteger count = 0;
+  for (XNStoredItem* item in _state.tabs) {
+    count += item.owner == self && !item.pinned && ![item.url isEqualToString:XNNewTabURL];
+  }
+  return count;
+}
+
 // The window is going away. Quitting keeps its tabs (they come back,
 // unloaded, in the first window of the next run). A window the user closes
-// takes its tabs with it, unless it is the profile's last window: then they
-// stay, unowned, for the next window.
+// takes its unpinned tabs with it; its pinned tabs stay, unloaded: another
+// window of the Space takes them over, else the next one opened. A Browser
+// that goes by itself leaves all its tabs to its replacement.
 - (void)windowGone {
   if (_windowGone || !_state) {
     return;
@@ -764,12 +773,13 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   const BOOL quitting = browser_shutdown::IsTryingToQuit() ||
                         browser_shutdown::HasShutdownStarted();
   if (!quitting) {
-    const BOOL others = _state.windowModels.allObjects.count > 0;
+    XNChromiumBrowserModel* heir = _state.windowModels.allObjects.firstObject;
+    const BOOL removes = _removesUnpinnedTabsOnClose || heir;
     for (XNStoredItem* item in [_state.tabs copy]) {
       if (item.owner != self) {
         continue;
       }
-      if (others) {
+      if (removes && !item.pinned) {
         [_state.tabs removeObjectIdenticalTo:item];
       } else {
         if (item.active) {
@@ -780,6 +790,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
       }
     }
     [_state setNeedsSave];
+    [heir adoptPendingTabs];
   }
   [_state flush];
 }
@@ -848,6 +859,16 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // window's), unloaded.
 - (void)profileStateLoaded:(NSNotification*)note {
   [self adoptRestoredTabs];
+}
+
+- (void)adoptPendingTabs {
+  if ([self stateFrozen]) return;
+  for (XNStoredItem* item in _state.tabs) {
+    if (!item.owner) {
+      [self adoptRestoredTabs];
+      return;
+    }
+  }
 }
 
 - (void)adoptRestoredTabs {

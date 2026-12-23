@@ -20,6 +20,7 @@
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/location.h"
@@ -27,6 +28,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/chrome_browser_application_mac.h"
 #include "chrome/browser/first_run/first_run.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
@@ -41,6 +43,10 @@
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_welcome_install.h"
 #include "chrome/browser/ui/fullscreen_util_mac.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/unload_controller.h"
+#include "components/javascript_dialogs/app_modal_dialog_controller.h"
+#include "components/javascript_dialogs/app_modal_dialog_manager.h"
+#include "components/javascript_dialogs/app_modal_dialog_view.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/webui_url_constants.h"
@@ -400,12 +406,102 @@ views::NativeWidgetMacNSWindowHost* ResolveNativeView(gfx::NativeView view) {
                : nullptr;
 }
 
+// A page's "Leave site?" question as a sheet on the Xenon window, over the
+// page that asks (its Space and tab are shown first).
+class LeaveSiteSheet : public javascript_dialogs::AppModalDialogView {
+ public:
+  LeaveSiteSheet(std::unique_ptr<javascript_dialogs::AppModalDialogController> controller,
+                 NSWindow* window)
+      : controller_(std::move(controller)), window_(window) {}
+
+  void ShowAppModalDialog() override {
+    showing_ = true;
+    alert_ = [[NSAlert alloc] init];
+    alert_.messageText = base::SysUTF16ToNSString(controller_->title());
+    alert_.informativeText = base::SysUTF16ToNSString(controller_->message_text());
+    [alert_ addButtonWithTitle:controller_->is_reload() ? @"Reload" : @"Leave"];
+    [alert_ addButtonWithTitle:@"Cancel"].keyEquivalent = @"\e";
+    base::WeakPtr<LeaveSiteSheet> weak = weak_factory_.GetWeakPtr();
+    [alert_ beginSheetModalForWindow:window_
+                   completionHandler:^(NSModalResponse response) {
+                     if (weak) {
+                       weak->Finish(response == NSAlertFirstButtonReturn    ? Answer::kLeave
+                                    : response == NSAlertSecondButtonReturn ? Answer::kStay
+                                                                            : Answer::kClosed);
+                     }
+                   }];
+  }
+  void ActivateAppModalDialog() override {}
+  void CloseAppModalDialog() override { Dismiss(Answer::kClosed); }
+  void AcceptAppModalDialog() override { Dismiss(Answer::kLeave); }
+  void CancelAppModalDialog() override { Dismiss(Answer::kStay); }
+  bool IsShowing() const override { return showing_; }
+
+ private:
+  enum class Answer { kLeave, kStay, kClosed };
+
+  // Chromium expects the answer before this returns; the sheet's own
+  // completion then finds nothing left to answer.
+  void Dismiss(Answer answer) {
+    weak_factory_.InvalidateWeakPtrs();
+    NSWindow* sheet = alert_.window;
+    [sheet.sheetParent endSheet:sheet returnCode:NSModalResponseStop];
+    Finish(answer);
+  }
+
+  void Finish(Answer answer) {
+    switch (answer) {
+      case Answer::kLeave:
+        controller_->OnAccept(std::u16string(), false);
+        break;
+      case Answer::kStay:
+        // Staying also stops a quit in progress.
+        chrome_browser_application_mac::CancelTerminate();
+        controller_->OnCancel(false);
+        break;
+      case Answer::kClosed:
+        controller_->OnClose();
+        break;
+    }
+    delete this;
+  }
+
+  std::unique_ptr<javascript_dialogs::AppModalDialogController> controller_;
+  NSWindow* __strong window_;
+  NSAlert* __strong alert_;
+  bool showing_ = false;
+  base::WeakPtrFactory<LeaveSiteSheet> weak_factory_{this};
+};
+
+// "Leave site?" for a page of a Xenon window: that page is shown, then asked
+// about on the window. Everything else keeps Chromium's dialog.
+void InstallLeaveSiteSheet() {
+  auto* manager = javascript_dialogs::AppModalDialogManager::GetInstance();
+  if (manager->view_factory()->is_null()) {
+    return;
+  }
+  using Controller = javascript_dialogs::AppModalDialogController;
+  manager->SetNativeDialogFactory(base::BindRepeating(
+      [](const base::RepeatingCallback<javascript_dialogs::AppModalDialogView*(
+             std::unique_ptr<Controller>)>& chromium,
+         std::unique_ptr<Controller> controller) -> javascript_dialogs::AppModalDialogView* {
+        if (controller->is_before_unload_dialog()) {
+          if (NSWindow* window = [XNWindowHost revealContents:controller->web_contents()]) {
+            return new LeaveSiteSheet(std::move(controller), window);
+          }
+        }
+        return chromium.Run(std::move(controller));
+      },
+      *manager->view_factory()));
+}
+
 void InstallOnce() {
   static bool installed = false;
   if (installed) {
     return;
   }
   installed = true;
+  InstallLeaveSiteSheet();
   xenon::SetSharedWindowResolver(&ResolveSharedWindow);
   views::NativeWidgetMacNSWindowHost::SetNativeViewResolver(&ResolveNativeView);
   xenon::SharedWindowSetOrderRequestHandler(^(NSWindow* proxy, BOOL show, BOOL key) {
@@ -454,6 +550,12 @@ void InstallOnce() {
   BOOL _pumpScheduled;
   BOOL _swapping;
   BOOL _closing;
+  // A close is being asked about ("Leave site?", then the tab count): the
+  // Spaces whose pages were not asked yet, and a number that drops late
+  // answers.
+  BOOL _askingToClose;
+  std::vector<NSInteger> _spacesToAsk;
+  NSUInteger _closeAttempt;
   NSMutableArray* _hostObservers;
   // The swap in flight: its token and the incoming member's frame wait.
   NSUInteger _swapToken;
@@ -2202,7 +2304,141 @@ static void InstallTourStore() {
 
 #pragma mark Close and quit
 
+// Shows |contents| (its Space, then its tab) and returns the window it is in,
+// or nil when it is no tab of a window on screen.
++ (NSWindow*)revealContents:(content::WebContents*)contents {
+  for (XNWindowHost* host in Hosts()) {
+    if (!host->_hostWindow.visible) {
+      continue;
+    }
+    for (const auto& [sid, member] : host->_members) {
+      XNChromiumBrowserModel* model = member.window ? member.window->model() : nil;
+      XNTab* tab = [model tabWhereContents:^BOOL(content::WebContents* candidate) {
+        return candidate == contents;
+      }];
+      if (!tab) {
+        continue;
+      }
+      NSWindow* window = host->_hostWindow;
+      const NSInteger space = sid;
+      [model selectTab:tab];
+      if (space != host->_shown) {
+        [host showSpace:space];
+      }
+      return window;
+    }
+  }
+  return nil;
+}
+
+// The user closes the window. Pages with a "Leave site?" question ask first,
+// one after the other, each shown while it asks (the shown Space's first).
+// Then the window says how many tabs close with it. Staying or cancelling
+// anywhere keeps the window as it is.
 - (void)closeWindow {
+  if (_closing || _askingToClose) {
+    return;
+  }
+  _askingToClose = YES;
+  _spacesToAsk.clear();
+  if (_members.count(_shown)) {
+    _spacesToAsk.push_back(_shown);
+  }
+  for (const auto& [sid, member] : _members) {
+    if (sid != _shown) {
+      _spacesToAsk.push_back(sid);
+    }
+  }
+  [self askNextSpace];
+}
+
+- (void)askNextSpace {
+  const NSUInteger attempt = ++_closeAttempt;
+  while (!_spacesToAsk.empty()) {
+    const NSInteger sid = _spacesToAsk.front();
+    _spacesToAsk.erase(_spacesToAsk.begin());
+    auto it = _members.find(sid);
+    if (it == _members.end() || !it->second.browser) {
+      continue;
+    }
+    BrowserWindowInterface* browser = it->second.browser;
+    __weak XNWindowHost* weakSelf = self;
+    // Later: the answer comes from inside the unload controller.
+    auto answered = base::BindRepeating(^(bool leave) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf pagesOfSpace:sid answered:leave attempt:attempt];
+      });
+    });
+    if (UnloadController::From(browser)->RunBeforeUnloadForShutdown(
+            /*skip_beforeunload=*/false, answered)) {
+      return;
+    }
+  }
+  [self confirmTabCount];
+}
+
+- (void)pagesOfSpace:(NSInteger)sid answered:(BOOL)leave attempt:(NSUInteger)attempt {
+  if (!_askingToClose || attempt != _closeAttempt) {
+    return;
+  }
+  if (!leave || Quitting()) {
+    _askingToClose = NO;
+    return;
+  }
+  // Only the answers were wanted: back to an ordinary open window, so a
+  // cancelled count leaves nothing half closed. (Resetting answers "no" once
+  // more: a new number drops that.)
+  ++_closeAttempt;
+  auto it = _members.find(sid);
+  if (it != _members.end() && it->second.browser) {
+    UnloadController::From(it->second.browser)->ResetBeforeUnloadForShutdown();
+  }
+  [self askNextSpace];
+}
+
+- (void)confirmTabCount {
+  NSUInteger count = 0;
+  for (const auto& [sid, member] : _members) {
+    count += member.window ? member.window->model().unpinnedTabCount : 0;
+  }
+  if (!count || !XNShellState.warnsBeforeClosingWindow || !_hostWindow.visible) {
+    _askingToClose = NO;
+    [self closeMembers];
+    return;
+  }
+  NSAlert* alert = [[NSAlert alloc] init];
+  alert.messageText = count == 1 ? @"Close window and 1 tab?"
+                                 : [NSString stringWithFormat:@"Close window and %lu tabs?",
+                                                              (unsigned long)count];
+  alert.informativeText = @"Unpinned tabs in every Space of this window will be closed and won’t "
+                          @"come back. Pinned tabs and favorites stay in the sidebar.";
+  [alert addButtonWithTitle:@"Close"];
+  [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\e";
+  alert.showsSuppressionButton = YES;
+  alert.suppressionButton.title = @"Don’t show this message again";
+  __weak XNWindowHost* weakSelf = self;
+  [alert beginSheetModalForWindow:_hostWindow
+                completionHandler:^(NSModalResponse response) {
+                  XNWindowHost* me = weakSelf;
+                  if (!me) {
+                    return;
+                  }
+                  me->_askingToClose = NO;
+                  if (response != NSAlertFirstButtonReturn) {
+                    return;
+                  }
+                  if (alert.suppressionButton.state == NSControlStateValueOn) {
+                    XNShellState.warnsBeforeClosingWindow = NO;
+                  }
+                  // After the sheet is off the window.
+                  dispatch_async(dispatch_get_main_queue(), ^{
+                    [weakSelf closeMembers];
+                  });
+                }];
+}
+
+// The close itself, agreed to: nothing asks any more.
+- (void)closeMembers {
   if (_closing) {
     return;
   }
@@ -2211,7 +2447,7 @@ static void InstallTourStore() {
   _wanted = 0;
   [self cancelSwap];
   // Hidden members first, the shown one last (it stays on screen until the
-  // others are gone, so a beforeunload dialog has somewhere to show).
+  // others are gone).
   std::vector<BrowserWindowInterface*> browsers;
   BrowserWindowInterface* shown = nullptr;
   for (const auto& [sid, member] : _members) {
@@ -2231,8 +2467,15 @@ static void InstallTourStore() {
     [self teardown];
     return;
   }
+  for (const auto& [sid, member] : _members) {
+    if (member.window) {
+      member.window->model().removesUnpinnedTabsOnClose = YES;
+    }
+  }
   for (BrowserWindowInterface* browser : browsers) {
     if (browser->GetWindow()) {
+      // Every page had its say (-closeWindow): none may keep running now.
+      UnloadController::From(browser)->set_force_skip_warning_user_on_close(true);
       browser->GetWindow()->Close();
     }
   }

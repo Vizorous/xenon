@@ -15,6 +15,7 @@
 #include <objc/runtime.h>
 #include <mach/mach.h>
 #include <sys/sysctl.h>
+#include <signal.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -42,6 +43,8 @@
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_service.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -553,6 +556,7 @@ XNStoredSpace* RegisteredSpaceNamed(NSString* name);
 void RunSpaces2();
 void RunShared();
 void RunSharedClose();
+void RunCloseProcs();
 void RunSharedFullscreen();
 void RunSharedFrames();
 void RunSharedSlide();
@@ -10731,6 +10735,8 @@ void RunScenario() {
     RunShared();
   } else if (g_scenario == "shared-close") {
     RunSharedClose();
+  } else if (g_scenario == "close-procs") {
+    RunCloseProcs();
   } else if (g_scenario == "shared-fs") {
     RunSharedFullscreen();
   } else if (g_scenario == "shared-frames") {
@@ -14088,7 +14094,245 @@ void RunSharedClose() {
         @"shared close: no window left on screen");
 }
 
+// The NSAlert sheet on |window| whose title starts with |prefix|.
+NSAlert* CloseSheet(NSWindow* window, NSString* prefix) {
+  __block NSAlert* found = nil;
+  WaitFor(^{
+    NSWindow* sheet = window.attachedSheet;
+    if ([sheet.delegate isKindOfClass:NSAlert.class] &&
+        [((NSAlert*)sheet.delegate).messageText hasPrefix:prefix]) {
+      found = (NSAlert*)sheet.delegate;
+    }
+    return found != nil;
+  }, 8);
+  Spin(0.4);
+  return found;
+}
+
+// Closing the window: pages that ask to stay (beforeunload) ask first, each
+// shown while it asks; then the tab count; then every tab of every Space ends,
+// unpinned tabs for good, pinned ones only closed.
+void RunCloseProcs() {
+  Env e;
+  if (!MakeEnv(&e)) {
+    return;
+  }
+  Note(@"scenario: close-procs");
+  XNShellState.warnsBeforeClosingWindow = YES;
+  XNWindowHost* host = [XNWindowHost hostOfModel:e.model];
+  NSWindow* hw = host.hostWindow;
+  BrowserWindowInterface* firstB = e.b;
+  Profile* firstProfile = e.b->GetProfile();
+  XNChromiumBrowserModel* firstModel = e.model;
+  const NSInteger firstID = host.shownSpaceID;
+  BrowserWindowInterface* secondB = AddSharedSpace(e, host, @"Hidden");
+  Check(secondB && secondB != firstB && host.memberWindows.count == 2,
+        @"close: two Spaces share the window");
+  if (!secondB) {
+    return;
+  }
+  Profile* secondProfile = secondB->GetProfile();
+  const NSInteger secondID = host.shownSpaceID;
+  // Their saved tabs are read after the windows are gone.
+  ScopedProfileKeepAlive keepFirst(firstProfile, ProfileKeepAliveOrigin::kProfileCreationFlow);
+  ScopedProfileKeepAlive keepSecond(secondProfile, ProfileKeepAliveOrigin::kProfileCreationFlow);
+  NSMutableArray<NSNumber*>* pids = [NSMutableArray array];
+  std::vector<content::WebContents*> asking;
+  for (BrowserWindowInterface* b : {firstB, secondB}) {
+    for (int kind = 0; kind < 3; ++kind) {  // Asks to stay, pinned, plain.
+      const char* const page =
+          kind == 0 ? "data:text/html,<title>stay</title><script>onbeforeunload=e=>{"
+                      "e.preventDefault();return 'x'}</script>stay"
+          : kind == 1 ? "data:text/html,<title>pin</title>pin"
+                      : "data:text/html,<title>plain</title>plain";
+      b->GetTabStripModel()->delegate()->AddTabAt(GURL(page), -1, true);
+      content::WebContents* wc = b->GetTabStripModel()->GetActiveWebContents();
+      WaitFor(^{ return !wc->IsLoading(); }, 10);
+      Spin(0.3);
+      if (kind == 0) {
+        RunJS(wc, @"document.body.dataset.used = 1", /*gesture=*/true);
+        asking.push_back(wc);
+      } else if (kind == 1) {
+        XNChromiumBrowserModel* m = [host modelForSpace:b == firstB ? firstID : secondID];
+        Env pin = e;
+        pin.model = m;
+        PinTab(pin, m.store.activeTab);
+      }
+      const base::Process& process = wc->GetPrimaryMainFrame()->GetProcess()->GetProcess();
+      if (process.IsValid()) {
+        [pids addObject:@(process.Pid())];
+      }
+    }
+  }
+  Check(pids.count == 6, @"close: six live pages");
+  const NSUInteger unpinned =
+      firstModel.unpinnedTabCount + [host modelForSpace:secondID].unpinnedTabCount;
+  Check(unpinned >= 4, [NSString stringWithFormat:@"close: %lu unpinned tabs", (unsigned long)unpinned]);
+
+  // The shown Space's page asks first, in front, on the window.
+  [hw performClose:nil];
+  NSAlert* leave = CloseSheet(hw, @"Leave");
+  Check(leave && host.shownSpaceID == secondID &&
+            secondB->GetTabStripModel()->GetActiveWebContents() == asking[1],
+        @"close: the shown Space's page is shown and asks on the window");
+  Snapshot(hw, @"close-leave");
+  if (!leave) {
+    return;
+  }
+  CompatClickAlert(leave, @"Cancel");
+  Spin(1);
+  Check(!hw.attachedSheet && hw.visible && GetAllBrowserWindowInterfaces().size() == 2 &&
+            host.shownSpaceID == secondID,
+        @"close: staying keeps the window, on that page");
+
+  // Leave: the hidden Space's page is shown next and asks.
+  auto leaveBoth = ^{
+    [hw performClose:nil];
+    NSAlert* one = CloseSheet(hw, @"Leave");
+    const bool firstOk = one != nil;
+    const bool shownFirst = host.shownSpaceID == secondID;
+    if (one) CompatClickAlert(one, @"Leave");
+    WaitFor(^{ return hw.attachedSheet != one.window; }, 5);
+    NSAlert* two = CloseSheet(hw, @"Leave");
+    WaitFor(^{ return host.shownSpaceID != 0 && !host.swapping; }, 5);
+    const NSInteger now = host.shownSpaceID;
+    const NSInteger other = shownFirst ? firstID : secondID;
+    TabStripModel* strip = (shownFirst ? firstB : secondB)->GetTabStripModel();
+    Check(firstOk && two && now == other &&
+              strip->GetActiveWebContents() == asking[shownFirst ? 0 : 1],
+          [NSString stringWithFormat:@"close: the other Space's page is shown and asks next "
+                                     @"(Space %ld, want %ld)", (long)now, (long)other]);
+    if (two) CompatClickAlert(two, @"Leave");
+    WaitFor(^{ return hw.attachedSheet != two.window; }, 5);
+  };
+  leaveBoth();
+  NSString* want = [NSString stringWithFormat:@"Close window and %lu tabs?", (unsigned long)unpinned];
+  NSAlert* count = CloseSheet(hw, @"Close window");
+  Check(count && [count.messageText isEqualToString:want] && count.showsSuppressionButton,
+        [NSString stringWithFormat:@"close: then the tab count, with a tick box ('%@')",
+                                   count.messageText]);
+  Snapshot(hw, @"close-count");
+  if (!count) {
+    return;
+  }
+  CompatClickAlert(count, @"Cancel");
+  Spin(1);
+  int alive = 0;
+  for (NSNumber* pid in pids) {
+    alive += kill(pid.intValue, 0) == 0;
+  }
+  Check(hw.visible && !hw.attachedSheet && alive == 6 && XNShellState.warnsBeforeClosingWindow &&
+            GetAllBrowserWindowInterfaces().size() == 2,
+        [NSString stringWithFormat:@"close: Cancel keeps the window and every page (%d)", alive]);
+
+  // For real, with the tick.
+  leaveBoth();
+  count = CloseSheet(hw, @"Close window");
+  Check(count != nil, @"close: asks again after Cancel");
+  if (!count) {
+    return;
+  }
+  count.suppressionButton.state = NSControlStateValueOn;
+  __weak NSWindow* weakHost = hw;
+  CompatClickAlert(count, @"Close");
+  host = nil;
+  firstModel = nil;
+  e = Env();
+  bool closed = WaitFor(^{
+    return GetAllBrowserWindowInterfaces().empty() && XNWindowHost.allHosts.count == 0 &&
+           !weakHost.visible;
+  }, 12);
+  Check(closed, [NSString stringWithFormat:@"close: the window and every Space's Browser are gone "
+                                           @"(%zu Browsers, %lu windows left, visible %d)",
+                                           GetAllBrowserWindowInterfaces().size(),
+                                           (unsigned long)XNWindowHost.allHosts.count,
+                                           (int)weakHost.visible]);
+  auto left = ^{
+    int n = 0;
+    for (NSNumber* pid in pids) {
+      n += kill(pid.intValue, 0) == 0;
+    }
+    return n;
+  };
+  WaitFor(^{ return left() == 0; }, 8);
+  Check(left() == 0, [NSString stringWithFormat:@"close: no page process is left (%d of 6)", left()]);
+  Check(!XNShellState.warnsBeforeClosingWindow, @"close: the tick turns the message off");
+  hw = nil;
+
+  // What the next window opens with.
+  for (Profile* p : {firstProfile, secondProfile}) {
+    NSArray<XNStoredItem*>* tabs = [XNProfileState stateForProfile:p].tabs;
+    Check(tabs.count == 1 && tabs.firstObject.pinned && [tabs.firstObject.url containsString:@"pin"],
+          [NSString stringWithFormat:@"close: only the pinned tab is kept (%lu tabs)",
+                                     (unsigned long)tabs.count]);
+  }
+  chrome::NewEmptyWindow(firstProfile);
+  bool back = WaitFor(^{ return !ShownWindows().empty(); }, 20);
+  Spin(1.5);
+  if (back && MakeEnv(&e)) {
+    NSUInteger pinned = 0, others = 0;
+    for (XNTab* tab in e.model.store.space.tabs) {
+      if (tab.pinned) {
+        ++pinned;
+      } else if (![PageName(tab) isEqualToString:@"New Tab"] && tab.url.length &&
+                 ![tab.url isEqualToString:XNNewTabURL]) {
+        ++others;
+      }
+    }
+    Check(pinned == 1 && others == 0,
+          [NSString stringWithFormat:@"close: the next window has the pin and no old tabs (%lu, %lu)",
+                                     (unsigned long)pinned, (unsigned long)others]);
+    Snapshot(e.c.window, @"close-next-window");
+
+    // With another window open: the closed one's pinned tab moves there, its
+    // unpinned ones go.
+    XNChromiumBrowserModel* stays = e.model;
+    XNWindowHost* staysHost = [XNWindowHost hostOfModel:stays];
+    chrome::NewEmptyWindow(firstProfile);
+    __block XNWindowHost* other = nil;
+    WaitFor(^{
+      for (XNWindowHost* h in XNWindowHost.allHosts) {
+        if (h != staysHost && [h modelForSpace:stays.spaceID]) other = h;
+      }
+      return other != nil;
+    }, 20);
+    Spin(1.5);
+    XNChromiumBrowserModel* goes = [other modelForSpace:stays.spaceID];
+    if (goes) {
+      Env second = e;
+      second.model = goes;
+      for (const char* page : {"data:text/html,<title>pin2</title>pin2",
+                               "data:text/html,<title>gone2</title>gone2"}) {
+        goes.browser->GetTabStripModel()->delegate()->AddTabAt(GURL(page), -1, true);
+        content::WebContents* wc = goes.browser->GetTabStripModel()->GetActiveWebContents();
+        WaitFor(^{ return !wc->IsLoading(); }, 10);
+        Spin(0.3);
+        if (std::string_view(page).find("pin2") != std::string_view::npos) {
+          PinTab(second, goes.store.activeTab);
+        }
+      }
+      [other.hostWindow performClose:nil];
+    }
+    goes = nil;
+    other = nil;
+    const bool one = WaitFor(^{ return XNWindowHost.allHosts.count == 1; }, 12);
+    Spin(0.5);
+    NSMutableArray<NSString*>* rows = [NSMutableArray array];
+    for (XNTab* tab in stays.store.space.tabs) {
+      [rows addObject:[PageName(tab) stringByAppendingString:tab.pinned ? @"*" : @""]];
+    }
+    Check(one && [rows containsObject:@"pin2*"] && ![rows containsObject:@"gone2"] &&
+              [rows containsObject:@"pin*"],
+          [NSString stringWithFormat:@"close: a second window's pin moves to the open window, its "
+                                     @"other tabs go (%@)", [rows componentsJoinedByString:@","]]);
+  } else {
+    Check(false, @"close: a new window opens");
+  }
+}
+
 void RunAndQuit() {
+  // Windows close without the tab count; close-procs turns it on.
+  XNShellState.warnsBeforeClosingWindow = NO;
   if (g_scenario.empty()) {
     RunSelfTest();
   } else {
@@ -14153,7 +14397,7 @@ void MaybeStartSelfTest() {
       out == "customize" || out == "cmdbar-look" || out == "onscreen" || out == "empty" ||
       out == "delspace" || out == "pathfinder" || out == "profiles" || out == "spaces-1" ||
       out == "spaces-2" || out == "spaces-migrate" || out == "spaces-migrate-2" ||
-      out == "shared" || out == "shared-close" || out == "shared-fs" ||
+      out == "shared" || out == "shared-close" || out == "close-procs" || out == "shared-fs" ||
       out == "shared-frames" || out == "shared-pointer" || out == "shared-slide" ||
       out == "shell-1" || out == "popover-click" || out == "tour" ||
       out == "shell-2" || out == "shell-migrate" || out == "text" || out == "gaps" || out == "gaps-corrupt" || out == "helium-compat" || out == "helium-ui" ||  IsDayScenario(out)) {

@@ -102,6 +102,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable XNWindowHost*)hostOfModel:(XNChromiumBrowserModel*)model;
 + (nullable XNWindowHost*)hostOfBrowser:(BrowserWindowInterface*)browser;
 + (NSArray<XNWindowHost*>*)allHosts;
+// Shows |contents| (its Space, then its tab) and returns its window; nil when
+// it is no tab of a Xenon window on screen.
++ (nullable NSWindow*)revealContents:(content::WebContents*)contents;
 
 // The shown member's browser when |browser| is a hidden member (commands
 // sent to a hidden one are meant for it), else nullptr.
@@ -172,7 +175,9 @@ NS_ASSUME_NONNULL_BEGIN
 // ready.
 - (nullable content::WebContents*)openURL:(const GURL&)url
                                   inSpace:(NSInteger)spaceID;
-// The user closes the window: every member closes, then the host.
+// The user closes the window: pages with a "Leave site?" question ask first,
+// each shown while it asks, then the window says how many tabs close (unless
+// turned off). Then every member closes, then the host. Returns at once.
 - (void)closeWindow;
 // Self-test: a swap in flight (the views' crossfade included, during which
 // both Spaces' views are visible).

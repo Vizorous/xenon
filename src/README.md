@@ -723,9 +723,9 @@ tabs. Each tab item has a runtime owner (never saved). At launch all saved
 tabs are unowned and the first window adopts them all; Cmd+N windows start
 empty. A tab moved to another window takes its item along (same id; Move
 Tab to New Window keeps its space, a drop on another window's sidebar puts it
-in that window's current space at the gap). Closing a window closes its tabs (items removed), unless it
-is the profile's last window: then they stay unowned and the next window
-adopts them. Quitting keeps everything (every window's tabs come back in the
+in that window's current space at the gap). Closing a window removes its unpinned
+tabs for good; pinned tabs and favorites only close, and another window of the
+Space (or the next one opened) takes the pinned ones over. Quitting keeps everything (every window's tabs come back in the
 first window). A favorite can be open in several windows at once.
 
 **Favorites.** Up to 12 (`kXNMaxFavorites`), 4 per row, the row wraps.

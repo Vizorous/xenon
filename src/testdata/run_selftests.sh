@@ -87,7 +87,7 @@ run() { # phase, extra args...
 PHASES=("$@")
 [ ${#PHASES[@]} -eq 0 ] && PHASES=(full windows ${XN_FULLSCREEN:+fullscreen} app appearance loading prompts find \
   settings browser-import browser-import-restart media crosswindow customize persist-1 persist-2 favorites archive permissions external-protocol pepc peek empty delspace pathfinder profiles shortcuts tab-switcher \
-  text spaces-1 spaces-2 spaces-migrate spaces-migrate-2 shared shared-close shared-fs shared-frames shared-pointer shared-slide \
+  text spaces-1 spaces-2 spaces-migrate spaces-migrate-2 shared shared-close close-procs shared-fs shared-frames shared-pointer shared-slide \
   shell-1 shell-2 shell-migrate tour \
   tabs-extra spaces-extra nav pagefeat downloads window-extra settings-persist-1 settings-persist-2 perf
   datasafety-kill-1 datasafety-kill-2 datasafety-corrupt datasafety-purge-1 datasafety-purge-2 \
@@ -123,7 +123,7 @@ for ph in "${PHASES[@]}"; do
     # The window's shell state (XNShellState); -2 is the restart.
     shell-1|shell-2|shell-migrate) run $ph --profile-directory=Default ;;
     # One native window for every Space (XNWindowHost).
-    shared|shared-close|shared-fs|shared-frames|shared-pointer|shared-slide|tab-switcher|popover-click|tour)
+    shared|shared-close|close-procs|shared-fs|shared-frames|shared-pointer|shared-slide|tab-switcher|popover-click|tour)
       run $ph --profile-directory=Default --xenon-selftest-page-base=$BASE \
         --load-extension="$EXTS" \
         --disable-features=DisableLoadExtensionCommandLineSwitch ;;
