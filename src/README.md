@@ -1155,8 +1155,11 @@ tints the whole chrome, Arc style. `XNSpaceBackgroundView` sits behind
 everything, directly under the docked sidebar and the toolbar strip, which
 stay real Liquid Glass (`NSGlassEffectView`, style Regular) over it: the glass
 blurs and refracts the colours and the pattern, with its specular rim and
-rounded corners, lightly tinted with
-`XNSpaceBackgroundView.glassTintColor` (washed average colour, alpha 0.16).
+rounded corners, tinted by `XNGlassView`'s layout tint: the window's
+background drawn again over the glass, window-sized and placed by the panel's
+position in the window (followed on every move and resize), so each part of
+the sidebar, the strip and the empty page area takes the colour behind it.
+There is no flat average tint. Strength: `+layoutTintAlphaForGlassLevel:`.
 Nothing opaque sits between the background and the glass or on the glass;
 the page card stays opaque. No background: `XNBackdropWashView` lays soft
 colour pools (light pastels / deep tones) over the backdrop tint where the

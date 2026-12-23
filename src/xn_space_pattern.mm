@@ -533,11 +533,10 @@ static NSString* PatternIdentity(NSString* pid, uint32_t seed) {
 // colour, while the chroma (a, b) is mostly kept (scaled by 1 - 0.35 t) so the
 // background holds more of its colour at the same darkness. A result outside
 // sRGB loses chroma at fixed lightness and hue until it fits.
-// darken=NO: no adaptation (glass/UI tints).
-static NSColor* AdaptOKLab(NSColor* c, BOOL dark, BOOL darken = YES) {
+static NSColor* AdaptOKLab(NSColor* c, BOOL dark) {
   CGFloat r, g, b;
   RGBOf(c, &r, &g, &b);
-  const double t = !darken ? 0 : dark ? kMixDark : kMixLight;
+  const double t = dark ? kMixDark : kMixLight;
   if (t <= 0) {
     // No adaptation: the colour as picked (alpha 0.94 as before).
     return [NSColor colorWithSRGBRed:r green:g blue:b alpha:0.94];
@@ -573,10 +572,6 @@ NSString* XNMigratedSpaceHex(NSString* hex) {
              : hex;
 }
 
-static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
-  return AdaptOKLab(c, dark, NO);
-}
-
 @implementation XNSpaceBackgroundView {
   CALayer* _root;
   CALayer* _fadeHost;   // Colour + pattern layers: fades a whole background in / out.
@@ -589,8 +584,6 @@ static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
   NSString* _patternID;
   CGFloat _patternOpacity;
   NSString* _appliedKey;
-  NSColor* _glassTint;
-  NSString* _glassTintKey;
   CGFloat _glassLevel;
   BOOL _shownBackground;  // The last applied state had a background.
   NSUInteger _builtPointCount;  // Points the colour layers were built for.
@@ -696,56 +689,15 @@ static NSColor* AdaptedColor(NSColor* c, BOOL dark) {
 
 - (void)setGlassLevel:(CGFloat)level {
   _glassLevel = std::min<CGFloat>(1, std::max<CGFloat>(0, level));
-  _glassTintKey = nil;
 }
 
-// Tint alpha: 0.04 (clear) ... 0.16 (default, level 0.75) ... 0.5 (frosted).
-static CGFloat GlassTintAlphaForLevel(CGFloat level) {
-  return level <= 0.75 ? 0.04 + 0.12 * (level / 0.75)
-                       : 0.16 + 0.34 * ((level - 0.75) / 0.25);
-}
-
+// 0.04 (clear), 0.36 from the default level (0.75) on, up to 0.5 (frosted).
 + (CGFloat)layoutTintAlphaForGlassLevel:(CGFloat)level {
   level = std::min<CGFloat>(1, std::max<CGFloat>(0, level));
-  const CGFloat target = GlassTintAlphaForLevel(0.9);
-  const CGFloat lacking = std::max<CGFloat>(0, target - GlassTintAlphaForLevel(level));
-  return lacking * std::min<CGFloat>(1, level / 0.75);
-}
-
-+ (NSColor*)glassTintForPoints:(NSArray<NSColor*>*)points glassLevel:(CGFloat)level {
-  if (!points.count) {
-    return nil;
-  }
-  level = std::min<CGFloat>(1, std::max<CGFloat>(0, level));
-  NSColor* (^average)(BOOL) = ^NSColor*(BOOL dark) {
-    CGFloat r = 0, g = 0, b = 0;
-    for (NSColor* p in points) {
-      CGFloat pr, pg, pb;
-      RGBOf(AdaptedColor(p, dark), &pr, &pg, &pb);
-      r += pr;
-      g += pg;
-      b += pb;
-    }
-    const CGFloat n = points.count;
-    return [NSColor colorWithSRGBRed:r / n
-                               green:g / n
-                                blue:b / n
-                               alpha:GlassTintAlphaForLevel(level)];
-  };
-  return XNDynamicColor(average(NO), average(YES));
-}
-
-- (NSColor*)glassTintColor {
-  if (!_points.count) {
-    return nil;
-  }
-  NSString* key =
-      [NSString stringWithFormat:@"%@|%.3f", [self keyOfPoints], _glassLevel];
-  if (![key isEqualToString:_glassTintKey]) {
-    _glassTint = [XNSpaceBackgroundView glassTintForPoints:_points glassLevel:_glassLevel];
-    _glassTintKey = key;
-  }
-  return _glassTint;
+  const CGFloat own = level <= 0.75 ? 0.04 + 0.12 * (level / 0.75)
+                                    : 0.16 + 0.34 * ((level - 0.75) / 0.25);
+  const CGFloat lacking = std::max<CGFloat>(0, 0.364 - own);
+  return own + lacking * std::min<CGFloat>(1, level / 0.75);
 }
 
 - (NSArray<NSColor*>*)points {

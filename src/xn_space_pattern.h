@@ -79,7 +79,7 @@ static const NSTimeInterval kXNSpaceCrossfadeDuration = 0.25;
 @property(nonatomic) CGFloat patternOpacity;
 // The Space's pattern seed (0 = legacy tile for styles that had one).
 @property(nonatomic, readonly) uint32_t patternSeed;
-// 0...1: Liquid Glass strength, shapes -glassTintColor. Default 0.5.
+// 0...1: Liquid Glass strength, shapes the tint over the glass. Default 0.5.
 @property(nonatomic) CGFloat glassLevel;
 // 0...1 (default 1): multiplies the pattern layers' strength; the swipe
 // overlay blend uses it to fade the covered background's pattern out.
@@ -130,14 +130,11 @@ static const NSTimeInterval kXNSpaceCrossfadeDuration = 0.25;
                 opacity:(CGFloat)toOpacity
                    seed:(uint32_t)toSeed
                progress:(CGFloat)progress;
-// The glass tint for |points| at |level| (what -glassTintColor returns for a
-// view showing them), without needing a view.
-// Alpha of the layout tint over the glass (the Space's colours as the
-// background lays them out): what the flat tint lacks to reach the strength
-// seen at 90 % glass, none at Clear. Add to the flat tint of the same level.
+// Alpha of the tint over the sidebar / strip / empty state glass. The tint is
+// the background itself, drawn again at the same place and size, so every
+// part of the glass takes the colour that lies behind it. There is no flat
+// tint. Faint at Clear, strongest at Frosted.
 + (CGFloat)layoutTintAlphaForGlassLevel:(CGFloat)level;
-+ (nullable NSColor*)glassTintForPoints:(NSArray<NSColor*>*)points
-                             glassLevel:(CGFloat)level;
 // Layers, for tests.
 @property(nonatomic, readonly) CALayer* colorLayer;    // Flat / gradient host.
 @property(nonatomic, readonly) CALayer* patternLayer;  // Nil-contents when none.
@@ -156,11 +153,6 @@ static const NSTimeInterval kXNSpaceCrossfadeDuration = 0.25;
 @property(nonatomic, readonly) CGSize generatedPatternImageSize;
 // Tests: re-renders requested by resizes (after the debounce).
 @property(nonatomic, readonly) NSUInteger resizeRenderCount;
-// The background's average colour (washed like the background, per
-// appearance), faint: lightly tints the sidebar / strip Liquid Glass while
-// the space has a background. Nil without one. Same object until points
-// change.
-@property(nonatomic, readonly, nullable) NSColor* glassTintColor;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -1682,12 +1682,12 @@ static CGFloat XNTextValue(NSArray<NSColor*>* points, XNSpaceTextStyle style) {
     _wash.hidden = _spaceBackgroundView.hasBackground;
     // Arc: the background tints the whole chrome. The sidebar and the strip
     // stay Liquid Glass over it (blurring and refracting its colours and
-    // pattern), lightly tinted with its average colour. No background: the
-    // plain glass over the wash.
+    // pattern), tinted with the same colours at the same places. No
+    // background: the plain glass over the wash.
     // Blur slider: backdrop blur under the glass (page and background).
     CGFloat blur = show ? space.panelBlur : 0;
     for (XNGlassView* glass in [self chromeGlassViews]) {
-      [glass animateTintColor:_spaceBackgroundView.glassTintColor
+      [glass animateTintColor:nil
                      strength:_spaceBackgroundView.glassLevel
                          blur:blur
                      duration:0];
@@ -1774,18 +1774,15 @@ static CGFloat XNTextValue(NSArray<NSColor*>* points, XNSpaceTextStyle style) {
       ? XNLerpColor(a.loadingColor, b.loadingColor, progress, appearance)
       : (progress < 0.5 ? a.loadingColor : b.loadingColor);
   [self updateCaretColors];
-  // Glass: tint (shaped by each space's level), strength, blur.
-  NSColor* tintA = [XNSpaceBackgroundView glassTintForPoints:a.points glassLevel:a.level];
-  NSColor* tintB = [XNSpaceBackgroundView glassTintForPoints:b.points glassLevel:b.level];
-  NSColor* tint = XNLerpColor(tintA, tintB, progress, appearance);
+  // Glass: strength, blur.
   CGFloat strength = a.level + (b.level - a.level) * progress;
   CGFloat blur = a.blur + (b.blur - a.blur) * progress;
-  // The layout tint (the Space's colours as laid out over the glass) blends
-  // with it, so it does not snap in when the switch lands.
+  // The tint (the Space's colours as laid out over the glass) blends with
+  // them, so it does not snap in when the switch lands.
   const CGFloat layoutA = [XNSpaceBackgroundView layoutTintAlphaForGlassLevel:a.level];
   const CGFloat layoutB = [XNSpaceBackgroundView layoutTintAlphaForGlassLevel:b.level];
   for (XNGlassView* glass in [self chromeGlassViews]) {
-    [glass animateTintColor:tint strength:strength blur:blur duration:0];
+    [glass animateTintColor:nil strength:strength blur:blur duration:0];
     glass.layoutTintReference = _spaceBackgroundView;
     [glass blendLayoutTintFromPoints:a.points
                                alpha:layoutA
@@ -1899,7 +1896,7 @@ static CGFloat XNTextValue(NSArray<NSColor*>* points, XNSpaceTextStyle style) {
   _tint.hidden = _spaceBackgroundView.hasBackground;
   _wash.hidden = _spaceBackgroundView.hasBackground;
   for (XNGlassView* glass in [self chromeGlassViews]) {
-    [glass animateTintColor:_spaceBackgroundView.glassTintColor
+    [glass animateTintColor:nil
                    strength:_spaceBackgroundView.glassLevel
                        blur:v.blur
                    duration:0];
@@ -1907,8 +1904,8 @@ static CGFloat XNTextValue(NSArray<NSColor*>* points, XNSpaceTextStyle style) {
   }
 }
 
-// The glass also carries the Space's colours laid out like its background
-// (not one averaged colour), aligned with the real background behind it.
+// The glass is tinted with the Space's colours laid out like its background
+// (never one flat colour), aligned with the real background behind it.
 - (void)applyLayoutTintTo:(XNGlassView*)glass animated:(BOOL)animated {
   glass.layoutTintReference = _spaceBackgroundView;
   NSArray<NSColor*>* points = _spaceBackgroundView.points;

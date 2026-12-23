@@ -3095,6 +3095,43 @@ static NSColor* LayerColor(CGColorRef cg) {
   return cg ? [NSColor colorWithCGColor:cg] : nil;
 }
 
+// The tint over a chrome glass: its base colour, with the strength as alpha.
+static NSColor* ShownTint(XNGlassView* g) {
+  XNSpaceBackgroundView* tint = (XNSpaceBackgroundView*)g.layoutTintView.subviews.firstObject;
+  if (![tint isKindOfClass:XNSpaceBackgroundView.class] || g.tintColor) {
+    return nil;
+  }
+  return [LayerColor((__bridge CGColorRef)LayerValue(tint.colorLayer, @"backgroundColor"))
+      colorWithAlphaComponent:g.layoutTintView.alphaValue * tint.alphaValue];
+}
+
+// The tint over |g| is the window's own background: same frame in the window,
+// same gradient (colours, stops, direction), whatever part of it |g| covers.
+static BOOL TintMatchesBackground(XNGlassView* g, XNSpaceBackgroundView* bg) {
+  XNSpaceBackgroundView* tint = (XNSpaceBackgroundView*)g.layoutTintView.subviews.firstObject;
+  if (![tint isKindOfClass:XNSpaceBackgroundView.class] || g.layoutTintView.alphaValue < 0.03) {
+    return NO;
+  }
+  NSRect want = [bg convertRect:bg.bounds toView:nil];
+  NSRect got = [tint convertRect:tint.bounds toView:nil];
+  NSRect clip = [g.layoutTintView convertRect:g.layoutTintView.bounds toView:nil];
+  NSRect glass = [g convertRect:g.bounds toView:nil];
+  BOOL ok = fabs(NSMinX(got) - NSMinX(want)) < 0.5 && fabs(NSMinY(got) - NSMinY(want)) < 0.5 &&
+            fabs(NSWidth(got) - NSWidth(want)) < 0.5 && fabs(NSHeight(got) - NSHeight(want)) < 0.5 &&
+            fabs(NSMinX(clip) - NSMinX(glass)) < 0.5 && fabs(NSWidth(clip) - NSWidth(glass)) < 0.5;
+  NSArray<CALayer*>* a = tint.colorLayer.sublayers;
+  NSArray<CALayer*>* b = bg.colorLayer.sublayers;
+  ok &= a.count == b.count;
+  if (ok && b.count == 1) {
+    CAGradientLayer* x = (CAGradientLayer*)a[0];
+    CAGradientLayer* y = (CAGradientLayer*)b[0];
+    ok &= [x.colors isEqual:y.colors] && [x.locations isEqual:y.locations] &&
+          CGPointEqualToPoint(x.startPoint, y.startPoint) &&
+          CGPointEqualToPoint(x.endPoint, y.endPoint) && CGSizeEqualToSize(x.bounds.size, y.bounds.size);
+  }
+  return ok;
+}
+
 static NSColor* TC(CGFloat r, CGFloat g, CGFloat b) {
   return [NSColor colorWithSRGBRed:r green:g blue:b alpha:1];
 }
@@ -3443,7 +3480,7 @@ void TestSpaceColorInterpolation(void) {
   NSColor* newBase = LayerColor((__bridge CGColorRef)LayerValue(bg.colorLayer, @"backgroundColor"));
   CAGradientLayer* newBlob = (CAGradientLayer*)bg.colorLayer.sublayers[0];
   NSColor* newBlobColor = LayerColor((__bridge CGColorRef)((NSArray*)LayerValue(newBlob, @"colors"))[0]);
-  NSColor* newTint = c.sidebar.glassView.tintColor;
+  NSColor* newTint = ShownTint(c.sidebar.glassView);
   auto sideLayoutBase = ^NSColor*() {
     NSView* clip = c.sidebar.glassView.layoutTintView;
     if (!clip || clip.subviews.count == 0 || ![clip.subviews[0] isKindOfClass:XNSpaceBackgroundView.class]) {
@@ -3459,7 +3496,7 @@ void TestSpaceColorInterpolation(void) {
   NSColor* oldBase = LayerColor((__bridge CGColorRef)LayerValue(bg.colorLayer, @"backgroundColor"));
   NSColor* oldBlobColor =
       LayerColor((__bridge CGColorRef)((NSArray*)LayerValue(bg.colorLayer.sublayers[0], @"colors"))[0]);
-  NSColor* oldTint = c.sidebar.glassView.tintColor;
+  NSColor* oldTint = ShownTint(c.sidebar.glassView);
   Check(ColorDistance(oldBase, newBase) < 100 && ColorDistance(oldTint, newTint) < 100 &&
             ColorDistance(oldBlobColor, newBlobColor) < 100,
         @"fixture: all sampled colours resolve");
@@ -3471,7 +3508,7 @@ void TestSpaceColorInterpolation(void) {
   Spin(0.12);
   NSColor* midBase = LayerColor((__bridge CGColorRef)LayerValue(bg.colorLayer, @"backgroundColor"));
   NSColor* midBlob = LayerColor((__bridge CGColorRef)((NSArray*)LayerValue(bg.colorLayer.sublayers[0], @"colors"))[0]);
-  NSColor* midTint = c.sidebar.glassView.tintColor;
+  NSColor* midTint = ShownTint(c.sidebar.glassView);
   if (!reduceMotion) {
     Check(ColorDistance(midBase, oldBase) > 0.02 && ColorDistance(midBase, newBase) > 0.02 &&
               ColorDistance(midBase, oldBase) < 100,
@@ -3500,7 +3537,7 @@ void TestSpaceColorInterpolation(void) {
   }
   Spin(0.4);
   NSColor* endBase = LayerColor((__bridge CGColorRef)LayerValue(bg.colorLayer, @"backgroundColor"));
-  Check(ColorDistance(endBase, newBase) < 0.01 && ColorDistance(c.sidebar.glassView.tintColor, newTint) < 0.001 &&
+  Check(ColorDistance(endBase, newBase) < 0.01 && ColorDistance(ShownTint(c.sidebar.glassView), newTint) < 0.001 &&
             !c.sidebar.glassView.tintAnimating,
         @"after the switch: colours are exactly the new space's");
   Dispose(c);
@@ -3781,12 +3818,12 @@ void TestSpaceSwipeBlend(void) {
   };
   NSColor* newBase = base();
   NSColor* newBlob = blob();
-  NSColor* newTint = glass.tintColor;
+  NSColor* newTint = ShownTint(glass);
   [model selectSpaceAtIndex:(NSInteger)[model.spaceList.spaces indexOfObject:first]];
   Spin(0.6);
   NSColor* oldBase = base();
   NSColor* oldBlob = blob();
-  NSColor* oldTint = glass.tintColor;
+  NSColor* oldTint = ShownTint(glass);
   Check(!c.sidebar.spaceSwipeActive && Shown(model).store.space == first &&
             ColorDistance(oldBase, newBase) > 0.3 && ColorDistance(oldBase, newBase) < 100,
         @"fixture: first space shown, colours differ");
@@ -3806,8 +3843,8 @@ void TestSpaceSwipeBlend(void) {
           [tag stringByAppendingString:@": background base = lerp(old, new, p)"]);
     Check(ColorDistance(blob(), TestLerp(oldBlob, newBlob, p)) < 0.08,
           [tag stringByAppendingString:@": background gradient colour = lerp"]);
-    Check(ColorDistance(glass.tintColor, TestLerp(oldTint, newTint, p)) < 0.01 &&
-              ColorDistance(tglass.tintColor, TestLerp(oldTint, newTint, p)) < 0.01,
+    Check(ColorDistance(ShownTint(glass), TestLerp(oldTint, newTint, p)) < 0.08 &&
+              ColorDistance(ShownTint(tglass), TestLerp(oldTint, newTint, p)) < 0.08,
           [tag stringByAppendingString:@": sidebar and strip glass tint = lerp"]);
     Check(fabs(glass.strength - (0.75 + (0.25 - 0.75) * p)) < 0.01 &&
               fabs(glass.blur - 0.5 * p) < 0.01 && fabs(tglass.blur - 0.5 * p) < 0.01,
@@ -3826,7 +3863,8 @@ void TestSpaceSwipeBlend(void) {
   }
   // Swiping back blends back.
   [sb testSwipeToRaw:-pitch * 0.25];
-  Check(ColorDistance(glass.tintColor, TestLerp(oldTint, newTint, 0.25)) < 0.01,
+  Spin(0.02);
+  Check(ColorDistance(ShownTint(glass), TestLerp(oldTint, newTint, 0.25)) < 0.08,
         @"swipe back to 0.25: tint blends back");
   // Cancel: back to ~0 and release returns exactly to the old colours.
   [sb testSwipeToRaw:-1];
@@ -3835,7 +3873,7 @@ void TestSpaceSwipeBlend(void) {
   Check(Shown(model).store.space == first && !sb.spaceSwipeAnimating &&
             ColorDistance(base(), oldBase) < 0.001 &&
             ColorDistance(blob(), oldBlob) < 0.001 &&
-            ColorDistance(glass.tintColor, oldTint) < 0.001 &&
+            ColorDistance(ShownTint(glass), oldTint) < 0.001 &&
             fabs(glass.strength - 0.75) < 0.001 && glass.blur == 0 &&
             fabs(bg.patternLayer.opacity - 0.8 * 0.34) < 0.001,
         @"cancel: exactly the old space's colours");
@@ -3849,7 +3887,7 @@ void TestSpaceSwipeBlend(void) {
   BOOL monotonic = YES;
   for (int i = 0; i < 12 && sb.spaceSwipeAnimating; ++i) {
     Spin(0.03);
-    CGFloat d = ColorDistance(glass.tintColor, oldTint);
+    CGFloat d = ColorDistance(ShownTint(glass), oldTint);
     if (d + 1e-4 < last) monotonic = NO;
     last = d;
   }
@@ -3858,7 +3896,7 @@ void TestSpaceSwipeBlend(void) {
   Check(Shown(model).store.space == second && !glass.tintAnimating &&
             ColorDistance(base(), newBase) < 0.001 &&
             ColorDistance(blob(), newBlob) < 0.001 &&
-            ColorDistance(glass.tintColor, newTint) < 0.001 &&
+            ColorDistance(ShownTint(glass), newTint) < 0.001 &&
             fabs(glass.strength - 0.25) < 0.001 && fabs(glass.blur - 0.5) < 0.001,
         @"release: settles exactly on the new space's colours");
   Check(!c.toolbarBlendContents && c.toolbar.contentsAlpha == 1 &&
@@ -8373,15 +8411,6 @@ static BOOL SameColor(NSColor* a, NSColor* b) {
   return [XNHexStringForColor(a) isEqualToString:XNHexStringForColor(b)];
 }
 
-// Alpha of a (dynamic) colour resolved in |name|'s appearance.
-static CGFloat AlphaIn(NSColor* color, NSAppearanceName name) {
-  __block CGFloat a = -1;
-  [[NSAppearance appearanceNamed:name] performAsCurrentDrawingAppearance:^{
-    a = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace].alphaComponent;
-  }];
-  return a;
-}
-
 // Area of |glass| covered by views drawn above it outside its own subtree
 // (siblings of it and of its ancestors) with a mostly opaque fill.
 static CGFloat OpaqueCoverFraction(NSView* glass) {
@@ -8467,7 +8496,7 @@ void TestEmptyStateGlass(void) {
             eg.cornerRadius == c.toolbar.glassView.cornerRadius,
         @"empty state: real glass structure, same corner radius as the chrome glass");
   Check(fabs(eg.strength - 0.75) < 0.001 && eg.blur == 0 &&
-            ColorDistance(eg.tintColor, sg.tintColor) < 0.001,
+            ColorDistance(ShownTint(eg), ShownTint(sg)) < 0.001,
         @"empty state: strength, blur and tint follow the space like the sidebar");
   // The window's own space background is behind the glass (no copy of it).
   Check(c.spaceBackgroundView.points.count == 3 &&
@@ -8491,10 +8520,33 @@ void TestEmptyStateGlass(void) {
               fabs(NSMaxX(panel) - NSMaxX(strip)) < 0.5,
           @"the panel's top edge is flush with the strip's bottom edge, same width");
   }
-  NSColor* oldTint = sg.tintColor;
+  // Every panel sits somewhere else in the window, and its tint is the part of
+  // the window's gradient right behind it, also after the panels move.
+  auto matches = ^BOOL {
+    Spin(0.3);
+    Layout(w);
+    XNSpaceBackgroundView* back = c.spaceBackgroundView;
+    return TintMatchesBackground(sg, back) && TintMatchesBackground(c.toolbar.glassView, back) &&
+           TintMatchesBackground(eg, back);
+  };
+  Check(matches(), @"sidebar, top bar and page area: the tint is the window's gradient at their place");
+  {
+    const NSRect was = w.frame;
+    [w setFrame:NSMakeRect(was.origin.x, was.origin.y, was.size.width - 240, was.size.height - 130)
+        display:YES];
+    Check(matches(), @"window resized: every tint follows the window's gradient");
+    [w setFrame:was display:YES];
+    [c.shellState setSidebarVisible:NO peeking:YES];
+    Spin(0.6);
+    Check(matches(), @"sidebar peeking over the page: every tint still at its place");
+    [c.shellState setSidebarVisible:YES peeking:NO];
+    Spin(0.6);
+    Check(matches(), @"sidebar docked again: every tint still at its place");
+  }
+  NSColor* oldTint = ShownTint(sg);
   [model selectSpaceAtIndex:(NSInteger)[model.spaceList.spaces indexOfObject:second]];
   Spin(0.6);
-  NSColor* newTint = sg.tintColor;
+  NSColor* newTint = ShownTint(sg);
   [model selectSpaceAtIndex:(NSInteger)[model.spaceList.spaces indexOfObject:first]];
   Spin(0.6);
   XNSidebarView* sb = c.sidebar;
@@ -8505,7 +8557,7 @@ void TestEmptyStateGlass(void) {
     [sb testSwipeToRaw:-pitch * p];
     Spin(0.02);
     NSString* tag = [NSString stringWithFormat:@"p=%.2f", p];
-    Check(ColorDistance(eg.tintColor, TestLerp(oldTint, newTint, p)) < 0.01 &&
+    Check(ColorDistance(ShownTint(eg), TestLerp(oldTint, newTint, p)) < 0.08 &&
               fabs(eg.strength - (0.75 + (0.25 - 0.75) * p)) < 0.01 &&
               fabs(eg.blur - 0.5 * p) < 0.01,
           [tag stringByAppendingString:@": empty state tint, strength, blur = lerp (swipe blend)"]);
@@ -8513,7 +8565,7 @@ void TestEmptyStateGlass(void) {
   [sb testSwipeToRaw:-1];
   [sb testReleaseSwipe];
   Spin(0.8);
-  Check(ColorDistance(eg.tintColor, oldTint) < 0.001 && fabs(eg.strength - 0.75) < 0.001,
+  Check(ColorDistance(ShownTint(eg), oldTint) < 0.001 && fabs(eg.strength - 0.75) < 0.001,
         @"cancel: the empty state glass is back on the old space's values");
 
   // Show / hide fade (not a pop).
@@ -8545,13 +8597,12 @@ void TestEmptyStateGlass(void) {
 }
 
 // The sidebar and the strip are real, shown, uncovered Liquid Glass with
-// their content on the glass; tinted lightly with the space background's
-// average colour (|tinted|) or untinted.
+// their content on the glass; tinted with the space background's colours at
+// their place (|tinted|) or untinted.
 static BOOL SurfacesAreGlass(XNBrowserWindowController* c, BOOL tinted) {
   BOOL ok = YES;
   [c.window.contentView layoutSubtreeIfNeeded];
   Class glassClass = NSClassFromString(@"NSGlassEffectView") ?: NSVisualEffectView.class;
-  NSColor* bgTint = c.spaceBackgroundView.glassTintColor;
   for (XNGlassView* g in @[ c.sidebar.glassView, c.toolbar.glassView ]) {
     NSRect r = [g.contentView convertRect:g.contentView.bounds toView:g];
     ok &= NSWidth(g.bounds) > 100 && fabs(NSWidth(r) - NSWidth(g.bounds)) < 0.5 &&
@@ -8563,17 +8614,10 @@ static BOOL SurfacesAreGlass(XNBrowserWindowController* c, BOOL tinted) {
         colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     ok &= (!fill || fill.alphaComponent < 0.01) && OpaqueCoverFraction(g) < 0.05;
     if (tinted) {
-      ok &= bgTint && g.tintColor == bgTint && AlphaIn(g.tintColor, NSAppearanceNameAqua) <= 0.2 &&
-            AlphaIn(g.tintColor, NSAppearanceNameDarkAqua) <= 0.2;
-      // The colours laid out like the background, aligned with it, visible
-      // at least as at 90 % glass: flat + layout tint >= 0.36.
-      NSView* lay = g.layoutTintView;
-      NSView* overlay = lay.subviews.firstObject;
-      NSRect want = [c.spaceBackgroundView convertRect:c.spaceBackgroundView.bounds toView:nil];
-      NSRect got = overlay ? [overlay convertRect:overlay.bounds toView:nil] : NSZeroRect;
-      ok &= lay && lay.alphaValue > 0.1 && fabs(NSMinX(got) - NSMinX(want)) < 1 &&
-            fabs(NSMaxY(got) - NSMaxY(want)) < 1 && fabs(NSWidth(got) - NSWidth(want)) < 1 &&
-            AlphaIn(g.tintColor, NSAppearanceNameAqua) + lay.alphaValue >= 0.35;
+      // The colours laid out like the background, aligned with it, and no
+      // flat tint that would pull every panel towards one colour.
+      ok &= !g.tintColor && TintMatchesBackground(g, c.spaceBackgroundView) &&
+            g.layoutTintView.alphaValue >= 0.35;
     } else {
       ok &= g.tintColor == nil && (!g.layoutTintView || g.layoutTintView.alphaValue < 0.01);
     }
@@ -8660,7 +8704,7 @@ void TestCustomizeSpaceColor(void) {
   Check(space.backgroundPoints.count == 0 && [space.patternID isEqualToString:@"none"],
         @"space starts without a background");
   Check(bg && bg.hidden && !bg.hasBackground, @"background view hidden when none");
-  Check(SurfacesAreGlass(c, NO) && bg.glassTintColor == nil,
+  Check(SurfacesAreGlass(c, NO),
         @"no background: sidebar and strip are plain, untinted, uncovered glass");
   Check(BackdropBehindGlass(c, NO), @"no background: the backdrop wash lies behind the glass");
   [(NSButton*)c.sidebar.customizeButton performClick:nil];

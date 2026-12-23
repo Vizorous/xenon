@@ -7765,13 +7765,12 @@ void RunCustomize() {
   ResetXenon(e);
   XNBrowserWindowController* c = e.c;
   // The sidebar and the strip: real Liquid Glass, shown, with nothing opaque
-  // on or over it, lightly tinted with the space background's average colour
+  // on or over it, tinted with the space background's colours at their place
   // (|tinted|) or untinted; right behind it the space background (with one)
   // or the backdrop wash (without).
   auto surfaces = ^bool(bool tinted) {
     [c.window.contentView.superview layoutSubtreeIfNeeded];
     Class glassClass = NSClassFromString(@"NSGlassEffectView") ?: NSVisualEffectView.class;
-    NSColor* bgTint = c.spaceBackgroundView.glassTintColor;
     bool ok = true;
     for (XNGlassView* g in @[ c.sidebar.glassView, c.toolbar.glassView ]) {
       NSColor* fill = [((XNBoxView*)g.contentView).fillColor
@@ -7780,15 +7779,14 @@ void RunCustomize() {
             g.effectView.superview == g && g.alphaValue > 0.99 &&
             GlassStructureOk(g) && (!fill || fill.alphaComponent < 0.01);
       if (tinted) {
-        __block CGFloat light = 1, dark = 1;
-        [[NSAppearance appearanceNamed:NSAppearanceNameAqua] performAsCurrentDrawingAppearance:^{
-          light = [g.tintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].alphaComponent;
-        }];
-        [[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]
-            performAsCurrentDrawingAppearance:^{
-              dark = [g.tintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].alphaComponent;
-            }];
-        ok &= bgTint && g.tintColor == bgTint && light <= 0.2 && dark <= 0.2;
+        // The window's background again, aligned with it; no flat tint.
+        NSView* tint = g.layoutTintView.subviews.firstObject;
+        NSView* back = c.spaceBackgroundView;
+        NSRect got = [tint convertRect:tint.bounds toView:nil];
+        NSRect want = [back convertRect:back.bounds toView:nil];
+        ok &= !g.tintColor && tint && g.layoutTintView.alphaValue >= 0.35 &&
+              fabs(NSMinX(got) - NSMinX(want)) < 1 && fabs(NSMinY(got) - NSMinY(want)) < 1 &&
+              fabs(NSWidth(got) - NSWidth(want)) < 1 && fabs(NSHeight(got) - NSHeight(want)) < 1;
       } else {
         ok &= !g.tintColor;
       }
