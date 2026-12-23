@@ -44,6 +44,17 @@ class ChromiumServices;
 }
 
 @class XNStoredSpace;
+class Profile;
+
+// Waits (~5 s) for |profile|'s search engines, then sets the default for an
+// imported profile: the source's engine |source| (a Chromium keyword), else the
+// Welcome's pick |fallback| ("duckduckgo"). |done| gets whether |source| was
+// set, and the name of the fallback when that was set instead.
+// xn_chromium_profiles.mm.
+void XNSetImportedSearchEngine(Profile* _Nonnull profile,
+                               NSString* _Nullable source,
+                               NSString* _Nullable fallback,
+                               void (^_Nonnull done)(BOOL kept, NSString* _Nullable used));
 
 // The Chromium command (IDC_*) behind a toolbar menu command.
 int XNChromiumCommandForBrowserCommand(XNBrowserCommand command);

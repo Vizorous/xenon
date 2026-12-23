@@ -37,6 +37,7 @@
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_space_registry.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_window_host.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"
 
 namespace {
 
@@ -109,8 +110,49 @@ void WhenTemplateURLsLoaded(const base::FilePath& path,
 }
 
 }  // namespace
+// Makes the engine with |keyword| the default: nil, or why it could not.
+NSString* SetDefaultSearchEngine(Profile* profile, NSString* keyword) {
+  TemplateURLService* turls = TemplateURLsOf(profile);
+  TemplateURL* engine = turls && keyword.length
+                            ? turls->GetTemplateURLForKeyword(base::SysNSStringToUTF16(keyword))
+                            : nullptr;
+  if (!turls || !turls->loaded())
+    return @"Search engines are still loading. Try again.";
+  if (turls->is_default_search_managed() || turls->IsExtensionControlledDefaultSearch())
+    return @"The search engine is set by your administrator or an extension.";
+  if (!engine || !turls->CanMakeDefault(engine))
+    return @"That search engine cannot be the default.";
+  turls->SetUserSelectedDefaultSearchProvider(engine);
+  return nil;
+}
+
 
 @implementation XNChromiumBrowserModel (XNProfiles)
+void XNSetImportedSearchEngine(Profile* profile,
+                               NSString* source,
+                               NSString* fallback,
+                               void (^done)(BOOL kept, NSString* used)) {
+  WhenTemplateURLsLoaded(profile->GetPath(), 50, ^(Profile* current) {
+    if (current && source && !SetDefaultSearchEngine(current, source)) {
+      done(YES, nil);
+      return;
+    }
+    TemplateURLService* turls = current ? TemplateURLsOf(current) : nullptr;
+    if (turls && fallback) {
+      NSMutableArray<NSString*>* keywords = [NSMutableArray array];
+      for (TemplateURL* t : turls->GetTemplateURLs())
+        if (turls->ShowInDefaultList(t))
+          [keywords addObject:base::SysUTF16ToNSString(t->keyword())];
+      NSString* keyword = XNWelcomeSearchEngineID(fallback, keywords);
+      if (keyword && !SetDefaultSearchEngine(current, keyword)) {
+        done(NO, base::SysUTF16ToNSString(turls->GetDefaultSearchProvider()->short_name()));
+        return;
+      }
+    }
+    done(NO, nil);
+  });
+}
+
 
 #pragma mark Profiles
 
@@ -260,25 +302,10 @@ void WhenTemplateURLsLoaded(const base::FilePath& path,
                        }
                        break;
                      }
-                     case XNProfileSettingDefaultSearchEngine: {
-                       TemplateURLService* turls = TemplateURLsOf(profile);
-                       NSString* keyword = [value isKindOfClass:NSString.class] ? value : nil;
-                       TemplateURL* engine =
-                           turls && keyword.length
-                               ? turls->GetTemplateURLForKeyword(base::SysNSStringToUTF16(keyword))
-                               : nullptr;
-                       if (!turls || !turls->loaded()) {
-                         failure = @"Search engines are still loading. Try again.";
-                       } else if (turls->is_default_search_managed() ||
-                                  turls->IsExtensionControlledDefaultSearch()) {
-                         failure = @"The search engine is set by your administrator or an extension.";
-                       } else if (!engine || !turls->CanMakeDefault(engine)) {
-                         failure = @"That search engine cannot be the default.";
-                       } else {
-                         turls->SetUserSelectedDefaultSearchProvider(engine);
-                       }
+                     case XNProfileSettingDefaultSearchEngine:
+                       failure = SetDefaultSearchEngine(
+                           profile, [value isKindOfClass:NSString.class] ? value : nil);
                        break;
-                     }
                    }
                    if (done) {
                      done(failure ? nil : ReadSettings(profile, profileID), failure);
