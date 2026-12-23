@@ -899,10 +899,10 @@ static BOOL XNHasFocusRing(NSView* host) {
   }
   const BOOL closedPinned = pinned && _tab.unloaded;
   if (_tab.unloaded && !_active) {
-    // Unloaded tabs: dark ink at 0.65, white ink at 0.85 (weaker ones sank
+    // Unloaded tabs: dark ink at 0.65, white ink at 0.8 (weaker ones sank
     // into coloured backdrops).
     static NSColor* dimmed =
-        XNDynamicColor(XNRGBA(29, 29, 31, 0.65), XNRGBA(255, 255, 255, 0.85));
+        XNDynamicColor(XNRGBA(29, 29, 31, 0.65), XNRGBA(255, 255, 255, 0.8));
     _title.textColor = dimmed;
   }
   BOOL closeVisible = (hovered || _active) && !closedPinned;
@@ -3263,6 +3263,9 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   NSMutableDictionary<NSNumber*, XNNeighbourPage*>* _pageCache;
   // The shown neighbour page's Space and what it showed when built.
   NSInteger _neighbourSpaceID;
+  // What the last reload showed: a reload of the same Space keeps a swipe.
+  NSInteger _reloadedSpaceID;
+  NSInteger _reloadedSpaceIndex;
   NSString* _neighbourFingerprint;
   NSTimer* _pagePrebuildTimer;
   CGFloat _swipeRaw;
@@ -3863,8 +3866,26 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   }
 }
 
+// A reload under a swipe or its spring: the shown Space and the one sliding in
+// are still where they were, so the pages stay under the finger.
+- (BOOL)xn_swipeSurvivesReload {
+  if (_committing || !(_gestureActive || _animTimer)) {
+    return NO;
+  }
+  NSArray<XNSpace*>* spaces = _model.spaceList.spaces;
+  const NSInteger cur = _model.spaceList.currentSpaceIndex;
+  if (_model.store.space.identifier != _reloadedSpaceID || cur != _reloadedSpaceIndex ||
+      cur < 0 || cur >= (NSInteger)spaces.count || spaces[cur].identifier != _reloadedSpaceID) {
+    return NO;
+  }
+  return !_spaceSwipeNeighbourPage ||
+         (_neighbourIndex >= 0 && _neighbourIndex < (NSInteger)spaces.count &&
+          spaces[_neighbourIndex].identifier == _neighbourSpaceID);
+}
+
 - (void)reload {
-  if (!_committing && _animTimer && _animCommit >= 0 && !_gestureActive) {
+  const BOOL keepSwipe = [self xn_swipeSurvivesReload];
+  if (!keepSwipe && !_committing && _animTimer && _animCommit >= 0 && !_gestureActive) {
     // A slide that already decided its Space (a click, a shortcut, a swipe
     // released past the dead zone) lands now rather than being dropped: the
     // switch the user asked for happens even when the model changes
@@ -3872,9 +3893,11 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
     // background).
     [self xn_finishAnimation];
   }
-  if (!_committing) {
+  if (!keepSwipe && !_committing) {
     [self xn_cancelSwipeImmediately];
   }
+  _reloadedSpaceID = _model.store.space.identifier;
+  _reloadedSpaceIndex = _model.spaceList.currentSpaceIndex;
   [self xn_pruneKeptPages];
   [self scheduleSlidePrebuild];
   id<XNBrowserModelProtocol> model = _model;
@@ -3946,6 +3969,11 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   _switcher.hidden = isPrivate;
   _newSpaceButton.hidden = isPrivate;
   _customizeButton.hidden = isPrivate;
+  if (keepSwipe && (_spaceSwipeOffset != 0 || _spaceSwipeNeighbourPage)) {
+    // The switcher and the colours are back mid-way too.
+    [self xn_setDisplayOffset:_spaceSwipeOffset
+                    neighbour:_spaceSwipeNeighbourPage ? _neighbourIndex : -1];
+  }
   self.needsLayout = YES;
   // Rebuilt rows start unhovered; once laid out, pick up the one (if any)
   // that ended up under the pointer. One pass for a burst of reloads.
@@ -4334,6 +4362,9 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
     return NO;
   }
   if (e.momentumPhase != NSEventPhaseNone) {
+    if (self.spaceSwipeActive) {
+      [self xn_releaseGesture];  // The fingers are up; their end event got lost.
+    }
     // Momentum after a swipe never moves the page (or scrolls the list).
     if (_swallowMomentum) {
       if (e.momentumPhase & (NSEventPhaseEnded | NSEventPhaseCancelled)) {

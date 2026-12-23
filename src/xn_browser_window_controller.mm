@@ -964,6 +964,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   if (event.type == NSEventTypeKeyDown && XNShortcutPerformKeyEvent(event)) {
     return YES;
   }
+  if (event.type == NSEventTypeScrollWheel && _sidebar.spaceSwipeActive) {
+    // A swipe under way gets all its events, wherever the pointer is now.
+    return [_sidebar handleSpaceSwipeScrollEvent:event];
+  }
   if (event.type == NSEventTypeScrollWheel && !_sidebar.hidden &&
       _sidebar.superview) {
     NSPoint p = event.windowNumber ? event.locationInWindow
@@ -1649,6 +1653,10 @@ static CGFloat XNTextValue(NSArray<NSColor*>* points, CGFloat level, XNSpaceText
   BOOL show = space && !self.privateWindow;
   NSString* spaceKey = [NSString stringWithFormat:@"%p", space];
   BOOL spaceChanged = ![spaceKey isEqualToString:_spaceBackgroundSpace];
+  if (!spaceChanged && _shellState.swipeProgress > 0 &&
+      (_sidebar.spaceSwipeActive || _sidebar.spaceSwipeAnimating)) {
+    return;  // The swipe drives the colours and puts these back when it ends.
+  }
   _spaceBackgroundSpace = spaceKey;
   XNSpaceVisuals* to = [self visualsOfSpace:space];
   XNSpaceVisuals* from = _spaceDriver ? _driveFrom : _shownVisuals;

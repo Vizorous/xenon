@@ -5079,6 +5079,60 @@ void TestSidebarBackgroundFade(void) {
   Dispose(c);
 }
 
+// A swipe follows the finger to its end: model changes, a pointer that leaves
+// the sidebar and a lost end event never leave it dead or stuck.
+void TestSpaceSwipeNeverSticks(void) {
+  Note(@"scenario: a Space swipe never sticks");
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  Layout(w);
+  Spin(0.4);
+  XNSidebarView* sb = c.sidebar;
+  NSRect lr = [TabScroll(c) convertRect:TabScroll(c).bounds toView:nil];
+  NSPoint p = NSMakePoint(NSMidX(lr), NSMidY(lr));
+  double clock = 100;
+  auto change = ^(NSString* title) {  // A structural change of the shown Space.
+    [model addNewTabWithURL:[@"https://example.com/" stringByAppendingString:title]];
+    [XNBrowserWindowController flushAllPendingReloads];
+  };
+
+  // 1. A tab opens mid-swipe: the page stays under the finger and goes on.
+  clock = SwipeMove(w, p, -60, 0, 6, 0.1, clock, YES);
+  Check(sb.spaceSwipeActive && fabs(sb.spaceSwipeOffset + 60) < 1.5, @"no stick: swipe under way");
+  change(@"mid");
+  Check(sb.spaceSwipeActive && fabs(sb.spaceSwipeOffset + 60) < 1.5 && sb.spaceSwipeNeighbourPage,
+        ([NSString stringWithFormat:@"no stick: a model change keeps the swipe (offset %.1f)", sb.spaceSwipeOffset]));
+  clock = SwipeMove(w, p, -40, 0, 4, 0.1, clock, NO);
+  Check(fabs(sb.spaceSwipeOffset + 100) < 1.5,
+        ([NSString stringWithFormat:@"no stick: it still follows the finger (offset %.1f)", sb.spaceSwipeOffset]));
+  // 2. A change during the spring: it still lands, by sliding.
+  SwipeEnd(w, p, clock);
+  Spin(0.03);
+  change(@"spring");
+  Check(sb.spaceSwipeAnimating, @"no stick: a model change keeps the spring running");
+  Spin(0.8);
+  Check(model.spaceList.currentSpaceIndex == 1 && sb.spaceSwipeOffset == 0 && !sb.spaceSwipeNeighbourPage,
+        @"no stick: lands on the next Space");
+
+  // 3. The pointer is over the page when the finger lifts.
+  clock += 2;
+  clock = SwipeMove(w, p, 60, 0, 6, 0.1, clock, YES);
+  SwipeEnd(w, NSMakePoint(NSWidth(w.contentView.bounds) - 100, p.y), clock);
+  Check(!sb.spaceSwipeActive, @"no stick: the end counts outside the sidebar");
+  Spin(0.8);
+  Check(model.spaceList.currentSpaceIndex == 0 && sb.spaceSwipeOffset == 0, @"no stick: lands from there");
+
+  // 4. The end never arrives, only its momentum.
+  clock += 2;
+  clock = SwipeMove(w, p, -60, 0, 6, 0.1, clock, YES);
+  [w sendEvent:TrackpadScroll(w, p, -5, 0, 0, 1, clock + 0.01)];
+  Check(!sb.spaceSwipeActive, @"no stick: momentum ends a swipe whose end was lost");
+  Spin(0.8);
+  Check(model.spaceList.currentSpaceIndex == 1 && sb.spaceSwipeOffset == 0, @"no stick: and it lands");
+  Dispose(c);
+}
+
 void TestSpaceSwipe(void) {
   Note(@"scenario: space swipe");
   XNMockEngine* model = [XNMockEngine sampleEngine];
@@ -12348,6 +12402,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestPatternScale);
   XN_RUN(TestProceduralBackgrounds);
   XN_RUN(TestSpaceSwipe);
+  XN_RUN(TestSpaceSwipeNeverSticks);
   XN_RUN(TestSidebarTopmostDuringSwipe);
   XN_RUN(TestPeekSurvivesSwipe);
   XN_RUN(TestLoadingBarSpaceColor);
