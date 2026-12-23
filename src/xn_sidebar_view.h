@@ -87,8 +87,13 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 @property(nonatomic, copy, nullable) void (^onModifiedClick)(NSEvent* event);
 // Nesting inside folders (0 = not in a folder): indents the favicon and title.
 @property(nonatomic) NSInteger depth;
-// Part of a multi-tab selection: accent fill and outline.
+// Part of a multi-tab selection: |selectionShade| fill and outline.
 @property(nonatomic) BOOL multiSelected;
+// The Space's main colour, lighter or darker: what selection is drawn with.
+// nil (the Space has no colour): neutral.
+@property(nonatomic, strong, nullable) NSColor* selectionShade;
+// The tab closed; the row is fading out.
+@property(nonatomic) BOOL leaving;
 // The "shadow" left in a dragged tab's slot: ~30% opacity, no glass.
 @property(nonatomic) BOOL ghost;
 // Accessibility: the row is ONE VoiceOver element: label = tab title, role =
@@ -289,6 +294,8 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 @property(nonatomic, readonly) NSUInteger pinAnimationGhostCount;
 @property(nonatomic, readonly) BOOL pinAnimationRunning;
 @property(nonatomic, readonly) NSUInteger pinAnimationStartCount;
+// Tab closes that animated so far. Tests.
+@property(nonatomic, readonly) NSUInteger closeAnimationCount;
 // Reduce Motion as the sidebar sees it. -1 follows the system setting, 0 / 1
 // force off / on (tests).
 + (BOOL)reduceMotion;

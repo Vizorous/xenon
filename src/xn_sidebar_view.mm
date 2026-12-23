@@ -95,6 +95,8 @@ constexpr CGFloat kDragLiftScale = 1.03;
 constexpr CFTimeInterval kDragLiftDuration = 0.15;
 constexpr CFTimeInterval kDragLandDuration = 0.2;
 constexpr CGFloat kDragGhostAlpha = 0.3;
+// How strongly the Space's shade covers a selected row or tile.
+constexpr CGFloat kSelectionShadeAlpha = 0.45;
 constexpr CGFloat kDragEdgeZone = 14;           // Pointer-to-edge distance.
 constexpr CFTimeInterval kDragEdgeDwell = 0.5;  // Edge hold before a switch.
 constexpr CFTimeInterval kDragGlowFadeOut = 0.12;
@@ -165,6 +167,28 @@ CATransform3D MediaScale(CGFloat scale, CGFloat size) {
 }
 
 }  // namespace
+
+static void XNSetTileShade(NSView* view, NSColor* shade);
+
+// The selection colour of a Space's page: its main colour, blended lighter; or
+// darker where the sidebar is too pale for a lighter one to show (a pale colour
+// in light mode). nil: the Space has no colour.
+static NSColor* XNSelectionShade(NSColor* main, NSAppearance* foreground, BOOL darkMode) {
+  NSColor* base = [main colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  if (!base || !foreground) return nil;
+  if (XNIsDarkAppearance(foreground)) {  // Light text: not too light a fill.
+    return [base blendedColorWithFraction:0.45 ofColor:NSColor.whiteColor];
+  }
+  const CGFloat luma = 0.2126 * base.redComponent + 0.7152 * base.greenComponent +
+                       0.0722 * base.blueComponent;
+  return !darkMode && luma > 0.6 ? [base blendedColorWithFraction:0.4 ofColor:NSColor.blackColor]
+                                 : [base blendedColorWithFraction:0.7 ofColor:NSColor.whiteColor];
+}
+
+// What a selected row or tile is tinted with. nil |shade|: the neutral glass.
+static NSColor* XNSelectionTint(NSColor* shade) {
+  return shade ? [shade colorWithAlphaComponent:kSelectionShadeAlpha] : XNTheme.selectionGlassTint;
+}
 
 // Keyboard focus ring: a 2pt accent outline over a row / tile. It never takes
 // the pointer.
@@ -660,6 +684,17 @@ static BOOL XNHasFocusRing(NSView* host) {
   XNSetConstantIfChanged(_faviconLeading, 10 + MIN(depth, kMaxIndentDepth) * kFolderIndent);
 }
 
+- (void)setSelectionShade:(NSColor*)shade {
+  if (_selectionShade == shade || [_selectionShade isEqual:shade]) return;
+  _selectionShade = shade;
+  [self refreshState];
+}
+
+// A closed tab's row takes no clicks while it fades out.
+- (NSView*)hitTest:(NSPoint)point {
+  return _leaving ? nil : [super hitTest:point];
+}
+
 - (void)setMultiSelected:(BOOL)multiSelected {
   if (_multiSelected == multiSelected) return;
   _multiSelected = multiSelected;
@@ -678,6 +713,7 @@ static BOOL XNHasFocusRing(NSView* host) {
   [super prepareForReuse];
   _ghost = NO;
   _active = NO;
+  _leaving = NO;
   _multiSelected = NO;
   self.depth = 0;
   self.alphaValue = 1;
@@ -866,18 +902,21 @@ static BOOL XNHasFocusRing(NSView* host) {
     return;
   }
   self.selected = _active;
-  self.borderColor = _multiSelected ? [XNTheme.accent colorWithAlphaComponent:0.7] : nil;
+  NSColor* shade = _selectionShade;
+  self.selectedTint = XNSelectionTint(shade);
+  self.borderColor = !_multiSelected ? nil
+                     : shade ? [shade colorWithAlphaComponent:0.7] : [XNTheme textWithAlpha:0.3];
   self.borderWidth = _multiSelected ? 1.5 : 0;
   if (_active) {
     // Real glass on macOS 26+, flat fill + shadow below that.
     BOOL glass = XNSelectableBoxView.usesGlassSelection;
-    self.fillColor = glass ? nil : XNTheme.tabActiveFill;
+    self.fillColor = glass ? nil : (shade ? XNSelectionTint(shade) : XNTheme.tabActiveFill);
     self.shadowColor = glass ? nil : XNTheme.tabActiveShadow;
     _title.font = [XNTheme fontOfSize:13 weight:NSFontWeightMedium];
     _title.textColor = XNTheme.primaryText;
   } else {
-    self.fillColor = _multiSelected ? [XNTheme.accent colorWithAlphaComponent:0.22]
-                                    : (hovered ? XNTheme.tabHoverFill : nil);
+    self.fillColor = !_multiSelected ? (hovered ? XNTheme.tabHoverFill : nil)
+                     : shade ? XNSelectionTint(shade) : [XNTheme textWithAlpha:0.14];
     self.shadowColor = nil;
     _title.font = [XNTheme fontOfSize:13 weight:NSFontWeightRegular];
     // Dark ink at 0.85; white ink at full strength, so it stays crisp on
@@ -939,6 +978,7 @@ static BOOL XNHasFocusRing(NSView* host) {
 @interface XNFavoriteTile : XNSidebarItemView
 - (instancetype)initWithTab:(XNTab*)tab selected:(BOOL)selected;
 - (void)updateFromTab:(XNTab*)tab;
+@property(nonatomic, strong, nullable) NSColor* selectionShade;
 @end
 
 @implementation XNFavoriteTile {
@@ -978,11 +1018,21 @@ static BOOL XNHasFocusRing(NSView* host) {
 
 - (void)setSelected:(BOOL)selected {
   [super setSelected:selected];
-  self.fillColor = XNSelectableBoxView.usesGlassSelection
-                       ? nil
-                       : (selected ? XNTheme.pinnedTileFill
-                                   : XNTheme.pinnedTileRestFill);
+  [self xn_updateFill];
   [self postAccessibilityValueChangeIfNeeded];
+}
+
+- (void)xn_updateFill {
+  self.fillColor = XNSelectableBoxView.usesGlassSelection ? nil
+                   : !self.selected ? XNTheme.pinnedTileRestFill
+                   : _selectionShade ? XNSelectionTint(_selectionShade) : XNTheme.pinnedTileFill;
+}
+
+- (void)setSelectionShade:(NSColor*)shade {
+  if (_selectionShade == shade || [_selectionShade isEqual:shade]) return;
+  _selectionShade = shade;
+  self.selectedTint = XNSelectionTint(shade);
+  [self xn_updateFill];
 }
 
 - (void)updateFromTab:(XNTab*)tab {
@@ -2457,6 +2507,15 @@ NSString* const kNewTabRowID = @"xn.new";
 - (XNBoxView*)makeNewTabRow;
 @end
 
+// |shade| on every favorite tile under |view|.
+static void XNSetTileShade(NSView* view, NSColor* shade) {
+  if ([view isKindOfClass:XNFavoriteTile.class]) {
+    ((XNFavoriteTile*)view).selectionShade = shade;
+  } else if (![view isKindOfClass:NSScrollView.class]) {
+    for (NSView* v in view.subviews) XNSetTileShade(v, shade);
+  }
+}
+
 @interface XNTabList : NSObject <NSTableViewDataSource, NSTableViewDelegate>
 - (instancetype)initWithSidebar:(XNSidebarView*)sidebar interactive:(BOOL)interactive;
 @property(nonatomic, readonly) NSScrollView* scroll;
@@ -2474,6 +2533,8 @@ NSString* const kNewTabRowID = @"xn.new";
 - (NSArray<XNSidebarFolderRow*>*)visibleFolderRows;
 // The tabs of the table's rows, top to bottom (collapsed contents absent).
 - (NSArray<XNTab*>*)orderedTabsIn:(NSSet<XNTab*>*)selection;
+// The rows' selection colour (nil: neutral), see XNSelectionShade.
+@property(nonatomic, strong, nullable) NSColor* selectionShade;
 @property(nonatomic, readonly) NSUInteger rowViewsCreated;
 @property(nonatomic, readonly) NSUInteger viewForRowCalls;
 @property(nonatomic, readonly) NSUInteger reloadCount;
@@ -2490,6 +2551,7 @@ NSString* const kNewTabRowID = @"xn.new";
 @property(nonatomic, readonly) NSUInteger pinGhostCount;
 @property(nonatomic, readonly) BOOL pinAnimationRunning;
 @property(nonatomic, readonly) NSUInteger pinStartCount;
+@property(nonatomic, readonly) NSUInteger closeAnimationCount;
 @end
 
 namespace {
@@ -2499,6 +2561,8 @@ namespace {
 // (phase 1) while the table moves the real row, hidden, to its new slot and
 // closes the list up (the table's own row animation, same duration); then the
 // real row pops in at its new slot (scale up past 1, settle; phase 2).
+// A closed tab fades out upwards while the rows below move into its place.
+constexpr CFTimeInterval kCloseDuration = 0.16;
 constexpr CFTimeInterval kPinPhaseOut = 0.11;
 constexpr CFTimeInterval kPinPhaseIn = 0.14;
 constexpr CGFloat kPinShrinkScale = 0.6;
@@ -2533,6 +2597,7 @@ CATransform3D PinCentredScale(NSRect bounds, CGFloat scale) {
   NSArray<NSNumber*>* _depths;
   XNTab* _activeTab;
   BOOL _populated;
+  NSInteger _shownSpaceID;
   NSUInteger _offscreenAppendCount;
   // Pin animation bookkeeping. |_pinGeneration| invalidates pending phases
   // when a newer update cancels the animation.
@@ -2831,6 +2896,7 @@ static std::vector<std::pair<NSInteger, NSInteger>> RowMoves(std::vector<int> or
   for (NSInteger i = newSep + 2; i < count; ++i) [items addObject:itemForRow(i)];
   if (!_populated) {
     _populated = YES;
+    _shownSpaceID = space.identifier;
     _items = items;
     _separatorRow = newSep;
     _reloadCount++;
@@ -2879,6 +2945,18 @@ static std::vector<std::pair<NSInteger, NSInteger>> RowMoves(std::vector<int> or
     }
   }
   const BOOL pinAnimate = flipTabs.count > 0;
+  // Tabs left this Space's list and nothing else changed: closed.
+  const BOOL closeAnimate = _interactive && !animated && removes.count && !inserts.count &&
+                            moves.empty() && space.identifier == _shownSpaceID && _table.window &&
+                            _sidebar && [_sidebar xn_pinAnimationAllowed];
+  _shownSpaceID = space.identifier;
+  if (closeAnimate) {
+    [removes enumerateIndexesUsingBlock:^(NSUInteger i, BOOL*) {
+      NSView* v = [_table viewAtColumn:0 row:(NSInteger)i makeIfNecessary:NO];
+      if ([v isKindOfClass:XNSidebarTabRow.class]) ((XNSidebarTabRow*)v).leaving = YES;
+    }];
+    _closeAnimationCount++;
+  }
   _items = items;
   BOOL sepFirstChanged = newSepFirst != (oldSep == 0);
   _separatorRow = newSep;
@@ -2897,7 +2975,8 @@ static std::vector<std::pair<NSInteger, NSInteger>> RowMoves(std::vector<int> or
     [_table noteNumberOfRowsChanged];
   } else if (removes.count || inserts.count || !moves.empty()) {
     NSTableViewAnimationOptions outOpt =
-        animated ? (NSTableViewAnimationEffectFade | NSTableViewAnimationSlideUp)
+        animated || closeAnimate
+                 ? (NSTableViewAnimationEffectFade | NSTableViewAnimationSlideUp)
                  : NSTableViewAnimationEffectNone;
     NSTableViewAnimationOptions inOpt =
         animated ? (NSTableViewAnimationEffectFade | NSTableViewAnimationSlideDown)
@@ -2915,6 +2994,13 @@ static std::vector<std::pair<NSInteger, NSInteger>> RowMoves(std::vector<int> or
         ctx.allowsImplicitAnimation = YES;
         ctx.timingFunction =
             [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        apply();
+      }];
+    } else if (closeAnimate) {
+      [NSAnimationContext runAnimationGroup:^(NSAnimationContext* ctx) {
+        ctx.duration = kCloseDuration;
+        ctx.timingFunction =
+            [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
         apply();
       }];
     } else if (animated) {
@@ -2943,6 +3029,15 @@ static std::vector<std::pair<NSInteger, NSInteger>> RowMoves(std::vector<int> or
   }
 }
 
+- (void)setSelectionShade:(NSColor*)shade {
+  if (_selectionShade == shade || [_selectionShade isEqual:shade]) return;
+  _selectionShade = shade;
+  [_table enumerateAvailableRowViewsUsingBlock:^(NSTableRowView* rowView, NSInteger row) {
+    NSView* v = rowView.numberOfColumns ? [rowView viewAtColumn:0] : nil;
+    if ([v isKindOfClass:XNSidebarTabRow.class]) ((XNSidebarTabRow*)v).selectionShade = shade;
+  }];
+}
+
 - (void)refreshVisibleRows {
   // Content / selection changes only touch the views that exist.
   NSRange vis = [_table rowsInRect:_table.visibleRect];
@@ -2966,6 +3061,7 @@ static std::vector<std::pair<NSInteger, NSInteger>> RowMoves(std::vector<int> or
     if (row.tab != tab) continue;
     row.depth = [self depthAtRow:r];
     [row updateFromTab];
+    row.selectionShade = _selectionShade;
     row.active = tab == _activeTab;
     if (_interactive) [_sidebar xn_applyDragStateToRow:row];
   }
@@ -3069,6 +3165,7 @@ static std::vector<std::pair<NSInteger, NSInteger>> RowMoves(std::vector<int> or
       [v configureWithTab:tab active:active];
     }
     v.depth = [self depthAtRow:row];
+    v.selectionShade = _selectionShade;
     if (_interactive) {
       [_sidebar xn_applyDragStateToRow:v];
       [_sidebar xn_applyKeyFocusToRow:v];
@@ -3625,6 +3722,10 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   return _list.pinAnimationRunning || _neighbourList.pinAnimationRunning;
 }
 
+- (NSUInteger)closeAnimationCount {
+  return _list.closeAnimationCount;
+}
+
 - (NSUInteger)pinAnimationStartCount {
   return _list.pinStartCount + _neighbourList.pinStartCount;
 }
@@ -3920,7 +4021,7 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   [self scheduleSlidePrebuild];
   id<XNBrowserModelProtocol> model = _model;
   XNSpace* space = model.store.space;
-  [self xn_applyForegroundOfSpace:space toPage:_livePage];
+  [self xn_applyForegroundOfSpace:space toPage:_livePage list:_list];
   __weak XNSidebarView* weakSelf = self;
 
   // Favorite tiles, reused by tab identity. The selected favorite (if any)
@@ -3953,6 +4054,7 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
       [tile updateFromTab:favorite];
       tile.selected = selected;
     }
+    tile.selectionShade = _list.selectionShade;
     tile.alphaValue = (_favoriteDragActive && tile == _favDragTile) ? kDragGhostAlpha : 1;
     [tileViews addObject:tile];
   }
@@ -4111,21 +4213,32 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   empty.hidden = tiles.count || _model.privateWindow;
   page.translatesAutoresizingMaskIntoConstraints = YES;
   page.wantsLayer = YES;
-  [self xn_applyForegroundOfSpace:space toPage:page];
+  [self xn_applyForegroundOfSpace:space toPage:page list:list];
   return page;
 }
 
-- (void)xn_applyForegroundOfSpace:(XNSpace*)space toPage:(NSView*)page {
+// |space|'s text appearance and selection colour on its page.
+- (void)xn_applyForegroundOfSpace:(XNSpace*)space toPage:(NSView*)page list:(XNTabList*)list {
   if (_foregroundForSpace && space && page && !_model.privateWindow) {
     [page xn_updateForegroundRoot:_foregroundForSpace(space)];
   }
+  NSColor* shade = [self xn_selectionShadeOfSpace:space];
+  list.selectionShade = shade;
+  XNSetTileShade(page, shade);
+}
+
+- (NSColor*)xn_selectionShadeOfSpace:(XNSpace*)space {
+  if (!_foregroundForSpace || !space || _model.privateWindow) return nil;
+  return XNSelectionShade(XNCleanBackgroundPoints(space.backgroundPoints).firstObject,
+                          _foregroundForSpace(space),
+                          XNIsDarkAppearance(NSApp.effectiveAppearance));
 }
 
 - (void)syncPageForegrounds {
-  [self xn_applyForegroundOfSpace:_model.store.space toPage:_livePage];
+  [self xn_applyForegroundOfSpace:_model.store.space toPage:_livePage list:_list];
   NSArray<XNSpace*>* spaces = _model.spaceList.spaces;
   if (_spaceSwipeNeighbourPage && _neighbourIndex >= 0 && _neighbourIndex < (NSInteger)spaces.count) {
-    [self xn_applyForegroundOfSpace:spaces[_neighbourIndex] toPage:_spaceSwipeNeighbourPage];
+    [self xn_applyForegroundOfSpace:spaces[_neighbourIndex] toPage:_spaceSwipeNeighbourPage list:_neighbourList];
   }
 }
 
@@ -4167,7 +4280,7 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
         _spaceSwipeNeighbourPage = kept.page;
         _neighbourList = kept.list;
         _neighbourFingerprint = kept.fingerprint;
-        [self xn_applyForegroundOfSpace:space toPage:kept.page];
+        [self xn_applyForegroundOfSpace:space toPage:kept.page list:kept.list];
       } else {
         _neighbourFingerprint = [self xn_fingerprintForSpace:space];
         _spaceSwipeNeighbourPage = [self xn_buildPageForSpace:space list:&_neighbourList];
@@ -4803,7 +4916,7 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   _tabDragFloatingGlass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   _tabDragFloatingGlass.passthrough = YES;
   _tabDragFloatingGlass.cornerRadius = 10;
-  _tabDragFloatingGlass.tintColor = XNTheme.selectionGlassTint;
+  _tabDragFloatingGlass.tintColor = XNSelectionTint(_list.selectionShade);
   XNFlippedView* content = [[XNFlippedView alloc] initWithFrame:bounds];
   XNBoxView* favicon = [[XNBoxView alloc]
       initWithFrame:NSMakeRect(10, round((size.height - 16) / 2), 16, 16)];

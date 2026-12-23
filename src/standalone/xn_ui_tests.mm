@@ -5822,6 +5822,123 @@ void TestSpacesAreProfiles(void) {
         @"isolation: private windows have no space profile and take no tabs");
 }
 
+void ClickRowWithFlags(XNBrowserWindowController* c, XNTab* tab, NSEventModifierFlags flags);
+
+// Selection is a lighter / darker blend of the Space's main colour, never the
+// system accent.
+void TestSelectionShade(void) {
+  Note(@"scenario: selected tabs use a shade of the Space's main colour");
+  NSAppearance* saved = NSApp.appearance;
+  for (NSAppearanceName mode in @[ NSAppearanceNameDarkAqua, NSAppearanceNameAqua ]) {
+    NSApp.appearance = [NSAppearance appearanceNamed:mode];
+    NSString* m = mode == NSAppearanceNameAqua ? @"light" : @"dark";
+    XNMockEngine* model = [XNMockEngine sampleEngine];
+    XNBrowserWindowController* c = MakeBrowser(model);
+    NSWindow* w = c.window;
+    XNSpace* space = model.store.space;
+    Click(RowForTab(c, TabTitled(space, @"Liquid")));
+    ClickRowWithFlags(c, TabTitled(space, @"Hacker"), NSEventModifierFlagShift);
+    NSArray* colors = @[ @[ @"navy", TC(0.08, 0.1, 0.25) ], @[ @"pink", TC(0.95, 0.6, 0.75) ],
+                         @[ @"green", TC(0.1, 0.55, 0.3) ], @[ @"cream", TC(1, 1, 0.9) ] ];
+    for (NSArray* entry in colors) {
+      NSColor* main = entry[1];
+      [model setBackgroundPoints:@[ main ] patternID:@"none" patternOpacity:0 forSpace:space];
+      Spin(0.3);
+      Layout(w);
+      BOOL ok = YES;
+      for (XNSidebarTabRow* row in TabRows(c)) {
+        const BOOL lightText = XNIsDarkAppearance(row.xn_foregroundDrawingAppearance);
+        const BOOL pale = mode == NSAppearanceNameAqua && main.greenComponent >= 0.6;
+        NSColor* want = [main blendedColorWithFraction:lightText ? 0.45 : pale ? 0.4 : 0.7
+                                               ofColor:pale && !lightText ? NSColor.blackColor
+                                                                          : NSColor.whiteColor];
+        ok = ok && row.selectionShade && ColorDistance(row.selectionShade, want) < 0.01;
+        if (row.active || row.multiSelected) {
+          NSColor* shown = row.active ? row.selectedTint : row.fillColor;
+          ok = ok && ColorDistance([shown colorWithAlphaComponent:1], want) < 0.01;
+        }
+      }
+      Check(ok, ([NSString stringWithFormat:@"shade: %@ %@ selection is the Space's blend", m, entry[0]]));
+      Snapshot(w, [NSString stringWithFormat:@"shade-%@-%@", m, entry[0]], c.sidebar);
+    }
+    Dispose(c);
+  }
+  NSApp.appearance = saved;
+}
+
+// A closed tab fades out upwards and the rows below move up, quickly.
+void TestCloseTabAnimation(void) {
+  Note(@"scenario: closing a tab animates the list");
+  const NSInteger saved = XNSidebarView.reduceMotionOverride;
+  auto closeTab = ^(XNMockEngine* model, XNTab* tab) {
+    [model closeTabAtIndex:(NSInteger)[model.store.space.tabs indexOfObject:tab]];
+    [XNBrowserWindowController flushAllPendingReloads];
+  };
+  auto frames = ^NSDictionary*(XNBrowserWindowController* c, XNSpace* space) {
+    NSMutableDictionary* d = [NSMutableDictionary dictionary];
+    for (XNTab* t in space.tabs) {
+      if (XNSidebarTabRow* row = RowForTab(c, t)) d[t.title] = NSStringFromRect(RectInWindow(row));
+    }
+    return d;
+  };
+  XNSidebarView.reduceMotionOverride = 1;
+  XNMockEngine* refModel = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* rc = MakeBrowser(refModel);
+  Layout(rc.window);
+  closeTab(refModel, TabTitled(refModel.store.space, @"Chromium"));
+  Layout(rc.window);
+  NSDictionary* want = frames(rc, refModel.store.space);
+  Check(rc.sidebar.closeAnimationCount == 0, @"close anim: Reduce Motion closes at once");
+  Dispose(rc);
+
+  XNSidebarView.reduceMotionOverride = 0;
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSpace* space = model.store.space;
+  Layout(w);
+  Spin(0.3);
+  XNTab* chromium = TabTitled(space, @"Chromium");
+  XNTab* hn = TabTitled(space, @"Hacker");
+  XNSidebarTabRow* gone = RowForTab(c, chromium);
+  const NSPoint at = CenterInWindow(gone);
+  closeTab(model, chromium);
+  Check(c.sidebar.closeAnimationCount == 1 && gone.leaving && gone.window,
+        @"close anim: the closed row is still there, fading");
+  Check(![gone hitTest:[gone.superview convertPoint:at fromView:nil]], @"close anim: it takes no clicks");
+  Spin(0.5);
+  Layout(w);
+  Check(!gone.window || !gone.leaving || gone.hidden || !RowForTab(c, chromium),
+        @"close anim: the closed row is gone afterwards");
+  Check([frames(c, space) isEqualToDictionary:want], @"close anim: ends on the same layout as an instant close");
+  Check(NSPointInRect(at, RectInWindow(RowForTab(c, hn))), @"close anim: the row below took its place");
+  // Fast closes on top of each other.
+  XNTab* yt = TabTitled(space, @"YouTube");
+  closeTab(model, hn);
+  Spin(0.05);
+  closeTab(model, yt);
+  Spin(0.5);
+  Layout(w);
+  BOOL whole = YES;
+  for (XNTab* t in space.tabs) {
+    XNSidebarTabRow* row = RowForTab(c, t);
+    whole = whole && row && row.alphaValue == 1 && !row.leaving && row.superview.alphaValue == 1;
+  }
+  Check(whole && !RowForTab(c, hn) && !RowForTab(c, yt), @"close anim: quick closes leave every other row whole");
+  const NSUInteger count = c.sidebar.closeAnimationCount;
+  [model addNewTabWithURL:@"https://example.com/again"];
+  [XNBrowserWindowController flushAllPendingReloads];
+  Layout(w);
+  XNSidebarTabRow* fresh = RowForTab(c, space.tabs.lastObject);
+  Check(fresh && !fresh.leaving && fresh.alphaValue == 1, @"close anim: a reused row works again");
+  [model selectSpaceAtIndex:1];
+  [XNBrowserWindowController flushAllPendingReloads];
+  Spin(0.8);
+  Check(c.sidebar.closeAnimationCount == count, @"close anim: switching Spaces is no close");
+  Dispose(c);
+  XNSidebarView.reduceMotionOverride = saved;
+}
+
 // A scroll whose end event got lost must not keep tabs from being dragged.
 void TestTabDragAfterLostScrollEnd(void) {
   Note(@"scenario: tab drag after a scroll whose end was lost");
@@ -12572,6 +12689,8 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestFavoritesFillRows);
   XN_RUN(TestTrafficLightHover);
   XN_RUN(TestSidebarGlassActive);
+  XN_RUN(TestSelectionShade);
+  XN_RUN(TestCloseTabAnimation);
   XN_RUN(TestTabDrag);
   XN_RUN(TestTabDragAfterLostScrollEnd);
   XN_RUN(TestTabDragSpaces);
