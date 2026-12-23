@@ -15,6 +15,7 @@
 #   resources/assets/      Xenon's icons, copied over Helium's.
 #   resources/branding/    Xenon's in-browser logos, copied over Helium's
 #                          (list: resources/xenon_resources.txt).
+#   version.txt            Xenon's version, shown instead of Helium's.
 #   devutils/xenon_names.py
 #                          the name pass: after Helium's name substitution and
 #                          translations it turns Helium (the browser) into Xenon
@@ -273,7 +274,17 @@ ___xenon_wrap helium_resources
 helium_resources() {
     ___xenon_orighelium_resources "$@" || return
     python3 "$_main_repo/utils/replace_resources.py" "$_xenon_root/resources/xenon_resources.txt" \
-        "$_xenon_root/resources" "$_src_dir"
+        "$_xenon_root/resources" "$_src_dir" || return
+    ___xenon_version
+}
+
+# Xenon's own version (version.txt) goes into chrome/VERSION as XENON_VERSION,
+# next to Helium's; xenon-version.patch shows it. After a change: `he resources`.
+___xenon_version() {
+    local file="$_src_dir/chrome/VERSION" line
+    line="XENON_VERSION=$(tr -d '[:space:]' < "$_xenon_root/version.txt")"
+    grep -qxF "$line" "$file" && return 0
+    sed -i.bak '/^XENON_VERSION=/d' "$file" && rm -f "$file.bak" && echo "$line" >> "$file"
 }
 
 # Helium's release prepare (patches, domain and name substitution, translations,

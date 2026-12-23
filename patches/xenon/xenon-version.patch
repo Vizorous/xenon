@@ -1,0 +1,58 @@
+Xenon: show Xenon's version (version.txt, XENON_VERSION in chrome/VERSION)
+instead of Helium's.
+
+--- a/base/version_info/version_info_values.h.version
++++ b/base/version_info/version_info_values.h.version
+@@ -11,7 +11,7 @@
+ #if !BUILDFLAG(IS_ANDROID)
+ #define PRODUCT_VERSION "@MAJOR@.@MINOR@.@BUILD@.@PATCH@"
+ #endif
+-#define HELIUM_PRODUCT_VERSION "@HELIUM_MAJOR@.@HELIUM_MINOR@.@HELIUM_PATCH@.@HELIUM_PLATFORM@"
++#define HELIUM_PRODUCT_VERSION "@XENON_VERSION@"
+ #define LAST_CHANGE "@LASTCHANGE@"
+ #define IS_OFFICIAL_BUILD @OFFICIAL_BUILD@
+ 
+--- a/build/apple/tweak_info_plist.py
++++ b/build/apple/tweak_info_plist.py
+@@ -123,7 +123,7 @@ def _AddVersionKeys(
+                 '-f',
+                 VERSION_FILE,
+                 '-t',
+-                '@HELIUM_MAJOR@.@HELIUM_MINOR@.@HELIUM_PATCH@.@HELIUM_PLATFORM@',
++                '@XENON_VERSION@',
+             ]
+         )
+ 
+@@ -138,15 +138,19 @@ def _AddVersionKeys(
+     # format (where each value is a number). Note that str.isdigit() returns
+     # True if the string is composed only of digits (and thus match \d+ regexp).
+     groups = version.split('.')
+-    if len(groups) != 4 or not all(element.isdigit() for element in groups):
++    # Xenon: its version has two to four parts.
++    if not 2 <= len(groups) <= 4 or not all(element.isdigit() for element in groups):
+         print(
+             'Invalid version string specified: "%s"' % version, file=sys.stderr
+         )
+         return False
++    groups += [''] * (4 - len(groups))
+     values = dict(zip(('MAJOR', 'MINOR', 'BUILD', 'PATCH'), groups))
+ 
+     for key in version_format_for_key:
+-        plist[key] = _GetVersion(version_format_for_key[key], values, overrides)
++        plist[key] = _GetVersion(
++            version_format_for_key[key], values, overrides
++        ).rstrip('.')
+ 
+     # Return with no error.
+     return True
+--- a/chrome/common/chrome_version.h.in
++++ b/chrome/common/chrome_version.h.in
+@@ -15,7 +15,7 @@
+ #define CHROME_VERSION_PATCH @PATCH@
+ 
+ #define HELIUM_VERSION_STRING \
+-  "@HELIUM_MAJOR@.@HELIUM_MINOR@.@HELIUM_PATCH@.@HELIUM_PLATFORM@"
++  "@XENON_VERSION@"
+ 
+ // Branding Information
+ 

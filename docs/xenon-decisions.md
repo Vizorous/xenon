@@ -1040,6 +1040,7 @@ Tests: Helium `tab-switcher` (Home: 8 tabs visited out of order, MRU order, six 
 - In-browser logos (`product_logo*`, vector icons) are Xenon's: `resources/branding/`, listed in `resources/xenon_resources.txt`, copied over Helium's by the `helium_resources` wrapper in `dev.sh`. Redraw them with `devutils/xenon_logos.py` when the app icon changes.
 - Copyright reads "The Xenon Authors" (`RENAME_ALL` in `devutils/xenon_names.py`, `BRANDING` in `xenon-rebrand-core.patch`). The credits line names and links Helium, Ungoogled Chromium and Chromium, and is a fixed English string in `xenon-about.patch`: the name passes would rename "Chromium" in a `.grd` message.
 - The open source link is `xenon://credits`. Credits list Ardia (GPL-3.0, `src/chromium/ARDIA_LICENSE`) and Cra (MIT, `src/chromium/CRA_LICENSE`). The full credits page exists in Release builds only; dev builds show a sample page.
+- The version is Xenon's own (`version.txt`, 0.1), not Helium's: `xenon-version.patch` and `___xenon_version` in `dev.sh`. After a change, run `he resources` and rebuild.
 
 ## New tabs open on top (2026-12-23)
 
