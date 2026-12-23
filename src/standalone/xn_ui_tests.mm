@@ -1767,6 +1767,9 @@ void TestFavoritesHighlight(void) {
             fabs(t.layer.cornerRadius - 10) < 0.01;
   }
   Check(shape, @"tiles are 40pt high (>= square) squircles, r=10");
+  BOOL quiet = YES;
+  for (NSView* t in tiles) quiet = quiet && !t.toolTip && t.accessibilityLabel.length;
+  Check(quiet, @"favorite tiles show no tooltip and keep their accessibility label");
   NSInteger selected = 0;
   for (XNSelectableBoxView* t in tiles) {
     selected += t.selected ? 1 : 0;

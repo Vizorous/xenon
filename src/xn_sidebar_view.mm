@@ -987,7 +987,6 @@ static BOOL XNHasFocusRing(NSView* host) {
 
 - (void)updateFromTab:(XNTab*)tab {
   _tab = tab;
-  XNSetToolTipIfChanged(self, tab.title);
   ShowFavicon(_icon, tab);
   [_media updateForTab:tab animated:self.window != nil];
   [self postAccessibilityValueChangeIfNeeded];
@@ -1004,7 +1003,6 @@ static BOOL XNHasFocusRing(NSView* host) {
     self.restingGlass = YES;
     self.hoverFillColor = XNTheme.pinnedTileHoverFill;
     self.selectedTint = XNTheme.selectionGlassTint;
-    self.toolTip = tab.title;
     // Tiles rest on Clear Liquid Glass; selection / press blooms more glass
     // above it. The flat fill is the macOS < 26 fallback.
     self.selected = selected;
