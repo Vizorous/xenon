@@ -28,6 +28,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_find_bar_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_icon_picker.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_import_art.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_pathfinder_popup.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_permission_prompt_view.h"
@@ -45,6 +46,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_toolbar_bubble_view.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_views.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_default.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome_goodies.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_tour.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_apps.h"
@@ -10924,7 +10926,7 @@ void TestProfilesPane() {
   XNMockEngine* other = [XNMockEngine sampleEngine];
   XNProfileSettings* sameNames = nil;
   LoadedArchive(other, @"mock-profile-work", &sameNames);
-  sameNames.searchEngines.firstObject.name = @"DuckDuckGo";
+  sameNames.searchEngines[1].name = @"DuckDuckGo";  // Google, after DuckDuckGo.
   other.window.failingProfileIDs = [NSSet setWithObject:@"mock-profile-personal"];
   [wc showForModel:other section:XNSettingsSectionProfiles relativeToWindow:c.window];
   pane = (XNProfilesPane*)wc.currentPane;
@@ -10936,7 +10938,7 @@ void TestProfilesPane() {
   Check(pane.errorLabel.hidden && pane.archivePopup.enabled, @"error: another profile clears it");
   Check(pane.searchEnginePopup.numberOfItems == 5 &&
             [pane.searchEnginePopup.selectedItem.representedObject isEqual:@"duckduckgo.com"] &&
-            [pane.searchEnginePopup.itemArray.firstObject.representedObject isEqual:@"google.com"],
+            [pane.searchEnginePopup.itemArray[1].representedObject isEqual:@"google.com"],
         @"profiles: identically named engines keep distinct keywords and default selection");
   other.window.failingProfileIDs = nil;
   __weak XNProfilesPane* choosing = pane;
@@ -12639,6 +12641,7 @@ void TestMediaControls(void) {
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_gaps.inc"  // Xenon phase G
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_folders.inc"  // Xenon folders
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_welcome.inc"  // First-launch welcome
+#include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_fixes.inc"
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_tour.inc"  // Onboarding tour
 
 }  // namespace

@@ -26,19 +26,9 @@ using namespace xnsettings;
 
 namespace {
 
-// "Archive tabs after" choices, in seconds (0 = never).
-constexpr NSTimeInterval kArchiveChoices[] = {12 * 3600, 24 * 3600, 7 * 86400, 30 * 86400, 0};
-NSArray<NSString*>* ArchiveTitles() {
-  return @[ @"12 hours", @"24 hours", @"7 days", @"30 days", @"Never" ];
-}
-
 NSInteger ArchiveIndexForInterval(NSTimeInterval interval) {
-  for (NSUInteger i = 0; i < std::size(kArchiveChoices); ++i) {
-    if (kArchiveChoices[i] == interval) {
-      return (NSInteger)i;
-    }
-  }
-  return -1;
+  const NSUInteger i = [XNArchiveIntervalChoices() indexOfObject:@(interval)];
+  return i == NSNotFound ? -1 : (NSInteger)i;
 }
 
 constexpr CGFloat kListWidth = 220;
@@ -321,7 +311,7 @@ static void SoftenSecondaryText(NSView* v) {
   NSView* suggestRow = FormRow(@"Include search engine suggestions", _suggestSwitch);
 
   // Archive.
-  _archivePopup = XNCreateCombobox(ArchiveTitles(), -1);
+  _archivePopup = XNCreateCombobox(XNArchiveIntervalTitles(), -1);
   _archivePopup.target = self;
   _archivePopup.action = @selector(archiveChanged:);
   _archivePopup.accessibilityLabel = @"Archive tabs after";
@@ -588,8 +578,8 @@ static void SoftenSecondaryText(NSView* v) {
 
 - (void)archiveChanged:(NSPopUpButton*)sender {
   NSInteger i = sender.indexOfSelectedItem;
-  if (i >= 0 && i < (NSInteger)std::size(kArchiveChoices)) {
-    [self writeSetting:XNProfileSettingArchiveInterval value:@(kArchiveChoices[i])];
+  if (i >= 0 && i < (NSInteger)XNArchiveIntervalChoices().count) {
+    [self writeSetting:XNProfileSettingArchiveInterval value:XNArchiveIntervalChoices()[i]];
   }
 }
 

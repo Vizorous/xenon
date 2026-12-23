@@ -6,7 +6,7 @@
 
 #import <AppKit/AppKit.h>
 
-// Fifth welcome view: "I don't keep your secrets." Xenon has no built-in
+// The welcome view after Apps: "I don't keep your secrets." Xenon has no built-in
 // password manager, so this offers Helium's suggestions (the same list, logos
 // and descriptions as Helium's onboarding). At most one can be picked; the
 // browser installs it from the Web Store on first run.

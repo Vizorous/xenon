@@ -65,6 +65,9 @@ extern const NSInteger kXNMaxFavorites;  // 12
 
 // Archive interval choices (seconds); 0 means never.
 extern const NSTimeInterval XNArchiveIntervalDefault;  // 12 hours.
+// The "Archive tabs after" choices (seconds, 0 = never) and their titles.
+NSArray<NSNumber*>* XNArchiveIntervalChoices(void);
+NSArray<NSString*>* XNArchiveIntervalTitles(void);
 
 // Connection security of a tab, shown by the omnibox's leading icon.
 typedef NS_ENUM(NSInteger, XNSecurityState) {

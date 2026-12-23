@@ -1250,6 +1250,14 @@ Xenon not running:
 (Encrypted data such as saved passwords/cookies will not decrypt: the keychain
 item is now "Xenon Storage Key".)
 
+## Welcome: Xenon goodies
+
+`xn_welcome_goodies.{h,mm}`: the welcome view after the search page, a list of feature cards
+(Pathfinder, redirects, auto-archive, sidebar peek). It only collects `XNWelcomeChoices`;
+`XNApplyWelcomeChoices` writes them, and only what the page set. A redirect is an Auto rule with a
+host-only regular expression (`XNWelcomeRedirectPattern`). Cards are listed once, in
+`-initWithFrame:`; the page's position is one line in `_pages` (xn_welcome.mm).
+
 ## Welcome: import
 
 The import page runs the import in its own pane: `onImport` returns a view (`XNWelcomeImportSteps`)

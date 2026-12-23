@@ -136,6 +136,8 @@ if (is_mac) {
     "xn_welcome_apply.mm",
       "xn_welcome_default.h",
       "xn_welcome_default.mm",
+      "xn_welcome_goodies.h",
+      "xn_welcome_goodies.mm",
       "xn_welcome_passwords.h",
       "xn_welcome_passwords.mm",
       "xn_welcome_privacy.h",

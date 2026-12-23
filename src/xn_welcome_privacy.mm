@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_apps.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_search_menu.h"
 #include "chrome/browser/ui/cocoa/xenon/xn_welcome_water.h"
@@ -80,8 +81,9 @@ struct Engine {
   NSString* desc;
 };
 
-// DuckDuckGo (the default) and Google first, then the rest sorted by
-// privacy as Helium lists them (search-engine-config.ts).
+// Shown in XNSearchEngineKeywords' order: DuckDuckGo (the default) and Google
+// first, then the rest sorted by privacy as Helium lists them
+// (search-engine-config.ts).
 [[clang::no_destroy]] const Engine kEngines[] = {
     {@"duckduckgo", @"DuckDuckGo", 0,
      @"Privacy-focused. Relies on Bing for results. Promises not to track or profile you."},
@@ -163,8 +165,12 @@ struct Engine {
   Label(_intro, @"Search engine", [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold], 0.6,
         NSMakeRect(49, 202, 200, 16));
   NSMutableArray* engines = [NSMutableArray array];
-  for (const Engine& e : kEngines) {
-    [engines addObject:@{@"keyword": e.keyword, @"name": e.name, @"category": @(e.category), @"desc": e.desc}];
+  for (NSString* keyword in XNSearchEngineKeywords()) {
+    for (const Engine& e : kEngines) {
+      if ([e.keyword isEqualToString:keyword]) {
+        [engines addObject:@{@"keyword": e.keyword, @"name": e.name, @"category": @(e.category), @"desc": e.desc}];
+      }
+    }
   }
   _engine = [[XNWelcomeSearchMenu alloc] initWithFrame:NSMakeRect(46, 160, 240, 36) engines:engines
                                      selected:engine ?: @"duckduckgo"];

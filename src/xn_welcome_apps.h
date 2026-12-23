@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license.
 //
 // First-launch welcome (xn_welcome.h): the shared button primitives, the
-// welcome's resources, and the fourth page, "Choose your favorite apps".
+// welcome's resources, and the "Choose your favorite apps" page.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_WELCOME_APPS_H_
 #define CHROME_BROWSER_UI_COCOA_XENON_XN_WELCOME_APPS_H_

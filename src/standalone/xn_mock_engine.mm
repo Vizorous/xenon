@@ -8,6 +8,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_window_controller.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_theme.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome.h"
 
 namespace {
 
@@ -1272,13 +1273,13 @@ static NSMutableDictionary<XNBrowserSettingKey, id>* MockBrowserSettings() {
   if (!_profileSettings) {
     _profileSettings = [[XNProfileSettings alloc] init];
     _profileSettings.profileID = _space.profileIdentifier ?: @"";
-    _profileSettings.searchEngines = @[
+    _profileSettings.searchEngines = XNSortedSearchEngines(@[
       [XNSearchEngineInfo engineWithIdentifier:@"google.com" name:@"Google"],
       [XNSearchEngineInfo engineWithIdentifier:@"duckduckgo.com" name:@"DuckDuckGo"],
       [XNSearchEngineInfo engineWithIdentifier:@"bing.com" name:@"Bing"],
       [XNSearchEngineInfo engineWithIdentifier:@"search.brave.com" name:@"Brave"],
       [XNSearchEngineInfo engineWithIdentifier:@"ecosia.org" name:@"Ecosia"],
-    ];
+    ]);
     _profileSettings.defaultSearchEngineID = @"duckduckgo.com";
     _profileSettings.archiveInterval = [self storedArchiveInterval];
     _profileSettings.downloadDirectory = [NSSearchPathForDirectoriesInDomains(

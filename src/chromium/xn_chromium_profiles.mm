@@ -64,22 +64,23 @@ XNProfileSettings* ReadSettings(Profile* profile, NSString* dir) {
     NSMutableArray<XNSearchEngineInfo*>* engines = [NSMutableArray array];
     const TemplateURL* dsp = turls->GetDefaultSearchProvider();
     bool hasDefault = false;
+    auto add = [&](const TemplateURL* t) {
+      [engines addObject:[XNSearchEngineInfo
+                             engineWithIdentifier:base::SysUTF16ToNSString(t->keyword())
+                                             name:base::SysUTF16ToNSString(t->short_name())]];
+    };
     for (TemplateURL* t : turls->GetTemplateURLs()) {
       if (!turls->ShowInDefaultList(t) && t != dsp) {
         continue;
       }
       hasDefault |= t == dsp;
-      [engines addObject:[XNSearchEngineInfo
-                             engineWithIdentifier:base::SysUTF16ToNSString(t->keyword())
-                                             name:base::SysUTF16ToNSString(t->short_name())]];
+      add(t);
     }
     if (dsp && !hasDefault) {
-      [engines insertObject:[XNSearchEngineInfo
-                                engineWithIdentifier:base::SysUTF16ToNSString(dsp->keyword())
-                                                name:base::SysUTF16ToNSString(dsp->short_name())]
-                    atIndex:0];
+      add(dsp);
     }
-    s.searchEngines = engines;
+    // The service's own order differs from profile to profile.
+    s.searchEngines = XNSortedSearchEngines(engines);
     s.defaultSearchEngineID = dsp ? base::SysUTF16ToNSString(dsp->keyword()) : nil;
     s.searchEngineManaged =
         turls->is_default_search_managed() || turls->IsExtensionControlledDefaultSearch();

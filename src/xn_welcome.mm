@@ -35,6 +35,7 @@
 #import "chrome/browser/ui/cocoa/xenon/xn_dialogs.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_apps.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_default.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome_goodies.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_passwords.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_privacy.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_welcome_style.h"
@@ -535,6 +536,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   }
   choices.heliumServices = services;
   choices.searchEngine = @"duckduckgo";
+  choices.redirects = @[];
   choices.appURLs = @[];
   choices.tour = XNTourTrackNone;
   return choices;
@@ -542,9 +544,12 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 
 - (NSString*)description {
   return [NSString stringWithFormat:@"<XNWelcomeChoices completed=%d appearance=%ld colors=%lu "
-                                    @"services=%@ search=%@ apps=%@ passwords=%@ default=%d tour=%ld>",
+                                    @"services=%@ search=%@ pathfinder=%@ accessCheck=%@ redirects=%@ archive=%@ peek=%@ "
+                                    @"apps=%@ passwords=%@ default=%d tour=%ld>",
                                     _completed, (long)_appearance, (unsigned long)_spaceColors.count,
-                                    _heliumServices, _searchEngine, _appURLs,
+                                    _heliumServices, _searchEngine,
+                                    _pathfinderEnabled, _checkAccessAcrossProfiles, _redirects,
+                                    _archiveInterval, _sidebarPeek, _appURLs,
                                     _passwordManagerExtensionID, _makeDefaultBrowser, (long)_tour];
 }
 
@@ -568,6 +573,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   NSView<XNWelcomeImportSteps>* _importSteps;  // Shown in _importPicker's place.
   XNWelcomeStylePicker* _style;
   XNWelcomePrivacyPicker* _privacy;
+  XNWelcomeGoodiesPicker* _goodies;
   XNWelcomeAppPicker* _picker;
   XNWelcomePasswordPicker* _passwords;
   XNWelcomeChoicePicker* _default;
@@ -869,6 +875,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 - (void)escape {
   if (_window.attachedSheet) return;
   if (self.pageView == _privacy && [_privacy closeMenu]) return;
+  if (self.pageView == _goodies && [_goodies endEditing]) return;
   if (_importSteps) {
     [_importSteps escape];
     return;
@@ -953,6 +960,8 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
     _style.onColorsChanged = ^(NSArray<NSColor*>* points) { [weakSelf tintPane:points]; };
     _privacy = [[XNWelcomePrivacyPicker alloc] initWithFrame:_glass.frame services:nil searchEngine:nil];
     _privacy.onContinue = ^{ [weakSelf savePrivacy]; };
+    _goodies = [[XNWelcomeGoodiesPicker alloc] initWithFrame:_glass.frame];
+    _goodies.onContinue = ^{ [weakSelf saveGoodies]; };
     _picker = [[XNWelcomeAppPicker alloc] initWithFrame:_glass.frame pinnedApps:@[]];
     _picker.onFinish = ^(NSArray<NSString*>* ids) { [weakSelf finishWithApps:ids]; };
     _passwords = [[XNWelcomePasswordPicker alloc] initWithFrame:_glass.frame extensionId:nil];
@@ -970,8 +979,8 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
     _tourPage.onChoose = ^(NSInteger index) { [weakSelf finishWithTour:index]; };
 
     // Search first: the import falls back to the engine picked there.
-    _pages = _importPicker ? @[_privacy, _importPicker, _style, _picker, _passwords, _default, _tourPage]
-                           : @[_privacy, _style, _picker, _passwords, _default, _tourPage];
+    _pages = _importPicker ? @[_privacy, _goodies, _importPicker, _style, _picker, _passwords, _default, _tourPage]
+                           : @[_privacy, _goodies, _style, _picker, _passwords, _default, _tourPage];
     for (NSView* page in _pages) {
       ClipToPane(page.layer);
       [(id)page setOnBack:^{ [weakSelf goToPage:weakSelf.page - 1]; }];
@@ -1035,6 +1044,16 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   }];
   _choices.heliumServices = services;
   _choices.searchEngine = _privacy.searchEngine ?: @"duckduckgo";
+  [self goToPage:_target + 1];
+}
+
+- (void)saveGoodies {
+  if (self.pageView != _goodies || ![_goodies commit]) return;
+  _choices.pathfinderEnabled = @(_goodies.pathfinderEnabled);
+  _choices.checkAccessAcrossProfiles = @(_goodies.checkAccessAcrossProfiles);
+  _choices.redirects = _goodies.redirects;
+  _choices.archiveInterval = _goodies.archiveInterval;
+  _choices.sidebarPeek = _goodies.sidebarPeek;
   [self goToPage:_target + 1];
 }
 
@@ -1120,20 +1139,21 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
     }
   }
   if (_previewInteraction && _target > 0) {
-    // Style steps, privacy steps (each ending on Continue), app picks, then a
-    // password manager.
-    static const double kSteps[] = {1.2, 1.9, 2.6, 3.3, 4.7, 5.4, 6.1, 7.5, 8.0, 8.5, 11.2, 12.2};
+    // Privacy steps, goodies, style steps (each ending on Continue), app picks,
+    // then a password manager.
+    static const double kSteps[] = {1.2, 1.9, 2.6, 4.0, 4.9, 6.3, 7.0, 7.7, 8.4, 9.8, 10.3, 10.8, 13.5, 14.5};
     const double elapsed = age - _clickedAt;
-    if (_previewSteps < 12 && elapsed >= kSteps[_previewSteps]) {
+    if (_previewSteps < 14 && elapsed >= kSteps[_previewSteps]) {
       const int n = _previewSteps++;
-      if (n < 4) [_style previewStep:n];
-      else if (n < 7) [_privacy previewStep:n - 4];
-      else if (n < 10) [_picker previewSelection];
-      else [_passwords previewStep:n - 10];
+      if (n < 3) [_privacy previewStep:n];
+      else if (n < 5) [_goodies previewStep:n - 3];
+      else if (n < 9) [_style previewStep:n - 5];
+      else if (n < 12) [_picker previewSelection];
+      else [_passwords previewStep:n - 12];
     }
-    if (elapsed >= 9.9) [self finishWithApps:nil];
-    if (elapsed >= 13.9 && self.pageView == _default) [_default previewStep:0];
-    if (elapsed >= 16.5 && self.pageView == _tourPage) [_tourPage previewStep:0];  // Picks "Teach me everything".
+    if (elapsed >= 12.2) [self finishWithApps:nil];
+    if (elapsed >= 16.2 && self.pageView == _default) [_default previewStep:0];
+    if (elapsed >= 18.8 && self.pageView == _tourPage) [_tourPage previewStep:0];  // Picks "Teach me everything".
   }
 }
 

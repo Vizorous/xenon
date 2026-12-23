@@ -37,6 +37,14 @@ NSArray<XNBrowserSettingKey>* XNBrowserSettingKeys(void) {
 }
 
 const NSTimeInterval XNArchiveIntervalDefault = 12 * 60 * 60;
+
+NSArray<NSNumber*>* XNArchiveIntervalChoices(void) {
+  return @[ @(12 * 3600), @(24 * 3600), @(7 * 86400), @(30 * 86400), @0 ];
+}
+
+NSArray<NSString*>* XNArchiveIntervalTitles(void) {
+  return @[ @"12 hours", @"24 hours", @"7 days", @"30 days", @"Never" ];
+}
 const NSInteger kXNMaxFavorites = 12;
 const NSUInteger kXNMaxArchivedTabs = 50;
 
