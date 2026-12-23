@@ -1981,9 +1981,6 @@ BOOL SameColor(NSColor* a, NSColor* b, NSView* inView) {
   return same;
 }
 
-void TestToolbarStrip(void) {
-  Note(@"scenario: toolbar strip attached to the browsing area");
-  XNMockEngine* model = [XNMockEngine sampleEngine];
 // The popover footer buttons light up under the pointer and still take clicks.
 void CheckFooterHover(NSView* list, NSString* title) {
   NSButton* button = nil;
@@ -2021,6 +2018,9 @@ void CheckFooterHover(NSView* list, NSString* title) {
   Check(!wash.hovered, [NSString stringWithFormat:@"%@: back to rest", title]);
 }
 
+void TestToolbarStrip(void) {
+  Note(@"scenario: toolbar strip attached to the browsing area");
+  XNMockEngine* model = [XNMockEngine sampleEngine];
   XNBrowserWindowController* c = MakeBrowser(model);
   NSWindow* w = c.window;
   Layout(w);
@@ -2128,10 +2128,10 @@ void CheckFooterHover(NSView* list, NSString* title) {
             ButtonWithToolTipIn(menu, @"Unpin from toolbar") != nil,
         @"menu rows have pin / unpin buttons");
   Snapshot(menu.window, @"toolbar-extensions-menu", nil);
+  CheckFooterHover(menu, @"Manage Extensions");
   NSArray<NSButton*>* before = [c.toolbar.extensionButtons copy];
   [(NSButton*)ButtonWithToolTipIn(menu, @"Unpin from toolbar") performClick:nil];
   Spin(0.05);
-  CheckFooterHover(menu, @"Manage Extensions");
   Check(c.toolbar.extensionButtons.count == 2, @"unpin removes a toolbar button (live)");
   {
     int kept = 0;
@@ -2165,10 +2165,10 @@ void CheckFooterHover(NSView* list, NSString* title) {
   Check(ButtonWithToolTipIn(list, @"Show in Finder") && ButtonWithToolTipIn(list, @"Cancel"),
         @"rows offer show in Finder / cancel");
   Snapshot(list.window, @"toolbar-downloads", nil);
+  CheckFooterHover(list, @"Show all downloads");
   [ButtonWithToolTipIn(list, @"Cancel") performClick:nil];
   Spin(0.05);
   list = c.toolbar.popover.contentViewController.view;
-  CheckFooterHover(list, @"Show all downloads");
   Check(model.store.downloads[0].state == XNDownloadStateCancelled && ContainsLabel(list, @"Cancelled") &&
             !c.toolbar.downloadsProgressShown,
         @"cancel stops the download; popover and ring update live");
