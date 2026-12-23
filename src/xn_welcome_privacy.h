@@ -6,7 +6,7 @@
 
 #import <AppKit/AppKit.h>
 
-// Third welcome view: Helium's privacy choices, as its own onboarding offers
+// First welcome view: Helium's privacy choices, as its own onboarding offers
 // them (the Xenon services consent toggles and the default search engine),
 // with Helium's wording.
 @interface XNWelcomePrivacyPicker : NSView

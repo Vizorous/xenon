@@ -30,6 +30,7 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
   NSArray<XNWelcomeNavigationButton*>* _buttons;
   NSTextField* _title;
   NSTextField* _subtitle;
+  NSView* _content;
   BOOL _stacked;
   CGFloat _top;
 }
@@ -126,6 +127,15 @@ NSTextField* Centered(NSView* parent, NSString* text, NSFont* font, CGFloat alph
   _subtitle.stringValue = @"Importing again creates additional spaces.";
   if (_buttons.count > 1) [_buttons[1] setTitle:@"Continue"];
   [self layoutButtons];
+}
+
+- (void)setContent:(NSView*)view {
+  [_content removeFromSuperview];
+  _content = view;
+  _intro.hidden = _choices.hidden = view != nil;
+  if (!view) return;
+  view.frame = self.bounds;
+  [self addSubview:view];
 }
 
 // The choices layer covers the whole page, Back (in the intro layer) included:

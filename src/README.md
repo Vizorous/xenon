@@ -1250,6 +1250,12 @@ Xenon not running:
 (Encrypted data such as saved passwords/cookies will not decrypt: the keychain
 item is now "Xenon Storage Key".)
 
+## Welcome: import
+
+The import page runs the import in its own pane: `onImport` returns a view (`XNWelcomeImportSteps`)
+that replaces the page's content until it reports closed. The steps are the sheet's
+(`chromium/xn_import_sheet.mm`, one controller, two shells). See docs/xenon-browser-import.md.
+
 ## Onboarding tour
 
 `xn_tour.{h,mm}` (controller, steps, callout, store), `xn_browser_window_controller_tour.mm` (the window

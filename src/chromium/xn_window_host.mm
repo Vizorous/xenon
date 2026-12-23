@@ -1239,8 +1239,8 @@ NSScreen* ScreenForFrame(NSRect frame) {
     // profile's favicon database while the welcome finishes.
     __weak XNWindowHost* weakHost = self;
     if (![self boundModel].isPrivateWindow) {
-      welcome.onImport = ^(NSWindow* window, void (^imported)(void)) {
-        XNShowBrowserImport(window, imported);
+      welcome.onImport = ^(NSWindow* window, NSString* searchEngine, void (^closed)(BOOL)) {
+        return XNEmbeddedBrowserImport(window, searchEngine, closed);
       };
     }
     welcome.onAppsPicked = ^(NSArray<NSString*>* urls) {

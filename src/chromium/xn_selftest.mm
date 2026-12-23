@@ -115,6 +115,8 @@
 #include "chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_helium_settings.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome_apps.h"
+#import "chrome/browser/ui/cocoa/xenon/xn_welcome_search_menu.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_window.h"
 #include "chrome/browser/ui/cocoa/xenon/chromium/xn_chromium_pathfinder.h"
 #import "chrome/browser/ui/cocoa/xenon/chromium/xn_profile_state.h"
@@ -3651,6 +3653,62 @@ bool PressImportButton(NSWindow* sheet, NSString* label) {
 // not render in a cached display) and writes a PNG.
 void SnapshotImportSheet(NSWindow* sheet, NSWindow* parent, NSString* name) {
   NSString* dir = @"~/git/xenon/docs/xenon-verify/import-ui";
+// The import steps inside the welcome pane, or nil.
+NSView* EmbeddedImportSteps(NSView* page) {
+  return ViewsOfClass(page, NSClassFromString(@"XNImportEmbeddedView")).firstObject;
+}
+XNWelcomeAction* EmbeddedImportButton(NSView* page, NSString* label) {
+  for (NSView* b in ViewsOfClass(EmbeddedImportSteps(page), NSClassFromString(@"XNWelcomeNavigationButton")))
+    if ([b.accessibilityLabel isEqual:label] && !b.hiddenOrHasHiddenAncestor) return (XNWelcomeAction*)b;
+  return nil;
+}
+bool PressEmbedded(NSView* page, NSString* label) {
+  XNWelcomeAction* b = EmbeddedImportButton(page, label);
+  bool pressed = b && b.enabled && [b accessibilityPerformPress];
+  Spin(0.4);  // The button finishes its press before it takes another.
+  return pressed;
+}
+// Esc, Return or Cmd+W as the welcome window receives them. |spin| 0: nothing
+// asynchronous (an import finishing) can happen before the next statement.
+void WelcomeKey(NSWindow* pane, NSString* key, unsigned short code, NSEventModifierFlags flags = 0,
+                double spin = 0.4) {
+  [pane performKeyEquivalent:[NSEvent keyEventWithType:NSEventTypeKeyDown
+                                              location:NSZeroPoint
+                                         modifierFlags:flags
+                                             timestamp:0
+                                          windowNumber:pane.windowNumber
+                                               context:nil
+                                            characters:key
+                           charactersIgnoringModifiers:key
+                                             isARepeat:NO
+                                               keyCode:code]];
+  if (spin > 0) Spin(spin);
+}
+// The welcome window itself (over grey: the glass has only its own window here).
+void SnapshotWelcomeImport(NSWindow* pane, NSString* name) {
+  NSString* dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/Xenon/ImportSelftest"];
+  [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+  for (NSString* mode in @[@"light", @"dark"]) {
+    pane.appearance = [NSAppearance appearanceNamed:[mode isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    Spin(0.45);
+    CGImageRef shot = XNTestImage(@[pane]);
+    Check(shot != nullptr, [NSString stringWithFormat:@"welcome import capture %@ %@", name, mode]);
+    if (!shot) continue;
+    NSSize size = pane.frame.size;
+    NSImage* out = [[NSImage alloc] initWithSize:size];
+    [out lockFocus];
+    [([mode isEqual:@"dark"] ? [NSColor colorWithWhite:0.12 alpha:1] : [NSColor colorWithWhite:0.80 alpha:1]) setFill];
+    NSRectFill(NSMakeRect(0, 0, size.width, size.height));
+    [[[NSImage alloc] initWithCGImage:shot size:size] drawInRect:NSMakeRect(0, 0, size.width, size.height)];
+    [out unlockFocus];
+    CGImageRelease(shot);
+    NSBitmapImageRep* png = [[NSBitmapImageRep alloc] initWithData:out.TIFFRepresentation];
+    [[png representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+        writeToFile:[dir stringByAppendingFormat:@"/welcome-%@-%@.png", name, mode] atomically:YES];
+  }
+  pane.appearance = nil;
+}
+
   [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
   for (NSString* mode in @[@"light", @"dark"]) {
     NSAppearance* appearance = [NSAppearance appearanceNamed:[mode isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
@@ -3705,16 +3763,25 @@ void RunBrowserImport() {
   __block bool accepted = false;
   NSMenu* application = [NSApp.mainMenu itemAtIndex:0].submenu;
   xenon::InstallChromiumSettingsMenuItem();
-  NSMenuItem* command = [application itemWithTitle:@"Import…"];
+    // One engine every profile has, one Xenon does not include.
+    if (!plans.count) {
+      plan.searchKeyword = @"bing.com";
+      plan.searchName = @"Bing";
+    } else {
+      plan.searchName = @"Example Search";
+    }
+  NSString* importTitle = @"Import from Another Browser…";
+  NSMenuItem* command = [application itemWithTitle:importTitle];
   NSUInteger importCount = 0;
   for (NSMenuItem* item in application.itemArray) {
-    if (item.tag == IDC_IMPORT_SETTINGS || [item.title isEqual:@"Import…"]) ++importCount;
+    if (item.tag == IDC_IMPORT_SETTINGS || [item.title isEqual:importTitle] || [item.title isEqual:@"Import…"])
+      ++importCount;
   }
   Check(command && command.tag == IDC_IMPORT_SETTINGS && importCount == 1 && command.target,
-        @"Xenon menu has one Import… command");
-  auto checkSignInNotice = ^(NSWindow* sheet, bool needsText) {
+        @"Xenon menu has one Import from Another Browser… command");
+  auto checkSignInNotice = ^(NSView* root, bool needsText) {
     bool disclosed = !needsText;
-    for (NSTextField* field in ViewsOfClass(sheet.contentView, NSTextField.class)) {
+    for (NSTextField* field in ViewsOfClass(root, NSTextField.class)) {
       if ([field.stringValue containsString:@"won’t import or save passwords"] &&
           [field.stringValue containsString:@"Helium"] &&
           [field.stringValue containsString:@"Chromium’s built-in password saving"] &&
@@ -3723,18 +3790,18 @@ void RunBrowserImport() {
         disclosed = true;
     }
     Check(disclosed, @"import warns that passwords are not saved and sites need a new sign-in");
-    for (NSButton* button in ViewsOfClass(sheet.contentView, NSButton.class)) {
+    for (NSButton* button in ViewsOfClass(root, NSButton.class)) {
       if ([button.title localizedCaseInsensitiveContainsString:@"password"] ||
           [button.title localizedCaseInsensitiveContainsString:@"CSV"]) {
         Check(false, @"import must not offer to read a password file");
         return;
       }
     }
-    Check(sheet != nil, @"no password import option");
+    Check(root != nil, @"no password import option");
   };
   if (command) [NSApp sendAction:command.action to:command.target from:command];
   Check(WaitFor(^{ return window.attachedSheet != nil; }, 2), @"import source sheet opens");
-  checkSignInNotice(window.attachedSheet, false);
+  checkSignInNotice(window.attachedSheet.contentView, false);
   XNImportSheetShowStepForTesting(window.attachedSheet, @"include");
   Spin(0.3);
   {
@@ -3771,22 +3838,22 @@ void RunBrowserImport() {
       shot.skipped = 3;
       [shots addObject:shot];
     }
-    XNPreviewBrowserImportWithNote(window, shots, NO, @"Cookies for Work could not be read: access to Chrome Safe Storage was denied.", nil);
+    XNPreviewBrowserImportWithNote(window, shots, NO, @"Cookies for Work could not be read: access to Chrome Safe Storage was denied.", nil, nil);
     Check(WaitFor(^{ return window.attachedSheet != nil; }, 2), @"multi-profile review opens");
     SnapshotImportSheet(window.attachedSheet, window, @"4-spaces-note");
     PressImportButton(window.attachedSheet, @"Cancel");
     WaitFor(^{ return window.attachedSheet == nil; }, 2);
     Spin(0.2);
-    XNPreviewBrowserImport(window, @[shots[0], shots[2], shots[3]], NO, nil);
+    XNPreviewBrowserImport(window, @[shots[0], shots[2], shots[3]], NO, nil, nil);
     Check(WaitFor(^{ return window.attachedSheet != nil; }, 2), @"two-profile review opens");
     SnapshotImportSheet(window.attachedSheet, window, @"4-spaces-profiles");
     PressImportButton(window.attachedSheet, @"Cancel");
     WaitFor(^{ return window.attachedSheet == nil; }, 2);
     Spin(0.2);
   }
-  XNPreviewBrowserImport(window,plans,NO,^{ accepted = true; });
+  XNPreviewBrowserImport(window,plans,NO,nil,^{ accepted = true; });
   Check(WaitFor(^{ return window.attachedSheet != nil; }, 2), @"space selection sheet opens");
-  checkSignInNotice(window.attachedSheet, true);
+  checkSignInNotice(window.attachedSheet.contentView, true);
   SnapshotImportSheet(window.attachedSheet, window, @"4-spaces");
   XNImportSheetShowStepForTesting(window.attachedSheet, @"importing");
   Spin(0.3);
@@ -3820,11 +3887,14 @@ void RunBrowserImport() {
   XNWelcomeController* welcome = [[XNWelcomeController alloc] initWithScreen:window.screen quiet:YES];
   __block bool useFixture = false;
   __block bool completed = false;
-  welcome.onImport = ^(NSWindow* parent, void (^imported)(void)) {
+  __block NSString* handedOver = nil;
+  __block NSArray* fixtures = nil;
+  __block NSString* fixtureNote = nil;
+  welcome.onImport = ^(NSWindow* parent, NSString* searchEngine, void (^closed)(BOOL)) {
+    handedOver = searchEngine;
     if (useFixture)
-      XNPreviewBrowserImport(parent, @[uiPlan], NO, imported);
-    else
-      XNShowBrowserImport(parent, imported);
+      return XNEmbeddedBrowserImportPreview(parent, fixtures, NO, fixtureNote, searchEngine, closed);
+    return XNEmbeddedBrowserImport(parent, searchEngine, closed);
   };
   [welcome showWithCompletion:^(XNWelcomeChoices* choices) { completed = choices.completed; }];
   NSWindow* pane = welcome.window;
@@ -3833,7 +3903,7 @@ void RunBrowserImport() {
   };
   auto navigationButton = ^NSView*(NSString* title) {
     for (NSView* button in ViewsOfClass(welcome.pageView, NSClassFromString(@"XNWelcomeNavigationButton"))) {
-      if ([button.accessibilityLabel isEqual:title]) return button;
+      if ([button.accessibilityLabel isEqual:title] && !button.hiddenOrHasHiddenAncestor) return button;
     }
     return nil;
   };
@@ -3842,41 +3912,144 @@ void RunBrowserImport() {
   };
   Check(WaitFor(^{ return welcome.introComplete && welcome.startButton.alphaValue > 0.99; }, 15) &&
             [welcome.startButton accessibilityPerformPress] && atPage(1),
-        @"Get Started opens the import choice on slide two");
+        @"Get Started opens the search page");
+  auto searchMenu = ^XNWelcomeSearchMenu*() {
+    return (XNWelcomeSearchMenu*)ViewsOfClass(welcome.pageView, XNWelcomeSearchMenu.class).firstObject;
+  };
+  searchMenu().selectedKeyword = @"kagi";
+  Check(press(@"Continue") && atPage(2) && press(@"Back") && atPage(1) &&
+            [searchMenu().selectedKeyword isEqual:@"kagi"],
+        @"Xenon goodies follow the search page, and Back keeps the pick");
+  searchMenu().selectedKeyword = @"bing";
+  Check(press(@"Continue") && atPage(2) && press(@"Continue") && atPage(3),
+        @"the import choice follows Xenon goodies");
   for (NSString* label in @[@"Back", @"Import from another browser", @"Start fresh"]) {
     NSView* button = navigationButton(label);
     NSPoint center = NSMakePoint(NSMidX(button.bounds), NSMidY(button.bounds));
     Check(button && [welcome.pageView hitTest:[button convertPoint:center toView:welcome.pageView.superview]] == button,
           [NSString stringWithFormat:@"welcome choice receives clicks on %@", label]);
   }
-  Check(press(@"Import from another browser") && WaitFor(^{ return pane.attachedSheet != nil; }, 3),
-        @"welcome import opens the browser picker immediately");
-  checkSignInNotice(pane.attachedSheet, false);
-  Check(PressImportButton(pane.attachedSheet, @"Cancel") && WaitFor(^{ return pane.attachedSheet == nil; }, 2),
-        @"welcome import sheet Cancel closes it");
+  auto steps = ^NSView*() { return EmbeddedImportSteps(welcome.pageView); };
+  auto importStep = ^bool(NSString* title) { return PressEmbedded(welcome.pageView, title); };
+  auto choicesBack = ^bool() { return !steps() && navigationButton(@"Start fresh") != nil && atPage(3); };
+  Check(press(@"Import from another browser") && WaitFor(^{ return steps() != nil; }, 3) && !pane.attachedSheet &&
+            !navigationButton(@"Start fresh"),
+        @"welcome import shows the browser step in the pane, with no sheet");
+  Spin(0.5);
+  checkSignInNotice(steps(), false);
+  Check(pane.firstResponder == steps(),
+        [NSString stringWithFormat:@"the embedded steps take the focus (%@)", pane.firstResponder.className]);
+  Check(EmbeddedImportButton(welcome.pageView, @"Continue") && !EmbeddedImportButton(welcome.pageView, @"Continue").enabled,
+        @"no browser chosen: Continue is off");
+  {
+    NSView* back = EmbeddedImportButton(welcome.pageView, @"Back");
+    NSPoint center = NSMakePoint(NSMidX(back.bounds), NSMidY(back.bounds));
+    Check(back && [pane.contentView hitTest:[back convertPoint:center toView:nil]] == back,
+          @"the embedded Back receives clicks");
+  }
+  SnapshotWelcomeImport(pane, @"1-choose");
+  WelcomeKey(pane, @"\x1b", 53);
+  Check(choicesBack() && registry.spaces.count == before, @"Esc on the browser step returns to the two choices");
+  Check([handedOver isEqual:@"bing"], @"the latest search pick reaches the import");
+  Check(press(@"Import from another browser") && WaitFor(^{ return steps() != nil; }, 3), @"the steps open again");
+  Spin(0.5);
+  Check(importStep(@"Back") && choicesBack(), @"Back on the browser step returns to the two choices");
+  Spin(0.3);
+  Check(press(@"Import from another browser") && WaitFor(^{ return steps() != nil; }, 3), @"the steps open a third time");
+  Spin(0.5);
+  // Shown only, never continued: nothing of the owner's browsers is read.
+  XNImportStepsShowForTesting(steps(), @"include");
   Spin(0.4);
-  Check(atPage(1) && registry.spaces.count == before, @"cancel returns to the choice without importing");
-  Check(press(@"Start fresh") && atPage(2) &&
+  SnapshotWelcomeImport(pane, @"2-include");
+  XNImportStepsShowForTesting(steps(), @"reading");
+  Spin(0.4);
+  SnapshotWelcomeImport(pane, @"3-reading");
+  WelcomeKey(pane, @"w", 13, NSEventModifierFlagCommand);
+  Check(steps() && pane.visible && welcome.page == 3 && !welcome.finished, @"Cmd+W while reading does nothing");
+  WelcomeKey(pane, @"\x1b", 53);
+  Check(steps() && EmbeddedImportButton(welcome.pageView, @"Continue").enabled,
+        @"Esc while reading is Cancel: back to Include");
+  WelcomeKey(pane, @"\x1b", 53);
+  Check(ViewsOfClass(steps(), NSClassFromString(@"XNImportChoice")).count > 0,
+        @"Esc on Include goes back one step, to the browsers");
+  SnapshotWelcomeImport(pane, @"1-choose-picked");
+  WelcomeKey(pane, @"\x1b", 53);
+  Check(choicesBack() && registry.spaces.count == before, @"then out to the two choices, nothing imported");
+  Check(press(@"Start fresh") && atPage(4) &&
             [welcome.pageView isKindOfClass:NSClassFromString(@"XNWelcomeStylePicker")] &&
             registry.spaces.count == before, @"Start fresh goes directly to Style");
-  Check(press(@"Back") && atPage(1), @"Style returns to the import choice");
-  useFixture = true;
-  Check(press(@"Import from another browser") && WaitFor(^{ return pane.attachedSheet != nil; }, 3),
+  Check(press(@"Back") && atPage(3), @"Style returns to the import choice");
+  // Every later step, with synthetic spaces.
+  {
+    NSMutableArray* shots = [NSMutableArray array];
+    for (NSArray* row in @[@[@"Personal", @"Default", @"🌳"], @[@"Side projects", @"Default", @"🚀"],
+                           @[@"Office", @"Work", @"💼"], @[@"Research", @"Work", @"🔬"]]) {
+      XNImportSpace* shot = [XNImportSpace new];
+      shot.name = row[0]; shot.sourceProfile = row[1]; shot.icon = row[2];
+      shot.colors = @[@"#558833"];
+      [shot.favorites addObjectsFromArray:favorites];
+      [shot.pins addObject:@{@"title":@"Work", @"url":@"https://example.test/work"}];
+      [shot.tabs addObjectsFromArray:favorites];
+      [shot.cookies addObject:@{@"host":@"example.test"}];
+      shot.skipped = 3;
+      [shots addObject:shot];
+    }
+    fixtures = shots;
+    fixtureNote = @"Cookies for Work could not be read: access to Chrome Safe Storage was denied.";
+    useFixture = true;
+    Check(press(@"Import from another browser") && WaitFor(^{ return steps() != nil; }, 3), @"synthetic review opens");
+    Spin(0.5);
+    checkSignInNotice(steps(), true);
+    SnapshotWelcomeImport(pane, @"4-spaces");
+    for (NSArray* shot in @[@[@"importing", @"5-importing"], @[@"done", @"6-done"], @[@"empty", @"7-empty"]]) {
+      XNImportStepsShowForTesting(steps(), shot[0]);
+      Spin(0.4);
+      SnapshotWelcomeImport(pane, shot[1]);
+      if ([shot[0] isEqual:@"importing"]) {
+        WelcomeKey(pane, @"\x1b", 53);
+        WelcomeKey(pane, @"w", 13, NSEventModifierFlagCommand);
+        Check(steps() && welcome.page == 3 && pane.visible && !welcome.finished &&
+                  !EmbeddedImportButton(welcome.pageView, @"Cancel"),
+              @"the progress step ignores Esc and Cmd+W");
+      }
+    }
+    XNImportStepsShowForTesting(steps(), @"review");
+    Spin(0.4);
+    Check(importStep(@"Cancel") && choicesBack() && registry.spaces.count == before,
+          @"Cancel on the synthetic review imports nothing");
+  }
+  Spin(0.3);
+  fixtures = @[uiPlan];
+  fixtureNote = nil;
+  Check(press(@"Import from another browser") && WaitFor(^{ return steps() != nil; }, 3),
         @"welcome can import after returning from Style");
-  Spin(0.4);
-  NSWindow* preview = pane.attachedSheet;
-  Check(preview && PressImportButton(preview, @"Import 1 space"), @"preview offers Import 1 space");
-  Check(WaitFor(^{ return pane.attachedSheet && ImportSheetButton(pane.attachedSheet, @"Done"); }, 15) &&
-            welcome.page == 1 && registry.spaces.count == before+1 &&
+  Spin(0.5);
+  SnapshotWelcomeImport(pane, @"4-spaces-one");
+  WelcomeKey(pane, @"\r", 36, 0, 0);
+  Check(steps() && !EmbeddedImportButton(welcome.pageView, @"Import 1 space"), @"Return starts the import");
+  WelcomeKey(pane, @"\x1b", 53, 0, 0);
+  WelcomeKey(pane, @"w", 13, NSEventModifierFlagCommand, 0);
+  Check(steps() && welcome.page == 3 && pane.visible && !welcome.finished,
+        @"Esc and Cmd+W do nothing while the import runs");
+  Check(WaitFor(^{ return EmbeddedImportButton(welcome.pageView, @"Done") != nil; }, 15) &&
+            welcome.page == 3 && !pane.attachedSheet && registry.spaces.count == before+1 &&
             [registry.spaces.lastObject.name isEqual:@"UI import"],
-        @"accepting preview creates one space and shows the result before advancing");
-  Check(PressImportButton(pane.attachedSheet, @"Done"), @"result sheet has Done");
-  Check(atPage(2), @"dismissing import results advances to Style");
-  Check(press(@"Back") && atPage(1) && !navigationButton(@"Start fresh") &&
-            press(@"Continue") && atPage(2) && registry.spaces.count == before+1,
+        @"accepting preview creates one space and shows the result in the pane before advancing");
+  Spin(0.4);
+  SnapshotWelcomeImport(pane, @"6-done-one");
+  Check(importStep(@"Done"), @"result has Done");
+  Check(atPage(4) && !EmbeddedImportSteps(pane.contentView), @"dismissing import results advances to Style");
+  {
+    Profile* made = [registry loadedProfileForSpace:registry.spaces.lastObject];
+    TemplateURLService* turls = made ? ChromeAutocompleteProviderClient(made).GetTemplateURLService() : nullptr;
+    const TemplateURL* dsp = turls ? turls->GetDefaultSearchProvider() : nullptr;
+    Check(dsp && dsp->keyword() == u"bing.com", @"a space without an old engine gets the Welcome pick");
+  }
+  Check(press(@"Back") && atPage(3) && !navigationButton(@"Start fresh") &&
+            press(@"Continue") && atPage(4) && registry.spaces.count == before+1,
         @"going back after import offers Continue without duplicating the import");
-  Check(press(@"Continue") && atPage(3) && press(@"Continue") && atPage(4) &&
-            press(@"Skip for now") && atPage(5), @"setup reaches the password manager page");
+  Check(press(@"Continue") && atPage(5) &&
+            press(@"Skip for now") && atPage(6), @"setup reaches the password manager page");
   bool explained = false;
   for (NSTextField* field in ViewsOfClass(welcome.pageView, NSTextField.class)) {
     if ([field.stringValue containsString:@"Helium"] &&
@@ -3885,8 +4058,8 @@ void RunBrowserImport() {
       explained = !field.hiddenOrHasHiddenAncestor && NSMinY(field.frame) > 200;
   }
   Check(explained, @"password manager page explains Helium's policy above the install status");
-  Check(press(@"Skip for now") && atPage(6) &&
-            press(@"I'm juggling a few right now") && atPage(7) &&
+  Check(press(@"Skip for now") && atPage(7) &&
+            press(@"I'm juggling a few right now") && atPage(8) &&
             press(@"Leave me alone, I know what I'm doing") &&
             WaitFor(^{ return completed && !pane.visible; }, 4),
         @"remaining welcome pages complete without a second import prompt");
@@ -3908,8 +4081,15 @@ void RunBrowserImport() {
   Spin(0.4);
   before = registry.spaces.count;
   __block NSArray<XNStoredSpace*>* added = nil;
-  XNImportSpaces(nil,plans,YES,^(NSArray* created, NSArray* errors) {
-    Check(errors.count == 2 && [errors.firstObject containsString:@"Web Store links"], @"offline extensions use Web Store fallback");
+  XNImportSpaces(nil,plans,YES,@"google",^(NSArray* created, NSArray* errors) {
+    NSArray* links = [errors filteredArrayUsingPredicate:
+        [NSPredicate predicateWithFormat:@"SELF CONTAINS 'Web Store links'"]];
+    Check(links.count == 2, @"offline extensions use Web Store fallback");
+    NSArray* engines = [errors filteredArrayUsingPredicate:
+        [NSPredicate predicateWithFormat:@"SELF CONTAINS 'was not available'"]];
+    Check(errors.count == 3 && engines.count == 1 && [engines.firstObject containsString:@"Office uses Google"] &&
+              [engines.firstObject containsString:@"Example Search"],
+          @"an engine Xenon lacks is named in the results");
     added = created;
   });
   Check(WaitFor(^{ return added != nil; }, 25) && added.count == 2 && registry.spaces.count == before+2,
@@ -3926,6 +4106,18 @@ void RunBrowserImport() {
     if (!profile) continue;
     XNProfileState* state = [XNProfileState stateForProfile:profile];
     Check([space.backgroundHexes.firstObject isEqual:@"#558833"] && [space.emoji isEqual:@"🌳"], @"space look");
+  {
+    auto engineOf = ^std::u16string(Profile* profile) {
+      TemplateURLService* turls =
+          profile ? ChromeAutocompleteProviderClient(profile).GetTemplateURLService() : nullptr;
+      const TemplateURL* dsp = turls ? turls->GetDefaultSearchProvider() : nullptr;
+      return dsp ? dsp->keyword() : std::u16string();
+    };
+    const std::u16string known = engineOf([registry loadedProfileForSpace:added[0]]);
+    const std::u16string fallback = engineOf([registry loadedProfileForSpace:added[1]]);
+    Check(known == u"bing.com", @"the old engine wins over the Welcome pick");
+    Check(fallback == u"google.com", @"an engine Xenon lacks falls back to the Welcome pick");
+  }
     Check(state.favorites.count == 1 && state.archive.count == 1, @"favorites and archive");
     Check(state.tabs.count == 3 && state.tabs.firstObject.pinned &&
           [state.tabs.firstObject.folderID isEqual:@"folder"] && !state.tabs.lastObject.pinned,

@@ -194,7 +194,7 @@ bool ShowNativeSettings(Profile* profile) {
 }
 
 - (void)importBrowser:(id)sender {
-  if (NSWindow* window = [self importWindow]) XNShowBrowserImport(window, ^{});
+  if (NSWindow* window = [self importWindow]) XNShowBrowserImport(window, nil, ^{});
 }
 
 - (void)openChromiumSettings:(id)sender {
@@ -216,7 +216,7 @@ bool InstallChromiumSettingsMenuItem() {
   // Reuse the stock Import Bookmarks and Settings item in the application
   // menu. Keep its tag so rebuilding a window cannot duplicate the command.
   if (NSMenuItem* item = [app itemWithTag:IDC_IMPORT_SETTINGS]) {
-    item.title = @"Import…";
+    item.title = @"Import from Another Browser…";
     item.target = target;
     item.action = @selector(importBrowser:);
   }

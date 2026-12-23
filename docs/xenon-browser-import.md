@@ -1,20 +1,25 @@
 # Importing browser data on macOS
 
-After **Get Started**, choose **Import from another browser** to open the picker
-immediately. Cancel returns to the choice. **Start fresh** skips import and
-continues to Style. To import later, open a regular browser window and choose
-**Xenon → Import…** in the macOS menu bar.
+**Get Started** opens the privacy page, where you pick a search engine, then
+**Xenon goodies**, then **Import data or start fresh?**. **Import from another
+browser** runs the import inside the Welcome pane, in that page's place; **Start
+fresh** skips it and continues to Style. To import later, open a regular browser
+window and choose **Xenon → Import from Another Browser…** in the macOS menu
+bar, which opens the same steps in a sheet.
 
-Close the source browser before reading its profile. Import is one sheet with
-three pages: **1. Browser** (a card for every supported browser; those with data
-come first, others are dimmed "Not found" and ask for a profile folder on
-Continue), **2. Include** (switches: Stay signed in, Browsing history, Extensions,
-Arc link rules for Arc), **3. Spaces** (reads every profile of the browser and
-lists its spaces under a header per profile, each with count chips and a switch).
-Return = Continue, Esc = Cancel. Cancel before **Import** to leave existing
-profiles alone. Cancel before **Import** to
-leave existing profiles alone. During setup, dismiss the result to continue
-to Style. Going back after an import keeps the new spaces.
+Close the source browser before reading its profile. The import has three
+steps: **1. Browser** (a card for every supported browser; those with data come
+first, others are dimmed "Not found" and ask for a profile folder on Continue),
+**2. Include** (switches: Stay signed in, Browsing history, Extensions, Arc link
+rules for Arc), **3. Spaces** (reads every profile of the browser and lists its
+spaces under a header per profile, each with count chips and a switch), followed
+by progress and the result. Return is the primary button. Esc is Back / Cancel:
+on the first step of the sheet it closes it, and in the Welcome it returns to the
+two choices. While an import runs, the Welcome ignores Esc and Cmd+W. Cancel
+before **Import** to leave existing profiles alone. During setup, **Done** on the
+result continues to Style; going back after an import keeps the new spaces and
+offers Continue instead of a second import. Extension install prompts and folder
+pickers attach to the Welcome window.
 
 Each selected space gets a **new Chromium profile**, even if two source spaces
 shared a profile. Repeating an import creates another copy. Pages load when
@@ -39,6 +44,18 @@ Optional history copies URL, title, visit count and last visit when available.
 A shared source profile supplies history to each selected space using that
 profile. Arc link rules with one URL condition and a specific space destination
 become Pathfinder suggestions.
+
+Each new profile's default search engine is, in order:
+
+1. the source profile's engine, when Xenon already has it (Google country domains
+   count as Google);
+2. else the engine picked on the Welcome's privacy page;
+3. else, when importing from the menu, Xenon's own default.
+
+When a source engine cannot be kept, the result names it, the space and the
+engine used instead. Custom search URLs are never added. A missing setting means
+Google for Chrome, Chromium, Arc, Dia and Opera, Bing for Edge, and no known
+engine for other browsers. Safari, Arc Markdown and bookmark files carry none.
 
 **Xenon won’t import or save passwords.** Xenon is based on Helium, which
 disables Chromium’s built-in password saving. Use a third-party password
@@ -96,8 +113,8 @@ build/tools/import_reader_test
 
 Run `browser-import` followed by `browser-import-restart` with the quiet
 runner on Testing Display following AGENTS.md. The first phase verifies
-the application menu, onboarding choices, password warning, the cookie option
-(off by default) and picker. It
+the application menu and its sheet, the steps embedded in the Welcome pane, the
+password warning, the cookie option (off by default) and picker. It
 uses synthetic spaces, mock Keychain and intercepted Web Store requests.
 The second checks tab restoration, history, routing and profile isolation
 after relaunch. The `profiles` and `welcome` phases cover the surrounding flows.

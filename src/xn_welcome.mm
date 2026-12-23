@@ -570,6 +570,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   XNWelcomeAppPicker* _picker;
   XNWelcomePasswordPicker* _passwords;
   XNWelcomeChoicePicker* _default;
+  NSView<XNWelcomeImportSteps>* _importSteps;  // Shown in _importPicker's place.
   XNWelcomeChoicePicker* _tourPage;  // The last page: how much of a tour.
   NSArray<NSView*>* _pages;
   // Page zero is the greeting. _page eases towards _target and
@@ -868,13 +869,18 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 - (void)escape {
   if (_window.attachedSheet) return;
   if (self.pageView == _privacy && [_privacy closeMenu]) return;
+  if (_importSteps) {
+    [_importSteps escape];
+    return;
+  }
   if (_clickedAt && _target > 0) [self goToPage:_target - 1];
   else if (!_clickedAt) [self finishEarly];
 }
 
 // Esc on the first view or Cmd+W: the welcome goes, only the defaults apply.
 - (void)finishEarly {
-  if (_finishAt || !_window || _window.attachedSheet) return;
+  if (_finishAt || !_window || _window.attachedSheet || _importSteps.importing) return;
+  [self removeImportSteps];
   _choices.completed = NO;
   _finishAt = CACurrentMediaTime() - _start;
   _window.ignoresMouseEvents = YES;
@@ -890,6 +896,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   _lastAge = age;
   [_window makeFirstResponder:_window];
   _window.ignoresMouseEvents = YES;
+  if (_importSteps.importing) return;
   _link.paused = NO;
 }
 
@@ -962,8 +969,9 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
                                                                 @"Leave me alone, I know what I'm doing" ]];
     _tourPage.onChoose = ^(NSInteger index) { [weakSelf finishWithTour:index]; };
 
-    _pages = _importPicker ? @[_importPicker, _style, _privacy, _picker, _passwords, _default, _tourPage]
-                           : @[_style, _privacy, _picker, _passwords, _default, _tourPage];
+    // Search first: the import falls back to the engine picked there.
+    _pages = _importPicker ? @[_privacy, _importPicker, _style, _picker, _passwords, _default, _tourPage]
+                           : @[_privacy, _style, _picker, _passwords, _default, _tourPage];
     for (NSView* page in _pages) {
       ClipToPane(page.layer);
       [(id)page setOnBack:^{ [weakSelf goToPage:weakSelf.page - 1]; }];
@@ -977,18 +985,14 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 }
 
 - (void)chooseImport:(BOOL)shouldImport {
-  if (_finishAt || self.pageView != _importPicker || _window.attachedSheet) return;
+  if (_finishAt || self.pageView != _importPicker || _window.attachedSheet || _importSteps) return;
   if (!shouldImport) {
     [self goToPage:_target + 1];
     return;
   }
   __weak XNWelcomeController* weakSelf = self;
-  self.onImport(_window, ^{
-    XNWelcomeController* controller = weakSelf;
-    if (!controller) return;
-    [controller->_importPicker showImportComplete];
-    if (controller.pageView == controller->_importPicker)
-      [controller goToPage:controller.page + 1];
+  NSView<XNWelcomeImportSteps>* steps = self.onImport(_window, _choices.searchEngine, ^(BOOL imported) {
+    [weakSelf closeImport:imported];
   });
 }
 
@@ -999,6 +1003,25 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   _choices.appearance = [name isEqualToString:@"light"]  ? XNAppearanceChoiceLight
                         : [name isEqualToString:@"dark"] ? XNAppearanceChoiceDark
                                                          : XNAppearanceChoiceSystem;
+  if (!steps) return;
+  _importSteps = steps;
+  [_importPicker setContent:steps];
+}
+
+- (void)removeImportSteps {
+  if (!_importSteps) return;
+  _importSteps = nil;
+  [_importPicker setContent:nil];
+}
+
+- (void)closeImport:(BOOL)imported {
+  if (!_importSteps) return;
+  [self removeImportSteps];
+  [_window makeFirstResponder:self.pageView];
+  NSAccessibilityPostNotification(_importPicker, NSAccessibilityLayoutChangedNotification);
+  if (!imported) return;
+  [_importPicker showImportComplete];
+  if (self.pageView == _importPicker) [self goToPage:_target + 1];
   [self goToPage:_target + 1];
 }
 

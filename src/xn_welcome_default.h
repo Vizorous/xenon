@@ -23,6 +23,9 @@
 // Import page: after a finished import, "Data imported" and Continue in
 // place of the second answer.
 - (void)showImportComplete;
+// Import page: |view| in place of the page's own content (Back included), sized
+// to the page; nil brings the content back.
+- (void)setContent:(NSView*)view;
 - (void)setReveal:(double)progress reduceMotion:(BOOL)reduceMotion;
 // Scripted demo for --preview-interaction: presses the first answer.
 - (void)previewStep:(int)step;

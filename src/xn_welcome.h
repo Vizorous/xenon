@@ -3,8 +3,9 @@
 //
 // The first-launch welcome: a borderless glass pane in its own window. A
 // water drop lands on the screen, the pane forms from its ripples, "Hello
-// there!" and the Xenon mark appear, then "Get Started" leads through Import,
-// Style, Privacy, Apps, Password manager and Default browser. The browser
+// there!" and the Xenon mark appear, then "Get Started" leads through Privacy
+// (with the search engine), Import, Style, Apps, Password manager, Default
+// browser and the tour. The browser
 // window is not on screen meanwhile; the host shows it from |completion|.
 //
 // No Chromium dependencies. Glass and ripples read what is behind the window
@@ -57,6 +58,15 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)defaultChoices;
 @end
 
+// The import steps the host puts in the Welcome's pane (XNWelcomeController's
+// onImport). The Welcome sets the view's frame before adding it.
+@protocol XNWelcomeImportSteps <NSObject>
+// Reading or importing: Esc, Cmd+W and page changes are ignored meanwhile.
+@property(nonatomic, readonly) BOOL importing;
+// Esc: back one step, or out of the steps from the first one.
+- (void)escape;
+@end
+
 @interface XNWelcomeController : NSObject
 // Centred on |screen| (nil: the main screen). |quiet|: no sound, never
 // activates or takes key (tests, background launches).
@@ -68,8 +78,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL finished;
 
 // The browser supplies its importer before showing the welcome. Hosts without
-// one skip the import page. Call imported after dismissing a successful result.
-@property(nonatomic, copy, nullable) void (^onImport)(NSWindow* window, void (^imported)(void));
+// one skip the import page, which follows the search page: it returns the view
+// with the import steps, shown in the page's place (nil: nothing to show).
+// |searchEngine| is the keyword picked on the search page ("duckduckgo"...), the
+// import's fallback for a profile whose old engine cannot be kept. |window| is
+// for prompts. Call |closed| when the person leaves the steps: YES after a
+// successful result (the Welcome moves on), NO to show the two choices again.
+@property(nonatomic, copy, nullable) NSView<XNWelcomeImportSteps>* _Nullable (^onImport)
+    (NSWindow* window, NSString* searchEngine, void (^closed)(BOOL imported));
 
 // Tests: the page shown (0 the greeting; the last page is the tour) and,
 // once the drop settled, the

@@ -223,6 +223,7 @@ void Next(NSWindow* window,
           NSArray<XNImportSpace*>* plans,
           NSUInteger index,
           BOOL routes,
+          NSString* searchFallback,
           NSMutableArray* created,
           NSMutableArray* errors,
           void (^finish)(void)) {
@@ -247,7 +248,7 @@ void Next(NSWindow* window,
                    Profile* current = [registry loadedProfileForSpace:target];
                    void (^advance)(void) = ^{
                      dispatch_async(dispatch_get_main_queue(), ^{
-                       Next(window, plans, index + 1, routes, created, errors, finish);
+                       Next(window, plans, index + 1, routes, searchFallback, created, errors, finish);
                      });
                    };
                    if (!current || !state.loaded || !state.persistent ||
@@ -266,16 +267,34 @@ void Next(NSWindow* window,
                                                                   static_cast<unsigned long>(plan.cookies.count)]];
                    [created addObject:target];
                    NSMutableArray* fallback = [NSMutableArray array];
-                   ReviewExtension(window, target, plan.extensions, 0, fallback, ^{
-                     if (fallback.count && [registry spaceWithID:target.identifier] == target) {
-                       AddReviewLinks(state, fallback);
-                       [errors
-                           addObject:[NSString
-                                         stringWithFormat:@"%@ has %lu Web Store links in Review extensions.",
-                                                          target.name, fallback.count]];
-                     }
-                     advance();
-                   });
+                   void (^review)(void) = ^{
+                     ReviewExtension(window, target, plan.extensions, 0, fallback, ^{
+                       if (fallback.count && [registry spaceWithID:target.identifier] == target) {
+                         AddReviewLinks(state, fallback);
+                         [errors
+                             addObject:[NSString
+                                           stringWithFormat:@"%@ has %lu Web Store links in Review extensions.",
+                                                            target.name, fallback.count]];
+                       }
+                       advance();
+                     });
+                   };
+                   // The source's engine if the new profile has it, else the
+                   // Welcome's pick, else the profile's own default.
+                   if (!plan.searchName && !searchFallback) {
+                     review();
+                     return;
+                   }
+                   XNSetImportedSearchEngine(
+                       current, plan.searchKeyword, searchFallback, ^(BOOL kept, NSString* used) {
+                         if (!kept && plan.searchName)
+                           [errors addObject:used ? [NSString stringWithFormat:@"%@ uses %@; %@ was not available.",
+                                                                               target.name, used, plan.searchName]
+                                                  : [NSString stringWithFormat:
+                                                        @"%@ keeps Xenon’s default search engine; %@ was not set.",
+                                                        target.name, plan.searchName]];
+                         review();
+                       });
                  };
                  if (!state || state.loaded) {
                    apply();
@@ -298,10 +317,11 @@ void Next(NSWindow* window,
 void XNImportSpaces(NSWindow* window,
                     NSArray<XNImportSpace*>* spaces,
                     BOOL routes,
+                    NSString* searchFallback,
                     void (^done)(NSArray<XNStoredSpace*>*, NSArray<NSString*>*)) {
   NSMutableArray* created = [NSMutableArray array];
   NSMutableArray* errors = [NSMutableArray array];
-  Next(window, spaces, 0, routes, created, errors, ^{
+  Next(window, spaces, 0, routes, searchFallback, created, errors, ^{
     done(created, errors);
   });
 }
