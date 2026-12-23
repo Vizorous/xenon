@@ -1035,6 +1035,12 @@ Owner request: Arc's recent-tab switcher. Files: `xn_tab_switcher.{h,mm}` (sessi
 
 Tests: Helium `tab-switcher` (Home: 8 tabs visited out of order, MRU order, six cards, ⌃⇥ shows the panel at once on MRU[1], Esc cancels and the page's keydown listener saw no Tab / Escape, held panel centred with previews for the shown and previous tab, ⇥ / ⇧⇥ wrap, release switches, quick taps toggle, a card click switches; Iso Space: only its tabs, its own order, a Space switch closes the panel, Home's history unchanged and used again; rebinding to ⌃⌥⇥: ⌃⇥ dead, ⌃⌥⇥ opens and advances, releasing ⌥ with ⌃ still down switches; Chromium's Next Tab menu item has no ⌃⇥). Standalone `TestTabSwitcher` (same flow on the mock; compiled, not run: owner present).
 
+## About page branding (2026-12-22)
+
+- In-browser logos (`product_logo*`, vector icons) are Xenon's: `resources/branding/`, listed in `resources/xenon_resources.txt`, copied over Helium's by the `helium_resources` wrapper in `dev.sh`. Redraw them with `devutils/xenon_logos.py` when the app icon changes.
+- Copyright reads "The Xenon Authors" (`RENAME_ALL` in `devutils/xenon_names.py`, `BRANDING` in `xenon-rebrand-core.patch`). The credits line names and links Helium, Ungoogled Chromium and Chromium, and is a fixed English string in `xenon-about.patch`: the name passes would rename "Chromium" in a `.grd` message.
+- The open source link is `xenon://credits`. Credits list Ardia (GPL-3.0, `src/chromium/ARDIA_LICENSE`) and Cra (MIT, `src/chromium/CRA_LICENSE`). The full credits page exists in Release builds only; dev builds show a sample page.
+
 ## New tabs open on top (2026-12-23)
 
 - Owner request: a new tab (⌘T, New Tab, any opened address or restored archive entry) becomes the first row of the unpinned section, right under "+ New Tab", not the last. `-newItemForContents:atStripIndex:` in the Chromium engine; `addNewTabWithURL:` in the mock.

@@ -1,0 +1,37 @@
+# Xenon's in-browser logos, copied over Helium's after its own resources
+# (___xenon_logos in dev.sh). Same format and targets as helium_resources.txt.
+
+branding/product_logo.png components/resources/default_100_percent/chromium/product_logo.png
+branding/product_logo_white.png components/resources/default_100_percent/chromium/product_logo_white.png
+branding/product_logo_200.png components/resources/default_200_percent/chromium/product_logo.png
+branding/product_logo_white_200.png components/resources/default_200_percent/chromium/product_logo_white.png
+branding/product_logo_22_mono.png chrome/app/theme/chromium/product_logo_22_mono.png
+branding/product_logo.svg chrome/app/theme/chromium/product_logo.svg
+branding/product_logo.icon chrome/app/vector_icons/browser_logo.icon
+branding/product_logo.icon chrome/app/vector_icons/browser_logo_old.icon
+branding/product_logo.icon chrome/app/vector_icons/chrome_product.icon
+branding/product_logo.icon components/omnibox/browser/vector_icons/chrome_product.icon
+branding/product_logo.icon components/omnibox/browser/vector_icons/product_chrome_refresh.icon
+branding/product_logo.icon components/omnibox/browser/vector_icons/product_chrome_refresh_old.icon
+branding/product_logo.icon components/omnibox/browser/vector_icons/product_old.icon
+branding/product_logo.icon components/vector_icons/chromium/product.icon
+branding/product_logo_color.icon components/vector_icons/chromium/product_refresh.icon
+branding/product_logo.icon ui/message_center/vector_icons/chrome_product.icon
+branding/product_logo.icon ui/message_center/vector_icons/product_old.icon
+branding/product_logo_16.png chrome/app/theme/chromium/product_logo_16.png
+branding/product_logo_24.png chrome/app/theme/chromium/product_logo_24.png
+branding/product_logo_48.png chrome/app/theme/chromium/product_logo_48.png
+branding/product_logo_64.png chrome/app/theme/chromium/product_logo_64.png
+branding/product_logo_128.png chrome/app/theme/chromium/product_logo_128.png
+branding/product_logo_256.png chrome/app/theme/chromium/product_logo_256.png
+branding/product_logo_16.png chrome/app/theme/default_100_percent/chromium/product_logo_16.png
+branding/product_logo_32.png chrome/app/theme/default_100_percent/chromium/product_logo_32.png
+branding/product_logo_32.png chrome/app/theme/default_200_percent/chromium/product_logo_16.png
+branding/product_logo_64.png chrome/app/theme/default_200_percent/chromium/product_logo_32.png
+branding/product_logo_24.png chrome/app/theme/chromium/linux/product_logo_24.png
+branding/product_logo_48.png chrome/app/theme/chromium/linux/product_logo_48.png
+branding/product_logo_64.png chrome/app/theme/chromium/linux/product_logo_64.png
+branding/product_logo_128.png chrome/app/theme/chromium/linux/product_logo_128.png
+branding/product_logo_256.png chrome/app/theme/chromium/linux/product_logo_256.png
+branding/product_logo_16.png chrome/app/theme/default_100_percent/chromium/linux/product_logo_16.png
+branding/product_logo_32.png chrome/app/theme/default_100_percent/chromium/linux/product_logo_32.png

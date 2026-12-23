@@ -1,0 +1,10 @@
+// Xenon's mark: two crossed bars with round ends.
+
+CANVAS_DIMENSIONS, 56,
+STROKE, 9,
+MOVE_TO, 9, 9,
+LINE_TO, 47, 47,
+NEW_PATH,
+STROKE, 9,
+MOVE_TO, 47, 9,
+LINE_TO, 9, 47

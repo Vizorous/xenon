@@ -93,6 +93,11 @@ KEEP_BEFORE = re.compile(r'development of $')
 ELISION = re.compile(r"(?<!\w)(\w{1,4})['\u2019]$")
 ELISION_DE = {'fr': ('d',), 'ca': ('d',)}
 
+# Messages where every "Helium" is renamed, KEEP_* or not: the product's own
+# copyright line, "The Helium Authors" -> "The Xenon Authors". Helium is credited
+# in the About page text (patches/xenon/xenon-about.patch).
+RENAME_ALL = {'IDS_ABOUT_VERSION_COMPANY_NAME', 'IDS_ABOUT_VERSION_COPYRIGHT'}
+
 # Messages whose English text is not a plain rename. Text is the owner's wording
 # (welcome lab, PrivacyPicker.mm). `old` guards against Helium changing the string.
 OVERRIDES = {
@@ -202,6 +207,8 @@ def rewrite_message(message, name):
     Returns (flags, changed, note). flags are the product flags of the original text.
     """
     flags = classify(message)
+    if name in RENAME_ALL:
+        flags = [True] * len(flags)
     note = None
     override = OVERRIDES.get(name)
     if override:

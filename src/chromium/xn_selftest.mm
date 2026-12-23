@@ -10833,8 +10833,8 @@ NSString* EvalJS(content::WebContents* contents, NSString* js);
 // and the rendered text of chrome://settings (several subpages), the About
 // page (chrome://settings/help), chrome://flags, chrome://version,
 // chrome://crashes and chrome://extensions. Allowlist: the open-source licence
-// text and credits (chrome://credits is not visited; a line that mentions a
-// licence or credits is skipped).
+// text and credits (chrome://credits is only checked for Xenon's own entries; a
+// line that mentions a licence or credits is skipped).
 bool HeliumAllowed(NSString* line) {
   NSString* l = line.lowercaseString;
   return [l containsString:@"licen"] || [l containsString:@"credits"] ||
@@ -10914,6 +10914,43 @@ NSString* const kPageTextJS =
     @"for(var c=n.firstChild;c;c=c.nextSibling)w(c);}"
     @"w(document.documentElement);return o.join('\\n');})()";
 
+// The About page: Xenon's copyright line and credits, and the xenon:// link,
+// which must open the credits page in a new tab.
+void CheckAboutPage(Env& e, NSString* text) {
+  NSString* version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+  Check([text containsString:[NSString stringWithFormat:@"Version %@ (", version]],
+        [NSString stringWithFormat:@"about: shows the app's version (%@)", version]);
+  Check([text containsString:@"The Xenon Authors"], @"about: copyright names The Xenon Authors");
+  for (NSString* name in @[ @"Helium Authors", @"Ungoogled Chromium", @"Chromium Project", @"Arc Browser" ]) {
+    Check([text containsString:name], [NSString stringWithFormat:@"about: credits name %@", name]);
+  }
+  int tabs = e.strip->count();
+  NSString* clicked = EvalJS(e.strip->GetActiveWebContents(),
+      @"(() => { const find = r => { for (const n of r.querySelectorAll('*')) {"
+      @" if (n.matches('a[href^=\"xenon://credits\"]')) return n;"
+      @" const f = n.shadowRoot && find(n.shadowRoot); if (f) return f; } return null; };"
+      @" const a = find(document); if (!a) return 'no link'; a.click(); return 'clicked'; })()");
+  Check([clicked isEqualToString:@"clicked"],
+        [NSString stringWithFormat:@"about: has a xenon://credits link (%@)", clicked]);
+  Spin(2);
+  Check(e.strip->count() == tabs + 1, @"about: the credits link opens one new tab");
+}
+
+void CheckCreditsPage(Env& e) {
+  OpenURLTab(e, @"chrome://credits/", "credits");
+  Spin(2);
+  NSString* names = EvalJS(e.strip->GetActiveWebContents(),
+      @"[...document.querySelectorAll('.product .title')].map(n => n.textContent.trim()).join('\\n')");
+  if (names.length == 0) {
+    Note(@"credits: sample page (generate_about_credits is Release only), not checked");
+    return;
+  }
+  NSArray<NSString*>* list = [names componentsSeparatedByString:@"\n"];
+  for (NSString* name in @[ @"Ardia", @"Cra", @"ungoogled-chromium" ]) {
+    Check([list containsObject:name], [NSString stringWithFormat:@"credits: lists %@", name]);
+  }
+}
+
 void RunText() {
   Env e;
   if (!MakeEnv(&e)) {
@@ -10959,7 +10996,11 @@ void RunText() {
     NSString* line = FirstHeliumLine(text ?: @"");
     Check(line == nil, [NSString stringWithFormat:@"text: %@ says no Helium (%@)", url,
                                                   line ? [line substringToIndex:MIN(line.length, 80)] : @"ok"]);
+    if ([url hasSuffix:@"settings/help"]) {
+      CheckAboutPage(e, text);
+    }
   }
+  CheckCreditsPage(e);
 }
 
 void RunPathfinder() {

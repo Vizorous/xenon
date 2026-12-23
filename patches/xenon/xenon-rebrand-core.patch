@@ -18,7 +18,7 @@ branding patch adds. Applied after Helium's patches.
 +PRODUCT_SHORTNAME=Xenon
 +PRODUCT_INSTALLER_FULLNAME=Xenon Installer
 +PRODUCT_INSTALLER_SHORTNAME=Xenon Installer
-+COPYRIGHT=Copyright @LASTCHANGE_YEAR@ Xenon Browser. All rights reserved.
++COPYRIGHT=Copyright @LASTCHANGE_YEAR@ The Xenon Authors. All rights reserved.
 +MAC_BUNDLE_ID=com.vizorous.xenon
  MAC_CREATOR_CODE=Cr24
  MAC_TEAM_ID=S4Q33XPHB4

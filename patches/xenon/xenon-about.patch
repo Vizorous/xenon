@@ -1,0 +1,136 @@
+Xenon: the About page credits Helium, Ungoogled Chromium and Chromium, links to
+xenon://credits, and credits list Ardia and Cra.
+
+--- a/chrome/browser/resources/settings/about_page/about_page.html.ts
++++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
+@@ -98,7 +98,10 @@ export function getHtml(this: SettingsAb
+     </div>
+ 
+     <div class="info-section">
+-      <div class="secondary">$i18nRaw{aboutProductLicense}</div>
++      <div class="secondary" @click="${this.onLicenseClick_}"
++          @auxclick="${this.onLicenseAuxclick_}">
++        $i18nRaw{aboutProductLicense}
++      </div>
+     </div>
+ <if expr="_google_chrome or _is_chrome_for_testing_branded">
+     <div class="secondary">
+--- a/chrome/browser/resources/settings/about_page/about_page.ts
++++ b/chrome/browser/resources/settings/about_page/about_page.ts
+@@ -328,6 +328,21 @@ export class SettingsAboutPageElement ex
+     window.location.href = loadTimeData.getString('managementPageUrl');
+   }
+ 
++  // Xenon: the renderer cannot load xenon:// itself, so open the chrome:// page
++  // behind the link. The address bar shows it as xenon://.
++  protected onLicenseClick_(e: MouseEvent) {
++    const link = (e.target as HTMLElement).closest('a');
++    if (link?.protocol !== 'xenon:' || e.button > 1) {
++      return;
++    }
++    e.preventDefault();
++    window.open(link.href.replace(/^xenon:/, 'chrome:'), '_blank', 'noopener');
++  }
++
++  protected onLicenseAuxclick_(e: MouseEvent) {
++    this.onLicenseClick_(e);
++  }
++
+   protected onProductLogoClick_() {
+     this.$.productLogo.animate(
+         {
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -832,7 +832,9 @@ base::WeakPtr<content::NavigationHandle>
+   }
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
+-  if (!params->initiator_origin &&
++  // Xenon: also from links in internal pages (About page credits).
++  if ((!params->initiator_origin ||
++       params->initiator_origin->scheme() == content::kChromeUIScheme) &&
+       params->url.scheme() == content::kHeliumUIScheme) {
+     GURL::Replacements replacements;
+     replacements.SetSchemeStr(content::kChromeUIScheme);
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -172,6 +172,7 @@
+ 
+ #if BUILDFLAG(IS_LINUX)
+ #include "base/environment.h"
++#include "base/strings/strcat.h"
+ #include "ui/display/screen.h"
+ #endif
+ 
+@@ -392,11 +393,28 @@ void AddAboutStrings(content::WebUIDataS
+           l10n_util::GetStringUTF16(IDS_ABOUT_VERSION_COPYRIGHT),
+           base::Time::Now()));
+ 
+-  std::u16string license = l10n_util::GetStringFUTF16(
+-      IDS_VERSION_UI_LICENSE, chrome::kChromiumProjectURL,
+-      chrome::kChromeUICreditsURL16,
+-      l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB));
+-  html_source->AddString("aboutProductLicense", license);
++  // Xenon: its own credits, not translated (IDS_VERSION_UI_LICENSE would go
++  // through the name substitution, which renames every "Chromium").
++  // about_page.ts opens the xenon:// link.
++  auto link = [new_tab = l10n_util::GetStringUTF16(
++                   IDS_SETTINGS_OPENS_IN_NEW_TAB)](std::u16string_view url,
++                                                   std::u16string_view text) {
++    return base::StrCat({u"<a target=\"_blank\" href=\"", url,
++                         u"\" aria-description=\"", new_tab, u"\">", text,
++                         u"</a>"});
++  };
++  html_source->AddString(
++      "aboutProductLicense",
++      base::StrCat(
++          {u"Xenon is made possible by the incredible work done by the ",
++           link(u"https://github.com/imputnet/helium", u"Helium Authors"),
++           u", ",
++           link(u"https://github.com/ungoogled-software/ungoogled-chromium",
++                u"Ungoogled Chromium"),
++           u", the ", link(chrome::kChromiumProjectURL, u"Chromium Project"),
++           u" and other ",
++           link(u"xenon://credits/", u"open source software"),
++           u". Inspired by the Arc Browser (Rest in peace, sweet angel)."}));
+ 
+   html_source->AddBoolean("aboutObsoleteNowOrSoon",
+                           ObsoleteSystem::IsObsoleteNowOrSoon());
+--- a/tools/licenses/licenses.py
++++ b/tools/licenses/licenses.py
+@@ -87,6 +87,26 @@ _UGC_LICENSE_METADATA = {
+     'License File': [os.path.join(_REPOSITORY_ROOT, 'third_party', 'ungoogled-chromium', 'LICENSE')],
+ }
+ 
++# Xenon: projects it adapts code from or credits. src/ is linked into the tree.
++_XENON_LICENSE_DIR = os.path.join(
++    _REPOSITORY_ROOT, 'chrome', 'browser', 'ui', 'cocoa', 'xenon', 'chromium')
++_XENON_LICENSE_METADATA = [
++    {
++        'Name': 'Ardia',
++        'URL': 'https://github.com/ardia-browser/ardia',
++        'License': 'GPL-3.0',
++        'Shipped': 'yes',
++        'License File': [os.path.join(_XENON_LICENSE_DIR, 'ARDIA_LICENSE')],
++    },
++    {
++        'Name': 'Cra',
++        'URL': 'https://github.com/crabrowser/cra',
++        'License': 'MIT',
++        'Shipped': 'yes',
++        'License File': [os.path.join(_XENON_LICENSE_DIR, 'CRA_LICENSE')],
++    },
++]
++
+ # Paths from the root of the tree to directories to skip.
+ PRUNE_PATHS = set(
+   [
+@@ -1072,7 +1092,7 @@ def _DiscoverMetadatas(args):
+       LogParseDirErrors(errors)
+ 
+   metadatas.sort(key=lambda m: (m['Name'].lower(), m['dir']))
+-  metadatas = [_CHROMIUM_LICENSE_METADATA] + [_UGC_LICENSE_METADATA] + metadatas
++  metadatas = [_CHROMIUM_LICENSE_METADATA] + [_UGC_LICENSE_METADATA] + _XENON_LICENSE_METADATA + metadatas
+   return metadatas, had_errors
+ 
+ 

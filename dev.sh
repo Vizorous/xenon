@@ -13,6 +13,8 @@
 #                          (listed in helium/patches/series by `he prepare`).
 #   patches/helium/        patches to Helium's own scripts (packaging).
 #   resources/assets/      Xenon's icons, copied over Helium's.
+#   resources/branding/    Xenon's in-browser logos, copied over Helium's
+#                          (list: resources/xenon_resources.txt).
 #   devutils/xenon_names.py
 #                          the name pass: after Helium's name substitution and
 #                          translations it turns Helium (the browser) into Xenon
@@ -262,6 +264,16 @@ ___xenon_wrap ___helium_apply_translations
 ___helium_apply_translations() {
     ___xenon_orig___helium_apply_translations "$@" || return
     ___xenon_names xtb
+}
+
+# Xenon's in-browser logos (About page, chrome://version, vector icons), copied
+# over the ones Helium's resources step puts in the tree. Covers `he resources`,
+# `he setup` and prepare_sources, which all call helium_resources.
+___xenon_wrap helium_resources
+helium_resources() {
+    ___xenon_orighelium_resources "$@" || return
+    python3 "$_main_repo/utils/replace_resources.py" "$_xenon_root/resources/xenon_resources.txt" \
+        "$_xenon_root/resources" "$_src_dir"
 }
 
 # Helium's release prepare (patches, domain and name substitution, translations,
