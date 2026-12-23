@@ -837,3 +837,105 @@ date	mode	build	scenario	metric	value	unit	limit
 2026-12-21T01:35	full	DEV	soak	soak_slope	1.6191452991452993	MB/min	3
 2026-12-21T01:35	full	DEV	soak	soak_extra_windows	0	windows	0
 2026-12-21T01:35	full	DEV	soak	soak_crashes	0	reports	0
+2026-12-22T10:27	quiet	DEV	perf	startup_window_ms	1348.5	ms	3500
+2026-12-22T10:27	quiet	DEV	perf	tab_open_commit_median_ms	936.2	ms	1600
+2026-12-22T10:27	quiet	DEV	perf	tab_open_commit_max_ms	4017.2	ms	
+2026-12-22T10:27	quiet	DEV	perf	tab_open_bar_frame_median_ms	6.5	ms	
+2026-12-22T10:27	quiet	DEV	perf	tab_open_bar_frame_max_ms	40.0	ms	
+2026-12-22T10:27	quiet	DEV	perf	tab_open_bar_rendered_median_ms	13.6	ms	
+2026-12-22T10:27	quiet	DEV	perf	tab_open_bar_rendered_max_ms	38.2	ms	
+2026-12-22T10:27	quiet	DEV	perf	mem_browser_1_mb	504.3	MB	650
+2026-12-22T10:27	quiet	DEV	perf	mem_total_1_mb	1238.2	MB	1200
+2026-12-22T10:27	quiet	DEV	perf	mem_browser_3_mb	487.7	MB	900
+2026-12-22T10:27	quiet	DEV	perf	mem_total_3_mb	1947.6	MB	2000
+2026-12-22T10:27	quiet	DEV	perf	space_switch_median_ms	356.4	ms	
+2026-12-22T10:27	quiet	DEV	perf	space_frame_p95_ms	10.1	ms	25
+2026-12-22T10:27	quiet	DEV	perf	space_frame_max_ms	21.5	ms	50
+2026-12-22T10:27	quiet	DEV	perf	space_dropped_pct	0.5	%	10
+2026-12-22T10:27	quiet	DEV	perf	mem_browser_6_mb	611.9	MB	1150
+2026-12-22T10:27	quiet	DEV	perf	mem_total_6_mb	3933.3	MB	4000
+2026-12-22T10:40	quiet	DEV	perf	startup_window_ms	1382.5	ms	3500
+2026-12-22T10:40	quiet	DEV	perf	tab_open_commit_median_ms	986.8	ms	1600
+2026-12-22T10:40	quiet	DEV	perf	tab_open_commit_max_ms	4111.4	ms	
+2026-12-22T10:40	quiet	DEV	perf	tab_open_bar_frame_median_ms	12.2	ms	
+2026-12-22T10:40	quiet	DEV	perf	tab_open_bar_frame_max_ms	52.3	ms	
+2026-12-22T10:40	quiet	DEV	perf	tab_open_bar_rendered_median_ms	13.8	ms	
+2026-12-22T10:40	quiet	DEV	perf	tab_open_bar_rendered_max_ms	50.7	ms	
+2026-12-22T10:40	quiet	DEV	perf	mem_browser_1_mb	505.3	MB	650
+2026-12-22T10:40	quiet	DEV	perf	mem_total_1_mb	1234.8	MB	1200
+2026-12-22T10:40	quiet	DEV	perf	mem_browser_3_mb	499.9	MB	900
+2026-12-22T10:40	quiet	DEV	perf	mem_total_3_mb	1927.1	MB	2000
+2026-12-22T10:40	quiet	DEV	perf	space_switch_median_ms	356.7	ms	
+2026-12-22T10:40	quiet	DEV	perf	space_frame_p95_ms	9.1	ms	25
+2026-12-22T10:40	quiet	DEV	perf	space_frame_max_ms	23.1	ms	50
+2026-12-22T10:40	quiet	DEV	perf	space_dropped_pct	0.8	%	10
+2026-12-22T10:40	quiet	DEV	perf	mem_browser_6_mb	644.8	MB	1150
+2026-12-22T10:40	quiet	DEV	perf	mem_total_6_mb	3754.6	MB	4000
+2026-12-22T10:44	quiet	DEV	perf	startup_window_ms	1381.1	ms	3500
+2026-12-22T10:44	quiet	DEV	perf	tab_open_commit_median_ms	928.3	ms	1600
+2026-12-22T10:44	quiet	DEV	perf	tab_open_commit_max_ms	4016.1	ms	
+2026-12-22T10:44	quiet	DEV	perf	tab_open_bar_frame_median_ms	6.5	ms	
+2026-12-22T10:44	quiet	DEV	perf	tab_open_bar_frame_max_ms	62.2	ms	
+2026-12-22T10:44	quiet	DEV	perf	tab_open_bar_rendered_median_ms	13.7	ms	
+2026-12-22T10:44	quiet	DEV	perf	tab_open_bar_rendered_max_ms	60.4	ms	
+2026-12-22T10:44	quiet	DEV	perf	mem_browser_1_mb	503.2	MB	650
+2026-12-22T10:44	quiet	DEV	perf	mem_total_1_mb	1215.7	MB	1200
+2026-12-22T10:44	quiet	DEV	perf	mem_browser_3_mb	489.7	MB	900
+2026-12-22T10:44	quiet	DEV	perf	mem_total_3_mb	1857.6	MB	2000
+2026-12-22T10:44	quiet	DEV	perf	space_switch_median_ms	355.7	ms	
+2026-12-22T10:44	quiet	DEV	perf	space_frame_p95_ms	9.9	ms	25
+2026-12-22T10:44	quiet	DEV	perf	space_frame_max_ms	25.7	ms	50
+2026-12-22T10:44	quiet	DEV	perf	space_dropped_pct	0.5	%	10
+2026-12-22T10:44	quiet	DEV	perf	mem_browser_6_mb	633.1	MB	1150
+2026-12-22T10:44	quiet	DEV	perf	mem_total_6_mb	3773.0	MB	4000
+2026-12-22T13:39	quiet	DEV	perf	startup_window_ms	321.5	ms	3500
+2026-12-22T13:39	quiet	DEV	perf	tab_open_commit_median_ms	58.7	ms	1600
+2026-12-22T13:39	quiet	DEV	perf	tab_open_commit_max_ms	468.0	ms	
+2026-12-22T13:39	quiet	DEV	perf	tab_open_bar_frame_median_ms	16.7	ms	
+2026-12-22T13:39	quiet	DEV	perf	tab_open_bar_frame_max_ms	30.6	ms	
+2026-12-22T13:39	quiet	DEV	perf	tab_open_bar_rendered_median_ms	20.7	ms	
+2026-12-22T13:39	quiet	DEV	perf	tab_open_bar_rendered_max_ms	58.9	ms	
+2026-12-22T13:39	quiet	DEV	perf	mem_browser_1_mb	279.3	MB	650
+2026-12-22T13:39	quiet	DEV	perf	mem_total_1_mb	676.7	MB	1200
+2026-12-22T13:39	quiet	DEV	perf	mem_browser_3_mb	306.3	MB	900
+2026-12-22T13:39	quiet	DEV	perf	mem_total_3_mb	2065.1	MB	2000
+2026-12-22T13:39	quiet	DEV	perf	space_switch_median_ms	357.0	ms	
+2026-12-22T13:39	quiet	DEV	perf	space_frame_p95_ms	9.5	ms	25
+2026-12-22T13:39	quiet	DEV	perf	space_frame_max_ms	29.0	ms	50
+2026-12-22T13:39	quiet	DEV	perf	space_dropped_pct	0.8	%	10
+2026-12-22T13:39	quiet	DEV	perf	mem_browser_6_mb	274.8	MB	1150
+2026-12-22T13:39	quiet	DEV	perf	mem_total_6_mb	4087.0	MB	4000
+2026-12-22T13:41	quiet	DEV	perf	startup_window_ms	245.8	ms	3500
+2026-12-22T13:41	quiet	DEV	perf	tab_open_commit_median_ms	58.3	ms	1600
+2026-12-22T13:41	quiet	DEV	perf	tab_open_commit_max_ms	2327.6	ms	
+2026-12-22T13:41	quiet	DEV	perf	tab_open_bar_frame_median_ms	17.4	ms	
+2026-12-22T13:41	quiet	DEV	perf	tab_open_bar_frame_max_ms	52.0	ms	
+2026-12-22T13:41	quiet	DEV	perf	tab_open_bar_rendered_median_ms	17.9	ms	
+2026-12-22T13:41	quiet	DEV	perf	tab_open_bar_rendered_max_ms	51.8	ms	
+2026-12-22T13:41	quiet	DEV	perf	mem_browser_1_mb	282.0	MB	650
+2026-12-22T13:41	quiet	DEV	perf	mem_total_1_mb	446.7	MB	1200
+2026-12-22T13:41	quiet	DEV	perf	mem_browser_3_mb	308.5	MB	900
+2026-12-22T13:41	quiet	DEV	perf	mem_total_3_mb	1996.5	MB	2000
+2026-12-22T13:41	quiet	DEV	perf	space_switch_median_ms	356.4	ms	
+2026-12-22T13:41	quiet	DEV	perf	space_frame_p95_ms	9.7	ms	25
+2026-12-22T13:41	quiet	DEV	perf	space_frame_max_ms	26.0	ms	50
+2026-12-22T13:41	quiet	DEV	perf	space_dropped_pct	1.3	%	10
+2026-12-22T13:41	quiet	DEV	perf	mem_browser_6_mb	296.2	MB	1150
+2026-12-22T13:41	quiet	DEV	perf	mem_total_6_mb	3754.8	MB	4000
+2026-12-22T13:42	quiet	DEV	perf	startup_window_ms	1322.4	ms	3500
+2026-12-22T13:42	quiet	DEV	perf	tab_open_commit_median_ms	872.1	ms	1600
+2026-12-22T13:42	quiet	DEV	perf	tab_open_commit_max_ms	3967.2	ms	
+2026-12-22T13:42	quiet	DEV	perf	tab_open_bar_frame_median_ms	5.9	ms	
+2026-12-22T13:42	quiet	DEV	perf	tab_open_bar_frame_max_ms	44.8	ms	
+2026-12-22T13:42	quiet	DEV	perf	tab_open_bar_rendered_median_ms	13.9	ms	
+2026-12-22T13:42	quiet	DEV	perf	tab_open_bar_rendered_max_ms	53.5	ms	
+2026-12-22T13:42	quiet	DEV	perf	mem_browser_1_mb	503.2	MB	650
+2026-12-22T13:42	quiet	DEV	perf	mem_total_1_mb	1238.3	MB	1200
+2026-12-22T13:42	quiet	DEV	perf	mem_browser_3_mb	503.2	MB	900
+2026-12-22T13:42	quiet	DEV	perf	mem_total_3_mb	1936.9	MB	2000
+2026-12-22T13:42	quiet	DEV	perf	space_switch_median_ms	356.9	ms	
+2026-12-22T13:42	quiet	DEV	perf	space_frame_p95_ms	9.4	ms	25
+2026-12-22T13:42	quiet	DEV	perf	space_frame_max_ms	21.6	ms	50
+2026-12-22T13:42	quiet	DEV	perf	space_dropped_pct	0.3	%	10
+2026-12-22T13:42	quiet	DEV	perf	mem_browser_6_mb	567.1	MB	1150
+2026-12-22T13:42	quiet	DEV	perf	mem_total_6_mb	3711.8	MB	4000
