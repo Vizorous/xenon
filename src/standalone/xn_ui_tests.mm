@@ -5783,6 +5783,43 @@ void TestSpacesAreProfiles(void) {
         @"isolation: private windows have no space profile and take no tabs");
 }
 
+// A scroll whose end event got lost must not keep tabs from being dragged.
+void TestTabDragAfterLostScrollEnd(void) {
+  Note(@"scenario: tab drag after a scroll whose end was lost");
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  XNSidebarView* sb = c.sidebar;
+  Layout(w);
+  Spin(0.3);
+  XNSpace* space = model.store.space;
+  auto drags = ^BOOL {
+    XNTab* tab = TabTitled(space, @"Liquid");
+    StartDrag(c, tab, GapBelow(RowForTab(c, TabTitled(space, @"Chromium"))));
+    Spin(0.1);
+    const BOOL active = sb.tabDragActive;
+    [w sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
+                              windowNumber:w.windowNumber context:nil characters:@"\033"
+                              charactersIgnoringModifiers:@"\033" isARepeat:NO keyCode:53]];
+    MouseTo(w, NSEventTypeLeftMouseUp, CenterInWindow(RowForTab(c, tab)));
+    Spin(0.5);
+    return active;
+  };
+  Check(drags(), @"lost end: a tab drags");
+  NSRect r = [TabScroll(c) convertRect:TabScroll(c).bounds toView:nil];
+  NSPoint p = NSMakePoint(NSMidX(r), NSMidY(r));
+  SwipeMove(w, p, 0, -30, 4, 0.1, 100, YES);  // Vertical, no end.
+  [model addNewTabWithURL:@"https://example.com/late"];
+  [XNBrowserWindowController flushAllPendingReloads];
+  Layout(w);
+  Check(drags(), @"lost end: a tab drags after a scroll and a model change");
+  SwipeMove(w, p, 0, -30, 4, 0.1, 110, YES);
+  Check(drags(), @"lost end: a tab drags right after the scroll");
+  SwipeMove(w, p, 0, -1, 1, 0.1, 120, YES);  // Too short to have a direction.
+  Check(drags(), @"lost end: a tab drags after a touch that never moved");
+  Dispose(c);
+}
+
 void TestTabDragSpaces(void) {
   Note(@"scenario: tab drag across spaces (edge dwell)");
   XNMockEngine* model = [XNMockEngine sampleEngine];
@@ -12497,11 +12534,13 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestTrafficLightHover);
   XN_RUN(TestSidebarGlassActive);
   XN_RUN(TestTabDrag);
+  XN_RUN(TestTabDragAfterLostScrollEnd);
   XN_RUN(TestTabDragSpaces);
   XN_RUN(TestPinAnimation);
   XN_RUN(TestMediaControls);
   XN_RUN(TestIconPicker);
   XN_RUN(TestWelcome);
+  XN_RUN(TestWelcomeGoodiesRules); XN_RUN(TestWelcomeGoodies); XN_RUN(TestSearchEngineOrder); XN_RUN(TestInkOnAccent); XN_RUN(TestImportBrowserLogos);
   XN_RUN(TestWelcomeTourPage); XN_RUN(TestTourSteps);  // Onboarding tour
   XN_RUN(TestGapsAccessibility); XN_RUN(TestGapsKeyboard); XN_RUN(TestGapsSpaces); XN_RUN(TestGapsCloseBelow);  // Xenon phase G
   XN_RUN(TestFoldersModel); XN_RUN(TestFoldersView); XN_RUN(TestFoldersMenus); XN_RUN(TestTabMultiSelect); XN_RUN(TestFoldersDrag);  // Xenon folders

@@ -3881,7 +3881,8 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
 // A reload under a swipe or its spring: the shown Space and the one sliding in
 // are still where they were, so the pages stay under the finger.
 - (BOOL)xn_swipeSurvivesReload {
-  if (_committing || !(_gestureActive || _animTimer)) {
+  // (A vertical scroll is no swipe: the reload clears it, the list scrolls on.)
+  if (_committing || !((_gestureActive && _axis != 2) || _animTimer)) {
     return NO;
   }
   NSArray<XNSpace*>* spaces = _model.spaceList.spaces;
@@ -5095,7 +5096,21 @@ static CGFloat Rubber(CGFloat raw, CGFloat W) {
   return YES;
 }
 
+// A press means the fingers are done scrolling. A gesture still open here lost
+// its end event (the pointer left the sidebar first), and would block drags.
+- (void)xn_endStaleGesture {
+  if (!_gestureActive) return;
+  if (_axis == 1) {
+    [self xn_releaseGesture];
+    return;
+  }
+  _gestureActive = NO;
+  _axis = 0;
+  [_heldEvents removeAllObjects];
+}
+
 - (BOOL)handleTabDragEvent:(NSEvent*)event {
+  if (event.type == NSEventTypeLeftMouseDown) [self xn_endStaleGesture];
   if (_favoriteDragActive) {
     switch (event.type) {
       case NSEventTypeLeftMouseDragged:
