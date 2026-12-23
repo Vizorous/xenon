@@ -1,0 +1,41 @@
+# Automatic updates
+
+Xenon updates itself with Sparkle, through Helium's silent updater
+(`chrome/browser/mac/sparkle_glue.mm`): it checks at launch and every hour,
+downloads and prepares the update in the background, and the new version runs
+after the next quit or relaunch.
+
+## Pieces
+
+- **Feed:** `https://github.com/Vizorous/xenon/releases/latest/download/appcast-arm64.xml`,
+  set by `patches/xenon/xenon-update-feed.patch`. It is an asset of the newest
+  GitHub release, so every release must contain an appcast.
+- **Release `args.gn`:** `enable_sparkle=true` and
+  `sparkle_ed_key="h0wMrU6gU3Ji4z8rXcrI+7MjKRDuyqHpS9n2IBJ4guA="`. This is the
+  public key. The dev build has no updater.
+- **Private key:** in the login keychain, account `xenon`. Never commit it. If
+  it is lost, installed copies reject every later update. Back it up with
+  `build/tools/sparkle/bin/generate_keys --account xenon -x <file>`.
+- **Tools:** `Sparkle-2.10.1.tar.xz` from Sparkle's GitHub releases, unpacked
+  in `build/tools/sparkle` (same version as `helium/downloads.ini`).
+- **Setting:** updates are off when Helium services or
+  `helium.services.browser_updates` are off in every loaded profile.
+
+## Making a release
+
+1. Raise `version.txt`. It must be higher than the last release.
+2. Sync the code to the Release tree (CLAUDE.md, "Build locations"), then run
+   `devutils/release_update.sh --set-version`.
+3. Build: `zsh build/release_build.zsh`.
+4. `devutils/release_update.sh` signs a copy of the app and makes the DMG and
+   the appcast in `build/updates/v<version>/`.
+5. `devutils/release_update.sh --publish` creates the GitHub release. This
+   ships the update to every installed Xenon.
+
+## Testing locally
+
+Make the update with `XENON_UPDATE_URL_PREFIX=http://localhost:<port>/`, serve
+its folder, and start an older copy with
+`--custom-update-server-url=http://localhost:<port>/`, a throwaway
+`--user-data-dir` and `--use-mock-keychain`. Quit it instead of relaunching:
+Sparkle relaunches without those flags, so it would open the real profile.

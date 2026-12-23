@@ -1,0 +1,20 @@
+Xenon: browser updates come from Xenon's own appcast, an asset of the newest
+GitHub release (devutils/release_update.sh makes it), instead of Helium's
+update server. --custom-update-server-url=<base URL> still overrides the base.
+
+--- a/components/helium_services/helium_services_helpers.cc
++++ b/components/helium_services/helium_services_helpers.cc
+@@ -28,10 +28,11 @@
+ #endif
+ 
+ #if defined(UPDATES_SUPPORTED)
+-constexpr std::string_view kUpdateBaseUrl = "https://updates.helium.computer/";
++constexpr std::string_view kUpdateBaseUrl =
++    "https://github.com/Vizorous/xenon/releases/latest/download/";
+ constexpr const char kUpdatePath[] =
+ #if BUILDFLAG(IS_MAC)
+-    "mac/appcast-" CPU_ARCH_STR ".xml";
++    "appcast-" CPU_ARCH_STR ".xml";
+ #elif BUILDFLAG(IS_WIN)
+     "win/appcast.xml";
+ #endif

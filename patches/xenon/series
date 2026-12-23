@@ -8,3 +8,4 @@ xenon/xenon-scheme.patch
 xenon/xenon-about.patch
 xenon/xenon-version.patch
 xenon/xenon-store-name.patch
+xenon/xenon-update-feed.patch
