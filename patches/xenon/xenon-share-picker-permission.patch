@@ -1,0 +1,40 @@
+Xenon: the screen share picker asks macOS for the Screen Recording permission
+once, instead of on every 250 ms refresh of its window and screen lists.
+
+--- a/chrome/browser/media/webrtc/thumbnail_capturer_mac.mm
++++ b/chrome/browser/media/webrtc/thumbnail_capturer_mac.mm
+@@ -9,6 +9,7 @@
+ #include <VideoToolbox/VideoToolbox.h>
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cmath>
+ #include <deque>
+ #include <optional>
+@@ -43,6 +44,7 @@
+ #include "media/base/media_switches.h"
+ #include "media/capture/video_capture_types.h"
+ #include "third_party/webrtc/modules/desktop_capture/mac/desktop_frame_utils.h"
++#include "ui/base/cocoa/permissions_utils.h"
+ 
+ using SampleCallback =
+     base::RepeatingCallback<void(base::apple::ScopedCFTypeRef<CGImageRef> image,
+@@ -693,6 +695,18 @@
+     base::RepeatingClosure barrier) {
+   CHECK(task_runner_->RunsTasksInCurrentSequence(), base::NotFatalUntil::M161);
+ 
++  // Xenon: without the Screen Recording permission every query below makes
++  // macOS show its permission prompt, and this runs every 250 ms while the
++  // picker is open. Ask once per process, then wait for the permission.
++  if (!ui::IsScreenCaptureAllowed()) {
++    static std::atomic<bool> prompted = false;
++    if (!prompted.exchange(true)) {
++      ui::TryPromptUserForScreenCapture();
++    }
++    barrier.Run();
++    return;
++  }
++
+   auto handler = base::CallbackToBlock(base::BindOnce(
+       [](scoped_refptr<UpdateContext> context, base::RepeatingClosure barrier,
+          SCShareableContent* content, NSError* error) {
