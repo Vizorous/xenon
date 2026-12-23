@@ -4724,6 +4724,7 @@ void TestEmptyStateHistoryAndPinnedClose(void) {
             [pinnedRow.closeButton.toolTip containsString:@"pinned"] &&
             [plainRow.closeButton.toolTip isEqualToString:@"Close Tab"],
         @"pinned rows close with a minus (stays pinned); unpinned rows with an X");
+  Check(!pinnedRow.toolTip && !plainRow.toolTip, @"tab rows show no URL tooltip");
   [model selectTabAtIndex:2];  // History: pinned.
   [model selectTabAtIndex:0];
   [model closeTabAtIndex:0];

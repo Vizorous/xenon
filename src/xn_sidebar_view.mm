@@ -568,7 +568,6 @@ static BOOL XNHasFocusRing(NSView* host) {
     self.shadowRadius = 1.5;
     self.shadowOffsetY = 1;
     self.selectedTint = XNTheme.selectionGlassTint;
-    self.toolTip = tab.url;
 
     _favicon = [[XNBoxView alloc] init];
     ShowFavicon(_favicon, tab);
@@ -808,7 +807,6 @@ static BOOL XNHasFocusRing(NSView* host) {
   [self prepareForReuse];
   self.keyFocused = NO;
   _tab = tab;
-  XNSetToolTipIfChanged(self, tab.url);
   _title.stringValue = tab.title;
   ShowFavicon(_favicon, tab);
   [_media updateForTab:tab animated:NO];
@@ -827,7 +825,6 @@ static BOOL XNHasFocusRing(NSView* host) {
 }
 
 - (void)updateFromTab {
-  XNSetToolTipIfChanged(self, _tab.url);
   _title.stringValue = _tab.title;
   ShowFavicon(_favicon, _tab);
   [_media updateForTab:_tab animated:self.window != nil];
