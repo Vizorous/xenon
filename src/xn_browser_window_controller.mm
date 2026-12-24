@@ -78,6 +78,10 @@ constexpr CGFloat kInset = 8;  // == kXNChromeInset.
 constexpr CGFloat kFindBarMargin = 14;  // Find bar to the page's right edge.
 constexpr CGFloat kMinChromeRadius = 4;
 constexpr CGFloat kHotZoneWidth = 8;
+// The sidebar's resize handle: the gap to the page plus this much of the
+// sidebar. A drag within |kSidebarSnapDistance| of the default width snaps.
+constexpr CGFloat kResizeHandleOverlap = 2;
+constexpr CGFloat kSidebarSnapDistance = 8;
 constexpr NSTimeInterval kSidebarToggleDuration = 0.25;
 constexpr NSTimeInterval kSidebarPeekDuration = 0.25;
 constexpr CGFloat kFloatingToggleSize = 24;
@@ -237,6 +241,71 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 }
 - (void)mouseMoved:(NSEvent*)event {
   if (_onEnter) _onEnter();
+}
+@end
+
+// The strip over the docked sidebar's trailing edge and the gap to the page:
+// dragging it resizes the sidebar (XNShellState, so every window follows),
+// saved once at mouse up. A double-click restores the default width.
+@interface XNSidebarResizeHandle : NSView
+@end
+
+@implementation XNSidebarResizeHandle {
+  BOOL _dragging;
+  CGFloat _startX;
+  NSInteger _startWidth;
+}
+- (instancetype)initWithFrame:(NSRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    self.accessibilityElement = YES;
+    self.accessibilityRole = NSAccessibilitySplitterRole;
+    self.accessibilityLabel = @"Resize Sidebar";
+  }
+  return self;
+}
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  return YES;
+}
+- (void)resetCursorRects {
+  [self addCursorRect:self.bounds cursor:NSCursor.columnResizeCursor];
+}
+- (void)mouseDown:(NSEvent*)event {
+  if (event.clickCount == 2) {
+    _dragging = NO;
+    XNShellState.sidebarWidth = static_cast<NSInteger>(kXNSidebarWidth);
+    return;
+  }
+  _dragging = YES;
+  _startX = event.locationInWindow.x;
+  _startWidth = XNShellState.sidebarWidth;
+}
+// Always from the press, never from the last step: a drag passes through the
+// snap and comes out under the pointer.
+- (void)mouseDragged:(NSEvent*)event {
+  if (!_dragging) {
+    return;
+  }
+  NSInteger width = std::lround(_startWidth + event.locationInWindow.x - _startX);
+  width = std::clamp(width, XNShellState.minSidebarWidth, XNShellState.maxSidebarWidth);
+  if (std::abs(width - kXNSidebarWidth) <= kSidebarSnapDistance) {
+    width = static_cast<NSInteger>(kXNSidebarWidth);
+    if (XNShellState.sidebarWidth != width) {
+      [NSHapticFeedbackManager.defaultPerformer
+          performFeedbackPattern:NSHapticFeedbackPatternAlignment
+                 performanceTime:NSHapticFeedbackPerformanceTimeDefault];
+    }
+  }
+  [XNShellState previewSidebarWidth:width];
+}
+- (void)mouseUp:(NSEvent*)event {
+  if (_dragging && XNShellState.sidebarWidth != _startWidth) {
+    [XNShellState saveSidebarWidth];
+  }
+  _dragging = NO;
 }
 @end
 
@@ -597,6 +666,7 @@ static NSAppearance* XNForegroundForLuminance(CGFloat luminance);
   NSLayoutConstraint* _floatLeading;
   NSLayoutConstraint* _floatCenterY;
   XNPeekHotZoneView* _hotZone;
+  XNSidebarResizeHandle* _resizeHandle;  // Shown only while docked.
   XNIconButton* _floatToggle;
   // The window's sidebar docked / peek state, shared by every Space's chrome.
   XNBubbleOverlayView* _overlay;
@@ -997,6 +1067,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   return _pointerShield;
 }
 
+- (NSView*)sidebarResizeHandle {
+  return _resizeHandle;
+}
+
 - (BOOL)sidebarOwnsPointerAtWindowPoint:(NSPoint)p {
   // A peek dims the page: outside its page hole the page below never takes
   // a pointer event (Chromium hit-tests the content view for hovers).
@@ -1025,6 +1099,10 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   // The empty state covers the (hidden) page: it owns the pointer too.
   if (!_emptyState.hidden && _emptyState.superview &&
       NSPointInRect([_emptyState convertPoint:p fromView:nil], _emptyState.bounds)) {
+    return YES;
+  }
+  if (!_resizeHandle.hidden && _resizeHandle.superview &&
+      NSPointInRect([_resizeHandle convertPoint:p fromView:nil], _resizeHandle.bounds)) {
     return YES;
   }
   if (_sidebar.clickThrough || _sidebar.hidden || !_sidebar.superview) {
@@ -1376,6 +1454,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   _sidebarShadow.alphaValue = 0;
   [root addSubview:_sidebarShadow positioned:NSWindowAbove relativeTo:_toolbar];
   [root addSubview:_sidebar positioned:NSWindowAbove relativeTo:_sidebarShadow];
+  _resizeHandle = [[XNSidebarResizeHandle alloc] init];
+  _resizeHandle.hidden = YES;
+  [root addSubview:_resizeHandle positioned:NSWindowAbove relativeTo:_sidebar];
   // The loading bar is a subview of the strip, along its bottom edge.
   _loadingBar = [[XNLoadingBarView alloc] init];
   _loadingBar.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1453,6 +1534,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     [_sidebar.bottomAnchor constraintEqualToAnchor:root.bottomAnchor
                                           constant:-kInset],
     _sidebarWidth,
+    [_resizeHandle.leadingAnchor constraintEqualToAnchor:_sidebar.trailingAnchor
+                                               constant:-kResizeHandleOverlap],
+    [_resizeHandle.widthAnchor constraintEqualToConstant:kResizeHandleOverlap + kInset],
+    [_resizeHandle.topAnchor constraintEqualToAnchor:_sidebar.topAnchor],
+    [_resizeHandle.bottomAnchor constraintEqualToAnchor:_sidebar.bottomAnchor],
 
     _webLeading,
     [_hotZone.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
@@ -2971,6 +3057,7 @@ static NSRect ScreenRectOf(NSView* view) {
   // shows (exactly one set) whenever the sidebar is visible.
   [_sidebar setFullscreenTrafficLights:_shellState.chromeMode == XNChromeModeBrowserFullscreen];
   _floatToggle.hidden = YES;
+  _resizeHandle.hidden = !self.sidebarVisible;
   _hotZone.hidden = self.sidebarVisible || _shellState.peeking ||
                    _shellState.chromeMode == XNChromeModeContentFullscreen;
   [self updateClickThrough];

@@ -3,6 +3,8 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 
+#include <cmath>
+
 NSNotificationName const XNShellStateDidChangeNotification = @"XNShellStateDidChangeNotification";
 
 namespace {
@@ -33,7 +35,10 @@ Saved& SavedValues() {
     NSDictionary* dict = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
     if ([dict isKindOfClass:NSDictionary.class]) {
       NSNumber* width = dict[kSidebarWidthKey];
-      if ([XNShellState.sidebarWidths containsObject:width]) {
+      if ([width isKindOfClass:NSNumber.class] &&
+          width.doubleValue == std::floor(width.doubleValue) &&
+          width.doubleValue >= XNShellState.minSidebarWidth &&
+          width.doubleValue <= XNShellState.maxSidebarWidth) {
         saved.sidebar_width = width.integerValue;
       }
       id visible = dict[kSidebarVisibleKey];
@@ -91,14 +96,35 @@ NSHashTable<XNShellState*>* LiveStates() {
   return @[ @216, @248, @296, @344 ];
 }
 
++ (NSInteger)minSidebarWidth {
+  return 180;
+}
+
++ (NSInteger)maxSidebarWidth {
+  return 344;
+}
+
 + (NSInteger)sidebarWidth {
   return SavedValues().sidebar_width;
 }
 
 + (void)setSidebarWidth:(NSInteger)width {
-  if (width == self.sidebarWidth || ![self.sidebarWidths containsObject:@(width)]) return;
-  SavedValues().sidebar_width = width;
+  if (width == self.sidebarWidth || width < self.minSidebarWidth || width > self.maxSidebarWidth) {
+    return;
+  }
+  [self previewSidebarWidth:width];
   Save();
+}
+
++ (void)saveSidebarWidth {
+  Save();
+}
+
++ (void)previewSidebarWidth:(NSInteger)width {
+  if (width == self.sidebarWidth || width < self.minSidebarWidth || width > self.maxSidebarWidth) {
+    return;
+  }
+  SavedValues().sidebar_width = width;
   for (XNShellState* state in LiveStates()) {
     [NSNotificationCenter.defaultCenter postNotificationName:XNShellStateDidChangeNotification
                                                       object:state];

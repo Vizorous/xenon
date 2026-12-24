@@ -4576,7 +4576,8 @@ static NSInteger SidebarHoles(XNBrowserWindowController* c, NSRect rectInWindow,
       rectInWindow, [c.window.contentView convertRect:c.window.contentView.bounds toView:nil]);
   for (NSValue* v in GridPoints(rectInWindow)) {
     NSView* hit = WindowHit(c.window, v.pointValue);
-    if (!hit || ![hit isDescendantOf:c.sidebar]) {
+    // The docked sidebar's resize handle owns its trailing 2pt.
+    if (!hit || (![hit isDescendantOf:c.sidebar] && hit != c.sidebarResizeHandle)) {
       if (!bad && firstBad) {
         *firstBad = [NSString stringWithFormat:@"%@ -> %@", NSStringFromPoint(v.pointValue),
                                                hit ? NSStringFromClass(hit.class) : @"nil"];
@@ -4640,6 +4641,111 @@ void TestSidebarSwallowsPointer(void) {
     c.sidebar.nextResponder = original;
   };
   checkGaps();
+
+  // The resize handle: drag the docked sidebar's trailing edge.
+  {
+    NSView* handle = c.sidebarResizeHandle;
+    NSURL* file = XNShellState.fileURL;
+    NSURL* temp = [NSURL fileURLWithPath:[NSTemporaryDirectory()
+                      stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+    XNShellState.fileURL = temp;
+    auto saved = [&]() -> NSInteger {
+      NSData* data = [NSData dataWithContentsOfURL:temp];
+      NSDictionary* d = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+      return [d[@"sidebar_width"] integerValue];
+    };
+    XNBrowserWindowController* other = MakeBrowser([XNMockEngine sampleEngine]);
+    Spin(0.4);
+    Layout(w);
+    Check(!handle.hidden && !handle.mouseDownCanMoveWindow && [handle acceptsFirstMouse:nil] &&
+              [handle.accessibilityLabel isEqualToString:@"Resize Sidebar"],
+          @"resize handle: shown while docked, labelled, never moves the window");
+    NSRect hr = RectInWindow(handle);
+    Check(NSMinX(hr) >= NSMaxX(sidebarRect()) - 3 &&
+              NSMaxX(hr) <= NSMinX(RectInWindow(c.webContentsContainer)) &&
+              NSHeight(hr) == NSHeight(sidebarRect()) &&
+              WindowHit(w, CenterInWindow(handle)) == handle &&
+              [c sidebarOwnsPointerAtWindowPoint:CenterInWindow(handle)],
+          @"resize handle: the sidebar-page gap, no page or content pixels");
+    NSPoint start = CenterInWindow(handle);
+    auto send = [&](NSEventType type, CGFloat dx) {
+      [w sendEvent:MouseEvent(w, type, NSMakePoint(start.x + dx, start.y))];
+      Layout(w);
+    };
+    auto drag = [&](CGFloat dx, NSInteger expected, NSString* what) {
+      send(NSEventTypeLeftMouseDragged, dx);
+      Check(XNShellState.sidebarWidth == expected && NSWidth(sidebarRect()) == expected &&
+                std::abs(NSMinX(RectInWindow(c.webContentsContainer)) - initialPage -
+                         (expected - kXNSidebarWidth)) < 1,
+            [NSString stringWithFormat:@"resize drag %@: %ld (%.0f)", what, (long)expected,
+                                       NSWidth(sidebarRect())]);
+    };
+    send(NSEventTypeLeftMouseDown, 0);
+    drag(-500, 180, @"clamps at the minimum");
+    drag(500, 344, @"clamps at the maximum");
+    drag(-9, 239, @"just outside the snap, below");
+    drag(-8, 248, @"snaps from below");
+    drag(9, 257, @"just outside the snap, above");
+    drag(8, 248, @"snaps from above");
+    drag(-40, 208, @"comes out below the snap");
+    drag(22, 270, @"passes through the snap");
+    Check(saved() == 0, @"resize drag: nothing written before mouse up");
+    Layout(other.window);
+    Check(NSWidth(RectInWindow(other.sidebar)) == 270, @"resize drag: other windows follow live");
+    send(NSEventTypeLeftMouseUp, 22);
+    Check(saved() == 270, @"resize drag: saved at mouse up");
+    Check([[c.sidebar widthMenu].itemArray indexOfObjectPassingTest:^BOOL(NSMenuItem* i, NSUInteger,
+                                                                          BOOL*) {
+            return i.state == NSControlStateValueOn;
+          }] == NSNotFound,
+          @"resize drag: a width outside the menu checks nothing");
+    XNShellState.fileURL = temp;  // Reads the file again.
+    Check(XNShellState.sidebarWidth == 270, @"resize drag: a non-preset width loads");
+    for (id bad_width in @[ @179, @345, @270.5, @"270" ]) {
+      [[NSJSONSerialization dataWithJSONObject:@{@"sidebar_width" : bad_width} options:0 error:nil]
+          writeToURL:temp atomically:YES];
+      XNShellState.fileURL = temp;
+      Check(XNShellState.sidebarWidth == 248,
+            [NSString stringWithFormat:@"width %@ falls back to 248", bad_width]);
+    }
+    XNShellState.sidebarWidth = 300;
+    Layout(w);
+    start = CenterInWindow(handle);
+    [w sendEvent:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                    location:start
+                               modifierFlags:0
+                                   timestamp:NSProcessInfo.processInfo.systemUptime
+                                windowNumber:w.windowNumber
+                                     context:nil
+                                 eventNumber:0
+                                  clickCount:2
+                                    pressure:1]];
+    send(NSEventTypeLeftMouseUp, 0);
+    Check(XNShellState.sidebarWidth == 248 && NSWidth(sidebarRect()) == 248 && saved() == 248,
+          @"resize handle: double-click restores 248");
+    // Content at both ends.
+    for (NSNumber* points in @[ @180, @344 ]) {
+      XNShellState.sidebarWidth = points.integerValue;
+      Spin(0.3);
+      Layout(w);
+      NSRect r = sidebarRect();
+      for (NSView* v in @[ c.sidebar.widthButton, c.sidebar.toggleButton ]) {
+        Check(NSContainsRect(r, RectInWindow(v)),
+              [NSString stringWithFormat:@"%@ pt: header button inside the sidebar", points]);
+      }
+      Snapshot(w, [NSString stringWithFormat:@"sidebar-width-%@", points], c.sidebar);
+    }
+    XNShellState.sidebarWidth = 248;
+    [c setTreatAsWindowFullscreenForTesting:YES];
+    Check(handle.hidden, @"resize handle: hidden in fullscreen");
+    [c setTreatAsWindowFullscreenForTesting:NO];
+    Check(!handle.hidden, @"resize handle: back with the docked sidebar");
+    Dispose(other);
+    XNShellState.fileURL = file;
+    [NSFileManager.defaultManager removeItemAtURL:temp error:nil];
+    Spin(0.3);
+    Layout(w);
+  }
   // Docked.
   Check(SidebarHoles(c, sidebarRect(), &bad) == 0,
         [NSString stringWithFormat:@"docked: every sidebar point hits the sidebar (%@)", bad]);
@@ -4650,6 +4756,7 @@ void TestSidebarSwallowsPointer(void) {
   Layout(w);
   Check(c.sidebar.clickThrough && c.sidebar.alphaValue == 0,
         @"hidden: sidebar is click-through and transparent");
+  Check(c.sidebarResizeHandle.hidden, @"hidden: no resize handle");
   {
     NSInteger sidebarHits = 0;
     for (NSValue* v in GridPoints(NSMakeRect(60, 60, 500, 500))) {
@@ -4674,6 +4781,7 @@ void TestSidebarSwallowsPointer(void) {
   Check(c.sidebarPeeking && SidebarHoles(c, sidebarRect(), &bad) == 0,
         [NSString stringWithFormat:@"peeking: every sidebar point hits the sidebar (%@)", bad]);
 
+  Check(c.sidebarResizeHandle.hidden, @"peeking: no resize handle");
   CGFloat peekPage = NSMinX(RectInWindow(c.webContentsContainer));
   setWidth(344);
   Check(c.sidebarPeeking && NSMinX(RectInWindow(c.webContentsContainer)) == peekPage,

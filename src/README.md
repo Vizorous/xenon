@@ -126,8 +126,11 @@ Run `pkill -f standalone/out/Xenon.app` before running the standalone suite (nev
   gear menu and History menu. Favorites, pinned tabs and the active tab are
   never archived.
 - Sidebar Width (↔ beside the sidebar toggle) offers 216, 248, 296 and
-  344 pt. The choice lives in Xenon Shell State and applies to all windows.
-  Docked pages resize with the sidebar. A peek overlays the existing page.
+  344 pt. Dragging the docked sidebar's right edge picks any whole point from
+  180 to 344, snapping to 248 within 8 pt; a double-click there restores 248.
+  The width lives in Xenon Shell State (a drag writes it once, at mouse up)
+  and applies to all windows. Docked pages resize with the sidebar. A peek
+  overlays the existing page and has no drag handle.
 - Empty header and tab-list areas belong to the sidebar. Unhandled mouse
   events stop there. The page regains the area when the sidebar hides.
 - Space switcher: small emojis, selection by opacity only, 16pt gaps that

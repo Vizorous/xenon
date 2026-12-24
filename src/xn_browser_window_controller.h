@@ -139,6 +139,8 @@ CGFloat XNWindowCornerRadius(NSWindow* window);
 // Attached only: the view that makes Chromium's contentView hit test answer
 // "not the page" over the visible sidebar (nil standalone). Test hooks.
 @property(nonatomic, readonly, nullable) NSView* pointerShield;
+// Drags the docked sidebar's width; hidden otherwise.
+@property(nonatomic, readonly) NSView* sidebarResizeHandle;
 // The empty state (no shown tab): the space background instead of the page.
 @property(nonatomic, readonly) NSView* emptyStateView;
 @property(nonatomic, readonly) BOOL emptyStateVisible;

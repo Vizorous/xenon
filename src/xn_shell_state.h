@@ -39,9 +39,17 @@ extern NSNotificationName const XNShellStateDidChangeNotification;
 // Settings: what new windows start with. Setting one also applies it to every
 // open window.
 @property(class, nonatomic) BOOL defaultSidebarVisible;
-// Shared across Spaces and windows. Widths in points, in menu order.
+// Shared across Spaces and windows. Any whole point from the minimum to the
+// maximum; |sidebarWidths| are the menu's presets, in menu order. Setting
+// outside the range does nothing.
 @property(class, nonatomic, readonly) NSArray<NSNumber*>* sidebarWidths;
+@property(class, nonatomic, readonly) NSInteger minSidebarWidth;
+@property(class, nonatomic, readonly) NSInteger maxSidebarWidth;
 @property(class, nonatomic) NSInteger sidebarWidth;
+// A resize drag: |previewSidebarWidth:| applies to every window without
+// writing the file, |saveSidebarWidth| writes it once at the end.
++ (void)previewSidebarWidth:(NSInteger)width;
++ (void)saveSidebarWidth;
 @property(class, nonatomic) BOOL defaultPeekEnabled;
 // A horizontal mouse scroll (tilt wheel, Shift+wheel) over the sidebar
 // switches Spaces the other way. Read on every scroll; trackpad swipes keep

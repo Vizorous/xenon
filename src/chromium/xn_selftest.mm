@@ -12130,7 +12130,7 @@ void RunShellState(int part) {
     Spin(0.6);
     Check(ShellDocked(host, true) && ShellStateFileValue(@"sidebar_visible") == 1,
           @"shell-2: shown again, saved");
-    Check(NSWidth(RectInWindow(e.c.sidebar)) == 296 && XNShellState.sidebarWidth == 296,
+    Check(NSWidth(RectInWindow(e.c.sidebar)) == 270 && XNShellState.sidebarWidth == 270,
           @"shell-2: the width survives switching Spaces and relaunching");
     return;
   }
@@ -12171,6 +12171,39 @@ void RunShellState(int part) {
           [NSString stringWithFormat:@"shell-1: blank area targets the sidebar (%@)", hit.className]);
   }
 
+  // Dragging the sidebar's trailing edge, with window-routed events.
+  {
+    NSView* handle = e.c.sidebarResizeHandle;
+    NSWindow* w = e.c.window;
+    NSView* cv = w.contentView;
+    const NSPoint start = CenterInWindow(handle);
+    NSView* hit = [cv hitTest:[cv.superview convertPoint:start fromView:nil]];
+    Check(!handle.hidden && [FrameView(w) hitTest:start] == handle &&
+              (hit == e.c.pointerShield || hit == handle),
+          [NSString stringWithFormat:@"shell-1: the resize handle owns the gap (%@)", hit.className]);
+    auto send = [&](NSEventType type, CGFloat dx) {
+      [w sendEvent:MouseEvent(w, type, NSMakePoint(start.x + dx, start.y))];
+      Spin(0.1);
+    };
+    auto drag = [&](CGFloat dx, NSInteger expected) {
+      send(NSEventTypeLeftMouseDragged, dx);
+      Check(NSWidth(RectInWindow(e.c.sidebar)) == expected &&
+                NSMinX(PageRect(w)) == NSMinX(pageBefore) + expected - kXNSidebarWidth,
+            [NSString stringWithFormat:@"shell-1: drag to %ld, page follows (%.0f)", (long)expected,
+                                       NSWidth(RectInWindow(e.c.sidebar))]);
+    };
+    send(NSEventTypeLeftMouseDown, 0);  // At 296.
+    drag(-500, 180);
+    drag(500, 344);
+    drag(-56, 248);  // 240: snaps from below.
+    drag(-40, 248);  // 256: snaps from above.
+    drag(-26, 270);
+    Check(ShellStateFileValue(@"sidebar_width") == 296,
+          @"shell-1: nothing written during the drag");
+    send(NSEventTypeLeftMouseUp, -26);
+    Check(ShellStateFileValue(@"sidebar_width") == 270, @"shell-1: saved at mouse up");
+  }
+
   // The header button (the sidebar's toggle).
   NSControl* button = (NSControl*)e.c.sidebar.toggleButton;
   [NSApp sendAction:button.action to:button.target from:button];
@@ -12180,6 +12213,7 @@ void RunShellState(int part) {
             !local->GetUserPrefValue(xenon::xprefs::kSidebarVisible),
         @"shell-1: the header button hides it, saved in the shell state file only");
 
+  Check(e.c.sidebarResizeHandle.hidden, @"shell-1: hidden sidebar, no resize handle");
   XNBoxView.testPointerLocationInWindow = NSMakePoint(2, 300);
   [e.c updatePeekFromPointer];
   Spin(0.5);
