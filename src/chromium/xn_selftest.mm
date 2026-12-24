@@ -2471,6 +2471,36 @@ void RunSelfTest() {
   // Back to the example.com tab state the next scenarios expect.
   WaitFor(^{ return ActiveDoneLoading(strip); }, 5);
 
+  Note(@"scenario: the window stays live under the command bar");
+  {
+    chrome::ExecuteCommand(b, IDC_NEW_TAB);
+    Spin(0.4);
+    XNCommandBar* bar = c.commandBar;
+    XNSidebarTabRow* row = TabRows(c)[0];
+    const NSPoint overRow = CenterInWindow(row);
+    Check(bar && [[frameView hitTest:overRow] isDescendantOf:row],
+          @"a sidebar tab is hit with the bar open");
+    [row mouseEntered:[NSEvent enterExitEventWithType:NSEventTypeMouseEntered
+                                             location:overRow
+                                        modifierFlags:0
+                                            timestamp:NSProcessInfo.processInfo.systemUptime
+                                         windowNumber:w.windowNumber
+                                              context:nil
+                                          eventNumber:0
+                                       trackingNumber:0
+                                             userData:nil]];
+    Check(row.hovered && c.commandBar == bar, @"a sidebar tab hovers with the bar open");
+    const NSPoint low = NSMakePoint(NSMidX(hole), NSMinY(hole) + 20);
+    Check([[frameView hitTest:low] isDescendantOf:content], @"the page is hit beside the panel");
+    ClickAt(c, overRow);
+    WaitFor(^{ return strip->active_index() == 0; }, 3);
+    Check(strip->active_index() == 0 && strip->count() == 3 && c.commandBar == nil,
+          @"one click selects the tab and closes the bar");
+    Spin(0.3);
+    ClickAt(c, CenterInWindow(TabRows(c)[2]));
+    WaitFor(^{ return strip->active_index() == 2 && ActiveDoneLoading(strip); }, 5);
+  }
+
   Note(@"scenario: select");
   ClickAt(c, CenterInWindow(TabRows(c)[0]));
   WaitFor(^{ return strip->active_index() == 0; }, 2);

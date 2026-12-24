@@ -95,7 +95,8 @@ extern const NSInteger kXNCommandBarRowCount;  // 6
 // (settable until -prepareSession).
 @property(nonatomic, weak, nullable) id<XNBrowserModelProtocol> model;
 @property(nonatomic) XNCommandBarMode mode;
-// Called when the bar wants to go away (Esc, click outside, after a commit).
+// Called when the bar wants to go away (Esc, after a commit); the window
+// controller also dismisses it for a press outside |panel|.
 @property(nonatomic, copy, nullable) void (^onDismiss)(void);
 // A command row was chosen (its |commandName|); the bar dismisses itself.
 @property(nonatomic, copy, nullable) void (^onCommand)(NSString* name);

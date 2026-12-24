@@ -4214,6 +4214,15 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   return newTab;
 }
 
+- (BOOL)viewIsInNewTabRow:(NSView*)view {
+  for (; view && view != self; view = view.superview) {
+    if ([view isKindOfClass:XNNewTabCell.class]) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
 #pragma mark Space swipe
 
 - (NSView*)spacePageClipView {

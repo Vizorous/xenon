@@ -999,6 +999,9 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
 
 // Same routing as XNBrowserWindow -sendEvent: (standalone).
 - (BOOL)interceptEvent:(NSEvent*)event {
+  if (event.type == NSEventTypeLeftMouseDown) {
+    [self handleCommandBarOutsideMouseDown:event];
+  }
   if ([_sidebar handleTabDragEvent:event] || [_tabSwitcher handleEvent:event]) {
     return YES;
   }
@@ -1090,6 +1093,11 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
   // Pathfinder's popup floats over the page: it owns the pointer too.
   if (_pathfinderPopup.superview && !_pathfinderPopup.hidden &&
       NSPointInRect([_pathfinderPopup convertPoint:p fromView:nil], _pathfinderPopup.bounds)) {
+    return YES;
+  }
+  // So does the command bar's panel; the page beside it stays live.
+  if (_commandBar.superview &&
+      NSPointInRect([_commandBar.panel convertPoint:p fromView:nil], _commandBar.panel.bounds)) {
     return YES;
   }
   // The empty state covers the (hidden) page: it owns the pointer too.
@@ -2601,6 +2609,24 @@ static NSHashTable<XNBrowserWindowController*>* PendingControllers() {
   [bar dismissAnimated];
   [self.window makeFirstResponder:nil];
   [self scheduleSpareCommandBar];
+}
+
+// A left press outside the command bar's panel closes the bar, then goes on to
+// whatever is under it. The New Tab row is left to its own action, which
+// toggles the bar (closed here, its click would open it again).
+- (void)handleCommandBarOutsideMouseDown:(NSEvent*)event {
+  if (!_commandBar || event.window != self.window) {
+    return;
+  }
+  NSView* hit = [_chromeRootView hitTest:[_chromeRootView.superview
+                                             convertPoint:event.locationInWindow
+                                                 fromView:nil]];
+  NSView* callout = [XNTourController controllerForWindow:self.window].callout;
+  if ([hit isDescendantOf:_commandBar] || (callout && [hit isDescendantOf:callout]) ||
+      [_sidebar viewIsInNewTabRow:hit]) {
+    return;
+  }
+  [self dismissCommandBar];
 }
 
 - (void)newTab:(id)sender {

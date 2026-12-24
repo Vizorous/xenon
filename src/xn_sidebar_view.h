@@ -167,6 +167,8 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 - (void)reloadTabs:(NSArray<XNTab*>*)tabs;
 // Called by the window controller to request a new tab (focuses omnibox).
 @property(nonatomic, copy, nullable) void (^onNewTab)(void);
+// |view| is a "+ New Tab" row or inside one.
+- (BOOL)viewIsInNewTabRow:(nullable NSView*)view;
 // Keyboard navigation. Focusing the sidebar (|-focusKeyboard|, Tab into it,
 // the "Focus Sidebar" shortcut) puts a focus ring on the active tab (or
 // selected favorite). Up / Down move it through favorites, pinned and

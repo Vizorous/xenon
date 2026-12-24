@@ -277,7 +277,6 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
 
 @implementation XNCommandBar {
   __weak id<XNBrowserModelProtocol> _model;
-  XNBoxView* _dim;
   CALayer* _shadowLayer;
   XNGlassView* _glass;
   XNEdgeFadeTextField* _field;
@@ -319,16 +318,6 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
     _targetScale = 1;
     _targetAlpha = 1;
     self.wantsLayer = YES;
-
-    _dim = [[XNBoxView alloc] init];
-    // Clear: it only catches clicks. A click on it (outside the panel) dismisses. Being clickable also
-    // makes it take the first click and never drag the window.
-    __weak XNCommandBar* weakSelf = self;
-    _dim.onClick = ^(NSEvent* e) {
-      [weakSelf requestDismiss];
-    };
-    [self addSubview:_dim];
-    XNPinEdges(_dim, self, NSEdgeInsetsZero);
 
     _panel = [[XNFlippedView alloc] initWithFrame:NSMakeRect(0, 0, kPanelWidth, kPanelHeight)];
     _panel.wantsLayer = YES;
@@ -503,14 +492,15 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   if (_closing) {
     return nil;
   }
-  return [super hitTest:point];
+  // Only the panel takes input: the rest of the window stays live under the
+  // bar (hovers, clicks, scrolling). The window controller dismisses the bar
+  // for a press outside the panel.
+  NSView* hit = [super hitTest:point];
+  return hit == self ? nil : hit;
 }
 
+// A press on the panel's own background ends here.
 - (void)mouseDown:(NSEvent*)event {
-  NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-  if (!NSPointInRect(p, _panel.frame)) {
-    [self requestDismiss];
-  }
 }
 
 - (void)cancelOperation:(id)sender {
@@ -886,14 +876,13 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   return shown.opacity;
 }
 
-// One transaction: panel scale + panel alpha + dim alpha, together.
+// One transaction: panel scale + panel alpha, together.
 - (void)animateToScale:(CGFloat)scale
                  alpha:(CGFloat)alpha
               duration:(NSTimeInterval)duration
             completion:(void (^)(void))completion {
   [self layoutSubtreeIfNeeded];
   CALayer* layer = _panel.layer;
-  CALayer* dimLayer = _dim.layer;
   CALayer* shown = layer.presentationLayer ?: layer;
   CATransform3D fromT = shown.transform;
   float fromA = shown.opacity;
@@ -909,24 +898,19 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   }
   layer.transform = toT;
   layer.opacity = alpha;
-  dimLayer.opacity = alpha;
   CABasicAnimation* t = [CABasicAnimation animationWithKeyPath:@"transform"];
   t.fromValue = [NSValue valueWithCATransform3D:fromT];
   t.toValue = [NSValue valueWithCATransform3D:toT];
   CABasicAnimation* a = [CABasicAnimation animationWithKeyPath:@"opacity"];
   a.fromValue = @(fromA);
   a.toValue = @(alpha);
-  CABasicAnimation* d = [CABasicAnimation animationWithKeyPath:@"opacity"];
-  d.fromValue = @(fromA);
-  d.toValue = @(alpha);
-  for (CABasicAnimation* anim in @[ t, a, d ]) {
+  for (CABasicAnimation* anim in @[ t, a ]) {
     anim.duration = duration;
     anim.timingFunction =
         [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
   }
   [layer addAnimation:t forKey:@"xn.bar.scale"];
   [layer addAnimation:a forKey:@"xn.bar.alpha"];
-  [dimLayer addAnimation:d forKey:@"xn.bar.alpha"];
   [CATransaction commit];
 }
 
@@ -937,7 +921,6 @@ CATransform3D CentredScale(NSView* view, CGFloat scale) {
   // Start hidden so there is no flash before the animation's first frame.
   _panel.layer.opacity = 0;
   _panel.layer.transform = CentredScale(_panel, kAppearScale);
-  _dim.layer.opacity = 0;
   [self.window makeFirstResponder:_field];
   [_field selectText:nil];
   [_field applyCaretColor];

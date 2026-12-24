@@ -853,6 +853,71 @@ NSUInteger AllTabCount(XNMockEngine* m) {
   return n;
 }
 
+// The window stays live under the open command bar: hovers and clicks reach
+// what is under the pointer, and a left click also closes the bar.
+void TestCommandBarKeepsWindowLive(void) {
+  Note(@"scenario: the window stays live while the command bar is open");
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  NSView* frameView = w.contentView.superview;
+  XNTab* other = nil;
+  for (XNTab* t in model.store.space.tabs) {
+    if (t != model.store.activeTab && !t.isNewTabPage && RowForTab(c, t)) { other = t; break; }
+  }
+  Check(other != nil, @"live: found another tab's row");
+  if (!other) return;
+  NSUInteger tabs = AllTabCount(model);
+
+  [c newTab:nil];
+  Layout(w);
+  Spin(0.3);
+  XNCommandBar* bar = c.commandBar;
+  XNSidebarTabRow* row = RowForTab(c, other);
+  NSPoint overRow = CenterInWindow(row);
+  Check([[frameView hitTest:overRow] isDescendantOf:row], @"live: a sidebar tab is hit under the bar");
+  NSEvent* enter = [NSEvent enterExitEventWithType:NSEventTypeMouseEntered
+                                          location:overRow
+                                     modifierFlags:0
+                                         timestamp:NSProcessInfo.processInfo.systemUptime
+                                      windowNumber:w.windowNumber
+                                           context:nil
+                                       eventNumber:0
+                                    trackingNumber:0
+                                          userData:nil];
+  [row mouseEntered:enter];
+  Check(row.hovered, @"live: a sidebar tab hovers with the bar open");
+  [row mouseExited:enter];
+  Check(c.commandBar == bar, @"live: hovering leaves the bar open");
+
+  // The panel itself still takes its own clicks.
+  NSRect panel = [bar.panel convertRect:bar.panel.bounds toView:nil];
+  NSPoint inPanel = NSMakePoint(NSMinX(panel) + 10, NSMaxY(panel) - 28);  // Left of the search icon.
+  Check([[frameView hitTest:inPanel] isDescendantOf:bar], @"live: the panel takes its own clicks");
+  Check([c sidebarOwnsPointerAtWindowPoint:inPanel], @"live: the page does not hover under the panel");
+  ClickAt(w, inPanel);
+  Check(c.commandBar == bar, @"live: a click in the panel keeps the bar");
+
+  ClickAt(w, overRow);
+  Check(model.store.activeTab == other, @"live: one click selects the sidebar tab");
+  Check(c.commandBar == nil && AllTabCount(model) == tabs, @"live: that click closes the bar");
+  Spin(0.3);
+
+  // "+ New Tab" still toggles the bar.
+  XNBoxView* newRow = nil;
+  for (XNBoxView* b in ViewsOfClass(c.sidebar, XNBoxView.class)) {
+    if (b.onClick && [c.sidebar viewIsInNewTabRow:b]) { newRow = b; break; }
+  }
+  Check(newRow != nil, @"live: found the New Tab row");
+  if (!newRow) return;
+  Click(newRow);
+  Check(c.commandBar != nil, @"live: New Tab opens the bar");
+  Spin(0.3);
+  Click(newRow);
+  Check(c.commandBar == nil, @"live: New Tab again closes it");
+  Spin(0.3);
+}
+
 void TestCommandBar(void) {
   Note(@"scenario: command bar");
   XNCommandBar.suppressDictationForTesting = YES;
@@ -12960,6 +13025,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestTabClickPinSpace);
   XN_RUN(TestNewTabTypeClose);
   XN_RUN(TestCommandBar);
+  XN_RUN(TestCommandBarKeepsWindowLive);
   XN_RUN(TestNewSpaceForm);
   XN_RUN(TestGearMenu);
   XN_RUN(TestSpacesMenu);
