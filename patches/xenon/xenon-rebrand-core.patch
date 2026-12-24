@@ -21,7 +21,8 @@ branding patch adds. Applied after Helium's patches.
 +COPYRIGHT=Copyright @LASTCHANGE_YEAR@ The Xenon Authors. All rights reserved.
 +MAC_BUNDLE_ID=com.vizorous.xenon
  MAC_CREATOR_CODE=Cr24
- MAC_TEAM_ID=S4Q33XPHB4
+-MAC_TEAM_ID=S4Q33XPHB4
++MAC_TEAM_ID=48TGPH7P8M
 --- a/chrome/app/chrome_crash_reporter_client.cc
 +++ b/chrome/app/chrome_crash_reporter_client.cc
 @@ -137,7 +137,7 @@

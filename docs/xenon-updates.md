@@ -27,14 +27,27 @@ after the next quit or relaunch.
 2. Sync the code to the Release tree (CLAUDE.md, "Build locations"), then run
    `devutils/release_update.sh --set-version`.
 3. Build: `zsh build/release_build.zsh`.
-4. `devutils/release_update.sh` signs a copy of the app and makes the DMG and
-   the appcast in `build/updates/v<version>/`.
+4. `devutils/release_update.sh` signs a copy of the app with our Developer ID,
+   has Apple notarize it and the DMG, and makes the DMG and the appcast in
+   `build/updates/v<version>/`.
 5. `devutils/release_update.sh --publish` creates the GitHub release. This
    ships the update to every installed Xenon.
 
+## Signing
+
+- **Certificate:** "Developer ID Application", team `48TGPH7P8M`, in the login
+  keychain with its private key; valid until January 2028. The key is only
+  there: export both from Keychain Access as a `.p12` and keep it somewhere safe.
+- **Notary login:** `xcrun notarytool store-credentials xenon-notary --team-id 48TGPH7P8M`,
+  once per Mac, with an app-specific password.
+- **Team ID in the build:** `MAC_TEAM_ID` in `patches/xenon/xenon-rebrand-core.patch`.
+  The helpers may only load libraries of that team, so it must match the
+  certificate.
+- `devutils/sign_xenon.sh` (self-signed) is for local builds only.
+
 ## Testing locally
 
-Make the update with `XENON_UPDATE_URL_PREFIX=http://localhost:<port>/`, serve
+Make the update with `--no-notarize` and `XENON_UPDATE_URL_PREFIX=http://localhost:<port>/`, serve
 its folder, and start an older copy with
 `--custom-update-server-url=http://localhost:<port>/`, a throwaway
 `--user-data-dir` and `--use-mock-keychain`. Quit it instead of relaunching:
