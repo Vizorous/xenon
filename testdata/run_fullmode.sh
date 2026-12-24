@@ -462,6 +462,9 @@ done
   echo "Input log: \`$INPUT_LOG\` (kept with the run folder \`$TMPROOT\`)."
 } > "$REPORT"
 cp "$INPUT_LOG" "$ASSETS/input.log" 2>/dev/null
+# Reports are public: write the home folder as ~.
+sed -i '' "s#$HOME#~#g" "$REPORT"
+[ -f "$ASSETS/input.log" ] && sed -i '' "s#$HOME#~#g" "$ASSETS/input.log"
 # Trend file across runs (quiet-mode perf phases append to the same file).
 if [ -z "$DRY" ] && [ -s "$RUN/metrics.tsv" ]; then
   HIST="$REPO/docs/xenon-verify/perf-history.tsv"
