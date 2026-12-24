@@ -47,6 +47,9 @@ after the next quit or relaunch.
 
 ## Testing locally
 
+`devutils/test_release_update.sh` tests both release scripts with stubs: no
+keychain, no Apple, nothing published. Run it after every change to them.
+
 Make the update with `--no-notarize` and `XENON_UPDATE_URL_PREFIX=http://localhost:<port>/`, serve
 its folder, and start an older copy with
 `--custom-update-server-url=http://localhost:<port>/`, a throwaway
