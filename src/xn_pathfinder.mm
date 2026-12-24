@@ -978,8 +978,11 @@ static BOOL TitleLooksLikeSignIn(NSString* title) {
   return self;
 }
 
+// With the port, if the URL names one: rules match the whole URL, so a pattern
+// without it would never match again.
 static NSString* HostForSuggestion(NSString* url) {
-  return HostOfURL(url);
+  NSNumber* port = [NSURLComponents componentsWithString:url].port;
+  return port ? [NSString stringWithFormat:@"%@:%@", HostOfURL(url), port] : HostOfURL(url);
 }
 
 - (void)routeURL:(NSString*)url
