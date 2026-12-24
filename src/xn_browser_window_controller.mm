@@ -592,6 +592,7 @@ static NSAppearance* XNForegroundForLuminance(CGFloat luminance);
   NSView* _peekDim;       // Black over the top bar + page shape.
   __weak NSView* _peekPageView;  // Chromium's content view, when contracted.
   NSLayoutConstraint* _sidebarLeading;
+  NSLayoutConstraint* _sidebarWidth;
   NSLayoutConstraint* _webLeading;
   NSLayoutConstraint* _floatLeading;
   NSLayoutConstraint* _floatCenterY;
@@ -1429,12 +1430,13 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
       constraintEqualToAnchor:root.topAnchor
                      constant:14];
 
+  _sidebarWidth = [_sidebar.widthAnchor constraintEqualToConstant:XNShellState.sidebarWidth];
   _sidebarLeading = [_sidebar.leadingAnchor constraintEqualToAnchor:root.leadingAnchor
                                                            constant:kInset];
   // The web contents do not follow the sidebar: peeking must not reflow them.
   _webLeading = [_web.leadingAnchor constraintEqualToAnchor:root.leadingAnchor
                                                    constant:kInset * 2 +
-                                                            kXNSidebarWidth];
+                                                            _sidebarWidth.constant];
   _webTrailing = [_web.trailingAnchor constraintEqualToAnchor:root.trailingAnchor
                                                      constant:-kInset];
   _webBottom = [_web.bottomAnchor constraintEqualToAnchor:root.bottomAnchor
@@ -1450,7 +1452,7 @@ static OSStatus XNMenuBarRevealHandler(EventHandlerCallRef handler,
     [_sidebar.topAnchor constraintEqualToAnchor:root.topAnchor constant:kInset],
     [_sidebar.bottomAnchor constraintEqualToAnchor:root.bottomAnchor
                                           constant:-kInset],
-    [_sidebar.widthAnchor constraintEqualToConstant:kXNSidebarWidth],
+    _sidebarWidth,
 
     _webLeading,
     [_hotZone.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
@@ -3090,8 +3092,13 @@ static NSRect ScreenRectOf(NSView* view) {
 - (void)layoutSidebarAnimated:(BOOL)animated {
   const BOOL docked = self.sidebarVisible;
   const BOOL peeking = self.sidebarPeeking;
-  const CGFloat leading = docked || peeking ? kInset : -kXNSidebarWidth;
-  const CGFloat web = docked ? kInset * 2 + kXNSidebarWidth
+  const CGFloat width = XNShellState.sidebarWidth;
+  if (_sidebarWidth.constant != width) {
+    _sidebarWidth.constant = width;
+    animated = NO;  // Keep the page edge flush with the resized sidebar.
+  }
+  const CGFloat leading = docked || peeking ? kInset : -width;
+  const CGFloat web = docked ? kInset * 2 + width
                              : (_shellState.chromeMode == XNChromeModeNormal ? kInset : 0);
   [self updatePointerWatch];
   [self updateChromeForSidebarState];

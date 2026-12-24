@@ -3488,8 +3488,30 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
 }
 
 - (NSView*)hitTest:(NSPoint)point {
-  return _clickThrough ? nil : [super hitTest:point];
+  if (_clickThrough || self.hidden || !NSPointInRect(point, self.frame)) return nil;
+  NSView* hit = [super hitTest:point];
+  // Empty header, stack spacing and the blank table below the last row are
+  // part of the sidebar. Keep controls, row gestures and scrollers intact.
+  if (!hit || hit == _windowControls.superview || hit == _stack || hit == _content ||
+      hit == _livePage || hit == _pageMover || hit == _tabListScrollView.contentView ||
+      hit == _list.table) {
+    return self;
+  }
+  return hit;
 }
+
+// Terminate unhandled mouse sequences here instead of passing them to the
+// shared browser window. AppKit still handles background dragging and the
+// Space context menu through mouseDownCanMoveWindow and menuForEvent:.
+- (BOOL)mouseDownCanMoveWindow { return YES; }
+- (void)mouseDown:(NSEvent*)event {}
+- (void)mouseDragged:(NSEvent*)event {}
+- (void)mouseUp:(NSEvent*)event {}
+- (void)rightMouseDragged:(NSEvent*)event {}
+- (void)rightMouseUp:(NSEvent*)event {}
+- (void)otherMouseDown:(NSEvent*)event {}
+- (void)otherMouseDragged:(NSEvent*)event {}
+- (void)otherMouseUp:(NSEvent*)event {}
 
 // The sidebar's own cursor over its whole area (rows and fields keep theirs):
 // the page's cursor rect underneath never shows through.
@@ -3565,6 +3587,18 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   toggle.toolTip = @"Hide Sidebar";
   _toggleButton = toggle;
   [row addSubview:toggle];
+  XNIconButton* width = [XNIconButton buttonWithSymbol:@"arrow.left.and.right"
+                                            pointSize:12
+                                                alpha:0.6
+                                               target:self
+                                               action:@selector(showWidthMenu:)];
+  width.diameter = toggle.diameter;
+  width.pillHeight = toggle.pillHeight;
+  width.squircleRadius = toggle.squircleRadius;
+  width.toolTip = @"Sidebar Width";
+  [width setAccessibilityLabel:width.toolTip];
+  _widthButton = width;
+  [row addSubview:width];
   XNActivate(@[
     [row.heightAnchor constraintEqualToConstant:18],
     [controls.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
@@ -3572,11 +3606,37 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
     [controls.bottomAnchor constraintEqualToAnchor:row.bottomAnchor],
     [controls.widthAnchor constraintEqualToConstant:66],
     // Traffic-light circles are 12pt, top-aligned in the 18pt row.
+    [width.trailingAnchor constraintEqualToAnchor:toggle.leadingAnchor constant:-2],
+    [width.centerYAnchor constraintEqualToAnchor:toggle.centerYAnchor],
     [toggle.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
     [toggle.centerYAnchor constraintEqualToAnchor:row.topAnchor
                                                 constant:6],
   ]);
   [self addFullWidth:row];
+}
+
+- (NSMenu*)widthMenu {
+  NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Sidebar Width"];
+  for (NSNumber* width in XNShellState.sidebarWidths) {
+    NSString* title = [NSString stringWithFormat:@"%@ pt%@", width,
+                                                width.integerValue == kXNSidebarWidth ? @" (Default)" : @""];
+    NSMenuItem* item = [menu addItemWithTitle:title action:@selector(selectWidth:) keyEquivalent:@""];
+    item.target = self;
+    item.tag = width.integerValue;
+    item.state = item.tag == XNShellState.sidebarWidth ? NSControlStateValueOn : NSControlStateValueOff;
+  }
+  return menu;
+}
+
+- (void)showWidthMenu:(NSButton*)button {
+  NSMenu* menu = [self widthMenu];
+  [menu popUpMenuPositioningItem:nil
+                     atLocation:NSMakePoint(0, button.isFlipped ? NSMaxY(button.bounds) + 4 : -4)
+                         inView:button];
+}
+
+- (void)selectWidth:(NSMenuItem*)item {
+  XNShellState.sidebarWidth = item.tag;
 }
 
 - (void)toggleClicked:(id)sender {

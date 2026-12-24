@@ -608,7 +608,7 @@ void XenonWindow::OnFullscreenStateChanged() {
 // static
 gfx::Insets XenonWindow::DefaultContentsInsets() {
   return ToInsets(NSEdgeInsetsMake(kXNChromeInset + kXNToolbarHeight,
-                                   kXNChromeInset * 2 + kXNSidebarWidth,
+                                   kXNChromeInset * 2 + XNShellState.sidebarWidth,
                                    kXNChromeInset, kXNChromeInset));
 }
 

@@ -81,6 +81,18 @@ static NSView* XNTestWindowHit(NSWindow* w, NSPoint pInWindow) {
 }
 @end
 
+// Receives only events that escape the sidebar through the responder chain.
+@interface XNSidebarEventProbe : NSResponder
+@property(nonatomic) NSInteger escaped;
+@end
+@implementation XNSidebarEventProbe
+- (void)mouseDown:(NSEvent*)event { ++_escaped; }
+- (void)mouseUp:(NSEvent*)event { ++_escaped; }
+- (void)otherMouseDown:(NSEvent*)event { ++_escaped; }
+- (void)otherMouseUp:(NSEvent*)event { ++_escaped; }
+- (void)rightMouseUp:(NSEvent*)event { ++_escaped; }
+@end
+
 @interface XNPageProbe : NSView
 @property(nonatomic) NSInteger moved, ignored, scrolled;
 @end
@@ -4587,6 +4599,47 @@ void TestSidebarSwallowsPointer(void) {
   NSRect (^sidebarRect)(void) = ^{ return [c.sidebar convertRect:c.sidebar.bounds toView:nil]; };
   NSString* bad = nil;
 
+  NSButton* width = c.sidebar.widthButton;
+  Check(NSMaxX(RectInWindow(width)) < NSMinX(RectInWindow(c.sidebar.toggleButton)) &&
+            WindowHit(w, CenterInWindow(width)) == width && width.action && width.image,
+        @"width button is beside the toggle, with an icon and an action");
+  auto setWidth = [&](NSInteger points) {
+    NSMenu* menu = [c.sidebar widthMenu];
+    NSMenuItem* item = [menu itemWithTag:points];
+    Check(item && [NSApp sendAction:item.action to:item.target from:item], @"width menu selection");
+    Layout(w);
+    Check(NSWidth(sidebarRect()) == points &&
+              [[c.sidebar widthMenu] itemWithTag:points].state == NSControlStateValueOn,
+          @"sidebar and menu reflect the selected width");
+  };
+  CGFloat initialPage = NSMinX(RectInWindow(c.webContentsContainer));
+  for (NSInteger points : {216, 296, 344, 248}) {
+    setWidth(points);
+    Check(std::abs(NSMinX(RectInWindow(c.webContentsContainer)) - initialPage -
+                   (points - kXNSidebarWidth)) < 1, @"docked page follows width");
+  }
+  auto checkGaps = [&] {
+    XNSidebarEventProbe* sink = [[XNSidebarEventProbe alloc] init];
+    NSResponder* original = c.sidebar.nextResponder;
+    c.sidebar.nextResponder = sink;
+    NSRect r = sidebarRect();
+    for (NSPoint p : {NSMakePoint(NSMinX(r) + 102, NSMaxY(r) - 20),
+                      NSMakePoint(NSMidX(r), NSMinY(r) + 100)}) {
+      NSView* hit = WindowHit(w, p);
+      Check(hit == c.sidebar,
+            [NSString stringWithFormat:@"blank sidebar hit stays in sidebar (%@)", hit.className]);
+      [hit mouseDown:MouseEvent(w, NSEventTypeLeftMouseDown, p)];
+      [hit mouseUp:MouseEvent(w, NSEventTypeLeftMouseUp, p)];
+      [hit otherMouseDown:MouseEvent(w, NSEventTypeOtherMouseDown, p)];
+      [hit otherMouseUp:MouseEvent(w, NSEventTypeOtherMouseUp, p)];
+      [hit rightMouseUp:MouseEvent(w, NSEventTypeRightMouseUp, p)];
+      Check(!sink.escaped, [NSString stringWithFormat:@"blank area keeps mouse events (%@, %ld escaped)",
+                                                    hit.className, (long)sink.escaped]);
+      sink.escaped = 0;
+    }
+    c.sidebar.nextResponder = original;
+  };
+  checkGaps();
   // Docked.
   Check(SidebarHoles(c, sidebarRect(), &bad) == 0,
         [NSString stringWithFormat:@"docked: every sidebar point hits the sidebar (%@)", bad]);
@@ -4621,6 +4674,13 @@ void TestSidebarSwallowsPointer(void) {
   Check(c.sidebarPeeking && SidebarHoles(c, sidebarRect(), &bad) == 0,
         [NSString stringWithFormat:@"peeking: every sidebar point hits the sidebar (%@)", bad]);
 
+  CGFloat peekPage = NSMinX(RectInWindow(c.webContentsContainer));
+  setWidth(344);
+  Check(c.sidebarPeeking && NSMinX(RectInWindow(c.webContentsContainer)) == peekPage,
+        @"wider peek does not resize the page");
+  checkGaps();
+  setWidth(248);
+  checkGaps();
   // Peek out: still swallowing while it fades away, released once hidden.
   XNBoxView.testPointerLocationInWindow = NSMakePoint(900, 400);
   [c updatePeekFromPointer];

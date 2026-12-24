@@ -142,6 +142,8 @@ extern NSUInteger XNSidebarAccessibilityValueChangeCount(void);
 @property(nonatomic, readonly) NSView* favoritesEmptyView;
 // The "sidebar.left" button in the traffic-lights row.
 @property(nonatomic, readonly) NSView* toggleButton;
+@property(nonatomic, readonly) NSButton* widthButton;
+- (NSMenu*)widthMenu;
 // Fullscreen: shows Xenon's own traffic lights instead of the system ones
 // (AppKit hides those in a fullscreen window); exactly one set is visible.
 - (void)setFullscreenTrafficLights:(BOOL)fullscreen;

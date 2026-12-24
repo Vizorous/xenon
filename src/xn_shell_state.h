@@ -5,7 +5,7 @@
 // view set: the sidebar's docked / peek state, the chrome mode, the toolbar
 // reveal, the Space the views show and the swipe position. A Space switch or
 // a swipe landing rebinds the views to another Space's store and leaves
-// everything else here as it is. Only the docked / peek choices persist (in
+// everything else here as it is. Sidebar choices persist (in
 // their own file); each new window starts from the last saved values.
 
 #ifndef CHROME_BROWSER_UI_COCOA_XENON_XN_SHELL_STATE_H_
@@ -39,6 +39,9 @@ extern NSNotificationName const XNShellStateDidChangeNotification;
 // Settings: what new windows start with. Setting one also applies it to every
 // open window.
 @property(class, nonatomic) BOOL defaultSidebarVisible;
+// Shared across Spaces and windows. Widths in points, in menu order.
+@property(class, nonatomic, readonly) NSArray<NSNumber*>* sidebarWidths;
+@property(class, nonatomic) NSInteger sidebarWidth;
 @property(class, nonatomic) BOOL defaultPeekEnabled;
 // A horizontal mouse scroll (tilt wheel, Shift+wheel) over the sidebar
 // switches Spaces the other way. Read on every scroll; trackpad swipes keep

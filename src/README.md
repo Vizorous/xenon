@@ -11,7 +11,7 @@ integration").
 | Figma node | Class |
 |---|---|
 | Window | `XNBrowserWindowController` |
-| Sidebar (glass, 248 wide) | `XNSidebarView` (`XNGlassView`) |
+| Sidebar (glass, 248 pt default) | `XNSidebarView` (`XNGlassView`) |
 | Traffic lights | `XNWindowControlsView` |
 | Favorite tile (4 per row, max 12) | `XNFavoriteTile` |
 | Pinned tab row | `XNSidebarTabRow` (pinned section) |
@@ -125,6 +125,11 @@ Run `pkill -f standalone/out/Xenon.app` before running the standalone suite (nev
   (newest first, max 50) and can be reopened from "Recently Archived" in the
   gear menu and History menu. Favorites, pinned tabs and the active tab are
   never archived.
+- Sidebar Width (↔ beside the sidebar toggle) offers 216, 248, 296 and
+  344 pt. The choice lives in Xenon Shell State and applies to all windows.
+  Docked pages resize with the sidebar. A peek overlays the existing page.
+- Empty header and tab-list areas belong to the sidebar. Unhandled mouse
+  events stop there. The page regains the area when the sidebar hides.
 - Space switcher: small emojis, selection by opacity only, 16pt gaps that
   shrink to 4pt before collapsing to dots. `--spaces=N` sets the count.
 - Footer: gear (app menu, formerly the toolbar "..."), centred space

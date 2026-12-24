@@ -12130,6 +12130,8 @@ void RunShellState(int part) {
     Spin(0.6);
     Check(ShellDocked(host, true) && ShellStateFileValue(@"sidebar_visible") == 1,
           @"shell-2: shown again, saved");
+    Check(NSWidth(RectInWindow(e.c.sidebar)) == 296 && XNShellState.sidebarWidth == 296,
+          @"shell-2: the width survives switching Spaces and relaunching");
     return;
   }
   Note(@"scenario: shell-1 (hide, switch, swipe: the sidebar stays hidden)");
@@ -12147,6 +12149,28 @@ void RunShellState(int part) {
             ShellDocked(host, true),
         @"shell-1: one shell for both Spaces, docked");
 
+  OpenPage(e, @"UnderSidebar", @"white");
+  RunJS(e.strip->GetActiveWebContents(),
+        @"for (const type of ['pointerdown','pointerup','click']) "
+        @"window.addEventListener(type, () => document.title = 'Leaked');"
+        @"document.title = 'Ready';", false);
+  Check(WaitFor(^{ return ActiveTitle(e.strip) == "Ready"; }, 5),
+        @"shell-1: page is listening for clicks");
+  NSRect pageBefore = PageRect(e.c.window);
+  NSMenuItem* wider = [[e.c.sidebar widthMenu] itemWithTag:296];
+  [NSApp sendAction:wider.action to:wider.target from:wider];
+  Spin(0.4);
+  Check(NSWidth(RectInWindow(e.c.sidebar)) == 296 && ShellStateFileValue(@"sidebar_width") == 296 &&
+            NSMinX(PageRect(e.c.window)) == NSMinX(pageBefore) + 296 - kXNSidebarWidth,
+        @"shell-1: wider sidebar updates the Chromium page inset and saved width");
+  for (NSPoint gap : {NSMakePoint(106, NSMaxY(RectInWindow(e.c.sidebar)) - 20),
+                      NSMakePoint(140, NSMinY(RectInWindow(e.c.sidebar)) + 100)}) {
+    NSView* cv = e.c.window.contentView;
+    NSView* hit = [cv hitTest:[cv.superview convertPoint:gap fromView:nil]];
+    Check(hit == e.c.sidebar && [e.c sidebarOwnsPointerAtWindowPoint:gap],
+          [NSString stringWithFormat:@"shell-1: blank area targets the sidebar (%@)", hit.className]);
+  }
+
   // The header button (the sidebar's toggle).
   NSControl* button = (NSControl*)e.c.sidebar.toggleButton;
   [NSApp sendAction:button.action to:button.target from:button];
@@ -12155,6 +12179,26 @@ void RunShellState(int part) {
             ShellStateFileValue(@"sidebar_visible") == 0 &&
             !local->GetUserPrefValue(xenon::xprefs::kSidebarVisible),
         @"shell-1: the header button hides it, saved in the shell state file only");
+
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(2, 300);
+  [e.c updatePeekFromPointer];
+  Spin(0.5);
+  NSRect peek = RectInWindow(e.c.sidebar);
+  NSPoint bottom = NSMakePoint(NSMidX(peek), NSMinY(peek) + 100);
+  Check(e.c.sidebarPeeking && NSPointInRect(bottom, PageRect(e.c.window)),
+        @"shell-1: blank sidebar overlaps the live page");
+  DirectClick(e.c, NSMakePoint(NSMinX(peek) + 102, NSMaxY(peek) - 20));
+  DirectClick(e.c, bottom);
+  Spin(0.3);
+  Check(ActiveTitle(e.strip) == "Ready" && e.c.sidebarPeeking,
+        @"shell-1: header and empty tab-list clicks stay off the page");
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(700, 300);
+  [e.c updatePeekFromPointer];
+  Spin(0.5);
+  XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+  DirectClick(e.c, bottom);
+  Check(WaitFor(^{ return ActiveTitle(e.strip) == "Leaked"; }, 3),
+        @"shell-1: the same click reaches the page once the sidebar is hidden");
 
   Check(SwitchToSpace(e, @"Home") && e.b == homeB, @"shell-1: switch to Home");
   Check(!e.c.sidebarVisible && !e.c.sidebarPeeking && ShellDocked(host, false),

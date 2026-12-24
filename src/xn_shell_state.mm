@@ -7,6 +7,7 @@ NSNotificationName const XNShellStateDidChangeNotification = @"XNShellStateDidCh
 
 namespace {
 
+NSString* const kSidebarWidthKey = @"sidebar_width";
 NSString* const kSidebarVisibleKey = @"sidebar_visible";
 NSString* const kPeekEnabledKey = @"peek_enabled";
 NSString* const kInvertMouseSpaceSwitchKey = @"invert_mouse_space_switch";
@@ -17,6 +18,7 @@ NSURL* g_file_url;
 struct Saved {
   BOOL loaded = NO;
   BOOL sidebar_visible = YES;
+  NSInteger sidebar_width = 248;
   BOOL peek_enabled = YES;
   BOOL invert_mouse_space_switch = NO;
   BOOL warn_before_closing_window = YES;
@@ -30,6 +32,10 @@ Saved& SavedValues() {
     NSData* data = g_file_url ? [NSData dataWithContentsOfURL:g_file_url] : nil;
     NSDictionary* dict = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
     if ([dict isKindOfClass:NSDictionary.class]) {
+      NSNumber* width = dict[kSidebarWidthKey];
+      if ([XNShellState.sidebarWidths containsObject:width]) {
+        saved.sidebar_width = width.integerValue;
+      }
       id visible = dict[kSidebarVisibleKey];
       id peek = dict[kPeekEnabledKey];
       saved.sidebar_visible = [visible isKindOfClass:NSNumber.class] ? [visible boolValue] : YES;
@@ -53,6 +59,7 @@ void Save() {
   NSDictionary* dict = @{
     @"version" : @1,
     kSidebarVisibleKey : @(saved.sidebar_visible),
+    kSidebarWidthKey : @(saved.sidebar_width),
     kPeekEnabledKey : @(saved.peek_enabled),
     kInvertMouseSpaceSwitchKey : @(saved.invert_mouse_space_switch),
     kWarnBeforeClosingWindowKey : @(saved.warn_before_closing_window),
@@ -77,7 +84,25 @@ NSHashTable<XNShellState*>* LiveStates() {
 
 + (void)setFileURL:(NSURL*)url {
   g_file_url = [url copy];
-  SavedValues().loaded = NO;
+  SavedValues() = Saved{};
+}
+
++ (NSArray<NSNumber*>*)sidebarWidths {
+  return @[ @216, @248, @296, @344 ];
+}
+
++ (NSInteger)sidebarWidth {
+  return SavedValues().sidebar_width;
+}
+
++ (void)setSidebarWidth:(NSInteger)width {
+  if (width == self.sidebarWidth || ![self.sidebarWidths containsObject:@(width)]) return;
+  SavedValues().sidebar_width = width;
+  Save();
+  for (XNShellState* state in LiveStates()) {
+    [NSNotificationCenter.defaultCenter postNotificationName:XNShellStateDidChangeNotification
+                                                      object:state];
+  }
 }
 
 + (BOOL)defaultSidebarVisible {
