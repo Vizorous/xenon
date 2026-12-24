@@ -918,6 +918,17 @@ sc_nav_command_bar() { # Cmd+L shows the URL, suggestions from history, Cmd+T ne
   quit_app
 }
 
+sc_nav_command_bar_live() { # the window works under an open command bar: one click selects a tab or lands in the page
+  launch cmdbarlive
+  open_tabs xn-red xn-blue
+  drv key cmd+t; sleep 0.6; click_row "^xn-red"; visible xn-red
+  drv key cmd+t; sleep 0.6; drv click "$PAGE_X" "$((WIN_Y + WIN_H - 60))"; sleep 0.5
+  # The bar is closed: what is typed now must not open a tab.
+  drv type "${BASE}fm-title.html"; drv key return; sleep 1.5
+  expect_tabs 2; visible xn-red
+  quit_app
+}
+
 # ---- peek
 
 sc_peek_shift_click() { # shift+click a link: Peek card; Open in New Tab, Copy Link, Back, X closes
@@ -1868,6 +1879,7 @@ nav-redirect|nav|meta-refresh redirect lands on the target
 nav-popups|nav|target=_blank tab, window.open tab, popup window
 nav-https-warning|nav|self-signed https: privacy error, proceed
 nav-command-bar|nav|Cmd+T suggestions, Cmd+L current-tab mode, Escape, Enter
+nav-command-bar-live|nav|open command bar: one click selects a sidebar tab or lands in the page
 peek-shift-click|peek|shift+click: Peek card, Copy Link, Open in New Tab, X closes
 peek-animation|peek|card grows from the click point (frames), Cmd+W closes the peek
 peek-commands|peek|Cmd+R, Cmd+F, Cmd+W inside a Peek

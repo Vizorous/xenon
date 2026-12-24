@@ -853,6 +853,8 @@ NSUInteger AllTabCount(XNMockEngine* m) {
   return n;
 }
 
+NSMenu* MenuAtPoint(NSWindow* w, NSPoint p);  // xn_ui_tests_folders.inc
+
 // The window stays live under the open command bar: hovers and clicks reach
 // what is under the pointer, and a left click also closes the bar.
 void TestCommandBarKeepsWindowLive(void) {
@@ -915,6 +917,81 @@ void TestCommandBarKeepsWindowLive(void) {
   Spin(0.3);
   Click(newRow);
   Check(c.commandBar == nil, @"live: New Tab again closes it");
+  Spin(0.3);
+
+  // Right click: the row has its menu, the bar stays.
+  [c newTab:nil];
+  Layout(w);
+  Spin(0.3);
+  bar = c.commandBar;
+  overRow = CenterInWindow(RowForTab(c, other));
+  Check(![c interceptEvent:MouseEvent(w, NSEventTypeRightMouseDown, overRow)] &&
+            MenuAtPoint(w, overRow).numberOfItems > 0 && c.commandBar == bar,
+        @"live: a right click reaches the tab's menu and keeps the bar");
+
+  // The page beside the panel is hit, not the bar.
+  NSRect page = [c.webContentsContainer convertRect:c.webContentsContainer.bounds toView:nil];
+  NSPoint inPage = NSMakePoint(NSMidX(page), NSMinY(page) + 20);
+  Check(![[frameView hitTest:inPage] isDescendantOf:bar] && ![c sidebarOwnsPointerAtWindowPoint:inPage],
+        @"live: the page beside the panel takes the pointer");
+
+  // A toolbar button acts on the first click.
+  __block NSUInteger menus = 0;
+  c.toolbar.menuPresenter = ^(NSMenu* menu, NSView* anchor) { ++menus; };
+  Click(c.toolbar.moreButton);
+  Check(menus == 1 && c.commandBar == nil, @"live: a toolbar button works and closes the bar");
+  Spin(0.3);
+
+  // The URL pill turns the new tab bar into one for the current tab.
+  [c newTab:nil];
+  Layout(w);
+  Spin(0.3);
+  XNBoxView* pill = nil;
+  for (XNBoxView* b in ViewsOfClass(c.toolbar.omnibox, XNBoxView.class)) {
+    if (b.onClick && b.capsule) { pill = b; break; }
+  }
+  Check(pill != nil, @"live: found the URL pill");
+  if (!pill) return;
+  NSRect pr = [pill convertRect:pill.bounds toView:nil];
+  ClickAt(w, NSMakePoint(NSMinX(pr) + 40, NSMidY(pr)));
+  Check(c.commandBar.mode == XNCommandBarModeCurrentTab &&
+            [c.commandBar.queryText isEqualToString:model.store.activeTab.url] &&
+            FieldEditor(w) != nil,
+        @"live: the URL pill opens the bar on the current tab's URL");
+  Spin(0.3);
+
+  // The sidebar's own toggle.
+  Click(c.sidebar.toggleButton);
+  Check(!c.sidebarVisible && c.commandBar == nil, @"live: the sidebar toggle works and closes the bar");
+  Check(AllTabCount(model) == tabs, @"live: none of it opened a tab");
+  Spin(0.3);
+}
+
+// The tab list scrolls with the bar open, and the bar stays.
+void TestCommandBarKeepsListScrolling(void) {
+  Note(@"scenario: the tab list scrolls while the command bar is open");
+  XNMockEngine* model = [XNMockEngine sampleEngine];
+  for (int i = 0; i < 20; ++i) {
+    [model addNewTabWithURL:[NSString stringWithFormat:@"https://example.com/%d", i]];
+  }
+  [model selectTabAtIndex:0];
+  XNBrowserWindowController* c = MakeBrowser(model);
+  NSWindow* w = c.window;
+  [c newTab:nil];
+  Layout(w);
+  Spin(0.3);
+  NSScrollView* scroll = TabScroll(c);
+  NSView* hit = [w.contentView.superview hitTest:CenterInWindow(scroll)];
+  Check([hit isDescendantOf:scroll], @"live: the tab list is hit under the bar");
+  CGEventRef cg = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -60);
+  NSEvent* wheel = [NSEvent eventWithCGEvent:cg];
+  CFRelease(cg);
+  const CGFloat y0 = scroll.contentView.bounds.origin.y;
+  [hit scrollWheel:wheel];
+  Spin(0.2);
+  Check(scroll.contentView.bounds.origin.y > y0 && c.commandBar != nil,
+        @"live: the tab list scrolls and the bar stays open");
+  [c dismissCommandBar];
   Spin(0.3);
 }
 
@@ -13047,6 +13124,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestNewTabTypeClose);
   XN_RUN(TestCommandBar);
   XN_RUN(TestCommandBarKeepsWindowLive);
+  XN_RUN(TestCommandBarKeepsListScrolling);
   XN_RUN(TestNewSpaceForm);
   XN_RUN(TestGearMenu);
   XN_RUN(TestSpacesMenu);

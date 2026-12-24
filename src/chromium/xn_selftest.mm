@@ -2507,6 +2507,21 @@ void RunSelfTest() {
   Check(strip->active_index() == 0 && ActiveTitle(strip) == "scrolled",
         [NSString stringWithFormat:@"clicking the first row activates strip tab 0 "
                                    @"(active %d)", strip->active_index()]);
+  {
+    // One click beside the command bar's panel closes the bar and is the page's.
+    chrome::ExecuteCommand(b, IDC_NEW_TAB);
+    Spin(0.4);
+    const NSPoint low = NSMakePoint(NSMidX(hole), NSMinY(hole) + 20);
+    NSView* target = [frameView hitTest:low];
+    Check(c.commandBar && [target isDescendantOf:content], @"the bar is open, the page is hit beside it");
+    // To the view itself, as above: the window is never activated here.
+    NSEvent* down = MouseEvent(w, NSEventTypeLeftMouseDown, low);
+    Check(![c interceptEvent:down] && c.commandBar == nil, @"a press on the page closes the bar and goes on");
+    [target mouseDown:down];
+    [target mouseUp:MouseEvent(w, NSEventTypeLeftMouseUp, low)];
+    WaitFor(^{ return ActiveTitle(strip) == "clicked"; }, 3);
+    Check(ActiveTitle(strip) == "clicked" && strip->count() == 3, @"the same click reaches the page");
+  }
   Spin(0.3);
   Check(![OmniboxText(c) containsString:@"example.com"],
         [NSString stringWithFormat:@"toolbar follows the active tab (%@)", OmniboxText(c)]);
