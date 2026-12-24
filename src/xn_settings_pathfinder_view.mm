@@ -20,6 +20,8 @@ using namespace xnsettings;
 
 namespace {
 
+NSString* const kLastActiveTitle = @"Last active profile";
+
 NSString* ProfileTitle(XNPathfinderProfile* p) {
   // A symbol icon is shown as the item's image, not text.
   return XNIconIsSymbol(p.glyph) ? p.name
@@ -148,7 +150,7 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
     _targetPopup.target = self;
     _targetPopup.action = @selector(targetChanged:);
     _targetPopup.accessibilityLabel = @"Profile";
-    _actionPopup = XNCreateCombobox(@[ @"Ask", @"Auto", @"Ignore" ], rule.action);
+    _actionPopup = XNCreateCombobox(@[ @"Ask", @"Auto" ], rule.action);
     _actionPopup.target = self;
     _actionPopup.action = @selector(actionChanged:);
     _actionPopup.accessibilityLabel = @"Action";
@@ -203,6 +205,11 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
     _targetPopup.lastItem.image = DotImage(p.color);
     found |= [p.identifier isEqualToString:_rule.targetProfileID ?: @""];
   }
+  [_targetPopup addItemWithTitle:kLastActiveTitle];
+  _targetPopup.lastItem.representedObject = kXNPathfinderLastActiveProfileID;
+  _targetPopup.lastItem.image = [XNTheme symbol:@"clock.arrow.circlepath" pointSize:11 weight:NSFontWeightRegular];
+  _targetPopup.lastItem.toolTip = @"The link stays in the profile you used last";
+  found |= _rule.targetsLastActiveProfile;
   // A rule whose profile is gone keeps pointing at it (nothing is rewritten
   // behind the user's back) and says so.
   _missingProfile = _rule.targetProfileID && !found;
@@ -212,9 +219,6 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
     NSMenuItem* first = _targetPopup.itemArray.firstObject;
     first.representedObject = _rule.targetProfileID;
     first.image = [XNTheme symbol:@"exclamationmark.triangle.fill" pointSize:11 weight:NSFontWeightRegular];
-  }
-  if (_targetPopup.numberOfItems == 0) {
-    [_targetPopup addItemWithTitle:@"No profiles"];
   }
   for (NSMenuItem* item in _targetPopup.itemArray) {
     if ([item.representedObject isEqual:_rule.targetProfileID]) {
@@ -245,7 +249,7 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   _targetPopup.accessibilityLabel = [NSString stringWithFormat:@"Profile for %@", name];
   _targetPopup.accessibilityHelp = @"The profile that opens matching links";
   _actionPopup.accessibilityLabel = [NSString stringWithFormat:@"Action for %@", name];
-  _actionPopup.accessibilityHelp = @"Ask first, open automatically, or ignore matching links";
+  _actionPopup.accessibilityHelp = @"Ask first, or open automatically";
   _duplicateButton.accessibilityLabel = [NSString stringWithFormat:@"Duplicate rule %@", name];
   _duplicateButton.accessibilityHelp = @"Adds a copy of this rule below it";
   _deleteButton.accessibilityLabel = [NSString stringWithFormat:@"Delete rule %@", name];
@@ -259,12 +263,13 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   _patternField.toolTip = error;
   // Pathfinder off locks the whole row.
   const BOOL on = _owner.store.enabled;
-  for (NSControl* control in @[ _enabledCheckbox, _patternField, _modePopup, _actionPopup,
+  for (NSControl* control in @[ _enabledCheckbox, _patternField, _modePopup, _targetPopup,
                                 _duplicateButton, _deleteButton ]) {
     control.enabled = on;
   }
-  _targetPopup.enabled = on && _rule.action != XNPathfinderActionIgnore;
-  _targetPopup.toolTip = _missingProfile && _rule.action != XNPathfinderActionIgnore
+  // Staying in the last active profile leaves nothing to ask.
+  _actionPopup.enabled = on && !_rule.targetsLastActiveProfile;
+  _targetPopup.toolTip = _missingProfile
                         ? @"This profile no longer exists, so the rule does nothing. Pick another profile."
                         : nil;
 }
@@ -293,6 +298,10 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   NSString* id = sender.selectedItem.representedObject;
   if (id) {
     _rule.targetProfileID = id;
+    if (_rule.targetsLastActiveProfile) {
+      _rule.action = XNPathfinderActionAuto;
+      [_actionPopup selectItemAtIndex:_rule.action];
+    }
     [self commit];
     [self reloadTargets];  // the row's own edits skip the table reload: refresh the missing state here
   }
@@ -300,11 +309,6 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
 
 - (void)actionChanged:(NSPopUpButton*)sender {
   _rule.action = (XNPathfinderAction)sender.indexOfSelectedItem;
-  if (_rule.action != XNPathfinderActionIgnore && !_rule.targetProfileID) {
-    NSArray<XNPathfinderProfile*>* profiles = _owner.pickerProfiles;
-    _rule.targetProfileID = profiles.firstObject.identifier;
-    [self reloadTargets];
-  }
   [self commit];
 }
 
@@ -410,7 +414,7 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
 - (void)updateMissingBanner {
   NSInteger n = 0;
   for (XNPathfinderRule* r in _store.rules) {
-    n += r.targetProfileID && r.action != XNPathfinderActionIgnore && ![self profileWithID:r.targetProfileID];
+    n += r.targetProfileID && !r.targetsLastActiveProfile && ![self profileWithID:r.targetProfileID];
   }
   _missingProfileBanner.hidden = n == 0;
   _missingProfileBanner.stringValue =
@@ -447,10 +451,10 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   _smartCheckSwitch.accessibilityLabel = @"Check access across profiles";
 
   _privacyNoticeLabel = Note(
-      @"Privacy: when a Google Docs, Sheets, Slides, Forms or Drive link ends at a sign-in or "
-      @"\"You need access\" page, Pathfinder asks your other open profiles whether they can "
-      @"open it. For that, the link (without a request body) is sent to Google with each "
-      @"profile's own sign-in. No cookies are copied. Off by default.");
+      @"When this setting is on, Pathfinder can automatically send a request to Google to "
+      @"determine which profile has access to your Google Sheets, Slides, etc. link, and recommend "
+      @"switching to that profile. The link is shared only with Google, and each request uses that "
+      @"profile's own Google sign-in. This is off by default since it can be a privacy concern.");
 
   _searchField = [[NSSearchField alloc] init];
   _searchField.translatesAutoresizingMaskIntoConstraints = NO;
@@ -509,13 +513,8 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   _importButton = XNCreateTextButton(@"Import…", self, @selector(importClicked:));
   _exportButton = XNCreateTextButton(@"Export…", self, @selector(exportClicked:));
 
-  NSTextField* subtitle = Note(@"Send links to the profile they belong to. The first matching rule wins "
-                               @"and routes the link automatically (Auto, with Undo), or asks first if "
-                               @"you set the rule to Ask. Rules apply to the top-level page only, never "
-                               @"in private windows. A link opened just for the route closes its tab.");
-  _scopeLabel = Note(@"Links rules are shared by all profiles: they are kept once for the whole app, "
-                @"not per profile.");
-  _scopeLabel.font = [XNTheme fontOfSize:12 weight:NSFontWeightMedium];
+  NSTextField* subtitle = Note(@"Xenon can automatically send links to the profiles you choose. Set a rule to ask "
+                               @"before redirecting you, or to redirect automatically.");
   _missingProfileBanner = Note(@"");
   _missingProfileBanner.textColor = NSColor.systemOrangeColor;
   _missingProfileBanner.hidden = YES;
@@ -546,10 +545,9 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   _lockedViews = @[ r4, _privacyNoticeLabel, rules, _emptyLabel ];
   _cards = @[ routingCard, rulesCard ];
 
-  NSStackView* stack = XNVStack(@[ subtitle, _scopeLabel, routingCard, rulesCard ], 10);
+  NSStackView* stack = XNVStack(@[ subtitle, routingCard, rulesCard ], 10);
   stack.edgeInsets = NSEdgeInsetsMake(20, 16, 20, 16);
-  [stack setCustomSpacing:4 afterView:subtitle];
-  [stack setCustomSpacing:14 afterView:_scopeLabel];
+  [stack setCustomSpacing:14 afterView:subtitle];
   [self addSubview:stack];
   // Pinned top and sides; the bottom follows the content, so the view's fitting
   // height is the stack's (the pane's height).
@@ -557,7 +555,7 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor].active = YES;
   [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor].active = YES;
   [stack.bottomAnchor constraintLessThanOrEqualToAnchor:self.bottomAnchor].active = YES;
-  FillWidth(stack, @[ subtitle, _scopeLabel, routingCard, rulesCard ]);
+  FillWidth(stack, @[ subtitle, routingCard, rulesCard ]);
   [self addSubview:_emptyLabel];
   XNActivate(@[
     [_emptyLabel.centerXAnchor constraintEqualToAnchor:scroll.centerXAnchor],
@@ -621,7 +619,9 @@ static NSString* Trim(NSString* s) {
       continue;
     }
     XNPathfinderProfile* p = [self profileWithID:r.targetProfileID];
-    NSString* hay = [NSString stringWithFormat:@"%@ %@", r.pattern, p.name ?: r.targetProfileName ?: @""];
+    NSString* hay = [NSString stringWithFormat:@"%@ %@", r.pattern,
+                                               r.targetsLastActiveProfile ? kLastActiveTitle
+                                                                          : p.name ?: r.targetProfileName ?: @""];
     if ([hay rangeOfString:q options:NSCaseInsensitiveSearch].location != NSNotFound) {
       [visible addObject:r];
     }
@@ -708,12 +708,14 @@ static NSString* Trim(NSString* s) {
   XNPathfinderProfile* p = [self profileWithID:rule.targetProfileID];
   NSString* what;
   switch (rule.action) {
-    case XNPathfinderActionIgnore: what = @"ignored (never routed)"; break;
     case XNPathfinderActionAuto:
       what = [NSString stringWithFormat:@"opens in %@ automatically", p.name ?: rule.targetProfileName ?: @"a missing profile"];
       break;
     default:
       what = [NSString stringWithFormat:@"asks to open in %@", p.name ?: rule.targetProfileName ?: @"a missing profile"];
+  }
+  if (rule.targetsLastActiveProfile) {
+    what = @"opens in the last active profile";
   }
   _testResultLabel.stringValue = [NSString stringWithFormat:@"Rule %ld matches: %@", (long)i + 1, what];
   [self highlightRule:rule];

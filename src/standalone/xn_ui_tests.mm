@@ -10443,9 +10443,13 @@ void TestPathfinderStoreAndGate() {
   s.enabled = NO;
   Check([s decisionForNavigation:Nav(docURL, 403, nil)].kind == XNPathfinderDecisionNone, @"master switch off");
   s.enabled = YES;
-  XNPathfinderRule* ign = [XNPathfinderRule ruleWithPattern:@"docs.google" mode:XNPathfinderMatchModeText targetProfile:nil action:XNPathfinderActionIgnore];
+  XNPathfinderRule* ign = [XNPathfinderRule ruleWithPattern:@"docs.google" mode:XNPathfinderMatchModeText targetProfile:kXNPathfinderLastActiveProfileID action:XNPathfinderActionAuto];
   [s insertRule:ign atIndex:0];
-  Check([s decisionForNavigation:Nav(docURL, 403, nil)].kind == XNPathfinderDecisionNone, @"Ignore rule first: nothing happens");
+  Check([s decisionForNavigation:Nav(docURL, 403, nil)].kind == XNPathfinderDecisionNone, @"a last active profile rule first: the link stays, later rules do not run");
+  XNPathfinderRule* old = [XNPathfinderRule ruleFromDictionary:@{@"pattern" : @"x.example", @"action" : @"ignore"}];
+  Check(old.targetsLastActiveProfile && old.action == XNPathfinderActionAuto &&
+            [XNPathfinderRule ruleFromDictionary:old.dictionaryRepresentation].targetsLastActiveProfile,
+        @"migration: a stored Ignore rule becomes the last active profile");
   [s removeRuleAtIndex:0];
   XNPathfinderRule* missing = [XNPathfinderRule ruleWithPattern:@"gone.example" mode:XNPathfinderMatchModeText targetProfile:@"Profile 9" action:XNPathfinderActionAsk];
   [s addRule:missing];
@@ -10805,9 +10809,22 @@ void TestSettingsWindow() {
   Check([store.rules[0].targetProfileID isEqualToString:@"mock-profile-personal"] && store.rules[0].action == XNPathfinderActionAuto &&
             ![row respondsToSelector:NSSelectorFromString(@"alwaysCheckbox")],
         @"rules: profile popup and action popup write the rule; no per-rule Always box");
-  [row.actionPopup selectItemAtIndex:2];
+  Check(row.actionPopup.numberOfItems == 2, @"rules: the actions are Ask and Auto");
+  [row.actionPopup selectItemAtIndex:0];
   [row.actionPopup sendAction:row.actionPopup.action to:row.actionPopup.target];
-  Check(!row.targetPopup.enabled, @"rules: Ignore disables the profile popup");
+  [row.targetPopup selectItem:row.targetPopup.lastItem];
+  [row.targetPopup sendAction:row.targetPopup.action to:row.targetPopup.target];
+  Check(store.rules[0].targetsLastActiveProfile && store.rules[0].action == XNPathfinderActionAuto &&
+            store.rules[0].targetProfileName == nil && !row.actionPopup.enabled && !row.missingProfile &&
+            row.actionPopup.indexOfSelectedItem == 1 &&
+            [row.targetPopup.titleOfSelectedItem isEqualToString:@"Last active profile"],
+        @"rules: Last active profile is a target, with no action to pick");
+  pv.testField.stringValue = @"https://docs.google.com/document/d/abc";
+  [pv updateTestResult];
+  Check([pv.testResultLabel.stringValue containsString:@"opens in the last active profile"], @"test URL: last active profile");
+  [row.targetPopup selectItemAtIndex:1];
+  [row.targetPopup sendAction:row.targetPopup.action to:row.targetPopup.target];
+  Check(row.actionPopup.enabled, @"rules: a real profile has its action back");
   [row.actionPopup selectItemAtIndex:0];
   [row.actionPopup sendAction:row.actionPopup.action to:row.actionPopup.target];
   [row.enabledCheckbox performClick:nil];
@@ -10958,7 +10975,6 @@ void TestLinksPane() {
   Check([pane isKindOfClass:XNLinksPane.class] && [wc.window.title isEqualToString:@"Links"], @"links: pane shows, window title Links");
   XNPathfinderSettingsView* pv = wc.pathfinderView;
   Check(pv != nil && pv.store == store, @"links: pane hosts the Pathfinder editor on the store");
-  Check([pv.scopeLabel.stringValue containsString:@"shared by all profiles"], @"links: labelled as shared by all profiles");
   Check(pv.cards.count == 2 && pv.cards[0].window == wc.window && pv.cards[1].window == wc.window, @"links: switches and rules sit on two glass cards");
   [wc.window.contentView layoutSubtreeIfNeeded];
   Check(NSHeight(pv.cards[1].frame) > 200 && NSWidth(pv.cards[0].frame) > 600 && NSWidth(pv.cards[0].frame) <= kXNSettingsPaneWidth,
@@ -10977,7 +10993,7 @@ void TestLinksPane() {
   Check([r.targetProfileID isEqualToString:@"mock-profile-work"], @"links: a new rule targets the first model profile");
   XNPathfinderRuleRowView* row = pv.rowViews.lastObject;
   NSArray<NSMenuItem*>* items = row.targetPopup.itemArray;
-  BOOL itemsOk = items.count == 3;
+  BOOL itemsOk = items.count == 4 && [items[3].title isEqualToString:@"Last active profile"];
   for (NSUInteger i = 0; itemsOk && i < 3; ++i) {
     XNProfileInfo* info = model.profiles[i];
     itemsOk = [items[i].title containsString:info.name] && [items[i].representedObject isEqual:ids[i]] && items[i].image != nil &&
@@ -11006,7 +11022,7 @@ void TestLinksPane() {
   row = pv.rowViews.lastObject;
   BOOL hasStudio = NO;
   for (NSMenuItem* it in row.targetPopup.itemArray) hasStudio |= [it.title containsString:@"Studio"] && [it.title containsString:@"🎨"];
-  Check(added && row.targetPopup.numberOfItems == 4 && hasStudio, @"links: adding a profile adds it to the picker");
+  Check(added && row.targetPopup.numberOfItems == 4 + 1 && hasStudio, @"links: adding a profile adds it to the picker");
 
   // Remove: a rule on a removed profile shows the missing state, nothing crashes.
   XNPathfinderRule* onStudio = [XNPathfinderRule ruleWithPattern:@"studio.example" mode:XNPathfinderMatchModeText targetProfile:added.identifier action:XNPathfinderActionAsk];
@@ -11019,7 +11035,7 @@ void TestLinksPane() {
             [row.targetPopup.titleOfSelectedItem containsString:@"Studio"] && row.targetPopup.toolTip.length > 20,
         @"links: removed profile shows \"Missing profile (Studio)\" with a hint");
   Check(!pv.missingProfileBanner.hidden && [pv.missingProfileBanner.stringValue hasPrefix:@"1 rule points at a profile"], @"links: banner counts rules with a missing profile");
-  Check([onStudio.targetProfileID isEqualToString:added.identifier] && row.targetPopup.numberOfItems == 3 + 1, @"links: the rule keeps its profile id, picker offers the live profiles");
+  Check([onStudio.targetProfileID isEqualToString:added.identifier] && row.targetPopup.numberOfItems == 3 + 2, @"links: the rule keeps its profile id, picker offers the live profiles");
   pv.testField.stringValue = @"https://studio.example/";
   [pv updateTestResult];
   Check([pv.testResultLabel.stringValue containsString:@"Studio"] || [pv.testResultLabel.stringValue containsString:@"missing"], @"links: test result names the missing profile");
@@ -11033,10 +11049,10 @@ void TestLinksPane() {
   [pv updateTestResult];
 
   Snapshot(wc.window, @"settings-links", nil);
-  // Ignore rules need no profile: never "missing".
-  XNPathfinderRule* ign = [XNPathfinderRule ruleWithPattern:@"ign.example" mode:XNPathfinderMatchModeText targetProfile:nil action:XNPathfinderActionIgnore];
+  // The last active profile is never "missing".
+  XNPathfinderRule* ign = [XNPathfinderRule ruleWithPattern:@"ign.example" mode:XNPathfinderMatchModeText targetProfile:kXNPathfinderLastActiveProfileID action:XNPathfinderActionAuto];
   [store addRule:ign];
-  Check(!pv.rowViews.lastObject.missingProfile && pv.missingProfileBanner.hidden, @"links: an Ignore rule is never missing a profile");
+  Check(!pv.rowViews.lastObject.missingProfile && pv.missingProfileBanner.hidden, @"links: a last active profile rule is never missing its profile");
 
   // A model without the API (nil) falls back to the store's provider.
   XNPathfinderSettingsView* plain = [[XNPathfinderSettingsView alloc] initWithStore:store];
@@ -11051,11 +11067,11 @@ void TestLinksPane() {
       ok = ok && control.enabled != want;
     }
     for (XNPathfinderRuleRowView* v in pv.rowViews) {
-      for (NSControl* control in @[ v.enabledCheckbox, v.patternField, v.modePopup, v.actionPopup, v.duplicateButton,
+      for (NSControl* control in @[ v.enabledCheckbox, v.patternField, v.modePopup, v.targetPopup, v.duplicateButton,
                                     v.deleteButton ]) {
         ok = ok && control.enabled != want;
       }
-      ok = ok && v.targetPopup.enabled == (!want && v.rule.action != XNPathfinderActionIgnore);
+      ok = ok && v.actionPopup.enabled == (!want && !v.rule.targetsLastActiveProfile);
     }
     return ok;
   };
@@ -11568,8 +11584,8 @@ void TestPathfinderCoordinator() {
   smart.onNever();
   [co handleNavigation:Nav(sdoc, 403, nil) context:@"tab"];
   Spin(0.1);
-  Check(host.shown.count == shown + 2 && [store.rules.firstObject action] == XNPathfinderActionIgnore,
-        @"smart: 'Don't ask again' (Ignore rule) stops the smart check for the site");
+  Check(host.shown.count == shown + 2 && store.rules.firstObject.targetsLastActiveProfile,
+        @"smart: 'Don't ask again' (last active profile rule) stops the smart check for the site");
 }
 
 // ---- Settings > Shortcuts (phase E) ----

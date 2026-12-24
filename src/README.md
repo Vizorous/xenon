@@ -1077,6 +1077,10 @@ last pane in `Xenon Settings Window.plist` (user data dir; `stateFileURL`,
 docs/xenon-decisions.md ("Phase G").
 Pathfinder routing is always automatic: a matching rule routes at once (with
 Undo) unless its action is Ask (then the popup asks); new rules are Auto.
+The target "Last active profile" (`kXNPathfinderLastActiveProfileID`) leaves
+the link in the profile it opened in: a link from another app opens in the
+profile used last. It replaces the retired Ignore action (stored `ignore`
+rules load as it) and is what "Don't ask again" adds.
 There is no global auto-routing switch, no per-rule "Always" and no "close the
 original tab" option: a tab opened only for the routed link always closes
 (Switch), an Auto route keeps it for Undo. Retired keys (`always`,

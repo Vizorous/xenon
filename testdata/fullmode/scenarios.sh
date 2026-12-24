@@ -1970,7 +1970,7 @@ set-profiles-options|settings|suggestions, archive time, search engine; restart
 set-profiles-rename|settings|add, rename, restart, remove a profile
 set-privacy-switches|settings|all eight Privacy switches, restart
 set-privacy-crash-popup|settings|Crash reports popup, restart
-set-links-rule-edit|settings|Ignore action, duplicate and delete rules
+set-links-rule-edit|settings|Last active profile, duplicate and delete rules
 set-shortcuts-reset|settings|Reset All Shortcuts: cancel and confirm
 set-shortcuts-persist-import|settings|combo survives restart; import a fixture file
 set-advanced-reset|settings|Reset Xenon state: cancel and confirm

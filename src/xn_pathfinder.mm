@@ -6,6 +6,7 @@
 NSNotificationName const XNPathfinderStoreDidChangeNotification =
     @"XNPathfinderStoreDidChangeNotification";
 const NSInteger kXNPathfinderSchemaVersion = 1;
+NSString* const kXNPathfinderLastActiveProfileID = @"@last-active";
 
 static const NSUInteger kMaxMatchLength = 4096;  // Longer URLs are cut.
 
@@ -204,7 +205,6 @@ static NSString* ActionName(XNPathfinderAction a) {
   switch (a) {
     case XNPathfinderActionAsk: return @"ask";
     case XNPathfinderActionAuto: return @"auto";
-    case XNPathfinderActionIgnore: return @"ignore";
   }
   return @"ask";
 }
@@ -243,6 +243,10 @@ static NSString* ActionName(XNPathfinderAction a) {
   r.targetProfileName = _targetProfileName;
   r.action = _action;
   return r;
+}
+
+- (BOOL)targetsLastActiveProfile {
+  return [_targetProfileID isEqualToString:kXNPathfinderLastActiveProfileID];
 }
 
 - (NSString*)validityError {
@@ -288,14 +292,19 @@ static NSString* ActionName(XNPathfinderAction a) {
            : [mode isEqualToString:@"regex"]  ? XNPathfinderMatchModeRegex
                                               : XNPathfinderMatchModeText;
   NSString* action = [dict[@"action"] isKindOfClass:NSString.class] ? dict[@"action"] : @"";
-  r.action = [action isEqualToString:@"ask"]      ? XNPathfinderActionAsk
-             : [action isEqualToString:@"ignore"] ? XNPathfinderActionIgnore
-                                                  : XNPathfinderActionAuto;
+  r.action = [action isEqualToString:@"ask"] ? XNPathfinderActionAsk : XNPathfinderActionAuto;
   if ([dict[@"profile"] isKindOfClass:NSString.class] && [dict[@"profile"] length]) {
     r.targetProfileID = dict[@"profile"];
   }
   if ([dict[@"profileName"] isKindOfClass:NSString.class]) {
     r.targetProfileName = dict[@"profileName"];
+  }
+  if ([action isEqualToString:@"ignore"]) {  // Retired.
+    r.targetProfileID = kXNPathfinderLastActiveProfileID;
+  }
+  if (r.targetsLastActiveProfile) {  // Nothing to ask, no name to remember.
+    r.action = XNPathfinderActionAuto;
+    r.targetProfileName = nil;
   }
   return r;
 }
@@ -498,7 +507,7 @@ static XNPathfinderStore* gSharedStore;
 
 - (void)stampName:(XNPathfinderRule*)rule {
   XNPathfinderProfile* p = [self profileWithID:rule.targetProfileID];
-  if (p) {
+  if (p || rule.targetsLastActiveProfile) {
     rule.targetProfileName = p.name;
   }
 }
@@ -566,7 +575,7 @@ static XNPathfinderStore* gSharedStore;
   }
   XNPathfinderRule* r = [XNPathfinderRule ruleWithPattern:pattern
                                                      mode:XNPathfinderMatchModeWildcard
-                                            targetProfile:action == XNPathfinderActionIgnore ? nil : profileID
+                                            targetProfile:profileID
                                                    action:action];
   [self insertRule:r atIndex:0];
   return r;
@@ -628,7 +637,7 @@ static XNPathfinderStore* gSharedStore;
   }
   XNPathfinderRule* rule = _rules[(NSUInteger)i];
   d.rule = rule;
-  if (rule.action == XNPathfinderActionIgnore) return none(@"ignored by rule");
+  if (rule.targetsLastActiveProfile) return none(@"stays in the last active profile");
   XNPathfinderProfile* target = [self profileWithID:rule.targetProfileID];
   if (!target) return none(@"target profile missing");
   if ([target.identifier isEqualToString:nav.sourceProfileID]) return none(@"already in the target profile");
@@ -1017,7 +1026,9 @@ static NSString* HostForSuggestion(NSString* url) {
     [weakSelf routeURL:url toProfile:p context:context closeOriginal:YES showToast:nil];
   };
   s.onNever = ^{
-    [store addSiteRuleForHost:HostForSuggestion(url) targetProfile:nil action:XNPathfinderActionIgnore];
+    [store addSiteRuleForHost:HostForSuggestion(url)
+                targetProfile:kXNPathfinderLastActiveProfileID
+                       action:XNPathfinderActionAuto];
   };
   return s;
 }

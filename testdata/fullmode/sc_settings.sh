@@ -127,13 +127,12 @@ sc_set_privacy_crash_popup() { # Crash reports popup keeps the choice
   [ -n "${DRY:-}" ] || [ "$v" = "Don't send" ] || fail "crash reports = $v"
   close_settings; quit_app
 }
-sc_set_links_rule_edit() { # Ignore action and Delete rule: the link stays in this Space
+sc_set_links_rule_edit() { # Last active profile and Delete rule: the link stays in this Space
   launch linkedit
   new_space "Work"; drv key ctrl+1; sleep 1
   open_pane Links; expect_ax "Add rule" 5
   click_ax "Add rule"; expect_ax "^Profile for" 5; drv type "fm-route"; drv key return
-  click_ax "^Profile for"; click_menuitem "~Work"
-  popup_pick "^Action for" "Ignore"
+  click_ax "^Profile for"; click_menuitem "Last active profile"; sleep 1
   close_settings
   goto_url "${BASE}fm-links.html"; wait_url fm-links.html >/dev/null
   drv click "$PAGE_X" "$((WIN_Y + 140))"; wait_url fm-route.html >/dev/null

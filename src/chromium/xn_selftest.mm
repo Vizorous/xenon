@@ -8984,8 +8984,8 @@ void RunSettingsScenarios() {
       same = [links.pickerProfiles[i].identifier isEqualToString:infos[i].identifier] &&
              [links.pickerProfiles[i].name isEqualToString:infos[i].name];
     }
-    Check(same && links.cards.count == 2 && [links.scopeLabel.stringValue containsString:@"shared by all profiles"],
-          @"settings: Links pane lists the model's profiles in the picker and says it is shared by all profiles");
+    Check(same && links.cards.count == 2,
+          @"settings: Links pane lists the model's profiles in the picker");
     // Routing is always automatic: no global Auto-routing / close-original
     // switches, no per-rule Always box; a new rule's action is Auto.
     Check(![links respondsToSelector:NSSelectorFromString(@"autoRoutingSwitch")] &&
@@ -9595,7 +9595,7 @@ void RunProfiles() {
   };
   BOOL (^pickerMatchesProfiles)(XNPathfinderRuleRowView*) = ^BOOL(XNPathfinderRuleRowView* row) {
     NSArray<XNProfileInfo*>* infos = home.profiles;
-    BOOL ok = row && !row.missingProfile && row.targetPopup.numberOfItems == (NSInteger)infos.count && infos.count == 2;
+    BOOL ok = row && !row.missingProfile && row.targetPopup.numberOfItems == (NSInteger)infos.count + 1 && infos.count == 2;  // + Last active
     for (NSUInteger i = 0; ok && i < infos.count; ++i) {
       ok = [row.targetPopup.itemArray[i].title containsString:infos[i].name] &&
            [row.targetPopup.itemArray[i].representedObject isEqual:infos[i].identifier];
@@ -9760,7 +9760,7 @@ void RunProfiles() {
   {
     // The rule keeps its (now missing) profile: the picker says so, nothing crashes.
     XNPathfinderRuleRowView* row = betaRow();
-    Check(WaitFor(^{ return betaRow().missingProfile; }, 5) && row.targetPopup.numberOfItems == 2 &&
+    Check(WaitFor(^{ return betaRow().missingProfile; }, 5) && row.targetPopup.numberOfItems == 3 &&
               [betaRow().targetPopup.titleOfSelectedItem hasPrefix:@"Missing profile"] &&
               !wc.pathfinderView.missingProfileBanner.hidden,
           @"links: a rule on the removed profile shows the missing-profile state");

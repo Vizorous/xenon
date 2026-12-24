@@ -70,8 +70,8 @@ extern NSNotificationName const XNSettingsDidResetNotification;
 @property(nonatomic, readonly, getter=isMissingProfile) BOOL missingProfile;
 @end
 
-// The Pathfinder section (the Links pane's content): a "shared by all profiles"
-// note, a glass card with the switches and a glass card with the rules table.
+// The Pathfinder section (the Links pane's content): a short introduction, a
+// glass card with the switches and a glass card with the rules table.
 // The rule editor's profile picker lists |model|'s profiles (name, colour,
 // emoji) and follows XNSpaceStoreDidChangeNotification (add, rename,
 // remove); a model without the profiles API (or nil) falls back to the
@@ -80,10 +80,8 @@ extern NSNotificationName const XNSettingsDidResetNotification;
 - (instancetype)initWithStore:(XNPathfinderStore*)store;
 - (instancetype)initWithStore:(XNPathfinderStore*)store
                         model:(nullable id<XNBrowserModelProtocol>)model;
-// The profiles the picker offers, in order.
+// The profiles the picker offers, in order ("Last active profile" follows them).
 @property(nonatomic, readonly) NSArray<XNPathfinderProfile*>* pickerProfiles;
-// "Shared by all profiles" note under the title text.
-@property(nonatomic, readonly) NSTextField* scopeLabel;
 // "N rules point at a profile that no longer exists" (hidden when none).
 @property(nonatomic, readonly) NSTextField* missingProfileBanner;
 // The glass cards (switches, rules).

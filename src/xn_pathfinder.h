@@ -40,8 +40,12 @@ typedef NS_ENUM(NSInteger, XNPathfinderMatchMode) {
 typedef NS_ENUM(NSInteger, XNPathfinderAction) {
   XNPathfinderActionAsk = 0,     // Show the suggestion popup.
   XNPathfinderActionAuto = 1,    // Open in the target at once, with an undo toast.
-  XNPathfinderActionIgnore = 2,  // Never route (or ask about) matching URLs.
 };
+
+// The rule target "Last active profile": the link stays in the profile it
+// opened in, which for a link from another app is the one used last. Such a
+// rule never routes or asks, and it wins over the rules below it.
+extern NSString* const kXNPathfinderLastActiveProfileID;
 
 #pragma mark Profiles
 
@@ -74,7 +78,7 @@ typedef NS_ENUM(NSInteger, XNPathfinderAction) {
 @property(nonatomic) BOOL enabled;
 @property(nonatomic, copy) NSString* pattern;
 @property(nonatomic) XNPathfinderMatchMode mode;
-// Target profile id; nil for Ignore rules.
+// Target profile id, or kXNPathfinderLastActiveProfileID.
 @property(nonatomic, copy, nullable) NSString* targetProfileID;
 // Display name of the target when the rule was saved (shown if the profile
 // is gone).
@@ -87,10 +91,12 @@ typedef NS_ENUM(NSInteger, XNPathfinderAction) {
 // nil when the pattern is valid for its mode, else a short reason (empty
 // pattern, bad regular expression).
 @property(nonatomic, readonly, nullable) NSString* validityError;
+@property(nonatomic, readonly) BOOL targetsLastActiveProfile;
 - (BOOL)matchesURL:(NSString*)url;
 - (NSDictionary*)dictionaryRepresentation;
 // nil when |dict| is not a rule (missing pattern). Unknown values fall back
-// to defaults (Text mode, Ask).
+// to defaults (Text mode, Auto). The retired "ignore" action becomes the last
+// active profile, which does the same.
 + (nullable instancetype)ruleFromDictionary:(NSDictionary*)dict;
 @end
 
@@ -225,7 +231,7 @@ typedef NS_ENUM(NSInteger, XNPathfinderDecisionKind) {
 - (void)ruleDidChange:(XNPathfinderRule*)rule;
 // "Always for this site": a wildcard rule for |host| (http and https) to
 // |profileID|, action Auto (replaces an existing rule for the host). "Don't
-// ask again": an Ignore rule for |host|. Both go to the top of the list.
+// ask again": the same with the last active profile. Both go to the top of the list.
 - (XNPathfinderRule*)addSiteRuleForHost:(NSString*)host
                           targetProfile:(nullable NSString*)profileID
                                  action:(XNPathfinderAction)action;
