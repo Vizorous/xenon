@@ -1638,7 +1638,13 @@ static BOOL XNHasFocusRing(NSView* host) {
 
 - (void)setMouseInside:(BOOL)inside {
   _mouseInside = inside;
+  // macOS 27 draws the lights from cached images: only this hook makes a
+  // button ask -_mouseInGroup: again and swap its icon in or out.
+  SEL refresh = NSSelectorFromString(@"mouseEnteredOrExited");
   for (NSButton* b in _buttons) {
+    if ([b respondsToSelector:refresh]) {
+      reinterpret_cast<void (*)(id, SEL)>([b methodForSelector:refresh])(b, refresh);
+    }
     b.needsDisplay = YES;
     [b displayIfNeeded];
   }
@@ -3587,18 +3593,6 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
   toggle.toolTip = @"Hide Sidebar";
   _toggleButton = toggle;
   [row addSubview:toggle];
-  XNIconButton* width = [XNIconButton buttonWithSymbol:@"arrow.left.and.right"
-                                            pointSize:12
-                                                alpha:0.6
-                                               target:self
-                                               action:@selector(showWidthMenu:)];
-  width.diameter = toggle.diameter;
-  width.pillHeight = toggle.pillHeight;
-  width.squircleRadius = toggle.squircleRadius;
-  width.toolTip = @"Sidebar Width";
-  [width setAccessibilityLabel:width.toolTip];
-  _widthButton = width;
-  [row addSubview:width];
   XNActivate(@[
     [row.heightAnchor constraintEqualToConstant:18],
     [controls.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
@@ -3606,37 +3600,11 @@ static NSStackView* SidebarPage(XNFavoritesGrid* grid, XNFavoritesEmptyView* emp
     [controls.bottomAnchor constraintEqualToAnchor:row.bottomAnchor],
     [controls.widthAnchor constraintEqualToConstant:66],
     // Traffic-light circles are 12pt, top-aligned in the 18pt row.
-    [width.trailingAnchor constraintEqualToAnchor:toggle.leadingAnchor constant:-2],
-    [width.centerYAnchor constraintEqualToAnchor:toggle.centerYAnchor],
     [toggle.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
     [toggle.centerYAnchor constraintEqualToAnchor:row.topAnchor
                                                 constant:6],
   ]);
   [self addFullWidth:row];
-}
-
-- (NSMenu*)widthMenu {
-  NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Sidebar Width"];
-  for (NSNumber* width in XNShellState.sidebarWidths) {
-    NSString* title = [NSString stringWithFormat:@"%@ pt%@", width,
-                                                width.integerValue == kXNSidebarWidth ? @" (Default)" : @""];
-    NSMenuItem* item = [menu addItemWithTitle:title action:@selector(selectWidth:) keyEquivalent:@""];
-    item.target = self;
-    item.tag = width.integerValue;
-    item.state = item.tag == XNShellState.sidebarWidth ? NSControlStateValueOn : NSControlStateValueOff;
-  }
-  return menu;
-}
-
-- (void)showWidthMenu:(NSButton*)button {
-  NSMenu* menu = [self widthMenu];
-  [menu popUpMenuPositioningItem:nil
-                     atLocation:NSMakePoint(0, button.isFlipped ? NSMaxY(button.bounds) + 4 : -4)
-                         inView:button];
-}
-
-- (void)selectWidth:(NSMenuItem*)item {
-  XNShellState.sidebarWidth = item.tag;
 }
 
 - (void)toggleClicked:(id)sender {

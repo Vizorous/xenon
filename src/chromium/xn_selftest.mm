@@ -12157,8 +12157,7 @@ void RunShellState(int part) {
   Check(WaitFor(^{ return ActiveTitle(e.strip) == "Ready"; }, 5),
         @"shell-1: page is listening for clicks");
   NSRect pageBefore = PageRect(e.c.window);
-  NSMenuItem* wider = [[e.c.sidebar widthMenu] itemWithTag:296];
-  [NSApp sendAction:wider.action to:wider.target from:wider];
+  XNShellState.sidebarWidth = 296;
   Spin(0.4);
   Check(NSWidth(RectInWindow(e.c.sidebar)) == 296 && ShellStateFileValue(@"sidebar_width") == 296 &&
             NSMinX(PageRect(e.c.window)) == NSMinX(pageBefore) + 296 - kXNSidebarWidth,
@@ -12221,6 +12220,31 @@ void RunShellState(int part) {
   NSPoint bottom = NSMakePoint(NSMidX(peek), NSMinY(peek) + 100);
   Check(e.c.sidebarPeeking && NSPointInRect(bottom, PageRect(e.c.window)),
         @"shell-1: blank sidebar overlaps the live page");
+  {
+    NSView* handle = e.c.sidebarResizeHandle;
+    NSWindow* w = e.c.window;
+    NSView* cv = w.contentView;
+    const NSPoint start = CenterInWindow(handle);
+    NSView* hit = [cv hitTest:[cv.superview convertPoint:start fromView:nil]];
+    const NSRect page = PageRect(w);
+    Check(!handle.hidden && [FrameView(w) hitTest:start] == handle &&
+              (hit == e.c.pointerShield || hit == handle),
+          [NSString stringWithFormat:@"shell-1: peeking, the handle owns the edge (%@)", hit.className]);
+    auto send = [&](NSEventType type, CGFloat dx) {
+      XNBoxView.testPointerLocationInWindow = NSMakePoint(start.x + dx, start.y);
+      [w sendEvent:MouseEvent(w, type, NSMakePoint(start.x + dx, start.y))];
+      Spin(0.2);
+    };
+    send(NSEventTypeLeftMouseDown, 0);  // At 270.
+    send(NSEventTypeLeftMouseDragged, 50);
+    Check(e.c.sidebarPeeking && NSWidth(RectInWindow(e.c.sidebar)) == 320 &&
+              NSEqualRects(PageRect(w), page),
+          @"shell-1: a peek resizes by its edge, the page stays");
+    send(NSEventTypeLeftMouseDragged, 0);
+    send(NSEventTypeLeftMouseUp, 0);
+    Check(e.c.sidebarPeeking && XNShellState.sidebarWidth == 270 && ActiveTitle(e.strip) == "Ready",
+          @"shell-1: dragged back, the page saw nothing");
+  }
   DirectClick(e.c, NSMakePoint(NSMinX(peek) + 102, NSMaxY(peek) - 20));
   DirectClick(e.c, bottom);
   Spin(0.3);

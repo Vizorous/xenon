@@ -40,12 +40,12 @@ extern NSNotificationName const XNShellStateDidChangeNotification;
 // open window.
 @property(class, nonatomic) BOOL defaultSidebarVisible;
 // Shared across Spaces and windows. Any whole point from the minimum to the
-// maximum; |sidebarWidths| are the menu's presets, in menu order. Setting
-// outside the range does nothing.
-@property(class, nonatomic, readonly) NSArray<NSNumber*>* sidebarWidths;
+// maximum. Setting outside the range does nothing.
 @property(class, nonatomic, readonly) NSInteger minSidebarWidth;
 @property(class, nonatomic, readonly) NSInteger maxSidebarWidth;
 @property(class, nonatomic) NSInteger sidebarWidth;
+// |width| rounded, kept in the range, and the default when within 8pt of it.
++ (NSInteger)snappedSidebarWidth:(CGFloat)width;
 // A resize drag: |previewSidebarWidth:| applies to every window without
 // writing the file, |saveSidebarWidth| writes it once at the end.
 + (void)previewSidebarWidth:(NSInteger)width;

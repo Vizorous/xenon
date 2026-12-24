@@ -79,9 +79,8 @@ constexpr CGFloat kFindBarMargin = 14;  // Find bar to the page's right edge.
 constexpr CGFloat kMinChromeRadius = 4;
 constexpr CGFloat kHotZoneWidth = 8;
 // The sidebar's resize handle: the gap to the page plus this much of the
-// sidebar. A drag within |kSidebarSnapDistance| of the default width snaps.
+// sidebar.
 constexpr CGFloat kResizeHandleOverlap = 2;
-constexpr CGFloat kSidebarSnapDistance = 8;
 constexpr NSTimeInterval kSidebarToggleDuration = 0.25;
 constexpr NSTimeInterval kSidebarPeekDuration = 0.25;
 constexpr CGFloat kFloatingToggleSize = 24;
@@ -244,14 +243,14 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
 }
 @end
 
-// The strip over the docked sidebar's trailing edge and the gap to the page:
-// dragging it resizes the sidebar (XNShellState, so every window follows),
+// The strip over the visible (docked or peeking) sidebar's trailing edge and
+// the gap to the page: dragging it resizes the sidebar (XNShellState, so every window follows),
 // saved once at mouse up. A double-click restores the default width.
 @interface XNSidebarResizeHandle : NSView
+@property(nonatomic, readonly) BOOL dragging;
 @end
 
 @implementation XNSidebarResizeHandle {
-  BOOL _dragging;
   CGFloat _startX;
   NSInteger _startWidth;
 }
@@ -289,15 +288,12 @@ CGFloat XNWindowCornerRadius(NSWindow* window) {
   if (!_dragging) {
     return;
   }
-  NSInteger width = std::lround(_startWidth + event.locationInWindow.x - _startX);
-  width = std::clamp(width, XNShellState.minSidebarWidth, XNShellState.maxSidebarWidth);
-  if (std::abs(width - kXNSidebarWidth) <= kSidebarSnapDistance) {
-    width = static_cast<NSInteger>(kXNSidebarWidth);
-    if (XNShellState.sidebarWidth != width) {
-      [NSHapticFeedbackManager.defaultPerformer
-          performFeedbackPattern:NSHapticFeedbackPatternAlignment
-                 performanceTime:NSHapticFeedbackPerformanceTimeDefault];
-    }
+  const NSInteger width =
+      [XNShellState snappedSidebarWidth:_startWidth + event.locationInWindow.x - _startX];
+  if (width == static_cast<NSInteger>(kXNSidebarWidth) && XNShellState.sidebarWidth != width) {
+    [NSHapticFeedbackManager.defaultPerformer
+        performFeedbackPattern:NSHapticFeedbackPatternAlignment
+               performanceTime:NSHapticFeedbackPerformanceTimeDefault];
   }
   [XNShellState previewSidebarWidth:width];
 }
@@ -666,7 +662,7 @@ static NSAppearance* XNForegroundForLuminance(CGFloat luminance);
   NSLayoutConstraint* _floatLeading;
   NSLayoutConstraint* _floatCenterY;
   XNPeekHotZoneView* _hotZone;
-  XNSidebarResizeHandle* _resizeHandle;  // Shown only while docked.
+  XNSidebarResizeHandle* _resizeHandle;  // Shown while docked or peeking.
   XNIconButton* _floatToggle;
   // The window's sidebar docked / peek state, shared by every Space's chrome.
   XNBubbleOverlayView* _overlay;
@@ -3057,7 +3053,7 @@ static NSRect ScreenRectOf(NSView* view) {
   // shows (exactly one set) whenever the sidebar is visible.
   [_sidebar setFullscreenTrafficLights:_shellState.chromeMode == XNChromeModeBrowserFullscreen];
   _floatToggle.hidden = YES;
-  _resizeHandle.hidden = !self.sidebarVisible;
+  _resizeHandle.hidden = !self.sidebarVisible && !self.sidebarPeeking;
   _hotZone.hidden = self.sidebarVisible || _shellState.peeking ||
                    _shellState.chromeMode == XNChromeModeContentFullscreen;
   [self updateClickThrough];
@@ -3292,9 +3288,9 @@ static NSRect ScreenRectOf(NSView* view) {
     }
     return;
   }
-  // A tab drag or an open Customize popover holds the sidebar in place.
+  // A tab drag, a resize or an open Customize popover holds the sidebar in place.
   // Synthetic pointers belong to the test window, independent of real input.
-  if (_sidebar.tabDragActive || _customizePopover.shown ||
+  if (_sidebar.tabDragActive || _resizeHandle.dragging || _customizePopover.shown ||
       (std::isnan(XNBoxView.testPointerLocationInWindow.x) && NSEvent.pressedMouseButtons)) {
     return;
   }

@@ -3772,6 +3772,34 @@ void TestTrafficLightHover(void) {
     }
     ((void (*)(id, SEL, NSPoint))objc_msgSend)(group, upd, NSMakePoint(400, 300));
     Check(!((BOOL (*)(id, SEL))objc_msgSend)(group, inside), @"pointer elsewhere: not hovering");
+    // What is on screen, not a forced redraw: the layers' own contents.
+    auto shown = [&](NSButton* b) -> NSData* {
+      Spin(0.3);
+      Layout(w);
+      NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                                                      pixelsWide:40
+                                                                      pixelsHigh:40
+                                                                   bitsPerSample:8
+                                                                 samplesPerPixel:4
+                                                                        hasAlpha:YES
+                                                                        isPlanar:NO
+                                                                  colorSpaceName:NSDeviceRGBColorSpace
+                                                                     bytesPerRow:160
+                                                                    bitsPerPixel:32];
+      NSGraphicsContext* ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+      CGContextScaleCTM(ctx.CGContext, 2, 2);
+      [b.layer renderInContext:ctx.CGContext];
+      [ctx flushGraphics];
+      return [NSData dataWithBytes:rep.bitmapData length:40 * 160];
+    };
+    for (NSButton* b in lights) {
+      NSData* idle = shown(b);
+      ((void (*)(id, SEL, NSPoint))objc_msgSend)(group, upd, CenterInWindow(b));
+      NSData* hover = shown(b);
+      ((void (*)(id, SEL, NSPoint))objc_msgSend)(group, upd, NSMakePoint(400, 300));
+      Check(![hover isEqualToData:idle] && [shown(b) isEqualToData:idle],
+            @"a light's icon appears on hover and goes away after");
+    }
   }
   Dispose(c);
 }
@@ -4600,18 +4628,10 @@ void TestSidebarSwallowsPointer(void) {
   NSRect (^sidebarRect)(void) = ^{ return [c.sidebar convertRect:c.sidebar.bounds toView:nil]; };
   NSString* bad = nil;
 
-  NSButton* width = c.sidebar.widthButton;
-  Check(NSMaxX(RectInWindow(width)) < NSMinX(RectInWindow(c.sidebar.toggleButton)) &&
-            WindowHit(w, CenterInWindow(width)) == width && width.action && width.image,
-        @"width button is beside the toggle, with an icon and an action");
   auto setWidth = [&](NSInteger points) {
-    NSMenu* menu = [c.sidebar widthMenu];
-    NSMenuItem* item = [menu itemWithTag:points];
-    Check(item && [NSApp sendAction:item.action to:item.target from:item], @"width menu selection");
+    XNShellState.sidebarWidth = points;
     Layout(w);
-    Check(NSWidth(sidebarRect()) == points &&
-              [[c.sidebar widthMenu] itemWithTag:points].state == NSControlStateValueOn,
-          @"sidebar and menu reflect the selected width");
+    Check(NSWidth(sidebarRect()) == points, @"sidebar reflects the selected width");
   };
   CGFloat initialPage = NSMinX(RectInWindow(c.webContentsContainer));
   for (NSInteger points : {216, 296, 344, 248}) {
@@ -4694,11 +4714,6 @@ void TestSidebarSwallowsPointer(void) {
     Check(NSWidth(RectInWindow(other.sidebar)) == 270, @"resize drag: other windows follow live");
     send(NSEventTypeLeftMouseUp, 22);
     Check(saved() == 270, @"resize drag: saved at mouse up");
-    Check([[c.sidebar widthMenu].itemArray indexOfObjectPassingTest:^BOOL(NSMenuItem* i, NSUInteger,
-                                                                          BOOL*) {
-            return i.state == NSControlStateValueOn;
-          }] == NSNotFound,
-          @"resize drag: a width outside the menu checks nothing");
     XNShellState.fileURL = temp;  // Reads the file again.
     Check(XNShellState.sidebarWidth == 270, @"resize drag: a non-preset width loads");
     for (id bad_width in @[ @179, @345, @270.5, @"270" ]) {
@@ -4729,7 +4744,7 @@ void TestSidebarSwallowsPointer(void) {
       Spin(0.3);
       Layout(w);
       NSRect r = sidebarRect();
-      for (NSView* v in @[ c.sidebar.widthButton, c.sidebar.toggleButton ]) {
+      for (NSView* v in @[ c.sidebar.toggleButton ]) {
         Check(NSContainsRect(r, RectInWindow(v)),
               [NSString stringWithFormat:@"%@ pt: header button inside the sidebar", points]);
       }
@@ -4781,8 +4796,31 @@ void TestSidebarSwallowsPointer(void) {
   Check(c.sidebarPeeking && SidebarHoles(c, sidebarRect(), &bad) == 0,
         [NSString stringWithFormat:@"peeking: every sidebar point hits the sidebar (%@)", bad]);
 
-  Check(c.sidebarResizeHandle.hidden, @"peeking: no resize handle");
   CGFloat peekPage = NSMinX(RectInWindow(c.webContentsContainer));
+  {
+    NSView* handle = c.sidebarResizeHandle;
+    const NSPoint start = CenterInWindow(handle);
+    Check(!handle.hidden && WindowHit(w, start) == handle &&
+              [c sidebarOwnsPointerAtWindowPoint:start],
+          @"peeking: the resize handle owns the sidebar's edge");
+    auto send = [&](NSEventType type, CGFloat dx) {
+      const NSPoint p = NSMakePoint(start.x + dx, start.y);
+      XNBoxView.testPointerLocationInWindow = p;
+      [w sendEvent:MouseEvent(w, type, p)];
+      [c updatePeekFromPointer];
+      Layout(w);
+    };
+    send(NSEventTypeLeftMouseDown, 0);
+    for (auto [dx, expected] : {std::pair<CGFloat, NSInteger>{-300, 180}, {400, 344}, {5, 248}, {40, 288}}) {
+      send(NSEventTypeLeftMouseDragged, dx);
+      Check(c.sidebarPeeking && NSWidth(sidebarRect()) == expected &&
+                NSMinX(RectInWindow(c.webContentsContainer)) == peekPage,
+            [NSString stringWithFormat:@"peeking: drag to %ld, peek held, page still (%.0f)",
+                                       (long)expected, NSWidth(sidebarRect())]);
+    }
+    send(NSEventTypeLeftMouseUp, 40);
+    Check(c.sidebarPeeking && XNShellState.sidebarWidth == 288, @"peeking: width kept at mouse up");
+  }
   setWidth(344);
   Check(c.sidebarPeeking && NSMinX(RectInWindow(c.webContentsContainer)) == peekPage,
         @"wider peek does not resize the page");
@@ -10802,6 +10840,7 @@ void TestSettingsWindow() {
     // Reset asks first: Cancel changes nothing, Reset restores the defaults.
     XNShellState.defaultSidebarVisible = NO;
     XNShellState.defaultPeekEnabled = NO;
+    XNShellState.sidebarWidth = 300;
     model.archiveInterval = 7 * 86400;
     XNApplyAppearance(XNAppearanceChoiceDark);
     [adv.resetButton performClick:nil];
@@ -10819,7 +10858,8 @@ void TestSettingsWindow() {
       [wc.window endSheet:sheet returnCode:NSAlertFirstButtonReturn];
     }
     Spin(0.2);
-    Check(XNShellState.defaultSidebarVisible && XNShellState.defaultPeekEnabled && model.archiveInterval == XNArchiveIntervalDefault &&
+    Check(XNShellState.defaultSidebarVisible && XNShellState.defaultPeekEnabled && XNShellState.sidebarWidth == 248 &&
+              model.archiveInterval == XNArchiveIntervalDefault &&
               XNCurrentAppearanceChoice() == XNAppearanceChoiceSystem,
           @"advanced: Reset puts sidebar, peek, archive time and colour scheme back");
     Check(model.spaceList.spaces.count > 0, @"advanced: Reset keeps the Spaces");
@@ -10832,6 +10872,21 @@ void TestSettingsWindow() {
     BOOL hasChromiumButton = NO;
     for (NSButton* b in ViewsOfClass(wc.sectionView, NSButton.class)) hasChromiumButton |= [b.title hasPrefix:@"Chromium"];
     Check(gen.sidebarSwitch && gen.peekSwitch && !hasChromiumButton, @"general: sidebar, peek; no Chromium button");
+    NSSlider* slider = gen.widthSlider;
+    Check(slider && slider.minValue == 180 && slider.maxValue == 344 && slider.doubleValue == 248 &&
+              [gen.widthLabel.stringValue isEqualToString:@"248 pt"],
+          @"general: the width slider covers 180 to 344 and shows 248 pt");
+    slider.doubleValue = 310;
+    [NSApp sendAction:slider.action to:slider.target from:slider];
+    Layout(c.window);
+    Check(XNShellState.sidebarWidth == 310 && NSWidth(RectInWindow(c.sidebar)) == 310 &&
+              [gen.widthLabel.stringValue isEqualToString:@"310 pt"],
+          @"general: the slider resizes the open window's sidebar");
+    Snapshot(wc.window, @"settings-general-width", wc.window.contentView);
+    XNShellState.sidebarWidth = 200;  // As an edge drag does.
+    Check(slider.doubleValue == 200 && [gen.widthLabel.stringValue isEqualToString:@"200 pt"],
+          @"general: the slider follows the sidebar's edge");
+    XNShellState.sidebarWidth = 248;
   }
   // Light / dark both lay out.
   for (NSString* name : {NSAppearanceNameAqua, NSAppearanceNameDarkAqua}) {

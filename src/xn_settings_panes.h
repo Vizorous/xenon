@@ -23,6 +23,9 @@ NS_ASSUME_NONNULL_BEGIN
 @interface XNGeneralPane : XNSettingsPaneBase
 @property(nonatomic, readonly, nullable) NSSwitch* sidebarSwitch;
 @property(nonatomic, readonly, nullable) NSSwitch* peekSwitch;
+// The sidebar's width in points, and the value beside it ("248 pt").
+@property(nonatomic, readonly, nullable) NSSlider* widthSlider;
+@property(nonatomic, readonly, nullable) NSTextField* widthLabel;
 @property(nonatomic, readonly, nullable) NSSwitch* invertMouseSwitch;
 @property(nonatomic, readonly, nullable) NSSwitch* closeWarningSwitch;
 // "Xenon is your default browser" / "...is not..." (the check may still be

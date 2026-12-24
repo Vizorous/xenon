@@ -3,6 +3,7 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_shell_state.h"
 
+#include <algorithm>
 #include <cmath>
 
 NSNotificationName const XNShellStateDidChangeNotification = @"XNShellStateDidChangeNotification";
@@ -17,10 +18,13 @@ NSString* const kWarnBeforeClosingWindowKey = @"warn_before_closing_window";
 
 NSURL* g_file_url;
 
+constexpr NSInteger kDefaultSidebarWidth = 248;  // == kXNSidebarWidth.
+constexpr NSInteger kSidebarSnapDistance = 8;
+
 struct Saved {
   BOOL loaded = NO;
   BOOL sidebar_visible = YES;
-  NSInteger sidebar_width = 248;
+  NSInteger sidebar_width = kDefaultSidebarWidth;
   BOOL peek_enabled = YES;
   BOOL invert_mouse_space_switch = NO;
   BOOL warn_before_closing_window = YES;
@@ -92,16 +96,19 @@ NSHashTable<XNShellState*>* LiveStates() {
   SavedValues() = Saved{};
 }
 
-+ (NSArray<NSNumber*>*)sidebarWidths {
-  return @[ @216, @248, @296, @344 ];
-}
-
 + (NSInteger)minSidebarWidth {
   return 180;
 }
 
 + (NSInteger)maxSidebarWidth {
   return 344;
+}
+
++ (NSInteger)snappedSidebarWidth:(CGFloat)width {
+  const NSInteger points = std::clamp<NSInteger>(std::lround(width), self.minSidebarWidth,
+                                                 self.maxSidebarWidth);
+  return std::abs(points - kDefaultSidebarWidth) <= kSidebarSnapDistance ? kDefaultSidebarWidth
+                                                                         : points;
 }
 
 + (NSInteger)sidebarWidth {
