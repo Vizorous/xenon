@@ -52,3 +52,9 @@ its folder, and start an older copy with
 `--custom-update-server-url=http://localhost:<port>/`, a throwaway
 `--user-data-dir` and `--use-mock-keychain`. Quit it instead of relaunching:
 Sparkle relaunches without those flags, so it would open the real profile.
+
+Sparkle keeps one pending update per bundle ID, for all copies on the Mac. If
+another Xenon has one waiting, the test copy never contacts the server. Give the
+old copy its own ID first: change `CFBundleIdentifier` in its `Info.plist` and
+sign the app again with "Xenon Dev Signing". Tested this way on 2026-12-24:
+0.1.0.1 (self-signed) updates to 0.1.0.2 (Developer ID, notarized).
