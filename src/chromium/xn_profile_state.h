@@ -71,6 +71,7 @@ inline constexpr NSUInteger kXNMaxStoredTabs = 2000;
 @property(nonatomic, copy) NSString* emoji;
 // Window background: 0...3 "#RRGGBB" strings, XNSpacePattern id, strength.
 @property(nonatomic, copy) NSArray<NSString*>* backgroundHexes;
+@property(nonatomic, readonly) NSArray<NSColor*>* backgroundPoints;  // Resolved sRGB palette.
 @property(nonatomic, copy) NSString* patternID;
 @property(nonatomic) CGFloat patternOpacity;
 // "bg_seed": the generated pattern's seed; 0 (missing) = the old tiled look.
@@ -200,10 +201,10 @@ void SplitSharedProfileStates(std::vector<StateSplit> splits);
 base::DictValue SpaceToDict(XNStoredSpace* space);
 XNStoredSpace* _Nullable SpaceFromDict(const base::DictValue& dict);
 
-// Test: reads |path| exactly like the profile's own load does. An unparsable
+// Test: returns whether the profile reader parsed a dictionary. An unparsable
 // file is first copied to `Xenon State.corrupt-<timestamp>` next to it (the
 // newest three are kept) so the next save does not destroy it.
-std::string ReadStateFileForTesting(const base::FilePath& path);
+bool ReadStateFileForTesting(const base::FilePath& path);
 
 }  // namespace xenon
 

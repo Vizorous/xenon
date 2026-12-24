@@ -261,9 +261,8 @@ typedef NS_ENUM(NSInteger, XNMediaPlaybackState) {
 - (NSInteger)depthOfFolder:(XNFolder*)folder;
 // YES when |folder| is |ancestor| or inside it.
 - (BOOL)folder:(XNFolder*)folder isWithin:(XNFolder*)ancestor;
-// Tabs inside |folder|, nested folders included.
-- (NSArray<XNTab*>*)allTabsInFolder:(XNFolder*)folder;
-- (NSUInteger)folderCountInFolder:(XNFolder*)folder;  // Nested, recursive.
+// Includes collapsed descendants and the folder itself.
+- (NSSet<NSString*>*)subtreeIDsForFolder:(XNFolder*)folder;
 // The pinned section as rows, top to bottom: each folder (top level first),
 // then its contents when it is open (child folders, then tabs); loose pinned
 // tabs last. Elements are XNFolder or XNTab.

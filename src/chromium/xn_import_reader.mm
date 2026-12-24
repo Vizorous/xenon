@@ -495,6 +495,7 @@ NSArray* Firefox(NSString* browser, NSString* root) {
   NSMutableDictionary* byID = [NSMutableDictionary dictionary];
   NSMutableDictionary* groups = [NSMutableDictionary dictionary];
   NSMutableDictionary* folderIDs = [NSMutableDictionary dictionary];
+  NSString* firstKey = nil;
   for (id s in List(zen[@"spaces"])) {
     NSString* key = Str(Dict(s)[@"uuid"]);
     if (!key || byID[key])
@@ -505,7 +506,7 @@ NSArray* Firefox(NSString* browser, NSString* root) {
       space.icon = icon;
     byID[key] = space;
     [spaces addObject:space];
-    folderIDs[key] = [NSMutableDictionary dictionary];
+    if (!firstKey) firstKey = key;
   }
   if (!spaces.count)
     [spaces addObject:Space(browser)];
@@ -544,21 +545,27 @@ NSArray* Firefox(NSString* browser, NSString* root) {
         continue;
       }
       NSString* key = Str(tab[@"zenWorkspace"]) ?: @"";
+      // Unknown workspaces fall back to the first Space, including its folder map.
+      if (!byID[key]) key = firstKey ?: @"";
       XNImportSpace* space = byID[key] ?: spaces.firstObject;
-      NSMutableDictionary* ids = folderIDs[key];
-      NSMutableArray* chain = [NSMutableArray array];
       NSString* group = Str(tab[@"groupId"]);
-      while (group && groups[group] && chain.count < 64 && ![chain containsObject:group]) {
+      if (!group || !groups[group]) {
+        Page(space, pinned ? space.pins : space.tabs, page[@"url"], title);
+        continue;
+      }
+      NSMutableDictionary* ids = folderIDs[key];
+      if (!ids) folderIDs[key] = ids = [NSMutableDictionary dictionary];
+      NSMutableArray* chain = [NSMutableArray array];
+      while (group && !ids[group] && groups[group] && chain.count < 64 && ![chain containsObject:group]) {
         [chain addObject:group];
         group = Str(groups[group][@"parentId"]);
       }
-      NSString* parent = nil;
+      NSString* parent = group ? ids[group] : nil;
       for (NSString* g in chain.reverseObjectEnumerator) {
         if (Flag(groups[g][@"splitViewGroup"]))
           continue;
-        if (!ids[g])
-          ids[g] = Folder(space, groups[g][@"name"], parent);
-        parent = ids[g];
+        parent = Folder(space, groups[g][@"name"], parent);
+        ids[g] = parent;
       }
       Page(space, pinned || parent ? space.pins : space.tabs, page[@"url"], title, parent);
     }

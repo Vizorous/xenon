@@ -10,5 +10,6 @@ xenon/xenon-version.patch
 xenon/xenon-store-name.patch
 xenon/xenon-update-feed.patch
 xenon/xenon-share-picker-permission.patch
+xenon/xenon-macos-26.patch
 xenon/xenon-no-auto-pin.patch
 xenon/xenon-extension-install.patch

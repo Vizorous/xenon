@@ -7,14 +7,25 @@
 # only". Usage: xn_perf_report.py <log> <verify dir> <app path> <phase>
 import datetime, os, re, subprocess, sys
 
+# Both active worktrees use out/Default. Also accept the legacy Release path.
+def build_kind(path):
+    path = os.path.abspath(path)
+    return 'REL' if '/release-tree/build/src/out/Default/' in path or '/out/Release/' in path else 'DEV'
+
+
+if sys.argv[1:2] == ['--build-kind']:
+    print(build_kind(sys.argv[2]))
+    sys.exit(0)
+
 log, out_dir, app, phase = sys.argv[1:5]
-rows = []
+rows, fails = [], []
 for line in open(log, errors='replace'):
     m = re.match(r'XENON-PERF (\S+) (-?[\d.]+) (-?[\d.]+) (\S+)', line)
     if m:
         rows.append((m.group(1), float(m.group(2)), float(m.group(3)), m.group(4)))
-fails = [l.strip() for l in open(log, errors='replace') if 'XENON-SELFTEST FAIL' in l]
-build = 'REL' if '/out/Release/' in app else 'DEV'
+    elif 'XENON-SELFTEST FAIL' in line:
+        fails.append(line.strip())
+build = build_kind(app)
 now = datetime.datetime.now()
 day = now.strftime('%Y-%m-%d')
 os.makedirs(out_dir, exist_ok=True)
@@ -31,9 +42,9 @@ with open(md, 'a') as f:
         f.write('Quiet mode (`run_selftests.sh perf` / `soak`): background app on the Testing '
                 'Display, Reduce Motion forced on by the self-test (Space switches are the '
                 'swap, not the slide animation). Limits: `testdata/fullmode/thresholds.env` '
-                '(%s column); 0 = recorded only. Memory "total" = browser plus its child '
+                '(column indicated per run); 0 = recorded only. Memory "total" = browser plus its child '
                 'processes (physical footprint), "browser" = resident size of the browser '
-                'process.\n' % build)
+                'process.\n')
     f.write('\n## %s, %s build, %s%s\n\n' % (phase, build, now.strftime('%H:%M'),
                                              ', commit ' + rev if rev else ''))
     if not rows:

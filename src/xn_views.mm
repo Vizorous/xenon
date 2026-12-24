@@ -2190,7 +2190,7 @@ constexpr double kMinShownProgress = 0.05;
   if (!editor) {
     return;
   }
-  NSColor* want = _caretColor ?: NSColor.textInsertionPointColor;
+  NSColor* want = _caretColor ?: XNDefaultCaretColor();
   if (![editor.insertionPointColor isEqual:want]) {
     editor.insertionPointColor = want;
   }
@@ -2242,7 +2242,7 @@ constexpr double kMinShownProgress = 0.05;
   // Back to the system colour for the next field using the shared editor.
   if ([self.currentEditor isKindOfClass:NSTextView.class]) {
     NSTextView* editor = (NSTextView*)self.currentEditor;
-    editor.insertionPointColor = NSColor.textInsertionPointColor;
+    editor.insertionPointColor = XNDefaultCaretColor();
     editor.selectedTextAttributes = @{
       NSBackgroundColorAttributeName : NSColor.selectedTextBackgroundColor,
       NSForegroundColorAttributeName : NSColor.selectedTextColor

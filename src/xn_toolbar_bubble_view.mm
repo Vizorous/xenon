@@ -346,15 +346,18 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
     _glyph.image = image;
     return;
   }
-  NSSymbolReplaceContentTransition* replace =
-      [NSSymbolReplaceContentTransition replaceDownUpTransition];
-  if (@available(macOS 15.0, *)) {
-    // star <-> star.fill: the fill draws in (Magic Replace).
-    [_glyph setSymbolImage:image
-        withContentTransition:[NSSymbolReplaceContentTransition
-                                  magicTransitionWithFallback:replace]];
+  if (@available(macOS 14.0, *)) {
+    NSSymbolReplaceContentTransition* replace =
+        [NSSymbolReplaceContentTransition replaceDownUpTransition];
+    if (@available(macOS 15.0, *)) {
+      // star <-> star.fill: the fill draws in (Magic Replace).
+      [_glyph setSymbolImage:image
+          withContentTransition:[NSSymbolReplaceContentTransition magicTransitionWithFallback:replace]];
+    } else {
+      [_glyph setSymbolImage:image withContentTransition:replace];
+    }
   } else {
-    [_glyph setSymbolImage:image withContentTransition:replace];
+    _glyph.image = image;
   }
 }
 
@@ -881,7 +884,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
 - (void)applyCaretColor {
   if ([_editor.currentEditor isKindOfClass:NSTextView.class]) {
     ((NSTextView*)_editor.currentEditor).insertionPointColor =
-        _caretColor ?: NSColor.textInsertionPointColor;
+        _caretColor ?: XNDefaultCaretColor();
   }
 }
 
@@ -900,7 +903,7 @@ NSImage* ExtensionImage(XNExtensionAction* action, CGFloat size) {
   }
   _editing = NO;
   if ([_editor.currentEditor isKindOfClass:NSTextView.class]) {
-    ((NSTextView*)_editor.currentEditor).insertionPointColor = NSColor.textInsertionPointColor;
+    ((NSTextView*)_editor.currentEditor).insertionPointColor = XNDefaultCaretColor();
   }
   _editor.hidden = YES;
   _host.hidden = NO;

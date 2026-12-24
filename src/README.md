@@ -130,7 +130,7 @@ Run `pkill -f standalone/out/Xenon.app` before running the standalone suite (nev
 - Footer: gear (app menu, formerly the toolbar "..."), centred space
   switcher, "+" new space. The omnibox pill ends with the pin button (no bookmark star: bookmark with Cmd+D or the Bookmarks menu).
 - Selected tabs / tiles / space emojis are real `NSGlassEffectView`s on
-  macOS 26+, flat fills below. Long titles fade (24pt mask), not "...".
+  macOS 26 and later. Long titles fade (24pt mask), not "...".
 
 - Space swipe: a two-finger horizontal trackpad swipe over the sidebar slides
   the space page (header + pinned + tab list; favorites and footer stay) and
@@ -305,8 +305,11 @@ zero-suggest...) per bar.
   seeds history + a bookmark and checks history / bookmark / Switch to Tab /
   search engine rows, inline completion + Backspace, and Esc stopping it.
 
-macOS 26+ APIs (`NSGlassEffectView`) are guarded with `@available`; the
-deployment target is 14.0.
+Xenon requires macOS 26 or later. The standalone build reads its deployment
+target from its Info.plist. The browser sets Chromium’s `mac_min_system_version`
+and checks direct executable launches in `xenon-macos-26.patch`. Keep the
+`@available` guards for AppKit APIs because Chromium compiles with an older
+deployment target. Both browser trees use the same startup requirement.
 
 ## Chromium integration
 
@@ -711,8 +714,11 @@ order afterwards (deferred: the strip cannot change inside its observer).
 `TYPE_NORMAL` while XenonUI is on (`xenon::OwnsNormalWindowSessions()`): the
 session service neither records normal windows nor restores them (startup
 "Continue where you left off", `--restore-last-session`, crash restore,
-"reopen closed window" across restarts). Popups and app windows are still
-tracked and restored as before; incognito has no session service. The
+"reopen closed window" across restarts). On quit Xenon records only the front Space
+as the startup profile. On launch, even if an older session or a crash left
+several active profiles, one main window hosts every Space. Chromium's saved
+popup and app windows are skipped during local session restore. New windows,
+popups and explicit app launches remain available. Incognito has no session service. The
 window starts with Chromium's one blank tab, then the sidebar fills from the
 file. Closed-tab restore (Cmd+Shift+T within a run) is unchanged: it opens a
 new tab in the current space. Xenon never changes the startup setting.
@@ -1174,8 +1180,7 @@ Nothing opaque sits between the background and the glass or on the glass;
 the page card stays opaque. No background: `XNBackdropWashView` lays soft
 colour pools (light pastels / deep tones) over the backdrop tint where the
 sidebar and the strip sit, so the glass has something to refract. Private
-windows: violet tint, no wash. Below macOS 26 `XNGlassView` falls back to an
-`NSVisualEffectView`. The window controller applies it on model changes
+windows: violet tint, no wash. The window controller applies it on model changes
 (`-applySpaceBackground`), so the Customize popover previews live. One more
 per-space slider (`XNSpace.glassLevel`, default 0.5; persisted as
 `glass_level`; a stored `bg_blur` is ignored): Glass crossfades the sidebar /

@@ -203,6 +203,10 @@
 
 // Private routing of the attached controller (its local event monitor);
 // [NSWindow sendEvent:] bypasses monitors, so the test offers events itself.
+@interface XNProfileState (XNSelfTest)
+- (instancetype)initPersistent:(BOOL)persistent;
+@end
+
 @interface XNWindowHost (XNSelfTest)
 - (void)coverPageUntilReady:(NSInteger)sid force:(BOOL)force;
 + (void)applyWelcomeChoices:(XNWelcomeChoices*)choices
@@ -2607,7 +2611,7 @@ void RunSelfTest() {
   Note(@"scenario: glass");
   {
     Class glass = NSClassFromString(@"NSGlassEffectView");
-    Check(!glass || ViewsOfClass(c.toolbar, glass).count + ViewsOfClass(c.sidebar, glass).count > 0,
+    Check(glass && ViewsOfClass(c.toolbar, glass).count && ViewsOfClass(c.sidebar, glass).count,
           @"toolbar / sidebar use NSGlassEffectView (macOS 26+)");
     Snapshot(w, @"04-glass");
   }
@@ -4303,9 +4307,12 @@ void RunPersist1() {
             [model.store.space.patternID isEqualToString:@"waves"] &&
             model.store.space.backgroundSeed == 13579,
         @"Work space background set (3 points + waves, bg_seed 13579)");
+  NSArray* palette = model.store.space.backgroundPoints;
   [model navigateActiveTabTo:PageURL(@"W1", @"mistyrose")];
   WaitFor(^{ return ActiveTitle(strip) == "W1"; }, 10);
   Spin(0.2);
+  Check(model.store.space.backgroundPoints == palette,
+        @"tab updates reuse the resolved Space palette");
   XNTab* w2 = OpenPage(e, @"W2", @"lightcyan");
   PinTab(e, w2);
   XNTab* w3 = OpenPage(e, @"W3", @"wheat");
@@ -4788,6 +4795,22 @@ void RunPersist2() {
     Spin(0.5);
     Check(e.state.favorites.count == 2,
           @"version 2 favorites (global) are the space's");
+    // A live window adopts restored rows and adds its open tabs immediately.
+    // Check the exact decoded record counts before any window can change them.
+    XNProfileState* isolated = [[XNProfileState alloc] initPersistent:NO];
+    [isolated loadSerializedForTesting:
+        @R"({"version":2,"folders":[{"id":"a","parent":"b"},{"id":"b","parent":"a"}],
+             "favorites":[{"id":"x","url":"https://a.example/"},{"id":"x","url":"https://b.example/"}],
+             "tabs":[{"id":"x","url":"https://a.example/"},{"id":"y","url":"https://y.example/"},
+                     {"id":"y","url":"https://y.example/"}]})"];
+    Check(isolated.favorites.count == 1 &&
+              [[isolated favoriteWithID:@"x"].url isEqual:@"https://a.example/"],
+          @"restore keeps the first favorite for each ID");
+    Check(isolated.tabs.count == 1 && [isolated tabWithID:@"y"] && ![isolated tabWithID:@"x"],
+          @"restore keeps exactly one tab and no tab with a favorite ID");
+    Check(isolated.folders.count == 2 && ![isolated folderWithID:@"b"].parentID &&
+              [[isolated folderWithID:@"a"].parentID isEqual:@"b"],
+          @"restore breaks a folder cycle without dropping either folder");
     // Version 3 with registry ids (phase F, two Spaces in this profile): only
     // this Space's records stay; the other one's moved to its own profile.
     NSString* v3 = [NSString
@@ -7823,7 +7846,7 @@ void RunCustomize() {
   // or the backdrop wash (without).
   auto surfaces = ^bool(bool tinted) {
     [c.window.contentView.superview layoutSubtreeIfNeeded];
-    Class glassClass = NSClassFromString(@"NSGlassEffectView") ?: NSVisualEffectView.class;
+    Class glassClass = NSClassFromString(@"NSGlassEffectView");
     bool ok = true;
     for (XNGlassView* g in @[ c.sidebar.glassView, c.toolbar.glassView ]) {
       NSColor* fill = [((XNBoxView*)g.contentView).fillColor
@@ -8100,68 +8123,6 @@ void ShotView(NSView* view, NSString* name) {
   WritePNGRep(out, name);
 }
 
-// |main| plus every other visible window of the app (popovers, alerts),
-// each captured by id and composed at its screen position.
-void ShotAll(NSWindow* main, NSString* name) {
-  Spin(0.7);
-  NSMutableArray<NSWindow*>* wins = [NSMutableArray arrayWithObject:main];
-  for (NSWindow* aw in NSApp.windows.reverseObjectEnumerator) {
-    if (aw != main && aw.visible && aw.frame.size.width > 20) {
-      [wins addObject:aw];
-    }
-  }
-  NSRect all = NSZeroRect;
-  for (NSWindow* aw in wins) {
-    all = NSIsEmptyRect(all) ? aw.frame : NSUnionRect(all, aw.frame);
-  }
-  CGFloat scale = main.backingScaleFactor;
-  NSBitmapImageRep* canvas = [[NSBitmapImageRep alloc]
-      initWithBitmapDataPlanes:nullptr
-                    pixelsWide:(NSInteger)(all.size.width * scale)
-                    pixelsHigh:(NSInteger)(all.size.height * scale)
-                 bitsPerSample:8
-               samplesPerPixel:4
-                      hasAlpha:YES
-                      isPlanar:NO
-                colorSpaceName:NSCalibratedRGBColorSpace
-                   bytesPerRow:0
-                  bitsPerPixel:0];
-  NSGraphicsContext* ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:canvas];
-  [NSGraphicsContext saveGraphicsState];
-  NSGraphicsContext.currentContext = ctx;
-  [[NSColor colorWithWhite:0.5 alpha:1] set];
-  NSRectFill(NSMakeRect(0, 0, canvas.pixelsWide, canvas.pixelsHigh));
-  int drawn = 0;
-  for (NSWindow* aw in wins) {
-    NSBitmapImageRep* rep = WindowImage(aw);
-    if (!rep) {
-      continue;
-    }
-    NSRect f = aw.frame;
-    [rep drawInRect:NSMakeRect((f.origin.x - all.origin.x) * scale,
-                               (f.origin.y - all.origin.y) * scale, f.size.width * scale,
-                               f.size.height * scale)
-           fromRect:NSZeroRect
-          operation:NSCompositingOperationSourceOver
-           fraction:1
-     respectFlipped:NO
-              hints:nil];
-    ++drawn;
-  }
-  [NSGraphicsContext restoreGraphicsState];
-  Note([NSString stringWithFormat:@"shot %@ composed %d/%lu windows", name, drawn,
-                                  (unsigned long)wins.count]);
-  WritePNGRep(canvas, name);
-}
-
-NSRect Padded(NSRect r, CGFloat pad) {
-  return NSInsetRect(r, -pad, -pad);
-}
-
-NSRect ScreenRectOf(NSView* v) {
-  return [v.window convertRectToScreen:[v convertRect:v.bounds toView:nil]];
-}
-
 // Average sRGB colour of |px| (top-left origin, in image pixels) of |rep|.
 void AverageColor(NSBitmapImageRep* rep, NSRect px, double out[3]) {
   double sum[3] = {0, 0, 0};
@@ -8221,18 +8182,17 @@ void CommandBarLook(Env& e) {
   [bar.field applyCaretColor];
   Spin(0.6);
   NSTextView* fe = (NSTextView*)bar.field.currentEditor;
-  __block void (^dump)(NSView*, int) = nil;
-  dump = ^(NSView* v, int depth) {
+  auto dump = [](auto& visit, NSView* v, int depth) -> void {
     CALayer* l = v.layer;
     Note([NSString stringWithFormat:@"cmdbar tree %*s%@ frame=%@ layer=%@ border=%.1f bg=%d mask=%d sub=%lu",
                                     depth * 2, "", v.className, NSStringFromRect(v.frame),
                                     l.className, l.borderWidth, l.backgroundColor != nil,
                                     l.mask != nil, (unsigned long)l.sublayers.count]);
     for (NSView* sv in v.subviews) {
-      dump(sv, depth + 1);
+      visit(visit, sv, depth + 1);
     }
   };
-  dump(bar.field, 0);
+  dump(dump, bar.field, 0);
   for (CALayer* sl in fe.layer.sublayers) {
     Note([NSString stringWithFormat:@"cmdbar editor sublayer %@ frame=%@ bg=%@ hidden=%d",
                                     sl.className, NSStringFromRect(sl.frame),
@@ -8610,6 +8570,11 @@ void RunAppearance() {
     return;
   }
   Note(@"scenario: appearance");
+  Check(ShownWindows().size() == 1 &&
+            !BrowserOfType(BrowserWindowInterface::TYPE_POPUP) &&
+            !BrowserOfType(BrowserWindowInterface::TYPE_APP) &&
+            !BrowserOfType(BrowserWindowInterface::TYPE_APP_POPUP),
+        @"startup opens only the main Xenon window");
   ResetXenon(e);
   const std::string base = PageBase();
   NSString* url = [base::SysUTF8ToNSString(base) stringByAppendingString:@"scheme.html"];
@@ -12034,7 +11999,7 @@ void CheckSharedPrompts(Env& e, XNWindowHost* host, NSString* label) {
                                    @"frame (manager %d, showing %d, %lu new window(s))", label,
                                    manager != nullptr, shown, (unsigned long)fresh.count]);
   if (shown) {
-    manager->ClickDialogButtonForTesting(true, u"");
+    manager->HandleJavaScriptDialog(page, true, nullptr);
     Spin(0.4);
   }
 }
@@ -12683,8 +12648,11 @@ void RunShared() {
     }, 6);
     Check(shownThere, @"shared hidden dialog: the alert shows once its Space is shown");
     if (manager && manager->IsShowingDialogForTesting()) {
-      manager->ClickDialogButtonForTesting(true, u"");
-      Spin(0.4);
+      // A simulated button callback assumes the native sheet already closed.
+      // Dismiss the actual sheet before measuring the remaining windows.
+      manager->HandleJavaScriptDialog(isoPage, true, nullptr);
+      Check(WaitFor(^{ return OnScreenAppWindows().count == 1; }, 4),
+            @"shared hidden dialog: dismissing the alert leaves only the host");
     }
   }
 
@@ -12699,12 +12667,17 @@ void RunShared() {
       Spin(0.2);
     }
     XNStoredSpace* isoSpace = RegisteredSpaceNamed(@"Iso");
+    const bool hadBar = e.c.commandBar != nil;
     [e.c closeTab:nil];
     Spin(1.0);
-    Check(host.shownSpaceID == isoSpace.identifier && host.shownWindow &&
-              host.shownWindow->browser() == isoB && e.c.emptyStateVisible &&
-              OnScreenAppWindows().count == 1,
-          @"shared last tab: Cmd+W on the last tab keeps the Space, shows its empty state");
+    NSArray* visible = OnScreenAppWindows();
+    const bool sameBrowser = host.shownWindow && host.shownWindow->browser() == isoB;
+    Check(host.shownSpaceID == isoSpace.identifier && sameBrowser && e.c.emptyStateVisible &&
+              visible.count == 1,
+          [NSString stringWithFormat:@"shared last tab: Cmd+W keeps the Space and shows its empty state "
+                                     @"(shown %ld, expected %ld, same browser %d, empty %d, command bar %d, windows %@)",
+                                     (long)host.shownSpaceID, (long)isoSpace.identifier,
+                                     sameBrowser, e.c.emptyStateVisible, hadBar, visible]);
     // The page's Browser goes (window.close() of its last tab, a drag out).
     isoStrip->CloseWebContentsAt(0, TabCloseTypes::CLOSE_NONE);
     bool again = WaitFor(^{

@@ -6191,8 +6191,12 @@ struct XNDropGap {
 - (void)deleteFolder:(XNFolder*)folder {
   XNSpace* space = _model.store.space;
   if (![space.folders containsObject:folder]) return;
-  const NSUInteger tabs = [space allTabsInFolder:folder].count;
-  const NSUInteger subs = [space folderCountInFolder:folder];
+  NSSet* ids = [space subtreeIDsForFolder:folder];
+  const NSUInteger subs = ids.count - 1;
+  NSUInteger tabs = 0;
+  for (XNTab* tab in space.tabs) {
+    if (tab.pinned && tab.folderID && [ids containsObject:tab.folderID]) ++tabs;
+  }
   __weak XNSidebarView* weakSelf = self;
   void (^doDelete)(void) = ^{
     XNSidebarView* me = weakSelf;

@@ -100,15 +100,13 @@ void KeepCorruptStateFile(const base::FilePath& path) {
   }
 }
 
-std::string ReadStateFile(const base::FilePath& path) {
+// Parse once on the file sequence. Keep the backup ahead of any queued save.
+std::optional<base::DictValue> ReadStateFile(const base::FilePath& path) {
   std::string data;
-  if (!base::ReadFileToString(path, &data)) {
-    return std::string();
-  }
-  if (!data.empty() && !base::JSONReader::ReadDict(data, base::JSON_PARSE_RFC)) {
-    KeepCorruptStateFile(path);
-  }
-  return data;
+  if (!base::ReadFileToString(path, &data) || data.empty()) return std::nullopt;
+  auto root = base::JSONReader::ReadDict(data, base::JSON_PARSE_RFC);
+  if (!root) KeepCorruptStateFile(path);
+  return root;
 }
 
 void SetPNG(base::DictValue& d, NSData* png) {
@@ -173,7 +171,30 @@ XNProfileStateLoadHook g_load_hook = nil;
 
 }  // namespace
 
-@implementation XNStoredSpace
+@implementation XNStoredSpace {
+  NSArray<NSColor*>* _backgroundPoints;
+}
+
+// Shared by windows and sidebar previews. Resolve colors only when the stored
+// palette changes, never on a title, audio or progress update.
+- (void)setBackgroundHexes:(NSArray<NSString*>*)hexes {
+  if ([_backgroundHexes isEqualToArray:hexes]) return;
+  _backgroundHexes = [hexes copy];
+  _backgroundPoints = nil;
+}
+
+- (NSArray<NSColor*>*)backgroundPoints {
+  if (!_backgroundPoints) {
+    NSMutableArray* points = [NSMutableArray arrayWithCapacity:3];
+    for (NSString* hex in _backgroundHexes) {
+      if (NSColor* color = XNColorFromHexString(XNMigratedSpaceHex(hex))) [points addObject:color];
+      if (points.count == 3) break;
+    }
+    _backgroundPoints = [points copy];
+  }
+  return _backgroundPoints;
+}
+
 - (instancetype)init {
   if ((self = [super init])) {
     _backgroundHexes = @[];
@@ -192,8 +213,12 @@ XNProfileStateLoadHook g_load_hook = nil;
 }
 
 - (instancetype)init {
+  return [self initWithIdentifier:base::SysUTF8ToNSString(xenon::NewItemID())];
+}
+
+- (instancetype)initWithIdentifier:(NSString*)identifier {
   if ((self = [super init])) {
-    _identifier = base::SysUTF8ToNSString(xenon::NewItemID());
+    _identifier = [identifier copy];
     _url = @"";
     _title = @"";
     _lastActive = [NSDate date];
@@ -226,7 +251,7 @@ XNProfileStateLoadHook g_load_hook = nil;
 @interface XNProfileState ()
 - (instancetype)initPersistent:(BOOL)persistent NS_DESIGNATED_INITIALIZER;
 - (std::string)serialized;
-- (void)applyLoadedData:(const std::string&)data;
+- (void)applyLoadedState:(const std::optional<base::DictValue>&)root;
 - (void)holderGone;
 @end
 
@@ -270,8 +295,8 @@ class StateHolder : public base::SupportsUserData::Data,
     __weak XNProfileState* weak = state_;
     runner_->PostTaskAndReplyWithResult(
         FROM_HERE, base::BindOnce(&ReadStateFile, path_),
-        base::BindOnce(^(std::string data) {
-          [weak applyLoadedData:data];
+        base::BindOnce(^(std::optional<base::DictValue> root) {
+          [weak applyLoadedState:root];
         }));
   }
   void ScheduleSave() {
@@ -432,7 +457,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
   [_tabs removeAllObjects];
   [_archive removeAllObjects];
   _loaded = NO;
-  [self applyLoadedData:Str(json)];
+  [self applyLoadedState:base::JSONReader::ReadDict(Str(json), base::JSON_PARSE_RFC)];
 }
 
 #pragma mark Serialization
@@ -517,8 +542,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
   if (!identifier.length || identifier.length > 64 || !url.length) {
     return nil;
   }
-  XNStoredItem* item = [[XNStoredItem alloc] init];
-  item.identifier = identifier;
+  XNStoredItem* item = [[XNStoredItem alloc] initWithIdentifier:identifier];
   item.url = url;
   item.title = NS(d.FindString("title")) ?: url;
   item.faviconURL = NS(d.FindString("favicon_url"));
@@ -542,8 +566,7 @@ const char kStateUserDataKey[] = "XenonProfileState";
         d->FindString("favorite") || key.empty() || key.size() > 64) {
       continue;
     }
-    XNStoredItem* item = [[XNStoredItem alloc] init];
-    item.identifier = base::SysUTF8ToNSString(key);
+    XNStoredItem* item = [[XNStoredItem alloc] initWithIdentifier:base::SysUTF8ToNSString(key)];
     item.url = url;
     item.title = NS(d->FindString("title")) ?: url;
     item.pinned = YES;
@@ -560,14 +583,11 @@ const char kStateUserDataKey[] = "XenonProfileState";
   return items;
 }
 
-- (void)applyLoadedData:(const std::string&)data {
+- (void)applyLoadedState:(const std::optional<base::DictValue>&)root {
   if (_loaded) {
     return;
   }
   _loaded = YES;
-  std::optional<base::DictValue> root =
-      data.empty() ? std::nullopt
-                   : base::JSONReader::ReadDict(data, base::JSON_PARSE_RFC);
   if (root) {
     const int version = root->FindInt("version").value_or(1);
     // The file's space that is this state's: the bound one of a file with
@@ -601,14 +621,14 @@ const char kStateUserDataKey[] = "XenonProfileState";
       return !bound || (fileID && sid == fileID);
     };
     // Folders (space 0: the favorites area). Include records made during startup.
-    NSMutableSet<NSString*>* folderIDs = [NSMutableSet set];
-    for (XNFolder* folder in _folders) [folderIDs addObject:folder.identifier];
+    NSMutableDictionary<NSString*, XNFolder*>* folders = [NSMutableDictionary dictionary];
+    for (XNFolder* folder in _folders) folders[folder.identifier] = folder;
     if (const base::ListValue* list = root->FindList("folders")) {
       for (const base::Value& v : *list) {
         const base::DictValue* d = v.GetIfDict();
         NSString* fid = d ? NS(d->FindString("id")) : nil;
         const NSInteger sid = d ? d->FindInt("space").value_or(0) : 0;
-        if (!fid.length || [folderIDs containsObject:fid] || (sid && !mine(sid))) {
+        if (!fid.length || folders[fid] || (sid && !mine(sid))) {
           continue;
         }
         XNFolder* folder = [[XNFolder alloc] init];
@@ -617,22 +637,39 @@ const char kStateUserDataKey[] = "XenonProfileState";
         folder.inFavorites = sid == 0;
         folder.parentID = NS(d->FindString("parent"));
         folder.collapsed = d->FindBool("collapsed").value_or(false);
-        [folderIDs addObject:fid];
+        folders[fid] = folder;
         [_folders addObject:folder];
       }
     }
+    // A parent cycle leaves a whole branch unreachable from the sidebar.
+    // Mark each chain by its start so shared ancestors are only walked once.
+    NSMutableDictionary<NSString*, XNFolder*>* visited = [NSMutableDictionary dictionary];
+    for (XNFolder* start in _folders) {
+      XNFolder* node = start;
+      while (node.parentID && !visited[node.identifier]) {
+        visited[node.identifier] = start;
+        XNFolder* parent = folders[node.parentID];
+        if (!parent || parent.inFavorites != node.inFavorites || visited[parent.identifier] == start) {
+          node.parentID = nil;
+          break;
+        }
+        node = parent;
+      }
+    }
+
     // Favorites (before the ones made since startup, if any). Version 2 and
     // older had one global list: it is this space's.
+    NSMutableSet<NSString*>* seen = [NSMutableSet set];
+    for (XNStoredItem* item in _favorites) [seen addObject:item.identifier];
     NSMutableArray<XNStoredItem*>* favorites = [NSMutableArray array];
     if (const base::ListValue* list = root->FindList("favorites")) {
       for (const base::Value& v : *list) {
+        if (favorites.count >= (NSUInteger)kXNMaxFavorites) break;
         const base::DictValue* d = v.GetIfDict();
-        XNStoredItem* item = d ? [self itemFromDict:*d] : nil;
-        if (!item || [self favoriteWithID:item.identifier] ||
-            (version >= 3 && !mine(d->FindInt("space").value_or(0))) ||
-            favorites.count >= (NSUInteger)kXNMaxFavorites) {
-          continue;
-        }
+        if (!d || (version >= 3 && !mine(d->FindInt("space").value_or(0)))) continue;
+        XNStoredItem* item = [self itemFromDict:*d];
+        if (!item || [seen containsObject:item.identifier]) continue;
+        [seen addObject:item.identifier];
         item.pinned = NO;
         [favorites addObject:item];
       }
@@ -642,33 +679,28 @@ const char kStateUserDataKey[] = "XenonProfileState";
     // Tabs, unowned (the first window adopts them), then the tabs opened
     // since startup (before the file was read).
     NSMutableArray<XNStoredItem*>* tabs = [NSMutableArray array];
+    auto keepTab = [&](XNStoredItem* item) {
+      if (!item || [seen containsObject:item.identifier]) return;
+      [seen addObject:item.identifier];
+      [tabs addObject:item];
+    };
     if (version < 2) {
       if (const base::DictValue* records = root->FindDict("tabs")) {
-        [tabs addObjectsFromArray:[self migratedV1Tabs:*records]];
+        for (XNStoredItem* item in [self migratedV1Tabs:*records]) keepTab(item);
       }
     } else if (const base::ListValue* list = root->FindList("tabs")) {
       for (const base::Value& v : *list) {
+        if (tabs.count >= kXNMaxStoredTabs) break;
         const base::DictValue* d = v.GetIfDict();
-        XNStoredItem* item = d ? [self itemFromDict:*d] : nil;
-        if (item && mine(d->FindInt("space").value_or(0)) && tabs.count < kXNMaxStoredTabs) {
-          [tabs addObject:item];
-        }
+        if (d && mine(d->FindInt("space").value_or(0))) keepTab([self itemFromDict:*d]);
       }
     }
-    NSMutableSet<NSString*>* seen = [NSMutableSet set];
-    NSMutableArray<XNStoredItem*>* keptTabs = [NSMutableArray array];
-    for (XNStoredItem* item in [tabs arrayByAddingObjectsFromArray:_tabs]) {
-      if ([seen containsObject:item.identifier] || [self favoriteWithID:item.identifier]) {
-        continue;  // Ids are unique across favorites and tabs.
-      }
-      [seen addObject:item.identifier];
-      [keptTabs addObject:item];
-    }
-    [_tabs setArray:keptTabs];
+    for (XNStoredItem* item in _tabs) keepTab(item);
+    [_tabs setArray:tabs];
     // Folder references that went away.
     for (NSArray<XNStoredItem*>* list in @[ _favorites, _tabs ]) {
       for (XNStoredItem* item in list) {
-        if (item.folderID && ![folderIDs containsObject:item.folderID]) {
+        if (item.folderID && !folders[item.folderID]) {
           item.folderID = nil;
         }
       }
@@ -714,8 +746,8 @@ void PrepareProfileState(Profile* profile) {
   }
 }
 
-std::string ReadStateFileForTesting(const base::FilePath& path) {
-  return ReadStateFile(path);
+bool ReadStateFileForTesting(const base::FilePath& path) {
+  return ReadStateFile(path).has_value();
 }
 
 std::string NewItemID() {

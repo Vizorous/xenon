@@ -210,6 +210,64 @@
        "//chrome/browser:after_startup_task_utils",
        "//chrome/browser/content_settings:content_settings_factory",
        "//chrome/browser/devtools",
+--- a/chrome/browser/sessions/session_restore.cc
++++ b/chrome/browser/sessions/session_restore.cc
+@@ -64,6 +64,10 @@
+ #include "chrome/browser/ui/browser_init_state.h"
+ #include "chrome/browser/ui/browser_tabrestore.h"
+ #include "chrome/browser/ui/browser_tabstrip.h"
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"  // Xenon
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
++#endif
+ #include "chrome/browser/ui/browser_window.h"
+ #include "chrome/browser/ui/browser_window/public/browser_collection.h"
+ #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
+@@ -773,5 +777,12 @@
+   void PruneWindows(
+       std::vector<std::unique_ptr<sessions::SessionWindow>>* windows) {
++#if BUILDFLAG(ENABLE_XENON_UI)
++    // Xenon restores its tabs and Spaces itself. Do not replay saved popups
++    // or app windows, including after a crash or update.
++    if (xenon::IsEnabled()) {
++      windows->clear();
++    }
++#endif
+ #if BUILDFLAG(IS_CHROMEOS)
+     web_app::WebAppProvider* provider =
+         web_app::WebAppProvider::GetForWebApps(profile_);
+--- a/chrome/browser/ui/startup/BUILD.gn
++++ b/chrome/browser/ui/startup/BUILD.gn
+@@ -221,4 +221,5 @@
+     ]
+     deps += [
++      "//chrome/browser/ui/cocoa/xenon:feature_hooks",  # Xenon
+       ":startup_tab",
+       "//apps",
+--- a/chrome/browser/ui/startup/startup_browser_creator.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator.cc
+@@ -71,4 +71,8 @@
+ #include "chrome/browser/ui/startup/launch_mode_recorder.h"
+ #include "chrome/browser/ui/startup/profile_launch_observer.h"
++#include "chrome/browser/ui/cocoa/xenon/buildflags.h"  // Xenon
++#if BUILDFLAG(ENABLE_XENON_UI)
++#include "chrome/browser/ui/cocoa/xenon/chromium/xenon_feature.h"
++#endif
+ #include "chrome/browser/ui/startup/startup_browser_creator_impl.h"
+ #include "chrome/browser/ui/startup/startup_tab_provider.h"
+@@ -873,5 +877,11 @@
+   //   browser window for the corresponding original profile.
+   // - All of the last opened profiles fail to initialize.
+-  if (last_opened_profiles.empty() || was_windows_notification_launch) {
++  bool launch_one_profile = last_opened_profiles.empty() || was_windows_notification_launch;
++#if BUILDFLAG(ENABLE_XENON_UI)
++  // The first Xenon window loads every Space. Old and crash sessions can
++  // list multiple profiles, each of which would create another window.
++  launch_one_profile |= xenon::IsEnabled();
++#endif
++  if (launch_one_profile) {
+     if (CanOpenProfileOnStartup(profile_info)) {
+       Profile* profile_to_open = profile->IsGuestSession()
 --- a/chrome/browser/sessions/session_service.cc
 +++ b/chrome/browser/sessions/session_service.cc
 @@ -43,6 +43,10 @@

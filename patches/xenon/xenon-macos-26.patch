@@ -1,0 +1,35 @@
+Xenon requires macOS 26 for native Liquid Glass. Keep Chromium’s compile target independent.
+
+--- a/build/config/mac/mac_sdk.gni
++++ b/build/config/mac/mac_sdk.gni
+@@ -35,7 +35,7 @@
+   # `mac_deployment_target` to increase the system requirement without changing
+   # how Chromium is compiled. This must be greater than or equal to the
+   # `mac_deployment_target` version.
+-  mac_min_system_version = "13.0"
++  mac_min_system_version = "26.0"
+ 
+   # Path to a specific version of the Mac SDK, not including a slash at the end.
+   # If empty, the path to the lowest version greater than or equal to
+--- a/chrome/app/chrome_exe_main_mac.c
++++ b/chrome/app/chrome_exe_main_mac.c
+@@ -5,6 +5,7 @@
+ // The entry point for all Mac Chromium processes, including the outer app
+ // bundle (browser) and helper app (renderer and friends).
+ 
++#include <stdio.h>
+ #include <stdlib.h>
+ 
+ #include "build/branding_buildflags.h"
+@@ -18,6 +19,11 @@
+ }
+ 
+ __attribute__((visibility("default"))) int main(int argc, char* argv[]) {
++  // Direct launches bypass the bundle's LSMinimumSystemVersion check.
++  if (!__builtin_available(macOS 26.0, *)) {
++    fprintf(stderr, "Xenon requires macOS 26 or later.\n");
++    return EXIT_FAILURE;
++  }
+   int rv = ChromeMain(argc, argv);
+ 
+   // exit, don't return from main, to avoid the apparent removal of main from

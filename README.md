@@ -3,6 +3,8 @@
 A macOS browser with a native AppKit UI (sidebar tabs, Spaces, command bar),
 built on [Helium](https://github.com/imputnet/helium-macos) and Chromium.
 
+Requires **macOS 26 or later**. The sidebar, toolbar and selection surfaces use native Liquid Glass.
+
 ## Layout
 
 | Path | What |

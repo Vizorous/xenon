@@ -524,7 +524,7 @@ void Dispose(XNBrowserWindowController* c) {
   [c.window orderOut:nil];
 }
 
-CGImageRef CaptureWindow(NSWindow* w) {
+CGImageRef CaptureWindow(NSWindow* w) CF_RETURNS_RETAINED {
   return w ? XNTestImage(@[ w ]) : nullptr;
 }
 
@@ -802,7 +802,6 @@ void TestNewTabTypeClose(void) {
 
   // Inline omnibox editing (toolbar click) still works on a fresh tab.
   [model addNewTabWithURL:nil];
-  before = model.store.space.tabs.count - 1;
   [c.toolbar.omnibox beginEditing];
   Layout(w);
   Check(model.store.space.tabs.count == before + 1 && model.store.activeTab.isNewTabPage,
@@ -2076,7 +2075,7 @@ void TestToolbarStrip(void) {
           @"page edges are continuous (sampling sanity)");
   }
   Class glass = NSClassFromString(@"NSGlassEffectView");
-  Check(!glass || ViewsOfClass(c.toolbar, glass).count > 0, @"strip is Liquid Glass");
+  Check(glass && ViewsOfClass(c.toolbar, glass).count > 0, @"strip is Liquid Glass");
   for (NSView* v in @[ c.toolbar.omnibox, c.toolbar.puzzleButton, c.toolbar.downloadsButton ]) {
     NSRect r = RectInWindow(v);
     Check(NSMinY(r) >= NSMinY(strip) - 0.5 && NSMaxY(r) <= NSMaxY(strip) + 0.5,
@@ -2646,10 +2645,8 @@ void TestSidebarToggleAndPeek(void) {
   NSString* dockedGlass = GlassDescription(c.sidebar);
   Note([@"docked glass: " stringByAppendingString:dockedGlass]);
   Snapshot(w, @"docked", c.sidebar);
-  if (XNLiquidGlassAvailable()) {
-    Check([c.sidebar.glassView.effectView isKindOfClass:NSClassFromString(@"NSGlassEffectView")],
-          @"docked sidebar is real NSGlassEffectView");
-  }
+  Check([c.sidebar.glassView.effectView isKindOfClass:NSClassFromString(@"NSGlassEffectView")],
+        @"docked sidebar is real NSGlassEffectView");
   Check(c.sidebarShadowView.alphaValue == 0, @"no sidebar shadow while docked");
   BOOL titlebarHidden = c.titlebarButtons.count == 3;
   for (NSButton* b in c.titlebarButtons) {
@@ -6474,8 +6471,7 @@ void TestTabListTable(void) {
       return ok;
     };
     snapshot();
-    NSUInteger calls0 = sb.tabListViewForRowCalls, reloads0 = sb.tabListReloadCount,
-               created0 = sb.tabListRowViewsCreated;
+    NSUInteger calls0 = sb.tabListViewForRowCalls, reloads0 = sb.tabListReloadCount;
 
     // Selection change: only |active| toggles, no reload, no viewForRow.
     XNTab* other = space.tabs[space.tabs.count - 2];
@@ -6506,8 +6502,7 @@ void TestTabListTable(void) {
     snapshot();
 
     // Add: one new view at most, others untouched.
-    calls0 = sb.tabListViewForRowCalls;
-    created0 = sb.tabListRowViewsCreated;
+    NSUInteger created0 = sb.tabListRowViewsCreated;
     XNTab* added = [model addNewTabWithURL:@"https://example.com/added"];
     added.title = @"Added";
     [model reload];
@@ -8602,7 +8597,7 @@ void TestEmptyStateGlass(void) {
 static BOOL SurfacesAreGlass(XNBrowserWindowController* c, BOOL tinted) {
   BOOL ok = YES;
   [c.window.contentView layoutSubtreeIfNeeded];
-  Class glassClass = NSClassFromString(@"NSGlassEffectView") ?: NSVisualEffectView.class;
+  Class glassClass = NSClassFromString(@"NSGlassEffectView");
   for (XNGlassView* g in @[ c.sidebar.glassView, c.toolbar.glassView ]) {
     NSRect r = [g.contentView convertRect:g.contentView.bounds toView:g];
     ok &= NSWidth(g.bounds) > 100 && fabs(NSWidth(r) - NSWidth(g.bounds)) < 0.5 &&
@@ -9371,7 +9366,7 @@ void TestCustomizeSpaceColor(void) {
   Check(pc.sidebar.customizeButton.hidden,
         @"private window hides the Customize button");
   Check(pc.backdropWashView.hidden && pc.sidebar.glassView.tintColor &&
-            [pc.sidebar.glassView.effectView isKindOfClass:NSClassFromString(@"NSGlassEffectView") ?: NSVisualEffectView.class],
+            [pc.sidebar.glassView.effectView isKindOfClass:NSClassFromString(@"NSGlassEffectView")],
         @"private window: violet glass, no backdrop wash");
   Dispose(pc);
   Dispose(c);
@@ -11087,9 +11082,9 @@ void TestPathfinderPopup() {
   Check(never == 1 && !c.pathfinderPopup, @"popup: 'Don't ask again' calls back");
 
   // Keyboard.
-  pop = [c showPathfinderSuggestion:s];
+  [c showPathfinderSuggestion:s];
   Check([c interceptEvent:KeyDownEvent(w, 36, @"\r")] && switched == 2 && !c.pathfinderPopup, @"popup: Return = Switch");
-  pop = [c showPathfinderSuggestion:s];
+  [c showPathfinderSuggestion:s];
   Check([c interceptEvent:KeyDownEvent(w, 53, @"\e")] && !c.pathfinderPopup && switched == 2, @"popup: Esc dismisses without switching");
   // Outside click / inside click.
   pop = [c showPathfinderSuggestion:s];
@@ -11100,10 +11095,10 @@ void TestPathfinderPopup() {
   [c interceptEvent:MouseEvent(w, NSEventTypeLeftMouseDown, NSMakePoint(NSMinX(pr) + 4, 40))];
   Check(!c.pathfinderPopup, @"popup: outside click dismisses");
   // Navigation away.
-  pop = [c showPathfinderSuggestion:s];
+  [c showPathfinderSuggestion:s];
   [model selectTabAtIndex:model.store.space.activeIndex == 0 ? 1 : 0];
   Check(!c.pathfinderPopup, @"popup: switching tab dismisses it");
-  pop = [c showPathfinderSuggestion:s];
+  [c showPathfinderSuggestion:s];
   [model navigateActiveTabTo:@"https://example.org/elsewhere"];
   Check(!c.pathfinderPopup, @"popup: navigating away dismisses it");
   // Auto-dismiss and hover.

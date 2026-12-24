@@ -192,6 +192,18 @@ void Others() {
       @{@"spaces" : @[ @{@"uuid" : @"a", @"name" : @"Office"} ],
         @"tabs" : @[ tab ]});
   assert(XNReadBrowser(@"Zen", root, NO, NO).firstObject.pins.count == 1);
+  Write(@"zen-sessions.jsonlz4", @{
+    @"spaces" : @[ @{@"uuid" : @"a", @"name" : @"Office"} ],
+    @"folders" : @[ @{@"id" : @"g", @"name" : @"Links"} ],
+    @"tabs" : @[
+      @{@"entries" : @[ page ], @"zenWorkspace" : @"gone", @"groupId" : @"g"},
+      @{@"entries" : @[ @{@"url" : @"https://second.test/"} ], @"zenWorkspace" : @"a", @"groupId" : @"g"}
+    ]
+  });
+  XNImportSpace* fallback = XNReadBrowser(@"Zen", root, NO, NO).firstObject;
+  assert(fallback.folders.count == 1 && fallback.pins.count == 2);
+  for (NSDictionary* pin in fallback.pins)
+    assert([pin[@"parent"] isEqual:fallback.folders.firstObject[@"id"]]);
   Write(
       @"sessionstore.jsonlz4",
       @{@"windows" : @[

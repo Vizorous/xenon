@@ -24,6 +24,11 @@ BOOL XNIsDarkAppearance(NSAppearance* appearance) {
   return [match isEqualToString:NSAppearanceNameDarkAqua];
 }
 
+NSColor* XNDefaultCaretColor(void) {
+  if (@available(macOS 14.0, *)) return NSColor.textInsertionPointColor;
+  return NSColor.controlAccentColor;
+}
+
 NSColor* XNInkOnColor(NSColor* fill) {
   NSColor* c = [fill colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
   if (!c) {

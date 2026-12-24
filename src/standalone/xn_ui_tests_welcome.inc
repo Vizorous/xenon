@@ -321,6 +321,15 @@ void TestWelcome(void) {
             WelcomePress(importer, @"Continue") && shows(2, XNWelcomePasswordPicker.class),
         @"welcome import: going back offers Continue, not a second import");
 
+  // An empty second import must not change the previous successful path.
+  Check(back(1) && open(), @"welcome import: retry from another browser");
+  steps.started(@"Zen");
+  Check(at(2) && steps.failed() && at(1), @"welcome import: second import fails");
+  steps.closed(NO);
+  Check(WelcomePress(importer, @"Continue") && shows(2, XNWelcomePasswordPicker.class) &&
+            WelcomePress(importer, @"Skip for now") && shows(3, XNWelcomeStylePicker.class) && back(2),
+        @"welcome import: failed Zen retry preserves the Chrome page order");
+
   // Importing again from a sidebar browser: no Style, no Apps.
   Check(back(1) && open(), @"welcome import: import again");
   steps.started(@"Arc");

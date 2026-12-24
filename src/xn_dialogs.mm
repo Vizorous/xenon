@@ -311,7 +311,7 @@ void ApplyFieldChrome(NSView* v, BOOL focused, NSColor* tint = nil) {
 
 // Caret and selection of a field editor in |tint| (nil: the system's).
 void ApplyEditorTint(NSTextView* editor, NSColor* tint) {
-  editor.insertionPointColor = tint ?: NSColor.textInsertionPointColor;
+  editor.insertionPointColor = tint ?: XNDefaultCaretColor();
   editor.selectedTextAttributes = tint
       ? @{NSBackgroundColorAttributeName : [tint colorWithAlphaComponent:0.35],
           NSForegroundColorAttributeName : NSColor.textColor}

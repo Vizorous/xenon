@@ -579,10 +579,7 @@ NSImageView* PictureView(NSImage* image, CGFloat size) {
         b.nextKeyView = choiceButtons[(i + 1) % choiceButtons.count];
       }
     } else {
-      for (NSButton* b in @[ allow, block ]) {
-        b.target = self;
-      }
-      once.target = self;
+      for (NSButton* b in buttons) b.target = self;
       allow.action = @selector(allowClicked:);
       once.action = @selector(allowOnceClicked:);
       block.action = @selector(blockClicked:);

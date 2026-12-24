@@ -14,7 +14,12 @@
 static NSData* Capture(NSDictionary* request, NSString* executable, NSString* screen) {
   int pid = [request[@"pid"] intValue];
   char path[PROC_PIDPATHINFO_MAXSIZE];
-  if (pid <= 0 || !proc_pidpath(pid, path, sizeof(path)) || ![executable isEqual:[NSString stringWithUTF8String:path]]) {
+  // Chromium's code-sign clone hard-links the main executable. proc_pidpath
+  // can return either path. Require the exact same file on the same device.
+  struct stat expected, actual;
+  if (pid <= 0 || !proc_pidpath(pid, path, sizeof(path)) ||
+      stat(executable.fileSystemRepresentation, &expected) || stat(path, &actual) ||
+      expected.st_dev != actual.st_dev || expected.st_ino != actual.st_ino) {
     return nil;
   }
   CGRect bounds = CGRectNull;

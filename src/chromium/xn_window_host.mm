@@ -181,7 +181,7 @@ class FrameWaiter : public ui::CompositorObserver {
 - (void)installWelcomePasswordManager:(int)tries;
 - (XNChromiumBrowserModel*)welcomeModel;
 - (nullable NSWindow*)shownProxy;
-+ (void)rememberShownProfiles;
++ (void)rememberFrontProfile;
 + (nullable XNWindowHost*)hostOfProxy:(NSWindow*)proxy sid:(NSInteger*)sid;
 - (void)orderRequest:(NSInteger)sid show:(BOOL)show key:(BOOL)key;
 - (void)memberGone:(NSInteger)gone;
@@ -517,14 +517,11 @@ void InstallOnce() {
     XNWindowHost* host = [XNWindowHost hostOfProxy:proxy sid:&sid];
     [host memberGone:sid];
   });
-  // Quitting: Chromium reopens every profile that had a browser (hidden
-  // members included) when "Continue where you left off" is on. Only the
-  // shown Spaces are recorded; ProfileManager stops updating the list once
-  // closing all browsers started.
+  // A single startup profile selects the first Space in the next window.
   static base::NoDestructor<base::CallbackListSubscription> subscription(
       chrome::AddClosingAllBrowsersCallback(base::BindRepeating([](bool closing) {
         if (closing) {
-          [XNWindowHost rememberShownProfiles];
+          [XNWindowHost rememberFrontProfile];
         }
       })));
 }
@@ -1456,11 +1453,12 @@ static void InstallTourStore() {
                       hosts:(NSArray<XNWindowHost*>*)hosts
                   triesLeft:(int)tries {
   for (XNWindowHost* host in hosts) {
-    if (!host->_closing && !Quitting() && [host welcomeModel]) {
-      XNApplyWelcomeChoices(choices, [host welcomeModel]);
-      [host installWelcomePasswordManager:1];
-      return;
-    }
+    if (host->_closing || Quitting()) continue;
+    XNChromiumBrowserModel* model = [host welcomeModel];
+    if (!model || (choices.appURLs.count && !model.readyForSpaces)) continue;
+    XNApplyWelcomeChoices(choices, model);
+    [host installWelcomePasswordManager:1];
+    return;
   }
   if (tries <= 0 || Quitting()) {
     LOG(WARNING) << "Xenon welcome: no window to apply the choices to";
@@ -2515,12 +2513,11 @@ static void InstallTourStore() {
   [self ensureMembers];
 }
 
-+ (void)rememberShownProfiles {
++ (void)rememberFrontProfile {
   PrefService* local_state = g_browser_process ? g_browser_process->local_state() : nullptr;
   if (!local_state) {
     return;
   }
-  std::vector<std::string> dirs;
   std::string front;
   for (XNWindowHost* host in Hosts()) {
     xenon::XenonWindow* window = host.shownWindow;
@@ -2533,18 +2530,13 @@ static void InstallTourStore() {
     if (front.empty() || w.isKeyWindow || w.isMainWindow) {
       front = dir;
     }
-    if (std::find(dirs.begin(), dirs.end(), dir) == dirs.end()) {
-      dirs.push_back(dir);
-    }
   }
-  if (dirs.empty()) {
+  if (front.empty()) {
     return;
   }
   ScopedListPrefUpdate update(local_state, prefs::kProfilesLastActive);
   update->clear();
-  for (const std::string& dir : dirs) {
-    update->Append(dir);
-  }
+  update->Append(front);
   profiles::SetLastUsedProfile(base::FilePath::FromUTF8Unsafe(front));
 }
 

@@ -20,16 +20,16 @@ if [[ "${1:-}" == --gallery ]]; then
   OUT="${OUT_DIR:-$HERE/gallery/out}"
 else
   SOURCES+=("$HERE/xn_ui_tests.mm" "$HERE/main.mm")
-  HEADERS+=("$HERE"/*.inc)
+  HEADERS+=("$HERE"/*.inc "$XENON/testdata/xn_test_capture.h")
   OUT="${OUT_DIR:-$HERE/out}"
 fi
 APP="$OUT/$NAME.app"
 BIN="$APP/Contents/MacOS/$NAME"
 mkdir -p "$OUT/obj" "$APP/Contents/MacOS"
 
+min_os="$(plutil -extract LSMinimumSystemVersion raw "$HERE/Info.plist")"
 CFLAGS=(
   -x objective-c++ -std=c++20 -fobjc-arc -fmodules -fcxx-modules
-  -mmacosx-version-min=14.0
   -Wall -Wextra -Werror -Wno-unused-parameter -Wunguarded-availability
   -I "$SRC_ROOT"
   -g -O1
@@ -42,7 +42,7 @@ if ! printf '%s\n' "${SOURCES[@]}" "${HEADERS[@]}" | cmp -s - "$inputs"; then
   printf '%s\n' "${SOURCES[@]}" "${HEADERS[@]}" > "$inputs"
 fi
 latest="$0"
-for path in "$inputs" "${HEADERS[@]}"; do
+for path in "$HERE/Info.plist" "$inputs" "${HEADERS[@]}"; do
   if [[ "$path" -nt "$latest" ]]; then latest="$path"; fi
 done
 
@@ -53,7 +53,11 @@ for src in "${SOURCES[@]}"; do
   obj="$OUT/obj/${file%.*}.o"
   if [[ ! -f "$obj" || "$src" -nt "$obj" || "$latest" -nt "$obj" ]]; then
     echo "  CXX $file"
-    xcrun clang++ "${CFLAGS[@]}" -c "$src" -o "$obj"
+    target=$min_os
+    # Only the test harness uses CGWindowListCreateImageFromArray, obsoleted
+    # for deployment targets >= 15. The app still links with its real minimum.
+    if [[ "$file" == xn_ui_tests.mm ]]; then target=14.0; fi
+    xcrun clang++ "${CFLAGS[@]}" "-mmacosx-version-min=$target" -c "$src" -o "$obj"
   fi
   OBJS+=("$obj")
   if [[ "$obj" -nt "$BIN" ]]; then link=1; fi
@@ -62,7 +66,7 @@ done
 plist="$APP/Contents/Info.plist"
 if [[ "$link" == 1 || ! -f "$BIN" || ! -f "$plist" || "$HERE/Info.plist" -nt "$plist" ]]; then
   echo "  LINK $NAME"
-  xcrun clang++ -fobjc-arc -mmacosx-version-min=14.0 "${OBJS[@]}" \
+  xcrun clang++ -fobjc-arc "-mmacosx-version-min=$min_os" "${OBJS[@]}" \
     -framework AppKit -framework CoreText -framework Carbon -framework QuartzCore -framework Symbols \
     -framework UniformTypeIdentifiers -framework AVFAudio -framework AVFoundation -framework CoreMedia -o "$BIN"
   if [[ "$NAME" == XenonGallery ]]; then

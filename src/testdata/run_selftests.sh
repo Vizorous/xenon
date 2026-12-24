@@ -11,7 +11,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="${SRC:-$(cd "$HERE/../../../../../.." && pwd)}"   # build/src
 # Run from the repo's src/ (not through the link in the tree): use build/src.
 [ -d "$SRC/chrome" ] || SRC="$(cd "$HERE/../../build/src" && pwd)"
-APP="${APP:-$SRC/out/Default/Xenon.app}"   # APP=.../out/Release/Xenon.app for a release build
+APP="${APP:-$SRC/out/Default/Xenon.app}"   # APP=build/release-tree/build/src/out/Default/Xenon.app for a release build
 FIX="${FIX:-/tmp/xenon-fixtures}"
 PORT=8799
 BASE="http://127.0.0.1:$PORT/"
@@ -40,6 +40,7 @@ case "${XN_EXTRA_ARGS:-}" in *--window-position=*) ;; *)
 FS_FEATURES=RWHVMacHasFocusReturnsFalseForNonKeyWindow,SuppressFullscreenFromUnfocusedView
 EXTS="$FIX/ext/test,$FIX/ext/badge,$FIX/ext/spin,$FIX/ext/noicon,$FIX/ext/disabled"
 
+status=0
 run() { # phase, extra args...
   local ph=$1; shift
   local pn=$ph   # *-2 phases reuse their first phase's profile (a restart)
@@ -77,18 +78,29 @@ run() { # phase, extra args...
   timeout $limit open -g -n -W "$APP" --stderr "$log" --args --user-data-dir="$prof" \
     --use-mock-keychain --no-first-run --no-default-browser-check \
     --disable-backgrounding-occluded-windows ${XN_EXTRA_ARGS:-} --xenon-selftest-screen="${XN_TEST_SCREEN:-Testing Display}" "$sel" "$@" about:blank
+  local failures
+  failures=$(grep -c 'XENON-SELFTEST FAIL:' "$log")
   printf '%-12s PASS=%s FAIL=%s GAP=%s\n' "$ph" \
-    "$(grep -c 'XENON-SELFTEST.*PASS' "$log")" \
-    "$(grep 'XENON-SELFTEST' "$log" | grep -c 'FAIL')" \
+    "$(grep -c 'XENON-SELFTEST PASS:' "$log")" "$failures" \
     "$(grep -c 'XENON-SELFTEST # GAP:' "$log")"
-  grep 'XENON-SELFTEST' "$log" | grep 'FAIL' | head -10
+  if [ "$failures" -gt 0 ]; then
+    grep -m 10 'XENON-SELFTEST FAIL:' "$log"
+    status=1
+  fi
+  # A crash or timeout can truncate a log before its first failed assertion.
+  local end='^XENON-SELFTEST # [0-9]+ assertions, [0-9]+ failed$'
+  [ "$ph" = datasafety-kill-1 ] && end='^XENON-SELFTEST # kill-1: SIGKILL now$'
+  if ! grep -Eq "$end" "$log"; then
+    echo "$ph incomplete; see $log" >&2
+    status=1
+  fi
 }
 
 PHASES=("$@")
 [ ${#PHASES[@]} -eq 0 ] && PHASES=(full windows ${XN_FULLSCREEN:+fullscreen} app appearance loading prompts find \
   settings browser-import browser-import-restart media crosswindow customize persist-1 persist-2 favorites archive permissions external-protocol pepc peek extension-install empty delspace pathfinder profiles shortcuts tab-switcher \
   text spaces-1 spaces-2 spaces-migrate spaces-migrate-2 shared shared-close close-procs shared-fs shared-frames shared-pointer shared-slide \
-  shell-1 shell-2 shell-migrate tour \
+  shell-1 shell-2 shell-migrate tour welcome \
   tabs-extra spaces-extra nav pagefeat downloads window-extra settings-persist-1 settings-persist-2 perf
   datasafety-kill-1 datasafety-kill-2 datasafety-corrupt datasafety-purge-1 datasafety-purge-2 \
   gaps gaps-corrupt helium-compat)
@@ -97,7 +109,7 @@ PHASES=("$@")
 # (stock Helium chrome must not be drawn; prints XENON-HELIUMUI lines).
 REPO="${REPO:-$(cd "$SRC/../.." && pwd)}"   # the xenon repo
 THRESHOLDS="$REPO/testdata/fullmode/thresholds.env"
-case "$APP" in */out/Release/*) PERF_COL=REL;; *) PERF_COL=DEV;; esac
+PERF_COL=$(python3 "$HERE/xn_perf_report.py" --build-kind "$APP") || exit 2
 PERF_ARGS=(--xenon-selftest-page-base=$BASE --xenon-perf-thresholds="$THRESHOLDS" --xenon-perf-column=$PERF_COL)
 for ph in "${PHASES[@]}"; do
   case $ph in
@@ -143,3 +155,4 @@ for ph in "${PHASES[@]}"; do
     *) run $ph ;;
   esac
 done
+exit "$status"

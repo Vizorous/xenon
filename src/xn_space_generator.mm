@@ -241,7 +241,7 @@ CGColorSpaceRef Gray() {
 // points on the world grid (sample (i, j) at (i * step, j * step)); draw it
 // with DrawField so sample centres land on their world points.
 template <typename F>
-CGImageRef FieldImage(CGFloat w, CGFloat h, CGFloat step, F fn) {
+CGImageRef FieldImage(CGFloat w, CGFloat h, CGFloat step, F fn) CF_RETURNS_RETAINED {
   const size_t nx = static_cast<size_t>(std::ceil(w / step)) + 1;
   const size_t ny = static_cast<size_t>(std::ceil(h / step)) + 1;
   CGContextRef ctx = CGBitmapContextCreate(nullptr, nx, ny, 8, nx * 4, SRGB(),
@@ -302,7 +302,7 @@ struct Mask {
       CGContextRelease(ctx);
     }
   }
-  CGImageRef image() const { return ctx ? CGBitmapContextCreateImage(ctx) : nullptr; }
+  CGImageRef image() const CF_RETURNS_RETAINED { return ctx ? CGBitmapContextCreateImage(ctx) : nullptr; }
 };
 
 void DrawStar(CGContextRef ctx, CGPoint c, CGFloat r, int points, CGFloat inner,
@@ -467,7 +467,7 @@ bool IsLattice(Style st) {
   }
 }
 
-CGImageRef Render(const Spec& s, CGFloat w, CGFloat h, CGFloat scale) {
+CGImageRef Render(const Spec& s, CGFloat w, CGFloat h, CGFloat scale) CF_RETURNS_RETAINED {
   if (s.style == Style::kNone || w <= 0 || h <= 0 || scale <= 0) {
     return nullptr;
   }

@@ -21,6 +21,8 @@ NSColor* XNRGBA(CGFloat r, CGFloat g, CGFloat b, CGFloat a);
 NSColor* XNHex(uint32_t hex, CGFloat alpha);
 // Color that picks |light| or |dark| based on the current drawing appearance.
 NSColor* XNDynamicColor(NSColor* light, NSColor* dark);
+// Default insertion point on the current macOS release.
+NSColor* XNDefaultCaretColor(void);
 // YES if |appearance| (or the current drawing appearance when nil) is dark.
 BOOL XNIsDarkAppearance(NSAppearance* _Nullable appearance);
 // Text / glyph colour for an opaque |fill|: white where it reads (contrast 2.7

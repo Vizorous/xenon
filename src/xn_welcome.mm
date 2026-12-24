@@ -1021,7 +1021,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   if (_finishAt || self.pageView != _importPicker || _window.attachedSheet || _importSteps) return;
   if (!shouldImport) {
     // After an import this button reads "Continue".
-    if (!_imported) [self orderPages];
+    [self orderPages];
     [self goToPage:_target + 1];
     return;
   }
@@ -1081,7 +1081,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 }
 
 - (void)saveStyle {
-  if (self.pageView != _style) return;
+  if (!_style || self.pageView != _style) return;
   _choices.spaceColors = _style.points;
   NSString* name = _style.appearanceName;
   _choices.appearance = [name isEqualToString:@"light"]  ? XNAppearanceChoiceLight
@@ -1169,6 +1169,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
   int index = 0;
   for (NSView* page in _pages) {
     const double progress = reveal(++index);
+    if (progress == 0 && page.hidden) continue;
     page.hidden = progress == 0;
     [(id)page setReveal:progress reduceMotion:_reduceMotion];
   }

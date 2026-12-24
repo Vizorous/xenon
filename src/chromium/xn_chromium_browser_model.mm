@@ -368,13 +368,7 @@ class XNTabStripObserver : public TabStripModelObserver {
 void XNApplyStoredSpaceLook(XNStoredSpace* stored, XNSpace* space) {
   space.name = stored.name;
   space.emoji = stored.emoji;
-  NSMutableArray* points = [NSMutableArray array];
-  for (NSString* hex in stored.backgroundHexes) {
-    if (NSColor* c = XNColorFromHexString(XNMigratedSpaceHex(hex))) {
-      [points addObject:c];
-    }
-  }
-  space.backgroundPoints = XNCleanBackgroundPoints(points);
+  space.backgroundPoints = stored.backgroundPoints ?: @[];
   space.patternID = XNCleanPatternID(stored.patternID);
   space.patternOpacity = XNCleanPatternOpacity(stored.patternOpacity);
   space.backgroundSeed = XNCleanBackgroundSeed(stored.backgroundSeed);
@@ -503,8 +497,9 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   BOOL _forceFullNotify;
   NSMutableArray<XNTab*>* _refreshedTabs;
   // Fingerprint of everything the sidebar's structure shows (see
-  // -structureSignature), to tell a content-only update from a structural one.
+  // -updateStructureSignature), to distinguish content-only updates.
   std::vector<uintptr_t> _structureSignature;
+  NSArray<NSColor*>* _signatureColors;
   NSUInteger _fullRebuildCount;
   NSUInteger _incrementalUpdateCount;
   NSUInteger _tabsRefreshedCount;
@@ -1425,15 +1420,13 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // the Space's id / look / collapse state / active index, its rows (identity
 // + pinned), the favorites and the active tab. Equal before and after an
 // update = only tab contents changed.
-- (std::vector<uintptr_t>)structureSignature {
+- (BOOL)updateStructureSignature {
   std::vector<uintptr_t> sig;
   sig.reserve(24 + 3 * _space.tabs.count + 4 * _space.folders.count + _space.favorites.count);
   sig.push_back((uintptr_t)(__bridge void*)_trackedActive);
   sig.push_back((uintptr_t)_space.identifier);
   sig.push_back([_space.name hash]);
   sig.push_back([_space.emoji hash]);
-  sig.push_back([[[_space.backgroundPoints valueForKey:@"description"]
-      componentsJoinedByString:@","] hash]);
   sig.push_back([_space.patternID hash]);
   sig.push_back((uintptr_t)(_space.patternOpacity * 1000));
   sig.push_back((uintptr_t)_space.backgroundSeed);
@@ -1459,16 +1452,19 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   for (XNTab* favorite in _space.favorites) {
     sig.push_back((uintptr_t)(__bridge void*)favorite);
   }
-  return sig;
+  NSArray* colors = _space.backgroundPoints;
+  if (sig == _structureSignature && [_signatureColors isEqualToArray:colors]) return NO;
+  _signatureColors = colors;
+  _structureSignature = std::move(sig);
+  return YES;
 }
 
 // Applies a plain insert / remove / move / per-tab change: re-reads only the
 // dirty tabs, then tells the UI the narrowest thing that changed.
 - (void)incrementalUpdateAndNotify {
   const BOOL full = _fullDirty;
-  auto before = std::move(_structureSignature);
   [self rebuildIncrementally];
-  _structureSignature = [self structureSignature];
+  const BOOL structureChanged = [self updateStructureSignature];
   [self watchActiveProgress];
   BOOL anyFavorite = NO;
   for (XNTab* tab in _refreshedTabs) {
@@ -1476,7 +1472,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   }
   const BOOL forceFull = _forceFullNotify;
   _forceFullNotify = NO;
-  if (full || forceFull || anyFavorite || before != _structureSignature) {
+  if (full || forceFull || anyFavorite || structureChanged) {
     [self notify];
     return;
   }
@@ -1559,7 +1555,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
   [self rebuild];
   NSArray<NSString*>* full = [self stateDescription];
   [self watchActiveProgress];
-  _structureSignature = [self structureSignature];
+  [self updateStructureSignature];
   if ([incremental isEqualToArray:full]) {
     return nil;
   }
@@ -1690,7 +1686,7 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 
 - (void)rebuildAndNotify {
   [self rebuild];
-  _structureSignature = [self structureSignature];
+  [self updateStructureSignature];
   [self watchActiveProgress];
   [self notify];
 }
@@ -1973,11 +1969,10 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 // Space changed, a profile name synced): only a change of this Space's look
 // reloads (a reload would cancel a running slide).
 - (void)registryChanged:(NSNotification*)note {
-  auto before = std::move(_structureSignature);
   [self rebuild];
-  _structureSignature = [self structureSignature];
+  const BOOL structureChanged = [self updateStructureSignature];
   [self watchActiveProgress];
-  [self emit:before != _structureSignature ? XNSpaceEventStructure : XNSpaceEventRefresh tabs:@[]];
+  [self emit:structureChanged ? XNSpaceEventStructure : XNSpaceEventRefresh tabs:@[]];
 }
 
 - (void)showEmptyState {
@@ -2072,7 +2067,8 @@ int XNChromiumCommandForBrowserCommand(XNBrowserCommand command) {
 }
 
 - (BOOL)canAddTabToFavorites:(XNTab*)tab {
-  return [super canAddTabToFavorites:tab] && [self itemForTab:tab] != nil;
+  // Until restore finishes, the empty-looking grid may already be full on disk.
+  return _state.loaded && [super canAddTabToFavorites:tab] && [self itemForTab:tab] != nil;
 }
 
 // The tab's item becomes the favorite (same id): an open WebContents turns

@@ -407,21 +407,17 @@ NSColor* XNFaviconColorForURL(NSString* url) {
   return NO;
 }
 
-- (NSArray<XNTab*>*)allTabsInFolder:(XNFolder*)folder {
-  NSMutableArray* out = [NSMutableArray array];
-  for (XNTab* tab in self.tabs) {
-    XNFolder* f = tab.pinned ? [self folderWithID:tab.folderID] : nil;
-    if (f && [self folder:f isWithin:folder]) [out addObject:tab];
+- (NSSet<NSString*>*)subtreeIDsForFolder:(XNFolder*)folder {
+  // The folder-only traversal includes collapsed children in preorder.
+  NSMutableArray<NSNumber*>* depths = [NSMutableArray array];
+  NSArray<XNFolder*>* order = [self pinnedItemsWithDepths:depths foldersOnly:YES];
+  NSMutableSet* ids = [NSMutableSet setWithObject:folder.identifier];
+  NSUInteger start = [order indexOfObjectIdenticalTo:folder];
+  if (start == NSNotFound) return ids;
+  for (NSUInteger i = start + 1; i < order.count && depths[i].integerValue > depths[start].integerValue; ++i) {
+    [ids addObject:order[i].identifier];
   }
-  return out;
-}
-
-- (NSUInteger)folderCountInFolder:(XNFolder*)folder {
-  NSUInteger n = 0;
-  for (XNFolder* f in self.folders) {
-    if (f != folder && [self folder:f isWithin:folder]) ++n;
-  }
-  return n;
+  return ids;
 }
 
 - (NSArray*)pinnedRowItems {
@@ -730,8 +726,12 @@ NSString* const XNProfilePageSearchEngines = @"searchEngines";
 - (void)deleteFolder:(XNFolder*)folder {
   if (![_space.folders containsObject:folder]) return;
   NSString* up = [_space parentOfFolder:folder].identifier;
-  for (XNFolder* child in [_space childFoldersOf:folder]) child.parentID = up;
-  for (XNTab* tab in [_space pinnedTabsInFolder:folder]) tab.folderID = up;
+  for (XNFolder* child in _space.folders) {
+    if ([child.parentID isEqualToString:folder.identifier]) child.parentID = up;
+  }
+  for (XNTab* tab in _space.tabs) {
+    if (tab.pinned && [tab.folderID isEqualToString:folder.identifier]) tab.folderID = up;
+  }
   [_space.folders removeObjectIdenticalTo:folder];
   [self foldersChanged];
 }

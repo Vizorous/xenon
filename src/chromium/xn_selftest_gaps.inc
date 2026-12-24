@@ -178,12 +178,10 @@ void RunGapsCorrupt() {
   NSString* good = @"{\"version\": 3, \"spaces\": []}";
   [good writeToFile:[tmp stringByAppendingPathComponent:@"Xenon State"]
          atomically:YES encoding:NSUTF8StringEncoding error:nil];
-  std::string data = xenon::ReadStateFileForTesting(path);
-  Check(!data.empty() && backups().count == 0, @"gaps corrupt: a valid state file is not backed up");
+  Check(xenon::ReadStateFileForTesting(path) && backups().count == 0, @"gaps corrupt: a valid state file is not backed up");
   // Missing file: nothing.
   [NSFileManager.defaultManager removeItemAtPath:[tmp stringByAppendingPathComponent:@"Xenon State"] error:nil];
-  data = xenon::ReadStateFileForTesting(path);
-  Check(data.empty() && backups().count == 0, @"gaps corrupt: a missing state file is not an error");
+  Check(!xenon::ReadStateFileForTesting(path) && backups().count == 0, @"gaps corrupt: a missing state file is not an error");
   // Garbage: kept, original untouched, at most three.
   NSString* garbage = @"{\"version\": 3, \"spaces\": [{\"id\": 1, \"na\x01\x02 truncated";
   NSMutableArray<NSString*>* seen = [NSMutableArray array];

@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
 done
 # shellcheck disable=SC1090
 source "$THRESHOLDS"
-BUILD_KIND=DEV; case "$APP" in */out/Release/*) BUILD_KIND=REL ;; esac
+BUILD_KIND=$(python3 "$REPO/src/testdata/xn_perf_report.py" --build-kind "$APP") || exit 2
 
 SCENARIOS=$(bash "$FM/scenarios.sh" list)
 if [ -n "$ONLY" ]; then

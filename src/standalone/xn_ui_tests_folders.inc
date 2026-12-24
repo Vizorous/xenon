@@ -118,6 +118,10 @@ void TestFoldersModel(void) {
         @"folders: group move notifies once, skips stale and duplicate tabs and keeps selection");
   Check([FolderTabNames(work, b) isEqualToString:@"Source,Hacker"] || [FolderTabNames(work, b) isEqualToString:@"Chromium,Hacker"],
         @"folders: several tabs keep their order");
+  b.collapsed = YES;
+  Check([[work subtreeIDsForFolder:b] isEqualToSet:[NSSet setWithObjects:b.identifier, c3.identifier, nil]],
+        @"folders: delete counts include collapsed descendants but exclude ancestors");
+  b.collapsed = NO;
   NSString* bOrder = FolderTabNames(work, b);
   [model moveTabs:@[ yt ] toFolder:b beforeTab:chromium];
   Check([FolderTabNames(work, b) hasPrefix:@"YouTube,"] && [FolderTabNames(work, b) hasSuffix:[bOrder substringFromIndex:0]],
