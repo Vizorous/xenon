@@ -4957,6 +4957,17 @@ void TestSidebarSwallowsPointer(void) {
     }
     send(NSEventTypeLeftMouseUp, 40);
     Check(c.sidebarPeeking && XNShellState.sidebarWidth == 288, @"peeking: width kept at mouse up");
+    send(NSEventTypeLeftMouseDown, 40);
+    send(NSEventTypeLeftMouseDragged, 500);
+    Check(c.sidebarPeeking && XNShellState.sidebarWidth == 344, @"peeking: held while dragged far past the edge");
+    send(NSEventTypeLeftMouseUp, 500);
+    Spin(0.5);
+    Check(!c.sidebarPeeking && handle.hidden && XNShellState.sidebarWidth == 344,
+          @"peeking: released out there, the sidebar slides away and keeps its width");
+    XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+    [c updatePeekFromPointer];
+    Spin(0.5);
+    Check(c.sidebarPeeking && NSWidth(sidebarRect()) == 344, @"peeking: the next peek has that width");
   }
   setWidth(344);
   Check(c.sidebarPeeking && NSMinX(RectInWindow(c.webContentsContainer)) == peekPage,
@@ -7976,6 +7987,31 @@ void TestSettingsApplyLive(void) {
   Spin(0.4);
   Check(!c.sidebarPeeking, @"... and it slides out once the pointer leaves");
   Dispose(c);
+  // The retired peek setting: a file that says off still peeks, and the next
+  // save drops the key.
+  {
+    NSURL* file = XNShellState.fileURL;
+    NSURL* temp = [NSURL fileURLWithPath:[NSTemporaryDirectory()
+                      stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+    [@"{\"version\":1,\"sidebar_visible\":false,\"sidebar_width\":300,\"peek_enabled\":false}"
+        writeToURL:temp atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    XNShellState.fileURL = temp;
+    XNBrowserWindowController* old = MakeBrowser(model);
+    Spin(0.3);
+    XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
+    [old updatePeekFromPointer];
+    Spin(0.3);
+    Check(!old.sidebarVisible && old.sidebarPeeking && XNShellState.sidebarWidth == 300,
+          @"an old file with peek off: hidden, 300 pt wide, and it peeks");
+    XNShellState.sidebarWidth = 310;
+    NSDictionary* saved = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:temp] options:0 error:nil];
+    Check([saved[@"sidebar_width"] isEqual:@310] && [saved[@"sidebar_visible"] isEqual:@NO] && !saved[@"peek_enabled"],
+          @"... the next save keeps the rest and drops peek_enabled");
+    XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
+    Dispose(old);
+    XNShellState.fileURL = file;
+    [NSFileManager.defaultManager removeItemAtURL:temp error:nil];
+  }
 
   // Archive interval keeps its own storage in the standalone model.
   NSTimeInterval old = model.archiveInterval;
@@ -10517,16 +10553,46 @@ void TestPathfinderStoreAndGate() {
             ![s respondsToSelector:NSSelectorFromString(@"setCloseOriginalTab:")] &&
             [XNPathfinderRule new].action == XNPathfinderActionAuto,
         @"no global auto-routing / close-original settings; a new rule defaults to Auto");
+  // Not |docURL|: the loop guard above still exempts it, whatever the rules say.
+  NSString* freshURL = @"https://docs.google.com/document/d/FRESH456/edit";
+  Check([s decisionForNavigation:Nav(freshURL, 403, nil)].kind == XNPathfinderDecisionAsk, @"control: a fresh URL asks");
   s.enabled = NO;
-  Check([s decisionForNavigation:Nav(docURL, 403, nil)].kind == XNPathfinderDecisionNone, @"master switch off");
+  Check([s decisionForNavigation:Nav(freshURL, 403, nil)].kind == XNPathfinderDecisionNone, @"master switch off");
   s.enabled = YES;
   XNPathfinderRule* ign = [XNPathfinderRule ruleWithPattern:@"docs.google" mode:XNPathfinderMatchModeText targetProfile:kXNPathfinderLastActiveProfileID action:XNPathfinderActionAuto];
   [s insertRule:ign atIndex:0];
-  Check([s decisionForNavigation:Nav(docURL, 403, nil)].kind == XNPathfinderDecisionNone, @"a last active profile rule first: the link stays, later rules do not run");
+  Check([s decisionForNavigation:Nav(freshURL, 403, nil)].kind == XNPathfinderDecisionNone, @"a last active profile rule first: the link stays, later rules do not run");
   XNPathfinderRule* old = [XNPathfinderRule ruleFromDictionary:@{@"pattern" : @"x.example", @"action" : @"ignore"}];
   Check(old.targetsLastActiveProfile && old.action == XNPathfinderActionAuto &&
             [XNPathfinderRule ruleFromDictionary:old.dictionaryRepresentation].targetsLastActiveProfile,
         @"migration: a stored Ignore rule becomes the last active profile");
+  {
+    XNPathfinderNavigation* there = Nav(freshURL, 403, nil);
+    there.sourceProfileID = @"Profile 2";
+    XNPathfinderDecision* stay = [s decisionForNavigation:there];
+    Check(stay.kind == XNPathfinderDecisionNone && stay.rule == ign, @"last active profile: stays from any profile");
+    [s moveRuleFromIndex:0 toIndex:(NSInteger)s.rules.count - 1];
+    Check([s decisionForNavigation:Nav(freshURL, 403, nil)].kind == XNPathfinderDecisionAsk,
+          @"last active profile: below a matching rule it does not win");
+    [s moveRuleFromIndex:(NSInteger)s.rules.count - 1 toIndex:0];
+    XNPathfinderRule* asks = [XNPathfinderRule ruleFromDictionary:@{
+      @"pattern" : @"y.example", @"action" : @"ask", @"profile" : kXNPathfinderLastActiveProfileID,
+      @"profileName" : @"Work"
+    }];
+    Check(asks.action == XNPathfinderActionAuto && !asks.targetProfileName,
+          @"last active profile: a stored Ask has nothing to ask, loads as Auto, no name");
+    XNPathfinderStore* in = MakeStore();
+    NSData* json = [@"[{\"pattern\":\"z.example\",\"action\":\"ignore\"}]" dataUsingEncoding:NSUTF8StringEncoding];
+    Check([in importJSON:json replace:NO] == 1 && in.rules[0].targetsLastActiveProfile &&
+              ![[[NSString alloc] initWithData:in.exportJSON encoding:NSUTF8StringEncoding] containsString:@"ignore"],
+          @"import: an exported Ignore rule converts, and is not written back as one");
+    in.rules[0].targetProfileID = @"Profile 2";
+    [in ruleDidChange:in.rules[0]];
+    BOOL named = [in.rules[0].targetProfileName isEqualToString:@"Work"];
+    in.rules[0].targetProfileID = kXNPathfinderLastActiveProfileID;
+    [in ruleDidChange:in.rules[0]];
+    Check(named && !in.rules[0].targetProfileName, @"last active profile: drops the old profile's saved name");
+  }
   [s removeRuleAtIndex:0];
   XNPathfinderRule* missing = [XNPathfinderRule ruleWithPattern:@"gone.example" mode:XNPathfinderMatchModeText targetProfile:@"Profile 9" action:XNPathfinderActionAsk];
   [s addRule:missing];
@@ -11161,11 +11227,23 @@ void TestLinksPane() {
   [pv.addButton performClick:nil];
   [pv.rowViews[0].deleteButton performClick:nil];
   Check(store.rules.count == ruleCount, @"links: locked buttons do nothing");
+  id<NSTableViewDataSource> source = pv.tableView.dataSource;
+  Check([source tableView:pv.tableView pasteboardWriterForRow:0] == nil, @"links: locked rules cannot be dragged");
+  XNPathfinderSettingsView* opened = [[XNPathfinderSettingsView alloc] initWithStore:store model:model];
+  Check(!opened.addButton.enabled && !opened.smartCheckSwitch.enabled && opened.enabledSwitch.enabled &&
+            opened.enabledSwitch.state == NSControlStateValueOff,
+        @"links: opened while Pathfinder is off, the pane starts locked");
   [pv reloadRules];
   Check(locked(YES), @"links: a reload keeps the pane locked");
   Snapshot(wc.window, @"settings-links-off", nil);
   store.enabled = YES;  // Changed elsewhere.
   Check(locked(NO) && pv.enabledSwitch.state == NSControlStateValueOn, @"links: on again, everything is active");
+  Check([source tableView:pv.tableView pasteboardWriterForRow:0] != nil, @"links: on again, rules can be dragged");
+  pv.searchField.stringValue = @"last active";
+  [pv reloadRules];
+  Check(pv.visibleRules.count == 1 && pv.visibleRules[0] == ign, @"links: search finds rules by Last active profile");
+  pv.searchField.stringValue = @"";
+  [pv reloadRules];
 
   // Storage unchanged: still the store (xenon.pathfinder), no per-profile copy.
   Check(pv.store == XNPathfinderStore.shared, @"links: rules live in the shared store");

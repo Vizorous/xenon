@@ -177,8 +177,33 @@ sc_sidebar_width_persist() { # a dragged width survives Cmd+Q
   quit_app
   launch width
   [ -n "${DRY:-}" ] || [ "$(peek_state 'H["sidebar_width"]')" = "$w" ] || fail "width changed by the restart"
-  drv key cmd+,; click_ax "General"; expect_ax "~ pt" 4
-  drv key cmd+w; quit_app
+  quit_app
+}
+sc_sidebar_peek_resize() { # hidden sidebar: hover the left edge, drag the peek's edge; it slides away after
+  launch peekresize
+  open_tabs xn-red
+  drv key ctrl+cmd+s; check 'H.get("sidebar_visible") is False'; sleep 1.2
+  drv move $((WIN_X + 2)) $((WIN_Y + 400)); expect_ax "Customize Space" 3
+  drag_splitter $((WIN_X + 310)); check '285 <= H.get("sidebar_width", 0) <= 335'
+  expect_ax "Customize Space" 2; shot peek-wide >/dev/null
+  drag_splitter $((WIN_X + 600)); check 'H.get("sidebar_width") == 344'
+  sleep 1; expect_no_ax "Customize Space"
+  check 'H.get("sidebar_visible") is False'
+  quit_app
+}
+sc_sidebar_lights_hover() { # traffic lights: the icons show while the pointer is over the group
+  launch lights
+  goto_url "${BASE}xn-red.html"; wait_url xn-red.html >/dev/null
+  # The row of lights at the sidebar's top left, in display points.
+  local rx=$((WIN_X - DISP_X + 8)) ry=$((WIN_Y - DISP_Y + 8)) a b c on off
+  drv move "$PAGE_X" "$PAGE_Y"; sleep 1; a=$(shot idle)
+  drv move $((WIN_X + 28)) $((WIN_Y + 25)); sleep 1; b=$(shot hover)
+  drv move "$PAGE_X" "$PAGE_Y"; sleep 1; c=$(shot after)
+  on=$(diff_shots "$a" "$b" $rx $ry 80 36); off=$(diff_shots "$a" "$c" $rx $ry 80 36)
+  say "lights diff: hover $on, after $off"
+  [ -n "${DRY:-}" ] || python3 -c "import sys; sys.exit(0 if $on > 0.005 and $off < $on / 4 else 1)" ||
+    fail "light icons: hover diff $on, after $off"
+  quit_app
 }
 sc_sidebar_hidden_persist() { # Ctrl+Cmd+S hidden survives Cmd+Q
   launch hidden

@@ -1934,7 +1934,9 @@ tab-auto-archive|tabs|idle tabs archived; restore from More > Recently Archived
 tab-many|tabs|24 tabs: scroll the list, first and last rows, order after restart
 fav-drag-reorder|favorites|drag a favorite tile to reorder, persists
 sidebar-resize-limits|sidebar|drag the edge, limits 180 and 344, double-click reset
-sidebar-width-persist|sidebar|width survives restart, shown in Settings
+sidebar-width-persist|sidebar|width survives restart
+sidebar-peek-resize|sidebar|resize the hover peek by its edge, slides away after
+sidebar-lights-hover|sidebar|traffic light icons on hover
 sidebar-hidden-persist|sidebar|hidden sidebar survives restart
 spaces-theme-persist|spaces|text colour, preset, glass, blur, pattern, intensity persist
 spaces-icon|spaces|icon picker search and pick, persists
@@ -1983,6 +1985,7 @@ set-profiles-rename|settings|add, rename, restart, remove a profile
 set-privacy-switches|settings|all eight Privacy switches, restart
 set-privacy-crash-popup|settings|Crash reports popup, restart
 set-links-rule-edit|settings|Last active profile, duplicate and delete rules
+set-links-off|settings|Enable Pathfinder off locks the pane and stops routing; on again routes
 set-shortcuts-reset|settings|Reset All Shortcuts: cancel and confirm
 set-shortcuts-persist-import|settings|combo survives restart; import a fixture file
 set-advanced-reset|settings|Reset Xenon state: cancel and confirm

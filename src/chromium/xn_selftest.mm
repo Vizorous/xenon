@@ -11186,6 +11186,41 @@ void RunPathfinder() {
   backHome();
   while (store.rules.count) [store removeRuleAtIndex:0];
 
+  // 4b. What keeps a link where it opened, above the same Auto rule: a last
+  // active profile rule, Pathfinder off, and the popup's "Don't ask again".
+  auto stays = [&](NSString* page) {
+    const int before = b2->GetTabStripModel()->count();
+    OpenURLTab(e, [B stringByAppendingString:page], page.UTF8String);
+    Spin(1.5);
+    return e.c.pathfinderPopup == nil && b2->GetTabStripModel()->count() == before &&
+           group.shownSpaceID == e.model.spaceID &&
+           ActiveURLOf(e.b).find(page.UTF8String) != std::string::npos;
+  };
+  [store addRule:[XNPathfinderRule ruleWithPattern:@"/pf/ok" mode:XNPathfinderMatchModeText targetProfile:kXNPathfinderLastActiveProfileID action:XNPathfinderActionAuto]];
+  [store addRule:autoRule];
+  Check(stays(@"pf/ok?lastactive"), @"pathfinder: a last active profile rule keeps the link here, ahead of an Auto rule");
+  [store removeRuleAtIndex:0];
+  store.enabled = NO;
+  Check(ls->GetString(xenon::xprefs::kPathfinder).find("\"enabled\":false") != std::string::npos,
+        @"pathfinder: off is saved in local state");
+  Check(stays(@"pf/ok?off"), @"pathfinder: off, an Auto rule routes nothing");
+  store.enabled = YES;
+  store.rules[0].action = XNPathfinderActionAsk;
+  [store ruleDidChange:store.rules[0]];
+  OpenURLTab(e, [B stringByAppendingString:@"pf/ok?never"], "pf/ok?never");
+  WaitFor(^{ return e.c.pathfinderPopup != nil; }, 8);
+  XNPathfinderPopupView* asking = e.c.pathfinderPopup;
+  NSMenuItem* never = nil;
+  for (NSMenuItem* item in asking.optionsMenu.itemArray) {
+    if ([item.title hasPrefix:@"Don't ask again"]) never = item;
+  }
+  Check(never != nil, @"pathfinder: on again, the rule asks; the popup offers Don't ask again");
+  if (never) [NSApp sendAction:never.action to:never.target from:never];
+  Check(store.rules.count == 2 && store.rules[0].targetsLastActiveProfile,
+        @"pathfinder: Don't ask again adds a last active profile rule on top");
+  Check(stays(@"pf/ok?never2"), @"pathfinder: ... and the site is not asked about again");
+  while (store.rules.count) [store removeRuleAtIndex:0];
+
   // 5. Incognito is never routed.
   [store addRule:[XNPathfinderRule ruleWithPattern:@"/pf/denied" mode:XNPathfinderMatchModeText targetProfile:@"Profile 2" action:XNPathfinderActionAuto]];
   chrome::ExecuteCommand(e.b, IDC_NEW_INCOGNITO_WINDOW);
@@ -11211,6 +11246,11 @@ void RunPathfinder() {
   Spin(1.0);
   Check(e.c.pathfinderPopup == nil && smart.probeCount == 0, @"smart: off by default: no popup, nothing probed");
   store.smartCheckEnabled = YES;
+  store.enabled = NO;
+  OpenURLTab(e, [B stringByAppendingString:@"pf/guarded/doc0"], "pf/guarded/doc0");
+  Spin(1.0);
+  Check(e.c.pathfinderPopup == nil && smart.probeCount == 0, @"smart: Pathfinder off, its switch on: nothing probed");
+  store.enabled = YES;
   OpenURLTab(e, [B stringByAppendingString:@"pf/ok"], "pf/ok");
   Spin(1.0);
   Check(smart.probeCount == 0 && e.c.pathfinderPopup == nil, @"smart: a normal 200 never probes other profiles");

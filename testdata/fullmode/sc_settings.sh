@@ -144,6 +144,30 @@ sc_set_links_rule_edit() { # Last active profile and Delete rule: the link stays
   expect_no_ax "^Delete rule"
   close_settings; quit_app
 }
+sc_set_links_off() { # Enable Pathfinder off: pane locked, link stays, kept after a restart; on again it routes
+  launch linksoff
+  new_space "Work"; drv key ctrl+1; sleep 1
+  open_pane Links; expect_ax "Add rule" 5
+  click_ax "Add rule"; expect_ax "^Profile for" 5; drv type "fm-route"; drv key return
+  click_ax "^Profile for"; click_menuitem "~Work"; sleep 0.5
+  click_role "Enable Pathfinder" AXCheckBox; sleep 0.8; shot locked >/dev/null
+  check 'json.loads(L["xenon"]["pathfinder"])["enabled"] is False'
+  click_ax "Add rule"; click_ax "^Delete rule"; sleep 1   # Locked: nothing happens.
+  check 'len(json.loads(L["xenon"]["pathfinder"])["rules"]) == 1'
+  close_settings
+  goto_url "${BASE}fm-links.html"; wait_url fm-links.html >/dev/null
+  drv click "$PAGE_X" "$((WIN_Y + 140))"; wait_url fm-route.html >/dev/null
+  expect_no_ax "Pathfinder suggestion"
+  check 'any("fm-route" in t["url"] for t in F["tabs"])'
+  quit_app
+  launch linksoff
+  check 'json.loads(L["xenon"]["pathfinder"])["enabled"] is False'
+  open_pane Links; click_role "Enable Pathfinder" AXCheckBox; sleep 0.8; close_settings
+  goto_url "${BASE}fm-links.html"; wait_url fm-links.html >/dev/null
+  drv click "$PAGE_X" "$((WIN_Y + 140))"
+  expect_ax "Pathfinder suggestion" 5; expect_ax "^Undo" 5
+  quit_app
+}
 sc_set_shortcuts_reset() { # record a combo, Reset All (cancel, then confirm)
   launch screset
   open_pane Shortcuts
