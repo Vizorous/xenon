@@ -89,7 +89,9 @@ state through CDP, `Xenon State` and the accessibility tree (section 3.3), and
 |---|---|
 | `testdata/run_fullmode.sh` | runner: gate, plan print, preflight, display, fixtures, caffeinate, watchdog, per-scenario timeout, failure shots and video, report |
 | `testdata/fullmode/xn_driver.swift` | driver, compiled to `build/fullmode/xn_driver` (gitignored) with `swiftc` |
-| `testdata/fullmode/scenarios.sh` | scenarios and helpers; `list` / `run <name>` |
+| `testdata/fullmode/scenarios.sh` | scenarios and helpers; `list` / `smoke` / `run <name>` |
+| `testdata/fullmode/lib_more.sh`, `sc_*.sh` | page readiness, state checks, further scenarios (sourced by `scenarios.sh`) |
+| `testdata/fullmode/make_fm_fixtures.sh`, `fm_server.py` | extra fixture pages, test extension; second local server (port 8798) |
 | `testdata/fullmode/thresholds.env` | every threshold and timeout, DEV and REL columns |
 
 The fixture generator and server stay where quiet mode has them
@@ -159,26 +161,62 @@ Settings plan: `set-entry-points`, `set-profiles`, `set-links-rule`, `feat-media
 `text-no-helium`. Performance: `perf-startup`, `perf-memory`, `perf-space-frames`,
 `soak`. `testdata/run_fullmode.sh --list` prints them with one line each.
 
-Coverage expansion (2026-12-20, all selectors UNVERIFIED until a real run; `note_ax` only notes a
-miss, `expect_ax` fails):
+Coverage expansions (2026-12-20 and 2026-12-24). The 2026-12-24 scenarios and fixes have
+only been dry run: treat every selector and coordinate in them as UNVERIFIED until a real run.
+There are no note-only checks: a selector that is not found fails the scenario.
 
 | Area | Scenarios |
 |---|---|
-| Tabs | `tab-drag-reorder`, `tab-context-menu`, `tab-close-reopen`, `tab-keys-switch` (incl. the Ctrl+Tab recent switcher), `tab-search`, `tab-empty-state`, `tab-hover-tooltip`, `tab-crashed` (`chrome://crash`), `tab-pinned-unpin`, `tab-pinned-kept`, `media-other-space` |
-| Favorites | `fav-add-remove` (row menu, tile menu), `fav-restore` (Cmd+Q and kill -9) |
-| Navigation | `nav-history`, `nav-stop-loading`, `nav-error-offline`, `nav-redirect`, `nav-popups` (`target=_blank`, `window.open`, popup), `nav-https-warning` (own self-signed TLS server on 8796), `nav-command-bar` |
-| Peek | `peek-shift-click` (shift+click is a driver click kind), `peek-animation`, `peek-commands` |
-| Spaces | `spaces-click-menu`, `spaces-reorder-delete`, `spaces-rename-settings`, `spaces-customize` (icon picker, colour point, pattern), `spaces-drag-tab`, `spaces-own-tabs`, `sidebar-collapse-peek` |
-| Page | `page-zoom`, `page-view-source-devtools`, `page-context-menu`, `page-print-save`, `page-selection-copy`, `page-downloads-popover`, `page-permission-deny`, `page-password-prompt`, `page-file-upload`, `page-extensions` |
-| Window | `win-multi`, `win-private`, `win-fullscreen` |
-| Settings | `set-panes-walk`, `set-links-test-url`, `set-shortcuts-search`, `set-appearance-persist`, `vis-space-colors` |
-| Data, a11y | `data-corrupt-state`, `data-kill-during-save`, `a11y-main-labels` |
+| Tabs | `tab-drag-reorder`, `tab-context-menu`, `tab-close-reopen`, `tab-keys-switch`, `tab-search`, `tab-empty-state`, `tab-hover-tooltip`, `tab-crashed`, `tab-pinned-unpin`, `tab-pinned-kept`, `tab-multiselect-cmd`, `tab-multiselect-shift`, `tab-auto-archive` (`--archive-after`, restore from More > Recently Archived), `tab-many`, `media-other-space` |
+| Folders | `folder-create-collapse`, `folder-add-remove`, `folder-menu-rename-sub`, `folder-delete`, `folder-persist` |
+| Favorites | `fav-add-remove`, `fav-restore`, `fav-drag-reorder` |
+| Sidebar | `sidebar-collapse-peek`, `sidebar-resize-limits`, `sidebar-width-persist`, `sidebar-hidden-persist` |
+| Navigation | `nav-history`, `nav-stop-loading`, `nav-error-offline`, `nav-redirect`, `nav-popups`, `nav-https-warning`, `nav-command-bar`, `nav-type-after-enter` (regression for lost characters), `nav-anchors`, `nav-server-redirect`, `nav-http-errors`, `nav-long-url`, `nav-toolbar-buttons` |
+| Peek | `peek-shift-click`, `peek-animation`, `peek-commands` |
+| Spaces | `spaces-click-menu`, `spaces-reorder-delete`, `spaces-rename-settings`, `spaces-customize`, `spaces-drag-tab`, `spaces-own-tabs`, `spaces-theme-persist`, `spaces-icon`, `spaces-cookie-isolation` |
+| Page | `page-zoom`, `page-view-source-devtools`, `page-context-menu`, `page-print-save`, `page-selection-copy`, `page-downloads-popover`, `page-permission-deny`, `page-password-prompt`, `page-password-fill`, `page-file-upload`, `page-extensions`, `page-alert`, `page-confirm`, `page-prompt`, `page-beforeunload`, `page-basic-auth`, `page-pdf`, `page-paste-undo`, `page-text-drag`, `page-iframe`, `page-find-nomatch-case`, `page-pip`, `page-fullscreen-exits`, `page-download-cancel`, `page-download-failure`, `page-external-protocol-cancel` |
+| Extensions | `ext-popup`, `ext-pin`, `ext-pin-per-space`, `ext-disable-remove` (unpacked fixture, `--load-extension`) |
+| Window | `win-multi`, `win-private`, `win-fullscreen`, `win-close-cancel`, `win-close-accept`, `win-close-warning-off`, `win-move`, `win-resize-min`, `win-zoom`, `win-two-restore-quit`, `win-two-restore-kill`, `win-private-no-trace` |
+| Settings | `set-panes-walk`, `set-links-test-url`, `set-shortcuts-search`, `set-appearance-persist`, `vis-space-colors`, `set-general-switches`, `set-general-width`, `set-general-tour-button`, `set-appearance-spaces`, `set-appearance-choice`, `set-profiles-options`, `set-profiles-rename`, `set-privacy-switches`, `set-privacy-crash-popup`, `set-links-rule-edit`, `set-shortcuts-reset`, `set-shortcuts-persist-import`, `set-advanced-reset`, `set-advanced-links` |
+| Menus | `menu-tabs-file`, `menu-spaces-help` (app menu bar by AXPress, driver `ax-menu`), `menu-more-button` |
+| Welcome, tour | `welcome-*` (first run), `welcome-tour-full` / `-arc` / `-none`, `tour-full-replay`, `tour-arc-replay` |
+| Data, a11y, stability | `data-corrupt-state`, `data-kill-during-save`, `a11y-main-labels`, `a11y-keyboard-sidebar`, `a11y-keyboard-settings`, `stress-random-a`, `stress-random-b`, `soak` |
 
-Not covered by full mode (reason): archive after N hours (time based; the Archive item sits in the
-menu bar, which the driver's AX lookups skip), favorite folders (no UI in the sidebar yet; `folders`
-in `Xenon State` is empty), Dock icon and menu, Cmd+H and minimize (the Dock is not on the Testing
-Display), picture-in-picture, camera / microphone / location prompts (system TCC dialogs), links
-from other apps, cookie isolation between profiles (needs a second signed-in profile), VoiceOver.
+Sources: `scenarios.sh` sources `lib_more.sh` (page readiness, state checks, helpers),
+`sc_tabs.sh`, `sc_window_nav.sh`, `sc_page.sh` and `sc_settings.sh`. Extra fixtures come from
+`make_fm_fixtures.sh` (pages, unpacked extension) and `fm_server.py` (port 8798: Basic auth
+with a throwaway fixture pair, status codes, redirect, cookies, PDF, slow and broken downloads).
+
+Selecting: `--only a,b`, `--area tabs,spaces` (second column of `--list`), `--smoke` (11 main
+path scenarios, roughly 5 minutes, estimated). A full run of all scenarios with the 30 minute
+soak is estimated at 2 to 2.5 hours. `XN_STRESS_SEED` / `XN_STRESS_STEPS` replay or resize the
+random runs; the plan is saved in the run folder.
+
+Page readiness: after Enter, `goto_url` / `newtab_url` wait through CDP for
+`document.readyState == complete` and two animation frames (best effort, 6 s), then 0.3 s.
+`nav-type-after-enter` deliberately bypasses the helpers.
+
+#### Not covered (reason)
+
+- Import from another browser, including opening the import page: the importer reads
+  `NSHomeDirectory()` and has no override for fixture data, so it would read the owner's browsers.
+- Dragging a page link into the sidebar: the sidebar registers no dragged types (not implemented).
+- Tour resumed after a restart: no resume code in `xn_tour.mm`; the replay scenario only checks
+  that a finished tour does not come back.
+- Sidebar width menu: it does not exist (drag and the Settings slider only). There is no
+  "On startup" setting either.
+- Download pause / resume: the Xenon popover has no such control. "Show in Finder" and "Open
+  data folder" are never pressed (they open Finder).
+- Camera, microphone, location, `getUserMedia`: not scripted, because it is not verified that
+  fake-device flags avoid macOS TCC dialogs.
+- "Make Xenon the default browser" and "You are my favorite": macOS dialogs.
+- Exporting shortcuts: the save panel's folder cannot be guaranteed to be inside the throwaway
+  folder.
+- Reduce Motion / Transparency, Increase Contrast: the app reads the system setting only; there
+  is no app flag, and the suite does not change system settings.
+- Trackpad back / forward gestures, Cmd+H, minimize, Dock, links from other apps, launching
+  other apps (the mailto prompt is only cancelled), VoiceOver, address autofill on / off,
+  extension installation from the web store.
 
 Each scenario: launch a fresh throwaway profile on the display, activate it, real
 input, assertions on state (CDP, `Xenon State`, AX) and screenshots, quit with Cmd+Q
@@ -198,8 +236,8 @@ in-window ones). Preflight reports foreign windows over the Testing Display (e.g
 tools, compiles the driver, runs the driver selfcheck (bounds, refusal of points left /
 right / below the display and at the centre of every other display, key table),
 finds the display, checks the window rect, checks the gate (a real event without
-`XN_FULLMODE=1` exits 7), generates fixtures and fetches four of them from the
-server, then runs every scenario in plan mode: each driver call is validated
+`XN_FULLMODE=1` exits 7), generates fixtures and fetches some of them from both
+servers, then runs every scenario in plan mode: each driver call is validated
 against the display bounds and logged as `dry`, launches and assertions are only
 printed. It ends by checking that the input log has 0 `real` lines and that no
 browser runs. Report: `/tmp/xenon-fullmode.*/fullmode-dryrun-<date>.md` (not in docs).
@@ -214,52 +252,52 @@ scenario in part 1, F+ = full-mode scenario to add later, M = manual or not auto
 | Tabs: open, close, switch, reorder by drag | Q `full`, `TestTabDrag`, `TestNewTabTypeClose` | F `day-tabs`, `tab-drag-reorder` |
 | Tabs: reopen closed, duplicate, close others / to the right | Q+ `tabs-extra` | F `tab-close-reopen`, `tab-context-menu` |
 | Tabs: pin / unpin incl. animation | Q `favorites`, `TestPinAnimation` | F `day-pin`, `feat-pin-animation`, `day-shortcut-rebind`, `tab-pinned-unpin`, `tab-pinned-kept` |
-| Tabs: favorites add / remove / reorder, folders | Q `favorites`, `TestFavorites*` | F `fav-add-remove`, `fav-restore` (no folders in the UI) |
-| Tabs: archive after N hours, Recently Archived | Q `archive`, `TestArchive` | M (time based) |
+| Tabs: favorites add / remove / reorder, folders | Q `favorites`, `TestFavorites*` | F `fav-add-remove`, `fav-restore`, `fav-drag-reorder`, `folder-*` |
+| Tabs: archive after N hours, Recently Archived | Q `archive`, `TestArchive` | F `tab-auto-archive`, `menu-tabs-file` |
 | Tabs: tab search, hover and tooltips, loading states | Q `windows` (Cmd+Shift+A), `loading`, Q+ `tabs-extra` | F `tab-search`, `tab-hover-tooltip`, `nav-stop-loading` |
 | Tabs: crashed tab | Q+ `tabs-extra` | F `tab-crashed` |
 | Tabs: media icons (audio, video, both) | Q `media`, `TestMediaControls` | F `feat-media` |
-| Spaces: create, rename, reorder, delete | Q `spaces-1/2`, `delspace`, `TestSpacesMenu`, `TestDeleteSpace` | F `day-spaces` (create), `spaces-rename-settings`, `spaces-reorder-delete` |
+| Spaces: create, rename, reorder, delete | Q `spaces-1/2`, `delspace`, `TestSpacesMenu`, `TestDeleteSpace` | F `day-spaces` (create), `spaces-rename-settings`, `spaces-reorder-delete`, `menu-spaces-help` |
 | Spaces: switch by click, swipe, shortcut, menu | Q `shared-slide`, `TestSpaceSwipe*`, `windows` | F `day-spaces` (keys, number, swipe), `spaces-click-menu`, `spaces-drag-tab` |
 | Spaces: background fade patterned <-> plain | Q `TestPatternBlend`, `TestSidebarBackgroundFade` | F `feat-background-fade` |
 | Spaces: sidebar visibility same in every Space | Q `shared`, `TestSidebarBrowserWide` | F `spaces-own-tabs`, `sidebar-collapse-peek` |
-| Spaces: cookie isolation | Q+ `cookies` | M (needs a second profile) |
-| Profiles: add, rename, remove | Q `profiles`, `TestProfiles*` | F `set-profiles` (add, remove) |
-| Pathfinder routing between profiles | Q `pathfinder`, `TestPathfinder*` | F `set-links-rule` |
+| Spaces: cookie isolation | Q+ `cookies` | F `spaces-cookie-isolation` |
+| Profiles: add, rename, remove | Q `profiles`, `TestProfiles*` | F `set-profiles`, `set-profiles-rename` |
+| Pathfinder routing between profiles | Q `pathfinder`, `TestPathfinder*` | F `set-links-rule`, `set-links-rule-edit` |
 | Navigation: omnibox typing, suggestions, search, URL entry | Q `full` (autocomplete base), `TestCommandBar` | F `day-search`, `day-tabs` |
 | Navigation: back / forward / reload / stop | Q `full` (back / forward / reload), Q+ `nav` (stop) | F `nav-history`, `nav-stop-loading` |
-| Navigation: NTP, error pages, offline, HTTPS warnings, redirects | Q+ `nav` | F `nav-error-offline`, `nav-redirect`, `nav-https-warning` |
+| Navigation: NTP, error pages, offline, HTTPS warnings, redirects | Q+ `nav` | F `nav-error-offline`, `nav-redirect`, `nav-https-warning`, `nav-server-redirect`, `nav-http-errors` |
 | Navigation: `target=_blank`, `window.open`, links from other apps | Q `windows` (popup), Q+ `nav` | F `nav-popups`, `peek-shift-click` (other apps: M, never drives another app) |
-| Page: find in page | Q `find`, `TestFindBar` | F `day-find` |
+| Page: find in page | Q `find`, `TestFindBar` | F `day-find`, `page-find-nomatch-case`, `page-iframe` |
 | Page: zoom, print preview, save, view source, DevTools | Q `prompts` (zoom, print), `windows` (DevTools), Q+ `pagefeat` | F `page-zoom`, `page-view-source-devtools`, `page-print-save` |
-| Page: selection, copy / paste, drag and drop of links and files, context menus | Q+ `pagefeat` | F `page-selection-copy`, `page-context-menu` (clipboard saved and restored) |
-| Page: downloads start / pause / resume / open / show in Finder | Q `full` (start), Q+ `downloads` | F `day-download` (start), `page-downloads-popover` |
+| Page: selection, copy / paste, drag and drop of links and files, context menus | Q+ `pagefeat` | F `page-selection-copy`, `page-context-menu`, `page-paste-undo`, `page-text-drag` (clipboard saved and restored) |
+| Page: downloads start / pause / resume / open / show in Finder | Q `full` (start), Q+ `downloads` | F `day-download`, `page-downloads-popover`, `page-download-cancel`, `page-download-failure` |
 | Page: permission prompts (camera, mic, location, notifications) | Q `permissions`, `TestPermissionPrompt` | F `day-permission` (notifications); `page-permission-deny`; camera / mic / location M (system TCC dialogs) |
-| Page: password and autofill prompts | Q `prompts` | F `page-password-prompt` (mock keychain only) |
-| Page: fullscreen video, picture-in-picture | Q `fullscreen` (XN_FULLSCREEN=1), `windows` (PiP) | F `day-fullscreen-video` |
+| Page: password and autofill prompts | Q `prompts` | F `page-password-prompt`, `page-password-fill` (mock keychain only) |
+| Page: fullscreen video, picture-in-picture | Q `fullscreen` (XN_FULLSCREEN=1), `windows` (PiP) | F `day-fullscreen-video`, `page-fullscreen-exits`, `page-pip` |
 | Page: file upload dialogs | M | F `page-file-upload` (Escape cancels the panel) |
-| Extensions: install, enable, disable, remove, popup, toolbar, per-profile | Q `full`, `windows` (popup, commands), Q+ `extensions` | F `page-extensions` (popup only) |
-| Window: move, resize, minimize, multiple windows | Q `full` (Cmd+N), `crosswindow`, `TestWindow` | F `feat-glass-behind` (two windows), `win-multi`, `win-private` |
+| Extensions: install, enable, disable, remove, popup, toolbar, per-profile | Q `full`, `windows` (popup, commands), Q+ `extensions` | F `page-extensions`, `ext-*` |
+| Window: move, resize, minimize, multiple windows | Q `full` (Cmd+N), `crosswindow`, `TestWindow` | F `feat-glass-behind`, `win-*` (move, resize, zoom, close confirmation, two windows, private) |
 | Window: native fullscreen and exit, split screen, Mission Control | Q `fullscreen`, `shared-fs` (XN_FULLSCREEN=1) | F `win-fullscreen` (full mode only: switches macOS Spaces) |
 | Window: Cmd+H and Cmd+Q, quit and relaunch with session restore | Q `persist-1/2` | F `day-restore`, `day-quit-relaunch` |
 | Window: crash recovery (kill -9) | Q+ `datasafety` | F `day-crash-recovery` |
 | Window: Dock icon and menu, default browser handoff | M (Dock is not on the Testing Display) | M |
 | Settings: each pane from every entry point | Q `settings`, `TestMainMenuSettings`, `TestGearMenu` | F `set-entry-points` |
-| Settings: every control persists after restart, per-profile vs global | Q `settings`, `TestSettingsApplyLive`, Q+ restart pair | F `set-panes-walk`, `set-appearance-persist` |
-| Settings: shortcut recording, conflicts, search by name / combo / both, Reset All | Q `shortcuts`, `TestShortcuts*` | F `day-shortcut-rebind` |
+| Settings: every control persists after restart, per-profile vs global | Q `settings`, `TestSettingsApplyLive`, Q+ restart pair | F `set-panes-walk`, `set-general-*`, `set-appearance-*`, `set-profiles-options`, `set-privacy-*`, `set-advanced-*` |
+| Settings: shortcut recording, conflicts, search by name / combo / both, Reset All | Q `shortcuts`, `TestShortcuts*` | F `day-shortcut-rebind`, `set-shortcuts-reset`, `set-shortcuts-persist-import` |
 | Settings: Pathfinder rules end to end | Q `pathfinder`, `TestPathfinderCoordinator` | F `set-links-rule` |
 | Visual: light and dark, accent colours | Q `appearance`, `onscreen`, `TestAppearanceSwitch` | F `vis-light-dark` |
 | Visual: Reduce Motion / Transparency, Increase Contrast, display scale | Q+ `visual-a11y` | F+ `vis-space-colors` for colours; Reduce Motion etc. (system settings restored by the watchdog) |
 | Visual: glass independent of what is behind (I8) | Q `TestGlassIgnoresBehindWindow` | F `feat-glass-behind` |
 | Visual: seeded backgrounds stable across restart and resize (I9) | Q `TestProceduralBackgrounds`, Q+ `bg-seed-1/2` | F `spaces-customize` (restart) |
 | Visual: golden images per control state | Q `TestVisualVerify`, Q+ `golden` | M (goldens approved by the owner) |
-| Accessibility: labels, keyboard navigation, VoiceOver order | Q `TestSettingsAccessibility`, Q+ `a11y` | F `a11y-main-labels` (every AX lookup needs labels); VoiceOver M |
+| Accessibility: labels, keyboard navigation, VoiceOver order | Q `TestSettingsAccessibility`, Q+ `a11y` | F `a11y-main-labels`, `a11y-keyboard-sidebar`, `a11y-keyboard-settings`; VoiceOver M |
 | Text: "Helium" never visible (I3) | Q `text` | F `text-no-helium` |
 | Perf: startup | Q `bench` (`xn_bench.sh`), Q+ `perf` | F `perf-startup`, `day-launch`, `day-restore` |
 | Perf: Space switch frame times | Q `shared-frames`, Q+ `perf` | F `perf-space-frames` (SKIP until `--xenon-perf-log`) |
 | Perf: tab-open latency | Q `bench`, Q+ `perf` | F `day-tabs` |
 | Perf: memory 1 / 3 / 6 Spaces | Q+ `perf` | F `perf-memory` |
-| Stability: 30 min soak | Q+ `soak` | F `soak` |
+| Stability: 30 min soak, random input | Q+ `soak` | F `soak`, `stress-random-a`, `stress-random-b` |
 | Data safety: migration of old `Xenon State` | Q `spaces-migrate/-2` | M |
 | Data safety: kill during save, corrupt state, profile deletion leaves no files | Q+ `datasafety` | F `day-crash-recovery`, `data-kill-during-save`, `data-corrupt-state` |
 
@@ -312,6 +350,8 @@ A threshold changes only with a line in `docs/xenon-decisions.md` saying why.
 - `screencapture -R` with negative global coordinates (display left of / above the main
   one) and `-v -V` for video are unverified until the first real run.
 - Camera, microphone and location prompts would raise macOS TCC dialogs: not scripted.
-- The menu bar is on the Testing Display only when it holds the frontmost app's menu;
-  otherwise menu bar clicks are refused by the bounds check (scenarios use keys and the
-  "More options" menu instead).
+- The menu bar is on the Testing Display only when it holds the frontmost app's menu, so it
+  is never clicked. `menu-*` scenarios use `ax-menu` (AXPress on the item, same
+  `XN_FULLMODE` and frontmost gate as real input); the others use keys and the "More" menu.
+- Dry run proves only that the scripts parse and that planned points stay on the display:
+  no selector, state key or timing is exercised by it.

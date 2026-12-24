@@ -172,13 +172,13 @@ expect_ax() { # label [timeout s]
 }
 expect_no_ax() {
   [ -n "${DRY:-}" ] && { say "[dry] expect no element \"$1\""; return 0; }
-  sleep 0.5; drv ax-find "$1" >/dev/null 2>&1 && fail "element \"$1\" still present"; return 0
+  alive; sleep 0.5; drv ax-find "$1" >/dev/null 2>&1 && fail "element \"$1\" still present"; return 0
 }
 
 # After Enter the page commit takes focus; a Cmd+T / typing right then loses its
 # first characters to the page (bar left open on an inline-completed URL).
 goto_url() { # Cmd+L, type, Enter
-  drv key cmd+l; drv type "$1"; drv key return; sleep 1.2
+  drv key cmd+l; drv type "$1"; drv key return; settle "$1"
 }
 
 # watch KEY|click:X,Y X Y W H MS -> "frames=N total=T intermediate=K ...": a ScreenCaptureKit
@@ -188,7 +188,7 @@ intermediate_of() { sed -n 's/.*intermediate=\([0-9]*\).*/\1/p'; }
 
 # Cmd+T opens the command bar in new-tab mode; Cmd+L would switch it to
 # current-tab mode and navigate the active tab instead, so type straight away.
-newtab_url() { drv key cmd+t; sleep 0.4; drv type "$1"; drv key return; sleep 1.2; }
+newtab_url() { drv key cmd+t; sleep 0.4; drv type "$1"; drv key return; settle "$1"; }
 
 cdp_urls() { drv cdp-list "$CDP_PORT" | python3 -c '
 import json,sys
@@ -423,14 +423,15 @@ sc_day_fullscreen_video() { # double-click a playing video -> page fullscreen; E
   quit_app
 }
 
-sc_day_quit_relaunch() { # pinned + Spaces + tabs survive Cmd+Q
+sc_day_quit_relaunch() { # Spaces and tabs survive Cmd+Q
   launch relaunch
   goto_url "${BASE}xn-red.html"; wait_url xn-red.html >/dev/null
   drv key ctrl+cmd+n; expect_ax "Space name"; drv type "Kept"; drv key return
   sleep 2; quit_app
   launch relaunch
   [ -z "${DRY:-}" ] && metric startup_warm_window "$LAST_STARTUP_MS" ms STARTUP_WARM_WINDOW_MS
-  expect_ax "^Kept"                           # Space in the switcher, UNVERIFIED
+  check 'names == ["Home", "Kept"] and any("xn-red" in t["url"] for t in F.get("tabs", []))'
+  expect_ax "Kept" 5
   quit_app
 }
 
@@ -561,7 +562,7 @@ sc_feat_background_fade() { # patterned <-> plain Space switch fades (I4)
   drv key ctrl+1; sleep 1
   click_ax "Customize Space"; expect_ax "^Pattern: Dots" 3
   # A pattern is drawn from colour points and only saved with them, so the
-  # Space gets one first (Add colour point), then Dots.
+  # Space gets one first (a preset), then Dots.
   ensure_colour_point
   click_ax "^Pattern: Dots"; sleep 1
   drv key escape; sleep 1
@@ -621,7 +622,7 @@ sc_text_no_helium() { # menu bar titles and window titles never say Helium (I3)
 
 # ---------------------------------------------------------------- coverage expansion
 # Every feature built so far, real input. Selectors not yet seen in a real run are
-# marked UNVERIFIED; note_ax (non-failing) is used where a miss must not hide the rest.
+# marked UNVERIFIED. A check that cannot be made fails; there are no note-only checks.
 
 # Helpers for the scenarios below.
 new_space() { drv key ctrl+cmd+n; expect_ax "Space name"; drv type "$1"; drv key return; sleep 1; }
@@ -644,12 +645,7 @@ expect_tabs() { # n: pages on 127.0.0.1 (sidebar tabs, peeks, popups)
 ensure_colour_point() {
   [ -n "${DRY:-}" ] && { say "[dry] ensure a colour point"; return 0; }
   drv ax-find "^Primary colour" >/dev/null 2>&1 && return 0
-  click_ax "Add colour point"; sleep 0.5
-}
-note_ax() { # label [timeout s]: like expect_ax, but only a note when missing (UNVERIFIED selectors)
-  [ -n "${DRY:-}" ] && { say "[dry] note element \"$1\""; return 0; }
-  local i; for i in $(seq 1 $(( ${2:-3} * 5 ))); do drv ax-find "$1" >/dev/null 2>&1 && { say "found \"$1\""; return 0; }; sleep 0.2; done
-  say "NOTE: \"$1\" not found (UNVERIFIED selector)"; return 0
+  click_role "Colour 5" AXRadioButton; sleep 0.8; expect_ax "^Primary colour" 3
 }
 row_rect() { # prefix -> RX RY RW RH of the sidebar row
   if [ -n "${DRY:-}" ]; then RX=$((WIN_X + 20)); RY=$((WIN_Y + 200)); RW=200; RH=36; return 0; fi
@@ -709,7 +705,7 @@ sc_tab_context_menu() { # sidebar row menu: New Tab Below, Duplicate, Move Up / 
   ctx "^xn-blue" "Duplicate"; sleep 1; expect_tabs 4
   ctx "^xn-red" "Move Down"; sleep 1
   ctx "^xn-red" "Move Up"; sleep 1
-  ctx "^xn-red" "New Tab Below"; note_ax "^New Tab" 2
+  ctx "^xn-red" "New Tab Below"; sleep 0.8
   drv key escape; sleep 0.5
   click_row "^fm-find" right; expect_menuitem "Close Tabs Below" 3; drv key escape
   ctx "^xn-blue" "Close Tab"; sleep 1
@@ -736,7 +732,6 @@ sc_tab_keys_switch() { # Cmd+1..3, Ctrl+Tab recent-tab switcher, Cmd+Shift+[ / ]
   drv key "cmd+shift+["; sleep 0.6; visible xn-red
   drv key "cmd+shift+]"; sleep 0.6; visible xn-blue
   drv key ctrl+pagedown; sleep 0.6; visible fm-find
-  note_ax "Recent Tabs" 1
   quit_app
 }
 
@@ -753,7 +748,7 @@ sc_tab_empty_state() { # closing the last tab shows the empty state; Cmd+T from 
   launch empty
   goto_url "${BASE}xn-red.html"; wait_url xn-red.html >/dev/null
   drv key cmd+w; sleep 1
-  note_ax "No tab open" 4
+  expect_ax "No tab open" 4; check 'len(F.get("tabs", [])) == 0'
   shot empty >/dev/null
   newtab_url "${BASE}xn-blue.html"; wait_url xn-blue.html >/dev/null
   quit_app
@@ -765,7 +760,7 @@ sc_tab_hover_tooltip() { # hover a row: hover card / tooltip, close x, media row
   row_rect "^xn-red"
   drv move $((RX + RW / 2)) $((RY + RH / 2)); sleep 2.5
   shot row-hover >/dev/null
-  note_ax "Close Tab" 2
+  expect_ax "Close Tab" 3
   drv move "$PAGE_X" "$PAGE_Y"; sleep 0.8
   shot no-hover >/dev/null
   quit_app
@@ -915,7 +910,6 @@ sc_nav_command_bar() { # Cmd+L shows the URL, suggestions from history, Cmd+T ne
   drv key cmd+t; sleep 0.8
   drv type "quokka"; sleep 1.2
   shot suggestions >/dev/null
-  note_ax "^ac-quokka" 3
   drv key escape; sleep 0.5
   drv key cmd+l; sleep 0.6; shot current-tab-mode >/dev/null
   drv key escape
@@ -933,7 +927,7 @@ sc_peek_shift_click() { # shift+click a link: Peek card; Open in New Tab, Copy L
   wait_url fm-route.html 10 >/dev/null
   expect_ax "Peek" 5; expect_ax "Peek host" 3
   shot peek >/dev/null
-  note_ax "Copy Link" 2; note_ax "Back" 2
+  expect_ax "Copy Link" 2; expect_ax "Back" 2
   click_ax "Copy Link"; sleep 0.5
   [ -n "${DRY:-}" ] || pbpaste | grep -q "fm-route" || fail "Copy Link did not copy the peek URL"
   click_ax "^Close Peek"; sleep 1.2
@@ -964,7 +958,7 @@ sc_peek_commands() { # while a peek is open: Cmd+R reloads it, Cmd+F finds in it
   drv click "$PAGE_X" "$((WIN_Y + 140))" shift; wait_url fm-route.html 10 >/dev/null
   expect_ax "Peek host" 5
   drv key cmd+r; sleep 1
-  drv key cmd+f; note_ax "Find in page" 3; drv key escape
+  drv key cmd+f; expect_ax "Find in page" 3; drv key escape
   drv key cmd+w; sleep 1
   expect_no_ax "Peek host"
   quit_app
@@ -972,45 +966,60 @@ sc_peek_commands() { # while a peek is open: Cmd+R reloads it, Cmd+F finds in it
 
 # ---- Spaces
 
-sc_spaces_click_menu() { # click a Space button, right-click menu to switch, Next / Previous by keys
+sc_spaces_click_menu() { # click a footer Space button, the sidebar's Space menu, Next / Previous / Ctrl+N
   launch spacemenu
-  new_space "Second"; new_space "Third"
-  click_role "Second" AXButton; sleep 1; shot second >/dev/null
-  click_role "Third" AXButton right; expect_menuitem "Delete Space…" 3
-  click_menuitem "Second"; sleep 1
-  drv key ctrl+cmd+right; sleep 0.8; drv key ctrl+cmd+left; sleep 0.8
-  drv key ctrl+3; sleep 0.8; drv key ctrl+1; sleep 0.8
+  goto_url "${BASE}xn-red.html"; wait_url xn-red.html >/dev/null
+  new_space "Second"; goto_url "${BASE}xn-blue.html"; wait_url xn-blue.html >/dev/null
+  click_role "Home" AXButton; sleep 1; visible xn-red
+  click_role "Second" AXButton; sleep 1; visible xn-blue
+  drv click "$SIDEBAR_X" "$((WIN_Y + WIN_H - 150))" right
+  expect_menuitem "Edit Space…" 3; expect_menuitem "New Folder" 1; expect_menuitem "Manage Spaces…" 1
+  expect_menuitem "Delete Space" 1; drv key escape; sleep 0.5
+  drv key ctrl+cmd+left; sleep 0.8; visible xn-red
+  drv key ctrl+cmd+right; sleep 0.8; visible xn-blue
+  drv key ctrl+1; sleep 0.8; visible xn-red
+  drv key ctrl+2; sleep 0.8; visible xn-blue
   quit_app
 }
 
-sc_spaces_reorder_delete() { # Move Space Left / Right, Delete Space (confirm), the others stay
+sc_spaces_reorder_delete() { # drag a footer button to reorder; Delete Space (cancel, then confirm)
   launch spacedel
   new_space "Second"; new_space "Third"
-  state "[x['name'] for x in s.get('spaces', [])] == ['Home', 'Second', 'Third']"
-  click_role "Third" AXButton right; expect_menuitem "Move Space Left" 3; click_menuitem "Move Space Left"; sleep 2
-  state "[x['name'] for x in s.get('spaces', [])] == ['Home', 'Third', 'Second']"
-  click_role "Home" AXButton right; expect_menuitem "Move Space Right" 3; click_menuitem "Move Space Right"; sleep 2
-  state "[x['name'] for x in s.get('spaces', [])] == ['Third', 'Home', 'Second']"
-  click_role "Second" AXButton right; expect_menuitem "Delete Space…" 3; click_menuitem "Delete Space…"
+  check 'names == ["Home", "Second", "Third"]'
+  if [ -z "${DRY:-}" ]; then
+    local hx hy tx ty
+    read -r hx hy < <(drv ax-find "Home" AXButton) || fail "no Home button"
+    read -r tx ty < <(drv ax-find "Third" AXButton) || fail "no Third button"
+    [ -n "${ty:-}" ] || fail "footer buttons not found"
+    drv drag "$tx" "$ty" $((hx - 6)) "$hy"
+  else drv drag "$SIDEBAR_X" 900 "$((SIDEBAR_X - 40))" 900; fi
+  check 'names == ["Third", "Home", "Second"]'
+  click_role "Second" AXButton; sleep 1
+  drv click "$SIDEBAR_X" "$((WIN_Y + WIN_H - 150))" right; expect_menuitem "Delete Space" 3; click_menuitem "Delete Space"
+  expect_ax "Delete “Second”?" 4; click_role "Cancel" AXButton; sleep 1
+  check 'names == ["Third", "Home", "Second"]'
+  drv click "$SIDEBAR_X" "$((WIN_Y + WIN_H - 150))" right; expect_menuitem "Delete Space" 3; click_menuitem "Delete Space"
   sleep 1; click_role "Delete" AXButton; sleep 2
-  state "'Second' not in [x['name'] for x in s.get('spaces', [])]"
-  expect_no_ax "^Second"
+  check 'names == ["Third", "Home"]'
+  expect_no_ax "Second"
   quit_app
 }
 
-sc_spaces_rename_settings() { # rename and reorder in Settings > Appearance (Name of space, Move down)
+sc_spaces_rename_settings() { # rename and reorder in Settings > Appearance; survives restart
   launch spacerename
   new_space "Second"
   drv key cmd+,; click_ax "Appearance"; expect_ax "^Name of space" 5
   click_ax "^Name of space Second"; drv key cmd+a; drv type "Renamed"; drv key return; sleep 1.5
-  state "'Renamed' in [x['name'] for x in s.get('spaces', [])]"
+  check 'names == ["Home", "Renamed"]'
   click_ax "^Move up space Renamed"; sleep 1.5
-  state "[x['name'] for x in s.get('spaces', [])][0] == 'Renamed'"
-  drv key cmd+w
+  check 'names == ["Renamed", "Home"]'
+  drv key cmd+w; sleep 2; quit_app
+  launch spacerename
+  check 'names == ["Renamed", "Home"]'; expect_ax "Renamed" 5
   quit_app
 }
 
-sc_spaces_customize() { # Customize Space: icon picker search, colour point, pattern, glass; persists
+sc_spaces_customize() { # Customize Space: icon picker search, preset, pattern; persists
   launch customize
   new_space "Paint"
   click_ax "Customize Space"; expect_ax "^Pattern: " 3
@@ -1018,26 +1027,31 @@ sc_spaces_customize() { # Customize Space: icon picker search, colour point, pat
   drv key escape; sleep 0.5
   [ -z "${DRY:-}" ] && drv ax-find "Search icons" >/dev/null 2>&1 && { drv key escape; sleep 0.5; }
   ensure_colour_point; sleep 0.8; shot colour-point >/dev/null
-  note_ax "Colour picker" 2; note_ax "Glass level" 2; note_ax "Panel blur" 2; note_ax "Pattern intensity" 2
+  expect_ax "Glass level" 2; expect_ax "Panel blur" 2; expect_ax "Pattern intensity" 2
   click_ax "^Pattern: Dots"; sleep 0.8; shot dots >/dev/null
+  check 'sp("Paint").get("bg_points") and sp("Paint").get("bg_pattern")'
+  local v; v=$(peek_state '[sp("Paint").get("bg_points"), sp("Paint").get("bg_pattern")]')
   drv key escape; sleep 0.5
   sleep 2; quit_app
   launch customize
-  expect_ax "^Paint" 5; shot restored >/dev/null
+  [ -n "${DRY:-}" ] || [ "$(peek_state '[sp("Paint").get("bg_points"), sp("Paint").get("bg_pattern")]')" = "$v" ] ||
+    fail "colours or pattern not restored"
+  expect_ax "Paint" 5; shot restored >/dev/null
   quit_app
 }
 
-sc_spaces_drag_tab() { # drag a tab row onto another Space's button: the tab moves there
+sc_spaces_drag_tab() { # drag a tab row onto another Space's footer button: the tab moves there
   launch spacedrag
   new_space "Second"; drv key ctrl+1; sleep 1
   open_tabs xn-red xn-blue
   row_rect "^xn-blue"
-  local xy; xy=$(drv ax-find "Second") || fail "no Second button"
+  local xy; xy=$(drv ax-find "Second" AXButton) || fail "no Second button"
   # shellcheck disable=SC2086
   drv drag $((RX + RW / 2)) $((RY + RH / 2)) $xy
   sleep 1.5; shot dragged >/dev/null
+  check 'any("xn-blue" in t["url"] for d, s in A.items() if d != "Default" for t in s.get("tabs", [])) and not any("xn-blue" in t["url"] for t in F.get("tabs", []))'
   drv key ctrl+2; sleep 1
-  expect_ax "^xn-blue" 5                         # UNVERIFIED: tab drop onto a switcher button
+  expect_ax "^xn-blue" 5
   quit_app
 }
 
@@ -1057,6 +1071,7 @@ sc_sidebar_collapse_peek() { # Ctrl+Cmd+S hides; hover the left edge peeks; leav
   open_tabs xn-red
   expect_ax "Customize Space" 3
   drv key ctrl+cmd+s; sleep 1.2; shot hidden >/dev/null
+  check 'H.get("sidebar_visible") is False'
   expect_no_ax "Customize Space"
   drv move $((WIN_X + 2)) $((WIN_Y + 400)); sleep 1.5
   expect_ax "Customize Space" 3; shot peeking >/dev/null
@@ -1108,7 +1123,7 @@ sc_page_print_save() { # Cmd+P print preview, Escape; Cmd+S save sheet, Escape
   launch print
   goto_url "${BASE}fm-find.html"; wait_url fm-find.html >/dev/null
   drv key cmd+p; sleep 3; shot print-preview >/dev/null
-  note_ax "^Print" 4
+  wait_url "chrome://print" 10 >/dev/null
   drv key escape; sleep 1.5
   drv key cmd+s; sleep 2; shot save-sheet >/dev/null
   drv key escape; sleep 1
@@ -1129,7 +1144,7 @@ sc_page_selection_copy() { # Cmd+A, Cmd+C on a page; clipboard saved and restore
   quit_app
 }
 
-sc_page_downloads_popover() { # after a download: Cmd+Opt+L opens the popover listing it
+sc_page_downloads_popover() { # after a download: the toolbar popover lists it; Cmd+Shift+J opens the page
   launch dlpop
   goto_url "${BASE}fm-download.html"; wait_url fm-download.html >/dev/null
   drv click "$PAGE_X" "$((WIN_Y + 140))"
@@ -1137,11 +1152,10 @@ sc_page_downloads_popover() { # after a download: Cmd+Opt+L opens the popover li
     local i; for i in $(seq 1 50); do [ -f "$TMPROOT/downloads/xenon-test.bin" ] && break; sleep 0.2; done
     [ -f "$TMPROOT/downloads/xenon-test.bin" ] || fail "download did not complete"
   fi
-  sleep 1; drv key cmd+opt+l; sleep 1
-  note_ax "^xenon-test.bin" 3; shot downloads-popover >/dev/null
-  drv key escape; sleep 0.5
-  click_ax "Downloads"; sleep 1; shot downloads-button >/dev/null
-  drv key escape
+  sleep 1; click_ax "^Downloads"
+  expect_ax "xenon-test.bin" 4; expect_ax "Show all downloads" 2; shot downloads-popover >/dev/null
+  drv key escape; sleep 0.5; expect_no_ax "Show all downloads"
+  drv key cmd+shift+j; wait_url "chrome://downloads" >/dev/null
   quit_app
 }
 
@@ -1150,9 +1164,9 @@ sc_page_permission_deny() { # notification prompt: decline; the page sees denied
   goto_url "${BASE}fm-perm.html"; wait_url fm-perm.html >/dev/null
   drv click "$PAGE_X" "$((WIN_Y + 140))"
   expect_ax "^Permission request" 5; shot prompt >/dev/null
-  click_ax "Not now"                           # UNVERIFIED label of the decline button
+  click_ax "Block"
   sleep 1
-  expect_eval fm-perm.html 'String(document.title.indexOf("perm-") === 0)' true
+  expect_eval fm-perm.html 'document.title' perm-denied
   shot after-decline >/dev/null
   quit_app
 }
@@ -1163,7 +1177,7 @@ sc_page_password_prompt() { # form submit: the save-password bubble (mock keycha
   sleep 0.5                                      # the page autofocuses the user field
   drv type "tester"; drv key tab; drv type "fixture-pw"; drv key return
   wait_url fm-route.html 10 >/dev/null; sleep 1.5
-  note_ax "Save Password…" 4; shot save-password >/dev/null
+  expect_ax "Save password?" 6; shot save-password >/dev/null
   drv key escape
   quit_app
 }
@@ -1182,8 +1196,7 @@ sc_page_file_upload() { # a file chooser from the page opens inside the window /
 sc_page_extensions() { # extension toolbar button and popup (bundled uBlock Origin)
   launch ext
   goto_url "${BASE}fm-find.html"; wait_url fm-find.html >/dev/null
-  note_ax "Extensions" 3
-  click_ax "Extensions"; sleep 1.2; shot extensions-popup >/dev/null      # UNVERIFIED label of the puzzle button
+  click_ax "Extensions"; expect_ax "Manage Extensions" 5; shot extensions-popup >/dev/null
   drv key escape
   quit_app
 }
@@ -1194,7 +1207,7 @@ sc_win_multi() { # Cmd+N, a second window shows the same Spaces; Cmd+W closes it
   launch multi
   open_tabs xn-red
   drv key cmd+n; sleep 2; expect_windows 2; no_off_display
-  expect_ax "Customize Space" 5
+  expect_ax "Customize Space" 5; alive
   shot second-window >/dev/null
   drv key cmd+w; sleep 1.5; expect_windows 1
   quit_app
@@ -1226,17 +1239,19 @@ sc_win_fullscreen() { # Ctrl+Cmd+F native fullscreen on the Testing Display and 
 
 # ---- settings
 
-sc_set_panes_walk() { # every Settings pane opens; its key controls are labelled and reachable
+sc_set_panes_walk() { # every Settings pane opens; its key controls are there
   launch panes
   drv key cmd+,; expect_ax "General" 5
-  note_ax "Show the sidebar" 2; note_ax "Peek at the sidebar on hover" 2; note_ax "Make Xenon the default browser" 2
-  click_ax "Appearance"; sleep 0.8; note_ax "Appearance" 2; note_ax "^Name of space" 2; shot pane-appearance >/dev/null
-  click_ax "Profiles"; sleep 0.8; note_ax "Your Profiles" 2; shot pane-profiles >/dev/null
-  click_ax "Links"; sleep 0.8; note_ax "Enable Pathfinder" 2; note_ax "Add rule" 2; shot pane-links >/dev/null
-  click_ax "Shortcuts"; sleep 0.8; note_ax "Search shortcuts" 2; shot pane-shortcuts >/dev/null
-  click_ax "Privacy"; sleep 0.8; shot pane-privacy >/dev/null
-  click_ax "Advanced"; sleep 0.8; note_ax "Crash reports" 2; shot pane-advanced >/dev/null
-  click_ax "General"; sleep 0.8; note_ax "Archive tabs after" 2; note_ax "Search engine" 2; note_ax "On startup" 2
+  expect_ax "Show the sidebar" 3; expect_ax "Peek at the sidebar on hover" 2; expect_ax "Sidebar width" 2
+  expect_ax "Invert mouse Space switching" 2; expect_ax "Ask before closing a window" 2; expect_ax "Show tour again" 2
+  expect_ax "Make Xenon the default browser" 2
+  click_ax "Appearance"; expect_ax "^Name of space" 3; expect_ax "Add Space" 2; shot pane-appearance >/dev/null
+  click_ax "Profiles"; expect_ax "Add Profile" 3; expect_ax "Archive tabs after" 2; expect_ax "Search engine" 2
+  shot pane-profiles >/dev/null
+  click_ax "Links"; expect_ax "Enable Pathfinder" 3; expect_ax "Add rule" 2; expect_ax "Test a URL" 2; shot pane-links >/dev/null
+  click_ax "Shortcuts"; expect_ax "Search shortcuts" 3; expect_ax "Reset All Shortcuts" 2; shot pane-shortcuts >/dev/null
+  click_ax "Privacy"; expect_ax "Use Helium services" 3; expect_ax "Crash reports" 2; shot pane-privacy >/dev/null
+  click_ax "Advanced"; expect_ax "Developer Tools" 3; expect_ax "Reset Xenon state…" 2; shot pane-advanced >/dev/null
   drv key cmd+w
   quit_app
 }
@@ -1245,7 +1260,7 @@ sc_set_links_test_url() { # Links pane: Test a URL field shows a Test result
   launch linktest
   drv key cmd+,; click_ax "Links"; expect_ax "Test a URL" 5
   click_ax "Test a URL"; drv type "https://docs.google.com/document"; drv key return; sleep 1
-  note_ax "Test result" 3; shot links-test >/dev/null
+  expect_ax "Test result" 3; shot links-test >/dev/null
   drv key cmd+w
   quit_app
 }
@@ -1253,10 +1268,11 @@ sc_set_links_test_url() { # Links pane: Test a URL field shows a Test result
 sc_set_shortcuts_search() { # search by name and by combo; a taken combo is a conflict
   launch shortsearch
   drv key cmd+,; click_ax "Shortcuts"; expect_ax "Search shortcuts" 5
-  click_ax "Search shortcuts"; drv type "New Tab"; sleep 0.8; note_ax "^New Tab shortcut" 3; shot by-name >/dev/null
+  click_ax "Search shortcuts"; drv type "New Tab"; sleep 0.8; expect_ax "^New Tab shortcut" 3; shot by-name >/dev/null
   drv key cmd+a; drv type "⌃⌘N"; sleep 0.8; shot by-combo >/dev/null
   drv key cmd+a; drv type "Pin"; sleep 0.5
-  click_ax "^Pin or Unpin Tab shortcut"; drv key cmd+t; sleep 1; shot conflict >/dev/null   # Cmd+T is New Tab: conflict, UNVERIFIED text
+  click_ax "^Pin or Unpin Tab shortcut"; drv key cmd+t; sleep 1; shot conflict >/dev/null   # Cmd+T is New Tab
+  expect_ax "~is already used by" 3
   drv key escape; drv key cmd+w
   quit_app
 }
@@ -1322,8 +1338,9 @@ sc_a11y_main_labels() { # the main window controls carry accessibility labels
   open_tabs xn-red
   expect_ax "Customize Space" 3
   expect_ax "Tabs" 3
-  note_ax "New Space" 2; note_ax "Downloads" 2; note_ax "New Tab" 2; note_ax "More options" 2
-  drv key cmd+f; expect_ax "Find in page" 3; expect_ax "Close find bar" 3; note_ax "Next match" 1; note_ax "Previous match" 1
+  expect_ax "New Space" 2; expect_ax "^Downloads" 2; expect_ax "New Tab" 2; expect_ax "More" 2
+  expect_ax "Back" 2; expect_ax "Forward" 2; expect_ax "Reload" 2
+  drv key cmd+f; expect_ax "Find in page" 3; expect_ax "Close find bar" 3; expect_ax "Next match" 1; expect_ax "Previous match" 1
   drv key escape
   quit_app
 }
@@ -1802,6 +1819,12 @@ sc_welcome_cmdw() { # Cmd+N swallowed, Esc goes back a page, Bing then DuckDuckG
   soft_end
 }
 
+# ---------------------------------------------------------------- more scenarios
+
+FM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1090
+for f in lib_more sc_tabs sc_window_nav sc_page sc_settings; do source "$FM_DIR/$f.sh"; done
+
 # ---------------------------------------------------------------- table
 
 LIST='day-launch|day|first launch, window on Testing Display, cold startup time
@@ -1888,14 +1911,98 @@ welcome-existing|welcome|existing favorites: append, no duplicate
 welcome-favfull|welcome|12 favorites already: nothing replaced
 welcome-esc|welcome|Esc on the first view: defaults only
 welcome-cmdw|welcome|Cmd+N swallowed, Esc back, Cmd+W defaults only'
+MORE='folder-create-collapse|tabs|New Folder with Tab, name, collapse, expand
+folder-add-remove|tabs|row menu Add to Folder / Remove from Folder
+folder-menu-rename-sub|tabs|New Folder from the Space menu, Rename, New Subfolder
+folder-delete|tabs|Delete Folder: cancel, then confirm
+folder-persist|tabs|folder, membership, collapsed survive Cmd+Q and kill -9
+tab-multiselect-cmd|tabs|Cmd+click two rows, plural menu, Close 2 Tabs
+tab-multiselect-shift|tabs|Shift+click range, Cmd+W closes all selected
+tab-auto-archive|tabs|idle tabs archived; restore from More > Recently Archived
+tab-many|tabs|24 tabs: scroll the list, first and last rows, order after restart
+fav-drag-reorder|favorites|drag a favorite tile to reorder, persists
+sidebar-resize-limits|sidebar|drag the edge, limits 180 and 344, double-click reset
+sidebar-width-persist|sidebar|width survives restart, shown in Settings
+sidebar-hidden-persist|sidebar|hidden sidebar survives restart
+spaces-theme-persist|spaces|text colour, preset, glass, blur, pattern, intensity persist
+spaces-icon|spaces|icon picker search and pick, persists
+spaces-cookie-isolation|spaces|cookies are separate per Space profile
+nav-type-after-enter|nav|regression: Cmd+T + URL right after Enter loses no characters
+nav-anchors|nav|in-page anchor, Back and Forward
+nav-server-redirect|nav|HTTP 302 lands on the target
+nav-http-errors|nav|404 and 500 pages
+nav-long-url|nav|8000 character address: load, copy, restore
+nav-toolbar-buttons|nav|toolbar Back / Forward / Reload, History menu
+win-close-cancel|window|close-window confirmation: Cancel
+win-close-accept|window|close-window confirmation: Close
+win-close-warning-off|window|confirmation switched off in Settings
+win-move|window|drag the window by its top edge
+win-resize-min|window|resize down to the minimum and back
+win-zoom|window|Window > Zoom twice
+win-two-restore-quit|window|two windows, Cmd+Q: tabs all come back
+win-two-restore-kill|window|two windows, kill -9: tabs all come back
+win-private-no-trace|window|private window leaves no trace in the profile
+page-alert|page|alert dialog
+page-confirm|page|confirm dialog: OK and Cancel
+page-prompt|page|prompt dialog with text
+page-beforeunload|page|leave-site sheet: Cancel and Leave
+page-basic-auth|page|HTTP basic auth: refuse, sign in (fixture values)
+page-pdf|page|PDF opens in a tab, Back
+page-paste-undo|page|copy, paste, undo in a text field
+page-text-drag|page|HTML drag and drop
+page-iframe|page|find and link click inside an iframe
+page-find-nomatch-case|page|no results, case-insensitive, next / previous, close
+page-pip|page|picture in picture on the Testing Display
+page-fullscreen-exits|page|exit page fullscreen by double-click, Escape, closing the tab
+page-password-fill|page|save a password, next visit fills it
+page-download-cancel|page|cancel a running download
+page-download-failure|page|server drops the connection mid-download
+page-external-protocol-cancel|page|mailto link prompts; Cancel opens nothing
+ext-popup|extensions|fixture extension listed, popup opens
+ext-pin|extensions|pin, restart, unpin
+ext-pin-per-space|extensions|pin state is per Space profile
+ext-disable-remove|extensions|disable and remove from chrome://extensions
+set-general-switches|settings|four General switches, restart, restore
+set-general-width|settings|Sidebar width slider
+set-general-tour-button|settings|Show tour again
+set-appearance-spaces|settings|Add Space, pattern, intensity, move; restart
+set-appearance-choice|settings|Dark / Light / Match System saved
+set-profiles-options|settings|suggestions, archive time, search engine; restart
+set-profiles-rename|settings|add, rename, restart, remove a profile
+set-privacy-switches|settings|all eight Privacy switches, restart
+set-privacy-crash-popup|settings|Crash reports popup, restart
+set-links-rule-edit|settings|Ignore action, duplicate and delete rules
+set-shortcuts-reset|settings|Reset All Shortcuts: cancel and confirm
+set-shortcuts-persist-import|settings|combo survives restart; import a fixture file
+set-advanced-reset|settings|Reset Xenon state: cancel and confirm
+set-advanced-links|settings|Advanced buttons open Chromium pages
+menu-tabs-file|menu|File, Tabs, View menu commands
+menu-spaces-help|menu|Spaces, Bookmarks, Help menu commands
+menu-more-button|menu|toolbar More menu items
+tour-full-replay|welcome|Help > Take the Tour to the end, skip, not resumed after restart
+tour-arc-replay|welcome|Help > What is Different from Arc to the end
+welcome-tour-full|welcome|first run, Teach me everything
+welcome-tour-arc|welcome|first run, I have used Arc
+welcome-tour-none|welcome|first run, Leave me alone
+a11y-keyboard-sidebar|a11y|Focus Sidebar, arrows, Return, Delete
+a11y-keyboard-settings|a11y|Settings panes by keyboard only
+stress-random-a|stability|seeded random keys, clicks, scrolls, drags (seed 101)
+stress-random-b|stability|seeded random input (seed 202)'
+LIST="$LIST
+$MORE"
+# A short pass over the main paths (about 5 minutes).
+SMOKE="day-launch day-restore day-pin day-spaces day-download day-find day-crash-recovery nav-type-after-enter folder-create-collapse sidebar-resize-limits win-close-cancel"
 
 case "${1:-}" in
   list) echo "$LIST" ;;
+  smoke) echo "$SMOKE" | tr ' ' ',' ;;
   run)
     SCEN="$2"; fn="sc_${2//-/_}"
     declare -F "$fn" >/dev/null || { echo "unknown scenario $2" >&2; exit 2; }
     "$fn"; rc=$?
+    # A fail inside $(...) only leaves that subshell: the result file still has it.
+    [ $rc -eq 0 ] && grep -qE '^(FAIL|BROKEN) ' "$RUN/scen-$SCEN.result" 2>/dev/null && rc=1
     [ $rc -eq 0 ] && echo "PASS" >> "$RUN/scen-$SCEN.result"
     exit $rc ;;
-  *) echo "usage: scenarios.sh list | run <name>" >&2; exit 2 ;;
+  *) echo "usage: scenarios.sh list | smoke | run <name>" >&2; exit 2 ;;
 esac

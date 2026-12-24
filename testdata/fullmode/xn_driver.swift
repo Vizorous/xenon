@@ -885,6 +885,34 @@ case "ax-find", "ax-press", "ax-value", "ax-rect", "ax-actions", "ax-action":
     if !inside(c, d.bounds) { die(4, "element centre \(fmt(c)) is outside the test display") }
     print(String(format: "%.0f %.0f", c.x, c.y))
   }
+case "ax-menu", "ax-menu-list":
+  // The test browser's own menu bar. ax-menu presses one leaf item (no pointer);
+  // same gate as real input, and only while the test browser is frontmost.
+  guard opt.args.count > (cmd == "ax-menu" ? 2 : 1) else { die(2, "ax-menu TITLE ITEM [SUBITEM] | ax-menu-list TITLE") }
+  let path = Array(opt.args.dropFirst())
+  if cmd == "ax-menu" { requireRealInputAllowed(); requireFrontmost(); logLine("ax-menu", path.joined(separator: " > ")) }
+  if opt.dryRun { exit(0) }
+  if !AXIsProcessTrusted() { die(6, "accessibility access not granted to this terminal") }
+  func kids(_ e: AXUIElement) -> [AXUIElement] { (axAttr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] }
+  func title(_ e: AXUIElement) -> String { (axAttr(e, kAXTitleAttribute) as? String) ?? "" }
+  let app = AXUIElementCreateApplication(opt.pid)
+  guard let bar = kids(app).first(where: { (axAttr($0, kAXRoleAttribute) as? String) == kAXMenuBarRole as String })
+  else { die(5, "no menu bar") }
+  // The Chromium build titles the menu "Tabs", the standalone shell "Tab".
+  guard var item = kids(bar).first(where: { title($0) == path[0] })
+          ?? kids(bar).first(where: { path[0] == "Tabs" && title($0) == "Tab" })
+  else { die(5, "no menu \"\(path[0])\"") }
+  for name in path.dropFirst() {
+    guard let next = kids(item).flatMap({ kids($0) }).first(where: { title($0) == name })
+    else { die(5, "no menu item \"\(name)\"") }
+    item = next
+  }
+  if cmd == "ax-menu-list" {
+    for i in kids(item).flatMap({ kids($0) }) where !title(i).isEmpty { print(title(i)) }
+  } else {
+    if (axAttr(item, kAXEnabledAttribute) as? Bool) == false { die(5, "menu item is disabled") }
+    AXUIElementPerformAction(item, kAXPressAction as CFString)
+  }
 case "cdp-list":
   guard let data = httpGet(URL(string: "http://127.0.0.1:\(Int(num(1)))/json/list")!) else {
     die(5, "no CDP endpoint")

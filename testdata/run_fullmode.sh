@@ -10,7 +10,7 @@
 #
 # Usage:
 #   testdata/run_fullmode.sh --dry-run            validate everything, send nothing, launch nothing
-#   XN_FULLMODE=1 testdata/run_fullmode.sh [--app PATH] [--only a,b] [--soak-min N]
+#   XN_FULLMODE=1 testdata/run_fullmode.sh [--app PATH] [--only a,b] [--area x,y] [--smoke] [--soak-min N]
 #   testdata/run_fullmode.sh --list
 #
 # Safety: windows and every input point stay on "Testing Display" (the driver
@@ -28,15 +28,17 @@ FM="$REPO/testdata/fullmode"
 DRIVER="$REPO/build/fullmode/xn_driver"
 THRESHOLDS="$FM/thresholds.env"
 APP="$SRC/out/Default/Xenon.app"
-DRY=""; ONLY=""; LIST=""
+DRY=""; ONLY=""; LIST=""; AREA=""
 DISPLAY_NAME="${XN_TEST_SCREEN:-Testing Display}"  # the driver also accepts "<name> (N)" unless XN_TEST_SCREEN is set
-PORT=8797; CDP_PORT=9333
+PORT=8797; FM_PORT=8798; CDP_PORT=9333
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --list) LIST=1 ;;
     --app) APP="$2"; shift ;;
     --only) ONLY="$2"; shift ;;
+    --area) AREA="$2"; shift ;;
+    --smoke) ONLY=$(bash "$FM/scenarios.sh" smoke) ;;
     --soak-min) export XN_SOAK_MIN="$2"; shift ;;
     -h|--help) sed -n 2,24p "$0"; exit 0 ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
@@ -52,6 +54,10 @@ if [ -n "$ONLY" ]; then
   SCENARIOS=$(echo "$SCENARIOS" | grep -E "^($(echo "$ONLY" | tr ',' '|'))\|")
   [ -n "$SCENARIOS" ] || { echo "no scenario matches --only $ONLY" >&2; exit 2; }
 fi
+if [ -n "$AREA" ]; then
+  SCENARIOS=$(echo "$SCENARIOS" | awk -F'|' -v a="$AREA" 'BEGIN{n=split(a,w,","); for(i=1;i<=n;i++) k[w[i]]=1} k[$2]')
+  [ -n "$SCENARIOS" ] || { echo "no scenario in area $AREA" >&2; exit 2; }
+fi
 if [ -n "$LIST" ]; then echo "$SCENARIOS" | column -t -s '|'; exit 0; fi
 
 # ------------------------------------------------------------- plan + gate
@@ -62,7 +68,7 @@ Xenon full mode $( [ -n "$DRY" ] && echo "(DRY RUN: no input, no app launch)" )
   input:      real CGEvent mouse / keyboard / swipe into the test browser only,
               app activation of the test browser; all logged
   profiles:   throwaway, /tmp/xenon-fullmode.*/prof-*, --use-mock-keychain
-  network:    local fixture server 127.0.0.1:$PORT only (other hosts unresolvable)
+  network:    local fixture servers 127.0.0.1:$PORT and :$FM_PORT only (other hosts unresolvable)
   awake:      caffeinate for the run (no display sleep)
   limits:     $SCENARIO_TIMEOUT s per scenario (soak $SOAK_TIMEOUT s), $RUN_TIMEOUT s per run
   report:     docs/xenon-verify/fullmode-<date>.md (+ failure shots and short videos)
@@ -85,7 +91,7 @@ CHECKS=()   # dry-run / preflight check lines: "ok|FAIL text"
 check() { # status text
   CHECKS+=("$1|$2"); printf '  %-4s %s\n' "$1" "$2"
 }
-SERVER=""; CAFF=""; WATCHDOG=""; RECORDER=""
+SERVER=""; SERVER2=""; CAFF=""; WATCHDOG=""; RECORDER=""
 
 kill_browsers() { # only processes of our throwaway user-data-dirs
   pkill -9 -f -- "--user-data-dir=$TMPROOT" 2>/dev/null
@@ -130,6 +136,7 @@ cleanup() {
   restore_appearance
   [ -n "$WATCHDOG" ] && kill "$WATCHDOG" 2>/dev/null
   [ -n "$SERVER" ] && kill "$SERVER" 2>/dev/null
+  [ -n "$SERVER2" ] && kill "$SERVER2" 2>/dev/null
   [ -n "$CAFF" ] && kill "$CAFF" 2>/dev/null
   rmdir /tmp/xenon-fullmode.lock 2>/dev/null
   return 0
@@ -240,7 +247,7 @@ elif [ -n "$DRY" ]; then check ok "app not present (fine for --dry-run): $APP"
 else check FAIL "app missing: $APP"; exit 2; fi
 
 # Ports.
-for p in $PORT $CDP_PORT; do
+for p in $PORT $FM_PORT $CDP_PORT; do
   lsof -nP -iTCP:$p -sTCP:LISTEN >/dev/null 2>&1 && check FAIL "port $p busy" || check ok "port $p free"
 done
 
@@ -304,17 +311,27 @@ cat > "$W/fm-upload.html" <<'EOF'
 <button style="display:block;width:100%;height:200px;font:28px sans-serif" onclick="f.click()">Choose file</button></body>
 EOF
 echo '<!doctype html><title>fm-hover</title><body style="margin:0;background:#fe9;height:100vh">hover</body>' > "$W/fm-hover.html"
-check ok "full-mode pages written (fm-*.html)"
+FM_EXT="$TMPROOT/fixtures/extension"
+if bash "$FM/make_fm_fixtures.sh" "$W" "$FM_EXT" > "$RUN/logs/fm-fixtures.log" 2>&1; then
+  check ok "full-mode pages and test extension written (fm-*.html)"
+else
+  check FAIL "make_fm_fixtures.sh failed"
+fi
 
 python3 "$XEN/chromium/xn_slow_server.py" $PORT "$W" > "$RUN/logs/server.log" 2>&1 &
 SERVER=$!
+python3 "$FM/fm_server.py" $FM_PORT > "$RUN/logs/fm-server.log" 2>&1 &
+SERVER2=$!
 sleep 1
 for pg in fm-find.html fm-video.html xn-audio.html xenon-test.bin; do
   curl -fsS -o /dev/null "http://127.0.0.1:$PORT/$pg" && check ok "server serves $pg" || check FAIL "server does not serve $pg"
 done
+for pg in cookie/get doc.pdf redirect; do
+  curl -sS -o /dev/null "http://127.0.0.1:$FM_PORT/$pg" && check ok "second server serves $pg" || check FAIL "second server does not serve $pg"
+done
 BASE="http://127.0.0.1:$PORT/"
 
-export DRY DRIVER APP RUN TMPROOT INPUT_LOG BASE CDP_PORT BUILD_KIND THRESHOLDS
+export DRY DRIVER APP RUN TMPROOT INPUT_LOG BASE CDP_PORT BUILD_KIND THRESHOLDS FM_EXT
 
 if printf '%s\n' "${CHECKS[@]}" | grep -q '^FAIL'; then
   echo "preflight failed"; PREFLIGHT_FAIL=1
@@ -371,7 +388,11 @@ echo; echo "Scenarios$( [ -n "$DRY" ] && echo " (dry: planned and validated, not
 if [ $PREFLIGHT_FAIL -eq 0 ]; then
 while IFS='|' read -r name area desc; do
   [ -f "$RUN/ABORT" ] && { RESULTS+=("$name|$area|ABORTED|run timeout|0"); continue; }
-  limit=$SCENARIO_TIMEOUT; [ "$name" = soak ] && limit=$SOAK_TIMEOUT
+  limit=$SCENARIO_TIMEOUT
+  case "$name" in
+    soak) limit=$SOAK_TIMEOUT ;;
+    tab-many|tab-auto-archive|set-*|menu-*|tour-*|welcome-*|stress-*|nav-long-url) limit=$LONG_TIMEOUT ;;
+  esac
   [ -n "$DRY" ] && limit=120
   start_recorder "$name"
   t0=$(date +%s)
@@ -385,10 +406,12 @@ while IFS='|' read -r name area desc; do
     124|137) st=TIMEOUT ;;
     *) st=FAIL ;;
   esac
+  # The reason is the scenario's own FAIL / SKIP line, never driver chatter.
   why=$(grep -E '^\[.*\] (FAIL|SKIP):' "$RUN/logs/$name.log" | tail -1 | sed 's/^\[[^]]*\] //')
-  [ -z "$why" ] && why=$(sed -n 's/^\(FAIL\|SKIP\) //p' "$RUN/scen-$name.result" 2>/dev/null | tail -1)
-  [ "$st" = TIMEOUT ] && why="no result within $limit s"
-  [ -z "$why" ] && [ "$st" = FAIL ] && why=$(grep -v '^xn_driver: display' "$RUN/logs/$name.log" | tail -2 | tr '\n' ' ')
+  [ -z "$why" ] && why=$(sed -n -E 's/^(FAIL|SKIP) //p' "$RUN/scen-$name.result" 2>/dev/null | tail -1)
+  [ "$st" = TIMEOUT ] && why="no result within $limit s${why:+ ($why)}"
+  [ -z "$why" ] && [ "$st" = FAIL ] &&
+    why="exit $rc without a FAIL line: $(grep -v '^xn_driver: display' "$RUN/logs/$name.log" | tail -2 | tr '\n|' '  ')"
   if [ -z "$DRY" ]; then
     if [ "$st" = FAIL ] || [ "$st" = TIMEOUT ]; then
       screencapture -x -R"$DISP_X,$DISP_Y,$DISP_W,$DISP_H" "$RUN/shots/$name-failure.png"
