@@ -3,8 +3,6 @@
 
 #import "chrome/browser/ui/cocoa/xenon/xn_settings_panes.h"
 
-#include <cmath>
-
 #import "chrome/browser/ui/cocoa/xenon/xn_browser_model.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_commands.h"
 #import "chrome/browser/ui/cocoa/xenon/xn_controls.h"
@@ -89,37 +87,12 @@ constexpr NSInteger kMaxInlineSpaces = 6;
   _sidebarSwitch = XNCreateToggle(XNShellState.defaultSidebarVisible, self, @selector(sidebarChanged:));
   _sidebarSwitch.accessibilityLabel = @"Show the sidebar";
   NSView* sidebarRow = FormRow(@"Show the sidebar", _sidebarSwitch);
-  _peekSwitch = XNCreateToggle(XNShellState.defaultPeekEnabled, self, @selector(peekChanged:));
-  _peekSwitch.accessibilityLabel = @"Peek at the sidebar on hover";
-  NSView* peekRow = FormRow(@"Peek at the hidden sidebar when the pointer hits the left edge", _peekSwitch);
-  _widthSlider = [NSSlider sliderWithValue:XNShellState.sidebarWidth
-                                  minValue:XNShellState.minSidebarWidth
-                                  maxValue:XNShellState.maxSidebarWidth
-                                    target:self
-                                    action:@selector(widthChanged:)];
-  _widthSlider.translatesAutoresizingMaskIntoConstraints = NO;
-  _widthSlider.accessibilityLabel = @"Sidebar width";
-  [_widthSlider.widthAnchor constraintEqualToConstant:180].active = YES;
-  _widthLabel = Body(@"");
-  _widthLabel.alignment = NSTextAlignmentRight;
-  [_widthLabel.widthAnchor constraintEqualToConstant:52].active = YES;
-  [self showSidebarWidth];
-  // Dragging the sidebar's edge moves the slider.
-  [NSNotificationCenter.defaultCenter removeObserver:self
-                                                name:XNShellStateDidChangeNotification
-                                              object:nil];
-  [NSNotificationCenter.defaultCenter addObserver:self
-                                         selector:@selector(showSidebarWidth)
-                                             name:XNShellStateDidChangeNotification
-                                           object:nil];
-  NSView* widthRow =
-      SettingRow(@[ Body(@"Sidebar width"), XNFlexibleSpacer(), _widthSlider, _widthLabel ], 12);
   _invertMouseSwitch =
       XNCreateToggle(XNShellState.invertMouseSpaceSwitch, self, @selector(invertMouseChanged:));
   _invertMouseSwitch.accessibilityLabel = @"Invert mouse Space switching";
   NSView* invertRow =
       FormRow(@"Invert Space switching with a mouse (tilt wheel or Shift+scroll)", _invertMouseSwitch);
-  [cards addObject:GroupCard(@[ sidebarRow, widthRow, peekRow, invertRow ])];
+  [cards addObject:GroupCard(@[ sidebarRow, invertRow ])];
   _closeWarningSwitch =
       XNCreateToggle(XNShellState.warnsBeforeClosingWindow, self, @selector(closeWarningChanged:));
   _closeWarningSwitch.accessibilityLabel = @"Ask before closing a window";
@@ -136,34 +109,6 @@ constexpr NSInteger kMaxInlineSpaces = 6;
 // Every open window follows, and new windows start that way.
 - (void)sidebarChanged:(NSSwitch*)sender {
   XNShellState.defaultSidebarVisible = sender.state == NSControlStateValueOn;
-}
-
-// Every window follows the knob; the file is written once, when the run loop
-// is back in its default mode (after the slider's tracking loop).
-- (void)widthChanged:(NSSlider*)sender {
-  const NSEventType type = NSApp.currentEvent.type;
-  const BOOL mouse = type == NSEventTypeLeftMouseDown || type == NSEventTypeLeftMouseDragged ||
-                     type == NSEventTypeLeftMouseUp;
-  // Arrow keys and VoiceOver step out of the snap; only the mouse snaps.
-  [XNShellState previewSidebarWidth:mouse ? [XNShellState snappedSidebarWidth:sender.doubleValue]
-                                          : std::lround(sender.doubleValue)];
-  [self showSidebarWidth];
-  [NSObject cancelPreviousPerformRequestsWithTarget:XNShellState.class
-                                           selector:@selector(saveSidebarWidth)
-                                             object:nil];
-  [XNShellState.class performSelector:@selector(saveSidebarWidth) withObject:nil afterDelay:0];
-}
-
-- (void)showSidebarWidth {
-  const NSInteger width = XNShellState.sidebarWidth;
-  if (_widthSlider.doubleValue != width) {
-    _widthSlider.doubleValue = width;
-  }
-  _widthLabel.stringValue = [NSString stringWithFormat:@"%ld pt", (long)width];
-}
-
-- (void)peekChanged:(NSSwitch*)sender {
-  XNShellState.defaultPeekEnabled = sender.state == NSControlStateValueOn;
 }
 
 - (void)closeWarningChanged:(NSSwitch*)sender {
@@ -647,7 +592,6 @@ static NSTextField* SectionHeading(NSString* text) {
 - (void)resetXenonState {
   id<XNBrowserModelProtocol> model = self.model;
   XNShellState.defaultSidebarVisible = YES;
-  XNShellState.defaultPeekEnabled = YES;
   XNShellState.warnsBeforeClosingWindow = YES;
   XNShellState.sidebarWidth = static_cast<NSInteger>(kXNSidebarWidth);
   if (model) {

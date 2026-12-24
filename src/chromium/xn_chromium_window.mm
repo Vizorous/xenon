@@ -413,10 +413,6 @@ void InstallShellStateFile() {
     XNShellState.defaultSidebarVisible = local->GetBoolean(xenon::xprefs::kSidebarVisible);
     local->ClearPref(xenon::xprefs::kSidebarVisible);
   }
-  if (local->GetUserPrefValue(xenon::xprefs::kSidebarPeek)) {
-    XNShellState.defaultPeekEnabled = local->GetBoolean(xenon::xprefs::kSidebarPeek);
-    local->ClearPref(xenon::xprefs::kSidebarPeek);
-  }
 }
 
 void InstallMainMenuItems() {

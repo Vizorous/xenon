@@ -126,10 +126,10 @@ Run `pkill -f standalone/out/Xenon.app` before running the standalone suite (nev
   gear menu and History menu. Favorites, pinned tabs and the active tab are
   never archived.
 - Sidebar width: drag the right edge of the visible sidebar, docked or
-  peeking, or use the slider in Settings > General. Any whole point from 180
-  to 344, snapping to 248 within 8 pt; a double-click on the edge restores
-  248. The width lives in Xenon Shell State (a drag writes it once, at mouse
-  up) and applies to all windows. Docked pages resize with the sidebar. A peek
+  peeking (there is no setting for it). Any whole point from 180 to 344,
+  snapping to 248 within 8 pt; a double-click on the edge restores 248. The
+  width lives in Xenon Shell State (a drag writes it once, at mouse up) and
+  applies to all windows. Docked pages resize with the sidebar. A peek
   overlays the existing page.
 - Empty header and tab-list areas belong to the sidebar. Unhandled mouse
   events stop there. The page regains the area when the sidebar hides.
@@ -1103,19 +1103,18 @@ Settings…" and the window's own buttons (`-openSettingsPage:`).
 |---|---|---|---|
 | Archive inactive tabs after (12 h / 24 h / 7 d / 30 d / never) | `xenon.archive_after_seconds` (int, 43200) | Xenon card | NSUserDefaults `XNArchiveInterval` (migrated once, `xenon.defaults_migrated`) |
 | Show the sidebar | `Xenon Shell State` file (`sidebar_visible`, true), see below | native Settings > General | Local State `xenon.browser_sidebar_visible` (moved once, then cleared) |
-| Peek at the sidebar on hover | `Xenon Shell State` file (`peek_enabled`, true) | native Settings > General | Local State `xenon.browser_sidebar_peek` (moved once, then cleared) |
 | Mode (system / light / dark) | `browser.theme.color_scheme2` (Chromium's) | Xenon card | pref + NSUserDefaults `XNAppearanceChoice` mirror (kept as the in-process / standalone cache) |
 | Show progress bar | `helium.browser.show_progress_bar` (Helium's) = Xenon's loading bar | Xenon card | Helium layout page |
 
-**Shell state (xn_shell_state.h).** Whether the sidebar is docked, whether it
-peeks on hover and whether it is peeking, the chrome mode, the toolbar
+**Shell state (xn_shell_state.h).** Whether the sidebar is docked and whether
+it is peeking (a hidden one always peeks at the left edge), the chrome mode, the toolbar
 reveal, the Space the views are bound to and the swipe position are one
 `XNShellState` per Xenon window, owned by its one view set, so a Space
 switch or a swipe landing never changes it (no replay, no per-Space copy). The sidebar toggle (header button, ⌃⌘S, menu) changes this
-window's state; Settings > General sets every open window. The docked / peek
-choices are saved at once to `<user data dir>/Xenon Shell State` (JSON,
-`version` 1) and each new window starts from them. The first start with the
-file absent moves the Local State keys into it and clears them. Fullscreen
+window's state; Settings > General sets every open window. The docked
+choice is saved at once to `<user data dir>/Xenon Shell State` (JSON,
+`version` 1) and each new window starts from it. The first start with the
+file absent moves the Local State key into it and clears it. Fullscreen
 never docks; the docked choice comes back on exit. Selftests: `shell-1`
 (header button, switch, swipe landings, a peek across a switch), `shell-2`
 (relaunch keeps it), `shell-migrate`.

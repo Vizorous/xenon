@@ -1242,7 +1242,7 @@ sc_win_fullscreen() { # Ctrl+Cmd+F native fullscreen on the Testing Display and 
 sc_set_panes_walk() { # every Settings pane opens; its key controls are there
   launch panes
   drv key cmd+,; expect_ax "General" 5
-  expect_ax "Show the sidebar" 3; expect_ax "Peek at the sidebar on hover" 2; expect_ax "Sidebar width" 2
+  expect_ax "Show the sidebar" 3; expect_no_ax "Sidebar width"
   expect_ax "Invert mouse Space switching" 2; expect_ax "Ask before closing a window" 2; expect_ax "Show tour again" 2
   expect_ax "Make Xenon the default browser" 2
   click_ax "Appearance"; expect_ax "^Name of space" 3; expect_ax "Add Space" 2; shot pane-appearance >/dev/null
@@ -1962,8 +1962,7 @@ ext-popup|extensions|fixture extension listed, popup opens
 ext-pin|extensions|pin, restart, unpin
 ext-pin-per-space|extensions|pin state is per Space profile
 ext-disable-remove|extensions|disable and remove from chrome://extensions
-set-general-switches|settings|four General switches, restart, restore
-set-general-width|settings|Sidebar width slider
+set-general-switches|settings|three General switches, restart, restore
 set-general-tour-button|settings|Show tour again
 set-appearance-spaces|settings|Add Space, pattern, intensity, move; restart
 set-appearance-choice|settings|Dark / Light / Match System saved

@@ -12,7 +12,6 @@ namespace {
 
 NSString* const kSidebarWidthKey = @"sidebar_width";
 NSString* const kSidebarVisibleKey = @"sidebar_visible";
-NSString* const kPeekEnabledKey = @"peek_enabled";
 NSString* const kInvertMouseSpaceSwitchKey = @"invert_mouse_space_switch";
 NSString* const kWarnBeforeClosingWindowKey = @"warn_before_closing_window";
 
@@ -25,7 +24,6 @@ struct Saved {
   BOOL loaded = NO;
   BOOL sidebar_visible = YES;
   NSInteger sidebar_width = kDefaultSidebarWidth;
-  BOOL peek_enabled = YES;
   BOOL invert_mouse_space_switch = NO;
   BOOL warn_before_closing_window = YES;
 };
@@ -46,9 +44,7 @@ Saved& SavedValues() {
         saved.sidebar_width = width.integerValue;
       }
       id visible = dict[kSidebarVisibleKey];
-      id peek = dict[kPeekEnabledKey];
       saved.sidebar_visible = [visible isKindOfClass:NSNumber.class] ? [visible boolValue] : YES;
-      saved.peek_enabled = [peek isKindOfClass:NSNumber.class] ? [peek boolValue] : YES;
       id invert = dict[kInvertMouseSpaceSwitchKey];
       saved.invert_mouse_space_switch = [invert isKindOfClass:NSNumber.class] ? [invert boolValue] : NO;
       id warn = dict[kWarnBeforeClosingWindowKey];
@@ -69,7 +65,6 @@ void Save() {
     @"version" : @1,
     kSidebarVisibleKey : @(saved.sidebar_visible),
     kSidebarWidthKey : @(saved.sidebar_width),
-    kPeekEnabledKey : @(saved.peek_enabled),
     kInvertMouseSpaceSwitchKey : @(saved.invert_mouse_space_switch),
     kWarnBeforeClosingWindowKey : @(saved.warn_before_closing_window),
   };
@@ -150,18 +145,6 @@ NSHashTable<XNShellState*>* LiveStates() {
   }
 }
 
-+ (BOOL)defaultPeekEnabled {
-  return SavedValues().peek_enabled;
-}
-
-+ (void)setDefaultPeekEnabled:(BOOL)enabled {
-  SavedValues().peek_enabled = enabled;
-  Save();
-  for (XNShellState* state in LiveStates()) {
-    state.peekEnabled = enabled;
-  }
-}
-
 + (BOOL)warnsBeforeClosingWindow {
   return SavedValues().warn_before_closing_window;
 }
@@ -183,7 +166,6 @@ NSHashTable<XNShellState*>* LiveStates() {
 - (instancetype)init {
   if ((self = [super init])) {
     _sidebarVisible = SavedValues().sidebar_visible;
-    _peekEnabled = SavedValues().peek_enabled;
     _swipeTarget = -1;
     [LiveStates() addObject:self];
   }
@@ -212,19 +194,6 @@ NSHashTable<XNShellState*>* LiveStates() {
 - (void)setSwipeTarget:(NSInteger)target progress:(CGFloat)progress {
   _swipeTarget = progress > 0 ? target : -1;
   _swipeProgress = progress > 0 ? progress : 0;
-}
-
-- (void)setPeekEnabled:(BOOL)enabled {
-  if (enabled == _peekEnabled) {
-    return;
-  }
-  _peekEnabled = enabled;
-  if (SavedValues().peek_enabled != enabled) {
-    SavedValues().peek_enabled = enabled;
-    Save();
-  }
-  [NSNotificationCenter.defaultCenter postNotificationName:XNShellStateDidChangeNotification
-                                                    object:self];
 }
 
 @end

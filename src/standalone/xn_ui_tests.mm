@@ -2588,11 +2588,6 @@ void TestSidebarWindowState(void) {
   Spin(0.5);
   Check(c.sidebarVisible && c2.sidebarVisible,
         @"sidebar scope: the setting shows it in every window");
-  XNShellState.defaultPeekEnabled = NO;
-  [model selectSpaceAtIndex:1];
-  Check(!c.shellState.peekEnabled && !c2.shellState.peekEnabled,
-        @"sidebar scope: peek setting reaches every window and survives a Space switch");
-  XNShellState.defaultPeekEnabled = YES;
   Dispose(c2);
   Dispose(c);
 }
@@ -7894,25 +7889,15 @@ void TestSettingsApplyLive(void) {
   Check(!c2.sidebarVisible, @"a new window follows the setting at launch");
   Dispose(c2);
 
-  // Peek on hover can be turned off.
+  // The left edge always peeks.
   XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
   [c updatePeekFromPointer];
   Spin(0.3);
-  Check(c.sidebarPeeking, @"peek on (default): the left edge slides the sidebar in");
+  Check(c.sidebarPeeking, @"the left edge slides the hidden sidebar in");
   XNBoxView.testPointerLocationInWindow = NSMakePoint(900, 400);
   [c updatePeekFromPointer];
   Spin(0.4);
-  XNShellState.defaultPeekEnabled = NO;
-  XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 400);
-  [c updatePeekFromPointer];
-  Spin(0.3);
-  Check(!c.sidebarPeeking, @"peek off: the left edge does nothing");
-  XNShellState.defaultPeekEnabled = YES;
-  [c updatePeekFromPointer];
-  Spin(0.3);
-  Check(c.sidebarPeeking, @"peek on again: works at once");
-  XNBoxView.testPointerLocationInWindow = NSMakePoint(900, 400);
-  [c updatePeekFromPointer];
+  Check(!c.sidebarPeeking, @"... and it slides out once the pointer leaves");
   Dispose(c);
 
   // Archive interval keeps its own storage in the standalone model.
@@ -10904,7 +10889,6 @@ void TestSettingsWindow() {
     Check(openedFolder != nil, @"advanced: Open data folder opens a folder");
     // Reset asks first: Cancel changes nothing, Reset restores the defaults.
     XNShellState.defaultSidebarVisible = NO;
-    XNShellState.defaultPeekEnabled = NO;
     XNShellState.sidebarWidth = 300;
     model.archiveInterval = 7 * 86400;
     XNApplyAppearance(XNAppearanceChoiceDark);
@@ -10915,7 +10899,7 @@ void TestSettingsWindow() {
       [wc.window endSheet:sheet returnCode:NSAlertSecondButtonReturn];
     }
     Spin(0.2);
-    Check(!XNShellState.defaultSidebarVisible && !XNShellState.defaultPeekEnabled && model.archiveInterval == 7 * 86400 && XNCurrentAppearanceChoice() == XNAppearanceChoiceDark,
+    Check(!XNShellState.defaultSidebarVisible && XNShellState.sidebarWidth == 300 && model.archiveInterval == 7 * 86400 && XNCurrentAppearanceChoice() == XNAppearanceChoiceDark,
           @"advanced: Cancel leaves the settings alone");
     [adv.resetButton performClick:nil];
     sheet = wc.window.attachedSheet;
@@ -10923,10 +10907,10 @@ void TestSettingsWindow() {
       [wc.window endSheet:sheet returnCode:NSAlertFirstButtonReturn];
     }
     Spin(0.2);
-    Check(XNShellState.defaultSidebarVisible && XNShellState.defaultPeekEnabled && XNShellState.sidebarWidth == 248 &&
+    Check(XNShellState.defaultSidebarVisible && XNShellState.sidebarWidth == 248 &&
               model.archiveInterval == XNArchiveIntervalDefault &&
               XNCurrentAppearanceChoice() == XNAppearanceChoiceSystem,
-          @"advanced: Reset puts sidebar, peek, archive time and colour scheme back");
+          @"advanced: Reset puts sidebar, width, archive time and colour scheme back");
     Check(model.spaceList.spaces.count > 0, @"advanced: Reset keeps the Spaces");
     adv.openFolderHandler = nil;
   }
@@ -10936,22 +10920,11 @@ void TestSettingsWindow() {
     [wc selectSection:XNSettingsSectionGeneral];
     BOOL hasChromiumButton = NO;
     for (NSButton* b in ViewsOfClass(wc.sectionView, NSButton.class)) hasChromiumButton |= [b.title hasPrefix:@"Chromium"];
-    Check(gen.sidebarSwitch && gen.peekSwitch && !hasChromiumButton, @"general: sidebar, peek; no Chromium button");
-    NSSlider* slider = gen.widthSlider;
-    Check(slider && slider.minValue == 180 && slider.maxValue == 344 && slider.doubleValue == 248 &&
-              [gen.widthLabel.stringValue isEqualToString:@"248 pt"],
-          @"general: the width slider covers 180 to 344 and shows 248 pt");
-    slider.doubleValue = 310;
-    [NSApp sendAction:slider.action to:slider.target from:slider];
-    Layout(c.window);
-    Check(XNShellState.sidebarWidth == 310 && NSWidth(RectInWindow(c.sidebar)) == 310 &&
-              [gen.widthLabel.stringValue isEqualToString:@"310 pt"],
-          @"general: the slider resizes the open window's sidebar");
-    Snapshot(wc.window, @"settings-general-width", wc.window.contentView);
-    XNShellState.sidebarWidth = 200;  // As an edge drag does.
-    Check(slider.doubleValue == 200 && [gen.widthLabel.stringValue isEqualToString:@"200 pt"],
-          @"general: the slider follows the sidebar's edge");
-    XNShellState.sidebarWidth = 248;
+    Check(gen.sidebarSwitch && !hasChromiumButton, @"general: sidebar; no Chromium button");
+    Check(ViewsOfClass(wc.sectionView, NSSlider.class).count == 0 &&
+              ViewsOfClass(wc.sectionView, NSSwitch.class).count == 3,
+          @"general: three switches, no width slider, no peek setting");
+    Snapshot(wc.window, @"settings-general", wc.window.contentView);
   }
   // Light / dark both lay out.
   for (NSString* name : {NSAppearanceNameAqua, NSAppearanceNameDarkAqua}) {
@@ -11068,6 +11041,38 @@ void TestLinksPane() {
   // A model without the API (nil) falls back to the store's provider.
   XNPathfinderSettingsView* plain = [[XNPathfinderSettingsView alloc] initWithStore:store];
   Check(plain.pickerProfiles.count == 3 && [plain.pickerProfiles[1].identifier isEqualToString:@"Profile 2"], @"links: without a model the store's profiles are used");
+
+  // "Enable Pathfinder" off locks everything else in the pane, live.
+  const NSUInteger ruleCount = store.rules.count;
+  auto locked = [&](BOOL want) {
+    BOOL ok = YES;
+    for (NSControl* control in @[ pv.smartCheckSwitch, pv.searchField, pv.addButton, pv.testField, pv.importButton,
+                                  pv.exportButton ]) {
+      ok = ok && control.enabled != want;
+    }
+    for (XNPathfinderRuleRowView* v in pv.rowViews) {
+      for (NSControl* control in @[ v.enabledCheckbox, v.patternField, v.modePopup, v.actionPopup, v.duplicateButton,
+                                    v.deleteButton ]) {
+        ok = ok && control.enabled != want;
+      }
+      ok = ok && v.targetPopup.enabled == (!want && v.rule.action != XNPathfinderActionIgnore);
+    }
+    return ok;
+  };
+  Check(pv.rowViews.count == ruleCount && locked(NO), @"links: Pathfinder on, everything is active");
+  [wc.window makeFirstResponder:pv.rowViews[0].patternField];
+  pv.enabledSwitch.state = NSControlStateValueOff;
+  [pv.enabledSwitch sendAction:pv.enabledSwitch.action to:pv.enabledSwitch.target];
+  Check(!store.enabled && locked(YES) && pv.enabledSwitch.enabled, @"links: Pathfinder off locks all but its switch");
+  Check(![wc.window.firstResponder isKindOfClass:NSText.class], @"links: switching off ends an edit in a rule");
+  [pv.addButton performClick:nil];
+  [pv.rowViews[0].deleteButton performClick:nil];
+  Check(store.rules.count == ruleCount, @"links: locked buttons do nothing");
+  [pv reloadRules];
+  Check(locked(YES), @"links: a reload keeps the pane locked");
+  Snapshot(wc.window, @"settings-links-off", nil);
+  store.enabled = YES;  // Changed elsewhere.
+  Check(locked(NO) && pv.enabledSwitch.state == NSControlStateValueOn, @"links: on again, everything is active");
 
   // Storage unchanged: still the store (xenon.pathfinder), no per-profile copy.
   Check(pv.store == XNPathfinderStore.shared, @"links: rules live in the shared store");
@@ -13011,13 +13016,13 @@ extern "C" void XNRunUITests(void) {
     return false;
   };
   // New windows start from the last saved shell state (process-wide): every
-  // scenario starts from a fresh install's docked sidebar with peek on and the
+  // scenario starts from a fresh install's docked sidebar and the
   // instant (Reduce Motion) layout: the TestGaps* scenarios end with the
   // override at 0, which let the next scenarios animate (a sidebar hide was
   // still sliding when TestSettingsApplyLive checked it).
 #define XN_RUN(name)                                                      \
   if (wanted(@#name)) {                                                    \
-    XNShellState.defaultSidebarVisible = XNShellState.defaultPeekEnabled = YES; \
+    XNShellState.defaultSidebarVisible = YES;                              \
     XNSidebarView.reduceMotionOverride = 1;                                     \
     name();                                                               \
   }

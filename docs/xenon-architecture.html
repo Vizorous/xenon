@@ -335,7 +335,7 @@ const N = {
     files:["xn_toolbar_bubble_view.mm","xn_command_bar.mm","xn_find_bar_view.mm","chromium/xn_chromium_services.mm"]},
   shellstate:{g:"shell", x:50, y:434, w:200, h:58, t:"XNShellState", s:"xn_shell_state.h",
     what:"Per-window state that does not belong to a Space: sidebar docked, peek on/off, peeking, chrome mode, toolbar reveal, the bound Space and the swipe position. Untouched by switches and swipe landings.",
-    owns:["sidebarVisible, peekEnabled, peeking","chromeMode, toolbarRevealed","spaceID, swipeTarget / swipeProgress"],
+    owns:["sidebarVisible, peeking","chromeMode, toolbarRevealed","spaceID, swipeTarget / swipeProgress"],
     talks:["Xenon Shell State file (docked / peek, saved at once)","XNShellStateDidChangeNotification → the shell"],
     files:["xn_shell_state.h · .mm","chromium/xn_chromium_window.mm:378 (file path)"]},
   page:     {g:"chromium", x:260, y:434, w:200, h:58, t:"Page slot", s:"bound Space's WebContents",
@@ -597,7 +597,7 @@ const ROOT_STACK = [
   ["shell","_web placeholder","positions the page · empty state","Sets where the page goes; holds the empty state when the Space has no page.","xn_browser_window_controller.mm"],
   ["shell","Toolbar + _loadingBar","toolbar strip","XNToolbarBubbleView with the loading bar, downloads and extensions.","xn_toolbar_bubble_view.mm"],
   ["shell","_sidebarShadow, sidebar","sidebar above the toolbar","XNSidebarView and its shadow. Glass is NSGlassEffectView on macOS 26, NSVisualEffectView before.","xn_sidebar_view.mm · xn_views.mm"],
-  ["shell","Hot zones","left peek, top fullscreen reveal","_hotZone and _topHotZone, driven by XNShellState (peekEnabled, chromeMode).","xn_browser_window_controller.mm"],
+  ["shell","Hot zones","left peek, top fullscreen reveal","_hotZone and _topHotZone, driven by XNShellState (peeking, chromeMode).","xn_browser_window_controller.mm"],
   ["shell","On-demand overlays","command bar, find bar, permission, Pathfinder","Added when needed above the sidebar, drawing the bound store.","xn_command_bar.mm · xn_find_bar_view.mm"],
   ["chromium","XNPointerShieldView","topmost in the content view","Makes the page's hit test say 'not the page' over the sidebar, popup and empty state, so the page doesn't steal those clicks.","xn_browser_window_controller.mm"]
 ];

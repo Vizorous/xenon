@@ -8803,8 +8803,8 @@ void RunSettingsScenarios() {
   prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
   Spin(0.3);
   Check(model.archiveInterval == 12 * 60 * 60 && XNShellState.defaultSidebarVisible &&
-            XNShellState.defaultPeekEnabled && c.sidebarVisible,
-        @"settings: defaults 12h, sidebar shown, peek on");
+            c.sidebarVisible,
+        @"settings: defaults 12h, sidebar shown");
 
   // Live: archive-after.
   prefs->SetInteger(xenon::xprefs::kArchiveAfterSeconds, 7 * 24 * 3600);
@@ -8826,7 +8826,7 @@ void RunSettingsScenarios() {
   Check(archived, @"settings: lowering archive-after archives idle tabs live");
   prefs->ClearPref(xenon::xprefs::kArchiveAfterSeconds);
 
-  // Live: sidebar visible / peek (Settings > General writes the defaults,
+  // Live: sidebar visible (Settings > General writes the defaults,
   // every open window follows).
   XNShellState.defaultSidebarVisible = NO;
   Spin(0.6);
@@ -8839,15 +8839,10 @@ void RunSettingsScenarios() {
   Spin(0.5);
   Check(!XNShellState.defaultSidebarVisible && ShellStateFileValue(@"sidebar_visible") == 0,
         @"settings: the sidebar toggle saves the shell state file");
-  XNShellState.defaultPeekEnabled = NO;
   XNBoxView.testPointerLocationInWindow = NSMakePoint(3, 300);
   [c updatePeekFromPointer];
   Spin(0.3);
-  Check(!c.sidebarPeeking, @"settings: peek off: no hover peek");
-  XNShellState.defaultPeekEnabled = YES;
-  [c updatePeekFromPointer];
-  Spin(0.3);
-  Check(c.sidebarPeeking, @"settings: peek on: hover peek again");
+  Check(c.sidebarPeeking, @"settings: the left edge peeks");
   XNBoxView.testPointerLocationInWindow = NSMakePoint(NAN, NAN);
   [c toggleSidebar:nil];  // Pin it open (also from peek).
   Spin(0.5);
@@ -12139,13 +12134,11 @@ void RunShellState(int part) {
   PrefService* local = g_browser_process->local_state();
   if (part == 0) {
     Note(@"scenario: shell-migrate (Local State sidebar settings move to Xenon Shell State)");
-    Check(ShellStateFileValue(@"sidebar_visible") == 0 && ShellStateFileValue(@"peek_enabled") == 0,
-          @"shell-migrate: the file holds the old hidden sidebar and peek off");
-    Check(!local->GetUserPrefValue(xenon::xprefs::kSidebarVisible) &&
-              !local->GetUserPrefValue(xenon::xprefs::kSidebarPeek),
-          @"shell-migrate: the Local State keys are gone");
-    Check(!e.c.sidebarVisible && !e.c.shellState.peekEnabled,
-          @"shell-migrate: the window starts hidden, no peek");
+    Check(ShellStateFileValue(@"sidebar_visible") == 0,
+          @"shell-migrate: the file holds the old hidden sidebar");
+    Check(!local->GetUserPrefValue(xenon::xprefs::kSidebarVisible),
+          @"shell-migrate: the Local State key is gone");
+    Check(!e.c.sidebarVisible, @"shell-migrate: the window starts hidden");
     return;
   }
   if (part == 2) {

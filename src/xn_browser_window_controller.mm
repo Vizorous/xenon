@@ -3181,10 +3181,6 @@ static NSRect ScreenRectOf(NSView* view) {
 }
 
 - (void)shellStateDidChange:(NSNotification*)note {
-  if (!_shellState.peekEnabled && _shellState.peeking && _shellState.chromeMode == XNChromeModeNormal) {
-    _shellState.peeking = NO;  // Posts again: that pass lays out.
-    return;
-  }
   [self layoutSidebarAnimated:self.window.visible];
 }
 
@@ -3307,9 +3303,7 @@ static NSRect ScreenRectOf(NSView* view) {
   const CGFloat left = NSMinX(rootRect) - kPeekKeepOpenMargin;
   const BOOL inBand = p.y >= NSMinY(rootRect) && p.y <= NSMaxY(rootRect);
   if (!_shellState.peeking) {
-    // The "Peek at the sidebar on hover" setting (fullscreen always peeks).
-    if (inBand && p.x >= left && p.x <= NSMinX(rootRect) + kHotZoneWidth &&
-        (_shellState.peekEnabled || _shellState.chromeMode != XNChromeModeNormal)) {
+    if (inBand && p.x >= left && p.x <= NSMinX(rootRect) + kHotZoneWidth) {
       _shellState.peeking = YES;
     }
     return;

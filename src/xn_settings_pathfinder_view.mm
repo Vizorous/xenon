@@ -104,6 +104,7 @@ NSString* const kRuleDragType = @"net.imput.xenon.pathfinder-rule";
 @interface XNPathfinderRuleRowView () <NSTextFieldDelegate>
 - (instancetype)initWithRule:(XNPathfinderRule*)rule owner:(XNPathfinderSettingsView*)owner;
 - (void)reloadTargets;
+- (void)syncState;
 @property(nonatomic) BOOL matchHighlighted;
 @end
 
@@ -256,7 +257,13 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   NSString* error = _rule.validityError;
   _patternField.textColor = error ? NSColor.systemRedColor : NSColor.labelColor;
   _patternField.toolTip = error;
-  _targetPopup.enabled = _rule.action != XNPathfinderActionIgnore;
+  // Pathfinder off locks the whole row.
+  const BOOL on = _owner.store.enabled;
+  for (NSControl* control in @[ _enabledCheckbox, _patternField, _modePopup, _actionPopup,
+                                _duplicateButton, _deleteButton ]) {
+    control.enabled = on;
+  }
+  _targetPopup.enabled = on && _rule.action != XNPathfinderActionIgnore;
   _targetPopup.toolTip = _missingProfile && _rule.action != XNPathfinderActionIgnore
                         ? @"This profile no longer exists, so the rule does nothing. Pick another profile."
                         : nil;
@@ -322,6 +329,8 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   NSString* _profilesSignature;
   __weak XNPathfinderRule* _matchedRule;
   BOOL _selfChange;
+  // Dimmed while Pathfinder is off: everything but its own switch.
+  NSArray<NSView*>* _lockedViews;
 }
 
 - (instancetype)initWithStore:(XNPathfinderStore*)store {
@@ -534,6 +543,7 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   [rules setCustomSpacing:2 afterView:header];
   FillWidth(rules, @[ toolbar, _missingProfileBanner, header, scroll, test, bottom ]);
   XNGlassView* rulesCard = GlassCard(rules);
+  _lockedViews = @[ r4, _privacyNoticeLabel, rules, _emptyLabel ];
   _cards = @[ routingCard, rulesCard ];
 
   NSStackView* stack = XNVStack(@[ subtitle, _scopeLabel, routingCard, rulesCard ], 10);
@@ -562,6 +572,31 @@ const CGFloat kEnabledW = 22, kModeW = 96, kTargetW = 164, kActionW = 82, kIconW
   if (sender == _enabledSwitch) _store.enabled = on;
   else if (sender == _smartCheckSwitch) _store.smartCheckEnabled = on;
   _selfChange = NO;
+  [self syncEnabled];
+}
+
+// Pathfinder off: the rest of the pane is locked and dimmed, and keeps its
+// values for when it is on again.
+- (void)syncEnabled {
+  const BOOL on = _store.enabled;
+  NSResponder* focus = self.window.firstResponder;
+  if (!on && [focus isKindOfClass:NSText.class]) {
+    focus = (NSResponder*)((NSText*)focus).delegate;
+  }
+  if (!on && focus != _enabledSwitch && [focus isKindOfClass:NSView.class] &&
+      [(NSView*)focus isDescendantOf:self]) {
+    [self.window makeFirstResponder:nil];  // Ends an edit in a field being locked.
+  }
+  for (NSControl* control in @[ _smartCheckSwitch, _searchField, _addButton, _testField,
+                                _importButton, _exportButton ]) {
+    control.enabled = on;
+  }
+  [_tableView enumerateAvailableRowViewsUsingBlock:^(NSTableRowView* row, NSInteger) {
+    [(XNPathfinderRuleRowView*)[row viewAtColumn:0] syncState];
+  }];
+  for (NSView* view in _lockedViews) {
+    view.alphaValue = on ? 1 : 0.5;
+  }
 }
 
 #pragma mark Rules
@@ -597,6 +632,7 @@ static NSString* Trim(NSString* s) {
   [self updateMissingBanner];
   _emptyLabel.stringValue = [self filtering] ? @"No rules match the search."
                                         : @"No rules yet. A rule sends links that match it to another profile.";
+  [self syncEnabled];
   [self updateTestResult];
 }
 
@@ -739,7 +775,7 @@ static NSString* Trim(NSString* s) {
 }
 
 - (id<NSPasteboardWriting>)tableView:(NSTableView*)tableView pasteboardWriterForRow:(NSInteger)row {
-  if ([self filtering]) {
+  if ([self filtering] || !_store.enabled) {
     return nil;
   }
   NSPasteboardItem* item = [[NSPasteboardItem alloc] init];
@@ -751,7 +787,7 @@ static NSString* Trim(NSString* s) {
                 validateDrop:(id<NSDraggingInfo>)info
                  proposedRow:(NSInteger)row
        proposedDropOperation:(NSTableViewDropOperation)op {
-  if ([self filtering]) {
+  if ([self filtering] || !_store.enabled) {
     return NSDragOperationNone;
   }
   [tableView setDropRow:row dropOperation:NSTableViewDropAbove];
@@ -763,7 +799,7 @@ static NSString* Trim(NSString* s) {
               row:(NSInteger)row
     dropOperation:(NSTableViewDropOperation)op {
   NSString* s = [info.draggingPasteboard stringForType:kRuleDragType];
-  if (!s.length || [self filtering]) return NO;
+  if (!s.length || [self filtering] || !_store.enabled) return NO;
   NSInteger from = [[_visibleRules valueForKey:@"identifier"] indexOfObject:s];
   if (from == NSNotFound) return NO;
   NSInteger to = row > from ? row - 1 : row;  // Dropped "above |row|".

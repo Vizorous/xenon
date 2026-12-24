@@ -124,7 +124,6 @@ NSArray<XNTourStep*>* XNTourStepsForTrack(XNTourTrack track) {
         @"Try it", XNTourTargetSidebar, @[ A(XNTourActionSidebarHidden), A(XNTourActionSidebarShown) ]);
     sidebar.bodyAfterFirstAction =
         @"Now bring it back: press Ctrl+Cmd+S again, or move the pointer to the left edge to peek.";
-    sidebar.setup = XNTourSetupPeek;
     XNTourStep* command = Step(@"command", 0, @"One bar for everything",
         @"Cmd+T opens a new tab or searches. Cmd+L edits the address. Type a few letters and your open tabs "
         @"show up too.",
@@ -881,11 +880,6 @@ static BOOL NeedsKeyboard(XNTourStep* step) {
 - (nullable NSString*)setupTextFor:(XNTourStep*)step section:(NSInteger*)section {
   NSDictionary* snap = [_host tourSnapshot];
   switch (step.setup) {
-    case XNTourSetupPeek:
-      *section = XNSettingsSectionGeneral;
-      return XNShellState.defaultPeekEnabled
-                 ? nil
-                 : @"Turn on “Peek at the hidden sidebar” so it slides back in from the left edge.";
     case XNTourSetupInvertMouse:
       *section = XNSettingsSectionGeneral;
       return XNShellState.invertMouseSpaceSwitch

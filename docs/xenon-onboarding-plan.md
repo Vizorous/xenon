@@ -97,7 +97,7 @@ Settings pane. If the setting is already right, the line is hidden.
 
 | # | Step | Shown as | Setup line |
 |---|---|---|---|
-| 1 | Sidebar: tabs top to bottom, hide with Ctrl+Cmd+S, comes back at the left edge | Live (hide and bring back) | "Peek at the hidden sidebar" on, Settings > General |
+| 1 | Sidebar: tabs top to bottom, hide with Ctrl+Cmd+S, comes back at the left edge | Live (hide and bring back) | - |
 | 2 | Command bar: Cmd+T new tab / search, Cmd+L address, search open tabs | Live | - |
 | 3 | Favorites and media controls | Live if Apps were picked, else staged (sample tiles) | - |
 | 4 | Pinned tabs and auto-archive | Live (pin a tab) + clip (a tab fading into the archive) | "Archive tabs after": 12 h by default, Never turns it off, Settings > Profiles |

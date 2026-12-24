@@ -10,34 +10,23 @@ popup_pick() { # popup-label item
   reveal "$1" AXPopUpButton; click_role "$1" AXPopUpButton; sleep 0.5; click_menuitem "$2"; sleep 1
 }
 
-sc_set_general_switches() { # the four switches flip, are saved, and survive a restart
+sc_set_general_switches() { # the three switches flip, are saved, and survive a restart
   launch gswitch
   open_pane General
   local l
-  for l in "Peek at the sidebar on hover" "Invert mouse Space switching" "Ask before closing a window" "Show the sidebar"; do
+  for l in "Invert mouse Space switching" "Ask before closing a window" "Show the sidebar"; do
     reveal "$l" AXCheckBox; click_role "$l" AXCheckBox; sleep 0.8
   done
-  local want='H.get("sidebar_visible") is False and H.get("peek_enabled") is False and H.get("invert_mouse_space_switch") is True and H.get("warn_before_closing_window") is False'
+  local want='H.get("sidebar_visible") is False and H.get("invert_mouse_space_switch") is True and H.get("warn_before_closing_window") is False'
   check "$want"; close_settings; sleep 1; quit_app
   launch gswitch
   check "$want"; expect_no_ax "Customize Space"
   open_pane General
-  for l in "Show the sidebar" "Peek at the sidebar on hover" "Invert mouse Space switching" "Ask before closing a window"; do
+  for l in "Show the sidebar" "Invert mouse Space switching" "Ask before closing a window"; do
     reveal "$l" AXCheckBox; click_role "$l" AXCheckBox; sleep 0.8
   done
-  check 'H.get("sidebar_visible") is True and H.get("peek_enabled") is True and H.get("invert_mouse_space_switch") is False and H.get("warn_before_closing_window") is True'
+  check 'H.get("sidebar_visible") is True and H.get("invert_mouse_space_switch") is False and H.get("warn_before_closing_window") is True'
   close_settings; quit_app
-}
-sc_set_general_width() { # Sidebar width slider, saved and restored
-  launch gwidth
-  open_pane General; reveal "Sidebar width" AXSlider
-  click_slider "Sidebar width" 95; check 'H.get("sidebar_width", 0) >= 320'
-  click_slider "Sidebar width" 5; check '0 < H.get("sidebar_width", 0) <= 205'
-  local w; w=$(peek_state 'H["sidebar_width"]')
-  close_settings; sleep 1; quit_app
-  launch gwidth
-  [ -n "${DRY:-}" ] || [ "$(peek_state 'H["sidebar_width"]')" = "$w" ] || fail "width not kept"
-  quit_app
 }
 sc_set_general_tour_button() { # "Show tour again" starts the tour
   launch gtour

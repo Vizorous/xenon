@@ -91,6 +91,7 @@ extern NSNotificationName const XNSettingsDidResetNotification;
 // Re-reads the profile list now (the model changed).
 - (void)reloadProfiles;
 @property(nonatomic, readonly) XNPathfinderStore* store;
+// Off locks and dims every other control of the pane; the values stay.
 @property(nonatomic, readonly) NSSwitch* enabledSwitch;
 @property(nonatomic, readonly) NSSwitch* smartCheckSwitch;
 @property(nonatomic, readonly) NSTextField* privacyNoticeLabel;

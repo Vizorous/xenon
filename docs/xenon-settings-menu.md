@@ -16,7 +16,7 @@ Every entry opens the same single window (`XNSettingsWindowController sharedCont
 
 | Pane | Content | Scope |
 | --- | --- | --- |
-| General | Default browser (state and "Make Default"), On startup (new tab / continue where you left off), show the sidebar, peek at the hidden sidebar | Browser-wide. Startup is written to every loaded profile. |
+| General | Default browser (state and "Make Default"), On startup (new tab / continue where you left off), show the sidebar | Browser-wide. Startup is written to every loaded profile. |
 | Appearance | Colour scheme (Match System / Light / Dark), Spaces list (rename, add) | Browser-wide (Spaces are the window's) |
 | Profiles | Profile list (add, rename, remove), per-profile search engine, suggestions, archive time, download folder, "Your Data and Settings" links | Per profile, written to the selected profile |
 | Links | Pathfinder rules editor (switches, rules table, test a URL, import / export) | Global: one rule set for all profiles |
@@ -27,7 +27,7 @@ Every entry opens the same single window (`XNSettingsWindowController sharedCont
 
 | Data | Storage |
 | --- | --- |
-| Sidebar shown, peek | Local state `xenon.browser_sidebar_visible`, `xenon.browser_sidebar_peek` (one value for the whole browser) |
+| Sidebar shown | Local state `xenon.browser_sidebar_visible` (one value for the whole browser) |
 | Colour scheme | App-level user default (`NSUserDefaults`) |
 | On startup | Profile pref `session.restore_on_startup`, written to every loaded non-incognito profile; read from the window's profile; policy-managed makes the control read-only |
 | Default browser | The system (LaunchServices), checked and set through `shell_integration::DefaultBrowserWorker` |

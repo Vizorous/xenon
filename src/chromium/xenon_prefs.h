@@ -25,7 +25,6 @@ inline constexpr int kArchiveAfterSecondsDefault = 12 * 60 * 60;
 // State" file (xn_shell_state.h). LOCAL STATE, read and cleared once by that
 // migration; nothing else uses them.
 inline constexpr char kSidebarVisible[] = "xenon.browser_sidebar_visible";
-inline constexpr char kSidebarPeek[] = "xenon.browser_sidebar_peek";
 // The chosen colour scheme (XNAppearanceChoice: 0 system, 1 light, 2 dark; -1 = never chosen) and
 // "On startup" (0 new tab, 1 continue; -1 = never chosen). LOCAL STATE: one
 // browser-wide value, applied to every profile that gets a window later, so a

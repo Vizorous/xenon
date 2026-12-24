@@ -33,7 +33,6 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kShortcuts, std::string());
   registry->RegisterDictionaryPref(kHeliumSettings);
   registry->RegisterBooleanPref(kSidebarVisible, true);
-  registry->RegisterBooleanPref(kSidebarPeek, true);
   registry->RegisterIntegerPref(kAppearanceChoice, -1);
   registry->RegisterIntegerPref(kStartupChoice, -1);
   registry->RegisterBooleanPref(kWelcomeShown, false);

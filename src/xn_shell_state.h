@@ -50,7 +50,6 @@ extern NSNotificationName const XNShellStateDidChangeNotification;
 // writing the file, |saveSidebarWidth| writes it once at the end.
 + (void)previewSidebarWidth:(NSInteger)width;
 + (void)saveSidebarWidth;
-@property(class, nonatomic) BOOL defaultPeekEnabled;
 // A horizontal mouse scroll (tilt wheel, Shift+wheel) over the sidebar
 // switches Spaces the other way. Read on every scroll; trackpad swipes keep
 // following the fingers.
@@ -60,9 +59,8 @@ extern NSNotificationName const XNShellStateDidChangeNotification;
 
 // Docked. Fullscreen never docks, whatever this says.
 @property(nonatomic, readonly) BOOL sidebarVisible;
-// A hidden sidebar slides in when the pointer hits the left edge.
-@property(nonatomic) BOOL peekEnabled;
-// The hidden sidebar is slid out over the page.
+// The hidden sidebar is slid out over the page: it slides in when the pointer
+// hits the left edge.
 @property(nonatomic) BOOL peeking;
 // One change, so the views never draw the half-way state (pinning a peeking
 // sidebar open is "visible, not peeking" at once).

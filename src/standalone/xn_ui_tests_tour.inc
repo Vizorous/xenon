@@ -168,7 +168,6 @@ void TestTourSteps(void) {
   UseMemoryTourStore();
   XNPathfinderStore* savedStore = XNPathfinderStore.shared;
   XNPathfinderStore.shared = [[XNPathfinderStore alloc] init];
-  const BOOL savedPeek = XNShellState.defaultPeekEnabled;
   const BOOL savedInvert = XNShellState.invertMouseSpaceSwitch;
 
   // The plan's tables.
@@ -211,20 +210,7 @@ void TestTourSteps(void) {
   SnapshotSettle(w, @"tour-01-sidebar", nil, 0.1);
 
   // Step 1, two parts: hide, then bring back.
-  XNShellState.defaultPeekEnabled = NO;
-  [tour noteReload];
-  Check(tour.callout.setupLabel != nil && tour.callout.setupButton != nil,
-        @"tour: setup line when peek is off");
-  [tour.callout.setupButton performClick:nil];
-  Check([XNSettingsWindowController sharedController].currentSection == XNSettingsSectionGeneral &&
-            [XNSettingsWindowController sharedController].window.visible,
-        @"tour: Open Settings opens the General pane");
-  [[XNSettingsWindowController sharedController].window orderOut:nil];
-  Check(tour.active && [TourStepID(tour) isEqual:@"sidebar"],
-        @"tour: opening a pane from a setup line does not finish the step");
-  XNShellState.defaultPeekEnabled = YES;
-  [tour noteReload];
-  Check(tour.callout.setupLabel == nil, @"tour: setup line hidden when the setting is right");
+  Check(tour.callout.setupLabel == nil, @"tour: the sidebar step needs no setting");
   NSString* firstBody = tour.callout.bodyLabel.stringValue;
   [c toggleSidebar:nil];
   [c flushPendingReload];
@@ -281,7 +267,15 @@ void TestTourSteps(void) {
   Check([TourStepID(tour) isEqual:@"spaces"] && tour.currentStep.chapter == 1, @"tour: the Spaces chapter");
   XNShellState.invertMouseSpaceSwitch = NO;
   [tour noteReload];
-  Check(tour.callout.setupLabel != nil, @"tour: the invert-mouse line shows while it is off");
+  Check(tour.callout.setupLabel != nil && tour.callout.setupButton != nil,
+        @"tour: the invert-mouse line shows while it is off");
+  [tour.callout.setupButton performClick:nil];
+  Check([XNSettingsWindowController sharedController].currentSection == XNSettingsSectionGeneral &&
+            [XNSettingsWindowController sharedController].window.visible,
+        @"tour: Open Settings opens the General pane");
+  [[XNSettingsWindowController sharedController].window orderOut:nil];
+  Check(tour.active && [TourStepID(tour) isEqual:@"spaces"],
+        @"tour: opening a pane from a setup line does not finish the step");
   XNShellState.invertMouseSpaceSwitch = YES;
   [tour noteReload];
   Check(tour.callout.setupLabel == nil, @"tour: and hides when it is on");
@@ -439,7 +433,6 @@ void TestTourSteps(void) {
   Check(![XNTourController controllerForWindow:w].showingTip, @"tour: no first-time tips after Leave me alone");
   [none stop];
 
-  XNShellState.defaultPeekEnabled = savedPeek;
   XNShellState.invertMouseSpaceSwitch = savedInvert;
   XNPathfinderStore.shared = savedStore;
   [XNTourStore setLoader:nil saver:nil];

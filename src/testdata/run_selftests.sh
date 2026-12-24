@@ -60,8 +60,8 @@ run() { # phase, extra args...
   fi
   if [ "$ph" = shell-migrate ]; then
     mkdir -p "$prof"
-    # Local State from before the Xenon Shell State file: sidebar hidden, no peek.
-    printf '{"xenon":{"browser_sidebar_visible":false,"browser_sidebar_peek":false}}' > "$prof/Local State"
+    # Local State from before the Xenon Shell State file: sidebar hidden.
+    printf '{"xenon":{"browser_sidebar_visible":false}}' > "$prof/Local State"
   fi
   if [ "$ph" = datasafety-corrupt ]; then
     # An unreadable Xenon State (truncated JSON plus binary noise).

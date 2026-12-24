@@ -82,7 +82,6 @@ typedef NS_ENUM(NSInteger, XNTourCommand) {
 // Settings panes a setup line points at.
 typedef NS_ENUM(NSInteger, XNTourSetup) {
   XNTourSetupNone = 0,
-  XNTourSetupPeek,         // "Peek at the hidden sidebar", Settings > General.
   XNTourSetupArchive,      // "Archive tabs after", Settings > Profiles.
   XNTourSetupInvertMouse,  // "Invert mouse Space switching", Settings > General.
   XNTourSetupPathfinder,   // Enabled, and smart check or a rule, Settings > Links.

@@ -735,7 +735,7 @@ void RunDaySettings1() {
   // Change one value of every kind of setting.
   PrefService* local = g_browser_process->local_state();
   PrefService* prefs = b->GetProfile()->GetPrefs();
-  XNShellState.defaultPeekEnabled = NO;                          // window state file
+  XNShellState.warnsBeforeClosingWindow = NO;                    // window state file
   prefs->SetInteger(xenon::xprefs::kArchiveAfterSeconds, 7200);   // per profile
   prefs->SetBoolean(::prefs::kHeliumShowProgressBar, false);      // per profile (Helium)
   prefs->SetInteger(::prefs::kBrowserColorScheme, 2);             // profile pref (local-state choice unset, so it applies)
@@ -751,9 +751,8 @@ void RunDaySettings1() {
   Spin(0.5);
   // Where each one landed: global ones in local state, per-profile ones in
   // the profile's prefs, never both.
-  Check(!e.c.shellState.peekEnabled && ShellStateFileValue(@"peek_enabled") == 0 &&
-            !local->GetUserPrefValue(xenon::xprefs::kSidebarPeek),
-        @"settings: sidebar peek lands in the shell state file only");
+  Check(ShellStateFileValue(@"warn_before_closing_window") == 0,
+        @"settings: the close warning lands in the shell state file");
   Check(prefs->GetUserPrefValue(xenon::xprefs::kArchiveAfterSeconds) &&
             !local->FindPreference(xenon::xprefs::kArchiveAfterSeconds),
         @"settings: archive-after lands in the profile only");
@@ -781,8 +780,7 @@ void RunDaySettings2() {
   Check(marker, @"settings-2: settings-persist-1 ran in this user data dir");
   if (!marker) return;
   PrefService* prefs = e.b->GetProfile()->GetPrefs();
-  Check(!XNShellState.defaultPeekEnabled && !e.c.shellState.peekEnabled,
-        @"settings-2: sidebar peek off survived");
+  Check(!XNShellState.warnsBeforeClosingWindow, @"settings-2: close warning off survived");
   Check(prefs->GetInteger(xenon::xprefs::kArchiveAfterSeconds) == 7200 && e.model.archiveInterval == 7200,
         @"settings-2: archive-after 2 h survived");
   Check(!prefs->GetBoolean(::prefs::kHeliumShowProgressBar) && !e.model.showLoadingBar,
