@@ -13021,7 +13021,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestIconPicker);
   XN_RUN(TestWelcome);
   XN_RUN(TestSearchEngineOrder); XN_RUN(TestInkOnAccent); XN_RUN(TestImportBrowserLogos);
-  XN_RUN(TestWelcomeTourPage); XN_RUN(TestTourSteps);  // Onboarding tour
+  XN_RUN(TestWelcomeTourPage); XN_RUN(TestWelcomeEarlyClose); XN_RUN(TestTourSteps);  // Onboarding tour
   XN_RUN(TestGapsAccessibility); XN_RUN(TestGapsKeyboard); XN_RUN(TestGapsSpaces); XN_RUN(TestGapsCloseBelow);  // Xenon phase G
   XN_RUN(TestFoldersModel); XN_RUN(TestFoldersView); XN_RUN(TestFoldersMenus); XN_RUN(TestTabMultiSelect); XN_RUN(TestFoldersDrag);  // Xenon folders
   XN_RUN(TestTabDragAutoScrollAndPeek);

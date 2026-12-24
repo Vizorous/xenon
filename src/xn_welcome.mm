@@ -888,7 +888,7 @@ static void PositionGreeting(CALayer* greeting, CAGradientLayer* glint, CGPoint 
 - (void)finishEarly {
   if (_finishAt || !_window || _window.attachedSheet || _importSteps.importing) return;
   [self removeImportSteps];
-  _choices.completed = NO;
+  _choices = [XNWelcomeChoices defaultChoices];  // Drops the picks made so far.
   _finishAt = CACurrentMediaTime() - _start;
   _window.ignoresMouseEvents = YES;
   _link.paused = NO;

@@ -5,6 +5,7 @@
 // namespace.
 //   TestWelcomeTourPage: the welcome's last page (three choices, Back, the
 //     two-answer pages still work, an early close picks no tour).
+//   TestWelcomeEarlyClose: Cmd+W after picks on every page keeps none of them.
 //   TestTourSteps: both tracks advance by Next and by the real action; the
 //     two-part and staged steps; setup lines; anchors and the centred
 //     fallback; Skip; private windows; first-time tips.
@@ -85,6 +86,61 @@ void TestWelcomeTourPage(void) {
   Check(WelcomeWait(^BOOL { return earlyResult != nil; }, 6) && earlyResult.tour == XNTourTrackNone &&
             !earlyResult.completed,
         @"tour page: an early close is the None track");
+  XNSidebarView.reduceMotionOverride = savedMotion;
+}
+
+// Cmd+W after picks on every page: only the defaults are handed back.
+void TestWelcomeEarlyClose(void) {
+  Note(@"scenario: welcome closed early after picks");
+  NSScreen* screen = WelcomeTestScreen();
+  if (!screen) {
+    Note(@"welcome early close: skipped, no Testing Display");
+    return;
+  }
+  const NSInteger savedMotion = XNSidebarView.reduceMotionOverride;
+  XNSidebarView.reduceMotionOverride = 0;
+  XNWelcomeController* welcome = [[XNWelcomeController alloc] initWithScreen:screen quiet:YES];
+  __block XNWelcomeChoices* result = nil;
+  [welcome showWithCompletion:^(XNWelcomeChoices* choices) { result = choices; }];
+  auto at = ^BOOL(int page) {
+    return WelcomeWait(^BOOL { return welcome.page == page && !welcome.window.ignoresMouseEvents; }, 4);
+  };
+  WelcomeWait(^BOOL { return welcome.introComplete && welcome.startButton.alphaValue > 0.99; }, 15);
+  [welcome.startButton accessibilityPerformPress];
+  Check(at(1) && WelcomePress(welcome, @"Dark"), @"welcome early close: pick Dark");
+  [ViewsOfClass(welcome.pageView, XNSwatchGridView.class).firstObject pickItemAtIndex:12];
+  Check(WelcomePress(welcome, @"Continue") && at(2) && WelcomePress(welcome, @"GitHub") &&
+            WelcomePress(welcome, @"Add 1 app") && at(3),
+        @"welcome early close: pick colours and an app");
+  for (NSSwitch* s in ViewsOfClass(welcome.pageView, NSSwitch.class)) {
+    if ([s.identifier isEqualToString:@"services.bangs"]) [s performClick:nil];
+  }
+  XNWelcomeSearchMenu* engines = ViewsOfClass(welcome.pageView, XNWelcomeSearchMenu.class).firstObject;
+  engines.selectedKeyword = @"bing";
+  Check(WelcomePress(welcome, @"Continue") && at(4) && WelcomePress(welcome, @"Add Bitwarden") &&
+            WelcomePress(welcome, @"Continue") && at(5) && WelcomePress(welcome, @"You are my favorite") && at(6),
+        @"welcome early close: pick Bing, bangs off, Bitwarden and the default browser");
+  [welcome.window performKeyEquivalent:[NSEvent keyEventWithType:NSEventTypeKeyDown
+                                                        location:NSZeroPoint
+                                                   modifierFlags:NSEventModifierFlagCommand
+                                                       timestamp:0
+                                                    windowNumber:welcome.window.windowNumber
+                                                         context:nil
+                                                      characters:@"w"
+                                     charactersIgnoringModifiers:@"w"
+                                                       isARepeat:NO
+                                                         keyCode:13]];
+  Check(WelcomeWait(^BOOL { return result != nil; }, 4), @"welcome early close: Cmd+W closes the welcome");
+  XNWelcomeChoices* defaults = [XNWelcomeChoices defaultChoices];
+  Check(result && !result.completed && result.appearance == defaults.appearance &&
+            [result.spaceColors isEqualToArray:defaults.spaceColors],
+        @"welcome early close: Dark and the colours are dropped");
+  Check(result.appURLs && result.appURLs.count == 0 && [result.searchEngine isEqualToString:defaults.searchEngine] &&
+            [result.heliumServices isEqualToDictionary:defaults.heliumServices],
+        @"welcome early close: the app, Bing and the switch are dropped");
+  Check(result && !result.passwordManagerExtensionID && !result.makeDefaultBrowser &&
+            result.tour == XNTourTrackNone,
+        @"welcome early close: Bitwarden and the default browser are dropped");
   XNSidebarView.reduceMotionOverride = savedMotion;
 }
 
