@@ -170,14 +170,14 @@ There are no note-only checks: a selector that is not found fails the scenario.
 | Tabs | `tab-drag-reorder`, `tab-context-menu`, `tab-close-reopen`, `tab-keys-switch`, `tab-search`, `tab-empty-state`, `tab-hover-tooltip`, `tab-crashed`, `tab-pinned-unpin`, `tab-pinned-kept`, `tab-multiselect-cmd`, `tab-multiselect-shift`, `tab-auto-archive` (`--archive-after`, restore from More > Recently Archived), `tab-many`, `media-other-space` |
 | Folders | `folder-create-collapse`, `folder-add-remove`, `folder-menu-rename-sub`, `folder-delete`, `folder-persist` |
 | Favorites | `fav-add-remove`, `fav-restore`, `fav-drag-reorder` |
-| Sidebar | `sidebar-collapse-peek`, `sidebar-resize-limits`, `sidebar-width-persist`, `sidebar-hidden-persist`, `sidebar-peek-resize`, `sidebar-lights-hover` |
-| Navigation | `nav-history`, `nav-stop-loading`, `nav-error-offline`, `nav-redirect`, `nav-popups`, `nav-https-warning`, `nav-command-bar`, `nav-type-after-enter` (regression for lost characters), `nav-anchors`, `nav-server-redirect`, `nav-http-errors`, `nav-long-url`, `nav-toolbar-buttons` |
+| Sidebar | `sidebar-collapse-peek`, `sidebar-resize-limits`, `sidebar-width-persist`, `sidebar-hidden-persist`, `sidebar-peek-resize`, `sidebar-lights-hover`, `sidebar-width-windows`, `sidebar-old-peek-setting` |
+| Navigation | `nav-history`, `nav-stop-loading`, `nav-error-offline`, `nav-redirect`, `nav-popups`, `nav-https-warning`, `nav-command-bar`, `nav-command-bar-menus`, `nav-type-after-enter` (regression for lost characters), `nav-anchors`, `nav-server-redirect`, `nav-http-errors`, `nav-long-url`, `nav-toolbar-buttons` |
 | Peek | `peek-shift-click`, `peek-animation`, `peek-commands` |
 | Spaces | `spaces-click-menu`, `spaces-reorder-delete`, `spaces-rename-settings`, `spaces-customize`, `spaces-drag-tab`, `spaces-own-tabs`, `spaces-theme-persist`, `spaces-icon`, `spaces-cookie-isolation` |
 | Page | `page-zoom`, `page-view-source-devtools`, `page-context-menu`, `page-print-save`, `page-selection-copy`, `page-downloads-popover`, `page-permission-deny`, `page-password-prompt`, `page-password-fill`, `page-file-upload`, `page-extensions`, `page-alert`, `page-confirm`, `page-prompt`, `page-beforeunload`, `page-basic-auth`, `page-pdf`, `page-paste-undo`, `page-text-drag`, `page-iframe`, `page-find-nomatch-case`, `page-pip`, `page-fullscreen-exits`, `page-download-cancel`, `page-download-failure`, `page-external-protocol-cancel` |
 | Extensions | `ext-popup`, `ext-pin`, `ext-pin-per-space`, `ext-disable-remove` (unpacked fixture, `--load-extension`) |
 | Window | `win-multi`, `win-private`, `win-fullscreen`, `win-close-cancel`, `win-close-accept`, `win-close-warning-off`, `win-move`, `win-resize-min`, `win-zoom`, `win-two-restore-quit`, `win-two-restore-kill`, `win-private-no-trace` |
-| Settings | `set-panes-walk`, `set-links-test-url`, `set-shortcuts-search`, `set-appearance-persist`, `vis-space-colors`, `set-general-switches`, `set-general-tour-button`, `set-appearance-spaces`, `set-appearance-choice`, `set-profiles-options`, `set-profiles-rename`, `set-privacy-switches`, `set-privacy-crash-popup`, `set-links-rule-edit`, `set-links-off`, `set-shortcuts-reset`, `set-shortcuts-persist-import`, `set-advanced-reset`, `set-advanced-links` |
+| Settings | `set-panes-walk`, `set-links-test-url`, `set-shortcuts-search`, `set-appearance-persist`, `vis-space-colors`, `set-general-switches`, `set-general-tour-button`, `set-appearance-spaces`, `set-appearance-choice`, `set-profiles-options`, `set-profiles-rename`, `set-privacy-switches`, `set-privacy-crash-popup`, `set-links-rule-edit`, `set-links-off`, `links-dont-ask`, `set-shortcuts-reset`, `set-shortcuts-persist-import`, `set-advanced-reset`, `set-advanced-links` |
 | Menus | `menu-tabs-file`, `menu-spaces-help` (app menu bar by AXPress, driver `ax-menu`), `menu-more-button` |
 | Welcome, tour | `welcome-*` (first run), `welcome-tour-full` / `-arc` / `-none`, `tour-full-replay`, `tour-arc-replay` |
 | Data, a11y, stability | `data-corrupt-state`, `data-kill-during-save`, `a11y-main-labels`, `a11y-keyboard-sidebar`, `a11y-keyboard-settings`, `stress-random-a`, `stress-random-b`, `soak` |
@@ -203,7 +203,7 @@ Page readiness: after Enter, `goto_url` / `newtab_url` wait through CDP for
 - Dragging a page link into the sidebar: the sidebar registers no dragged types (not implemented).
 - Tour resumed after a restart: no resume code in `xn_tour.mm`; the replay scenario only checks
   that a finished tour does not come back.
-- Sidebar width menu: it does not exist (drag and the Settings slider only). There is no
+- Sidebar width menu or Settings slider: neither exists (drag the edge only). There is no
   "On startup" setting either.
 - Download pause / resume: the Xenon popover has no such control. "Show in Finder" and "Open
   data folder" are never pressed (they open Finder).

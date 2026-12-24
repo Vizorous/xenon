@@ -2738,8 +2738,9 @@ void RunSelfTest() {
                             [NSValue valueWithPoint:NSMakePoint(NSMidX(sr), NSMaxY(sr) - 1)],
                             [NSValue valueWithPoint:NSMakePoint(NSMidX(sr), NSMinY(sr) + 1)] ]) {
         NSView* edgeHit = chromiumHit(v.pointValue);
-        // nil: outside the contentView.
-        Check(edgeHit == c.pointerShield || !edgeHit || [edgeHit isDescendantOf:c.sidebar],
+        // nil: outside the contentView. The resize handle covers the page side.
+        Check(edgeHit == c.pointerShield || !edgeHit || edgeHit == c.sidebarResizeHandle ||
+                  [edgeHit isDescendantOf:c.sidebar],
               [NSString stringWithFormat:@"peek: the page is not hit at the sidebar edge %@ (%@)",
                                          NSStringFromPoint(v.pointValue),
                                          edgeHit.className]);
@@ -11103,6 +11104,18 @@ void RunPathfinder() {
   } saver:nil];
   Check(reread.rules.count == 1 && [reread.rules[0].pattern isEqualToString:@"/pf/denied"], @"pathfinder: rules reload from local state");
   [store removeRuleAtIndex:0];
+  // A saved Ignore rule (up to 0.1.0.2), through the browser's own loader.
+  ls->SetString(xenon::xprefs::kPathfinder,
+                R"({"version":1,"enabled":true,"rules":[{"id":"old","enabled":true,"pattern":"old.example","mode":"text","action":"ignore"}]})");
+  [store reload];
+  Check(store.rules.count == 1 && store.rules[0].targetsLastActiveProfile &&
+            store.rules[0].action == XNPathfinderActionAuto && !store.rules[0].validityError,
+        @"pathfinder: a saved Ignore rule loads as a last active profile rule");
+  [store ruleDidChange:store.rules[0]];
+  Check(ls->GetString(xenon::xprefs::kPathfinder).find("old.example") != std::string::npos &&
+            ls->GetString(xenon::xprefs::kPathfinder).find("ignore") == std::string::npos,
+        @"pathfinder: ... and the next save drops the Ignore action");
+  while (store.rules.count) [store removeRuleAtIndex:0];
 
   // Profile 2 signs in (its own cookie jar) by visiting the login page.
   NavigateParams login(p2, GURL(base + "pf/login"), ui::PAGE_TRANSITION_LINK);

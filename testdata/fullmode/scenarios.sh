@@ -1834,7 +1834,7 @@ sc_welcome_cmdw() { # Cmd+N swallowed, Esc goes back a page, Bing then DuckDuckG
 
 FM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1090
-for f in lib_more sc_tabs sc_window_nav sc_page sc_settings; do source "$FM_DIR/$f.sh"; done
+for f in lib_more sc_tabs sc_window_nav sc_page sc_settings sc_live; do source "$FM_DIR/$f.sh"; done
 
 # ---------------------------------------------------------------- table
 
@@ -1938,6 +1938,10 @@ sidebar-width-persist|sidebar|width survives restart
 sidebar-peek-resize|sidebar|resize the hover peek by its edge, slides away after
 sidebar-lights-hover|sidebar|traffic light icons on hover
 sidebar-hidden-persist|sidebar|hidden sidebar survives restart
+sidebar-width-windows|sidebar|a drag in one window resizes the sidebar of the other
+sidebar-old-peek-setting|sidebar|a saved "peek off" from an old version is ignored
+nav-command-bar-menus|nav|open command bar: right click keeps it, More closes it
+links-dont-ask|settings|Pathfinder popup: the do not ask again choice
 spaces-theme-persist|spaces|text colour, preset, glass, blur, pattern, intensity persist
 spaces-icon|spaces|icon picker search and pick, persists
 spaces-cookie-isolation|spaces|cookies are separate per Space profile

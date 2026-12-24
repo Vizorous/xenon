@@ -2986,6 +2986,11 @@ NSArray<NSString*>* ViewsAbove(NSView* view) {
 BOOL SidebarTopmost(XNBrowserWindowController* c, NSString* where) {
   XNSidebarView* sb = c.sidebar;
   NSMutableArray* bad = [ViewsAbove(sb) mutableCopy];
+  // The resize handle is above by design, over the sidebar's edge only.
+  NSView* handle = c.sidebarResizeHandle;
+  if (NSMinX(handle.frame) >= NSMaxX(sb.frame) - 3) {
+    [bad removeObject:NSStringFromClass(handle.class)];
+  }
   NSView* sh = c.sidebarShadowView;
   NSView* root = sb.superview;
   NSArray<NSView*>* subs = root.subviews;
@@ -13146,6 +13151,7 @@ void TestMediaControls(void) {
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_welcome.inc"  // First-launch welcome
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_fixes.inc"
 #include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_tour.inc"  // Onboarding tour
+#include "chrome/browser/ui/cocoa/xenon/standalone/xn_ui_tests_live.inc"  // Under the command bar
 
 }  // namespace
 
@@ -13265,6 +13271,7 @@ extern "C" void XNRunUITests(void) {
   XN_RUN(TestWelcome);
   XN_RUN(TestSearchEngineOrder); XN_RUN(TestInkOnAccent); XN_RUN(TestImportBrowserLogos);
   XN_RUN(TestWelcomeTourPage); XN_RUN(TestWelcomeEarlyClose); XN_RUN(TestTourSteps);  // Onboarding tour
+  XN_RUN(TestCommandBarLiveSidebarParts); XN_RUN(TestCommandBarLivePeekWindowsTour);
   XN_RUN(TestGapsAccessibility); XN_RUN(TestGapsKeyboard); XN_RUN(TestGapsSpaces); XN_RUN(TestGapsCloseBelow);  // Xenon phase G
   XN_RUN(TestFoldersModel); XN_RUN(TestFoldersView); XN_RUN(TestFoldersMenus); XN_RUN(TestTabMultiSelect); XN_RUN(TestFoldersDrag);  // Xenon folders
   XN_RUN(TestTabDragAutoScrollAndPeek);
