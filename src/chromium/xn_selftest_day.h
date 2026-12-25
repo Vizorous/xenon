@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Headers of the day-to-day self-test phases (xn_selftest_day.inc). Included
 // once at the top of xn_selftest.mm, outside any namespace; the phases

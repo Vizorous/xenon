@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // The Settings window shell: toolbar tabs, the pane host (cross-fade, height
 // animation) and the keyboard. The panes are in xn_settings_panes.mm, the

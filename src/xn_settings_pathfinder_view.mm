@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // The Pathfinder rules editor (the Links pane's content): rule rows and the
 // settings view. Declared in xn_settings_window.h.

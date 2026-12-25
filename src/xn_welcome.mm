@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // The first-launch welcome (xn_welcome.h), ported from the welcome lab. A
 // water drop lands on the screen and its ripples bend whatever is on the

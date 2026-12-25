@@ -1,5 +1,5 @@
 // Copyright 2026 The Xenon Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Included inside xn_ui_tests.mm's anonymous namespace, after
 // xn_ui_tests_welcome.inc (which has the welcome helpers):

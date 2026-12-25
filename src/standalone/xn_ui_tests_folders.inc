@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Included into xn_ui_tests.mm's anonymous namespace: sidebar folders (nested
 // pinned-section folders), the space menu, and multi-tab selection.

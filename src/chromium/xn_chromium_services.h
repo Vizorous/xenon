@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // The Chromium services behind the Xenon toolbar strip, one per browser
 // window, all through public Chromium APIs:

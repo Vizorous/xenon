@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Xenon hook in ExternalProtocolHandler::RunExternalProtocolDialog (the
 // "Open <App>?" dialog). Its own header and GN target, as the permission hook.

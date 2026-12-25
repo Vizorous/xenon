@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Start from the authorized test runner, never from Xenon. Example:
 //   xcrun clang++ -std=c++20 -fobjc-arc -mmacosx-version-min=14.0 \

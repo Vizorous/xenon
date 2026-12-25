@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Xenon's "Add <extension> to Xenon?" prompt: ExtensionInstallDialogView
 // (chrome/browser/ui/views/extensions/extension_install_dialog_view.cc) drawn

@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Per-space window background: a flat colour, a 2-point diagonal gradient or a
 // 3-point mesh-like blend, with an optional pattern on top. The pattern is one

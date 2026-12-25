@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Small layout helpers shared by the Settings window's panes (labels, form
 // rows, stacks). Header-only; `using namespace xnsettings;` in a .mm.

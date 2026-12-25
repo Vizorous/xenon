@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // `--xenon-selftest=peek`: Arc-style Peek (chromium/xn_link_peek.h). Included
 // by xn_selftest.mm (anonymous namespace, its helpers). Fixture pages

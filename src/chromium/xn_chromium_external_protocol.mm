@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Xenon's "Open <App>?" prompt: ExternalProtocolDialog
 // (chrome/browser/ui/views/external_protocol_dialog.cc) drawn by Xenon. It is

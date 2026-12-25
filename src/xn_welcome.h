@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // The first-launch welcome: a borderless glass pane in its own window. A
 // water drop lands on the screen, the pane forms from its ripples, "Hello

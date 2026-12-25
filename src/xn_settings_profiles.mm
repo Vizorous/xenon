@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Settings > Profiles. Left: the "Your Profiles" glass card (one row per
 // profile: emoji, name, "N Space(s)"; footer + / − / edit). Right: the

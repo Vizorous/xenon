@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Settings > Shortcuts under Chromium: the shared XNShortcutStore persisted in
 // local state ("xenon.shortcuts", one setting for every profile), and the

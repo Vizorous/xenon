@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Native AppKit atoms. Each factory maps 1:1 to a views::CreateX() factory
 // (see the Figma "Native controls (AppKit)" frame) so that, once connected,

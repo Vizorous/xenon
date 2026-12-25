@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Peek (Arc-style): a link opened in a large card over the current page
 // instead of a tab (xn_link_peek_view.h draws it). One per Browser (a Xenon

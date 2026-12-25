@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Helium self-test phases for the product gaps closed in phase G, textually
 // included inside xn_selftest.mm's anonymous namespace (Check, Note, WaitFor,

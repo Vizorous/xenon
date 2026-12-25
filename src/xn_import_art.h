@@ -1,5 +1,5 @@
 // Copyright 2026 The Xenon Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // What the import sheet (chromium/xn_import_sheet.mm) draws and needs no
 // Chromium: the browsers' logos and the footer button.

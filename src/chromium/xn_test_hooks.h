@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Test hooks for the quiet suite and the full-mode driver
 // (docs/xenon-test-suite.md). Both are off unless their switch is given; they

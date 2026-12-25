@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // `--xenon-selftest=welcome --xenon-selftest-page-base=http://127.0.0.1:8799/`:
 // the first-launch welcome's effects in a throwaway profile (the welcome

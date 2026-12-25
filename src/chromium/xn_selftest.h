@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // In-process self-test of Xenon attached to real Chromium browser windows
 // (`--xenon-selftest[=<out dir>]`). Mirrors standalone/xn_ui_tests.mm but

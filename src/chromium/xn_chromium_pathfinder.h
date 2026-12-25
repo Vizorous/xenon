@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Pathfinder's Chromium side: the rules live in local state (shared by every
 // profile), main-frame navigations of every Xenon tab are fed to the

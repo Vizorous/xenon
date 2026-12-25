@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // One Xenon window's shell state (docs/xenon-shell-plan.md), owned by its one
 // view set: the sidebar's docked / peek state, the chrome mode, the toolbar

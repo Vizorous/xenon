@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Arc-style floating command bar: a Liquid Glass panel over the web contents
 // with a search field, a dictation button and exactly six suggestions.

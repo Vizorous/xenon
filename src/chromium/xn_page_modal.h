@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // A tab-modal question drawn by Xenon over its page: the external protocol
 // prompt and the extension install prompt. These are security boundaries, so

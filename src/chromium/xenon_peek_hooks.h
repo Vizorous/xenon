@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Peek hooks (Arc-style link peek, chromium/xn_link_peek.h). Declarations
 // only, in the light :feature target, so the hooked low-level targets

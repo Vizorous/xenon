@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // A Space's (or profile's) icon is one persisted string: an emoji ("🚀") or
 // an SF Symbol written "sf:<symbol name>" ("sf:house.fill"). No schema change:

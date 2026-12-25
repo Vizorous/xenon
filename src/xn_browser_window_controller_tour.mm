@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // XNBrowserWindowController as the tour's host (xn_tour.h): anchors, the
 // numbers the tour reacts to, and the staging it asks for. Only public API of

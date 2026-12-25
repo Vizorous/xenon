@@ -883,7 +883,7 @@
 +++ b/chrome/browser/resources/settings/appearance_page/appearance_xenon_page.css
 @@ -0,0 +1,15 @@
 +/* Copyright 2026 The Lithium Authors
-+ * Use of this source code is governed by a BSD-style license. */
++ * Use of this source code is governed by the GPL-3.0 license, see LICENSE. */
 +
 +/* #css_wrapper_metadata_start
 + * #type=style-lit
@@ -901,7 +901,7 @@
 +++ b/chrome/browser/resources/settings/appearance_page/appearance_xenon_page.html.ts
 @@ -0,0 +1,41 @@
 +// Copyright 2026 The Lithium Authors
-+// Use of this source code is governed by a BSD-style license.
++// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 +
 +import {html} from '//resources/lit/v3_0/lit.rollup.js';
 +
@@ -945,7 +945,7 @@
 +++ b/chrome/browser/resources/settings/appearance_page/appearance_xenon_page.ts
 @@ -0,0 +1,68 @@
 +// Copyright 2026 The Lithium Authors
-+// Use of this source code is governed by a BSD-style license.
++// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 +
 +// The "Xenon" card of the Appearance page: every Xenon setting (xenon.*
 +// profile prefs, see chrome/browser/ui/cocoa/xenon/chromium/xenon_prefs.h) and

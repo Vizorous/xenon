@@ -1,5 +1,5 @@
 // Copyright 2026 The Xenon Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // The browser import: steps (choose, include, reading, review, importing, done)
 // that cross-fade in place, in one of two shells: the sheet window (the menu

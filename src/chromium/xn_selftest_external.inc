@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // `--xenon-selftest=external-protocol`: Xenon's "Open <App>?" card
 // (xn_chromium_external_protocol.mm). Included by xn_selftest.mm. A made-up

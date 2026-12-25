@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Xenon's keyboard shortcut model (no Chromium, no UI): the registry of the
 // commands Xenon owns and their defaults, key combos (parsing any typed form,

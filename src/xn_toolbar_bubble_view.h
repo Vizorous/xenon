@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // The toolbar strip: a Liquid Glass bar (same glass as the sidebar) attached
 // to the top of the browsing area. It spans the web contents' width, its top

@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Placeholder for the WebContents view while the UI is not connected to
 // Chromium. Renders the sample site from the Figma file (node 1:123 /

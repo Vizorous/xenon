@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Day-to-day self-test phases (settings plan section 7.1 / 7.2, phase T):
 // what a person hits in a normal day that the older phases do not cover.

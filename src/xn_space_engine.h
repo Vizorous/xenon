@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Commands into a Space's engine (docs/xenon-shell-plan.md). The UI asks, the
 // engine (Chromium: a Browser's TabStripModel; standalone: the mock) does it

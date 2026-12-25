@@ -41,3 +41,13 @@ git add helium && git commit -m "helium: update"
 ```
 
 Only Xenon's own patches can conflict; fix them in `patches/`.
+
+## License
+
+Xenon is licensed under GPL-3.0. See [LICENSE](LICENSE).
+
+Content from other projects keeps its own license: Helium (GPL-3.0),
+ungoogled-chromium and Chromium (BSD 3-Clause), Ardia
+([GPL-3.0](src/chromium/ARDIA_LICENSE)), Cra ([MIT](src/chromium/CRA_LICENSE))
+and the Poppins font ([OFL](src/resources/welcome/Fonts/OFL.txt)). Third-party
+logos and names belong to their owners; see the `NOTICE.txt` files beside them.

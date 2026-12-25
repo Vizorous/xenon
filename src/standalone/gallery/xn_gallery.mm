@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Xenon element gallery: one window, a grid of tiles. Every tile hosts a LIVE
 // instance of the real production Xenon class (compiled from the same .mm

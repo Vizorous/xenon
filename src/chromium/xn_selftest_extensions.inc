@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // `--xenon-selftest=extension-install`: a packed extension with only a manifest
 // icon, installed through Xenon's "Add extension" card: Cancel and Return, no

@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Day-to-day coverage for the standalone `--uitest` suite (settings plan
 // section 7.2, phase T): accessibility labels of the browser window, sidebar

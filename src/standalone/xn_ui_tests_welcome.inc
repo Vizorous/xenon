@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // The first-launch welcome (xn_welcome.h), included inside xn_ui_tests.mm's
 // anonymous namespace. It needs a real display behind its glass: it runs on

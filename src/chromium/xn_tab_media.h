@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Media state of a WebContents for the Xenon tab rows' media buttons: the
 // tab alert state (audible / muted) and the media session's playback state,

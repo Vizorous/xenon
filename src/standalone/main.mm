@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Standalone harness: runs the Xenon UI as a plain AppKit app, with no
 // Chromium / Helium dependency. Build with ./build.sh.

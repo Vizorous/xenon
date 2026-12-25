@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // Xenon's onboarding tour (docs/xenon-onboarding-plan.md): coach marks in the
 // real browser window, run after the welcome's last page picked a track.

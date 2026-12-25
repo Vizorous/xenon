@@ -1,5 +1,5 @@
 // Copyright 2026 The Lithium Authors
-// Use of this source code is governed by a BSD-style license.
+// Use of this source code is governed by the GPL-3.0 license, see LICENSE.
 //
 // The body of the icon popover, in the manner of the macOS emoji picker: a
 // search field, an Emoji | Symbols switch, a strip of categories, and a
