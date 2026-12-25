@@ -30,7 +30,8 @@ after the next quit or relaunch.
 4. `devutils/release_update.sh` signs a copy of the app with our Developer ID,
    has Apple notarize it and the DMG, and makes the DMG and the appcast in
    `build/updates/v<version>/`.
-5. `devutils/release_update.sh --publish` creates the GitHub release. This
+5. `devutils/release_update.sh --publish <commit>` (the pushed commit the app was
+   built from; its source is the release's GPL-3.0 source) creates the GitHub release. This
    ships the update to every installed Xenon.
 
 ## Signing

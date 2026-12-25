@@ -44,7 +44,12 @@ Only Xenon's own patches can conflict; fix them in `patches/`.
 
 ## License
 
-Xenon is licensed under GPL-3.0. See [LICENSE](LICENSE).
+Copyright 2026 The Xenon Authors.
+
+Xenon is free software, licensed under the GNU General Public License,
+version 3 (GPL-3.0). It comes with no warranty. See [LICENSE](LICENSE).
+This also applies to every earlier version of Xenon in this repository,
+including release 0.1.0.1.
 
 Content from other projects keeps its own license: Helium (GPL-3.0),
 ungoogled-chromium and Chromium (BSD 3-Clause), Ardia

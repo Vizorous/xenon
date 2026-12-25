@@ -6,7 +6,9 @@
 #   devutils/release_update.sh                 make build/updates/v<version>/
 #   devutils/release_update.sh --no-notarize   the same without Apple, for local
 #                                              tests; --publish refuses it
-#   devutils/release_update.sh --publish       upload what was made to GitHub
+#   devutils/release_update.sh --publish <commit>
+#                                              upload what was made to GitHub, tagged
+#                                              at the commit the app was built from
 #
 # The version is the one inside the app. Before building a new release, raise
 # version.txt and run `devutils/release_update.sh --set-version`, which puts it
@@ -58,7 +60,13 @@ if [ "${1:-}" = --publish ]; then
   grep -qF "url=\"https://github.com/$repo/releases/download/v$version/$(basename "$dmg")\"" "$appcast" ||
     die "$appcast does not point at the GitHub release"
   # Both files in one release: the feed URL is the newest release's appcast.
-  exec gh release create "v$version" -R "$repo" --title "Xenon $version" --generate-notes "$dmg" "$appcast"
+  # The tag is the public source of what we ship (GPL-3.0): the commit the app
+  # was built from, never whatever main is at.
+  commit="$(git -C "$root" rev-parse --verify -q "${2:-}^{commit}")" ||
+    die "name the commit the app was built from: --publish <commit>"
+  git -C "$root" cat-file -e "$commit:LICENSE" 2>/dev/null || die "$commit has no LICENSE"
+  [ -n "$(git -C "$root" branch -r --contains "$commit")" ] || die "push $commit first; its source must be public"
+  exec gh release create "v$version" -R "$repo" --target "$commit" --title "Xenon $version" --generate-notes "$dmg" "$appcast"
 fi
 notarize=1
 if [ "${1:-}" = --no-notarize ]; then
@@ -136,7 +144,7 @@ echo "release_update: made"
 echo "  $dmg"
 echo "  $appcast"
 if [ -n "$notarize" ]; then
-  echo "Notarized. Not published. To ship it: devutils/release_update.sh --publish"
+  echo "Notarized. Not published. To ship it: devutils/release_update.sh --publish <commit it was built from>"
 else
   echo "Not notarized: for local tests only"
 fi

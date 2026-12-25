@@ -89,6 +89,13 @@ refuses() { # description message [args]: fails with the message, publishes and 
   ok "$what" $?
 }
 
+# A repository with one pushed commit, one local one, and one without a license.
+g() { git -C "$root" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
+g init; g commit --allow-empty -m bare; bare="$(git -C "$root" rev-parse HEAD)"
+touch "$root/LICENSE"; g add LICENSE; g commit -m pushed; pushed="$(git -C "$root" rev-parse HEAD)"
+g update-ref refs/remotes/origin/main HEAD
+g commit --allow-empty -m local; unpushed="$(git -C "$root" rev-parse HEAD)"
+
 # ---- release_update.sh
 reset
 run --no-notarize && [ -f "$dmg" ] && [ -f "$appcast" ] && ! called notarytool && ! called stapler && ! called ' --notarize'
@@ -108,10 +115,14 @@ ok "making an update publishes nothing" $?
 ok "the staging folder is gone" $?
 ! run && grep -q 'exists already' "$t/out.txt" && [ -f "$dmg" ] && [ -f "$appcast" ]
 ok "an existing version is kept, not overwritten" $?
-run --publish && called "^gh release create v9.8.7 .*$dmg $appcast"
+for bad in "" nonsense "$bare" "$unpushed"; do
+  ! run --publish $bad && ! called '^gh '
+  ok "--publish refuses the commit \"${bad:0:8}\" (none, unknown, no license, not pushed)" $?
+done
+run --publish "$pushed" && called "^gh release create v9.8.7 .*--target $pushed .*$dmg $appcast"
 ok "--publish uploads the notarized DMG and its appcast" $?
 : > "$log"; echo '<enclosure url="http://localhost:1/x.dmg"/>' > "$appcast"
-! run --publish && grep -q 'does not point at the GitHub release' "$t/out.txt" && ! called '^gh '
+! run --publish "$pushed" && grep -q 'does not point at the GitHub release' "$t/out.txt" && ! called '^gh '
 ok "--publish refuses an appcast made for a local test" $?
 
 reset; refuses "--publish refuses when nothing was made" "release_update:" --publish

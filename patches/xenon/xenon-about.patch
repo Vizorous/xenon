@@ -1,5 +1,6 @@
 Xenon: the About page credits Helium, Ungoogled Chromium and Chromium, links to
-xenon://credits, and credits list Ardia and Cra.
+xenon://credits and states Xenon's license (GPL-3.0) and source code; credits list
+Xenon, Helium, Ardia and Cra.
 
 --- a/chrome/browser/resources/settings/about_page/about_page.html.ts
 +++ b/chrome/browser/resources/settings/about_page/about_page.html.ts
@@ -62,7 +63,7 @@ xenon://credits, and credits list Ardia and Cra.
  #include "ui/display/screen.h"
  #endif
  
-@@ -392,11 +393,28 @@ void AddAboutStrings(content::WebUIDataS
+@@ -392,11 +393,34 @@ void AddAboutStrings(content::WebUIDataS
            l10n_util::GetStringUTF16(IDS_ABOUT_VERSION_COPYRIGHT),
            base::Time::Now()));
  
@@ -92,13 +93,19 @@ xenon://credits, and credits list Ardia and Cra.
 +           u", the ", link(chrome::kChromiumProjectURL, u"Chromium Project"),
 +           u" and other ",
 +           link(u"xenon://credits/", u"open source software"),
-+           u". Inspired by the Arc Browser (Rest in peace, sweet angel)."}));
++           u". Inspired by the Arc Browser (Rest in peace, sweet angel). ",
++           u"Xenon is free software, licensed under the ",
++           link(u"https://www.gnu.org/licenses/gpl-3.0.html",
++                u"GNU General Public License, version 3"),
++           u". It comes with no warranty. Its ",
++           link(u"https://github.com/Vizorous/xenon", u"source code"),
++           u" is available to everyone."}));
  
    html_source->AddBoolean("aboutObsoleteNowOrSoon",
                            ObsoleteSystem::IsObsoleteNowOrSoon());
 --- a/tools/licenses/licenses.py
 +++ b/tools/licenses/licenses.py
-@@ -87,6 +87,26 @@ _UGC_LICENSE_METADATA = {
+@@ -87,6 +87,40 @@ _UGC_LICENSE_METADATA = {
      'License File': [os.path.join(_REPOSITORY_ROOT, 'third_party', 'ungoogled-chromium', 'LICENSE')],
  }
  
@@ -106,6 +113,20 @@ xenon://credits, and credits list Ardia and Cra.
 +_XENON_LICENSE_DIR = os.path.join(
 +    _REPOSITORY_ROOT, 'chrome', 'browser', 'ui', 'cocoa', 'xenon', 'chromium')
 +_XENON_LICENSE_METADATA = [
++    {
++        'Name': 'Xenon',
++        'URL': 'https://github.com/Vizorous/xenon',
++        'License': 'GPL-3.0',
++        'Shipped': 'yes',
++        'License File': [os.path.join(_XENON_LICENSE_DIR, os.pardir, 'LICENSE')],
++    },
++    {
++        'Name': 'Helium',
++        'URL': 'https://github.com/imputnet/helium',
++        'License': 'GPL-3.0',
++        'Shipped': 'yes',
++        'License File': [os.path.join(_XENON_LICENSE_DIR, 'HELIUM_LICENSE')],
++    },
 +    {
 +        'Name': 'Ardia',
 +        'URL': 'https://github.com/ardia-browser/ardia',
@@ -125,7 +146,7 @@ xenon://credits, and credits list Ardia and Cra.
  # Paths from the root of the tree to directories to skip.
  PRUNE_PATHS = set(
    [
-@@ -1072,7 +1092,7 @@ def _DiscoverMetadatas(args):
+@@ -1072,7 +1106,7 @@ def _DiscoverMetadatas(args):
        LogParseDirErrors(errors)
  
    metadatas.sort(key=lambda m: (m['Name'].lower(), m['dir']))

@@ -10990,7 +10990,15 @@ void CheckAboutPage(Env& e, NSString* text) {
   for (NSString* name in @[ @"Helium Authors", @"Ungoogled Chromium", @"Chromium Project", @"Arc Browser" ]) {
     Check([text containsString:name], [NSString stringWithFormat:@"about: credits name %@", name]);
   }
+  Check([text containsString:@"GNU General Public License, version 3"], @"about: states Xenon's license");
   int tabs = e.strip->count();
+  NSString* hrefs = EvalJS(e.strip->GetActiveWebContents(),
+      @"(() => { const o = []; const w = r => { for (const n of r.querySelectorAll('*')) {"
+      @" if (n.matches('a[href]')) o.push(n.getAttribute('href'));"
+      @" if (n.shadowRoot) w(n.shadowRoot); } }; w(document); return o.join('\\n'); })()");
+  Check([hrefs containsString:@"https://www.gnu.org/licenses/gpl-3.0.html"] &&
+            [[hrefs componentsSeparatedByString:@"\n"] containsObject:@"https://github.com/Vizorous/xenon"],
+        @"about: links to the license and to the source code");
   NSString* clicked = EvalJS(e.strip->GetActiveWebContents(),
       @"(() => { const find = r => { for (const n of r.querySelectorAll('*')) {"
       @" if (n.matches('a[href^=\"xenon://credits\"]')) return n;"
@@ -11012,7 +11020,7 @@ void CheckCreditsPage(Env& e) {
     return;
   }
   NSArray<NSString*>* list = [names componentsSeparatedByString:@"\n"];
-  for (NSString* name in @[ @"Ardia", @"Cra", @"ungoogled-chromium" ]) {
+  for (NSString* name in @[ @"Xenon", @"Helium", @"Ardia", @"Cra", @"ungoogled-chromium" ]) {
     Check([list containsObject:name], [NSString stringWithFormat:@"credits: lists %@", name]);
   }
 }
